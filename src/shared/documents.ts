@@ -2,6 +2,9 @@ export const DOCUMENT_TITLE_MAX_LENGTH = 200;
 export const DOCUMENT_BODY_MAX_LENGTH = 1_000_000;
 export const DOCUMENT_JSON_MAX_BYTES = 8 * 1024 * 1024;
 export const DOCUMENT_ASSET_MAX_BYTES = 10 * 1024 * 1024;
+export const DOCUMENT_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
+export const DOCUMENT_MAX_ASSETS_PER_DOC = 50;
+export const DOCUMENT_USER_ASSETS_QUOTA_BYTES = 1024 * 1024 * 1024;
 export const DOCUMENT_PAGE_DEFAULT_LIMIT = 50;
 export const DOCUMENT_PAGE_MAX_LIMIT = 100;
 export const DOCUMENT_SNAPSHOT_INTERVAL_MS = 10 * 60 * 1000;
@@ -133,12 +136,18 @@ export type UpdateDocumentSettingsInput = Omit<
     DocumentSettingsDto,
     "updatedAt"
 >;
+export type DocumentAssetKind = "image" | "file";
 export interface DocumentAssetDto {
     assetId: string;
     documentId: string;
-    mimeType: "image/png" | "image/jpeg" | "image/webp";
+    kind: DocumentAssetKind;
+    mimeType: string;
     byteSize: number;
     sha256: string;
     originalName: string;
+    referencedInBody?: boolean;
     createdAt: number;
+}
+export interface DocumentAssetListDto {
+    items: DocumentAssetDto[];
 }

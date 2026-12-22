@@ -330,6 +330,82 @@ Deno.test("Documents HTTP: assets bind owner/document, deny referenced deletion 
     assertEquals(await env.status(settingsPath, "GET", undefined, 1), 404);
 });
 
+Deno.test("Documents HTTP: file attachments enforce safe download headers, inline whitelist, list endpoint, and ownership", async () => {
+    await using env = await openDocsHttp();
+    const doc = await env.createDoc();
+
+    const pdfBytes = new TextEncoder().encode("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n");
+    const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+    const upload = (bytes: Uint8Array<ArrayBuffer>, name: string, type: string) => {
+        const form = new FormData();
+        form.set("file", new File([bytes], name, { type }));
+        return env.ok<DocumentAssetDto>(`/api/documents/${doc.id}/assets`, "POST", form);
+    };
+
+    const pdf = await upload(pdfBytes, "季度复盘.pdf", "application/pdf");
+    const zip = await upload(zipBytes, "bundle.zip", "application/zip");
+    assertEquals(pdf.kind, "file");
+    assertEquals(zip.kind, "file");
+
+    // Default download forces attachment + sandbox CSP + nosniff + RFC 5987 filename
+    const pdfDownload = await env.req(`/api/documents/${doc.id}/assets/${pdf.assetId}`);
+    assertEquals(pdfDownload.status, 200);
+    assertEquals(pdfDownload.headers.get("content-security-policy"), "sandbox");
+    assertEquals(pdfDownload.headers.get("x-content-type-options"), "nosniff");
+    const cd = pdfDownload.headers.get("content-disposition") ?? "";
+    assert(cd.startsWith("attachment;"));
+    assert(cd.includes("filename*=UTF-8''"));
+    assertEquals(new Uint8Array(await pdfDownload.arrayBuffer()), pdfBytes);
+
+    // Inline allowed for PDF with non-sandbox CSP so Chromium PDF viewer renders
+    const pdfInline = await env.req(
+        `/api/documents/${doc.id}/assets/${pdf.assetId}?disposition=inline`,
+    );
+    assertEquals(pdfInline.status, 200);
+    assert((pdfInline.headers.get("content-disposition") ?? "").startsWith("inline;"));
+    assertEquals(pdfInline.headers.get("content-type"), "application/pdf");
+    assertEquals(
+        pdfInline.headers.get("content-security-policy"),
+        "default-src 'none'; object-src 'self'; frame-ancestors 'self'",
+    );
+    await pdfInline.arrayBuffer();
+
+    // Inline NOT allowed for ZIP — forced back to attachment with sandbox CSP
+    const zipInline = await env.req(
+        `/api/documents/${doc.id}/assets/${zip.assetId}?disposition=inline`,
+    );
+    assertEquals(zipInline.status, 200);
+    assert((zipInline.headers.get("content-disposition") ?? "").startsWith("attachment;"));
+    assertEquals(zipInline.headers.get("content-type"), "application/octet-stream");
+    assertEquals(zipInline.headers.get("content-security-policy"), "sandbox");
+    await zipInline.arrayBuffer();
+
+    // List endpoint scoped to owner and filtered by kind
+    const listRes = await env.ok<{ items: DocumentAssetDto[] }>(
+        `/api/documents/${doc.id}/assets?kind=file`,
+    );
+    assertEquals(listRes.items.length, 2);
+    assertEquals(
+        await env.status(`/api/documents/${doc.id}/assets?kind=file`, "GET", undefined, 1),
+        404,
+    );
+
+    // Attachment link in body blocks deletion
+    const patched = await env.patchDoc(doc.id, {
+        version: doc.version,
+        body: `[季度复盘.pdf](asset://${pdf.assetId} "attachment")`,
+    });
+    assertEquals(
+        await env.status(`/api/documents/${doc.id}/assets/${pdf.assetId}`, "DELETE"),
+        400,
+    );
+    await env.patchDoc(doc.id, { version: patched.version, body: "removed" });
+    assertEquals(
+        await env.status(`/api/documents/${doc.id}/assets/${pdf.assetId}`, "DELETE"),
+        200,
+    );
+});
+
 Deno.test("Documents HTTP: home papers share nullable titles, metadata and account-isolated events", async () => {
     await using env = await openDocsHttp();
     const ownerStream = await env.req("/api/documents/events");

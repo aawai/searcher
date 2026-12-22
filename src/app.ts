@@ -25,8 +25,10 @@ import { registerPortabilityRoutes } from "./features/portability/portability.ro
 import { registerSystemRoutes } from "./features/system/system.route.ts";
 import { SystemService } from "./features/system/service.ts";
 import { SystemSettingsStore } from "./features/system/settings-store.ts";
+import { dirname, join } from "@std/path";
 import { WebAppIconService } from "./features/webapp-icons/service.ts";
 import { WallpaperService } from "./features/wallpaper/service.ts";
+import { DocumentAssetStore } from "./features/documents/asset-store.ts";
 import type { AppDeps, AppEnv } from "./serve/env.ts";
 import {
     PWA_ICONS_PATH,
@@ -142,10 +144,17 @@ export function createApp(
     if (!wallpaperService.store && deps.store) {
         wallpaperService.setStore(deps.store);
     }
+    const documentAssetStore = deps.documentAssets ??
+        new DocumentAssetStore(
+            deps.store.storagePath === ":memory:"
+                ? ":memory:"
+                : join(dirname(deps.store.storagePath), "document-assets"),
+        );
     const sharedDeps: AppDeps = {
         ...deps,
         wallpaper: wallpaperService,
         icons: deps.icons ?? new WebAppIconService(),
+        documentAssets: documentAssetStore,
         settings: settingsStore,
     };
     if (deps.ai && !deps.ai.icons && sharedDeps.icons) {
@@ -156,6 +165,7 @@ export function createApp(
         settingsStore,
         wallpaperService: sharedDeps.wallpaper,
         iconService: sharedDeps.icons,
+        documentAssetStore: sharedDeps.documentAssets,
         now: sharedDeps.now,
     });
     const app = new Hono<AppEnv>();
@@ -202,7 +212,9 @@ export function createApp(
         );
         c.header("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
         c.header("Cross-Origin-Resource-Policy", "same-origin");
-        c.header("Content-Security-Policy", await getCspHeader());
+        if (!c.res.headers.has("Content-Security-Policy")) {
+            c.header("Content-Security-Policy", await getCspHeader());
+        }
 
         const requestHost = c.req.header("host") ?? new URL(c.req.url).host;
         if (deps.auth.isSecureCookie(c.req.header("origin"), requestHost)) {
@@ -228,7 +240,7 @@ export function createApp(
     registerAvatarRoutes(routes, sharedDeps);
     registerUserRoutes(routes, sharedDeps);
     registerBookmarksRoutes(routes, sharedDeps);
-    registerDocumentsRoutes(routes, deps);
+    registerDocumentsRoutes(routes, sharedDeps);
     registerPreferencesRoutes(routes, sharedDeps);
     registerHomeRoutes(routes, sharedDeps);
     registerWallpaperRoutes(routes, sharedDeps);

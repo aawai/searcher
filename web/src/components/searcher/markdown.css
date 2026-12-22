@@ -178,6 +178,10 @@
             width: 100%;
             border-collapse: collapse;
         }
+        & table:not([data-has-colwidth="true"]) {
+            width: max-content;
+            min-width: 100%;
+        }
     }
     table {
         display: table;
@@ -206,8 +210,9 @@
     tbody tr:last-child td {
         border-bottom: 0;
     }
-    table:not([data-has-colwidth="true"]) :is(td, th) {
-        min-width: 72px;
+    table:not([data-has-colwidth="true"]) :is(td, th):not([colspan]) {
+        min-width: 80px;
+        max-width: 260px;
     }
     th {
         background: transparent;

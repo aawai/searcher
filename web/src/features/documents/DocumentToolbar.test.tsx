@@ -47,3 +47,27 @@ Deno.test("DocumentToolbar: active command buttons use ghost variant with aria-p
         assertEquals(boldBtn.classList.contains("button--ghost"), true);
         assertEquals(boldBtn.classList.contains("button--subtle"), false);
     }));
+
+Deno.test("DocumentToolbar: renders attachment upload button when handler provided without adding extra group dividers", () =>
+    withMounted(async ({ host, render, mustQuery }) => {
+        let clicked = 0;
+        await render(
+            <DocumentToolbar
+                {...noopProps}
+                onUploadAttachment={() => {
+                    clicked++;
+                }}
+            />,
+        );
+
+        assertEquals(
+            host.querySelectorAll(".document-editor-toolbar-group").length,
+            6,
+        );
+        const btn = mustQuery<HTMLButtonElement>(
+            'button[data-notes-action="upload-attachment"]',
+            host,
+        );
+        btn.click();
+        assertEquals(clicked, 1);
+    }));

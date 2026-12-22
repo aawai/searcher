@@ -74,7 +74,7 @@ Deno.test("notes unification upgrade keeps documents and removes legacy notes da
                         (SELECT count(*) FROM document_settings) AS settings,
                         (SELECT count(*) FROM document_assets) AS assets`,
                 ).all(),
-                [{ versions: 1, settings: 1, assets: 1 }],
+                [{ versions: 1, settings: 1, assets: 0 }],
             );
             assertEquals(
                 native.prepare("PRAGMA foreign_key_check").all(),

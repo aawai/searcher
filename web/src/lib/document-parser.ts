@@ -1,3 +1,5 @@
+import { tryParseLegacyOfficeTextToMarkdown } from "./legacy-office-parser.ts";
+
 type AnydocModule = typeof import("@firecrawl/anydoc-wasm");
 
 export const PARSEABLE_DOCUMENT_EXTENSIONS = [
@@ -222,6 +224,10 @@ async function parseInMainThread(
     bytes: Uint8Array,
     fileName: string,
 ): Promise<string> {
+    const legacyText = tryParseLegacyOfficeTextToMarkdown(bytes, fileName);
+    if (legacyText !== null) {
+        return legacyText;
+    }
     let mod: AnydocModule;
     try {
         mod = await loadAnydocMainThread();

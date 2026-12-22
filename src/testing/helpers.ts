@@ -7,6 +7,7 @@ import { migrateDatabase } from "../db/migrate.ts";
 import { users } from "../db/schema.ts";
 import { AuthService, SESSION_COOKIE_NAME } from "../features/auth/service.ts";
 import { SystemSettingsStore } from "../features/system/settings-store.ts";
+import { DocumentAssetStore } from "../features/documents/asset-store.ts";
 import type { AppDeps, AppEnv } from "../serve/env.ts";
 
 export const TEST_ORIGIN = "http://localhost:8000";
@@ -273,6 +274,11 @@ export async function createTestApp(
     const auth = options.auth ??
         new AuthService({ store, origin, now: options.now });
     const settings = options.settings ?? new SystemSettingsStore(":memory:");
+    const tempAssetsDir = options.documentAssets
+        ? null
+        : await Deno.makeTempDir({ prefix: "searcher-test-doc-assets-" });
+    const documentAssets = options.documentAssets ??
+        new DocumentAssetStore(tempAssetsDir!);
     const app = createApp(
         {
             store,
@@ -280,6 +286,7 @@ export async function createTestApp(
             origin,
             wallpaper: options.wallpaper,
             icons: options.icons,
+            documentAssets,
             settings,
             ai: options.ai,
             now: options.now,
@@ -351,7 +358,14 @@ export async function createTestApp(
         registerUser,
         request,
         ok,
-        close: () => store.close(),
+        close: async () => {
+            await store.close();
+            if (tempAssetsDir) {
+                await Deno.remove(tempAssetsDir, { recursive: true }).catch(
+                    () => {},
+                );
+            }
+        },
     };
 }
 

@@ -30,6 +30,30 @@ import {
     MIN_IMAGE_WIDTH,
     normalizeImageWidth,
 } from "../../components/searcher/resizable-image-remark.ts";
+import {
+    DOCUMENT_IMAGE_MIME_TYPES,
+    isAllowedAttachmentExtension,
+} from "@shared/document-attachments.ts";
+import type { DocumentAssetDto } from "@shared/documents.ts";
+import { DOCUMENT_ATTACHMENT_MAX_BYTES } from "@shared/documents.ts";
+import {
+    createDocumentAttachmentPlugin,
+    documentAttachmentNode,
+    findDocumentAttachmentPosByAssetId,
+    insertExistingDocumentAttachment,
+    overlaySyncTriggerKey,
+    remarkDocumentAttachmentPlugin,
+    renameDocumentAttachmentNode,
+    uploadAndInsertDocumentAttachment,
+} from "./editor-attachment-extension.ts";
+
+export {
+    findDocumentAttachmentPosByAssetId,
+    insertExistingDocumentAttachment,
+    overlaySyncTriggerKey,
+    renameDocumentAttachmentNode,
+    uploadAndInsertDocumentAttachment,
+};
 
 export const EXACT_PAGEBREAK = "<!-- pagebreak -->";
 export const VALID_IMAGE_MIME_TYPES: Record<string, true> = {
@@ -42,6 +66,8 @@ export const MAX_DOCUMENT_ASSET_BYTES = 10 * 1024 * 1024; // 10 MiB limit
 export interface DocumentExtensionOptions {
     documentId: string;
     onUpload: (file: File) => Promise<string>;
+    onUploadAttachment?: (file: File) => Promise<DocumentAssetDto>;
+    getAssetMeta?: (assetId: string) => DocumentAssetDto | undefined;
     onError: (message: string) => void;
     onToolbarStateChange?: (view: EditorView) => void;
     onKeyDown?: (view: EditorView, event: KeyboardEvent) => boolean;
@@ -147,7 +173,14 @@ function createDocumentToolbarStatePlugin(
     onToolbarStateChange: (view: EditorView) => void,
 ): MilkdownPlugin {
     return $prose(() =>
-        new Plugin({
+        new Plugin<number>({
+            key: overlaySyncTriggerKey,
+            state: {
+                init: () => 0,
+                apply(tr, value) {
+                    return tr.getMeta(overlaySyncTriggerKey) ? value + 1 : value;
+                },
+            },
             view(view) {
                 onToolbarStateChange(view);
                 return {
@@ -159,11 +192,18 @@ function createDocumentToolbarStatePlugin(
                             columnResizingPluginKey.getState(view.state)
                                 ?.dragging,
                         );
+                        const prevTrigger = overlaySyncTriggerKey.getState(
+                            prev,
+                        );
+                        const nextTrigger = overlaySyncTriggerKey.getState(
+                            view.state,
+                        );
                         if (
                             view.state.selection.eq(prev.selection) &&
                             view.state.doc.eq(prev.doc) &&
                             view.state.storedMarks === prev.storedMarks &&
-                            prevDragging === nextDragging
+                            prevDragging === nextDragging &&
+                            prevTrigger === nextTrigger
                         ) return;
                         onToolbarStateChange(view);
                     },
@@ -247,9 +287,12 @@ export class DocumentImageView implements NodeView {
         const pos = this.getPos();
         if (typeof pos !== "number" || this.view.isDestroyed) return;
         try {
-            const tr = this.view.state.tr.setSelection(
-                NodeSelection.create(this.view.state.doc, pos),
-            );
+            const tr = this.view.state.tr
+                .setSelection(
+                    NodeSelection.create(this.view.state.doc, pos),
+                )
+                .setMeta(overlaySyncTriggerKey, true)
+                .setMeta("addToHistory", false);
             this.view.dispatch(tr);
             this.view.focus();
         } catch {
@@ -606,7 +649,7 @@ async function uploadAndInsertFile(
     return true;
 }
 
-function handleTransferredImages(
+function handleTransferredFiles(
     view: EditorView,
     event: Event,
     fileList: FileList | null | undefined,
@@ -614,13 +657,51 @@ function handleTransferredImages(
     to: number,
     options: DocumentExtensionOptions,
 ): boolean {
-    const images = Array.from(fileList ?? []).filter((f) =>
-        f.type.startsWith("image/")
-    );
-    if (images.length === 0) return false;
+    const files = Array.from(fileList ?? []);
+    if (files.length === 0) return false;
+
+    const images: File[] = [];
+    const attachments: File[] = [];
+    const rejected: File[] = [];
+
+    for (const file of files) {
+        const mime = (file.type ?? "").toLowerCase();
+        if (DOCUMENT_IMAGE_MIME_TYPES[mime] || (mime.startsWith("image/") && mime !== "image/svg+xml")) {
+            images.push(file);
+            continue;
+        }
+        if (options.onUploadAttachment) {
+            if (isAllowedAttachmentExtension(file.name)) {
+                attachments.push(file);
+            } else {
+                rejected.push(file);
+            }
+        }
+    }
+
+    if (images.length === 0 && attachments.length === 0 && rejected.length === 0) {
+        return false;
+    }
+
     event.preventDefault();
+    for (const file of rejected) {
+        options.onError(`不支持上传文件：${file.name}`);
+    }
     for (const file of images) {
         void uploadAndInsertFile(view, file, from, to, options);
+    }
+    if (options.onUploadAttachment) {
+        for (const file of attachments) {
+            if (file.size > DOCUMENT_ATTACHMENT_MAX_BYTES) {
+                options.onError(`附件 ${file.name} 超过 25 MB 上限`);
+                continue;
+            }
+            void uploadAndInsertDocumentAttachment(view, file, to, {
+                getDocumentId: () => options.documentId,
+                onUploadAttachment: options.onUploadAttachment,
+                onError: options.onError,
+            });
+        }
     }
     return true;
 }
@@ -654,7 +735,7 @@ export function createDocumentImageUploadPlugin(
             },
             props: {
                 handlePaste: (view, event) =>
-                    handleTransferredImages(
+                    handleTransferredFiles(
                         view,
                         event,
                         event.clipboardData?.files,
@@ -668,7 +749,7 @@ export function createDocumentImageUploadPlugin(
                         left: event.clientX,
                         top: event.clientY,
                     })?.pos ?? view.state.selection.from;
-                    return handleTransferredImages(
+                    return handleTransferredFiles(
                         view,
                         event,
                         event.dataTransfer?.files,
@@ -889,6 +970,55 @@ export function insertMarkdownAfterBlock(
 }
 
 /**
+ * Inserts parsed Markdown as closed block(s) immediately after the top-level block
+ * node located at `blockPos` (ideal for atomic nodes like `document_attachment`).
+ */
+export function insertMarkdownBlockAfterPos(
+    handle: MarkdownEditorHandle,
+    blockPos: number,
+    markdown: string,
+): boolean {
+    if (!handle?.view || isEditorDead(handle.view)) return false;
+    const { view } = handle;
+    const safeBlockPos = Math.max(
+        0,
+        Math.min(view.state.doc.content.size, blockPos),
+    );
+    const node = view.state.doc.nodeAt(safeBlockPos);
+    if (!node) return insertMarkdownAfterBlock(handle, safeBlockPos, markdown);
+    const $pos = view.state.doc.resolve(safeBlockPos);
+    const insertPos = $pos.depth === 0
+        ? Math.min(view.state.doc.content.size, safeBlockPos + node.nodeSize)
+        : Math.min(view.state.doc.content.size, $pos.after(1));
+
+    try {
+        const slice = parseMarkdownToSlice(handle, markdown, true);
+        if (slice) {
+            view.dispatch(
+                view.state.tr.replaceRange(insertPos, insertPos, slice)
+                    .scrollIntoView(),
+            );
+            return true;
+        }
+    } catch {
+        // Fall through to plain-text paragraph insertion.
+    }
+
+    const paragraphType = view.state.schema.nodes.paragraph;
+    if (paragraphType) {
+        const para = paragraphType.create(
+            null,
+            markdown ? view.state.schema.text(markdown) : undefined,
+        );
+        view.dispatch(
+            view.state.tr.insert(insertPos, para).scrollIntoView(),
+        );
+        return true;
+    }
+    return false;
+}
+
+/**
  * Appends parsed Markdown as closed block(s) at the end of the document in a single
  * ProseMirror transaction so Mod+Z undoes it cleanly without resetting editor history.
  */
@@ -988,8 +1118,14 @@ export function createDocumentExtensions(
         taskListControls,
         ...remarkPageBreakPlugin,
         pagebreakNode,
+        ...remarkDocumentAttachmentPlugin,
+        documentAttachmentNode,
         trailingPageBreakNormalizerPlugin,
         createDocumentImageNodeViewPlugin(() => options.documentId),
+        createDocumentAttachmentPlugin({
+            getDocumentId: () => options.documentId,
+            getAssetMeta: options.getAssetMeta,
+        }),
         createDocumentImageUploadPlugin(options),
         codeBlockViewPlugin,
         codeBlockHighlightPlugin,

@@ -129,7 +129,7 @@ Deno.test("documentPlainText and documentSnippet - preserve image reference alt 
     }
 });
 
-Deno.test("documentAssetReferences - extracts direct/ref/case-insensitive/nested images and ignores code/text/links", () => {
+Deno.test("documentAssetReferences - extracts direct/ref/case-insensitive/nested images and attachment links while ignoring code/text", () => {
     const cases: [string, string[]][] = [
         [
             [
@@ -146,9 +146,10 @@ Deno.test("documentAssetReferences - extracts direct/ref/case-insensitive/nested
                 '```ts\nconst img = "asset://uuid-code-block";\n```',
                 "Inline code `asset://uuid-inline-code`.",
                 "Standard link: [Click here](asset://uuid-link)\nReference link: [Click ref][link-ref]",
+                '[Attachment card](asset://uuid-att "attachment")',
                 "[link-ref]: asset://uuid-link-def\nExternal image: ![External](https://example.com/pic.png)",
             ].join("\n\n"),
-            [],
+            ["uuid-link", "uuid-att", "uuid-link-def"],
         ],
         [
             "![My Image][MY-FIG]\n\n[my-fig]: asset://case-insensitive-id",

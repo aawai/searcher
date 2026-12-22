@@ -288,3 +288,150 @@ Deno.test("assets: trash retention vs permanent deletion cascade", async () => {
     );
     assertEquals(remaining.length, 0);
 });
+
+Deno.test("assets: generic file attachments validate magic bytes, block dangerous types, list referenced state, and delete cleanly", async () => {
+    await using ctx = await openDocsStore();
+    await seedUsers(ctx.store, ["user-1"]);
+    await insertTestDoc(ctx.store, { id: "doc-files", userId: "user-1" });
+    const service = new DocumentAssetsService(ctx.store, () => 12_000);
+
+    const pdfBytes = new TextEncoder().encode("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n");
+    const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+    const txtBytes = new TextEncoder().encode("meeting notes line 1\nline 2");
+
+    const pdf = await service.upload("user-1", "doc-files", {
+        bytes: pdfBytes,
+        mimeType: "application/pdf",
+        originalName: "Q4 复盘.pdf",
+    });
+    assertEquals(pdf.kind, "file");
+    assertEquals(pdf.mimeType, "application/pdf");
+
+    const docx = await service.upload("user-1", "doc-files", {
+        bytes: zipBytes,
+        mimeType: "application/octet-stream",
+        originalName: "proposal.docx",
+    });
+    assertEquals(docx.kind, "file");
+    assertEquals(
+        docx.mimeType,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+
+    const txt = await service.upload("user-1", "doc-files", {
+        bytes: txtBytes,
+        mimeType: "text/plain",
+        originalName: "notes.txt",
+    });
+    assertEquals(txt.kind, "file");
+
+    // DB stores fs: storageRef (no data BLOB column)
+    const [dbRow] = await ctx.store.run((db) =>
+        db.select().from(documentAssets).where(eq(documentAssets.id, pdf.assetId))
+    );
+    assertEquals("data" in dbRow, false);
+    assertEquals(dbRow.storageRef, `fs:${pdf.assetId}.bin`);
+
+    // Dangerous & mismatched files rejected
+    const badCases: UploadAssetInput[] = [
+        { bytes: new TextEncoder().encode("<svg></svg>"), mimeType: "image/svg+xml", originalName: "xss.svg" },
+        { bytes: new TextEncoder().encode("<script>alert(1)</script>"), mimeType: "text/html", originalName: "evil.html" },
+        { bytes: new TextEncoder().encode("MZ...."), mimeType: "application/octet-stream", originalName: "run.exe" },
+        { bytes: new TextEncoder().encode("not a pdf"), mimeType: "application/pdf", originalName: "fake.pdf" },
+        { bytes: new Uint8Array([0x00, 0x01, 0x02, 0x03]), mimeType: "text/plain", originalName: "binary.txt" },
+    ];
+    for (const input of badCases) {
+        await assertRejects(
+            () => service.upload("user-1", "doc-files", input),
+            DocumentValidationError,
+        );
+    }
+
+    // List reflects referencedInBody
+    await ctx.store.run((db) =>
+        db.update(documents)
+            .set({ currentBody: `[Q4 复盘.pdf](asset://${pdf.assetId} "attachment")` })
+            .where(eq(documents.id, "doc-files"))
+    );
+    const listed = await service.list("user-1", "doc-files", { kind: "file" });
+    assertEquals(listed.length, 3);
+    assertEquals(listed.find((a) => a.assetId === pdf.assetId)?.referencedInBody, true);
+    assertEquals(listed.find((a) => a.assetId === docx.assetId)?.referencedInBody, false);
+
+    // Referenced attachment cannot be deleted
+    await assertRejects(
+        () => service.delete("user-1", "doc-files", pdf.assetId),
+        DocumentValidationError,
+        "该附件正在被笔记正文引用",
+    );
+
+    // Unreferenced attachment can be deleted
+    await service.delete("user-1", "doc-files", docx.assetId);
+    assertEquals(await service.assetStore.readBytes(`fs:${docx.assetId}.bin`), null);
+
+    // Stream read works
+    const streamed = await service.readStream("user-1", "doc-files", txt.assetId);
+    assertEquals(
+        new Uint8Array(await new Response(streamed.stream).arrayBuffer()),
+        txtBytes,
+    );
+});
+
+Deno.test("assets: legacy Office variants (SpreadsheetML XML, HTML table .xls, renamed OOXML, RTF .doc) accepted while spoofed executables rejected", async () => {
+    await using ctx = await openDocsStore();
+    await seedUsers(ctx.store, ["user-1"]);
+    await insertTestDoc(ctx.store, { id: "doc-office", userId: "user-1" });
+    const service = new DocumentAssetsService(ctx.store, () => 15_000);
+    const enc = new TextEncoder();
+
+    const xmlXls = enc.encode(
+        '<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"></Workbook>',
+    );
+    const xmlXlsBom = new Uint8Array([0xef, 0xbb, 0xbf, ...xmlXls]);
+    const htmlXls = enc.encode("<table><tr><td>A</td></tr></table>");
+    const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+    const rtfDoc = enc.encode("{\\rtf1\\ansi hello}");
+
+    for (
+        const [bytes, mimeType, originalName] of [
+            [xmlXls, "application/vnd.ms-excel", "提成预估报表_演示数据.xls"],
+            [xmlXlsBom, "application/vnd.ms-excel", "bom_report.xls"],
+            [htmlXls, "application/vnd.ms-excel", "export.xls"],
+            [zipBytes, "application/vnd.ms-excel", "renamed_xlsx.xls"],
+            [rtfDoc, "application/msword", "legacy.doc"],
+        ] as const
+    ) {
+        const dto = await service.upload("user-1", "doc-office", {
+            bytes,
+            mimeType,
+            originalName,
+        });
+        assertEquals(dto.kind, "file");
+        assertEquals(dto.originalName, originalName);
+    }
+
+    for (
+        const bad of [
+            {
+                bytes: new Uint8Array([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00]),
+                mimeType: "application/vnd.ms-excel",
+                originalName: "malware.xls",
+            },
+            {
+                bytes: enc.encode("just random plain text"),
+                mimeType: "application/vnd.ms-excel",
+                originalName: "fake.xls",
+            },
+            {
+                bytes: enc.encode("hello"),
+                mimeType: "text/plain",
+                originalName: `${"a".repeat(252)}.txt`,
+            },
+        ]
+    ) {
+        await assertRejects(
+            () => service.upload("user-1", "doc-office", bad),
+            DocumentValidationError,
+        );
+    }
+});

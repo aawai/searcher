@@ -12,13 +12,15 @@ import {
 import * as v from "@valibot/valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import {
-    DOCUMENT_ASSET_MAX_BYTES,
+    DOCUMENT_ATTACHMENT_MAX_BYTES,
     DOCUMENT_BODY_MAX_LENGTH,
     DOCUMENT_PAGE_DEFAULT_LIMIT,
     DOCUMENT_PAGE_MAX_LIMIT,
     DOCUMENT_TITLE_MAX_LENGTH,
+    type DocumentAssetKind,
     type DocumentScope,
 } from "../../shared/documents.ts";
+import { isHttpInlineDispositionAllowed } from "../../shared/document-attachments.ts";
 import { DocumentAssetsService } from "./assets.ts";
 import {
     DocumentConflictError,
@@ -154,13 +156,37 @@ function noContent(
     });
 }
 
+function buildContentDisposition(
+    disposition: "inline" | "attachment",
+    originalName: string,
+): string {
+    const cleaned = originalName
+        .replace(/[\r\n\0]/g, " ")
+        .replace(/[/\\]/g, "_")
+        .trim() || "attachment";
+    const asciiFallback = cleaned
+        .replace(/[^\x20-\x7e]/g, "_")
+        .replace(/["\\;]/g, "_");
+    const encoded = encodeURIComponent(cleaned)
+        .replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+    return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
 export function registerDocumentsRoutes(
     routes: Routes<AppEnv>,
     deps: AppDeps,
 ): void {
-    const documents = new DocumentsService(deps.store, deps.now);
+    const documents = new DocumentsService(
+        deps.store,
+        deps.now,
+        deps.documentAssets,
+    );
     const notebooks = new DocumentNotebooksService(deps.store, deps.now);
-    const assets = new DocumentAssetsService(deps.store, deps.now);
+    const assets = new DocumentAssetsService(
+        deps.store,
+        deps.now,
+        deps.documentAssets,
+    );
     const settings = new DocumentSettingsService(deps.store, deps.now);
 
     routes.get("/api/documents/events", (c) => {
@@ -395,6 +421,21 @@ export function registerDocumentsRoutes(
         (c, data) => ok(c, (u) => settings.update(u, data.id, data)),
     );
 
+    routes.get(
+        "/api/documents/:id/assets",
+        validator({
+            ...entityParam,
+            ...queryFields({
+                kind: v.optional(v.picklist(["image", "file"])),
+            }),
+        }),
+        (c, data) =>
+            ok(c, async (u) => ({
+                items: await assets.list(u, data.id, {
+                    kind: data.kind as DocumentAssetKind | undefined,
+                }),
+            })),
+    );
     routes.post(
         "/api/documents/:id/assets",
         validator(entityParam),
@@ -403,36 +444,71 @@ export function registerDocumentsRoutes(
                 const body = await c.req.parseBody();
                 const file = body.file;
                 if (!(file instanceof File)) {
-                    return c.fail(400, "请选择要上传的图片文件");
+                    return c.fail(400, "请选择要上传的文件");
                 }
-                if (file.size > DOCUMENT_ASSET_MAX_BYTES) {
-                    return c.fail(400, "笔记图片超过 10 MB 上限");
+                if (file.size > DOCUMENT_ATTACHMENT_MAX_BYTES) {
+                    return c.fail(400, "上传文件超过 25 MB 上限");
                 }
+                const rawKind = body.kind;
+                const kind: DocumentAssetKind | undefined =
+                    rawKind === "image" || rawKind === "file"
+                        ? rawKind
+                        : undefined;
                 return c.success(
                     await assets.upload(c.get("user").id, data.id, {
                         bytes: new Uint8Array(await file.arrayBuffer()),
                         mimeType: file.type,
                         originalName: file.name,
+                        kind,
                     }),
                 );
             }),
     );
     routes.get(
         "/api/documents/:id/assets/:assetId",
-        validator(assetParam),
+        validator({
+            ...assetParam,
+            ...queryFields({
+                disposition: v.optional(v.picklist(["inline", "attachment"])),
+            }),
+        }),
         (c, data) =>
             documentResponse(c, async () => {
-                const result = await assets.read(
+                const result = await assets.readStream(
                     c.get("user").id,
                     data.id,
                     data.assetId,
                 );
-                return new Response(result.bytes, {
+                if (result.asset.kind === "image") {
+                    return new Response(result.stream, {
+                        headers: {
+                            "Content-Type": result.asset.mimeType,
+                            "Content-Length": String(result.asset.byteSize),
+                            "Cache-Control": "no-store",
+                            "X-Content-Type-Options": "nosniff",
+                        },
+                    });
+                }
+                const allowInline = data.disposition === "inline" &&
+                    isHttpInlineDispositionAllowed(result.asset.mimeType);
+                const disposition = allowInline ? "inline" : "attachment";
+                const csp = allowInline &&
+                        result.asset.mimeType === "application/pdf"
+                    ? "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
+                    : "sandbox";
+                return new Response(result.stream, {
                     headers: {
-                        "Content-Type": result.asset.mimeType,
+                        "Content-Type": allowInline
+                            ? result.asset.mimeType
+                            : "application/octet-stream",
                         "Content-Length": String(result.asset.byteSize),
-                        "Cache-Control": "no-store",
+                        "Content-Disposition": buildContentDisposition(
+                            disposition,
+                            result.asset.originalName,
+                        ),
+                        "Cache-Control": "private, no-store",
                         "X-Content-Type-Options": "nosniff",
+                        "Content-Security-Policy": csp,
                     },
                 });
             }),

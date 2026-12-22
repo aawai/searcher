@@ -331,6 +331,7 @@ Deno.test("applyTableColumnWidthLayout restores pixel total width when switching
         async ({ root, setMode }) => {
             const table = root.querySelector("table") as HTMLTableElement;
             const cols = table.querySelectorAll("col");
+            assertEquals(table.getAttribute("data-colwidth-mode"), null);
             assertEquals(table.style.width, "100%");
             assertEquals((cols[0] as HTMLElement).style.width, "37.50%");
             assertEquals((cols[1] as HTMLElement).style.width, "62.50%");
@@ -338,9 +339,60 @@ Deno.test("applyTableColumnWidthLayout restores pixel total width when switching
             const continuousSnapshot = waiter.waitForNextSnapshot();
             setMode("continuous");
             assertEquals((await continuousSnapshot).mode, "continuous");
+            assertEquals(table.getAttribute("data-colwidth-mode"), "all");
             assertEquals(table.style.width, "800px");
             assertEquals((cols[0] as HTMLElement).style.width, "300px");
             assertEquals((cols[1] as HTMLElement).style.width, "500px");
+        },
+        { onLayout: waiter.onLayout },
+    );
+});
+
+Deno.test("applyTableColumnWidthLayout distinguishes partial colwidth and clears mode when reset", () => {
+    const waiter = createSnapshotWaiter();
+    return withPaginationEditor(
+        [
+            "<table>",
+            '<colgroup><col style="width: 320px" /><col /><col /></colgroup>',
+            "<tbody>",
+            "<tr><th>A</th><th>B</th><th>C</th></tr>",
+            "<tr><td>1</td><td>2</td><td>3</td></tr>",
+            "</tbody>",
+            "</table>",
+        ].join("\n"),
+        async ({ root, setMode }) => {
+            const table = root.querySelector("table") as HTMLTableElement;
+            const cols = table.querySelectorAll("col");
+            assertEquals(table.getAttribute("data-colwidth-mode"), null);
+            assertEquals(table.style.width, "100%");
+
+            const continuousSnapshot = waiter.waitForNextSnapshot();
+            setMode("continuous");
+            assertEquals((await continuousSnapshot).mode, "continuous");
+            assertEquals(table.getAttribute("data-colwidth-mode"), "partial");
+            assertEquals(table.style.width, "");
+            assertEquals(table.style.minWidth, "max(100%, 512px)");
+            assertEquals((cols[0] as HTMLElement).style.width, "320px");
+            assertEquals((cols[1] as HTMLElement).style.width, "");
+
+            const pageSnapshot = waiter.waitForNextSnapshot();
+            setMode("page");
+            assertEquals((await pageSnapshot).mode, "page");
+            assertEquals(table.getAttribute("data-colwidth-mode"), null);
+            assertEquals(table.style.width, "100%");
+            assertEquals(table.style.minWidth, "");
+
+            // Clearing colwidth annotations removes data-colwidth-mode and inline widths.
+            cols.forEach((col) => col.removeAttribute("data-col-width"));
+            const resetSnapshot = waiter.waitForNextSnapshot();
+            setMode("continuous");
+            assertEquals((await resetSnapshot).mode, "continuous");
+            assertEquals(table.getAttribute("data-colwidth-mode"), null);
+            assertEquals(table.style.width, "");
+            assertEquals(table.style.minWidth, "");
+            cols.forEach((col) =>
+                assertEquals((col as HTMLElement).style.width, "")
+            );
         },
         { onLayout: waiter.onLayout },
     );

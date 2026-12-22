@@ -88,6 +88,7 @@ export function applyTableColumnWidthLayout(
         normalizeTableColWidth(col.getAttribute("data-col-width"))
     );
     if (!widths.some((w) => w !== null)) {
+        table.removeAttribute("data-colwidth-mode");
         table.style.width = "";
         table.style.minWidth = "";
         cols.forEach((col) => {
@@ -100,6 +101,7 @@ export function applyTableColumnWidthLayout(
         const weights = widths.map((w) => w ?? defaultCellMinWidth);
         const total = weights.reduce((sum, w) => sum + w, 0);
         if (total <= 0) return;
+        table.removeAttribute("data-colwidth-mode");
         table.style.width = "100%";
         table.style.minWidth = "";
         cols.forEach((col, i) => {
@@ -122,11 +124,13 @@ export function applyTableColumnWidthLayout(
         }
     });
     if (fixedAll) {
+        table.setAttribute("data-colwidth-mode", "all");
         table.style.width = `${totalWidth}px`;
         table.style.minWidth = "";
     } else {
+        table.setAttribute("data-colwidth-mode", "partial");
         table.style.width = "";
-        table.style.minWidth = `${totalWidth}px`;
+        table.style.minWidth = `max(100%, ${totalWidth}px)`;
     }
 }
 

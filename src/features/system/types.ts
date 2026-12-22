@@ -65,5 +65,6 @@ export interface BackupManifest {
     assets: {
         wallpapersCount: number;
         iconsCount: number;
+        documentAssetsCount?: number;
     };
 }

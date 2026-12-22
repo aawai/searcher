@@ -86,8 +86,40 @@
             font-size: var(--font-metadata-size);
             font-weight: var(--font-label-weight);
         }
-        & :is(tr, img) {
+        & :is(tr, img, .document-attachment-card) {
             break-inside: avoid;
+        }
+        & .document-attachment-card {
+            display: flex;
+            align-items: center;
+            gap: var(--space-2);
+            margin-block: var(--space-2);
+            padding: var(--space-2) var(--space-3);
+            border: 1px solid var(--border-document-print);
+            border-radius: var(--radius-sm);
+            background: var(--surface-document-print-soft);
+            color: var(--foreground-document-print);
+            box-shadow: none;
+        }
+        & .document-attachment-card__icon {
+            background: transparent;
+            color: var(--foreground-document-print);
+            border: 1px solid var(--border-document-print);
+        }
+        & .document-attachment-card__body {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+        & .document-attachment-card__name {
+            font-weight: var(--font-label-weight);
+            font-size: var(--font-body-size);
+            color: var(--foreground-document-print);
+        }
+        & .document-attachment-card__meta {
+            font-size: var(--font-metadata-size);
+            color: var(--foreground-document-print);
+            opacity: 0.72;
         }
         & img {
             max-width: 100%;

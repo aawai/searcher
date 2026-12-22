@@ -19,6 +19,8 @@ import {
     remarkSafeTextStyle,
 } from "./text-style-remark.ts";
 
+import { isSafeDocumentAssetId } from "@shared/document-attachments.ts";
+
 const noteSanitizeSchema = {
     ...defaultSchema,
     tagNames: [...(defaultSchema.tagNames ?? []), "colgroup", "col"],
@@ -53,11 +55,67 @@ const noteSanitizeSchema = {
             "dataColorPreset",
             "dataBgPreset",
         ],
+        a: [
+            ...(defaultSchema.attributes?.a ?? []),
+            "download",
+            "dataAttachmentLink",
+            "dataInvalidAssetLink",
+        ],
     },
 };
 
+function remarkDocumentAssetLinks(documentId?: string) {
+    return () => (tree: unknown) => {
+        const encodedDocId = documentId ? encodeURIComponent(documentId) : "";
+        const walk = (node: unknown) => {
+            if (!node || typeof node !== "object") return;
+            const record = node as {
+                type?: string;
+                url?: string;
+                title?: string | null;
+                data?: { hProperties?: Record<string, unknown> };
+                children?: unknown[];
+            };
+            if (
+                record.type === "link" &&
+                typeof record.url === "string" &&
+                record.url.startsWith("asset://")
+            ) {
+                const rawId = record.url.slice("asset://".length).trim();
+                if (encodedDocId && isSafeDocumentAssetId(rawId)) {
+                    record.url = `/api/documents/${encodedDocId}/assets/${
+                        encodeURIComponent(rawId)
+                    }`;
+                    record.data = {
+                        ...(record.data ?? {}),
+                        hProperties: {
+                            ...(record.data?.hProperties ?? {}),
+                            download: "",
+                            dataAttachmentLink: "true",
+                        },
+                    };
+                } else {
+                    record.url = "#";
+                    record.data = {
+                        ...(record.data ?? {}),
+                        hProperties: {
+                            ...(record.data?.hProperties ?? {}),
+                            dataInvalidAssetLink: "true",
+                        },
+                    };
+                }
+            }
+            if (Array.isArray(record.children)) {
+                for (const child of record.children) walk(child);
+            }
+        };
+        walk(tree);
+    };
+}
+
 export interface NoteMarkdownProps {
     body?: string | null;
+    documentId?: string;
     /** Makes task checkboxes interactive; index is the task's position in the body. */
     onToggleTask?: (index: number, checked: boolean) => void;
     /** Tooltip for read-only task boxes, e.g. while the note is being edited. */
@@ -69,26 +127,66 @@ type MdProps<K extends keyof React.JSX.IntrinsicElements> =
     & { node?: unknown };
 
 export function NoteMarkdown(
-    { body, onToggleTask, taskLockedTitle }: NoteMarkdownProps,
+    { body, documentId, onToggleTask, taskLockedTitle }: NoteMarkdownProps,
 ): ReactNode {
     const latest = useRef({ onToggleTask, taskLockedTitle });
     latest.current = { onToggleTask, taskLockedTitle };
     // Stable renderer types preserve focused task controls across optimistic updates.
     const components = useMemo(() => ({
-        a: ({ href, children, onClick, node: _n, ...props }: MdProps<"a">) => (
-            <a
-                {...props}
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => {
-                    e.stopPropagation();
-                    onClick?.(e);
-                }}
-            >
-                {children}
-            </a>
-        ),
+        a: ({ href, children, onClick, node: _n, ...props }: MdProps<"a">) => {
+            const isInvalidAsset = Boolean(
+                (props as Record<string, unknown>)["data-invalid-asset-link"],
+            );
+            if (isInvalidAsset) {
+                return (
+                    <a
+                        {...props}
+                        href="#"
+                        aria-disabled="true"
+                        onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }}
+                    >
+                        {children}
+                    </a>
+                );
+            }
+            const isAttachment = Boolean(
+                (props as Record<string, unknown>)["data-attachment-link"],
+            );
+            if (isAttachment) {
+                return (
+                    <a
+                        {...props}
+                        href={href}
+                        download
+                        rel="noopener"
+                        className="markdown-attachment-link"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onClick?.(e);
+                        }}
+                    >
+                        {children}
+                    </a>
+                );
+            }
+            return (
+                <a
+                    {...props}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onClick?.(e);
+                    }}
+                >
+                    {children}
+                </a>
+            );
+        },
         pre: ({ children, node: _n, ...props }: MdProps<"pre">) => (
             <pre {...props} tabIndex={0} role="region" aria-label="代码块">
                 {children}
@@ -251,18 +349,23 @@ export function NoteMarkdown(
             );
         },
     }), []);
+    const remarkPlugins = useMemo(
+        () => [
+            remarkGfm,
+            remarkBreaks,
+            remarkSafeRichTable,
+            remarkSafeHtmlImage,
+            remarkSafeTextStyle,
+            remarkDocumentAssetLinks(documentId),
+        ],
+        [documentId],
+    );
     const content = body ?? "";
     if (!content) return null;
 
     return (
         <ReactMarkdown
-            remarkPlugins={[
-                remarkGfm,
-                remarkBreaks,
-                remarkSafeRichTable,
-                remarkSafeHtmlImage,
-                remarkSafeTextStyle,
-            ]}
+            remarkPlugins={remarkPlugins}
             rehypePlugins={[[rehypeSanitize, noteSanitizeSchema]]}
             components={components}
         >

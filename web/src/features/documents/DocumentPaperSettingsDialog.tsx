@@ -13,7 +13,10 @@ import {
     SettingsRow,
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
-import { DEFAULT_PAPER_SETTINGS } from "./paper.ts";
+import {
+    DEFAULT_PAPER_SETTINGS,
+    type UpdateDocumentSettingsInput,
+} from "./paper.ts";
 
 export interface DocumentPaperSettingsDialogProps {
     documentId: string;
@@ -21,6 +24,7 @@ export interface DocumentPaperSettingsDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onSaved: (settings: DocumentSettingsDto) => void;
+    onPreview?: (draft: UpdateDocumentSettingsInput | null) => void;
 }
 
 const MARGIN_PRESETS = [
@@ -58,6 +62,7 @@ export function DocumentPaperSettingsDialog({
     open,
     onOpenChange,
     onSaved,
+    onPreview,
 }: DocumentPaperSettingsDialogProps) {
     const [paperSize, setPaperSize] = useState<"a4" | "letter">(
         settings?.paperSize ?? DEFAULT_PAPER_SETTINGS.paperSize,
@@ -74,16 +79,60 @@ export function DocumentPaperSettingsDialog({
     );
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const wasOpenRef = useRef(false);
+    const dirtyRef = useRef(false);
+    const onPreviewRef = useRef(onPreview);
+    onPreviewRef.current = onPreview;
 
     useEffect(() => {
-        setPaperSize(settings?.paperSize ?? DEFAULT_PAPER_SETTINGS.paperSize);
-        setOrientation(
-            settings?.orientation ?? DEFAULT_PAPER_SETTINGS.orientation,
-        );
-        setMargins(marginsFrom(settings));
-        setInvalidSides([]);
-        setError(null);
-    }, [settings]);
+        const justOpened = open && !wasOpenRef.current;
+        wasOpenRef.current = open;
+        if (!open) {
+            dirtyRef.current = false;
+            return;
+        }
+        if (justOpened || !dirtyRef.current) {
+            setPaperSize(
+                settings?.paperSize ?? DEFAULT_PAPER_SETTINGS.paperSize,
+            );
+            setOrientation(
+                settings?.orientation ?? DEFAULT_PAPER_SETTINGS.orientation,
+            );
+            setMargins(marginsFrom(settings));
+            setInvalidSides([]);
+            setError(null);
+            dirtyRef.current = false;
+        }
+    }, [open, settings]);
+
+    useEffect(() => {
+        if (!open) {
+            onPreviewRef.current?.(null);
+            return;
+        }
+        if (
+            dirtyRef.current &&
+            isValidMargin(margins.top) &&
+            isValidMargin(margins.right) &&
+            isValidMargin(margins.bottom) &&
+            isValidMargin(margins.left)
+        ) {
+            onPreviewRef.current?.({
+                paperSize,
+                orientation,
+                marginTopMm: margins.top,
+                marginRightMm: margins.right,
+                marginBottomMm: margins.bottom,
+                marginLeftMm: margins.left,
+            });
+        }
+    }, [open, paperSize, orientation, margins]);
+
+    useEffect(() => {
+        return () => {
+            onPreviewRef.current?.(null);
+        };
+    }, []);
 
     const activePreset =
         MARGIN_PRESETS.find(({ mm }) =>
@@ -92,12 +141,14 @@ export function DocumentPaperSettingsDialog({
         )?.key ?? null;
 
     const applyPreset = (mm: number) => {
+        dirtyRef.current = true;
         setMargins({ top: mm, right: mm, bottom: mm, left: mm });
         setInvalidSides([]);
         setError(null);
     };
 
     const setMargin = (side: MarginSide, raw: string) => {
+        dirtyRef.current = true;
         const parsed = parseFloat(raw);
         setMargins((cur) => ({
             ...cur,
@@ -194,8 +245,10 @@ export function DocumentPaperSettingsDialog({
                                     aria-label="纸张规格"
                                     value={paperSize}
                                     disabled={submitting}
-                                    onValueChange={(next) =>
-                                        setPaperSize(next as "a4" | "letter")}
+                                    onValueChange={(next) => {
+                                        dirtyRef.current = true;
+                                        setPaperSize(next as "a4" | "letter");
+                                    }}
                                 >
                                     <RadioGroupItem value="a4">
                                         A4
@@ -212,10 +265,12 @@ export function DocumentPaperSettingsDialog({
                                     aria-label="版面方向"
                                     value={orientation}
                                     disabled={submitting}
-                                    onValueChange={(next) =>
+                                    onValueChange={(next) => {
+                                        dirtyRef.current = true;
                                         setOrientation(
                                             next as "portrait" | "landscape",
-                                        )}
+                                        );
+                                    }}
                                 >
                                     <RadioGroupItem value="portrait">
                                         纵向
