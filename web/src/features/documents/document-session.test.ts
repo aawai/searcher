@@ -1798,3 +1798,54 @@ Deno.test("updatePresentation serializes with save and does not clear existing c
     );
     assertEquals(errSession.getSnapshot().saveStatus, "error");
 });
+
+Deno.test("trash() clears dirty state, autosave timer, and draft so destroy() sends no 404 PATCH", async () => {
+    const calls: string[] = [];
+    const drafts = new MemoryDraftStorage();
+    drafts.setDirect(DRAFT_KEY, makeDraft({ title: "dirty", body: "local" }));
+    const events = createMockEvents();
+    const doc = makeDocumentDto({
+        id: "doc-1",
+        title: "v1",
+        body: "v1",
+        version: 3,
+    });
+    const session = createDocumentSession({
+        userId: "user-1",
+        documentId: "doc-1",
+        drafts,
+        events: events.events,
+        request: <T>(path: string, init?: RequestInit): Promise<T> => {
+            const method = init?.method ?? "GET";
+            calls.push(`${method} ${path}`);
+            if (method === "DELETE") {
+                return Promise.resolve(null as unknown as T);
+            }
+            return Promise.resolve(doc as unknown as T);
+        },
+    });
+    await session.load();
+    await withFakeTimers(async (timers) => {
+        session.edit({ body: "unsaved edit" });
+        assertEquals(session.getSnapshot().saveStatus, "dirty");
+        assertEquals(await session.trash(), true);
+        assertEquals(session.getSnapshot().saveStatus, "saved");
+        assertEquals(session.getSnapshot().draft, null);
+        assertEquals(drafts.hasKey(), false);
+        assertEquals(events.counts().unsubscribes, 1);
+
+        // Even after debounce window and destroy(), no PATCH or ghost draft occurs.
+        await timers.tick(AUTOSAVE_DEBOUNCE_MS + 100);
+        await session.destroy();
+        assertEquals(drafts.hasKey(), false);
+        assertEquals(
+            calls.filter((entry) => entry.startsWith("PATCH")).length,
+            0,
+        );
+        assertEquals(calls, [
+            "GET /api/documents/doc-1",
+            "GET /api/documents/doc-1",
+            "DELETE /api/documents/doc-1?version=3",
+        ]);
+    });
+});

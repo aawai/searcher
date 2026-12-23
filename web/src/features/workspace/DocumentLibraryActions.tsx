@@ -4,7 +4,6 @@ import {
     ArrowUp,
     Check,
     FolderInput,
-    MoreHorizontal,
     Pencil,
     Pin,
     Star,
@@ -19,14 +18,11 @@ import {
 import { api, json } from "../../lib/api.ts";
 import { Button } from "../../components/ui/button.tsx";
 import {
-    DropdownMenu,
-    DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuSeparator,
     DropdownMenuSub,
     DropdownMenuSubContent,
     DropdownMenuSubTrigger,
-    DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
 import {
     ContextMenuItem,
@@ -338,40 +334,6 @@ export function DocumentActionMenuItems(
                     </Item>
                 </>
             )}
-        </>
-    );
-}
-
-/** The visible ⋯ trigger of a list row. */
-export function DocumentLibraryActions(props: DocumentLibraryActionsProps) {
-    const actions = useDocumentActions(props);
-    const label = `文档操作：${props.item.displayTitle}`;
-    return (
-        <>
-            <DropdownMenu>
-                <DropdownMenuTrigger
-                    render={
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="documents-row-action"
-                            aria-label={label}
-                            title={label}
-                        >
-                            <MoreHorizontal className="icon-md" />
-                        </Button>
-                    }
-                    aria-label={label}
-                />
-                <DropdownMenuContent sideOffset={4}>
-                    <DocumentActionMenuItems
-                        actions={actions}
-                        menu="dropdown"
-                    />
-                </DropdownMenuContent>
-            </DropdownMenu>
-            {actions.dialogs}
         </>
     );
 }

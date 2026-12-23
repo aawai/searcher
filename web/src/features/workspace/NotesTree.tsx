@@ -57,7 +57,7 @@ class MousePenSensor extends PointerSensor {
 
 interface TreeContextValue {
     activeId: string | null;
-    selectedId: string | null;
+    currentId: string | null;
     activate: (entry: TreeEntry) => void;
     setActive: (id: string) => void;
     dragId: string | null;
@@ -71,21 +71,20 @@ export function NotesTree({
     label,
     entries,
     activeId,
-    selectedId,
+    currentId,
     onActiveChange,
     onToggle,
     onActivate,
     resolveDrop,
     onDrop,
     onDragHoverExpand,
-    onClearSelection,
     disabled = false,
     children,
 }: {
     label: string;
     entries: readonly TreeEntry[];
     activeId: string | null;
-    selectedId: string | null;
+    currentId: string | null;
     onActiveChange: (id: string) => void;
     onToggle: (id: string, expand: boolean) => void;
     onActivate: (entry: TreeEntry) => void;
@@ -96,7 +95,6 @@ export function NotesTree({
     ) => TreeDropResult;
     onDrop: (source: TreeEntry, target: TreeEntry, zone: TreeDropZone) => void;
     onDragHoverExpand: (entry: TreeEntry) => void;
-    onClearSelection: () => void;
     disabled?: boolean;
     children: (entry: TreeEntry) => ReactNode;
 }) {
@@ -261,7 +259,7 @@ export function NotesTree({
             <TreeContext.Provider
                 value={{
                     activeId,
-                    selectedId,
+                    currentId,
                     activate: onActivate,
                     setActive: onActiveChange,
                     dragId,
@@ -275,15 +273,8 @@ export function NotesTree({
                     data-notes-tree=""
                     aria-label={label}
                     {...focusContainer}
-                    className="documents-tree flex min-w-0 flex-col gap-1"
+                    className="documents-tree flex min-w-0 flex-col gap-0"
                     onKeyDown={onKeyDown}
-                    onClick={(event) => {
-                        if (
-                            !(event.target as HTMLElement).closest(
-                                "[data-tree-id]",
-                            )
-                        ) onClearSelection();
-                    }}
                 >
                     {visibleEntries.map((entry) => children(entry))}
                 </div>
@@ -328,23 +319,26 @@ export function NotesTree({
     );
 }
 
-/** One treeitem; with `menu` it is also the context-menu trigger and carries the visible ⋯. */
+/** One treeitem; with `menu` it is also the context-menu trigger and carries the hover/focus ⋯. */
 export function NotesTreeRow({
     entry,
     label,
     children,
     menu,
+    extraActions,
     actionLabel,
     after,
     disableDrag = false,
     onRenameShortcut,
 }: {
     entry: TreeEntry;
-    /** The treeitem's accessible name; its visible ⋯ keeps its own label. */
+    /** The treeitem's accessible name; its hover/focus ⋯ keeps its own label. */
     label: string;
     children: ReactNode;
     /** Items of the shared node menu; omitted for rows without actions. */
     menu?: (kind: "context" | "dropdown") => ReactNode;
+    /** Optional quick action controls rendered next to the ⋯ trigger (e.g. folder add note). */
+    extraActions?: ReactNode;
     actionLabel?: string;
     /** Rendered after the row, e.g. dialogs owned by the node. */
     after?: ReactNode;
@@ -373,7 +367,8 @@ export function NotesTreeRow({
     const touch = useRef<
         { x: number; y: number; time: number; moved: boolean } | null
     >(null);
-    const selected = tree.selectedId === entry.id;
+    const menuOpen = contextMenuOpen || dropdownMenuOpen;
+    const isCurrent = entry.kind === "note" && tree.currentId === entry.id;
     const isActive = tree.activeId === entry.id;
     const rowProps = {
         ref: setRowRef,
@@ -426,10 +421,12 @@ export function NotesTreeRow({
         },
         role: "treeitem",
         "aria-label": label,
-        className: "documents-tree-row relative flex min-w-0 cursor-pointer items-center gap-1 select-none",
+        className:
+            "documents-tree-row relative flex min-w-0 cursor-pointer items-center gap-[var(--space-1-5)] select-none",
         "data-tree-id": entry.id,
         "data-kind": entry.kind,
-        "data-selected": selected ? "" : undefined,
+        "data-current": isCurrent ? "" : undefined,
+        "data-menu-open": menuOpen ? "true" : undefined,
         "data-dragging": tree.dragId === entry.id ? "" : undefined,
         "data-drop-zone": tree.drop?.id === entry.id && tree.drop.valid
             ? tree.drop.zone
@@ -442,7 +439,8 @@ export function NotesTreeRow({
         "aria-setsize": entry.setSize,
         "aria-posinset": entry.posInSet,
         "aria-expanded": entry.expandable ? entry.expanded : undefined,
-        "aria-selected": selected,
+        "aria-current": isCurrent ? ("page" as const) : undefined,
+        "aria-selected": isCurrent,
         tabIndex: tree.activeId === entry.id ? 0 : -1,
         onFocus: (event: FocusEvent<HTMLElement>) => {
             if (event.target === event.currentTarget) tree.setActive(entry.id);
@@ -471,30 +469,40 @@ export function NotesTreeRow({
         },
     };
     const action = menu && (
-        <DropdownMenu
-            open={dropdownMenuOpen}
-            onOpenChange={setDropdownMenuOpen}
+        <div
+            className="documents-tree-actions flex flex-none items-center gap-0.5"
+            data-has-extra={extraActions ? "true" : undefined}
         >
-            <DropdownMenuTrigger
-                render={
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="documents-row-action documents-tree-action"
-                        data-tree-action=""
-                        tabIndex={isActive ? 0 : -1}
-                        aria-label={actionLabel}
-                        onClick={(event) => event.stopPropagation()}
-                    />
-                }
+            {extraActions}
+            <DropdownMenu
+                open={dropdownMenuOpen}
+                onOpenChange={(open) => {
+                    setDropdownMenuOpen(open);
+                    if (open) setContextMenuOpen(false);
+                }}
             >
-                <MoreHorizontal className="icon-md" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent aria-label={actionLabel}>
-                {menu("dropdown")}
-            </DropdownMenuContent>
-        </DropdownMenu>
+                <DropdownMenuTrigger
+                    render={
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="documents-row-action documents-tree-action"
+                            data-tree-action=""
+                            tabIndex={isActive ? 0 : -1}
+                            aria-label={actionLabel}
+                            onClick={(event) => event.stopPropagation()}
+                            onContextMenu={(event) => event.stopPropagation()}
+                        />
+                    }
+                >
+                    <MoreHorizontal className="icon-md" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent aria-label={actionLabel}>
+                    {menu("dropdown")}
+                </DropdownMenuContent>
+            </DropdownMenu>
+        </div>
     );
     if (!menu) {
         return (
@@ -509,7 +517,10 @@ export function NotesTreeRow({
             <ContextMenu
                 open={contextMenuOpen}
                 onOpenChange={(open) => {
-                    if (!open || !touch.current) setContextMenuOpen(open);
+                    if (!open || !touch.current) {
+                        setContextMenuOpen(open);
+                        if (open) setDropdownMenuOpen(false);
+                    }
                 }}
             >
                 <ContextMenuTrigger {...rowProps}>

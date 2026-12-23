@@ -8,12 +8,6 @@ import type {
 } from "./document-notebooks.ts";
 import type { TreeKeyItem } from "./tree-keyboard.ts";
 
-/** The selected notebook or open note, if any. */
-export type SidebarSelection =
-    | { kind: "notebook"; id: string }
-    | { kind: "note"; id: string }
-    | null;
-
 export interface CreateTarget {
     notebookId: string | null;
     /** Notes are never pinned to home on creation. */
@@ -27,20 +21,19 @@ const ROOT_CREATE_TARGET: CreateTarget = {
     notebookName: null,
 };
 
-/** Where 「新建文档」 lands: the selected folder, the selected document's folder, else the root. */
+/** Where 「新建文档」 lands: the currently open note's folder in tree mode, else the root. */
 export function resolveCreateTarget(input: {
-    selection: SidebarSelection;
+    activeNoteId: string | null;
     /** False in list mode (最近 / 收藏 / search). */
     treeMode: boolean;
     notebooks: readonly DocumentNotebookDto[];
     /** Notebook of a known note; undefined when the note is not known. */
     noteNotebookId: (noteId: string) => string | null | undefined;
 }): CreateTarget {
-    const { selection } = input;
-    if (!input.treeMode || !selection) return ROOT_CREATE_TARGET;
-    const notebookId = selection.kind === "notebook"
-        ? selection.id
-        : input.noteNotebookId(selection.id) ?? null;
+    if (!input.treeMode || input.activeNoteId === null) {
+        return ROOT_CREATE_TARGET;
+    }
+    const notebookId = input.noteNotebookId(input.activeNoteId) ?? null;
     const notebook = notebookId === null
         ? undefined
         : input.notebooks.find((item) => item.id === notebookId);
@@ -57,16 +50,6 @@ export function createTargetTitle(target: CreateTarget): string {
     return target.notebookName === null
         ? "新建文档"
         : `在“${target.notebookName}”中新建文档`;
-}
-
-/** 「新建文件夹」: a child of the selected root folder, otherwise a root; never a third level. */
-export function resolveNewNotebookParent(
-    selection: SidebarSelection,
-    notebooks: readonly DocumentNotebookDto[],
-): string | null {
-    if (selection?.kind !== "notebook") return null;
-    const notebook = notebooks.find((item) => item.id === selection.id);
-    return notebook?.parentId === null ? notebook.id : null;
 }
 
 export const ROOT_KEY = "root";

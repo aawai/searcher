@@ -98,7 +98,7 @@ async function openTreeFixture(options: BrowserContextOptions = DESKTOP) {
     };
 }
 
-Deno.test("笔记本树：结构、键盘、懒加载、根目录与图钉标记", async () => {
+Deno.test("笔记本树：结构、键盘、懒加载、根目录与收藏标记", async () => {
     await using fx = await openTreeFixture();
     const { page, ui } = fx;
     const listRequests: string[] = [];
@@ -128,12 +128,12 @@ Deno.test("笔记本树：结构、键盘、懒加载、根目录与图钉标记
     assertEquals(await ui.frame.getByRole("combobox").count(), 0);
     assertEquals(await ui.button("管理笔记本").count(), 0);
 
-    await ui.item("散记置顶，已收藏，已固定到首页").waitFor();
+    await ui.item("散记置顶，已收藏").waitFor();
     assertEquals(
         await ui.tree.getByRole("treeitem").evaluateAll((items) =>
             items.map((item) => item.getAttribute("aria-label"))
         ),
-        ["工作", "读书", "散记二", "散记置顶，已收藏，已固定到首页"],
+        ["工作", "读书", "散记二", "散记置顶，已收藏"],
     );
     assertEquals(
         listRequests.filter((s) => s.includes("scope=notebook")).length,
@@ -160,7 +160,7 @@ Deno.test("笔记本树：结构、键盘、懒加载、根目录与图钉标记
         const [key, expectedFocus] of [
             ["ArrowRight", "周报"],
             ["ArrowLeft", "工作"],
-            ["End", "散记置顶，已收藏，已固定到首页"],
+            ["End", "散记置顶，已收藏"],
             ["Home", "工作"],
         ] as const
     ) {
@@ -169,15 +169,17 @@ Deno.test("笔记本树：结构、键盘、懒加载、根目录与图钉标记
     }
     await page.keyboard.press("ArrowLeft");
     assertEquals(await expanded(ui.item("工作")), "false");
-    await page.keyboard.press("Enter"); // toggles and selects
+    await page.keyboard.press("Enter"); // toggles without taking active state
     assertEquals(await expanded(ui.item("工作")), "true");
-    await ui.selected("工作");
+    assertEquals(await ui.item("工作").getAttribute("aria-selected"), "false");
+    assertEquals(await ui.item("工作").getAttribute("aria-current"), null);
     await page.keyboard.press("ArrowDown"); // 周报 (sub-notebooks come first)
     await page.keyboard.press("ArrowDown"); // 工作笔记
     await page.keyboard.press("Enter");
     await ui.title.waitFor();
     assertEquals(await ui.title.inputValue(), "工作笔记");
     await ui.selected("工作笔记");
+    assertEquals(await ui.item("工作笔记").getAttribute("aria-current"), "page");
     assertEquals(await ui.item("工作").getAttribute("aria-selected"), "false");
 
     // Lazy pagination: 读书 loads 20, its own 加载更多 loads the rest.
@@ -192,11 +194,11 @@ Deno.test("笔记本树：结构、键盘、懒加载、根目录与图钉标记
     await ui.item("读书01").waitFor();
     assertEquals(await ui.item(/^读书\d\d$/).count(), 25);
 
-    // Root notes are visible without expanding a synthetic notebook.
+    // Root notes are visible without expanding a synthetic notebook; pin marker is omitted from sidebar rows.
     const pinned = ui.item(/^散记置顶/);
     await pinned.waitFor();
     await ui.item("散记二").waitFor();
-    assertEquals(await pinned.locator("[data-pinned]").count(), 1);
+    assertEquals(await pinned.locator("[data-pinned]").count(), 0);
     assertEquals(await pinned.locator("[data-favorite]").count(), 1);
     assertEquals(await ui.item("散记二").locator("[data-pinned]").count(), 0);
     assertEquals(await pinned.getAttribute("aria-level"), "1");
@@ -310,27 +312,34 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     await ui.item("阅读").waitFor();
     await ui.item("读书").waitFor({ state: "detached" });
 
-    // Create target follows the selection; the tooltip names it.
-    await ui.item("工作").click(); // selected and collapsed
-    await ui.item("周报").waitFor({ state: "detached" });
-    await ui.item("工作").click(); // expanded again, still selected
-    await expectTooltip(ui.newNote, "在“工作”中新建文档");
-    await expectTooltip(ui.newNotebook, "在“工作”下新建子文件夹");
-    await ui.item("周报").click();
-    await expectTooltip(ui.newNote, "在“周报”中新建文档");
-    await expectTooltip(ui.newNotebook, "新建文件夹");
+    // Scheme A: opening/closing folders never steals active state from the open note,
+    // and top-level create buttons follow only the open note (or root).
+    // 工作 is already expanded from the door checks above.
     await ui.item("工作笔记").click();
+    await ui.title.waitFor();
     assertEquals(await ui.title.inputValue(), "工作笔记");
+    await ui.selected("工作笔记");
+    assertEquals(await ui.item("工作笔记").getAttribute("aria-current"), "page");
     await expectTooltip(ui.newNote, "在“工作”中新建文档");
+    await expectTooltip(ui.newNotebook, "新建文件夹");
 
-    // Deferred creation lands in the tree: expanded, selected, no home-fix.
+    // Expanding/collapsing another folder keeps 工作笔记 as the only active item.
     await ui.item("阅读").click();
-    await expectTooltip(ui.newNote, "在“阅读”中新建文档");
+    assertEquals(await expanded(ui.item("阅读")), "true");
+    assertEquals(await ui.item("阅读").getAttribute("aria-current"), null);
+    assertEquals(await ui.item("阅读").getAttribute("aria-selected"), "false");
+    assertEquals(await ui.item("工作笔记").getAttribute("aria-current"), "page");
+    await ui.item("阅读").click(); // collapsed
+    assertEquals(await ui.item("工作笔记").getAttribute("aria-current"), "page");
+
+    // Hover quick + on a folder creates a note directly inside that folder without stealing active state.
     const created = page.waitForResponse((res) =>
         res.request().method() === "POST" &&
         new URL(res.url()).pathname === "/api/documents" && res.ok()
     );
-    await ui.newNote.click();
+    await ui.item("阅读").hover();
+    await ui.item("阅读").locator('[data-notes-action="create-in-notebook"]')
+        .click();
     await ui.title.fill("新读书笔记");
     const body = await (await created).json();
     assertEquals(body.data.notebookId !== null, true);
@@ -353,8 +362,8 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     assertEquals(await ui.button(/^打开文档：/).count(), 1);
     assertEquals(
         await ui.frame.locator("[data-document-id] [data-pinned]").count(),
-        1,
-        "pin marker in list rows",
+        0,
+        "pin marker omitted from sidebar list rows",
     );
 
     // Search is list mode too; clearing restores the previous mode (收藏).
@@ -393,7 +402,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     await ui.item("工作笔记").waitFor();
     await ui.selected("工作笔记");
 
-    // Clicking tree whitespace clears selection and resets the create target to root.
+    // Clicking tree whitespace preserves the active open note and its create target.
     const treeBox = (await ui.tree.boundingBox())!;
     const firstBox = (await ui.item("工作").boundingBox())!;
     const secondBox = (await ui.item("周报").boundingBox())!;
@@ -404,11 +413,10 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
         },
     });
     assertEquals(
-        await ui.tree.locator('[role="treeitem"][aria-selected="true"]')
-            .count(),
-        0,
+        await ui.item("工作笔记").getAttribute("aria-current"),
+        "page",
     );
-    await expectTooltip(ui.newNote, "新建文档");
+    await expectTooltip(ui.newNote, "在“工作”中新建文档");
     await ui.button("回收站").click();
     await page.waitForURL(origin + "/trash");
 });
@@ -457,17 +465,14 @@ Deno.test("笔记本树：触屏长按打开同一份菜单，松手不触发节
     );
     await closeMenu();
 
-    // A short tap still toggles; the visible ⋯ is reachable by touch as well.
+    // A short tap still toggles; per-row ⋯ stays hidden on coarse pointer touch devices.
     await ui.item("工作").tap();
     assertEquals(await expanded(ui.item("工作")), "true");
     await ui.item("工作笔记").waitFor();
-    await ui.button("文档操作：工作笔记").tap();
-    await menu.waitFor();
-    assertEquals(
-        await menu.locator('[data-notes-action="trash"]').count(),
-        1,
+    const rowActionOpacity = await ui.button("文档操作：工作笔记").evaluate(
+        (el) => getComputedStyle(el).opacity,
     );
-    await closeMenu();
+    assertEquals(rowActionOpacity, "0");
 
     // Long-pressing a note opens its menu without opening the note.
     await longPress(ui.item("工作笔记"));
@@ -477,6 +482,24 @@ Deno.test("笔记本树：触屏长按打开同一份菜单，松手不触发节
         await ui.title.count(),
         0,
         "the note is not opened by the release",
+    );
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached" });
+
+    // Tapping a note opens it; the editor header menu provides favorite & trash fallback actions.
+    await ui.item("工作笔记").tap();
+    await ui.title.waitFor();
+    await ui.frame.locator(".document-editor-header button[aria-haspopup='menu']")
+        .last()
+        .tap();
+    await menu.waitFor();
+    assertEquals(
+        await menu.locator('[data-notes-action="toggle-favorite"]').count(),
+        1,
+    );
+    assertEquals(
+        await menu.locator('[data-notes-action="trash"]').count(),
+        1,
     );
     await page.keyboard.press("Escape");
 });

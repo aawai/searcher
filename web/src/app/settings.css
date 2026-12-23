@@ -164,7 +164,7 @@
         &[aria-current="page"] {
             background: var(--window-sidebar-active-bg);
             box-shadow: var(--window-sidebar-active-shadow);
-            color: var(--foreground);
+            color: var(--window-sidebar-active-ink);
         }
     }
 }

@@ -725,7 +725,7 @@ export function Pagination(
 export type SearchFieldProps =
     & Omit<
         ComponentProps<typeof Input>,
-        "type" | "variant" | "value" | "onChange"
+        "type" | "variant" | "value" | "onChange" | "onValueChange"
     >
     & {
         value: string;
@@ -774,7 +774,7 @@ export function SearchField({
                 variant="search"
                 className={cn("search-field-input", className)}
                 value={value}
-                onChange={(event) => onValueChange(event.target.value)}
+                onValueChange={onValueChange}
                 disabled={disabled}
                 {...props}
             />

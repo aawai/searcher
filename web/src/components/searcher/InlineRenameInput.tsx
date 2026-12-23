@@ -59,17 +59,20 @@ export function InlineRenameInput({
     const errorId = useId();
 
     const restoreFocus = useCallback(() => {
-        const target = restoreFocusRef?.current;
-        if (
-            target &&
-            target.isConnected &&
-            !target.closest("[inert], [aria-hidden='true']")
-        ) {
-            if (typeof requestAnimationFrame === "function") {
-                requestAnimationFrame(() => target.focus({ preventScroll: true }));
-            } else {
+        const focus = () => {
+            const target = restoreFocusRef?.current;
+            if (
+                target &&
+                target.isConnected &&
+                !target.closest("[inert], [aria-hidden='true']")
+            ) {
                 target.focus({ preventScroll: true });
             }
+        };
+        if (typeof requestAnimationFrame === "function") {
+            requestAnimationFrame(focus);
+        } else {
+            queueMicrotask(focus);
         }
     }, [restoreFocusRef]);
 

@@ -702,6 +702,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                     props.onCreated(id);
                                     refresh();
                                 }}
+                                onDocumentTrashed={props.onDocumentTrashed}
                                 userId={props.userId}
                                 onOpenDocument={(id) => void openDocument(id)}
                                 onDirtyChange={props.onDirtyChange}

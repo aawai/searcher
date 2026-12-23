@@ -18,11 +18,12 @@ import {
     ChevronLeft,
     ChevronRight,
     Clock,
+    FileText,
     FolderInput,
     FolderPlus,
+    MoreHorizontal,
     PanelLeftClose,
     Pencil,
-    Pin,
     Plus,
     Star,
     Terminal,
@@ -46,6 +47,7 @@ import {
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
 import { useSlidingIndicator } from "../../components/ui/use-sliding-indicator.ts";
+import { useScrollEdges } from "../../components/ui/use-scroll-edges.ts";
 import type { DocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
 import type { DocumentsRoute, DocumentsScope } from "./workspace-state.ts";
 import { WorkspaceSearch } from "./WorkspaceSearch.tsx";
@@ -57,23 +59,28 @@ import {
 import { Button } from "../../components/ui/button.tsx";
 import { InlineRenameInput } from "../../components/searcher/InlineRenameInput.tsx";
 import {
+    ContextMenu,
+    ContextMenuContent,
     ContextMenuItem,
     ContextMenuSeparator,
     ContextMenuSub,
     ContextMenuSubContent,
     ContextMenuSubTrigger,
+    ContextMenuTrigger,
 } from "../../components/ui/context-menu.tsx";
 import {
+    DropdownMenu,
+    DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuSeparator,
     DropdownMenuSub,
     DropdownMenuSubContent,
     DropdownMenuSubTrigger,
+    DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
 import { useDocumentNotebookOperations } from "./document-notebook-operations.tsx";
 import {
     DocumentActionMenuItems,
-    DocumentLibraryActions,
     useDocumentActions,
 } from "./DocumentLibraryActions.tsx";
 import { documentNotebookTree } from "./document-notebooks.ts";
@@ -86,11 +93,10 @@ import {
     notebookKey,
     noteItemId,
     resolveCreateTarget,
-    resolveNewNotebookParent,
     ROOT_KEY,
-    type SidebarSelection,
     type TreeEntry,
 } from "./notes-tree-model.ts";
+import { splitLeadingEmoji } from "./document-title-icon.ts";
 import { resolveActiveId } from "./tree-keyboard.ts";
 import { noteListSnippet } from "./note-list-snippet.ts";
 import {
@@ -235,23 +241,13 @@ function SidebarIconButton(p: {
 }
 
 function NoteMarkers({ item }: { item: DocumentSummaryDto }) {
+    if (!item.isFavorite) return null;
     return (
-        <>
-            {item.isFavorite && (
-                <Star
-                    className="icon-sm documents-favorite-icon flex-none text-[var(--muted)] opacity-70"
-                    data-favorite=""
-                    aria-hidden="true"
-                />
-            )}
-            {item.isHomeFixed && (
-                <Pin
-                    className="icon-sm documents-pin-icon flex-none text-[var(--muted)] opacity-45"
-                    data-pinned=""
-                    aria-hidden="true"
-                />
-            )}
-        </>
+        <Star
+            className="icon-sm documents-favorite-icon flex-none text-[var(--muted)] opacity-70"
+            data-favorite=""
+            aria-hidden="true"
+        />
     );
 }
 
@@ -269,6 +265,18 @@ function DocumentSummaryRow(p: {
 }) {
     const { item } = p;
     const titleButtonRef = useRef<HTMLButtonElement>(null);
+    const [contextMenuOpen, setContextMenuOpen] = useState(false);
+    const [dropdownMenuOpen, setDropdownMenuOpen] = useState(false);
+    const menuOpen = contextMenuOpen || dropdownMenuOpen;
+    const actions = useDocumentActions({
+        item,
+        notebooks: p.notebooks,
+        onChanged: p.onChanged,
+        onTrashed: p.onTrashed,
+        onError: p.onActionError,
+        onStartRename: p.onStartRename,
+    });
+    const actionLabel = `文档操作：${item.displayTitle}`;
     const snippet = noteListSnippet(item);
     const ts = item.updatedAt || item.createdAt;
     const formattedDate = ts && !isNaN(ts)
@@ -294,73 +302,124 @@ function DocumentSummaryRow(p: {
         p.onChanged();
     };
     return (
-        <article
-            className="documents-summary-row flex min-w-0 flex-col gap-1 px-[var(--space-3)] py-[var(--space-2)]"
-            data-document-id={item.id}
-        >
-            <div className="flex min-w-0 items-center gap-[var(--space-control-gap)]">
-                <h4 className="m-0 min-w-0 flex-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]">
-                    {p.renaming
-                        ? (
-                            <InlineRenameInput
-                                initialValue={item.title ?? ""}
-                                ariaLabel="文档标题"
-                                placeholder="无标题文档"
-                                maxLength={DOCUMENT_TITLE_MAX_LENGTH}
-                                allowEmpty
-                                variant="row"
-                                onCommit={renameCommit}
-                                onCancel={p.onStopRename}
-                                onError={p.onActionError}
-                                restoreFocusRef={titleButtonRef}
+        <>
+            <ContextMenu
+                open={contextMenuOpen}
+                onOpenChange={(open) => {
+                    setContextMenuOpen(open);
+                    if (open) setDropdownMenuOpen(false);
+                }}
+            >
+                <ContextMenuTrigger
+                    render={
+                        <article
+                            className="documents-summary-row flex min-w-0 flex-col gap-1 px-[var(--space-3)] py-[var(--space-2)] select-none"
+                            data-document-id={item.id}
+                            data-menu-open={menuOpen ? "true" : undefined}
+                        />
+                    }
+                >
+                    <div className="flex min-w-0 items-center gap-[var(--space-control-gap)]">
+                        <h4 className="m-0 min-w-0 flex-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]">
+                            {p.renaming
+                                ? (
+                                    <InlineRenameInput
+                                        initialValue={item.title ?? ""}
+                                        ariaLabel="文档标题"
+                                        placeholder="无标题文档"
+                                        maxLength={DOCUMENT_TITLE_MAX_LENGTH}
+                                        allowEmpty
+                                        variant="row"
+                                        onCommit={renameCommit}
+                                        onCancel={p.onStopRename}
+                                        onError={p.onActionError}
+                                        restoreFocusRef={titleButtonRef}
+                                    />
+                                )
+                                : (
+                                    <Button
+                                        ref={titleButtonRef}
+                                        variant="ghost"
+                                        className="documents-summary-open"
+                                        onClick={() => p.onOpenDocument(item.id)}
+                                        aria-label={`打开文档：${item.displayTitle}`}
+                                        aria-current={p.selected
+                                            ? "page"
+                                            : undefined}
+                                    >
+                                        <span className="documents-summary-title-text min-w-0 truncate">
+                                            {item.displayTitle}
+                                        </span>
+                                        <NoteMarkers item={item} />
+                                    </Button>
+                                )}
+                        </h4>
+                        <DropdownMenu
+                            open={dropdownMenuOpen}
+                            onOpenChange={(open) => {
+                                setDropdownMenuOpen(open);
+                                if (open) setContextMenuOpen(false);
+                            }}
+                        >
+                            <DropdownMenuTrigger
+                                render={
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        className="documents-row-action"
+                                        aria-label={actionLabel}
+                                        title={actionLabel}
+                                        onClick={(e) => e.stopPropagation()}
+                                        onContextMenu={(e) =>
+                                            e.stopPropagation()}
+                                    >
+                                        <MoreHorizontal className="icon-md" />
+                                    </Button>
+                                }
+                                aria-label={actionLabel}
                             />
-                        )
-                        : (
-                            <Button
-                                ref={titleButtonRef}
-                                variant="ghost"
-                                className="documents-summary-open"
-                                onClick={() => p.onOpenDocument(item.id)}
-                                aria-label={`打开文档：${item.displayTitle}`}
-                                aria-current={p.selected ? "page" : undefined}
+                            <DropdownMenuContent
+                                sideOffset={4}
+                                aria-label={actionLabel}
                             >
-                                <span className="documents-summary-title-text min-w-0 truncate">
-                                    {item.displayTitle}
-                                </span>
-                                <NoteMarkers item={item} />
-                            </Button>
+                                <DocumentActionMenuItems
+                                    actions={actions}
+                                    menu="dropdown"
+                                />
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </div>
+                    <div className="documents-summary-line flex min-w-0 items-baseline gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                        {item.notebookName && (
+                            <span className="max-w-[35%] flex-none truncate">
+                                {item.notebookName}
+                            </span>
                         )}
-                </h4>
-                <DocumentLibraryActions
-                    item={item}
-                    onTrashed={p.onTrashed}
-                    onError={p.onActionError}
-                    onStartRename={p.onStartRename}
-                    notebooks={p.notebooks}
-                    onChanged={p.onChanged}
-                />
-            </div>
-            <div className="documents-summary-line flex min-w-0 items-baseline gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
-                {item.notebookName && (
-                    <span className="max-w-[35%] flex-none truncate">
-                        {item.notebookName}
-                    </span>
-                )}
-                {snippet && (
-                    <span className="min-w-0 flex-auto truncate">
-                        {snippet}
-                    </span>
-                )}
-                {formattedDate && (
-                    <time
-                        className="documents-summary-date ms-auto flex-none ps-2 tabular-nums"
-                        dateTime={new Date(ts).toISOString()}
-                    >
-                        {formattedDate}
-                    </time>
-                )}
-            </div>
-        </article>
+                        {snippet && (
+                            <span className="min-w-0 flex-auto truncate">
+                                {snippet}
+                            </span>
+                        )}
+                        {formattedDate && (
+                            <time
+                                className="documents-summary-date ms-auto flex-none ps-2 tabular-nums"
+                                dateTime={new Date(ts).toISOString()}
+                            >
+                                {formattedDate}
+                            </time>
+                        )}
+                    </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent aria-label={actionLabel}>
+                    <DocumentActionMenuItems
+                        actions={actions}
+                        menu="context"
+                    />
+                </ContextMenuContent>
+            </ContextMenu>
+            {actions.dialogs}
+        </>
     );
 }
 
@@ -454,14 +513,6 @@ export function DocumentsSidebar({
     }, [userId, retryCount]);
 
     const tree = useMemo(() => documentNotebookTree(notebooks), [notebooks]);
-    const [selection, setSelection] = useState<SidebarSelection>(null);
-    useEffect(() => {
-        if (routeNoteId !== null) {
-            setSelection({ kind: "note", id: routeNoteId });
-        } else if (state.view === "documents/root") {
-            setSelection((cur) => (cur?.kind === "note" ? null : cur));
-        }
-    }, [routeNoteId, state.view]);
 
     // ---- Tree data: lazily loaded pages per notebook, kept beside the expansion set.
     const [pages, setPages] = useState<Map<string, NodePage>>(() => new Map());
@@ -598,18 +649,17 @@ export function DocumentsSidebar({
     const noteIndex = useMemo(() => indexNoteNotebooks(pages), [pages]);
     const noteNotebookId = (id: string) =>
         noteIndex.has(id) ? noteIndex.get(id) : noteNotebooks.current.get(id);
-    const selectedNoteId = selection?.kind === "note" ? selection.id : null;
     useEffect(() => {
-        if (!treeMode || !notebooksLoaded || selectedNoteId === null) return;
+        if (!treeMode || !notebooksLoaded || routeNoteId === null) return;
         let cancelled = false;
         (async () => {
-            let notebookId = noteNotebookId(selectedNoteId);
+            let notebookId = noteNotebookId(routeNoteId);
             if (notebookId === undefined) {
                 try {
                     notebookId = (await api<DocumentDto>(
-                        `/api/documents/${selectedNoteId}`,
+                        `/api/documents/${routeNoteId}`,
                     )).notebookId;
-                    noteNotebooks.current.set(selectedNoteId, notebookId);
+                    noteNotebooks.current.set(routeNoteId, notebookId);
                 } catch {
                     return;
                 }
@@ -639,7 +689,7 @@ export function DocumentsSidebar({
                 const page = pagesRef.current.get(key);
                 if (
                     !page ||
-                    page.items.some((item) => item.id === selectedNoteId)
+                    page.items.some((item) => item.id === routeNoteId)
                 ) break;
                 if (page.nextCursor !== null) await loadMoreNode(key);
                 else if (!refreshed) {
@@ -647,12 +697,12 @@ export function DocumentsSidebar({
                     await loadNode(key);
                 } else break;
             }
-            if (!cancelled) setScrollTarget(noteItemId(selectedNoteId));
+            if (!cancelled) setScrollTarget(noteItemId(routeNoteId));
         })();
         return () => {
             cancelled = true;
         };
-    }, [treeMode, notebooksLoaded, selectedNoteId]);
+    }, [treeMode, notebooksLoaded, routeNoteId]);
 
     // ---- List mode: flat list of a fixed entry, tag filter, or search results.
     const listKey = isSearching
@@ -761,16 +811,11 @@ export function DocumentsSidebar({
 
     // ---- Commands
     const createTarget = resolveCreateTarget({
-        selection,
+        activeNoteId: routeNoteId,
         treeMode,
         notebooks,
         noteNotebookId,
     });
-    const newNotebookParent = treeMode
-        ? resolveNewNotebookParent(selection, notebooks)
-        : null;
-    const parentName = notebooks.find((item) => item.id === newNotebookParent)
-        ?.name;
     const ops = useDocumentNotebookOperations({
         notebooks,
         onChanged: refresh,
@@ -779,9 +824,6 @@ export function DocumentsSidebar({
             next.delete(notebookKey(id));
             commitExpanded(next);
             commitPage(notebookKey(id), null);
-            setSelection((cur) =>
-                cur?.kind === "notebook" && cur.id === id ? null : cur
-            );
         },
         onNotebookCreated: (parentId) => {
             if (parentId !== null) setExpanded(notebookKey(parentId), true);
@@ -791,7 +833,6 @@ export function DocumentsSidebar({
         onNewDocument({ notebookId, isHomeFixed: false });
     const openNote = async (id: string) => {
         if (await onOpenDocument(id)) {
-            setSelection({ kind: "note", id });
             if (treeMode) setScrollTarget(noteItemId(id));
         }
     };
@@ -919,14 +960,19 @@ export function DocumentsSidebar({
         entries,
         notebooks,
     });
-    const selectedTreeId = selection === null
+    const currentTreeId = routeNoteId === null ||
+            (isOverviewScope && state.view === "documents/root")
         ? null
-        : selection.kind === "note"
-        ? noteItemId(selection.id)
-        : notebookKey(selection.id);
+        : noteItemId(routeNoteId);
     const [activeId, setActiveId] = useState<string | null>(null);
-    const rovingId = resolveActiveId(entries, activeId, selectedTreeId);
+    const rovingId = resolveActiveId(entries, activeId, currentTreeId);
     const treeRoot = useRef<HTMLDivElement>(null);
+    const sidebarScrollRef = useRef<HTMLDivElement>(null);
+    useScrollEdges(sidebarScrollRef, [
+        entries.length,
+        list.items.length,
+        treeMode,
+    ]);
     useEffect(() => {
         if (scrollTarget === null) return;
         const element = treeRoot.current?.querySelector<HTMLElement>(
@@ -939,7 +985,6 @@ export function DocumentsSidebar({
 
     const activateEntry = (entry: TreeEntry) => {
         if (entry.kind === "notebook") {
-            setSelection({ kind: "notebook", id: entry.node.notebook.id });
             setExpanded(entry.nodeKey, !expandedRef.current.has(entry.nodeKey));
         } else if (entry.kind === "note") void openNote(entry.note.id);
         else if (entry.kind === "more") void loadMoreNode(entry.nodeKey);
@@ -953,6 +998,7 @@ export function DocumentsSidebar({
                     entry.node;
                 const Icon = entry.expanded ? ChevronDown : ChevronRight;
                 const isRenaming = renamingNotebookId === notebook.id;
+                const isActive = rovingId === entry.id;
                 const moveParents = hasChildren
                     ? []
                     : ops.rootNotebooks.filter((r) => r.id !== notebook.id);
@@ -964,6 +1010,33 @@ export function DocumentsSidebar({
                         label={notebook.name}
                         actionLabel={`文件夹操作：${notebook.name}`}
                         disableDrag={isRenaming}
+                        extraActions={
+                            <Tooltip>
+                                <TooltipTrigger
+                                    render={
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            className="documents-row-action documents-tree-action"
+                                            data-tree-action=""
+                                            data-notes-action="create-in-notebook"
+                                            tabIndex={isActive ? 0 : -1}
+                                            aria-label={`在“${notebook.name}”中新建文档`}
+                                            onClick={(event) => {
+                                                event.stopPropagation();
+                                                newNote(notebook.id);
+                                            }}
+                                            onContextMenu={(event) =>
+                                                event.stopPropagation()}
+                                        />
+                                    }
+                                >
+                                    <Plus className="icon-sm" />
+                                </TooltipTrigger>
+                                <TooltipContent>新建文档</TooltipContent>
+                            </Tooltip>
+                        }
                         onRenameShortcut={() => {
                             setRenamingDocId(null);
                             setRenamingNotebookId(notebook.id);
@@ -1114,10 +1187,12 @@ export function DocumentsSidebar({
                             );
                         }}
                     >
-                        <Icon
-                            className="icon-sm flex-none text-[var(--muted)]"
+                        <span
+                            className="documents-tree-lead-slot flex-none"
                             aria-hidden="true"
-                        />
+                        >
+                            <Icon className="icon-sm text-[var(--muted)]" />
+                        </span>
                         {isRenaming
                             ? (
                                 <InlineRenameInput
@@ -1189,6 +1264,10 @@ export function DocumentsSidebar({
             case "more":
                 return (
                     <NotesTreeRow key={entry.id} entry={entry} label="加载更多">
+                        <span
+                            className="documents-tree-lead-slot flex-none"
+                            aria-hidden="true"
+                        />
                         <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--muted)]">
                             {entry.loading
                                 ? "加载中…"
@@ -1205,6 +1284,10 @@ export function DocumentsSidebar({
                         entry={entry}
                         label={entry.text}
                     >
+                        <span
+                            className="documents-tree-lead-slot flex-none"
+                            aria-hidden="true"
+                        />
                         <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--muted)]">
                             {entry.text}
                         </span>
@@ -1487,16 +1570,16 @@ export function DocumentsSidebar({
                     <SidebarIconButton
                         action="create-notebook"
                         label="新建文件夹"
-                        tooltip={parentName
-                            ? `在“${parentName}”下新建子文件夹`
-                            : "新建文件夹"}
+                        tooltip="新建文件夹"
                         icon={<FolderPlus className="icon-md" />}
                         disabled={ops.isPending}
-                        onClick={() =>
-                            ops.createNotebook(newNotebookParent ?? "")}
+                        onClick={() => ops.createNotebook("")}
                     />
                 </div>
-                <div className="documents-sidebar-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-contain px-[var(--space-3)] pb-2">
+                <div
+                    ref={sidebarScrollRef}
+                    className="documents-sidebar-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto overscroll-contain px-[var(--space-3)] pb-2"
+                >
                     {treeMode
                         ? (
                             <div ref={treeRoot}>
@@ -1504,14 +1587,10 @@ export function DocumentsSidebar({
                                     label="文档目录"
                                     entries={entries}
                                     activeId={rovingId}
-                                    selectedId={isOverviewScope &&
-                                            state.view === "documents/root"
-                                        ? null
-                                        : selectedTreeId}
+                                    currentId={currentTreeId}
                                     onActiveChange={setActiveId}
                                     onToggle={setExpanded}
                                     onActivate={activateEntry}
-                                    onClearSelection={() => setSelection(null)}
                                     resolveDrop={resolveDrop}
                                     disabled={dragDisabled}
                                     onDrop={(source, target, zone) => {
@@ -1587,12 +1666,11 @@ function TreeNoteRow(p: {
         onMoveUp: p.onMoveUp,
         onMoveDown: p.onMoveDown,
     });
+    const { emoji, text } = splitLeadingEmoji(item.displayTitle);
     return (
         <NotesTreeRow
             entry={p.entry}
-            label={`${item.displayTitle}${item.isFavorite ? "，已收藏" : ""}${
-                item.isHomeFixed ? "，已固定到首页" : ""
-            }`}
+            label={`${item.displayTitle}${item.isFavorite ? "，已收藏" : ""}`}
             actionLabel={`文档操作：${item.displayTitle}`}
             disableDrag={p.renaming}
             onRenameShortcut={p.onStartRename}
@@ -1602,9 +1680,15 @@ function TreeNoteRow(p: {
             after={actions.dialogs}
         >
             <span
-                className="documents-tree-chevron-slot flex-none"
+                className="documents-tree-lead-slot flex-none"
                 aria-hidden="true"
-            />
+            >
+                {emoji
+                    ? <span className="documents-tree-emoji">{emoji}</span>
+                    : (
+                        <FileText className="icon-sm documents-tree-file-icon" />
+                    )}
+            </span>
             {p.renaming
                 ? (
                     <InlineRenameInput
@@ -1625,7 +1709,7 @@ function TreeNoteRow(p: {
                 : (
                     <>
                         <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)]">
-                            {item.displayTitle}
+                            {text}
                         </span>
                         <NoteMarkers item={item} />
                     </>
