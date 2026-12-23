@@ -44,12 +44,49 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
 
   | 层级 / 特例 | Token | 适用对象 |
   | :--- | :--- | :--- |
-  | **L0 氛围与壳层** | `--material-*`、`--window-shell-*` | 首页浮层、窗口外框、Vibrancy 侧栏 |
+  | **L0 氛围与壳层** | `--material-*`、`--window-shell-*` | 首页浮层、窗口外框、Vibrancy 侧栏（0% 强调色混入） |
   | **L1 宣纸主面** | `--surface` / 透明底 + `--border-subtle`、`--border-table-header` | 全部表格统一纯三线表（去竖线，`1.5px` 顶/底墨线 + `1px` 表头分隔线）、卡片头尾、指标格、常规预览、空态留白 |
-  | **L2 轻浮 / 轻嵌瓷面** | `--surface-user-note*`（无框轻浮）、`--surface-chip`（无框轻嵌）、`--surface-code-well`（轻嵌瓷井） | 无框雾化：AI 用户便签（浅色 `7.5%` 强调色混白去边框，深色微亮 + 微光刃）与卡片内嵌小序号/次级徽标/Tag（消除框套框）；轻嵌瓷井：代码块、行内代码、Markdown 源码、Tool Payload、上传拖拽区 |
+  | **L2 轻浮 / 轻嵌瓷面** | `--surface-user-note*`（标准版纸白细边 + 左竖条锚点；鲜明版深邃 `--vivid-fill` / `--vivid-fill-ink` 实心撞色）、`--surface-chip`（纯中性无框轻嵌）、`--surface-code-well`（纯中性轻嵌瓷井） | AI 用户便签（标准版 `#FAFAFB` / `#1D1F28` + `1px` 细边 + 内嵌 `2.5px` 强调色左竖条，鲜明版深邃 `--vivid-fill` / `--vivid-fill-ink` 实心撞色）；次级徽标/Tag 与代码块/行内代码/Markdown 源码/Tool Payload/上传拖拽区在任何风格下均保持 0% 强调色混入 |
   | **L3 物理凹槽** | `--surface-soft` | 仅限交互凹槽控件（Segmented、TabsList、Slider 轨道、Switch 关态、禁用发送键、Hover/Active 反馈） |
   | **特例 1：媒体舞台** | `--surface-stage` | 纯中性无色相预览底（图片灯箱、头像裁剪、AI 图标候选框、壁纸缩略图占位），避免白图隐身或染色偏色 |
   | **特例 2：语义微染** | `--success-soft`、`--warning-soft`、`--danger-soft` | 成功、中断/警告/离线、失败与受保护提示条（高对比下配合实体边框保持可读） |
+
+- **强调色应用标准与三轴正交视觉架构（明暗 × 视觉风格 × 高对比度）**：
+  - 玻璃档位精简为 **2 态**：**通透**（`data-glass="clear"`，默认）与**实色**（`data-glass="off"`）；控件形状统一收敛为利落圆角（`rounded`），鲜明撞色下强制收敛为 `2–4px` 锐利小直角与 100% 实色孔版印刷材质。
+  - 三轴完全正交叠加于 `<html>` 根节点：
+    1. **明暗模式**：`data-theme="light" | "dark"`（系统 / 浅色 / 深色）
+    2. **视觉风格**：默认无属性（标准）/ `data-visual-style="vivid"`（鲜明撞色 · 硬核新粗野 / 孔版双色印刷）
+    3. **高对比度**：`data-contrast="more"`（独立无障碍开关，叠加在当前所选视觉风格之上；`vivid + high-contrast` 保留 `2–4px` 小直角、`2px` 实体粗框与硬偏移阴影，同时切为纯白/纯黑画布、`7:1` `--accent-hc` 与纯黑白硬边/硬影）
+
+  | 层级 | Token / 范围 | 允许场景（白名单） | 禁区 |
+  | :--- | :--- | :--- | :--- |
+  | **L0 纯中性面（0% `--accent`）** | `--surface-code-well`、`--surface-chip`、`--window-shell-*`、`--material-dark-base`、`--wallpaper-shade-base`、`--wallpaper-canvas-ambient` | 窗口外壳、代码块、次级 Chip、暗色材质底、壁纸暗底与环境光 | 任何风格下严禁混入 `--accent`（高对比模式除外） |
+  | **L1 强交互实心** | `--accent` + `--accent-foreground`（鲜明撞色用深邃 `--vivid-fill` / `--vivid-fill-ink`） | 主 CTA、Checkbox / Switch / Radio / Slider 激活态、主计数/拖放徽章 | 不用于标准版大面积内容面或整行背景 |
+  | **L2 线性与前景信号** | `--accent` / `--ring` | 非文本控件（按钮/链接/开关/Select）键盘 `:focus-visible` 轮廓（`2px solid var(--ring)`）、输入光标 `caret-color: var(--accent)`、正文链接、拖拽线、下划线 Tab、标准版 Dock 激活图标与侧条、AI 用户消息内嵌 `2.5px` 强调色左竖条、命令面板键盘选中左竖条、AI 流式呼吸点、工具栏已开启图标 | 标准版文本输入框聚焦统一使用中性深灰边框 `--field-border-focus`（高对比回退 `--ring`） |
+  | **L3 微型浅底** | `--accent-soft`、`--accent-border`、`--accent-*` 语义令牌 | 激活态紧凑切换按钮、搜索命中高亮、文字选区 `::selection`、管理台状态小 Pill、外观选择卡边框 | 严禁用于标准版整行导航/列表/消息气泡/代码块/面板背景；严禁与 `--success` / `--warning` / `--danger` 同规则混配 |
+  | **L4 品牌与编排点睛** | `--accent` / `--vivid-secondary` / 刊头编排变量 | 顶栏 `S.` 品牌点、顶栏太阳/月亮图标填色、首页刊头全套编排点睛、管理台卡片装饰图标；鲜明撞色辅墨 `--vivid-secondary` 严控 `<2%` 仅用于 `<kbd>` 键帽、刊头计数印章、代码语言角标 | 仅限既有保留白名单，不向其他窗口内容区蔓延 |
+
+  **鲜明撞色 7 组孔版双色油墨表（`tokens.css`）**：
+
+  | 预设 | `--vivid-fill`（浅 / 暗） | `--vivid-fill-ink`（浅 / 暗） | `--vivid-secondary` | `--vivid-secondary-ink` |
+  | :--- | :--- | :--- | :--- | :--- |
+  | `blue` | `#1D4ED8` / `#1E40AF` | `#FFFFFF` | `#F97316` | `#18181B` |
+  | `teal` | `#0F766E` / `#115E59` | `#FFFFFF` | `#F97316` | `#18181B` |
+  | `violet` | `#6D28D9` / `#5B21B6` | `#FFFFFF` | `#EAB308` | `#18181B` |
+  | `orange` | `#C2410C` / `#9A3412` | `#FFFFFF` | `#2563EB` | `#FFFFFF` |
+  | `rose` | `#BE123C` / `#9F1239` | `#FFFFFF` / `#FFF1F2` | `#F59E0B` | `#18181B` |
+  | `mono` | `#18181B` / `#F4F4F5` | `#FFFFFF` / `#09090B` | `#FACC15` | `#18181B` |
+  | `wallpaper` | `--wallpaper-accent-light` | `--wallpaper-accent-foreground-light` | `#F59E0B` | `#18181B` |
+
+  | 区域 | 标准风格（默认） | 鲜明撞色（`data-visual-style="vivid"`） | 标准 + 高对比（`data-contrast="more"`） | 鲜明撞色 + 高对比（双属性叠加） |
+  | :--- | :--- | :--- | :--- | :--- |
+  | **画布与材质** | 通透玻璃或实色中性灰 `#F4F4F6` / `#0B0C10` | 100% 实色孔版印刷：统一干净中性画廊纸 `#F5F5F3` / 炭黑 `#0E0F13` | 实色纯白 `#FFFFFF` / 纯黑 `#000000` | 实色纯白 `#FFFFFF` / 纯黑 `#000000` + 保留 `2–4px` 小直角与硬影 |
+  | **AI 用户消息气泡** | `#FAFAFB` / `#1D1F28` + `1px` 细边 + 内嵌 `2.5px` 强调色左竖条 | 深邃 `--vivid-fill` + `2px` 实体硬框 + 硬偏移影（暗色投射强调色硬影） | `--surface-soft` + 实体 `--border` | 7:1 `--accent-hc` + `2px` 纯黑白硬框 + 硬偏移影 |
+  | **Dock 激活态** | 中性轻灰底 + 强调色图标 + 侧边细条 | `--vivid-fill` 色块 + `1.5px` 硬框 + 硬影 + `translate(2px, 2px)` 按压位移 | `--accent-soft` + `--accent` | `--accent-hc` 色块 + 纯黑白硬框与硬影 |
+  | **侧栏与列表选中态** | 纯中性底（`0.08` / `0.11`）+ 粗字与中性图标 | `--accent-soft` + `3px` 实色边条 + `--accent` 粗字图标 + `1.5px` 内框与硬影 | `--accent-soft` + `--foreground` | `--accent-soft` + `--accent-hc` + 纯黑白内框与强调色硬影 |
+  | **Segmented / Tabs / 工具栏** | 中性白/深灰滑块 + 细影 | `--vivid-fill` 实心滑块 + `--vivid-fill-ink` 反白 + `1.5px` 硬框 | `--accent-hc` + `--accent-foreground` | `--accent-hc` + `--accent-foreground` + 纯黑白硬框硬影 |
+  | **输入框聚焦态** | 中性深灰边框 + 极浅中性微环 + `--accent` 光标 | `2px` 实体墨边 + `3–4px` 强调色硬偏移影 | `var(--ring)` 强边框与外环 | `var(--border-control)` 边框 + `3–4px` `var(--ring)` 硬偏移影 |
+  | **代码块与主画布** | 纯中性（0% 混色） | 纯中性底 + `2px` 硬框 + 辅墨 `--vivid-secondary` 语言角标 | 实色高对比中性 | 实色高对比中性 + `2px` 纯黑白硬框与反色语言角标 |
 - **组件复用建议**：常规交互控件优先复用 `web/src/components/ui/`（ui-sdk primitives）与 `web/src/components/searcher/`（语义组件），避免重复实现基础弹窗、菜单、开关或表单逻辑。
 - **响应式断点**：`web/src/design-system/breakpoints.ts` 提供默认的窄/小/中/宽四档断点常量（`640` / `768` / `1024`）及指针能力媒体查询。
-- **代码卫生门禁**：`deno task check:ui` 执行防 bug 与移动端密度卫生检查（`undefined-css-token`、`native-destructive-confirm`、`native-form-control`、`touch-hit-visual-bloat`、`touch-font-on-non-input`）。
+- **代码卫生门禁**：`deno task check:ui` 执行防 bug、强调色边界与移动端密度卫生检查（`undefined-css-token`、`native-destructive-confirm`、`native-form-control`、`touch-hit-visual-bloat`、`touch-font-on-non-input`、`accent-on-neutral-surface`、`accent-raw-mix`、`semantic-accent-mismatch`）。

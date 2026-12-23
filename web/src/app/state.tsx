@@ -8,7 +8,6 @@ import {
     DEFAULT_GUEST_ACCENT,
     DEFAULT_TAB_ICON,
     DEFAULT_THEME,
-    type GlassIntensity,
     normalizeAccent,
     normalizeDarkWallpaperMode,
     type PreferencesDto,
@@ -81,11 +80,16 @@ import {
     applyStyleAttributes,
     applyTabIcon,
     compactWallpaperAccent,
+    DEFAULT_VISUAL_STYLE,
     firstFrameStorage,
     normalizeFirstFrame,
+    normalizeUiGlassIntensity,
+    normalizeVisualStyle,
     readFirstFrame,
     readFirstFrameOwner,
     readFirstFrameUser,
+    type UiGlassIntensity,
+    type VisualStyle,
     writeFirstFrame,
     writeFirstFrameOwner,
     writeFirstFrameUser,
@@ -104,7 +108,9 @@ export type Appearance = {
     /** 跟随壁纸取色（`wallpaper`）或手选的预设覆盖。 */
     accent: AccentPreference;
     shape: "rounded" | "pill";
-    glassIntensity: GlassIntensity;
+    glassIntensity: UiGlassIntensity;
+    /** 纯前端视觉风格偏好（`standard` | `vivid`），仅存 localStorage，不同步后端。 */
+    visualStyle: VisualStyle;
     /** 浏览器标签图标；安装图标不随此项变化。 */
     tabIcon: TabIcon;
     engine: EngineId;
@@ -127,7 +133,8 @@ const initial: Appearance = {
     theme: DEFAULT_THEME,
     accent: DEFAULT_ACCENT,
     shape: "rounded",
-    glassIntensity: DEFAULT_GLASS_INTENSITY,
+    glassIntensity: normalizeUiGlassIntensity(DEFAULT_GLASS_INTENSITY),
+    visualStyle: DEFAULT_VISUAL_STYLE,
     tabIcon: DEFAULT_TAB_ICON,
     engine: "bing",
     target: "current",
@@ -221,8 +228,8 @@ function appearanceFromPreferences(prefs: PreferencesDto): Partial<Appearance> {
         engine: prefs.defaultEngine,
         theme: prefs.theme,
         accent: normalizeAccent(prefs.accent),
-        shape: prefs.searchShape,
-        glassIntensity: prefs.glassIntensity,
+        shape: "rounded",
+        glassIntensity: normalizeUiGlassIntensity(prefs.glassIntensity),
         tabIcon: prefs.tabIcon,
         target: prefs.searchTarget === "new" ? "new_tab" : "current",
         wallpaper: prefs.backgroundImage ?? "",
@@ -289,9 +296,9 @@ export function appearanceFromInitialPreferences(
     if (prefs.accent !== undefined) {
         patch.accent = normalizeAccent(prefs.accent);
     }
-    if (prefs.searchShape !== undefined) patch.shape = prefs.searchShape;
+    if (prefs.searchShape !== undefined) patch.shape = "rounded";
     if (prefs.glassIntensity !== undefined) {
-        patch.glassIntensity = prefs.glassIntensity;
+        patch.glassIntensity = normalizeUiGlassIntensity(prefs.glassIntensity);
     }
     if (prefs.tabIcon !== undefined) patch.tabIcon = prefs.tabIcon;
     if (prefs.darkWallpaperMode !== undefined) {
@@ -441,6 +448,9 @@ export function normalizeAppearance(
         ...defaults,
         ...frame,
     };
+    result.visualStyle = normalizeVisualStyle(saved.visualStyle);
+    result.glassIntensity = normalizeUiGlassIntensity(saved.glassIntensity);
+    result.shape = "rounded";
     if (typeof saved.engine === "string" && VALID_ENGINES.has(saved.engine)) {
         result.engine = saved.engine as EngineId;
     }
@@ -706,8 +716,22 @@ export function AppState({ children }: { children: ReactNode }) {
                     ...frame,
                     ...seed,
                 },
-                normalize: (raw) =>
-                    normalizeAppearance(raw, { guest: userId === null }),
+                normalize: (raw) => {
+                    const saved = raw && typeof raw === "object" &&
+                            !Array.isArray(raw)
+                        ? raw as Record<string, unknown>
+                        : {};
+                    const fallbackVisualStyle = readFirstFrame(
+                        firstFrame,
+                        userId,
+                    ).visualStyle;
+                    return normalizeAppearance(
+                        saved.visualStyle === undefined
+                            ? { ...saved, visualStyle: fallbackVisualStyle }
+                            : saved,
+                        { guest: userId === null },
+                    );
+                },
                 readLocal: (key) => {
                     const prefetch = prefetchRef.current;
                     if (prefetch) {
@@ -1029,7 +1053,18 @@ export function AppState({ children }: { children: ReactNode }) {
     // colour is never clobbered by parent commit effects.
     useLayoutEffect(() => {
         applyResolvedTheme(document.documentElement, resolvedTheme);
-    }, [resolvedTheme]);
+        applyStyleAttributes(document.documentElement, {
+            accent: appearance.accent,
+            shape: "rounded",
+            glassIntensity: appearance.glassIntensity,
+            visualStyle: appearance.visualStyle,
+        });
+    }, [
+        resolvedTheme,
+        appearance.accent,
+        appearance.glassIntensity,
+        appearance.visualStyle,
+    ]);
     useEffect(() => {
         if (typeof globalThis.matchMedia !== "function") return;
         const media = globalThis.matchMedia("(prefers-color-scheme: dark)");
@@ -1071,17 +1106,6 @@ export function AppState({ children }: { children: ReactNode }) {
             appearance.darkWallpaperMode,
         ],
     );
-    useEffect(() => {
-        applyStyleAttributes(document.documentElement, {
-            accent: appearance.accent,
-            shape: appearance.shape,
-            glassIntensity: appearance.glassIntensity,
-        });
-    }, [
-        appearance.accent,
-        appearance.shape,
-        appearance.glassIntensity,
-    ]);
     useEffect(() => {
         applyTabIcon(document, appearance.tabIcon);
     }, [appearance.tabIcon]);

@@ -1,8 +1,11 @@
 import { assertEquals } from "@std/assert";
 import {
+    checkAccentOnNeutralSurface,
+    checkAccentRawMix,
     checkNativeFormControl,
     checkRuleC_UndefinedCssTokens,
     checkRuleD_NativeConfirm,
+    checkSemanticAccentMismatch,
     checkTouchFontOnNonInput,
     checkTouchHitVisualBloat,
 } from "./ownership.ts";
@@ -237,4 +240,155 @@ Deno.test("touch-font-on-non-input: blocks --font-input-touch-size on non-text-i
         violations.every((v) => v.rule === "touch-font-on-non-input"),
         true,
     );
+});
+
+Deno.test("accent-on-neutral-surface: enforces global and standard neutral surfaces with vivid/high-contrast exemptions", () => {
+    const cssFiles = [
+        {
+            file: "web/src/design-system/tokens.css",
+            content: `
+                :root {
+                    --surface-code-well: #F6F7F9;
+                    --surface-user-note: #FAFAFB;
+                    --surface-chip: color-mix(in oklab, var(--accent) 3%, transparent);
+                    --window-sidebar-active-bg: color-mix(in oklab, var(--accent) 6%, rgb(15 23 42 / 0.065));
+                }
+                [data-visual-style="vivid"]:not([data-contrast="more"]) {
+                    --surface-user-note: var(--accent);
+                    --window-sidebar-active-bg: var(--accent-soft);
+                    --dock-active-bg: var(--accent);
+                    --surface-code-well: color-mix(in oklab, var(--accent) 2%, #F6F7F9);
+                }
+                [data-contrast="more"] {
+                    --surface-code-well: var(--accent-soft);
+                    --surface-user-note: var(--accent-soft);
+                    --window-sidebar-active-bg: var(--accent-soft);
+                }
+            `,
+        },
+    ];
+
+    const violations = checkAccentOnNeutralSurface(cssFiles);
+    assertEquals(violations.length, 3);
+    assertEquals(
+        violations.map((v) => v.rule),
+        [
+            "accent-on-neutral-surface",
+            "accent-on-neutral-surface",
+            "accent-on-neutral-surface",
+        ],
+    );
+    assertEquals(
+        violations.map((v) => v.snippet.split(":")[0].trim()),
+        [
+            "--surface-chip",
+            "--window-sidebar-active-bg",
+            "--surface-code-well",
+        ],
+    );
+});
+
+Deno.test("accent-raw-mix: catches multi-line color-mix with --accent/--ring and allows tokens.css, home-masthead.css, design-lab, and ink mixes", () => {
+    const cssFiles = [
+        {
+            file: "web/src/design-system/tokens.css",
+            content: `:root { --accent-soft: color-mix(in srgb, var(--accent) 9%, var(--surface)); }`,
+        },
+        {
+            file: "web/src/features/home-masthead/home-masthead.css",
+            content: `.masthead { background: color-mix(in oklab, var(--accent) 28%, transparent); }`,
+        },
+        {
+            file: "web/src/design-lab/palette-lab.css",
+            content: `.lab { background: color-mix(in srgb, var(--accent) 12%, transparent); }`,
+        },
+        {
+            file: "web/src/features/ask/ask-workspace.css",
+            content: `
+                .bubble {
+                    background: color-mix(in srgb, var(--surface-user-note-ink) 14%, transparent);
+                    border-color: color-mix(
+                        in oklab,
+                        var(--ring) 42%,
+                        transparent
+                    );
+                }
+                .chip {
+                    background: color-mix(in srgb, var(--accent) 12%, transparent);
+                }
+            `,
+        },
+    ];
+
+    const violations = checkAccentRawMix(cssFiles);
+    assertEquals(violations.length, 2);
+    assertEquals(
+        violations.every((v) => v.rule === "accent-raw-mix"),
+        true,
+    );
+    assertEquals(violations[0].line, 4);
+    assertEquals(violations[1].line, 11);
+});
+
+Deno.test("semantic-accent-mismatch: flags same-rule mixing of --accent-soft and status tokens without nested false positives", () => {
+    const cssFiles = [
+        {
+            file: "web/src/features/demo/demo.css",
+            content: `
+                .bad-badge {
+                    background: var(--accent-soft);
+                    color: var(--success);
+                }
+                .good-badge {
+                    background: var(--success-soft);
+                    color: var(--success);
+                }
+                .parent-ok {
+                    background: var(--accent-soft);
+                    .child-status {
+                        color: var(--danger);
+                    }
+                }
+            `,
+        },
+    ];
+
+    const violations = checkSemanticAccentMismatch(cssFiles);
+    assertEquals(violations.length, 1);
+    assertEquals(violations[0].rule, "semantic-accent-mismatch");
+    assertEquals(violations[0].message.includes(".bad-badge"), true);
+});
+
+Deno.test("accent guards ignore braces and semicolons inside CSS string literals", () => {
+    const cssFiles = [
+        {
+            file: "web/src/features/demo/strings.css",
+            content: `
+                .quoted::after {
+                    content: "; { } \\"still-string; }\\"";
+                    background: var(--accent-soft);
+                }
+                .next-status {
+                    color: var(--danger);
+                }
+            `,
+        },
+        {
+            file: "web/src/design-system/tokens.css",
+            content: `
+                [data-visual-style="vivid"] {
+                    --surface-user-note: var(--accent);
+                }
+                .note::before {
+                    content: "; }";
+                }
+                [data-visual-style="vivid"] {
+                    --window-sidebar-active-bg: var(--accent-soft);
+                }
+            `,
+        },
+    ];
+
+    assertEquals(checkSemanticAccentMismatch(cssFiles), []);
+    assertEquals(checkAccentOnNeutralSurface(cssFiles), []);
 });

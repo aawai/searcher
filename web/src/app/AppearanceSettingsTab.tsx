@@ -1,7 +1,7 @@
 import type {
     DarkWallpaperMode,
-    GlassIntensity,
     TabIcon,
+    ThemeId,
 } from "@shared/contracts.ts";
 import {
     type BotanicalSpecies,
@@ -45,7 +45,6 @@ import {
     SettingsGroup,
     SettingsRow,
 } from "../components/searcher/semantic.tsx";
-import { ThemeChoices } from "../components/searcher/ThemeChoices.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
     DropdownMenu,
@@ -74,14 +73,19 @@ import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
 import { resolveBackdropPolarity } from "../design-system/wallpaper-accent.ts";
 import { api, ApiError } from "../lib/api.ts";
 import { ConfirmAlertDialog } from "./shared-ui.tsx";
+import { type VisualStyle } from "./appearance-first-frame.ts";
 import { type Appearance, useAppState } from "./state.tsx";
 
-const GLASS_CHOICES = [
-    ["off", "关闭"],
-    ["soft", "雾面"],
-    ["regular", "磨砂"],
-    ["clear", "通透"],
-] as const satisfies readonly (readonly [GlassIntensity, string])[];
+const COLOR_SCHEME_CHOICES = [
+    ["system", "系统"],
+    ["light", "浅色"],
+    ["dark", "深色"],
+] as const;
+
+const VISUAL_STYLE_CHOICES = [
+    ["standard", "标准"],
+    ["vivid", "鲜明撞色"],
+] as const;
 
 const DARK_WALLPAPER_MODE_DESCRIPTIONS: Readonly<
     Record<DarkWallpaperMode, string>
@@ -134,37 +138,6 @@ function useDismissibleCardHover() {
             },
         }),
     };
-}
-
-function SegmentedChoices<T extends string>({
-    title,
-    description,
-    value,
-    values,
-    select,
-}: {
-    title: string;
-    description?: ReactNode;
-    value: string;
-    values: readonly (readonly [T, string])[];
-    select: (v: T) => void;
-}) {
-    return (
-        <SettingsRow title={title} description={description}>
-            <RadioGroup
-                variant="segmented"
-                value={value}
-                onValueChange={(next) => select(next as T)}
-                aria-label={title}
-            >
-                {values.map(([id, label]) => (
-                    <RadioGroupItem key={id} value={id}>
-                        {label}
-                    </RadioGroupItem>
-                ))}
-            </RadioGroup>
-        </SettingsRow>
-    );
 }
 
 function SwitchRow({
@@ -396,6 +369,14 @@ export function AppearanceSettingsTab({
     } = useAppState();
     const reducedTransparency = useReducedTransparency();
     const highContrast = isHighContrastTheme(appearance.theme);
+    const glassDisabled = reducedTransparency || highContrast ||
+        appearance.visualStyle === "vivid";
+    const returnToSystemRef = useRef(false);
+    useEffect(() => {
+        if (!highContrast) {
+            returnToSystemRef.current = false;
+        }
+    }, [highContrast]);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const mounted = useRef(true);
     useEffect(() => {
@@ -898,18 +879,108 @@ export function AppearanceSettingsTab({
                         </div>
                     )}
                 </SettingsRow>
-                <SettingsRow
-                    title="主题"
-                    className="settings-row--vertical"
-                >
-                    <ThemeChoices
-                        value={appearance.theme}
-                        onValueChange={(v) => set("theme", v)}
-                        onSelectWithOrigin={(v, origin) =>
+                <SettingsRow title="明暗模式">
+                    <RadioGroup
+                        variant="segmented"
+                        aria-label="明暗模式"
+                        value={appearance.theme === "system"
+                            ? "system"
+                            : resolvedScheme}
+                        onValueChange={(next) => {
+                            returnToSystemRef.current = false;
+                            const nextTheme: ThemeId = next === "system"
+                                ? "system"
+                                : next === "dark"
+                                ? (highContrast
+                                    ? "high-contrast-dark"
+                                    : "dark")
+                                : (highContrast
+                                    ? "high-contrast-light"
+                                    : "light");
+                            if (nextTheme === appearance.theme) return;
+                            const origin = document.activeElement instanceof
+                                    HTMLElement
+                                ? document.activeElement
+                                : null;
                             void runThemeIrisTransition(
                                 origin,
-                                () => set("theme", v),
-                            )}
+                                () => set("theme", nextTheme),
+                            );
+                        }}
+                    >
+                        {COLOR_SCHEME_CHOICES.map(([id, label]) => (
+                            <RadioGroupItem
+                                key={id}
+                                value={id}
+                                data-theme-option={id}
+                            >
+                                {label}
+                            </RadioGroupItem>
+                        ))}
+                    </RadioGroup>
+                </SettingsRow>
+                <SettingsRow title="视觉风格">
+                    <RadioGroup
+                        variant="segmented"
+                        aria-label="视觉风格"
+                        value={appearance.visualStyle}
+                        onValueChange={(next) => {
+                            const nextStyle: VisualStyle = next === "vivid"
+                                ? "vivid"
+                                : "standard";
+                            if (nextStyle !== appearance.visualStyle) {
+                                set("visualStyle", nextStyle);
+                            }
+                        }}
+                    >
+                        {VISUAL_STYLE_CHOICES.map(([id, label]) => (
+                            <RadioGroupItem
+                                key={id}
+                                value={id}
+                                data-visual-style-option={id}
+                            >
+                                {label}
+                            </RadioGroupItem>
+                        ))}
+                    </RadioGroup>
+                </SettingsRow>
+                <SettingsRow
+                    title="高对比度"
+                    description="在当前视觉风格上叠加高对比色阶与强边框"
+                >
+                    <Switch
+                        checked={highContrast}
+                        data-high-contrast-toggle=""
+                        aria-label="高对比度"
+                        onCheckedChange={(checked) => {
+                            const origin = document.activeElement instanceof
+                                    HTMLElement
+                                ? document.activeElement
+                                : null;
+                            if (checked) {
+                                returnToSystemRef.current =
+                                    appearance.theme === "system";
+                                const nextTheme: ThemeId =
+                                    resolvedScheme === "dark"
+                                        ? "high-contrast-dark"
+                                        : "high-contrast-light";
+                                void runThemeIrisTransition(
+                                    origin,
+                                    () => set("theme", nextTheme),
+                                );
+                            } else {
+                                const shouldReturnToSystem =
+                                    returnToSystemRef.current;
+                                returnToSystemRef.current = false;
+                                const nextTheme: ThemeId = shouldReturnToSystem
+                                    ? "system"
+                                    : resolvedScheme;
+                                void runThemeIrisTransition(
+                                    origin,
+                                    () => set("theme", nextTheme),
+                                );
+                            }
+                        }}
                     />
                 </SettingsRow>
                 <SettingsRow title="强调色">
@@ -946,28 +1017,31 @@ export function AppearanceSettingsTab({
                         id="settings-appearance-advanced-options"
                         className="settings-disclosure-rows"
                     >
-                        <SegmentedChoices
-                            title="玻璃效果"
+                        <SettingsRow
+                            title="通透玻璃"
                             description={reducedTransparency
                                 ? "已随系统减弱透明，暂显示实色"
                                 : highContrast
                                 ? "高对比主题下以实色显示"
-                                : appearance.glassIntensity === "clear"
+                                : appearance.visualStyle === "vivid"
+                                ? "鲜明撞色下以实色印刷质感显示"
+                                : appearance.glassIntensity !== "off"
                                 ? "透出壁纸，文字可读性受壁纸影响"
                                 : undefined}
-                            value={appearance.glassIntensity}
-                            values={GLASS_CHOICES}
-                            select={(v) => set("glassIntensity", v)}
-                        />
-                        <SegmentedChoices
-                            title="控件形状"
-                            value={appearance.shape}
-                            values={[
-                                ["rounded", "利落"],
-                                ["pill", "胶囊"],
-                            ] as const}
-                            select={(v) => set("shape", v)}
-                        />
+                        >
+                            <Switch
+                                checked={!glassDisabled &&
+                                    appearance.glassIntensity !== "off"}
+                                disabled={glassDisabled}
+                                onCheckedChange={(checked) =>
+                                    set(
+                                        "glassIntensity",
+                                        checked ? "clear" : "off",
+                                    )}
+                                aria-label="通透玻璃"
+                                data-glass-toggle=""
+                            />
+                        </SettingsRow>
                         <SettingsRow title="标签图标">
                             <RadioGroup
                                 className="settings-tab-icon-cards inline-grid gap-2 max-w-full"

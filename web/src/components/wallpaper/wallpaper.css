@@ -95,7 +95,7 @@
     &::before {
         background: radial-gradient(
             ellipse 68% 42% at var(--wallpaper-scene-glow-x) 18%,
-            color-mix(in oklab, var(--accent) 4.5%, color-mix(in oklab, var(--surface-solid) 76%, transparent)),
+            color-mix(in oklab, var(--surface-solid) 76%, transparent),
             transparent 72%
         ), var(--wallpaper-canvas-ambient);
     }

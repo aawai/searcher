@@ -2,9 +2,7 @@ import {
     type AccentPreference,
     DEFAULT_ACCENT,
     DEFAULT_GUEST_ACCENT,
-    type GlassIntensity,
     normalizeAccent,
-    normalizeGlassIntensity,
     normalizeTabIcon,
     normalizeTheme,
     type SearchShape,
@@ -12,10 +10,26 @@ import {
     type ThemeId,
     type UserDto,
 } from "@shared/contracts.ts";
-import { applyResolvedTheme, resolveTheme } from "../design-system/theme.ts";
+import {
+    applyResolvedTheme,
+    resolveTheme,
+} from "../design-system/theme.ts";
 import type { WallpaperAccent } from "../design-system/wallpaper-accent.ts";
 import { syncThemeColor } from "../pwa/theme-color.ts";
 import { appearanceStorageKey } from "./appearance-sync.ts";
+
+export type VisualStyle = "standard" | "vivid";
+export type UiGlassIntensity = "clear" | "off";
+
+export const DEFAULT_VISUAL_STYLE: VisualStyle = "standard";
+
+export function normalizeVisualStyle(raw: unknown): VisualStyle {
+    return raw === "vivid" ? "vivid" : "standard";
+}
+
+export function normalizeUiGlassIntensity(raw: unknown): UiGlassIntensity {
+    return raw === "off" ? "off" : "clear";
+}
 
 /**
  * 首帧壁纸派生色的精简快照（约 220B JSON），供 `<head>` 内联脚本在首次绘制前
@@ -47,7 +61,8 @@ export type FirstFrameAppearance = {
     theme: ThemeId;
     accent: AccentPreference;
     shape: SearchShape;
-    glassIntensity: GlassIntensity;
+    glassIntensity: UiGlassIntensity;
+    visualStyle: VisualStyle;
     tabIcon: TabIcon;
     wallpaperAccent?: FirstFrameWallpaperAccent;
 };
@@ -152,8 +167,9 @@ export function normalizeFirstFrame(
     const result: FirstFrameAppearance = {
         theme: normalizeTheme(saved.theme),
         accent: normalizeAccent(saved.accent, defaultAccent),
-        shape: saved.shape === "pill" ? "pill" : "rounded",
-        glassIntensity: normalizeGlassIntensity(saved.glassIntensity),
+        shape: "rounded",
+        glassIntensity: normalizeUiGlassIntensity(saved.glassIntensity),
+        visualStyle: normalizeVisualStyle(saved.visualStyle),
         tabIcon: normalizeTabIcon(saved.tabIcon),
     };
     const wallpaperAccent = normalizeFirstFrameWallpaperAccent(
@@ -217,8 +233,9 @@ export function writeFirstFrame(
     const payload: FirstFrameAppearance = {
         theme: appearance.theme,
         accent: appearance.accent,
-        shape: appearance.shape,
-        glassIntensity: appearance.glassIntensity,
+        shape: "rounded",
+        glassIntensity: normalizeUiGlassIntensity(appearance.glassIntensity),
+        visualStyle: normalizeVisualStyle(appearance.visualStyle),
         tabIcon: appearance.tabIcon,
     };
     if (appearance.wallpaperAccent === undefined) {
@@ -325,12 +342,17 @@ export function applyStyleAttributes(
     root: HTMLElement,
     appearance: Pick<
         FirstFrameAppearance,
-        "accent" | "shape" | "glassIntensity"
+        "accent" | "shape" | "glassIntensity" | "visualStyle"
     >,
 ): void {
     root.dataset.accent = appearance.accent;
-    root.dataset.shape = appearance.shape;
-    root.dataset.glass = appearance.glassIntensity;
+    root.dataset.shape = "rounded";
+    root.dataset.glass = normalizeUiGlassIntensity(appearance.glassIntensity);
+    if (appearance.visualStyle === "vivid") {
+        root.dataset.visualStyle = "vivid";
+    } else {
+        delete root.dataset.visualStyle;
+    }
 }
 
 export function applyFirstFrameWallpaperAccent(

@@ -84,6 +84,22 @@
     }
 }
 
+[data-visual-style="vivid"] .ask-codeblock {
+    border: 2px solid var(--vivid-ink-border);
+    box-shadow: var(--vivid-shadow-sm);
+    .ask-codeblock__header {
+        border-block-end: 1.5px solid var(--vivid-ink-border);
+    }
+    .ask-codeblock__lang {
+        background: var(--vivid-secondary);
+        color: var(--vivid-secondary-ink);
+        border: 1.5px solid var(--vivid-ink-border);
+        border-radius: var(--radius-sm);
+        padding: 1px 6px;
+        font-weight: 700;
+    }
+}
+
 .ask-codeblock__lang {
     font-family: var(--font-mono);
 }

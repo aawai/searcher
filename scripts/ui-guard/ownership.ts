@@ -20,7 +20,10 @@ export type OwnershipRuleId =
     | "native-destructive-confirm"
     | "native-form-control"
     | "touch-hit-visual-bloat"
-    | "touch-font-on-non-input";
+    | "touch-font-on-non-input"
+    | "accent-on-neutral-surface"
+    | "accent-raw-mix"
+    | "semantic-accent-mismatch";
 
 export interface OwnershipViolation {
     rule: OwnershipRuleId;
@@ -612,6 +615,337 @@ export function checkTouchFontOnNonInput(
     return violations;
 }
 
+const GLOBAL_NEUTRAL_SURFACE_TOKENS = new Set([
+    "--surface-code-well",
+    "--surface-chip",
+    "--window-shell-solid-bg",
+    "--window-shell-glass-base",
+    "--window-shell-inactive-glass-base",
+    "--material-dark-base",
+    "--wallpaper-shade-base",
+    "--wallpaper-canvas-ambient",
+]);
+
+const STANDARD_NEUTRAL_SURFACE_TOKENS = new Set([
+    "--surface-user-note",
+    "--window-sidebar-active-bg",
+    "--dock-active-bg",
+]);
+
+const ACCENT_RAW_MIX_ALLOWLIST = [
+    "design-system/tokens.css",
+    "features/home-masthead/home-masthead.css",
+];
+
+function stripCssNotFunctional(selector: string): string {
+    let result = "";
+    let i = 0;
+    while (i < selector.length) {
+        if (selector.slice(i, i + 5).toLowerCase() === ":not(") {
+            let depth = 1;
+            i += 5;
+            while (i < selector.length && depth > 0) {
+                if (selector[i] === "(") depth++;
+                else if (selector[i] === ")") depth--;
+                i++;
+            }
+        } else {
+            result += selector[i];
+            i++;
+        }
+    }
+    return result;
+}
+
+function stackHasAttribute(
+    selectorStack: string[],
+    pattern: RegExp,
+): boolean {
+    return selectorStack.some((raw) =>
+        pattern.test(stripCssNotFunctional(raw))
+    );
+}
+
+function indexToLineCol(
+    text: string,
+    index: number,
+): { line: number; column: number } {
+    let line = 1;
+    let column = 1;
+    for (let i = 0; i < index; i++) {
+        if (text[i] === "\n") {
+            line++;
+            column = 1;
+        } else {
+            column++;
+        }
+    }
+    return { line, column };
+}
+
+/**
+ * Rule: accent-on-neutral-surface
+ *
+ * Prevents mixing --accent into locked neutral surfaces in tokens.css.
+ */
+export function checkAccentOnNeutralSurface(
+    cssFiles: { file: string; content: string }[],
+): OwnershipViolation[] {
+    const violations: OwnershipViolation[] = [];
+    const accentRefRe = /var\(\s*--accent(?:-[a-zA-Z0-9_-]+)?\s*(?:,|\))/;
+    const contrastMoreRe = /\[\s*data-contrast\s*=\s*["']more["']\s*\]/;
+    const vividStyleRe = /\[\s*data-visual-style\s*=\s*["']vivid["']\s*\]/;
+
+    for (const { file, content } of cssFiles) {
+        const norm = file.replaceAll("\\", "/");
+        if (
+            !norm.endsWith("design-system/tokens.css") &&
+            norm !== "tokens.css"
+        ) {
+            continue;
+        }
+        const clean = stripCssComments(content);
+        const selectorStack: string[] = [];
+        let buffer = "";
+        let line = 1;
+        let col = 1;
+
+        const checkDecl = (raw: string, endLine: number, endCol: number) => {
+            const decl = raw.trim();
+            if (!decl) return;
+            const colon = decl.indexOf(":");
+            if (colon <= 0) return;
+            const prop = decl.slice(0, colon).trim();
+            const val = decl.slice(colon + 1).trim();
+            if (!accentRefRe.test(val)) return;
+
+            const isHighContrast = stackHasAttribute(
+                selectorStack,
+                contrastMoreRe,
+            );
+            const isVivid = stackHasAttribute(selectorStack, vividStyleRe);
+
+            if (GLOBAL_NEUTRAL_SURFACE_TOKENS.has(prop) && !isHighContrast) {
+                violations.push({
+                    rule: "accent-on-neutral-surface",
+                    file,
+                    line: endLine,
+                    column: Math.max(1, endCol - decl.length),
+                    message:
+                        `Neutral surface token ${prop} must not reference --accent outside [data-contrast="more"].`,
+                    snippet: decl.replace(/\s+/g, " ").slice(0, 120),
+                });
+            } else if (
+                STANDARD_NEUTRAL_SURFACE_TOKENS.has(prop) &&
+                !isHighContrast &&
+                !isVivid
+            ) {
+                violations.push({
+                    rule: "accent-on-neutral-surface",
+                    file,
+                    line: endLine,
+                    column: Math.max(1, endCol - decl.length),
+                    message:
+                        `Standard surface token ${prop} must not reference --accent outside [data-visual-style="vivid"] or [data-contrast="more"].`,
+                    snippet: decl.replace(/\s+/g, " ").slice(0, 120),
+                });
+            }
+        };
+
+        let quote: "'" | '"' | null = null;
+        for (let i = 0; i < clean.length; i++) {
+            const ch = clean[i];
+            if (quote !== null) {
+                buffer += ch;
+                if (ch === "\\" && i + 1 < clean.length) {
+                    const next = clean[++i];
+                    buffer += next;
+                    if (next === "\n") {
+                        line++;
+                        col = 1;
+                    } else {
+                        col += 2;
+                    }
+                    continue;
+                }
+                if (ch === quote) quote = null;
+            } else if (ch === "'" || ch === '"') {
+                quote = ch;
+                buffer += ch;
+            } else if (ch === "{") {
+                selectorStack.push(buffer.trim());
+                buffer = "";
+            } else if (ch === "}") {
+                checkDecl(buffer, line, col);
+                selectorStack.pop();
+                buffer = "";
+            } else if (ch === ";") {
+                checkDecl(buffer, line, col);
+                buffer = "";
+            } else {
+                buffer += ch;
+            }
+            if (ch === "\n") {
+                line++;
+                col = 1;
+            } else {
+                col++;
+            }
+        }
+    }
+    return violations;
+}
+
+/**
+ * Rule: accent-raw-mix
+ *
+ * Prevents raw color-mix(...) expressions referencing --accent or --ring
+ * outside tokens.css and home-masthead.css (skipping design-lab/).
+ */
+export function checkAccentRawMix(
+    cssFiles: { file: string; content: string }[],
+): OwnershipViolation[] {
+    const violations: OwnershipViolation[] = [];
+    const mixStartRe = /color-mix\s*\(/gi;
+    const accentOrRingRe =
+        /var\(\s*--(?:accent|ring)(?:-[a-zA-Z0-9_-]+)?\s*(?:,|\))/;
+
+    for (const { file, content } of cssFiles) {
+        const norm = file.replaceAll("\\", "/");
+        if (norm.includes("/design-lab/")) continue;
+        if (ACCENT_RAW_MIX_ALLOWLIST.some((suffix) => norm.endsWith(suffix))) {
+            continue;
+        }
+        const clean = stripCssComments(content);
+        mixStartRe.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = mixStartRe.exec(clean)) !== null) {
+            const start = match.index;
+            const openParen = start + match[0].length - 1;
+            let depth = 1;
+            let cursor = openParen + 1;
+            while (cursor < clean.length && depth > 0) {
+                if (clean[cursor] === "(") depth++;
+                else if (clean[cursor] === ")") depth--;
+                cursor++;
+            }
+            const expr = clean.slice(start, cursor);
+            if (accentOrRingRe.test(expr)) {
+                const { line, column } = indexToLineCol(clean, start);
+                violations.push({
+                    rule: "accent-raw-mix",
+                    file,
+                    line,
+                    column,
+                    message:
+                        "Do not write raw color-mix() with --accent or --ring in feature CSS; consume semantic tokens from tokens.css.",
+                    snippet: expr.replace(/\s+/g, " ").slice(0, 120),
+                });
+            }
+        }
+    }
+    return violations;
+}
+
+/**
+ * Rule: semantic-accent-mismatch
+ *
+ * Prevents combining --accent-soft with --success / --warning / --danger
+ * within the same CSS rule block (leaf declarations only, ignoring nested child blocks).
+ */
+export function checkSemanticAccentMismatch(
+    cssFiles: { file: string; content: string }[],
+): OwnershipViolation[] {
+    const violations: OwnershipViolation[] = [];
+    const accentSoftRe = /var\(\s*--accent-soft\s*(?:,|\))/;
+    const statusTokenRe =
+        /var\(\s*--(?:success|warning|danger)(?:-[a-zA-Z0-9_-]+)?\s*(?:,|\))/;
+
+    for (const { file, content } of cssFiles) {
+        const norm = file.replaceAll("\\", "/");
+        if (norm.includes("/design-lab/")) continue;
+        const clean = stripCssComments(content);
+        const frameStack: {
+            selector: string;
+            decls: string[];
+            line: number;
+            column: number;
+        }[] = [];
+        let buffer = "";
+        let line = 1;
+        let col = 1;
+
+        let quote: "'" | '"' | null = null;
+        for (let i = 0; i < clean.length; i++) {
+            const ch = clean[i];
+            if (quote !== null) {
+                buffer += ch;
+                if (ch === "\\" && i + 1 < clean.length) {
+                    const next = clean[++i];
+                    buffer += next;
+                    if (next === "\n") {
+                        line++;
+                        col = 1;
+                    } else {
+                        col += 2;
+                    }
+                    continue;
+                }
+                if (ch === quote) quote = null;
+            } else if (ch === "'" || ch === '"') {
+                quote = ch;
+                buffer += ch;
+            } else if (ch === "{") {
+                frameStack.push({
+                    selector: buffer.trim().replace(/\s+/g, " "),
+                    decls: [],
+                    line,
+                    column: col,
+                });
+                buffer = "";
+            } else if (ch === ";") {
+                const decl = buffer.trim();
+                if (decl && frameStack.length > 0) {
+                    frameStack[frameStack.length - 1].decls.push(decl);
+                }
+                buffer = "";
+            } else if (ch === "}") {
+                const decl = buffer.trim();
+                if (decl && frameStack.length > 0) {
+                    frameStack[frameStack.length - 1].decls.push(decl);
+                }
+                buffer = "";
+                const frame = frameStack.pop();
+                if (frame && frame.decls.length > 0) {
+                    const joined = frame.decls.join("; ");
+                    if (
+                        accentSoftRe.test(joined) && statusTokenRe.test(joined)
+                    ) {
+                        violations.push({
+                            rule: "semantic-accent-mismatch",
+                            file,
+                            line: frame.line,
+                            column: frame.column,
+                            message:
+                                `Do not mix --accent-soft with semantic status tokens (--success/--warning/--danger) in the same rule (${frame.selector}).`,
+                            snippet: joined.replace(/\s+/g, " ").slice(0, 120),
+                        });
+                    }
+                }
+            } else {
+                buffer += ch;
+            }
+            if (ch === "\n") {
+                line++;
+                col = 1;
+            } else {
+                col++;
+            }
+        }
+    }
+    return violations;
+}
+
 export async function scanOwnership(
     targetDir: string,
     baseDir = targetDir,
@@ -681,6 +1015,9 @@ export async function scanOwnership(
 
     violations.push(...checkTouchHitVisualBloat(cssFiles, tsxFiles));
     violations.push(...checkTouchFontOnNonInput(cssFiles));
+    violations.push(...checkAccentOnNeutralSurface(cssFiles));
+    violations.push(...checkAccentRawMix(cssFiles));
+    violations.push(...checkSemanticAccentMismatch(cssFiles));
 
     violations.sort((a, b) => {
         const fileCmp = a.file.localeCompare(b.file);
@@ -695,6 +1032,9 @@ export async function scanOwnership(
         "native-form-control": [],
         "touch-hit-visual-bloat": [],
         "touch-font-on-non-input": [],
+        "accent-on-neutral-surface": [],
+        "accent-raw-mix": [],
+        "semantic-accent-mismatch": [],
     };
 
     for (const v of violations) {
@@ -739,6 +1079,21 @@ export function formatOwnershipReport(result: OwnershipCheckResult): string {
     lines.push(
         `  touch-font-on-non-input:    ${
             result.byRule["touch-font-on-non-input"].length
+        }`,
+    );
+    lines.push(
+        `  accent-on-neutral-surface:  ${
+            result.byRule["accent-on-neutral-surface"].length
+        }`,
+    );
+    lines.push(
+        `  accent-raw-mix:             ${
+            result.byRule["accent-raw-mix"].length
+        }`,
+    );
+    lines.push(
+        `  semantic-accent-mismatch:   ${
+            result.byRule["semantic-accent-mismatch"].length
         }`,
     );
     lines.push("------------------------------------------------------------");

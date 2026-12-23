@@ -533,6 +533,22 @@
         }
     }
 }
+[data-visual-style="vivid"] {
+    .home-masthead__section-head::after {
+        height: 2px;
+        background: var(--vivid-ink-border);
+    }
+    .home-masthead__section-count {
+        display: inline-flex;
+        align-items: center;
+        padding: 0 5px;
+        background: var(--vivid-secondary);
+        color: var(--vivid-secondary-ink);
+        border: 1.5px solid var(--vivid-ink-border);
+        border-radius: var(--radius-sm);
+        font-weight: 700;
+    }
+}
 /* 4. Tasks list */
 .home-masthead__task-group + .home-masthead__task-group {
     margin-block-start: var(--space-2);

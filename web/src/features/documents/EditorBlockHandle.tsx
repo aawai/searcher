@@ -27,6 +27,8 @@ const HANDLE_HEIGHT = 24;
 const DEFAULT_MENU_HEIGHT = 208;
 const MENU_WIDTH = 164;
 
+export const BLOCK_DRAG_MIME = "application/x-searcher-block-index";
+
 export interface EditorBlockHandleProps {
     enabled: boolean;
     editorRootRef: React.RefObject<HTMLDivElement | null>;
@@ -109,8 +111,19 @@ export function EditorBlockHandle({
     );
     const [menuHeight, setMenuHeight] = useState(DEFAULT_MENU_HEIGHT);
     const draggingIndexRef = useRef<number | null>(null);
+    const cleanupDragRef = useRef<(() => void) | null>(null);
     const handleRef = useRef<HTMLButtonElement>(null);
     const menuRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!enabled) {
+            cleanupDragRef.current?.();
+        }
+    }, [enabled]);
+
+    useEffect(() => () => {
+        cleanupDragRef.current?.();
+    }, []);
 
     useLayoutEffect(() => {
         if (!menuOpen) {
@@ -142,8 +155,8 @@ export function EditorBlockHandle({
 
         const root = editorRootRef.current;
         if (!root) return;
-        const editorContainer = root.closest(".document-editor-container") ??
-            root;
+        const editorContainer =
+            root.closest<HTMLElement>(".document-editor-container") ?? root;
         const scrollParent = root.closest(".document-editor-scroll-area");
 
         const handleMouseMove = (event: MouseEvent) => {
@@ -296,19 +309,23 @@ export function EditorBlockHandle({
     }, [menuOpen, getView]);
 
     const handleDragStart = (event: React.DragEvent<HTMLButtonElement>) => {
-        if (!hovered) return;
+        const view = getView();
+        if (!hovered || !view || view.isDestroyed) return;
+        cleanupDragRef.current?.();
         draggingIndexRef.current = hovered.index;
         setMenuOpen(false);
         event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("text/plain", String(hovered.index));
+        event.dataTransfer.setData(BLOCK_DRAG_MIME, String(hovered.index));
 
-        const view = getView();
-        if (!view || view.isDestroyed) return;
         let lastChosenTarget: number | null = null;
 
         const onDragOver = (dragEvent: DragEvent) => {
             if (draggingIndexRef.current === null) return;
             dragEvent.preventDefault();
+            dragEvent.stopPropagation();
+            if (dragEvent.dataTransfer) {
+                dragEvent.dataTransfer.dropEffect = "move";
+            }
             const blocks = listTopLevelBlocks(view.state.doc);
             const hostRect = portalContainer?.getBoundingClientRect();
             const clipRect = editorRootRef.current
@@ -374,21 +391,21 @@ export function EditorBlockHandle({
         };
 
         const cleanup = () => {
-            document.removeEventListener("dragover", onDragOver);
-            document.removeEventListener("drop", onDrop);
-            document.removeEventListener("dragend", cleanup);
+            document.removeEventListener("dragover", onDragOver, true);
+            document.removeEventListener("drop", onDrop, true);
+            document.removeEventListener("dragend", cleanup, true);
+            cleanupDragRef.current = null;
             draggingIndexRef.current = null;
             lastChosenTarget = null;
             setDropIndicator(null);
+            setHovered(null);
         };
 
         const onDrop = (dropEvent: DragEvent) => {
-            dropEvent.preventDefault();
             const fromIndex = draggingIndexRef.current;
-            if (fromIndex === null) {
-                cleanup();
-                return;
-            }
+            if (fromIndex === null) return;
+            dropEvent.preventDefault();
+            dropEvent.stopPropagation();
             let rawTarget: number;
             if (lastChosenTarget !== null) {
                 rawTarget = lastChosenTarget;
@@ -424,9 +441,10 @@ export function EditorBlockHandle({
             cleanup();
         };
 
-        document.addEventListener("dragover", onDragOver);
-        document.addEventListener("drop", onDrop);
-        document.addEventListener("dragend", cleanup);
+        cleanupDragRef.current = cleanup;
+        document.addEventListener("dragover", onDragOver, true);
+        document.addEventListener("drop", onDrop, true);
+        document.addEventListener("dragend", cleanup, true);
     };
 
     const target = portalContainer ??

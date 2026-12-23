@@ -169,7 +169,9 @@
         --dock-mark-scale: 0.2857;
     }
     &[data-active="true"] {
-        color: var(--accent);
+        color: var(--dock-active-ink);
+        background: var(--dock-active-bg);
+        box-shadow: var(--dock-active-shadow);
         --dock-mark-scale: 1;
     }
     &:is([data-window-status], [data-active="true"])::after {
@@ -370,7 +372,29 @@
         }
     }
     .dock-item[data-active="true"] {
-        background: color-mix(in oklab, var(--accent) 12%, transparent);
+        background: var(--dock-active-bg);
+        color: var(--dock-active-ink);
+        box-shadow: var(--dock-active-shadow);
+    }
+    [data-visual-style="vivid"] .dock-item[data-active="true"]::after {
+        opacity: 0;
+    }
+    [data-visual-style="vivid"] {
+        .dock-bar {
+            border: 2px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-md);
+        }
+        .dock-item[data-active="true"] {
+            border: 1.5px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-sm);
+        }
+        .dock-item:active {
+            transform: translate(2px, 2px);
+            box-shadow: none;
+            & > :is(svg, .dock-glyph) {
+                transform: none;
+            }
+        }
     }
     @media (hover: hover) {
         :root:not([data-theme="dark"]):not([data-contrast="more"]) .dock-item--system:not([data-active="true"]):hover,
@@ -378,7 +402,7 @@
             color: var(--foreground);
         }
         .dock-item[data-active="true"]:hover {
-            background: color-mix(in oklab, var(--accent) 16%, transparent);
+            background: var(--dock-active-bg-hover);
         }
     }
     @media (prefers-reduced-transparency: no-preference) {
@@ -488,6 +512,9 @@
     }
 }
 @media (prefers-reduced-motion: reduce) {
+    [data-visual-style="vivid"] .dock-item:active {
+        transform: none;
+    }
     .dock-bar,
     .dock-container[data-edge] .dock-bar {
         --dock-travel-x: 0px;

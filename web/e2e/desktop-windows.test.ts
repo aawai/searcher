@@ -486,6 +486,15 @@ Deno.test("desktop windows contracts", async (t) => {
                 await page.keyboard.press("ArrowRight");
                 assertEquals(await isFocused(swatches.nth(4)), true);
 
+                // e2e-copy-ok: explicit a11y/label contract assertion
+                await frame.getByRole("radiogroup", {
+                    name: "视觉风格",
+                }).waitFor({ state: "visible" });
+                // e2e-copy-ok: explicit a11y/label contract assertion
+                await frame.getByRole("switch", {
+                    name: "高对比度",
+                }).waitFor({ state: "visible" });
+
                 await frame.locator("[data-appearance-advanced-toggle]")
                     .click();
                 const advancedSection = frame.locator(
@@ -493,12 +502,8 @@ Deno.test("desktop windows contracts", async (t) => {
                 );
                 await advancedSection.waitFor({ state: "visible" });
                 // e2e-copy-ok: explicit a11y/label contract assertion
-                await advancedSection.getByRole("radiogroup", {
-                    name: "玻璃效果",
-                }).waitFor({ state: "visible" });
-                // e2e-copy-ok: explicit a11y/label contract assertion
-                await advancedSection.getByRole("radiogroup", {
-                    name: "控件形状",
+                await advancedSection.getByRole("switch", {
+                    name: "通透玻璃",
                 }).waitFor({ state: "visible" });
                 // e2e-copy-ok: explicit a11y/label contract assertion
                 await advancedSection.getByRole("radiogroup", {
