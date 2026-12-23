@@ -751,6 +751,7 @@ export class AiChatStreamOrchestrator {
             const nativeToolStarts = new Map<string, number>();
             let hadToolCalls = false;
             let rawMarkupLeaked = false;
+            let needsFinalSynthesis = false;
             const recordUsage = (
                 chunk: { inputTokens?: number; outputTokens?: number },
             ) => {
@@ -764,14 +765,10 @@ export class AiChatStreamOrchestrator {
 
             try {
                 // Up to MAX_TOOL_ROUNDS with tools, plus an optional forced final round without tools
-                // if tool calls occurred (or raw tool markup leaked) without producing any textual answer.
+                // if tool calls occurred (or raw tool markup leaked) without producing a post-tool textual answer.
                 for (let round = 1; round <= MAX_TOOL_ROUNDS + 1; round++) {
                     const isFinalForcedRound = round > MAX_TOOL_ROUNDS;
-                    if (
-                        isFinalForcedRound &&
-                        ((!hadToolCalls && !rawMarkupLeaked) ||
-                            fullContent.trim().length > 0)
-                    ) {
+                    if (isFinalForcedRound && !needsFinalSynthesis) {
                         break;
                     }
                     const roundMessages = isFinalForcedRound
@@ -817,21 +814,54 @@ export class AiChatStreamOrchestrator {
                             );
 
                     let roundHadToolCalls = false;
+                    let roundContent = "";
+                    const hadPriorRoundContent = fullContent.trim().length > 0;
+                    let roundSeparatorEmitted = false;
                     const markupGuard = new RawToolMarkupStreamGuard();
+                    const appendSafeText = function* (
+                        safe: string,
+                    ): Generator<ChatStreamEvent, void, unknown> {
+                        if (!safe) return;
+                        if (
+                            hadPriorRoundContent &&
+                            !roundSeparatorEmitted &&
+                            safe.trim().length > 0
+                        ) {
+                            roundSeparatorEmitted = true;
+                            const trailing = fullContent.endsWith("\n\n")
+                                ? 2
+                                : fullContent.endsWith("\n")
+                                ? 1
+                                : 0;
+                            const leading = safe.startsWith("\n\n")
+                                ? 2
+                                : safe.startsWith("\n")
+                                ? 1
+                                : 0;
+                            const needed = Math.max(
+                                0,
+                                2 - (trailing + leading),
+                            );
+                            if (needed > 0) {
+                                const sep = "\n".repeat(needed);
+                                fullContent += sep;
+                                yield { event: "token", data: sep };
+                            }
+                        }
+                        if (firstTokenMs === null) {
+                            firstTokenMs = Math.max(
+                                0,
+                                Date.now() - streamStartedAt,
+                            );
+                        }
+                        roundContent += safe;
+                        fullContent += safe;
+                        yield { event: "token", data: safe };
+                    };
                     const emitSafeToken = function* (
                         rawToken: string,
                     ): Generator<ChatStreamEvent, void, unknown> {
-                        const safe = markupGuard.push(rawToken);
-                        if (safe) {
-                            if (firstTokenMs === null) {
-                                firstTokenMs = Math.max(
-                                    0,
-                                    Date.now() - streamStartedAt,
-                                );
-                            }
-                            fullContent += safe;
-                            yield { event: "token", data: safe };
-                        }
+                        yield* appendSafeText(markupGuard.push(rawToken));
                     };
                     for await (const chunk of stream) {
                         if (signal?.aborted) {
@@ -918,6 +948,7 @@ export class AiChatStreamOrchestrator {
                             roundHadToolCalls = true;
                             hadToolCalls = true;
                             recordUsage(chunk);
+                            yield* appendSafeText(markupGuard.flush());
 
                             const toolCallMessages: Array<{
                                 id: string;
@@ -1047,24 +1078,14 @@ export class AiChatStreamOrchestrator {
                                 0,
                                 {
                                     role: "assistant",
-                                    content: "",
+                                    content: roundContent,
                                     tool_calls: toolCallMessages,
                                 },
                             );
 
                             break; // re-invoke next round
                         } else if (chunk.type === "done") {
-                            const flushed = markupGuard.flush();
-                            if (flushed) {
-                                if (firstTokenMs === null) {
-                                    firstTokenMs = Math.max(
-                                        0,
-                                        Date.now() - streamStartedAt,
-                                    );
-                                }
-                                fullContent += flushed;
-                                yield { event: "token", data: flushed };
-                            }
+                            yield* appendSafeText(markupGuard.flush());
                             recordUsage(chunk);
                             finalStatus = "complete";
                             break;
@@ -1081,6 +1102,14 @@ export class AiChatStreamOrchestrator {
                         rawMarkupLeaked = true;
                     }
 
+                    if (roundHadToolCalls) {
+                        needsFinalSynthesis = true;
+                    } else if (roundContent.trim().length > 0) {
+                        needsFinalSynthesis = false;
+                    } else if (hadToolCalls || rawMarkupLeaked) {
+                        needsFinalSynthesis = true;
+                    }
+
                     if (
                         finalStatus !== "complete" ||
                         signal?.aborted ||
@@ -1089,10 +1118,7 @@ export class AiChatStreamOrchestrator {
                         break;
                     }
                     if (!roundHadToolCalls) {
-                        if (
-                            (hadToolCalls || rawMarkupLeaked) &&
-                            fullContent.trim().length === 0
-                        ) {
+                        if (needsFinalSynthesis) {
                             round = MAX_TOOL_ROUNDS;
                             continue;
                         }
@@ -1102,11 +1128,14 @@ export class AiChatStreamOrchestrator {
 
                 if (
                     (hadToolCalls || rawMarkupLeaked) &&
-                    fullContent.trim().length === 0 &&
+                    needsFinalSynthesis &&
                     finalStatus === "complete"
                 ) {
                     finalStatus = "failed";
-                    fullContent = "工具调用次数过多，未能生成完整回答，请重试";
+                    yield {
+                        event: "error",
+                        data: "工具调用次数过多，未能生成完整回答，请重试",
+                    };
                 }
                 completedNormally = true;
             } catch {
