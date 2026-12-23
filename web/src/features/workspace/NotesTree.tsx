@@ -6,6 +6,7 @@ import {
     type MouseEvent as ReactMouseEvent,
     type PointerEvent as ReactPointerEvent,
     type ReactNode,
+    type TouchEvent as ReactTouchEvent,
     useCallback,
     useContext,
     useEffect,
@@ -19,6 +20,7 @@ import {
     type DragStartEvent,
     PointerSensor,
     pointerWithin,
+    TouchSensor,
     useDraggable,
     useDroppable,
     useSensor,
@@ -43,7 +45,7 @@ import { focusContainer } from "../../components/ui/focus-recovery.ts";
 import type { TreeEntry } from "./notes-tree-model.ts";
 import { treeKeyAction } from "./tree-keyboard.ts";
 
-/** Mouse and pen drag after a short move; touch uses ContextMenuTrigger's native hold. */
+/** Mouse and pen drag after a short move; touch is left to the delayed TouchSensor. */
 class MousePenSensor extends PointerSensor {
     static override activators: typeof PointerSensor.activators = [{
         eventName: "onPointerDown",
@@ -99,6 +101,9 @@ export function NotesTree({
     const container = useRef<HTMLDivElement>(null);
     const sensors = useSensors(
         useSensor(MousePenSensor, { activationConstraint: { distance: 6 } }),
+        useSensor(TouchSensor, {
+            activationConstraint: { delay: 500, tolerance: 5 },
+        }),
     );
     const [dragId, setDragId] = useState<string | null>(null);
     const [drop, setDrop] = useState<
@@ -359,6 +364,9 @@ export function NotesTreeRow({
     }, [setDragRef, setDropRef]);
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
     const [dropdownMenuOpen, setDropdownMenuOpen] = useState(false);
+    const touch = useRef<
+        { x: number; y: number; time: number; moved: boolean } | null
+    >(null);
     const menuOpen = contextMenuOpen || dropdownMenuOpen;
     const isCurrent = entry.kind === "note" && tree.currentId === entry.id;
     const isActive = tree.activeId === entry.id;
@@ -368,7 +376,48 @@ export function NotesTreeRow({
             if ((event.target as HTMLElement).closest("[data-tree-action]")) {
                 return;
             }
+            if (menu && event.pointerType === "touch") {
+                touch.current = {
+                    x: event.clientX,
+                    y: event.clientY,
+                    time: Date.now(),
+                    moved: false,
+                };
+            }
             listeners?.onPointerDown?.(event);
+        },
+        onTouchStart: (event: ReactTouchEvent<HTMLElement>) => {
+            if (!(event.target as HTMLElement).closest("[data-tree-action]")) {
+                listeners?.onTouchStart?.(event);
+            }
+        },
+        onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+            const start = touch.current;
+            if (
+                start &&
+                Math.hypot(event.clientX - start.x, event.clientY - start.y) >=
+                    6
+            ) start.moved = true;
+        },
+        onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
+            const start = touch.current;
+            touch.current = null;
+            if (start && !start.moved && Date.now() - start.time >= 500) {
+                event.preventDefault();
+                event.currentTarget.dispatchEvent(
+                    new MouseEvent("contextmenu", {
+                        bubbles: true,
+                        cancelable: true,
+                        view: window,
+                        button: 2,
+                        clientX: start.x,
+                        clientY: start.y,
+                    }),
+                );
+            }
+        },
+        onPointerCancel: () => {
+            touch.current = null;
         },
         role: "treeitem",
         "aria-label": label,
@@ -468,8 +517,10 @@ export function NotesTreeRow({
             <ContextMenu
                 open={contextMenuOpen}
                 onOpenChange={(open) => {
-                    setContextMenuOpen(open);
-                    if (open) setDropdownMenuOpen(false);
+                    if (!open || !touch.current) {
+                        setContextMenuOpen(open);
+                        if (open) setDropdownMenuOpen(false);
+                    }
                 }}
             >
                 <ContextMenuTrigger {...rowProps}>
