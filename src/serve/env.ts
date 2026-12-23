@@ -6,6 +6,10 @@ import type { WebAppIconService } from "../features/webapp-icons/service.ts";
 import type { SystemSettingsStore } from "../features/system/settings-store.ts";
 import type { AiService } from "../features/ai/service.ts";
 import type { DocumentAssetStore } from "../features/documents/asset-store.ts";
+import type {
+    AiBlobStore,
+    AvatarAssetStore,
+} from "../internal/storage/binary-asset-store.ts";
 export type AppVariables = {
     user: UserDto;
     sessionToken?: string;
@@ -23,6 +27,8 @@ export interface AppDeps {
     wallpaper?: WallpaperService;
     icons?: WebAppIconService;
     documentAssets?: DocumentAssetStore;
+    avatarAssets?: AvatarAssetStore;
+    aiBlobs?: AiBlobStore;
     settings?: SystemSettingsStore;
     ai?: AiService;
     now?: () => number;

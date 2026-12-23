@@ -279,9 +279,27 @@ Deno.test("Documents HTTP: assets bind owner/document, deny referenced deletion 
     const assetPath = `/api/documents/${doc.id}/assets/${uploaded.assetId}`;
     const fetched = await env.req(assetPath);
     assertEquals(fetched.status, 200);
-    assertEquals(fetched.headers.get("cache-control"), "no-store");
+    assertEquals(fetched.headers.get("cache-control"), "private, no-cache");
+    const etag = fetched.headers.get("etag");
+    assert(etag && etag.startsWith('"') && etag.endsWith('"'));
     assertEquals(new Uint8Array(await fetched.arrayBuffer()), PNG_HEADER);
+
+    const notModified = await env.req(assetPath, "GET", undefined, 0, {
+        "if-none-match": etag,
+    });
+    assertEquals(notModified.status, 304);
+    assertEquals(notModified.headers.get("cache-control"), "private, no-cache");
+    assertEquals(notModified.headers.get("etag"), etag);
+    assertEquals((await notModified.arrayBuffer()).byteLength, 0);
+
+    assertEquals((await env.anon(assetPath)).status, 401);
     assertEquals(await env.status(assetPath, "GET", undefined, 1), 404);
+    assertEquals(
+        (await env.req(assetPath, "GET", undefined, 1, {
+            "if-none-match": etag,
+        })).status,
+        404,
+    );
     assertEquals(
         await env.status(
             `/api/documents/${other.id}/assets/${uploaded.assetId}`,
@@ -300,6 +318,12 @@ Deno.test("Documents HTTP: assets bind owner/document, deny referenced deletion 
     });
     assertEquals(await env.status(assetPath, "DELETE"), 200);
     assertEquals(await env.status(assetPath), 404);
+    assertEquals(
+        (await env.req(assetPath, "GET", undefined, 0, {
+            "if-none-match": etag,
+        })).status,
+        404,
+    );
 
     const oversized = new Uint8Array(DOCUMENT_ASSET_MAX_BYTES + 1);
     oversized.set(PNG_HEADER);

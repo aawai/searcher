@@ -31,9 +31,10 @@ import {
     AssistantRuntimeProvider,
     ExportedMessageRepository,
     type ThreadMessage,
+    type ThreadMessageLike,
     useExternalStoreRuntime,
 } from "@assistant-ui/react";
-import type { AiMessageDto, AttachmentInput } from "./types.ts";
+import type { AskMessageDto, AttachmentInput } from "./types.ts";
 import { convertAiMessageToThreadMessageLike } from "./assistant-message-adapter.ts";
 import { SearcherAttachmentAdapter } from "./SearcherAttachmentAdapter.ts";
 
@@ -42,10 +43,111 @@ export interface ComposerDraftCommand {
     version: number;
 }
 
+interface CachedMessageEntry {
+    readonly item: {
+        message: ThreadMessageLike;
+        parentId: string | null;
+    };
+    readonly contentLength: number;
+    readonly content: string;
+    readonly status: AskMessageDto["status"];
+    readonly parentMessageId: string | null;
+    readonly createdAt: number;
+    readonly updatedAt: number | undefined;
+    readonly parts: AskMessageDto["parts"];
+    readonly failureReason: string | undefined;
+    readonly modelId: string | null;
+    readonly providerId: string | null;
+    readonly inputTokens: number | null;
+    readonly outputTokens: number | null;
+    readonly variantGroupId: string | null;
+}
+
+/**
+ * Incrementally caches converted completed messages so streaming updates only
+ * re-convert the active message instead of rebuilding the whole history array.
+ */
+export class MessageConversionCache {
+    readonly #entries = new Map<string, CachedMessageEntry>();
+    readonly #convert: (msg: AskMessageDto) => ThreadMessageLike;
+
+    constructor(
+        convert: (
+            msg: AskMessageDto,
+        ) => ThreadMessageLike = convertAiMessageToThreadMessageLike,
+    ) {
+        this.#convert = convert;
+    }
+
+    get size(): number {
+        return this.#entries.size;
+    }
+
+    mapMessages(messages: readonly AskMessageDto[]): {
+        message: ThreadMessageLike;
+        parentId: string | null;
+    }[] {
+        const seen = new Set<string>();
+        const items = messages.map((msg) => {
+            seen.add(msg.id);
+            const updatedAt = (msg as { updatedAt?: number }).updatedAt;
+            const cached = this.#entries.get(msg.id);
+            if (
+                cached &&
+                cached.contentLength === msg.content.length &&
+                cached.content === msg.content &&
+                cached.status === msg.status &&
+                cached.parentMessageId === msg.parentMessageId &&
+                cached.createdAt === msg.createdAt &&
+                cached.updatedAt === updatedAt &&
+                cached.parts === msg.parts &&
+                cached.failureReason === msg.failureReason &&
+                cached.modelId === msg.modelId &&
+                cached.providerId === msg.providerId &&
+                cached.inputTokens === msg.inputTokens &&
+                cached.outputTokens === msg.outputTokens &&
+                cached.variantGroupId === msg.variantGroupId
+            ) {
+                return cached.item;
+            }
+            const item = {
+                message: this.#convert(msg),
+                parentId: msg.parentMessageId,
+            };
+            this.#entries.set(msg.id, {
+                item,
+                contentLength: msg.content.length,
+                content: msg.content,
+                status: msg.status,
+                parentMessageId: msg.parentMessageId,
+                createdAt: msg.createdAt,
+                updatedAt,
+                parts: msg.parts,
+                failureReason: msg.failureReason,
+                modelId: msg.modelId,
+                providerId: msg.providerId,
+                inputTokens: msg.inputTokens,
+                outputTokens: msg.outputTokens,
+                variantGroupId: msg.variantGroupId,
+            });
+            return item;
+        });
+
+        if (this.#entries.size > seen.size) {
+            for (const id of this.#entries.keys()) {
+                if (!seen.has(id)) {
+                    this.#entries.delete(id);
+                }
+            }
+        }
+        return items;
+    }
+}
+
 interface SearcherAssistantRuntimeProps {
     children: React.ReactNode;
     isRunning: boolean;
-    messages: AiMessageDto[];
+    messages: AskMessageDto[];
     activeLeafMessageId?: string | null;
     supportsVision?: boolean;
     draftCommand: ComposerDraftCommand;
@@ -108,16 +210,15 @@ export function SearcherAssistantRuntimeProvider({
     );
     attachmentAdapter.updateState(supportsVision);
 
-    // Build true branchable message repository with parent pointers
+    // Build true branchable message repository with parent pointers, caching
+    // unchanged historical messages across streaming frames.
+    const messageCache = useMemo(() => new MessageConversionCache(), []);
     const messageRepository = useMemo(() => {
-        const items = messages.map((m) => ({
-            message: convertAiMessageToThreadMessageLike(m),
-            parentId: m.parentMessageId,
-        }));
+        const items = messageCache.mapMessages(messages);
         return ExportedMessageRepository.fromBranchableArray(items, {
             headId: activeLeafMessageId ?? null,
         });
-    }, [messages, activeLeafMessageId]);
+    }, [messageCache, messages, activeLeafMessageId]);
 
     const runtime = useExternalStoreRuntime<ThreadMessage>({
         isRunning,

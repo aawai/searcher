@@ -440,3 +440,298 @@ Deno.test("Security headers: missing index.html in dev mode does not crash API r
         { prefix: "searcher_missing_html_", html: null },
     );
 });
+
+Deno.test("Static precompression: /assets/* negotiates .br/.gz/raw with Vary and skips re-compression", async () => {
+    await withSpaApp(async ({ app, tempDir }) => {
+        const rawJs = "export const message = 'searcher';"
+            .repeat(60);
+        const brBytes = new Uint8Array([0x1b, 0x20, 0x00, 0x01, 0x02]);
+        const gzBytes = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0x03, 0x04]);
+        const cases = [
+            {
+                name: "app-AbCd1234.js",
+                mime: "text/javascript; charset=utf-8",
+                raw: new TextEncoder().encode(rawJs),
+            },
+            {
+                name: "style-XyZ9_765.css",
+                mime: "text/css; charset=utf-8",
+                raw: new TextEncoder().encode("body{color:red}".repeat(100)),
+            },
+            {
+                name: "parser-AbCd1234.wasm",
+                mime: "application/wasm",
+                raw: new Uint8Array(1200).fill(0x41),
+            },
+            {
+                name: "mark-AbCd1234.svg",
+                mime: "image/svg+xml",
+                raw: new TextEncoder().encode("<svg></svg>".repeat(120)),
+            },
+        ];
+
+        for (const item of cases) {
+            const base = `${tempDir}/assets/${item.name}`;
+            await Deno.writeFile(base, item.raw);
+            await Deno.writeFile(`${base}.br`, brBytes);
+            await Deno.writeFile(`${base}.gz`, gzBytes);
+            const path = `/assets/${item.name}`;
+
+            const brRes = await app.request(path, {
+                headers: { "accept-encoding": "br, gzip" },
+            });
+            assertEquals(brRes.status, 200, path);
+            assertEquals(brRes.headers.get("content-encoding"), "br", path);
+            assertEquals(brRes.headers.get("vary"), "Accept-Encoding", path);
+            assertEquals(brRes.headers.get("content-type"), item.mime, path);
+            assertEquals(
+                brRes.headers.get("content-length"),
+                String(brBytes.byteLength),
+                path,
+            );
+            assertEquals(
+                brRes.headers.get("cache-control"),
+                "public, max-age=31536000, immutable",
+                path,
+            );
+            assertEquals(
+                new Uint8Array(await brRes.arrayBuffer()),
+                brBytes,
+                path,
+            );
+
+            const gzRes = await app.request(path, {
+                headers: { "accept-encoding": "gzip" },
+            });
+            assertEquals(gzRes.status, 200, path);
+            assertEquals(gzRes.headers.get("content-encoding"), "gzip", path);
+            assertEquals(gzRes.headers.get("vary"), "Accept-Encoding", path);
+            assertEquals(
+                gzRes.headers.get("content-length"),
+                String(gzBytes.byteLength),
+                path,
+            );
+            assertEquals(
+                new Uint8Array(await gzRes.arrayBuffer()),
+                gzBytes,
+                path,
+            );
+
+            const gzPreferred = await app.request(path, {
+                headers: { "accept-encoding": "gzip;q=1.0, br;q=0.5" },
+            });
+            assertEquals(gzPreferred.headers.get("content-encoding"), "gzip");
+            await gzPreferred.arrayBuffer();
+
+            const brZero = await app.request(path, {
+                headers: { "accept-encoding": "br;q=0, gzip" },
+            });
+            assertEquals(brZero.headers.get("content-encoding"), "gzip");
+            await brZero.arrayBuffer();
+
+            const rawRes = await app.request(path);
+            assertEquals(rawRes.status, 200, path);
+            assertEquals(rawRes.headers.get("content-encoding"), null, path);
+            assertEquals(rawRes.headers.get("vary"), "Accept-Encoding", path);
+            assertEquals(
+                rawRes.headers.get("content-length"),
+                String(item.raw.byteLength),
+                path,
+            );
+            assertEquals(
+                new Uint8Array(await rawRes.arrayBuffer()),
+                item.raw,
+                path,
+            );
+
+            const deflateRes = await app.request(path, {
+                headers: { "accept-encoding": "deflate" },
+            });
+            assertEquals(
+                deflateRes.headers.get("content-encoding"),
+                null,
+                path,
+            );
+            assertEquals(
+                deflateRes.headers.get("vary"),
+                "Accept-Encoding",
+                path,
+            );
+            assertEquals(
+                new Uint8Array(await deflateRes.arrayBuffer()),
+                item.raw,
+                path,
+            );
+
+            const headBr = await app.request(path, {
+                method: "HEAD",
+                headers: { "accept-encoding": "br, gzip" },
+            });
+            assertEquals(headBr.status, 200, path);
+            assertEquals(headBr.headers.get("content-encoding"), "br", path);
+            assertEquals(headBr.headers.get("vary"), "Accept-Encoding", path);
+            assertEquals(
+                headBr.headers.get("content-length"),
+                String(brBytes.byteLength),
+                path,
+            );
+            assertEquals(await headBr.text(), "", path);
+
+            const headGz = await app.request(path, {
+                method: "HEAD",
+                headers: { "accept-encoding": "gzip" },
+            });
+            assertEquals(headGz.status, 200, path);
+            assertEquals(headGz.headers.get("content-encoding"), "gzip", path);
+            assertEquals(
+                headGz.headers.get("content-length"),
+                String(gzBytes.byteLength),
+                path,
+            );
+            assertEquals(await headGz.text(), "", path);
+
+            const headRaw = await app.request(path, { method: "HEAD" });
+            assertEquals(headRaw.status, 200, path);
+            assertEquals(headRaw.headers.get("content-encoding"), null, path);
+            assertEquals(headRaw.headers.get("vary"), "Accept-Encoding", path);
+            assertEquals(
+                headRaw.headers.get("content-length"),
+                String(item.raw.byteLength),
+                path,
+            );
+            assertEquals(await headRaw.text(), "", path);
+        }
+
+        // Only .br sidecar exists: gzip request falls back to raw without dynamic compression.
+        const brOnlyPath = `${tempDir}/assets/br-only-AbCd1234.js`;
+        const brOnlyRaw = new TextEncoder().encode(rawJs);
+        await Deno.writeFile(brOnlyPath, brOnlyRaw);
+        await Deno.writeFile(`${brOnlyPath}.br`, brBytes);
+        const brOnlyFallback = await app.request(
+            "/assets/br-only-AbCd1234.js",
+            { headers: { "accept-encoding": "gzip" } },
+        );
+        assertEquals(brOnlyFallback.status, 200);
+        assertEquals(brOnlyFallback.headers.get("content-encoding"), null);
+        assertEquals(brOnlyFallback.headers.get("vary"), "Accept-Encoding");
+        assertEquals(
+            new Uint8Array(await brOnlyFallback.arrayBuffer()),
+            brOnlyRaw,
+        );
+    });
+});
+
+Deno.test("Static security: path traversal and escaping symlinks return static 404", async () => {
+    await withSpaApp(async ({ app, tempDir }) => {
+        await Deno.mkdir(`${tempDir}/icons`, { recursive: true });
+        await Deno.mkdir(`${tempDir}/textures`, { recursive: true });
+        await Deno.writeTextFile(`${tempDir}/secret.txt`, "secret");
+        await Deno.symlink(
+            `${tempDir}/secret.txt`,
+            `${tempDir}/assets/escape-AbCd1234.js`,
+        );
+        await Deno.symlink(
+            `${tempDir}/secret.txt`,
+            `${tempDir}/icons/escape.svg`,
+        );
+
+        for (
+            const path of [
+                "/assets/%2e%2e%2findex.html",
+                "/assets/..%2findex.html",
+                "/assets/..%5cindex.html",
+                "/assets/bundle.js%00.js",
+                "/assets/%252e%252e/index.html",
+                "/assets/%E0%A4%A.js",
+                "/assets/sub/..%2f..%2findex.html",
+                "/assets/escape-AbCd1234.js",
+                "/icons/%2e%2e%2findex.html",
+                "/icons/..%2findex.html",
+                "/icons/escape.svg",
+                "/textures/%2e%2e%2fsecret.txt",
+                "/textures/..%2fsecret.txt",
+            ]
+        ) {
+            await assertStatic404(app, path);
+        }
+    });
+});
+
+Deno.test("PWA files: ETag and 304 Not Modified negotiation for unversioned static files", async () => {
+    await withSpaApp(async ({ app, tempDir }) => {
+        await Deno.mkdir(`${tempDir}/icons`, { recursive: true });
+        await Deno.mkdir(`${tempDir}/textures`, { recursive: true });
+        const entries = [
+            { path: "/manifest.webmanifest", body: '{"name":"Searcher"}' },
+            {
+                path: "/sw.js",
+                body: "self.addEventListener('fetch', () => {});",
+            },
+            { path: "/icons/icon.svg", body: "<svg/>" },
+            { path: "/textures/paper.webp", body: "RIFF-v1" },
+        ];
+
+        for (const entry of entries) {
+            await Deno.writeTextFile(`${tempDir}${entry.path}`, entry.body);
+
+            const first = await app.request(entry.path);
+            assertEquals(first.status, 200, entry.path);
+            assertEquals(first.headers.get("cache-control"), "no-cache");
+            const etag = first.headers.get("etag") ?? "";
+            assertEquals(/^"[0-9a-f]{64}"$/.test(etag), true, entry.path);
+            assertEquals(await first.text(), entry.body, entry.path);
+
+            const head = await app.request(entry.path, { method: "HEAD" });
+            assertEquals(head.status, 200, entry.path);
+            assertEquals(head.headers.get("etag"), etag, entry.path);
+            assertEquals(head.headers.get("cache-control"), "no-cache");
+            assertEquals(await head.text(), "", entry.path);
+
+            const notModified = await app.request(entry.path, {
+                headers: { "if-none-match": etag },
+            });
+            assertEquals(notModified.status, 304, entry.path);
+            assertEquals(notModified.headers.get("etag"), etag, entry.path);
+            assertEquals(
+                notModified.headers.get("cache-control"),
+                "no-cache",
+                entry.path,
+            );
+            assertEquals(await notModified.text(), "", entry.path);
+
+            const weakNotModified = await app.request(entry.path, {
+                headers: { "if-none-match": `W/${etag}` },
+            });
+            assertEquals(weakNotModified.status, 304, entry.path);
+            assertEquals(await weakNotModified.text(), "", entry.path);
+
+            const headNotModified = await app.request(entry.path, {
+                method: "HEAD",
+                headers: { "if-none-match": etag },
+            });
+            assertEquals(headNotModified.status, 304, entry.path);
+            assertEquals(await headNotModified.text(), "", entry.path);
+
+            const mismatch = await app.request(entry.path, {
+                headers: { "if-none-match": '"0000"' },
+            });
+            assertEquals(mismatch.status, 200, entry.path);
+            assertEquals(await mismatch.text(), entry.body, entry.path);
+        }
+
+        // Updating file content refreshes the cached ETag.
+        const swFile = `${tempDir}/sw.js`;
+        const prevRes = await app.request("/sw.js");
+        const prevEtag = prevRes.headers.get("etag") ?? "";
+        await prevRes.text();
+        const updatedSw = "self.addEventListener('fetch', () => { return; });";
+        await Deno.writeTextFile(swFile, updatedSw);
+        const refreshed = await app.request("/sw.js", {
+            headers: { "if-none-match": prevEtag },
+        });
+        assertEquals(refreshed.status, 200);
+        assertEquals(await refreshed.text(), updatedSw);
+        const nextEtag = refreshed.headers.get("etag") ?? "";
+        assertEquals(nextEtag !== prevEtag, true);
+    });
+});

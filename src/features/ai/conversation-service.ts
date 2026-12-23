@@ -5,6 +5,7 @@ import {
     aiMessages,
     aiTemporaryLeases,
 } from "../../db/ai-schema.ts";
+import type { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
 import type {
     AiConversationDto,
     AiMessageDto,
@@ -15,15 +16,21 @@ import { AiServiceError } from "./errors.ts";
 export interface AiConversationServiceDeps {
     store: DatabaseStore;
     now: () => number;
+    getAiBlobs?: () => AiBlobStore;
 }
 
 export class AiConversationService {
     readonly #store: DatabaseStore;
     readonly #now: () => number;
+    // Retained for parity across AI domain services; deleteConversation is soft-delete
+    // so restored conversations keep their blobs intact.
+    readonly #getAiBlobs?: () => AiBlobStore;
 
     constructor(deps: AiConversationServiceDeps) {
         this.#store = deps.store;
         this.#now = deps.now;
+        this.#getAiBlobs = deps.getAiBlobs;
+        void this.#getAiBlobs;
     }
 
     #toConversationDto(

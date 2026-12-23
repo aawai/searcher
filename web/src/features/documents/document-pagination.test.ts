@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import { TextSelection } from "@milkdown/prose/state";
 import type { MilkdownPlugin } from "@milkdown/ctx";
 
-import { withHappyDomRoot } from "../../testing/helpers.ts";
+import { withFakeTimers, withHappyDomRoot } from "../../testing/helpers.ts";
 import type {
     MarkdownEditorEvent,
     MarkdownEditorHandle,
@@ -19,6 +19,7 @@ import {
 import {
     computeTableRowGroups,
     createDocumentPagination,
+    PAGE_TYPING_DEBOUNCE_MS,
     type PaginationMode,
     type PaginationSnapshot,
 } from "./document-pagination.ts";
@@ -397,3 +398,132 @@ Deno.test("applyTableColumnWidthLayout distinguishes partial colwidth and clears
         { onLayout: waiter.onLayout },
     );
 });
+
+Deno.test("continuous mode short-circuits attach, typing, and setPaper with zero layout measurements or timers", () =>
+    withHappyDomRoot(async ({ document }) => {
+        const viewport = document.createElement("div");
+        const root = document.createElement("div");
+        viewport.appendChild(root);
+        document.body.appendChild(viewport);
+
+        const win = document.defaultView!;
+        let computedStyleCalls = 0;
+        let rectCalls = 0;
+        let coordsCalls = 0;
+        const origGetComputedStyle = win.getComputedStyle.bind(win);
+        win.getComputedStyle = ((el: Element, pseudo?: string | null) => {
+            computedStyleCalls++;
+            return origGetComputedStyle(el, pseudo);
+        }) as typeof win.getComputedStyle;
+        const origGetRect = viewport.getBoundingClientRect.bind(viewport);
+        viewport.getBoundingClientRect = () => {
+            rectCalls++;
+            return origGetRect();
+        };
+
+        const layouts: PaginationSnapshot[] = [];
+        const pagination = createDocumentPagination(root, viewport, {
+            paper: DEFAULT_PAPER_SETTINGS,
+            initialMode: "continuous",
+            onLayout: (snapshot) => layouts.push(snapshot),
+        });
+        const editor = await createMarkdownEditor(root, "初始内容", () => {}, {
+            plugins: [pagination.plugin],
+        });
+        const origCoordsAtPos = editor.view.coordsAtPos.bind(editor.view);
+        editor.view.coordsAtPos = (pos, side) => {
+            coordsCalls++;
+            return origCoordsAtPos(pos, side);
+        };
+
+        pagination.attach(editor);
+        const layoutCountAfterAttach = layouts.length;
+        const origRootRect = editor.view.dom.getBoundingClientRect.bind(
+            editor.view.dom,
+        );
+        editor.view.dom.getBoundingClientRect = () => {
+            rectCalls++;
+            return origRootRect();
+        };
+
+        // Typing multiple characters in continuous mode must not trigger reflows or timers.
+        for (const ch of ["A", "B", "C", "D"]) {
+            editor.view.dispatch(
+                editor.view.state.tr.insertText(
+                    ch,
+                    editor.view.state.doc.content.size - 1,
+                ),
+            );
+        }
+        pagination.setPaper({
+            ...DEFAULT_PAPER_SETTINGS,
+            paperSize: "letter",
+        });
+
+        assertEquals(computedStyleCalls, 0);
+        assertEquals(rectCalls, 0);
+        assertEquals(coordsCalls, 0);
+        assertEquals(layouts.length, layoutCountAfterAttach);
+
+        // Switching to page mode triggers synchronous immediate reflow.
+        pagination.setMode("page");
+        assertEquals(layouts.length, layoutCountAfterAttach + 1);
+        assertEquals(layouts.at(-1)?.mode, "page");
+        assert(computedStyleCalls > 0);
+
+        pagination.destroy();
+        await editor.destroy();
+    }, { url: "https://localhost:3000", raf: true }));
+
+Deno.test("page mode debounces typing reflow by 120ms and keeps setMode/setPaper/flush immediate", () =>
+    withHappyDomRoot(async ({ document }) => {
+        const viewport = document.createElement("div");
+        const root = document.createElement("div");
+        viewport.appendChild(root);
+        document.body.appendChild(viewport);
+
+        const layouts: PaginationSnapshot[] = [];
+        const pagination = createDocumentPagination(root, viewport, {
+            paper: DEFAULT_PAPER_SETTINGS,
+            initialMode: "page",
+            onLayout: (snapshot) => layouts.push(snapshot),
+        });
+        const editor = await createMarkdownEditor(root, "分页防抖测试", () => {}, {
+            plugins: [pagination.plugin],
+        });
+        pagination.attach(editor);
+        const baseline = layouts.length;
+
+        await withFakeTimers(async (time) => {
+            // 3 rapid typing updates inside 120ms produce zero intermediate reflows.
+            editor.view.dispatch(editor.view.state.tr.insertText("1"));
+            await time.tick(50);
+            editor.view.dispatch(editor.view.state.tr.insertText("2"));
+            await time.tick(50);
+            editor.view.dispatch(editor.view.state.tr.insertText("3"));
+            await time.tick(PAGE_TYPING_DEBOUNCE_MS - 1);
+            assertEquals(layouts.length, baseline);
+
+            // Firing at 120ms executes a single debounced reflow.
+            await time.tick(1);
+            assertEquals(layouts.length, baseline + 1);
+
+            // setPaper executes immediately and synchronously without waiting 120ms.
+            pagination.setPaper({
+                ...DEFAULT_PAPER_SETTINGS,
+                marginLeftMm: 25,
+            });
+            assertEquals(layouts.length, baseline + 2);
+
+            // flush executes immediately when a debounced typing reflow is pending.
+            editor.view.dispatch(editor.view.state.tr.insertText("4"));
+            assertEquals(layouts.length, baseline + 2);
+            pagination.flush();
+            assertEquals(layouts.length, baseline + 3);
+            await time.tick(PAGE_TYPING_DEBOUNCE_MS + 50);
+            assertEquals(layouts.length, baseline + 3);
+        });
+
+        pagination.destroy();
+        await editor.destroy();
+    }, { url: "https://localhost:3000", raf: true }));

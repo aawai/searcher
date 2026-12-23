@@ -4,13 +4,17 @@ import { deriveWallpaperAccent } from "../design-system/wallpaper-accent.ts";
 import {
     applyFirstFrameWallpaperAccent,
     applyStoredFirstFrame,
+    clearFirstFrameUser,
     compactWallpaperAccent,
+    type FirstFrameUser,
     type FirstFrameWallpaperAccent,
     normalizeFirstFrameWallpaperAccent,
     readFirstFrame,
     readFirstFrameOwner,
+    readFirstFrameUser,
     writeFirstFrame,
     writeFirstFrameOwner,
+    writeFirstFrameUser,
     writeFirstFrameWallpaperAccent,
 } from "./appearance-first-frame.ts";
 import { normalizeAppearance } from "./state.tsx";
@@ -294,4 +298,108 @@ Deno.test("First frame: applyStoredFirstFrame paints --wallpaper-accent* synchro
         globalThis.matchMedia = prevMatchMedia;
         globalThis.getComputedStyle = prevGetComputedStyle;
     }
+});
+
+Deno.test("First frame user: allowlists display fields, rejects invalid payloads, and clears with owner reset", () => {
+    const storage = new MemoryStorage();
+    const polluted = {
+        id: "user-1",
+        username: "alice",
+        displayName: "Alice",
+        avatarUrl: "/api/avatar/1",
+        role: "admin",
+        email: "alice@example.com",
+        mustChangePassword: true,
+        token: "secret-token",
+    } as FirstFrameUser & Record<string, unknown>;
+
+    writeFirstFrameOwner(storage, "user-1");
+    writeFirstFrameUser(storage, polluted);
+    const raw = storage.getItem("first-frame:user") ?? "";
+    assertEquals(raw.includes("email"), false);
+    assertEquals(raw.includes("token"), false);
+    assertEquals(raw.includes("mustChangePassword"), false);
+    assertEquals(readFirstFrameUser(storage), {
+        id: "user-1",
+        username: "alice",
+        displayName: "Alice",
+        avatarUrl: "/api/avatar/1",
+        role: "admin",
+    });
+
+    // Tampered storage with extra sensitive fields is stripped on read.
+    storage.setItem(
+        "first-frame:user",
+        JSON.stringify({
+            id: "user-2",
+            username: "bob",
+            displayName: "Bob",
+            avatarUrl: null,
+            role: "user",
+            email: "bob@example.com",
+            passwordHash: "hash",
+        }),
+    );
+    assertEquals(readFirstFrameUser(storage), {
+        id: "user-2",
+        username: "bob",
+        displayName: "Bob",
+        avatarUrl: null,
+        role: "user",
+    });
+
+    // Invalid payloads are rejected.
+    for (
+        const invalid of [
+            "{",
+            "[]",
+            JSON.stringify({
+                id: "",
+                username: "bob",
+                displayName: "Bob",
+                role: "user",
+            }),
+            JSON.stringify({
+                id: "u",
+                username: "bob",
+                displayName: "Bob",
+                role: "owner",
+            }),
+            JSON.stringify({ id: "u", username: "bob", role: "user" }),
+        ]
+    ) {
+        storage.setItem("first-frame:user", invalid);
+        assertEquals(readFirstFrameUser(storage), null);
+    }
+
+    // writeFirstFrameOwner(null) and switching to another owner both clear first-frame:user.
+    writeFirstFrameUser(storage, {
+        id: "user-1",
+        username: "alice",
+        displayName: "Alice",
+        role: "user",
+    });
+    writeFirstFrameOwner(storage, "user-1");
+    assertEquals(readFirstFrameUser(storage)?.id, "user-1");
+    writeFirstFrameOwner(storage, "user-2");
+    assertEquals(readFirstFrameOwner(storage), "user-2");
+    assertEquals(readFirstFrameUser(storage), null);
+
+    writeFirstFrameUser(storage, {
+        id: "user-2",
+        username: "bob",
+        displayName: "Bob",
+        role: "user",
+    });
+    writeFirstFrameOwner(storage, null);
+    assertEquals(readFirstFrameUser(storage), null);
+
+    writeFirstFrameUser(storage, {
+        id: "user-1",
+        username: "alice",
+        displayName: "Alice",
+        role: "user",
+    });
+    clearFirstFrameUser(storage);
+    assertEquals(readFirstFrameUser(storage), null);
 });

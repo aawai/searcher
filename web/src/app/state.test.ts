@@ -1,13 +1,36 @@
 import { assertEquals, assertRejects } from "@std/assert";
+import { act, createElement } from "react";
 import type { UserDto } from "@shared/contracts.ts";
-import { ApiError } from "../lib/api.ts";
+import { api, ApiError, json, sessionConfirmGate } from "../lib/api.ts";
+import {
+    OFFLINE_SNAPSHOT_KEYS,
+    readSnapshot,
+    writeSnapshot,
+} from "../lib/offline-snapshot.ts";
+import { setupMockIndexedDB } from "../lib/test-mock-idb.ts";
+import {
+    flushMicrotasks,
+    okEnvelopeResponse,
+    withMockFetch,
+} from "../testing/helpers.ts";
+import { withMounted } from "../testing/react.ts";
+import {
+    readFirstFrameOwner,
+    readFirstFrameUser,
+    writeFirstFrameOwner,
+    writeFirstFrameUser,
+} from "./appearance-first-frame.ts";
 import {
     type Appearance,
     appearanceFromInitialPreferences,
+    AppState,
+    AuthGate,
+    type AuthState,
     extractGuestRegistrationPreferences,
     handleAuthCheckResult,
     normalizeAppearance,
     startAppearancePrefetch,
+    useAppState,
 } from "./state.tsx";
 import {
     type AppearanceSyncQueue,
@@ -803,4 +826,591 @@ Deno.test("M5.1 parallel hydrate: discards prefetched private data when auth use
         () => Promise.resolve({ theme: "dark" }),
     );
     assertEquals(fallbackResult, { theme: "dark" });
+});
+
+Deno.test("M2.1 SWR auth: optimistic cached user renders at 0ms, gates mutations & appearance PATCH until confirmed, and gates /admin", async () => {
+    if (
+        typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
+    ) {
+        setupMockIndexedDB();
+    }
+    const alice: UserDto = {
+        id: "alice",
+        username: "alice",
+        displayName: "Alice",
+        role: "admin",
+    };
+    const sessionGate = Promise.withResolvers<Response>();
+    const calls: string[] = [];
+    const fetchMock: typeof fetch = (input, init) => {
+        const url = String(input);
+        calls.push(`${init?.method ?? "GET"} ${url}`);
+        if (url === "/api/auth/session") return sessionGate.promise;
+        if (url === "/api/preferences") {
+            return Promise.resolve(
+                okEnvelopeResponse({
+                    defaultEngine: "bing",
+                    theme: "system",
+                    accent: "wallpaper",
+                    searchShape: "rounded",
+                    glassIntensity: "regular",
+                    tabIcon: "editorial",
+                    searchTarget: "same",
+                    backgroundImage: null,
+                    darkWallpaperMode: "follow",
+                    darkBackgroundImage: null,
+                    botanicalScene: "auto",
+                    wallpaperPresentations: {},
+                    showAppLabels: true,
+                    showHomeDate: true,
+                    showHomeTime: false,
+                    showHomeContinue: true,
+                    homeMastheadCollapsed: true,
+                    dock: {
+                        systemOrder: [
+                            "home",
+                            "apps",
+                            "notes",
+                            "ai",
+                            "settings",
+                            "trash",
+                        ],
+                        hiddenSystemIds: [],
+                        appIds: [],
+                    },
+                }),
+            );
+        }
+        return Promise.resolve(okEnvelopeResponse({ ok: true }));
+    };
+
+    try {
+        await withMockFetch(fetchMock, async () => {
+            await withMounted(async (ctx) => {
+                writeFirstFrameOwner(globalThis.localStorage, "alice");
+                writeFirstFrameUser(globalThis.localStorage, alice);
+                let latest:
+                    | (AuthState & { setTheme: () => Promise<void> })
+                    | null = null;
+                function Probe() {
+                    const s = useAppState();
+                    latest = {
+                        ...s,
+                        setTheme: () => s.setAppearance({ theme: "dark" }),
+                    };
+                    return createElement(
+                        "div",
+                        { id: "user-id" },
+                        s.user?.id ?? "guest",
+                    );
+                }
+
+                await act(async () => {
+                    ctx.root.render(
+                        createElement(
+                            AppState,
+                            null,
+                            createElement(Probe),
+                            createElement(AuthGate, {
+                                fallback: createElement(
+                                    "div",
+                                    { id: "admin-loading" },
+                                    "加载中…",
+                                ),
+                                children: createElement(
+                                    "div",
+                                    { id: "admin-secret" },
+                                    "ADMIN",
+                                ),
+                            }),
+                        ),
+                    );
+                    await flushMicrotasks(4);
+                });
+
+                // Optimistic user shell at 0ms, authConfirmed=false, /admin strictly blocked.
+                assertEquals(latest!.user?.id, "alice");
+                assertEquals(latest!.authConfirmed, false);
+                assertEquals(ctx.query("#admin-secret"), null);
+                assertEquals(ctx.host.textContent?.includes("加载中…"), true);
+
+                // Mutation + cloud appearance PATCH are held before session confirmation.
+                let mutationDone = false;
+                const docPatch = api(
+                    "/api/documents/1",
+                    json("PATCH", { x: 1 }),
+                )
+                    .then(() => {
+                        mutationDone = true;
+                    });
+                let themePromise: Promise<void> | undefined;
+                await act(async () => {
+                    themePromise = latest!.setTheme();
+                    await flushMicrotasks(4);
+                });
+                assertEquals(mutationDone, false);
+                assertEquals(
+                    calls.some((c) => c.startsWith("PATCH ")),
+                    false,
+                );
+
+                // Confirm matching user -> releases queued mutation, flushes appearance PATCH, opens /admin.
+                sessionGate.resolve(okEnvelopeResponse({ user: alice }));
+                await act(async () => {
+                    await docPatch;
+                    await flushMicrotasks(10);
+                });
+                await act(async () => {
+                    await themePromise;
+                    await flushMicrotasks(10);
+                });
+                assertEquals(mutationDone, true);
+                assertEquals(latest!.authConfirmed, true);
+                assertEquals(await latest!.awaitSessionConfirmed(), true);
+                assertEquals(ctx.query("#admin-secret")?.textContent, "ADMIN");
+                assertEquals(
+                    calls.includes("PATCH /api/documents/1"),
+                    true,
+                );
+                assertEquals(
+                    calls.includes("PATCH /api/preferences"),
+                    true,
+                );
+            });
+        });
+    } finally {
+        sessionConfirmGate.resolve(true);
+    }
+});
+
+Deno.test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears snapshots & cached user, and falls back", async () => {
+    const NativeEvent = globalThis.Event;
+    if (
+        typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
+    ) {
+        setupMockIndexedDB();
+    }
+    const alice: UserDto = {
+        id: "alice",
+        username: "alice",
+        displayName: "Alice",
+        role: "admin",
+    };
+    const bob: UserDto = {
+        id: "bob",
+        username: "bob",
+        displayName: "Bob",
+        role: "user",
+    };
+
+    for (const outcome of ["null", "401", "mismatch"] as const) {
+        const sessionGate = Promise.withResolvers<Response>();
+        const calls: string[] = [];
+        const fetchMock: typeof fetch = (input, init) => {
+            const url = String(input);
+            calls.push(`${init?.method ?? "GET"} ${url}`);
+            if (url === "/api/auth/session") return sessionGate.promise;
+            return Promise.resolve(okEnvelopeResponse(null));
+        };
+
+        try {
+            await withMockFetch(fetchMock, async () => {
+                await withMounted(async (ctx) => {
+                    const domEvent = globalThis.Event;
+                    globalThis.Event = NativeEvent;
+                    try {
+                        await writeSnapshot(
+                            "alice",
+                            OFFLINE_SNAPSHOT_KEYS.HOME_NOTES,
+                            [{ id: "n1" }],
+                        );
+                        writeFirstFrameOwner(globalThis.localStorage, "alice");
+                        writeFirstFrameUser(globalThis.localStorage, alice);
+                        let latest: AuthState | null = null;
+                        const Probe = () => {
+                            latest = useAppState();
+                            return createElement(
+                                "div",
+                                { id: "user" },
+                                latest.user?.id ?? "guest",
+                            );
+                        };
+
+                        await act(async () => {
+                            ctx.root.render(
+                                createElement(
+                                    AppState,
+                                    null,
+                                    createElement(Probe),
+                                ),
+                            );
+                            await flushMicrotasks(4);
+                        });
+
+                        const rejected = assertRejects(
+                            () =>
+                                api(
+                                    "/api/documents/9",
+                                    json("PATCH", { x: 1 }),
+                                ),
+                            ApiError,
+                            "未登录",
+                        );
+                        const awaited = latest!.awaitSessionConfirmed();
+
+                        if (outcome === "null") {
+                            sessionGate.resolve(
+                                okEnvelopeResponse({ user: null }),
+                            );
+                        } else if (outcome === "401") {
+                            sessionGate.resolve(
+                                new Response(
+                                    JSON.stringify({
+                                        status: false,
+                                        message: "未登录",
+                                    }),
+                                    {
+                                        status: 401,
+                                        headers: {
+                                            "content-type": "application/json",
+                                        },
+                                    },
+                                ),
+                            );
+                        } else {
+                            sessionGate.resolve(
+                                okEnvelopeResponse({ user: bob }),
+                            );
+                        }
+
+                        await act(async () => {
+                            await rejected;
+                            await flushMicrotasks(8);
+                        });
+                        assertEquals(await awaited, false);
+                        assertEquals(
+                            calls.includes("PATCH /api/documents/9"),
+                            false,
+                        );
+                        assertEquals(
+                            await readSnapshot(
+                                "alice",
+                                OFFLINE_SNAPSHOT_KEYS.HOME_NOTES,
+                            ),
+                            null,
+                        );
+                        assertEquals(latest!.authConfirmed, true);
+                        if (outcome === "mismatch") {
+                            assertEquals(latest!.user?.id, "bob");
+                            assertEquals(
+                                readFirstFrameOwner(globalThis.localStorage),
+                                "bob",
+                            );
+                            assertEquals(
+                                readFirstFrameUser(globalThis.localStorage)?.id,
+                                "bob",
+                            );
+                        } else {
+                            assertEquals(latest!.user, null);
+                            assertEquals(
+                                readFirstFrameOwner(globalThis.localStorage),
+                                null,
+                            );
+                            assertEquals(
+                                readFirstFrameUser(globalThis.localStorage),
+                                null,
+                            );
+                        }
+                    } finally {
+                        globalThis.Event = domEvent;
+                    }
+                });
+            });
+        } finally {
+            sessionConfirmGate.resolve(true);
+        }
+    }
+});
+
+Deno.test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until retryConnection confirms or rejects", async () => {
+    const NativeEvent = globalThis.Event;
+    if (
+        typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
+    ) {
+        setupMockIndexedDB();
+    }
+    const alice: UserDto = {
+        id: "alice-503",
+        username: "alice",
+        displayName: "Alice",
+        role: "user",
+    };
+
+    for (const retryOutcome of ["200", "401"] as const) {
+        let sessionAttempts = 0;
+        const calls: string[] = [];
+        const fetchMock: typeof fetch = (input, init) => {
+            const url = String(input);
+            calls.push(`${init?.method ?? "GET"} ${url}`);
+            if (url === "/api/auth/session") {
+                sessionAttempts++;
+                if (sessionAttempts === 1) {
+                    return Promise.resolve(
+                        new Response(
+                            JSON.stringify({
+                                status: false,
+                                message: "服务不可用",
+                            }),
+                            {
+                                status: 503,
+                                headers: {
+                                    "content-type": "application/json",
+                                },
+                            },
+                        ),
+                    );
+                }
+                if (retryOutcome === "200") {
+                    return Promise.resolve(okEnvelopeResponse({ user: alice }));
+                }
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({ status: false, message: "未登录" }),
+                        {
+                            status: 401,
+                            headers: { "content-type": "application/json" },
+                        },
+                    ),
+                );
+            }
+            return Promise.resolve(okEnvelopeResponse({ ok: true }));
+        };
+
+        try {
+            await withMockFetch(fetchMock, async () => {
+                await withMounted(async (ctx) => {
+                    const domEvent = globalThis.Event;
+                    globalThis.Event = NativeEvent;
+                    try {
+                        writeFirstFrameOwner(
+                            globalThis.localStorage,
+                            alice.id,
+                        );
+                        writeFirstFrameUser(globalThis.localStorage, alice);
+                        let latest: AuthState | null = null;
+                        const Probe = () => {
+                            latest = useAppState();
+                            return createElement(
+                                "div",
+                                null,
+                                latest.user?.id ?? "guest",
+                            );
+                        };
+                        await act(async () => {
+                            ctx.root.render(
+                                createElement(
+                                    AppState,
+                                    null,
+                                    createElement(Probe),
+                                ),
+                            );
+                            await flushMicrotasks(8);
+                        });
+
+                        assertEquals(latest!.connectionError, true);
+                        assertEquals(latest!.authConfirmed, false);
+                        assertEquals(sessionConfirmGate.isHeld(), true);
+
+                        let mutationDone = false;
+                        const docPatch = api(
+                            "/api/documents/7",
+                            json("PATCH", { x: 1 }),
+                        );
+                        const rejected = retryOutcome === "401"
+                            ? assertRejects(
+                                () => docPatch,
+                                ApiError,
+                                "未登录",
+                            )
+                            : docPatch.then(() => {
+                                mutationDone = true;
+                            });
+                        await flushMicrotasks(4);
+                        assertEquals(mutationDone, false);
+                        assertEquals(
+                            calls.includes("PATCH /api/documents/7"),
+                            false,
+                        );
+
+                        await act(async () => {
+                            await latest!.retryConnection();
+                            await rejected;
+                            await flushMicrotasks(8);
+                        });
+
+                        assertEquals(latest!.authConfirmed, true);
+                        if (retryOutcome === "200") {
+                            assertEquals(latest!.connectionError, false);
+                            assertEquals(mutationDone, true);
+                            assertEquals(
+                                calls.includes("PATCH /api/documents/7"),
+                                true,
+                            );
+                        } else {
+                            assertEquals(latest!.user, null);
+                            assertEquals(
+                                calls.includes("PATCH /api/documents/7"),
+                                false,
+                            );
+                        }
+                    } finally {
+                        globalThis.Event = domEvent;
+                    }
+                });
+            });
+        } finally {
+            sessionConfirmGate.resolve(true);
+        }
+    }
+});
+
+Deno.test("M2.1 SWR auth: pre-confirm setAppearance flushes before cloud load and is not overwritten by stale GET", async () => {
+    if (
+        typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
+    ) {
+        setupMockIndexedDB();
+    }
+    const basePrefs = {
+        defaultEngine: "bing",
+        theme: "light",
+        accent: "wallpaper",
+        searchShape: "rounded",
+        glassIntensity: "regular",
+        tabIcon: "editorial",
+        searchTarget: "same",
+        backgroundImage: null,
+        darkWallpaperMode: "follow",
+        darkBackgroundImage: null,
+        botanicalScene: "auto",
+        wallpaperPresentations: {},
+        showAppLabels: true,
+        showHomeDate: true,
+        showHomeTime: false,
+        showHomeContinue: true,
+        homeMastheadCollapsed: true,
+        dock: {
+            systemOrder: [
+                "home",
+                "apps",
+                "notes",
+                "ai",
+                "settings",
+                "trash",
+            ],
+            hiddenSystemIds: [],
+            appIds: [],
+        },
+    };
+
+    for (const patchStatus of [200, 500] as const) {
+        const alice: UserDto = {
+            id: `alice-pref-${patchStatus}`,
+            username: "alice",
+            displayName: "Alice",
+            role: "user",
+        };
+        const sessionGate = Promise.withResolvers<Response>();
+        const patchGate = Promise.withResolvers<Response>();
+        let patchSeen = false;
+        const fetchMock: typeof fetch = (input, init) => {
+            const url = String(input);
+            if (url === "/api/auth/session") return sessionGate.promise;
+            if (url === "/api/preferences" && init?.method === "PATCH") {
+                patchSeen = true;
+                return patchGate.promise;
+            }
+            if (url === "/api/preferences") {
+                return Promise.resolve(okEnvelopeResponse(basePrefs));
+            }
+            return Promise.resolve(okEnvelopeResponse({ ok: true }));
+        };
+
+        try {
+            await withMockFetch(fetchMock, async () => {
+                await withMounted(async (ctx) => {
+                    writeFirstFrameOwner(globalThis.localStorage, alice.id);
+                    writeFirstFrameUser(globalThis.localStorage, alice);
+                    let latest: ReturnType<typeof useAppState> | null = null;
+                    const Probe = () => {
+                        latest = useAppState();
+                        return createElement(
+                            "div",
+                            null,
+                            latest.appearance.theme,
+                        );
+                    };
+                    await act(async () => {
+                        ctx.root.render(
+                            createElement(
+                                AppState,
+                                null,
+                                createElement(Probe),
+                            ),
+                        );
+                        await flushMicrotasks(4);
+                    });
+
+                    // Seed session preferences cache with stale "light" before confirmation,
+                    // and queue a local pre-confirm edit to "dark".
+                    let setThemePromise: Promise<void> | undefined;
+                    await act(async () => {
+                        await latest!.loadPreferences();
+                        setThemePromise = latest!.setAppearance({
+                            theme: "dark",
+                        });
+                        await flushMicrotasks(4);
+                    });
+                    assertEquals(latest!.appearance.theme, "dark");
+                    assertEquals(patchSeen, false);
+
+                    // Confirm matching session; PATCH starts while stale "light" GET is already cached.
+                    sessionGate.resolve(okEnvelopeResponse({ user: alice }));
+                    await act(async () => {
+                        await flushMicrotasks(8);
+                    });
+                    assertEquals(patchSeen, true);
+                    assertEquals(latest!.appearance.theme, "dark");
+
+                    if (patchStatus === 200) {
+                        patchGate.resolve(
+                            okEnvelopeResponse({ ...basePrefs, theme: "dark" }),
+                        );
+                    } else {
+                        patchGate.resolve(
+                            new Response(
+                                JSON.stringify({
+                                    status: false,
+                                    message: "保存失败",
+                                }),
+                                {
+                                    status: 500,
+                                    headers: {
+                                        "content-type": "application/json",
+                                    },
+                                },
+                            ),
+                        );
+                    }
+                    await act(async () => {
+                        await setThemePromise;
+                        await flushMicrotasks(12);
+                    });
+                    assertEquals(latest!.appearance.theme, "dark");
+                    assertEquals(latest!.syncFailed, patchStatus === 500);
+                });
+            });
+        } finally {
+            sessionConfirmGate.resolve(true);
+        }
+    }
 });

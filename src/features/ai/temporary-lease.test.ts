@@ -1,17 +1,26 @@
 import { assertEquals, assertMatch, assertRejects } from "@std/assert";
+import { join } from "@std/path";
 import { Hono, type MiddlewareHandler } from "hono";
 import { Routes } from "@internal/hono/routes.ts";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
+import { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
 import { openDatabase } from "../../db/database.ts";
 import { migrateDatabase } from "../../db/migrate.ts";
 import {
+    aiBlobs,
     aiConversations,
     aiMessages,
     aiModels,
     aiProviders,
 } from "../../db/ai-schema.ts";
+import { withTempDir } from "../../testing/helpers.ts";
 import { encryptApiKey } from "./crypto.ts";
-import { SSE_DONE, sseContent } from "./test-helpers.ts";
+import {
+    PNG_1X1_BYTES,
+    PNG_1X1_DATA_URL,
+    SSE_DONE,
+    sseContent,
+} from "./test-helpers.ts";
 import { users } from "../../db/schema.ts";
 import { registerAiRoutes } from "./ai.route.ts";
 import { AiService, AiServiceError } from "./service.ts";
@@ -699,4 +708,176 @@ Deno.test("streamChat: failure before meta cleans up newly created orphan conver
     } finally {
         await store.close();
     }
+});
+
+Deno.test("temporary lease & pre-meta failure: zero orphan disk blobs after finishStream, expiry purge, and failed stream cleanup", async () => {
+    await withTempDir("ai_blob_orphans_", async (tempDir) => {
+        let now = 1_700_000_000_000;
+        const blobStore = new AiBlobStore(join(tempDir, "ai-blobs"));
+        const store = openDatabase(join(tempDir, "test.sqlite"));
+        await migrateDatabase(store);
+        const encryptionKey = "test-encryption-key-orphan-blobs";
+        const encryptedApiKey = await encryptApiKey("sk-test", encryptionKey);
+
+        await store.run(async (db) => {
+            await db.insert(users).values({
+                id: "user",
+                username: "orphan_blob_user",
+                displayName: "Orphan Blob User",
+                passwordHash: "unused",
+                role: "user",
+                createdAt: now,
+                updatedAt: now,
+            }).run();
+            await db.insert(aiProviders).values({
+                id: "prov-1",
+                ownerUserId: "user",
+                scope: "user",
+                name: "Test Provider",
+                baseUrl: "https://api.example.com/v1",
+                encryptedApiKey,
+                discoveryMode: "auto",
+                enabled: true,
+                createdAt: now,
+                updatedAt: now,
+            }).run();
+            await db.insert(aiModels).values({
+                id: "model-pk-1",
+                providerId: "prov-1",
+                modelId: "gpt-vision",
+                displayName: "GPT Vision",
+                enabled: true,
+                visibleToUsers: true,
+                isDefault: true,
+                supportsText: true,
+                supportsVision: true,
+                supportsTools: false,
+                supportsStreaming: true,
+                updatedAt: now,
+            }).run();
+        });
+
+        const releaseStream = Promise.withResolvers<void>();
+        const fetchFn: typeof fetch = () => {
+            const encoder = new TextEncoder();
+            const body = new ReadableStream<Uint8Array>({
+                async start(controller) {
+                    controller.enqueue(encoder.encode(sseContent("hi")));
+                    await releaseStream.promise;
+                    controller.enqueue(encoder.encode(SSE_DONE));
+                    controller.close();
+                },
+            });
+            return Promise.resolve(
+                new Response(body, {
+                    status: 200,
+                    headers: { "Content-Type": "text/event-stream" },
+                }),
+            );
+        };
+
+        const service = new AiService({
+            store,
+            now: () => now,
+            encryptionKey,
+            fetchFn,
+            aiBlobs: blobStore,
+        });
+
+        try {
+            // 1. finishStream deferred temporary deletion removes disk blob.
+            const gen = service.streamChat("user", {
+                providerId: "prov-1",
+                modelId: "gpt-vision",
+                message: "temp image",
+                historyEnabled: false,
+                attachments: [{
+                    id: "att-1",
+                    name: "pixel.png",
+                    type: "image",
+                    mimeType: "image/png",
+                    data: PNG_1X1_DATA_URL,
+                }],
+            });
+            const metaEv = await gen.next();
+            const meta = metaEv.value?.data as {
+                conversationId: string;
+                temporaryLease: { id: string };
+            };
+            assertEquals((await blobStore.listFiles()).length, 1);
+            await service.purgeTemporaryConversation(
+                "user",
+                meta.conversationId,
+                meta.temporaryLease.id,
+            );
+            assertEquals((await blobStore.listFiles()).length, 1);
+            releaseStream.resolve();
+            while (!(await gen.next()).done) {
+                // drain
+            }
+            assertEquals(await blobStore.listFiles(), []);
+
+            // 2. purgeExpiredTemporaryConversations removes disk blob.
+            const expRef = await blobStore.write("expired-blob", PNG_1X1_BYTES);
+            await store.run(async (db) => {
+                await db.insert(aiConversations).values({
+                    id: "expired-conv",
+                    userId: "user",
+                    title: "expired",
+                    historyEnabled: false,
+                    createdAt: now,
+                    updatedAt: now,
+                }).run();
+                await db.insert(aiBlobs).values({
+                    id: "expired-blob",
+                    userId: "user",
+                    conversationId: "expired-conv",
+                    mimeType: "image/png",
+                    storageRef: expRef,
+                    sha256: "deadbeef",
+                    data: null,
+                    size: PNG_1X1_BYTES.byteLength,
+                    createdAt: now,
+                }).run();
+            });
+            assertEquals(await blobStore.listFiles(), ["expired-blob.bin"]);
+            now += 60 * 60_000;
+            assertEquals(await service.purgeExpiredTemporaryConversations(), 1);
+            assertEquals(await blobStore.listFiles(), []);
+
+            // 3. Pre-meta failure after processAndStoreAttachments removes disk blob.
+            await store.nativeTransaction((native) => {
+                native.exec(`
+                    CREATE TRIGGER fail_msg_after_blob
+                    BEFORE INSERT ON ai_messages
+                    BEGIN
+                        SELECT RAISE(ABORT, 'simulated msg failure after blob');
+                    END;
+                `);
+            });
+            const failGen = service.streamChat("user", {
+                providerId: "prov-1",
+                modelId: "gpt-vision",
+                message: "fails after blob write",
+                historyEnabled: true,
+                attachments: [{
+                    id: "att-fail",
+                    name: "fail.png",
+                    type: "image",
+                    mimeType: "image/png",
+                    data: PNG_1X1_DATA_URL,
+                }],
+            });
+            await assertRejects(() => failGen.next(), Error);
+            assertEquals(await blobStore.listFiles(), []);
+            assertEquals(
+                (await store.read((db) => db.select().from(aiBlobs).all()))
+                    .length,
+                0,
+            );
+        } finally {
+            releaseStream.resolve();
+            await store.close();
+        }
+    });
 });

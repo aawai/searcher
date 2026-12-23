@@ -17,6 +17,8 @@ import {
     AUTOSAVE_DEBOUNCE_MS,
     createDocumentSession,
 } from "./document-session.ts";
+import { DocumentLruCache } from "./document-cache.ts";
+import { DocumentSelfEchoRegistry } from "./document-self-echo.ts";
 
 type CreateDocumentSessionOptions = Parameters<typeof createDocumentSession>[0];
 
@@ -1848,4 +1850,83 @@ Deno.test("trash() clears dirty state, autosave timer, and draft so destroy() se
             "DELETE /api/documents/doc-1?version=3",
         ]);
     });
+});
+
+Deno.test("LRU cache hit renders immediately, checks version in background, and records self-echoes", async () => {
+    const cache = new DocumentLruCache(20);
+    const selfEcho = new DocumentSelfEchoRegistry();
+    const cachedDoc = makeDocumentDto({
+        id: "doc-1",
+        title: "Cached",
+        body: "cached body",
+        version: 2,
+    });
+    cache.setDocument("user-1", cachedDoc);
+
+    let serverDoc = cachedDoc;
+    let patchCount = 0;
+    const session = createDocumentSession({
+        userId: "user-1",
+        documentId: "doc-1",
+        drafts: new MemoryDraftStorage(),
+        cache,
+        selfEcho,
+        request: <T>(_path: string, init?: RequestInit): Promise<T> => {
+            if (init?.method === "PATCH") {
+                patchCount++;
+                serverDoc = {
+                    ...serverDoc,
+                    body: "updated body",
+                    version: serverDoc.version + 1,
+                };
+                return Promise.resolve(serverDoc as unknown as T);
+            }
+            return Promise.resolve(serverDoc as unknown as T);
+        },
+    });
+
+    // Cached document is available synchronously before load() resolves.
+    assertEquals(session.getSnapshot().document?.id, "doc-1");
+    assertEquals(session.getSnapshot().body, "cached body");
+
+    // Same version background check keeps state cleanly without flicker.
+    await session.load();
+    assertEquals(session.getSnapshot().document?.version, 2);
+
+    // Save records self-echo (documentId, version) and updates cache.
+    session.edit({ body: "updated body" });
+    assertEquals(await session.save("autosave"), true);
+    assertEquals(patchCount, 1);
+    assertEquals(selfEcho.has("user-1", "doc-1", 3), true);
+    assertEquals(cache.getDocument("user-1", "doc-1")?.version, 3);
+    assertEquals(cache.getDocument("user-1", "doc-1")?.body, "updated body");
+
+    // Reopening with a newer server version refreshes in background.
+    serverDoc = { ...serverDoc, body: "remote v4", version: 4 };
+    const session2 = createDocumentSession({
+        userId: "user-1",
+        documentId: "doc-1",
+        drafts: new MemoryDraftStorage(),
+        cache,
+        selfEcho,
+        request: <T>(): Promise<T> =>
+            Promise.resolve(serverDoc as unknown as T),
+    });
+    assertEquals(session2.getSnapshot().body, "updated body");
+    await session2.load();
+    assertEquals(session2.getSnapshot().document?.version, 4);
+    assertEquals(session2.getSnapshot().body, "remote v4");
+
+    // 404 evicts the cached entry.
+    const session404 = createDocumentSession({
+        userId: "user-1",
+        documentId: "doc-1",
+        drafts: new MemoryDraftStorage(),
+        cache,
+        selfEcho,
+        request: (): Promise<never> =>
+            Promise.reject(new ApiError(404, "not found")),
+    });
+    await assertRejects(() => session404.load());
+    assertEquals(cache.getDocument("user-1", "doc-1"), undefined);
 });

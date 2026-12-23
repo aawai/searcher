@@ -1,7 +1,7 @@
 import { assertEquals } from "@std/assert";
 import type { DatabaseStore } from "./database.ts";
-import { migrateDatabase } from "./migrate.ts";
 import {
+    applyMigrations,
     readRollbackSql,
     withMigrationStore,
     withNative,
@@ -25,22 +25,27 @@ function matchIds(store: DatabaseStore, phrase: string): Promise<string[]> {
         ).all(`"${phrase}"`).map((row) => String(row.document_id)));
 }
 
-function withSeededPreTrigram(fn: (store: DatabaseStore) => Promise<void>) {
+function withSeededPreTrigram(
+    fn: (
+        store: DatabaseStore,
+        applyTrigram: () => Promise<void>,
+    ) => Promise<void>,
+) {
     return withMigrationStore(
         TRIGRAM_MIGRATION_IDX,
-        async ({ store }) => {
+        async ({ store, target }) => {
             await withNative(store, (native) => native.exec(SEED));
-            await fn(store);
+            await fn(store, () => applyMigrations(store, [target]));
         },
         { withLedger: true },
     );
 }
 
 Deno.test("trigram migration rebuilds the index from live documents so CJK substrings match", async () => {
-    await withSeededPreTrigram(async (store) => {
+    await withSeededPreTrigram(async (store, applyTrigram) => {
         // Before: unicode61 treats the CJK run as one token.
         assertEquals(await matchIds(store, "来源是"), []);
-        await migrateDatabase(store);
+        await applyTrigram();
         assertEquals(await matchIds(store, "来源是"), ["live"]);
         assertEquals(await matchIds(store, "灵感来源"), ["live", "theirs"]);
         assertEquals(await matchIds(store, "被删除"), []);
@@ -48,8 +53,8 @@ Deno.test("trigram migration rebuilds the index from live documents so CJK subst
 });
 
 Deno.test("trigram index stays in sync with edits, soft delete and restore", async () => {
-    await withSeededPreTrigram(async (store) => {
-        await migrateDatabase(store);
+    await withSeededPreTrigram(async (store, applyTrigram) => {
+        await applyTrigram();
         await withNative(store, (native) =>
             native.exec(
                 "UPDATE documents SET current_body = '傍晚的咖啡馆' WHERE id = 'live'",
@@ -75,8 +80,8 @@ Deno.test("trigram index stays in sync with edits, soft delete and restore", asy
 });
 
 Deno.test("rollback SQL restores the unicode61 index without touching documents", async () => {
-    await withSeededPreTrigram(async (store) => {
-        await migrateDatabase(store);
+    await withSeededPreTrigram(async (store, applyTrigram) => {
+        await applyTrigram();
         const rollback = await readRollbackSql("0026_documents_fts_trigram");
         await withNative(store, (native) => native.exec(rollback));
 

@@ -118,3 +118,70 @@ Deno.test("links-tags: extracts #tags, [[wikilinks]], and backlink snippets insi
         "参考 [[架构方案|Arch]]",
     );
 });
+
+Deno.test("links-tags: extractBacklinkSnippet fast path matches headings, tasks, blockquotes, skips fences/inline code, and centers long lines", () => {
+    const fencedAndPlain = [
+        "```md",
+        "代码块里的 [[目标文档]] 必须忽略",
+        "```",
+        "",
+        "~~~text",
+        "波浪线围栏 [[目标文档]] 也要忽略",
+        "~~~",
+        "",
+        "````md",
+        "```",
+        "四反引号内嵌三反引号 [[目标文档]] 仍须忽略",
+        "```",
+        "````",
+        "",
+        "- [ ] 真实待办引用 [[目标文档]] 的说明",
+    ].join("\n");
+    assertEquals(
+        extractBacklinkSnippet(fencedAndPlain, "目标文档"),
+        "真实待办引用 [[目标文档]] 的说明",
+    );
+
+    assertEquals(
+        extractBacklinkSnippet("## 标题引用 [[目标文档]]", "目标文档"),
+        "标题引用 [[目标文档]]",
+    );
+    assertEquals(
+        extractBacklinkSnippet("> 引用块提到 [[目标文档|别名]]", "目标文档"),
+        "引用块提到 [[目标文档|别名]]",
+    );
+
+    const inlineCodeFirst = [
+        "行内代码 `[[目标文档]]` 需要跳过",
+        "",
+        "第二段真正引用了 [[目标文档]]",
+    ].join("\n");
+    assertEquals(
+        extractBacklinkSnippet(inlineCodeFirst, "目标文档"),
+        "第二段真正引用了 [[目标文档]]",
+    );
+
+    // Long line centering & ellipsis truncation
+    const prefix = "前".repeat(120);
+    const suffix = "后".repeat(120);
+    const longLine = `${prefix} [[目标文档]] ${suffix}`;
+    const snippet = extractBacklinkSnippet(longLine, "目标文档", 80);
+    assertEquals(snippet.startsWith("…"), true);
+    assertEquals(snippet.endsWith("…"), true);
+    assertEquals(snippet.includes("[[目标文档]]"), true);
+    assertEquals(snippet.length <= 82, true);
+
+    // Fallback snippet when no match is found
+    assertEquals(
+        extractBacklinkSnippet("没有匹配链接", "目标文档", 140, "预计算摘要"),
+        "预计算摘要",
+    );
+
+    // HTML table falls back cleanly to AST parsing
+    const htmlTable =
+        "<table><tbody><tr><td>表格中 [[目标文档]]</td></tr></tbody></table>";
+    assertEquals(
+        extractBacklinkSnippet(htmlTable, "目标文档"),
+        "表格中 [[目标文档]]",
+    );
+});

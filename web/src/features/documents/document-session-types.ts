@@ -1,5 +1,7 @@
 import type { DocumentDto, DocumentVersionDto } from "@shared/documents.ts";
 import type { DocumentEventSubscriptions } from "./document-event-subscriptions.ts";
+import type { DocumentLruCache } from "./document-cache.ts";
+import type { DocumentSelfEchoRegistry } from "./document-self-echo.ts";
 
 export interface DocumentLocalDraft {
     userId: string;
@@ -76,6 +78,8 @@ export interface DocumentSessionOptions {
     onTaskConflict?: (document: DocumentDto) => void;
     request?: <T>(path: string, init?: RequestInit) => Promise<T>;
     events?: DocumentEventSubscriptions;
+    cache?: DocumentLruCache;
+    selfEcho?: DocumentSelfEchoRegistry;
     drafts?: {
         read(key: string): Promise<unknown>;
         write(key: string, value: DocumentLocalDraft): Promise<void>;

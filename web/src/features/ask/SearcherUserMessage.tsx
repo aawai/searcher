@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
     ActionBarPrimitive,
     BranchPickerPrimitive,
@@ -197,7 +197,7 @@ function UserMessageEditComposer({
     );
 }
 
-export function SearcherUserMessage() {
+export const SearcherUserMessage = memo(function SearcherUserMessage() {
     const rawMessage = useAuiState(
         (s) =>
             s.message?.metadata?.custom?.rawMessage as AiMessageDto | undefined,
@@ -524,4 +524,4 @@ export function SearcherUserMessage() {
             )}
         </MessagePrimitive.Root>
     );
-}
+});

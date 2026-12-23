@@ -16,6 +16,7 @@ const SAMPLE_SIZE = 128;
 const ACCENT_CACHE_KEY = "searcher:wallpaper-accent-cache-v7";
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const ACCENT_CACHE_MAX = 12;
+const MEMORY_CACHE_MAX = 24;
 
 export interface WallpaperSample {
     readonly pixels: WallpaperPixels;
@@ -136,38 +137,149 @@ export async function sampleWallpaper(
     }
 }
 
+export interface WallpaperAccentCacheOptions {
+    readonly maxEntries?: number;
+    readonly sample?: (source: string) => Promise<WallpaperSample | null>;
+    readonly derive?: (pixels: WallpaperPixels) => WallpaperAccent;
+    readonly readPersisted?: (source: string) => WallpaperAccent | null;
+    readonly writePersisted?: (
+        source: string,
+        accent: WallpaperAccent,
+    ) => void;
+}
+
+/**
+ * Bounded in-memory LRU cache + in-flight Promise deduplication for derived
+ * wallpaper accents so simultaneous callers share a single decode/sample and
+ * cache hits never re-decode the image.
+ */
+export class WallpaperAccentCache {
+    readonly #maxEntries: number;
+    readonly #sample: (source: string) => Promise<WallpaperSample | null>;
+    readonly #derive: (pixels: WallpaperPixels) => WallpaperAccent;
+    readonly #readPersisted: (source: string) => WallpaperAccent | null;
+    readonly #writePersisted: (
+        source: string,
+        accent: WallpaperAccent,
+    ) => void;
+    readonly #entries = new Map<string, WallpaperAccent>();
+    readonly #inFlight = new Map<string, Promise<WallpaperAccent | null>>();
+    #generation = 0;
+
+    constructor(options: WallpaperAccentCacheOptions = {}) {
+        const requested = options.maxEntries ?? MEMORY_CACHE_MAX;
+        this.#maxEntries = Math.max(1, Math.floor(requested));
+        this.#sample = options.sample ?? sampleWallpaper;
+        this.#derive = options.derive ?? deriveWallpaperAccent;
+        this.#readPersisted = options.readPersisted ??
+            readCachedWallpaperAccent;
+        this.#writePersisted = options.writePersisted ??
+            writeCachedWallpaperAccent;
+    }
+
+    get size(): number {
+        return this.#entries.size;
+    }
+
+    get(source: string): WallpaperAccent | null {
+        if (!source) return null;
+        const key = hashSourceKey(source);
+        if (this.#entries.has(key)) {
+            const hit = this.#entries.get(key)!;
+            this.#touch(key, hit);
+            return hit;
+        }
+        const persisted = this.#readPersisted(source);
+        if (persisted) {
+            this.#touch(key, persisted);
+            return persisted;
+        }
+        return null;
+    }
+
+    load(source: string): Promise<WallpaperAccent | null> {
+        if (!source) return Promise.resolve(null);
+        const cached = this.get(source);
+        if (cached) return Promise.resolve(cached);
+
+        const key = hashSourceKey(source);
+        const existing = this.#inFlight.get(key);
+        if (existing) return existing;
+
+        const gen = this.#generation;
+        const promise = (async () => {
+            try {
+                return await this.#sample(source);
+            } catch {
+                return null;
+            }
+        })().then((value) => {
+            const derived = value ? this.#derive(value.pixels) : null;
+            if (derived && this.#generation === gen) {
+                this.#touch(key, derived);
+                this.#writePersisted(source, derived);
+            }
+            return derived;
+        }).finally(() => {
+            if (this.#inFlight.get(key) === promise) {
+                this.#inFlight.delete(key);
+            }
+        });
+
+        this.#inFlight.set(key, promise);
+        return promise;
+    }
+
+    clear(): void {
+        this.#generation += 1;
+        this.#entries.clear();
+        this.#inFlight.clear();
+    }
+
+    #touch(key: string, value: WallpaperAccent): void {
+        this.#entries.delete(key);
+        this.#entries.set(key, value);
+        while (this.#entries.size > this.#maxEntries) {
+            const oldest = this.#entries.keys().next().value;
+            if (oldest === undefined) break;
+            this.#entries.delete(oldest);
+        }
+    }
+}
+
+const defaultAccentCache = new WallpaperAccentCache();
+
 /**
  * Accent derived from the full wallpaper (decoupled from composition focal
- * point). Reads synchronously from a lightweight local summary cache so
- * page reloads do not flash an unsampled light frame, then verifies in
- * background when needed.
+ * point). Reads synchronously from the in-memory LRU and localStorage summary
+ * cache so page reloads do not flash an unsampled frame, and short-circuits
+ * decoding when cached. Simultaneous uncached callers share one in-flight sample.
  */
 export function useWallpaperAccent(
     source: string,
 ): WallpaperAccent | null {
     const cached = useMemo(
-        () => (source ? readCachedWallpaperAccent(source) : null),
+        () => (source ? defaultAccentCache.get(source) : null),
         [source],
     );
     const [resolved, setResolved] = useState<
         { source: string; accent: WallpaperAccent | null } | null
     >(null);
     useEffect(() => {
-        if (!source) return;
+        if (!source || cached) return;
         let alive = true;
-        void sampleWallpaper(source).then((value) => {
+        void defaultAccentCache.load(source).then((derived) => {
             if (!alive) return;
-            const derived = value ? deriveWallpaperAccent(value.pixels) : null;
-            if (derived) writeCachedWallpaperAccent(source, derived);
             setResolved({ source, accent: derived });
         });
         return () => {
             alive = false;
         };
-    }, [source]);
+    }, [source, cached]);
     if (!source) return null;
+    if (cached) return cached;
     if (resolved?.source === source) return resolved.accent;
-    return cached;
+    return null;
 }
 
 /** Writes the derived light / dark pairs onto `element`, or clears them for the fallback. */

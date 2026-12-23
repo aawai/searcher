@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
     Bookmark,
@@ -130,7 +130,7 @@ export function AskHeaderNavControls({
     );
 }
 
-export function ConversationHeader({
+export const ConversationHeader = memo(function ConversationHeader({
     conversation,
     messages,
     mapTurns = [],
@@ -528,4 +528,4 @@ export function ConversationHeader({
     return mergedIntoTitlebar && windowToolbar
         ? createPortal(headerNode, windowToolbar)
         : headerNode;
-}
+});

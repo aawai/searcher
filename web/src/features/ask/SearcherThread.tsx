@@ -52,6 +52,11 @@ function ConnectingIndicator({ empty = false }: { empty?: boolean }) {
     );
 }
 
+const THREAD_MESSAGE_COMPONENTS = {
+    UserMessage: SearcherUserMessage,
+    AssistantMessage: SearcherAssistantMessage,
+} as const;
+
 export function SearcherThread({
     conversationId = null,
     handoffConversationId = null,
@@ -69,9 +74,12 @@ export function SearcherThread({
     const { Link, inWindow } = usePageHost();
     const threadRef = useRef<HTMLDivElement>(null);
     const viewportRef = useRef<HTMLDivElement>(null);
+    const messagesInnerRef = useRef<HTMLDivElement>(null);
     const prevConversationIdRef = useRef<string | null>(conversationId);
     const prevAwaitingMetaRef = useRef(isAwaitingMeta);
     const mapSyncLockUntilRef = useRef(0);
+    const lastActiveTurnIdRef = useRef<string | null>(activeTurnId);
+    lastActiveTurnIdRef.current = activeTurnId;
     const [liveAnnouncement, setLiveAnnouncement] = useState("");
     const streamingTextLengthRef = useRef(streamingTextLength);
     streamingTextLengthRef.current = streamingTextLength;
@@ -187,43 +195,91 @@ export function SearcherThread({
         const viewport = viewportRef.current;
         if (!viewport) return;
 
-        let frame = 0;
-        const syncActiveTurn = () => {
-            cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(() => {
-                if (Date.now() < mapSyncLockUntilRef.current) return;
-                const viewportTop = viewport.getBoundingClientRect().top;
-                const positions: { id: string; top: number }[] = [];
-                for (const turn of mapTurns) {
-                    const escaped = typeof CSS !== "undefined" &&
-                            typeof CSS.escape === "function"
-                        ? CSS.escape(turn.userMessageId)
-                        : turn.userMessageId.replace(/"/g, '\\"');
-                    const el = viewport.querySelector<HTMLElement>(
-                        `[data-message-id="${escaped}"]`,
-                    );
-                    if (!el) continue;
-                    positions.push({
-                        id: turn.userMessageId,
-                        top: el.getBoundingClientRect().top - viewportTop,
-                    });
+        const nodeCache = new Map<string, HTMLElement>();
+        const topInContentCache = new Map<string, number>();
+
+        const resolveTurnElement = (userMessageId: string): HTMLElement | null => {
+            const cached = nodeCache.get(userMessageId);
+            if (cached?.isConnected) return cached;
+            const escaped = typeof CSS !== "undefined" &&
+                    typeof CSS.escape === "function"
+                ? CSS.escape(userMessageId)
+                : userMessageId.replace(/"/g, '\\"');
+            const el = viewport.querySelector<HTMLElement>(
+                `[data-message-id="${escaped}"]`,
+            );
+            if (el) nodeCache.set(userMessageId, el);
+            else nodeCache.delete(userMessageId);
+            return el;
+        };
+
+        const computeAndReportActive = () => {
+            if (Date.now() < mapSyncLockUntilRef.current) return;
+            const scrollTop = viewport.scrollTop;
+            const positions: { id: string; top: number }[] = [];
+            for (const turn of mapTurns) {
+                const topInContent = topInContentCache.get(turn.userMessageId);
+                if (topInContent === undefined) continue;
+                positions.push({
+                    id: turn.userMessageId,
+                    top: topInContent - scrollTop,
+                });
+            }
+            const nextActive = resolveActiveTurnId(positions, 80);
+            if (nextActive && nextActive !== lastActiveTurnIdRef.current) {
+                lastActiveTurnIdRef.current = nextActive;
+                onActiveTurnChange(nextActive);
+            }
+        };
+
+        const refreshPositions = () => {
+            const viewportTop = viewport.getBoundingClientRect().top;
+            const scrollTop = viewport.scrollTop;
+            topInContentCache.clear();
+            for (const turn of mapTurns) {
+                const el = resolveTurnElement(turn.userMessageId);
+                if (!el) continue;
+                topInContentCache.set(
+                    turn.userMessageId,
+                    el.getBoundingClientRect().top - viewportTop + scrollTop,
+                );
+            }
+            computeAndReportActive();
+        };
+
+        let scrollFrame = 0;
+        const handleScroll = () => {
+            cancelAnimationFrame(scrollFrame);
+            scrollFrame = requestAnimationFrame(() => {
+                if (topInContentCache.size < mapTurns.length) {
+                    refreshPositions();
+                    return;
                 }
-                const nextActive = resolveActiveTurnId(positions, 80);
-                if (nextActive) onActiveTurnChange(nextActive);
+                computeAndReportActive();
             });
         };
 
-        viewport.addEventListener("scroll", syncActiveTurn, { passive: true });
+        let layoutFrame = 0;
+        const handleLayoutChange = () => {
+            cancelAnimationFrame(layoutFrame);
+            layoutFrame = requestAnimationFrame(refreshPositions);
+        };
+
+        viewport.addEventListener("scroll", handleScroll, { passive: true });
         let observer: ResizeObserver | null = null;
         if (typeof ResizeObserver !== "undefined") {
-            observer = new ResizeObserver(syncActiveTurn);
+            observer = new ResizeObserver(handleLayoutChange);
             observer.observe(viewport);
+            if (messagesInnerRef.current) {
+                observer.observe(messagesInnerRef.current);
+            }
         }
-        syncActiveTurn();
+        refreshPositions();
 
         return () => {
-            cancelAnimationFrame(frame);
-            viewport.removeEventListener("scroll", syncActiveTurn);
+            cancelAnimationFrame(scrollFrame);
+            cancelAnimationFrame(layoutFrame);
+            viewport.removeEventListener("scroll", handleScroll);
             observer?.disconnect();
         };
     }, [hasConversationMap, mapTurns, onActiveTurnChange]);
@@ -301,6 +357,7 @@ export function SearcherThread({
                     scrollToBottomOnInitialize
                 >
                     <div
+                        ref={messagesInnerRef}
                         className="ask-thread__messages-inner mx-auto flex flex-col gap-4"
                         data-shared-target={handoffConversationId
                             ? ASK_HANDOFF_BODY_NAME
@@ -309,10 +366,7 @@ export function SearcherThread({
                             undefined}
                     >
                         <ThreadPrimitive.Messages
-                            components={{
-                                UserMessage: SearcherUserMessage,
-                                AssistantMessage: SearcherAssistantMessage,
-                            }}
+                            components={THREAD_MESSAGE_COMPONENTS}
                         />
                         {isAwaitingMeta && (
                             <div

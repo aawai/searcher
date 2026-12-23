@@ -147,7 +147,7 @@ export class SearchService {
         userId: string,
         limit = 50,
     ): Promise<SearchHistoryItem[]> {
-        return await this.store.run(async (db) => {
+        return await this.store.read(async (db) => {
             const rows = await db
                 .select()
                 .from(searchHistory)

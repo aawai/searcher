@@ -9,9 +9,21 @@ type SQLiteValue = string | number | bigint | null | Uint8Array;
 type PreparedStatement = ReturnType<DatabaseSync["prepare"]>;
 
 const STATEMENT_CACHE_LIMIT = 256;
+const READ_POOL_SIZE = 4;
 const WAL_INIT_PRAGMAS =
-    "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+    "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-64000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=268435456; PRAGMA journal_size_limit=67108864;";
+const READ_INIT_PRAGMAS =
+    "PRAGMA query_only=ON; PRAGMA cache_size=-64000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=268435456; PRAGMA busy_timeout=5000;";
 const activeStores = new AsyncLocalStorage<Set<DatabaseStore>>();
+const activeReadDbs = new AsyncLocalStorage<
+    Map<DatabaseStore, SearchDatabase>
+>();
+
+interface ReaderEntry {
+    readonly native: DatabaseSync;
+    readonly statementCache: Map<string, PreparedStatement>;
+    readonly db: SearchDatabase;
+}
 
 function isSQLiteValue(value: unknown): value is SQLiteValue {
     return value === null || typeof value === "string" ||
@@ -36,6 +48,7 @@ function createDrizzle(
             statementCache.set(sql, statement);
         } else {
             statement = native.prepare(sql);
+            statement.setReturnArrays(true);
             if (statementCache.size >= STATEMENT_CACHE_LIMIT) {
                 const oldest = statementCache.keys().next().value;
                 if (oldest !== undefined) {
@@ -48,12 +61,8 @@ function createDrizzle(
             statement.run(...params);
             return Promise.resolve({ rows: [] });
         }
-        statement.setReturnArrays(true);
         const rows: unknown = statement.all(...params);
-        if (
-            !Array.isArray(rows) ||
-            !rows.every((row) => Array.isArray(row) && row.every(isSQLiteValue))
-        ) {
+        if (!Array.isArray(rows)) {
             throw new TypeError("SQLite returned unexpected rows");
         }
         return Promise.resolve({ rows });
@@ -65,6 +74,11 @@ export class DatabaseStore {
     #closed = false;
     #statementCache = new Map<string, PreparedStatement>();
     #db: SearchDatabase;
+    #idleReaders: ReaderEntry[] = [];
+    #activeReaders = 0;
+    #drainDepth = 0;
+    #drainWaiters: Array<() => void> = [];
+    #readerWaiters: Array<() => void> = [];
 
     constructor(
         private native: DatabaseSync,
@@ -75,6 +89,146 @@ export class DatabaseStore {
 
     get storagePath(): string {
         return this.path;
+    }
+
+    #openReader(): ReaderEntry {
+        const readerNative = new DatabaseSync(this.path, { readOnly: true });
+        try {
+            readerNative.exec(READ_INIT_PRAGMAS);
+            const statementCache = new Map<string, PreparedStatement>();
+            return {
+                native: readerNative,
+                statementCache,
+                db: createDrizzle(readerNative, statementCache),
+            };
+        } catch (error) {
+            readerNative.close();
+            throw error;
+        }
+    }
+
+    #closeReader(entry: ReaderEntry): void {
+        entry.statementCache.clear();
+        try {
+            entry.native.close();
+        } catch {
+            // Ignore close failure on retired read-only handle.
+        }
+    }
+
+    #closeAllIdleReaders(): void {
+        while (this.#idleReaders.length > 0) {
+            const entry = this.#idleReaders.pop();
+            if (entry) this.#closeReader(entry);
+        }
+    }
+
+    #wakeDrainWaiters(): void {
+        if (this.#activeReaders !== 0 || this.#drainWaiters.length === 0) {
+            return;
+        }
+        const waiters = this.#drainWaiters;
+        this.#drainWaiters = [];
+        for (const resolve of waiters) resolve();
+    }
+
+    #wakeReaderWaiters(): void {
+        if (this.#readerWaiters.length === 0) return;
+        if (
+            !this.#closed &&
+            (this.#drainDepth > 0 || this.#activeReaders >= READ_POOL_SIZE)
+        ) {
+            return;
+        }
+        const waiters = this.#readerWaiters;
+        this.#readerWaiters = [];
+        for (const resolve of waiters) resolve();
+    }
+
+    async #enterDrain(): Promise<void> {
+        this.#drainDepth++;
+        while (this.#activeReaders > 0) {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            this.#drainWaiters.push(resolve);
+            await promise;
+        }
+        this.#closeAllIdleReaders();
+    }
+
+    #exitDrain(): void {
+        this.#drainDepth--;
+        if (this.#drainDepth === 0) {
+            this.#wakeReaderWaiters();
+        }
+    }
+
+    async #acquireReader(): Promise<ReaderEntry> {
+        while (true) {
+            if (this.#closed) {
+                throw new Error("Database is closed");
+            }
+            if (
+                this.#drainDepth > 0 || this.#activeReaders >= READ_POOL_SIZE
+            ) {
+                const { promise, resolve } = Promise.withResolvers<void>();
+                this.#readerWaiters.push(resolve);
+                await promise;
+                continue;
+            }
+            this.#activeReaders++;
+            const reused = this.#idleReaders.pop();
+            if (reused) return reused;
+            try {
+                return this.#openReader();
+            } catch (error) {
+                this.#activeReaders--;
+                this.#wakeDrainWaiters();
+                this.#wakeReaderWaiters();
+                throw error;
+            }
+        }
+    }
+
+    #releaseReader(entry: ReaderEntry): void {
+        this.#activeReaders--;
+        if (this.#closed || this.#drainDepth > 0) {
+            this.#closeReader(entry);
+        } else {
+            this.#idleReaders.push(entry);
+        }
+        this.#wakeDrainWaiters();
+        this.#wakeReaderWaiters();
+    }
+
+    /**
+     * Executes a read callback on a bounded pool of read-only WAL connections
+     * for file-backed databases, bypassing the write FIFO queue.
+     * Inside `store.run()`, transparently reuses the active write connection
+     * for read-your-own-writes consistency.
+     */
+    async read<T>(fn: (db: SearchDatabase) => Promise<T> | T): Promise<T> {
+        if (this.#closed) {
+            throw new Error("Database is closed");
+        }
+        if (activeStores.getStore()?.has(this)) {
+            return await fn(this.#db);
+        }
+        const activeReads = activeReadDbs.getStore();
+        const existingReaderDb = activeReads?.get(this);
+        if (existingReaderDb) {
+            return await fn(existingReaderDb);
+        }
+        if (this.path === ":memory:") {
+            return await this.run(fn);
+        }
+        const entry = await this.#acquireReader();
+        const nextReads = new Map(activeReads);
+        nextReads.set(this, entry.db);
+        try {
+            return await activeReadDbs.run(nextReads, () => fn(entry.db));
+        } finally {
+            this.#releaseReader(entry);
+        }
     }
 
     run<T>(fn: (db: SearchDatabase) => Promise<T> | T): Promise<T> {
@@ -122,120 +276,155 @@ export class DatabaseStore {
             replace: (bytes: Uint8Array) => Promise<void>,
         ) => Promise<T>,
     ): Promise<T> {
-        return this.run(() => fn(this.native, (bytes) => this.#replace(bytes)));
-    }
-
-    async #replace(bytes: Uint8Array): Promise<void> {
-        if (this.path === ":memory:") {
-            this.#statementCache.clear();
-            this.native.deserialize(bytes);
-            this.native.exec("PRAGMA foreign_keys=ON");
-            this.#db = createDrizzle(this.native, this.#statementCache);
-            return;
-        }
-        const staged = `${this.path}.restore-${crypto.randomUUID()}`;
-        const previous = `${this.path}.before-restore-${crypto.randomUUID()}`;
-        await Deno.writeFile(staged, bytes, { createNew: true });
-        this.#statementCache.clear();
-        this.native.close();
-        let moved = false;
-        let reopened = false;
-        try {
-            // close() checkpoints WAL; never attach stale sidecars to the restored file.
-            for (const suffix of ["-wal", "-shm"]) {
-                await Deno.remove(this.path + suffix).catch((error) => {
-                    if (!(error instanceof Deno.errors.NotFound)) throw error;
-                });
-            }
-            await Deno.rename(this.path, previous);
-            moved = true;
-            await Deno.rename(staged, this.path);
-            this.native = new DatabaseSync(this.path);
-            reopened = true;
-            this.native.exec(WAL_INIT_PRAGMAS);
-            this.#statementCache.clear();
-            this.#db = createDrizzle(this.native, this.#statementCache);
-        } catch (error) {
-            if (reopened) {
-                this.#statementCache.clear();
-                this.native.close();
-            }
-            let reopenedDb: DatabaseSync | undefined;
+        return this.run(async () => {
+            await this.#enterDrain();
             try {
-                for (const suffix of ["-wal", "-shm"]) {
-                    await Deno.remove(this.path + suffix).catch((cause) => {
-                        if (!(cause instanceof Deno.errors.NotFound)) {
-                            throw cause;
-                        }
-                    });
-                }
-                if (moved) await Deno.rename(previous, this.path);
-                reopenedDb = new DatabaseSync(this.path);
-                reopenedDb.exec(WAL_INIT_PRAGMAS);
-                this.native = reopenedDb;
-                this.#statementCache.clear();
-                this.#db = createDrizzle(this.native, this.#statementCache);
-            } catch (rollbackError) {
-                if (reopenedDb) {
-                    try {
-                        reopenedDb.close();
-                    } catch {
-                        // Ignore close failure while failing closed.
-                    }
-                }
-                this.#statementCache.clear();
-                this.#closed = true;
-                throw new AggregateError(
-                    [error, rollbackError],
-                    "Failed to restore SQLite and rollback failed",
-                );
+                return await fn(this.native, (bytes) => this.#replace(bytes));
+            } finally {
+                this.#exitDrain();
             }
-            throw error;
-        } finally {
-            await Deno.remove(staged).catch((error) => {
-                if (!(error instanceof Deno.errors.NotFound)) throw error;
-            });
-        }
-        await Deno.remove(previous).catch((error) => {
-            console.error(
-                `Restored SQLite, but could not remove ${previous}`,
-                error,
-            );
         });
     }
 
-    migrate(statements: readonly string[]): void {
-        // SQLite ignores foreign_keys changes inside a transaction. Table rebuilds
-        // must disable it before BEGIN, then validate every reference before COMMIT.
-        this.#statementCache.clear();
-        this.native.exec("PRAGMA foreign_keys=OFF");
+    async #replace(bytes: Uint8Array): Promise<void> {
+        await this.#enterDrain();
         try {
-            this.native.exec("BEGIN IMMEDIATE");
+            if (this.path === ":memory:") {
+                this.#statementCache.clear();
+                this.native.deserialize(bytes);
+                this.native.exec("PRAGMA foreign_keys=ON");
+                this.#db = createDrizzle(this.native, this.#statementCache);
+                return;
+            }
+            const staged = `${this.path}.restore-${crypto.randomUUID()}`;
+            const previous = `${this.path}.before-restore-${crypto.randomUUID()}`;
+            await Deno.writeFile(staged, bytes, { createNew: true });
+            this.#statementCache.clear();
+            this.native.close();
+            let moved = false;
+            let reopened = false;
             try {
-                for (const statement of statements) this.native.exec(statement);
-                const violations = this.native.prepare(
-                    "PRAGMA foreign_key_check",
-                ).all();
-                if (violations.length) {
-                    throw new Error(
-                        "Migration leaves invalid foreign key references",
+                // close() checkpoints WAL; never attach stale sidecars to the restored file.
+                for (const suffix of ["-wal", "-shm"]) {
+                    await Deno.remove(this.path + suffix).catch((error) => {
+                        if (!(error instanceof Deno.errors.NotFound)) {
+                            throw error;
+                        }
+                    });
+                }
+                await Deno.rename(this.path, previous);
+                moved = true;
+                await Deno.rename(staged, this.path);
+                this.native = new DatabaseSync(this.path);
+                reopened = true;
+                this.native.exec(WAL_INIT_PRAGMAS);
+                this.#statementCache.clear();
+                this.#db = createDrizzle(this.native, this.#statementCache);
+            } catch (error) {
+                if (reopened) {
+                    this.#statementCache.clear();
+                    this.native.close();
+                }
+                let reopenedDb: DatabaseSync | undefined;
+                try {
+                    for (const suffix of ["-wal", "-shm"]) {
+                        await Deno.remove(this.path + suffix).catch((cause) => {
+                            if (!(cause instanceof Deno.errors.NotFound)) {
+                                throw cause;
+                            }
+                        });
+                    }
+                    if (moved) await Deno.rename(previous, this.path);
+                    reopenedDb = new DatabaseSync(this.path);
+                    reopenedDb.exec(WAL_INIT_PRAGMAS);
+                    this.native = reopenedDb;
+                    this.#statementCache.clear();
+                    this.#db = createDrizzle(this.native, this.#statementCache);
+                } catch (rollbackError) {
+                    if (reopenedDb) {
+                        try {
+                            reopenedDb.close();
+                        } catch {
+                            // Ignore close failure while failing closed.
+                        }
+                    }
+                    this.#statementCache.clear();
+                    this.#closed = true;
+                    this.#wakeReaderWaiters();
+                    throw new AggregateError(
+                        [error, rollbackError],
+                        "Failed to restore SQLite and rollback failed",
                     );
                 }
-                this.native.exec("COMMIT");
-            } catch (error) {
-                this.native.exec("ROLLBACK");
                 throw error;
+            } finally {
+                await Deno.remove(staged).catch((error) => {
+                    if (!(error instanceof Deno.errors.NotFound)) throw error;
+                });
+            }
+            await Deno.remove(previous).catch((error) => {
+                console.error(
+                    `Restored SQLite, but could not remove ${previous}`,
+                    error,
+                );
+            });
+        } finally {
+            this.#exitDrain();
+        }
+    }
+
+    migrate(statements: readonly string[]): void {
+        if (this.#activeReaders > 0) {
+            throw new Error(
+                "Cannot run synchronous migrate() while read-only connections are active",
+            );
+        }
+        this.#drainDepth++;
+        try {
+            this.#closeAllIdleReaders();
+            // SQLite ignores foreign_keys changes inside a transaction. Table rebuilds
+            // must disable it before BEGIN, then validate every reference before COMMIT.
+            this.#statementCache.clear();
+            this.native.exec("PRAGMA foreign_keys=OFF");
+            try {
+                this.native.exec("BEGIN IMMEDIATE");
+                try {
+                    for (const statement of statements) {
+                        this.native.exec(statement);
+                    }
+                    const violations = this.native.prepare(
+                        "PRAGMA foreign_key_check",
+                    ).all();
+                    if (violations.length) {
+                        throw new Error(
+                            "Migration leaves invalid foreign key references",
+                        );
+                    }
+                    this.native.exec("COMMIT");
+                } catch (error) {
+                    this.native.exec("ROLLBACK");
+                    throw error;
+                }
+            } finally {
+                this.native.exec("PRAGMA foreign_keys=ON");
+                this.#statementCache.clear();
             }
         } finally {
-            this.native.exec("PRAGMA foreign_keys=ON");
-            this.#statementCache.clear();
+            this.#exitDrain();
         }
     }
     async close(): Promise<void> {
         this.#closed = true;
+        this.#wakeReaderWaiters();
         await this.#tail;
-        this.#statementCache.clear();
-        this.native.close();
+        await this.#enterDrain();
+        try {
+            this.#statementCache.clear();
+            this.native.close();
+        } finally {
+            this.#exitDrain();
+            this.#wakeReaderWaiters();
+        }
     }
 }
 

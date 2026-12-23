@@ -1,10 +1,11 @@
-import { sql } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import {
     type AnySQLiteColumn,
     blob,
     check,
     index,
     integer,
+    primaryKey,
     real,
     sqliteTable,
     text,
@@ -202,6 +203,11 @@ export const webapps = sqliteTable("webapps", {
     index("webapps_user_idx").on(t.userId),
     index("webapps_group_idx").on(t.groupId),
     index("webapps_deleted_at_idx").on(t.deletedAt),
+    index("webapps_user_live_sort_idx").on(
+        t.userId,
+        desc(t.sortOrder),
+        desc(t.createdAt),
+    ).where(sql`${t.deletedAt} is null`),
     check(
         "webapps_icon_source_check",
         sql`${t.iconSource} in ('website','upload','url','ai','default')`,
@@ -241,6 +247,7 @@ export const searchHistory = sqliteTable("search_history", {
 }, (t) => [
     index("search_history_user_idx").on(t.userId),
     index("search_history_created_at_idx").on(t.createdAt),
+    index("search_history_user_created_idx").on(t.userId, desc(t.createdAt)),
     check(
         "search_history_engine_check",
         sql`${t.engineId} in ('google','bing','baidu','duckduckgo')`,
@@ -279,6 +286,9 @@ export const documents = sqliteTable("documents", {
         onDelete: "set null",
     }),
     title: text("title"),
+    displayTitle: text("display_title").notNull().default(""),
+    snippet: text("snippet").notNull().default(""),
+    metaSynced: integer("meta_synced").notNull().default(0),
     kind: text("kind", { enum: ["doc", "inbox", "snippet"] }).notNull()
         .default("doc"),
     openTaskCount: integer("open_task_count").notNull().default(0),
@@ -310,8 +320,25 @@ export const documents = sqliteTable("documents", {
         t.sortOrder,
     ),
     index("documents_user_kind_idx").on(t.userId, t.kind, t.deletedAt),
+    index("documents_user_list_idx").on(
+        t.userId,
+        t.deletedAt,
+        desc(t.isFavorite),
+        desc(t.updatedAt),
+        desc(t.id),
+    ),
+    index("documents_user_home_fixed_idx").on(
+        t.userId,
+        t.homeSortOrder,
+        t.createdAt,
+        t.id,
+    ).where(sql`${t.isHomeFixed} = 1 and ${t.deletedAt} is null`),
+    index("documents_user_open_tasks_idx").on(
+        t.userId,
+        t.openTaskCount,
+    ).where(sql`${t.totalTaskCount} > 0 and ${t.deletedAt} is null`),
     index("documents_user_pending_meta_idx").on(t.userId).where(
-        sql`${t.totalTaskCount} is null and ${t.deletedAt} is null`,
+        sql`(${t.totalTaskCount} is null or ${t.metaSynced} = 0) and ${t.deletedAt} is null`,
     ),
     uniqueIndex("documents_user_inbox_unique").on(t.userId).where(
         sql`${t.kind} = 'inbox' and ${t.deletedAt} is null`,
@@ -348,6 +375,12 @@ export const documentVersions = sqliteTable("document_versions", {
 }, (t) => [
     index("document_versions_document_idx").on(t.documentId),
     index("document_versions_user_idx").on(t.userId),
+    index("document_versions_doc_reason_created_idx").on(
+        t.documentId,
+        t.reason,
+        desc(t.createdAt),
+        desc(t.version),
+    ),
     uniqueIndex("document_versions_document_version_unique").on(
         t.documentId,
         t.version,
@@ -447,18 +480,23 @@ export const userAvatars = sqliteTable("user_avatars", {
     originalByteSize: integer("original_byte_size").notNull(),
     originalWidth: integer("original_width").notNull(),
     originalHeight: integer("original_height").notNull(),
-    originalData: blob("original_data", { mode: "buffer" }).notNull(),
+    originalStorageRef: text("original_storage_ref"),
+    originalSha256: text("original_sha256"),
+    originalData: blob("original_data", { mode: "buffer" }),
     displayMimeType: text("display_mime_type", {
         enum: ["image/webp", "image/png"],
     }).notNull(),
     displayByteSize: integer("display_byte_size").notNull(),
     displaySize: integer("display_size").notNull(),
-    displayData: blob("display_data", { mode: "buffer" }).notNull(),
+    displayStorageRef: text("display_storage_ref"),
+    displaySha256: text("display_sha256"),
+    displayData: blob("display_data", { mode: "buffer" }),
     cropX: real("crop_x").notNull(),
     cropY: real("crop_y").notNull(),
     cropSize: real("crop_size").notNull(),
     updatedAt: integer("updated_at").notNull(),
 }, (t) => [
+    index("user_avatars_user_avatar_idx").on(t.userId, t.avatarId),
     check(
         "user_avatars_original_mime_check",
         sql`${t.originalMimeType} in ('image/png','image/jpeg','image/webp','image/avif')`,
@@ -479,4 +517,55 @@ export const userAvatars = sqliteTable("user_avatars", {
         "user_avatars_crop_check",
         sql`${t.cropX} >= 0 and ${t.cropY} >= 0 and ${t.cropSize} > 0 and ${t.cropSize} <= 1`,
     ),
+    check(
+        "user_avatars_original_storage_check",
+        sql`(${t.originalStorageRef} is not null and ${t.originalStorageRef} like 'fs:%') or ${t.originalData} is not null`,
+    ),
+    check(
+        "user_avatars_display_storage_check",
+        sql`(${t.displayStorageRef} is not null and ${t.displayStorageRef} like 'fs:%') or ${t.displayData} is not null`,
+    ),
+]);
+
+export const documentFtsMap = sqliteTable("document_fts_map", {
+    ftsRowid: integer("fts_rowid").primaryKey({ autoIncrement: true }),
+    documentId: text("document_id").notNull().unique().references(
+        () => documents.id,
+        { onDelete: "cascade" },
+    ),
+});
+
+export const documentTags = sqliteTable("document_tags", {
+    documentId: text("document_id").notNull().references(() => documents.id, {
+        onDelete: "cascade",
+    }),
+    userId: text("user_id").notNull().references(() => users.id, {
+        onDelete: "cascade",
+    }),
+    tag: text("tag").notNull(),
+}, (t) => [
+    primaryKey({ columns: [t.documentId, t.tag] }),
+    index("document_tags_user_tag_doc_idx").on(
+        t.userId,
+        t.tag,
+        t.documentId,
+    ),
+]);
+
+export const documentLinks = sqliteTable("document_links", {
+    sourceDocumentId: text("source_document_id").notNull().references(
+        () => documents.id,
+        { onDelete: "cascade" },
+    ),
+    userId: text("user_id").notNull().references(() => users.id, {
+        onDelete: "cascade",
+    }),
+    targetNorm: text("target_norm").notNull(),
+    rawTarget: text("raw_target").notNull(),
+}, (t) => [
+    primaryKey({
+        columns: [t.sourceDocumentId, t.targetNorm, t.rawTarget],
+    }),
+    index("document_links_user_target_idx").on(t.userId, t.targetNorm),
+    index("document_links_source_idx").on(t.sourceDocumentId),
 ]);

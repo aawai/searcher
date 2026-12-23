@@ -65,6 +65,13 @@ import "./command-palette.css";
 
 const PERSONAL_SEARCH_DEBOUNCE_MS = 120;
 const COPIED_CLOSE_DELAY_MS = 550;
+const STANDALONE_ROUTE_RE =
+    /^\/(?:admin|login|register|share|account)(?:[/?#]|$)/;
+
+/** Standalone full-page routes use View Transitions; window routes do not. */
+export function shouldUseViewTransition(to: string): boolean {
+    return STANDALONE_ROUTE_RE.test(to);
+}
 
 export interface CommandPaletteProps {
     aiModels: readonly AiModelDto[];
@@ -320,7 +327,7 @@ export function CommandPalette({
         closePalette(false);
         if (target === "home") {
             if (windowManager) windowManager.showDesktop();
-            else navigate(routes.home, { viewTransition: true });
+            else navigate(routes.home);
             return;
         }
         if (windowManager) {
@@ -329,16 +336,15 @@ export function CommandPalette({
         }
         const fallback: Record<
             Exclude<PaletteWindowTarget, "home">,
-            [string, boolean]
+            string
         > = {
-            settings: [routes.settings(), true],
-            ai: [routes.ask, true],
-            trash: [routes.trash, true],
-            notes: ["/?view=notes", false],
-            apps: ["/?view=apps", false],
+            settings: routes.settings(),
+            ai: routes.ask,
+            trash: routes.trash,
+            notes: "/?view=notes",
+            apps: "/?view=apps",
         };
-        const [to, viewTransition] = fallback[target];
-        navigate(to, viewTransition ? { viewTransition: true } : undefined);
+        navigate(fallback[target]);
     }, [closePalette, navigate, recordPaletteOrigin, windowManager]);
 
     const executeCommand = useCallback((command: SearchQuickCommand) => {
@@ -353,7 +359,12 @@ export function CommandPalette({
                 return;
             case "route":
                 closePalette(false);
-                navigate(target.to, { viewTransition: true });
+                navigate(
+                    target.to,
+                    shouldUseViewTransition(target.to)
+                        ? { viewTransition: true }
+                        : undefined,
+                );
                 return;
             case "library":
                 executeWindowTarget("notes");
@@ -448,9 +459,7 @@ export function CommandPalette({
             case "conversation":
                 recordPaletteOrigin("ai");
                 closePalette(false);
-                navigate(routes.askConversation(item.conversation.id), {
-                    viewTransition: true,
-                });
+                navigate(routes.askConversation(item.conversation.id));
                 return;
             case "window":
                 executeWindowTarget(item.windowId);

@@ -49,6 +49,16 @@ import {
 import { useSlidingIndicator } from "../../components/ui/use-sliding-indicator.ts";
 import { useScrollEdges } from "../../components/ui/use-scroll-edges.ts";
 import type { DocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
+import {
+    documentSelfEchoRegistry,
+    type DocumentSelfEchoRegistry,
+} from "../documents/document-self-echo.ts";
+import {
+    EXTERNAL_SSE_MAX_INCREMENTAL_DOCS,
+    patchDocumentInList,
+    patchDocumentInPages,
+    SidebarSseCoalescer,
+} from "./documents-sidebar-sync.ts";
 import type { DocumentsRoute, DocumentsScope } from "./workspace-state.ts";
 import { WorkspaceSearch } from "./WorkspaceSearch.tsx";
 import {
@@ -119,6 +129,10 @@ export interface DocumentsSidebarProps {
     onScopeChange: (scope: DocumentsScope) => void;
     revision: number;
     eventSubscriptions?: DocumentEventSubscriptions;
+    selfEchoRegistry?: DocumentSelfEchoRegistry;
+    registerDocumentPatcher?: (
+        patcher: ((doc: DocumentDto) => void) | null,
+    ) => void;
     onOpenDocument: (id: string) => Promise<boolean>;
     onNewDocument: (
         target: { notebookId: string | null; isHomeFixed: boolean },
@@ -432,6 +446,8 @@ export function DocumentsSidebar({
     onScopeChange,
     revision,
     eventSubscriptions,
+    selfEchoRegistry = documentSelfEchoRegistry,
+    registerDocumentPatcher,
     onOpenDocument,
     onNewDocument,
     onDocumentTrashed,
@@ -456,6 +472,7 @@ export function DocumentsSidebar({
     );
 
     const [retryCount, setRetryCount] = useState(0);
+    const [listRefreshCount, setListRefreshCount] = useState(0);
     const refresh = () => setRetryCount((count) => count + 1);
     const [notebooks, setNotebooks] = useState<DocumentNotebookDto[]>([]);
     const [notebooksLoaded, setNotebooksLoaded] = useState(false);
@@ -473,9 +490,6 @@ export function DocumentsSidebar({
         if (active && !wasActive.current) refresh();
         wasActive.current = active;
     }, [active]);
-    useEffect(() => eventSubscriptions?.subscribeAll(refresh), [
-        eventSubscriptions,
-    ]);
     useEffect(refresh, [revision]);
 
     useEffect(() => {
@@ -639,6 +653,29 @@ export function DocumentsSidebar({
         commitExpanded(next);
         if (open) void loadNode(key);
     };
+    const patchDocumentRef = useRef<(doc: DocumentDto) => void>(() => {});
+    const handleExternalSseFlushRef = useRef<(ids: string[]) => void>(() => {});
+    useEffect(() => {
+        if (!eventSubscriptions) return;
+        const coalescer = new SidebarSseCoalescer({
+            userId,
+            selfEcho: selfEchoRegistry,
+            onFlush: (ids) => handleExternalSseFlushRef.current(ids),
+        });
+        const unsubscribe = eventSubscriptions.subscribeAll((event) => {
+            coalescer.handleEvent(event);
+        });
+        return () => {
+            unsubscribe();
+            coalescer.dispose();
+        };
+    }, [eventSubscriptions, userId, selfEchoRegistry]);
+    useEffect(() => {
+        if (!registerDocumentPatcher) return;
+        registerDocumentPatcher((doc) => patchDocumentRef.current(doc));
+        return () => registerDocumentPatcher(null);
+    }, [registerDocumentPatcher]);
+
     useEffect(() => {
         void loadNode(ROOT_KEY);
         for (const key of expandedRef.current) void loadNode(key);
@@ -774,7 +811,111 @@ export function DocumentsSidebar({
             cancelled = true;
             controller.abort();
         };
-    }, [userId, treeMode, listKey, retryCount]);
+    }, [userId, treeMode, listKey, retryCount, listRefreshCount]);
+
+    const applyDocumentPatch = (doc: DocumentDto) => {
+        if (!alive.current) return;
+        noteNotebooks.current.set(doc.id, doc.notebookId);
+        const pageResult = patchDocumentInPages(pagesRef.current, doc);
+        if (pageResult.movedFromNotebookId !== undefined) {
+            const oldKey = pageResult.movedFromNotebookId === null
+                ? ROOT_KEY
+                : notebookKey(pageResult.movedFromNotebookId);
+            const newKey = doc.notebookId === null
+                ? ROOT_KEY
+                : notebookKey(doc.notebookId);
+            if (pagesRef.current.has(oldKey)) void loadNode(oldKey);
+            if (
+                newKey === ROOT_KEY || expandedRef.current.has(newKey) ||
+                pagesRef.current.has(newKey)
+            ) {
+                void loadNode(newKey);
+            }
+        } else if (pageResult.changed) {
+            pagesRef.current = pageResult.pages;
+            setPages(pageResult.pages);
+            if (pageResult.openTaskDelta !== 0) {
+                setTotalOpenTasks((cur) =>
+                    Math.max(0, cur + pageResult.openTaskDelta)
+                );
+            }
+        }
+        setList((cur) => {
+            if (cur.items.length === 0) return cur;
+            const listResult = patchDocumentInList(cur.items, doc);
+            return listResult.changed ? { ...cur, items: listResult.items } : cur;
+        });
+    };
+    patchDocumentRef.current = applyDocumentPatch;
+
+    const handleExternalSseFlush = async (ids: string[]) => {
+        if (!alive.current || ids.length === 0) return;
+        if (ids.length > EXTERNAL_SSE_MAX_INCREMENTAL_DOCS) {
+            refresh();
+            return;
+        }
+        if (!treeMode) {
+            setListRefreshCount((count) => count + 1);
+            return;
+        }
+        const affectedNodeKeys = new Set<string>();
+        await Promise.all(ids.map(async (id) => {
+            const knownNbId = noteNotebookId(id);
+            try {
+                const doc = await api<DocumentDto>(
+                    `/api/documents/${encodeURIComponent(id)}`,
+                );
+                if (!alive.current) return;
+                if (knownNbId === undefined) {
+                    const key = doc.notebookId === null
+                        ? ROOT_KEY
+                        : notebookKey(doc.notebookId);
+                    if (
+                        key === ROOT_KEY || expandedRef.current.has(key) ||
+                        pagesRef.current.has(key)
+                    ) {
+                        affectedNodeKeys.add(key);
+                    }
+                    noteNotebooks.current.set(doc.id, doc.notebookId);
+                    return;
+                }
+                if (knownNbId !== doc.notebookId) {
+                    affectedNodeKeys.add(
+                        knownNbId === null ? ROOT_KEY : notebookKey(knownNbId),
+                    );
+                    const nextKey = doc.notebookId === null
+                        ? ROOT_KEY
+                        : notebookKey(doc.notebookId);
+                    if (
+                        nextKey === ROOT_KEY ||
+                        expandedRef.current.has(nextKey) ||
+                        pagesRef.current.has(nextKey)
+                    ) {
+                        affectedNodeKeys.add(nextKey);
+                    }
+                    noteNotebooks.current.set(doc.id, doc.notebookId);
+                    return;
+                }
+                applyDocumentPatch(doc);
+            } catch {
+                if (!alive.current) return;
+                affectedNodeKeys.add(
+                    knownNbId === null || knownNbId === undefined
+                        ? ROOT_KEY
+                        : notebookKey(knownNbId),
+                );
+            }
+        }));
+        if (!alive.current) return;
+        for (const key of affectedNodeKeys) {
+            if (pagesRef.current.has(key) || key === ROOT_KEY) {
+                void loadNode(key);
+            }
+        }
+    };
+    handleExternalSseFlushRef.current = (ids) => {
+        void handleExternalSseFlush(ids);
+    };
 
     const listLoading = list.loading ||
         (!treeMode && !list.error && list.loadedKey !== activeListKey);

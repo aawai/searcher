@@ -1,7 +1,9 @@
 import type { DatabaseStore } from "../../db/database.ts";
 import type { aiModels, aiProviders } from "../../db/ai-schema.ts";
+import type { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
 import type { GenerateLogoResult } from "./images.ts";
 import type { WebAppIconService } from "../webapp-icons/service.ts";
+import { defaultAiBlobStore } from "./attachments.ts";
 import type {
     AiCapabilitiesDto,
     AiConversationDto,
@@ -44,6 +46,7 @@ export interface AiServiceDeps {
     encryptionKey?: string;
     fetchFn?: typeof fetch;
     icons?: WebAppIconService;
+    aiBlobs?: AiBlobStore;
 }
 
 /**
@@ -64,6 +67,7 @@ export class AiService {
     readonly #encryptionKey?: string;
     readonly #fetchFn: typeof fetch;
     #icons?: WebAppIconService;
+    #aiBlobs: AiBlobStore;
 
     constructor(deps: AiServiceDeps) {
         const now = deps.now ?? (() => Date.now());
@@ -71,6 +75,8 @@ export class AiService {
         this.#encryptionKey = deps.encryptionKey;
         this.#fetchFn = fetchFn;
         this.#icons = deps.icons;
+        this.#aiBlobs = deps.aiBlobs ?? defaultAiBlobStore(deps.store);
+        const getAiBlobs = () => this.#aiBlobs;
 
         const activeStreams = new ActiveStreamTracker();
 
@@ -83,11 +89,13 @@ export class AiService {
         this.#conversations = new AiConversationService({
             store: deps.store,
             now,
+            getAiBlobs,
         });
         this.#temporaryLeases = new AiTemporaryLeaseService({
             store: deps.store,
             now,
             activeStreams,
+            getAiBlobs,
         });
         this.#logos = new AiLogoService({
             store: deps.store,
@@ -112,6 +120,7 @@ export class AiService {
             conversations: this.#conversations,
             temporaryLeases: this.#temporaryLeases,
             webSearch: this.#webSearch,
+            getAiBlobs,
         });
     }
 
@@ -121,6 +130,14 @@ export class AiService {
 
     setIcons(icons: WebAppIconService): void {
         this.#icons = icons;
+    }
+
+    get aiBlobs(): AiBlobStore {
+        return this.#aiBlobs;
+    }
+
+    setAiBlobs(store: AiBlobStore): void {
+        this.#aiBlobs = store;
     }
 
     // --- Temporary cleanup & leases ---
@@ -485,12 +502,14 @@ export class AiService {
             provider: typeof aiProviders.$inferSelect;
             model: typeof aiModels.$inferSelect;
         },
+        options?: { attachmentsValidated?: boolean },
     ): AsyncGenerator<ChatStreamEvent, void, unknown> {
         return this.#chatStreams.streamChat(
             userId,
             request,
             signal,
             resolvedTarget,
+            options,
         );
     }
 }

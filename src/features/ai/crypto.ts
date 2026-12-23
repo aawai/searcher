@@ -1,5 +1,8 @@
 import { CryptoVault } from "../../internal/crypto/vault.ts";
 
+const VAULT_CACHE_MAX_ENTRIES = 16;
+const vaultCache = new Map<string, CryptoVault>();
+
 export function resolveEncryptionKey(explicitKey?: string): string {
     const key = explicitKey ??
         Deno.env.get("ENCRYPTION_KEY") ??
@@ -10,8 +13,23 @@ export function resolveEncryptionKey(explicitKey?: string): string {
     }
     return key;
 }
-function getCryptoVault(explicitKey?: string): CryptoVault {
-    return new CryptoVault({ masterKey: resolveEncryptionKey(explicitKey) });
+
+export function getCryptoVault(explicitKey?: string): CryptoVault {
+    const key = resolveEncryptionKey(explicitKey);
+    const cached = vaultCache.get(key);
+    if (cached) {
+        vaultCache.delete(key);
+        vaultCache.set(key, cached);
+        return cached;
+    }
+    while (vaultCache.size >= VAULT_CACHE_MAX_ENTRIES) {
+        const oldest = vaultCache.keys().next().value;
+        if (oldest === undefined) break;
+        vaultCache.delete(oldest);
+    }
+    const vault = new CryptoVault({ masterKey: key });
+    vaultCache.set(key, vault);
+    return vault;
 }
 
 export async function encryptApiKey(

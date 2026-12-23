@@ -1,4 +1,10 @@
-import { assertEquals, assertInstanceOf, assertRejects } from "@std/assert";
+import {
+    assertEquals,
+    assertInstanceOf,
+    assertRejects,
+    assertThrows,
+} from "@std/assert";
+import { sql } from "drizzle-orm";
 import { openDatabase } from "./database.ts";
 import { migrateDatabase } from "./migrate.ts";
 import { users } from "./schema.ts";
@@ -221,6 +227,299 @@ Deno.test("database: #replace marks store closed with AggregateError when rollba
             );
         } finally {
             Deno.rename = origRename;
+        }
+    });
+});
+
+Deno.test("database: file-backed store.read() runs concurrently, bypasses write FIFO, and is read-only", async () => {
+    await withTempDir("searcher_test_read_pool_", async (dir) => {
+        const store = openDatabase(`${dir}/searcher.sqlite`);
+        try {
+            await migrateDatabase(store);
+            const now = Date.now();
+            const userId = await insertTestUser(store, {
+                username: "reader_seed",
+                createdAt: now,
+            });
+
+            // 1. Verify 4 concurrent readers enter simultaneously (pool size = 4),
+            //    while 5th and 6th proceed after slots free up.
+            const entered4 = Promise.withResolvers<void>();
+            const release4 = Promise.withResolvers<void>();
+            let activeCount = 0;
+            let maxObserved = 0;
+            const reads = Array.from({ length: 6 }, (_, idx) =>
+                store.read(async (db) => {
+                    activeCount++;
+                    maxObserved = Math.max(maxObserved, activeCount);
+                    if (activeCount === 4) entered4.resolve();
+                    if (idx < 4) await release4.promise;
+                    try {
+                        return await db.select({ id: users.id }).from(users)
+                            .all();
+                    } finally {
+                        activeCount--;
+                    }
+                }));
+            await entered4.promise;
+            assertEquals(maxObserved, 4);
+            release4.resolve();
+            const results = await Promise.all(reads);
+            for (const rows of results) {
+                assertEquals(rows.map((r) => r.id), [userId]);
+            }
+
+            // 2. Verify store.read() bypasses a blocked store.run() write queue.
+            const writeStarted = Promise.withResolvers<void>();
+            const releaseWrite = Promise.withResolvers<void>();
+            const blockedWrite = store.run(async () => {
+                writeStarted.resolve();
+                await releaseWrite.promise;
+            });
+            await writeStarted.promise;
+            const bypassedRows = await store.read((db) =>
+                db.select({ id: users.id }).from(users).all()
+            );
+            assertEquals(bypassedRows.map((r) => r.id), [userId]);
+            releaseWrite.resolve();
+            await blockedWrite;
+
+            // 3. Verify read-only handles reject mutations.
+            await assertRejects(() =>
+                store.read((db) =>
+                    db.insert(users).values({
+                        id: crypto.randomUUID(),
+                        username: "should_fail_readonly",
+                        displayName: "Fail",
+                        passwordHash: "hash",
+                        role: "user",
+                        disabled: false,
+                        authVersion: 1,
+                        createdAt: now,
+                        updatedAt: now,
+                    }).run()
+                )
+            );
+
+            // 4. Verify write and read PRAGMAs.
+            const readPragmas = await store.read(async (db) => ({
+                queryOnly: await db.all(sql`PRAGMA query_only`),
+                cacheSize: await db.all(sql`PRAGMA cache_size`),
+                tempStore: await db.all(sql`PRAGMA temp_store`),
+                mmapSize: await db.all(sql`PRAGMA mmap_size`),
+            }));
+            assertEquals(readPragmas.queryOnly, [[1]]);
+            assertEquals(readPragmas.cacheSize, [[-64000]]);
+            assertEquals(readPragmas.tempStore, [[2]]);
+            assertEquals(readPragmas.mmapSize, [[268435456]]);
+
+            const writePragmas = await store.exclusiveNative((native) =>
+                Promise.resolve({
+                    journalMode: native.prepare("PRAGMA journal_mode").all()[0]
+                        ?.journal_mode,
+                    cacheSize: native.prepare("PRAGMA cache_size").all()[0]
+                        ?.cache_size,
+                    tempStore: native.prepare("PRAGMA temp_store").all()[0]
+                        ?.temp_store,
+                    mmapSize: native.prepare("PRAGMA mmap_size").all()[0]
+                        ?.mmap_size,
+                    journalSizeLimit: native.prepare(
+                        "PRAGMA journal_size_limit",
+                    ).all()[0]?.journal_size_limit,
+                })
+            );
+            assertEquals(writePragmas.journalMode, "wal");
+            assertEquals(writePragmas.cacheSize, -64000);
+            assertEquals(writePragmas.tempStore, 2);
+            assertEquals(writePragmas.mmapSize, 268435456);
+            assertEquals(writePragmas.journalSizeLimit, 67108864);
+        } finally {
+            await store.close();
+        }
+    });
+});
+
+Deno.test("database: store.read() inside store.run() sees uncommitted writes and nested read() reuses slot", async () => {
+    await withTempDir("searcher_test_read_passthrough_", async (dir) => {
+        const store = openDatabase(`${dir}/searcher.sqlite`);
+        try {
+            await migrateDatabase(store);
+            const now = Date.now();
+            const uncommittedId = crypto.randomUUID();
+            await assertRejects(
+                () =>
+                    store.run((db) =>
+                        db.transaction(async (tx) => {
+                            await tx.insert(users).values({
+                                id: uncommittedId,
+                                username: "uncommitted_reader_test",
+                                displayName: "Uncommitted",
+                                passwordHash: "hash",
+                                role: "user",
+                                disabled: false,
+                                authVersion: 1,
+                                createdAt: now,
+                                updatedAt: now,
+                            }).run();
+                            const seenInside = await store.read((readDb) =>
+                                readDb.select({ id: users.id }).from(users)
+                                    .all()
+                            );
+                            assertEquals(
+                                seenInside.map((r) => r.id),
+                                [uncommittedId],
+                            );
+                            throw new Error("rollback uncommitted");
+                        })
+                    ),
+                Error,
+                "rollback uncommitted",
+            );
+
+            // After rollback, read-only connection sees 0 rows.
+            const afterRollback = await store.read((db) =>
+                store.read(() => db.select({ id: users.id }).from(users).all())
+            );
+            assertEquals(afterRollback, []);
+        } finally {
+            await store.close();
+        }
+    });
+});
+
+Deno.test("database: exclusiveNative and #replace drain active readers, block new readers, and reopen cleanly", async () => {
+    await withTempDir("searcher_test_read_drain_", async (dir) => {
+        const store = openDatabase(`${dir}/searcher.sqlite`);
+        try {
+            await migrateDatabase(store);
+            const now = Date.now();
+            const initialId = await insertTestUser(store, {
+                username: "before_replace",
+                createdAt: now,
+            });
+            const snapshot = await store.exclusiveNative((native) =>
+                Promise.resolve(native.serialize())
+            );
+            const secondId = await insertTestUser(store, {
+                username: "after_snapshot",
+                createdAt: now,
+            });
+
+            // Warm up idle reader handle and verify sync migrate() refuses active reader.
+            assertEquals(
+                (await store.read((db) =>
+                    db.select({ id: users.id }).from(users).all()
+                )).length,
+                2,
+            );
+
+            const events: string[] = [];
+            const activeReaderEntered = Promise.withResolvers<void>();
+            const releaseActiveReader = Promise.withResolvers<void>();
+
+            const activeReader = store.read(async (db) => {
+                events.push("reader1:start");
+                activeReaderEntered.resolve();
+                await releaseActiveReader.promise;
+                const rows = await db.select({ id: users.id }).from(users)
+                    .all();
+                events.push(`reader1:end:${rows.length}`);
+                return rows;
+            });
+            await activeReaderEntered.promise;
+
+            assertThrows(
+                () => store.migrate([]),
+                Error,
+                "read-only connections are active",
+            );
+
+            const exclusiveTask = store.exclusiveNative(
+                async (_native, replace) => {
+                    events.push("exclusive:start");
+                    await replace(snapshot);
+                    events.push("exclusive:end");
+                },
+            );
+            await Promise.resolve();
+            assertEquals(events, ["reader1:start"]);
+
+            // Queued reader starts while exclusiveNative drain barrier is active.
+            const queuedReader = store.read(async (db) => {
+                events.push("reader2:start");
+                return await db.select({ id: users.id }).from(users).all();
+            });
+            await Promise.resolve();
+            assertEquals(events, ["reader1:start"]);
+
+            releaseActiveReader.resolve();
+            const [r1, , r2] = await Promise.all([
+                activeReader,
+                exclusiveTask,
+                queuedReader,
+            ]);
+            assertEquals(r1.map((r) => r.id).sort(), [initialId, secondId]
+                .sort());
+            assertEquals(r2.map((r) => r.id), [initialId]);
+            assertEquals(events, [
+                "reader1:start",
+                "reader1:end:2",
+                "exclusive:start",
+                "exclusive:end",
+                "reader2:start",
+            ]);
+
+            // Sync migrate() succeeds once no readers are active and clears idle handles.
+            store.migrate([]);
+            const afterMigrate = await store.read((db) =>
+                db.select({ id: users.id }).from(users).all()
+            );
+            assertEquals(afterMigrate.map((r) => r.id), [initialId]);
+        } finally {
+            await store.close();
+        }
+    });
+});
+
+Deno.test("database: close() drains active readers and rejects queued/subsequent readers", async () => {
+    await withTempDir("searcher_test_read_close_", async (dir) => {
+        const store = openDatabase(`${dir}/searcher.sqlite`);
+        await migrateDatabase(store);
+        const now = Date.now();
+        await insertTestUser(store, {
+            username: "close_drain_user",
+            createdAt: now,
+        });
+
+        const all4Entered = Promise.withResolvers<void>();
+        const release4 = Promise.withResolvers<void>();
+        let entered = 0;
+        const activeReads = Array.from({ length: 4 }, () =>
+            store.read(async (db) => {
+                entered++;
+                if (entered === 4) all4Entered.resolve();
+                await release4.promise;
+                return await db.select({ id: users.id }).from(users).all();
+            }));
+        await all4Entered.promise;
+
+        const queuedRead = store.read((db) =>
+            db.select({ id: users.id }).from(users).all()
+        );
+        const closePromise = store.close();
+
+        await assertRejects(() => queuedRead, Error, "Database is closed");
+        await assertRejects(
+            () => store.read((db) => db.select({ id: users.id }).from(users).all()),
+            Error,
+            "Database is closed",
+        );
+
+        release4.resolve();
+        const completed = await Promise.all(activeReads);
+        await closePromise;
+        for (const rows of completed) {
+            assertEquals(rows.length, 1);
         }
     });
 });

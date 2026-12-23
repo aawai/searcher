@@ -40,6 +40,15 @@ export type LoggerMiddleWareOptions =
  * @param {string} options.timestamp 默认转换成年月日 时分秒
  * @returns
  */
+const STATIC_LOG_PREFIXES = ["/assets/", "/icons/", "/textures/"] as const;
+
+function shouldSkipStaticAccessLog(path: string, status: number): boolean {
+    if (Deno.env.get("NODE_ENV") !== "production" || status >= 400) {
+        return false;
+    }
+    return STATIC_LOG_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
 export function loggerMiddleware(options?: LoggerMiddleWareOptions) {
     if (options === false) {
         return async function (_c: Context, next: Next) {
@@ -107,8 +116,12 @@ export function loggerMiddleware(options?: LoggerMiddleWareOptions) {
 
         await next();
 
-        const ip = getClientIP(c);
         const status = c.res.status;
+        if (shouldSkipStaticAccessLog(c.req.path, status)) {
+            return;
+        }
+
+        const ip = getClientIP(c);
         const duration = Date.now() - s;
 
         logger.info(

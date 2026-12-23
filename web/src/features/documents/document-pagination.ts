@@ -21,6 +21,8 @@ if (typeof Deno === "undefined") {
     void import("./document-pagination.css");
 }
 
+export const PAGE_TYPING_DEBOUNCE_MS = 120;
+
 export type PaginationMode = "continuous" | "page";
 
 export interface PaginationSnapshot {
@@ -38,11 +40,22 @@ export interface DocumentPaginationOptions {
     readonly scrollViewport?: HTMLElement;
 }
 
+export interface DocumentPaginationRebindOptions {
+    readonly viewport: HTMLElement;
+    readonly scrollViewport?: HTMLElement;
+    readonly paper?: UpdateDocumentSettingsInput;
+    readonly mode?: PaginationMode;
+    readonly onLayout?: (snapshot: PaginationSnapshot) => void;
+}
+
 export interface DocumentPagination {
     readonly plugin: MilkdownPlugin;
     attach(editor: MarkdownEditorHandle): void;
     setMode(mode: PaginationMode): void;
     setPaper(paper: UpdateDocumentSettingsInput): void;
+    flush(): void;
+    detachViewport(): void;
+    rebind(options: DocumentPaginationRebindOptions): void;
     destroy(): void;
     getSnapshot(): PaginationSnapshot;
     readonly mode: PaginationMode;
@@ -244,22 +257,26 @@ function createGapWidget(
  */
 export function createDocumentPagination(
     root: HTMLElement,
-    viewport: HTMLElement,
+    initialViewport: HTMLElement,
     options: DocumentPaginationOptions,
 ): DocumentPagination {
     let mode: PaginationMode = options.initialMode ?? "continuous";
     let currentPaper: UpdateDocumentSettingsInput = options.paper;
+    let viewport = initialViewport;
+    let onLayout = options.onLayout;
 
     const document = viewport.ownerDocument;
     const window = document.defaultView;
-    const scrollContainer = options.scrollViewport ?? viewport;
-    const widthContainer = options.scrollViewport ?? viewport.parentElement ??
+    let hasOuterScrollViewport = Boolean(options.scrollViewport);
+    let scrollContainer = options.scrollViewport ?? viewport;
+    let widthContainer = options.scrollViewport ?? viewport.parentElement ??
         viewport;
     const decorationKey = new PluginKey<DecorationSet>(
         "documentPaginationLayout",
     );
 
     const resolveGap = (): number => {
+        if (mode !== "page") return 0;
         try {
             const parsed = Number.parseFloat(
                 window?.getComputedStyle(viewport)
@@ -278,10 +295,13 @@ export function createDocumentPagination(
     let pendingMode: PaginationMode | null = null;
     let hasPendingReflow = false;
     let rafId: number | null = null;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     let cancelScheduledFrame: ((id: number) => void) | null = null;
     let destroyed = false;
+    let viewportBound = true;
     let resizeObserver: ResizeObserver | null = null;
     let pageScale = 1;
+    let activeAppliedMode: PaginationMode | null = null;
     let layoutDoc: unknown = null;
     let layoutGeometry: string | null = null;
     let layoutStackHeight: number | null = null;
@@ -293,9 +313,21 @@ export function createDocumentPagination(
     >();
     const originalStyles = new Map<HTMLElement, Map<string, StyleValue>>();
     const rootHadPaginationClass = root.classList.contains("pagination-root");
-    const viewportHadPaginationClass = viewport.classList.contains(
+    let viewportHadPaginationClass = viewport.classList.contains(
         "pagination-viewport",
     );
+
+    const clearScheduledReflow = (): void => {
+        if (debounceTimer !== null) {
+            clearTimeout(debounceTimer);
+            debounceTimer = null;
+        }
+        if (rafId !== null) {
+            cancelScheduledFrame?.(rafId);
+            rafId = null;
+            cancelScheduledFrame = null;
+        }
+    };
 
     const isComposingNow = () =>
         isComposing || Boolean(editorHandle?.view.composing);
@@ -321,7 +353,9 @@ export function createDocumentPagination(
         if (!attributes.has(name)) {
             attributes.set(name, element.getAttribute(name));
         }
-        element.setAttribute(name, value);
+        if (element.getAttribute(name) !== value) {
+            element.setAttribute(name, value);
+        }
     }
 
     function recordOriginalStyle(element: HTMLElement, property: string): void {
@@ -348,18 +382,31 @@ export function createDocumentPagination(
         element.style.removeProperty(property);
     }
 
-    function restoreOwnedAttributesAndStyles(): void {
-        for (const [element, attributes] of originalAttributes) {
+    function restoreOwnedForElement(element: HTMLElement): void {
+        const attributes = originalAttributes.get(element);
+        if (attributes) {
             for (const [name, value] of attributes) {
                 if (value === null) element.removeAttribute(name);
                 else element.setAttribute(name, value);
             }
+            originalAttributes.delete(element);
         }
-        for (const [element, styles] of originalStyles) {
+        const styles = originalStyles.get(element);
+        if (styles) {
             for (const [property, { value, priority }] of styles) {
                 if (value) element.style.setProperty(property, value, priority);
                 else element.style.removeProperty(property);
             }
+            originalStyles.delete(element);
+        }
+    }
+
+    function restoreOwnedAttributesAndStyles(): void {
+        for (const element of Array.from(originalAttributes.keys())) {
+            restoreOwnedForElement(element);
+        }
+        for (const element of Array.from(originalStyles.keys())) {
+            restoreOwnedForElement(element);
         }
     }
 
@@ -399,7 +446,7 @@ export function createDocumentPagination(
         setOwnedAttribute(
             viewport,
             "data-scroll-owner",
-            options.scrollViewport ? "outer" : "viewport",
+            hasOuterScrollViewport ? "outer" : "viewport",
         );
         viewport.classList.add("pagination-viewport");
     }
@@ -420,7 +467,11 @@ export function createDocumentPagination(
             sheetsContainer = makeHiddenDiv(
                 "pagination-sheets pagination-canvas-layer",
             );
-            viewport.insertBefore(sheetsContainer, root);
+            if (root.parentElement === viewport) {
+                viewport.insertBefore(sheetsContainer, root);
+            } else {
+                viewport.insertBefore(sheetsContainer, viewport.firstChild);
+            }
         }
         if (targetMode === "continuous") {
             sheetsContainer.style.display = "none";
@@ -758,8 +809,44 @@ export function createDocumentPagination(
         );
     }
 
-    function performReflow(): void {
+    function applyContinuousMode(): void {
         if (destroyed || !editorHandle) return;
+        const view = editorHandle.view;
+        if (activeAppliedMode !== "continuous") {
+            syncPageTableColumnWidths(view.dom, "continuous");
+        }
+        clearLayoutDecorations(view);
+        setOwnedAttribute(viewport, "data-decoration-signature", "");
+        applyModeAttributes("continuous");
+        clearOwnedStyle(viewport, "zoom");
+        clearOwnedStyle(viewport, "width");
+        setPaperSheets(1, "continuous");
+        setOwnedAttribute(view.dom, "aria-label", "文档正文");
+        setOwnedAttribute(view.dom, "role", "textbox");
+        setOwnedAttribute(viewport, "data-page-count", "1");
+        setOwnedAttribute(viewport, "data-duration-ms", "0.00");
+        hasPendingReflow = false;
+        pageScale = 1;
+        layoutGeometry = null;
+        layoutDoc = view.state.doc;
+        layoutPaperKey = null;
+        activeAppliedMode = "continuous";
+        latestSnapshot = {
+            mode: "continuous",
+            pages: 1,
+            metrics: currentMetrics,
+            measurements: 0,
+            durationMs: 0,
+        };
+        onLayout?.(latestSnapshot);
+    }
+
+    function performReflow(): void {
+        if (destroyed || !editorHandle || !viewportBound) return;
+        if (mode !== "page") {
+            applyContinuousMode();
+            return;
+        }
         const view = editorHandle.view;
         syncPageTableColumnWidths(view.dom, mode);
         if (isComposing || view.composing) {
@@ -994,6 +1081,7 @@ export function createDocumentPagination(
 
         setPaperSheets(pages, mode);
         layoutPaperKey = nextPaperKey;
+        activeAppliedMode = "page";
         setOwnedAttribute(
             view.dom,
             "aria-label",
@@ -1019,17 +1107,37 @@ export function createDocumentPagination(
             selectionAnchor,
             scrollContainer === viewport ? pageScale : 1,
         );
-        options.onLayout?.(latestSnapshot);
+        onLayout?.(latestSnapshot);
         if (signatureChanged) scheduleReflow();
     }
 
-    function scheduleReflow(): void {
-        if (destroyed || !editorHandle) return;
+    function scheduleReflow(opts?: { debounced?: boolean }): void {
+        if (destroyed || !editorHandle || !viewportBound || mode !== "page") {
+            return;
+        }
         if (isComposing) {
             hasPendingReflow = true;
             return;
         }
-        if (rafId !== null) return;
+        if (opts?.debounced) {
+            if (rafId !== null) {
+                cancelScheduledFrame?.(rafId);
+                rafId = null;
+                cancelScheduledFrame = null;
+            }
+            if (debounceTimer !== null) clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(() => {
+                debounceTimer = null;
+                if (
+                    !destroyed && editorHandle && viewportBound &&
+                    mode === "page"
+                ) {
+                    performReflow();
+                }
+            }, PAGE_TYPING_DEBOUNCE_MS);
+            return;
+        }
+        if (rafId !== null || debounceTimer !== null) return;
 
         const run = () => {
             rafId = null;
@@ -1064,35 +1172,69 @@ export function createDocumentPagination(
         return changed;
     }
 
+    const onLoad = (): void => {
+        if (mode !== "page") return;
+        scheduleReflow();
+    };
     const onCompositionStart = (): void => {
         isComposing = true;
     };
     const onCompositionEnd = (): void => {
         isComposing = false;
-        const needsReflow = hasPendingReflow || flushPendingSettings();
+        const settingsChanged = flushPendingSettings();
+        const needsReflow = hasPendingReflow || settingsChanged;
         hasPendingReflow = false;
-        if (needsReflow) scheduleReflow();
+        if (!needsReflow) return;
+        if (settingsChanged) {
+            clearScheduledReflow();
+            performReflow();
+        } else if (mode === "page") {
+            scheduleReflow({ debounced: true });
+        }
+    };
+    const onBeforePrint = (): void => {
+        if (destroyed || !editorHandle || !viewportBound || mode !== "page") {
+            return;
+        }
+        clearScheduledReflow();
+        performReflow();
     };
     const preventGapSelection = (event: PointerEvent): void => {
         if (isPageGapAtClientY(event.clientY)) event.preventDefault();
     };
 
-    root.addEventListener("load", scheduleReflow, true);
+    const bindViewportObservers = (): void => {
+        viewport.addEventListener("pointerdown", preventGapSelection, true);
+        if (typeof ResizeObserver === "function") {
+            resizeObserver = new ResizeObserver(() => {
+                if (mode !== "page") return;
+                scheduleReflow();
+            });
+            resizeObserver.observe(viewport);
+            resizeObserver.observe(root);
+            if (widthContainer !== viewport && widthContainer !== root) {
+                resizeObserver.observe(widthContainer);
+            }
+        }
+        viewportBound = true;
+    };
+
+    const unbindViewportObservers = (): void => {
+        clearScheduledReflow();
+        resizeObserver?.disconnect();
+        resizeObserver = null;
+        viewport.removeEventListener("pointerdown", preventGapSelection, true);
+        viewportBound = false;
+    };
+
+    root.addEventListener("load", onLoad, true);
     root.addEventListener("compositionstart", onCompositionStart, true);
     root.addEventListener("compositionend", onCompositionEnd, true);
-    viewport.addEventListener("pointerdown", preventGapSelection, true);
-
-    if (typeof ResizeObserver === "function") {
-        resizeObserver = new ResizeObserver(() => scheduleReflow());
-        resizeObserver.observe(viewport);
-        resizeObserver.observe(root);
-        if (widthContainer !== viewport && widthContainer !== root) {
-            resizeObserver.observe(widthContainer);
-        }
-    }
+    window?.addEventListener("beforeprint", onBeforePrint);
+    bindViewportObservers();
 
     document.fonts?.ready?.then(() => {
-        if (!destroyed) scheduleReflow();
+        if (!destroyed && mode === "page") scheduleReflow();
     }).catch(() => {});
 
     const plugin = $prose(() =>
@@ -1127,13 +1269,21 @@ export function createDocumentPagination(
                     update(currentView) {
                         if (currentView.state.doc !== currentDoc) {
                             currentDoc = currentView.state.doc;
-                            scheduleReflow();
+                            if (mode !== "page") {
+                                wasComposing = currentView.composing;
+                                return;
+                            }
+                            scheduleReflow({ debounced: true });
+                        }
+                        if (mode !== "page") {
+                            wasComposing = currentView.composing;
+                            return;
                         }
                         if (
                             (wasComposing && !currentView.composing) ||
                             (!currentView.composing && hasPendingReflow)
                         ) {
-                            scheduleReflow();
+                            scheduleReflow({ debounced: true });
                         }
                         wasComposing = currentView.composing;
                     },
@@ -1143,7 +1293,21 @@ export function createDocumentPagination(
     );
 
     applyModeAttributes(mode);
-    applyGeometry(currentMetrics);
+    if (mode === "page") applyGeometry(currentMetrics);
+
+    const detachViewport = (): void => {
+        if (destroyed || !viewportBound) return;
+        unbindViewportObservers();
+        viewport.querySelector(".pagination-sheets")?.remove();
+        if (!viewportHadPaginationClass) {
+            viewport.classList.remove("pagination-viewport");
+        }
+        restoreOwnedForElement(viewport);
+        activeAppliedMode = null;
+        layoutGeometry = null;
+        layoutStackHeight = null;
+        layoutPaperKey = null;
+    };
 
     return {
         plugin,
@@ -1156,35 +1320,86 @@ export function createDocumentPagination(
             performReflow();
         },
         setMode(newMode: PaginationMode): void {
-            if (newMode === mode && pendingMode === null) return;
+            if (
+                newMode === mode && pendingMode === null &&
+                activeAppliedMode === newMode
+            ) {
+                return;
+            }
             if (isComposingNow()) {
                 pendingMode = newMode;
                 hasPendingReflow = true;
                 return;
             }
+            clearScheduledReflow();
             mode = newMode;
-            scheduleReflow();
+            performReflow();
         },
         setPaper(newPaper: UpdateDocumentSettingsInput): void {
+            if (
+                paperKey(newPaper) === paperKey(currentPaper) &&
+                pendingPaper === null
+            ) {
+                return;
+            }
             if (isComposingNow()) {
                 pendingPaper = newPaper;
                 hasPendingReflow = true;
                 return;
             }
+            clearScheduledReflow();
             currentPaper = newPaper;
-            scheduleReflow();
+            if (mode !== "page") {
+                currentMetrics = paperMetrics(currentPaper, 0);
+                return;
+            }
+            performReflow();
+        },
+        flush(): void {
+            if (
+                destroyed || !editorHandle || !viewportBound || mode !== "page"
+            ) {
+                return;
+            }
+            clearScheduledReflow();
+            performReflow();
+        },
+        detachViewport,
+        rebind(next: DocumentPaginationRebindOptions): void {
+            if (destroyed) return;
+            detachViewport();
+            viewport = next.viewport;
+            hasOuterScrollViewport = Boolean(next.scrollViewport);
+            scrollContainer = next.scrollViewport ?? viewport;
+            widthContainer = next.scrollViewport ?? viewport.parentElement ??
+                viewport;
+            viewportHadPaginationClass = viewport.classList.contains(
+                "pagination-viewport",
+            );
+            if (next.onLayout) onLayout = next.onLayout;
+            if (next.paper) currentPaper = next.paper;
+            if (next.mode) mode = next.mode;
+            pendingPaper = null;
+            pendingMode = null;
+            hasPendingReflow = false;
+            currentMetrics = paperMetrics(currentPaper, resolveGap());
+            bindViewportObservers();
+            if (editorHandle) {
+                layoutDoc = editorHandle.view.state.doc;
+                performReflow();
+            } else {
+                applyModeAttributes(mode);
+                if (mode === "page") applyGeometry(currentMetrics);
+            }
         },
         destroy(): void {
             if (destroyed) return;
             destroyed = true;
-            if (rafId !== null) {
-                cancelScheduledFrame?.(rafId);
-                rafId = null;
-                cancelScheduledFrame = null;
-            }
+            clearScheduledReflow();
             resizeObserver?.disconnect();
             resizeObserver = null;
-            root.removeEventListener("load", scheduleReflow, true);
+            window?.removeEventListener("beforeprint", onBeforePrint);
+            root.removeEventListener("load", onLoad, true);
             root.removeEventListener(
                 "compositionstart",
                 onCompositionStart,
@@ -1196,6 +1411,7 @@ export function createDocumentPagination(
                 preventGapSelection,
                 true,
             );
+            viewportBound = false;
             if (editorHandle) {
                 try {
                     clearLayoutDecorations(editorHandle.view);

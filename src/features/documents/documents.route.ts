@@ -1,3 +1,4 @@
+import { and, eq, isNull } from "drizzle-orm";
 import type { Context } from "hono";
 import { sseResponse } from "@internal/hono/middleware/response.ts";
 import type { Routes } from "@internal/hono/routes.ts";
@@ -21,6 +22,11 @@ import {
     type DocumentScope,
 } from "../../shared/documents.ts";
 import { isHttpInlineDispositionAllowed } from "../../shared/document-attachments.ts";
+import {
+    documentAssets,
+    documents as documentsTable,
+} from "../../db/schema.ts";
+import { parseDocumentAssetFsFilename } from "./asset-store.ts";
 import { DocumentAssetsService } from "./assets.ts";
 import {
     DocumentConflictError,
@@ -157,6 +163,20 @@ function noContent(
     });
 }
 
+const SSE_HEARTBEAT_INTERVAL_MS = 25_000;
+
+function matchesIfNoneMatch(
+    header: string | undefined,
+    etag: string,
+): boolean {
+    if (!header) return false;
+    return header.split(",").some((part) => {
+        const candidate = part.trim();
+        return candidate === "*" || candidate === etag ||
+            candidate === `W/${etag}`;
+    });
+}
+
 function buildContentDisposition(
     disposition: "inline" | "attachment",
     originalName: string,
@@ -192,10 +212,47 @@ export function registerDocumentsRoutes(
 
     routes.get("/api/documents/events", (c) => {
         const encoder = new TextEncoder();
+        const pingChunk = encoder.encode(": ping\n\n");
+        const signal = c.req.raw.signal;
         let off: (() => void) | undefined;
+        let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+        let closed = false;
+        let streamController:
+            | ReadableStreamDefaultController<Uint8Array>
+            | undefined;
+
+        const cleanup = (closeController: boolean) => {
+            if (closed) return;
+            closed = true;
+            if (heartbeatTimer !== undefined) {
+                clearInterval(heartbeatTimer);
+                heartbeatTimer = undefined;
+            }
+            signal.removeEventListener("abort", onAbort);
+            const unsubscribe = off;
+            off = undefined;
+            unsubscribe?.();
+            if (closeController && streamController) {
+                try {
+                    streamController.close();
+                } catch {
+                    // Stream may already be closed or cancelled.
+                }
+            }
+            streamController = undefined;
+        };
+
+        const onAbort = () => cleanup(true);
+
         const stream = new ReadableStream<Uint8Array>({
             start(controller) {
+                streamController = controller;
+                if (signal.aborted) {
+                    cleanup(true);
+                    return;
+                }
                 const send = (event: string, data: unknown) => {
+                    if (closed) return;
                     controller.enqueue(
                         encoder.encode(
                             `event: ${event}\ndata: ${
@@ -204,14 +261,31 @@ export function registerDocumentsRoutes(
                         ),
                     );
                 };
-                send("ready", { ok: true });
-                off = documents.events.on(c.get("user").id, (event) => {
-                    send("document.updated", event);
-                });
+                try {
+                    send("ready", { ok: true });
+                } catch {
+                    cleanup(true);
+                    return;
+                }
+                off = documents.events.on(
+                    c.get("user").id,
+                    (event) => {
+                        send("document.updated", event);
+                    },
+                    () => cleanup(true),
+                );
+                heartbeatTimer = setInterval(() => {
+                    if (closed) return;
+                    try {
+                        controller.enqueue(pingChunk);
+                    } catch {
+                        cleanup(true);
+                    }
+                }, SSE_HEARTBEAT_INTERVAL_MS);
+                signal.addEventListener("abort", onAbort, { once: true });
             },
             cancel() {
-                off?.();
-                off = undefined;
+                cleanup(false);
             },
         });
         return sseResponse(stream);
@@ -524,17 +598,75 @@ export function registerDocumentsRoutes(
         }),
         (c, data) =>
             documentResponse(c, async () => {
+                const user = c.get("user");
+                const ifNoneMatch = c.req.header("if-none-match");
+                if (ifNoneMatch) {
+                    const meta = await deps.store.read(async (db) => {
+                        const [liveDoc] = await db
+                            .select({ id: documentsTable.id })
+                            .from(documentsTable)
+                            .where(and(
+                                eq(documentsTable.id, data.id),
+                                eq(documentsTable.userId, user.id),
+                                isNull(documentsTable.deletedAt),
+                            ))
+                            .limit(1)
+                            .all();
+                        if (!liveDoc) return null;
+                        const [found] = await db
+                            .select({
+                                id: documentAssets.id,
+                                kind: documentAssets.kind,
+                                mimeType: documentAssets.mimeType,
+                                sha256: documentAssets.sha256,
+                                storageRef: documentAssets.storageRef,
+                            })
+                            .from(documentAssets)
+                            .where(and(
+                                eq(documentAssets.id, data.assetId),
+                                eq(documentAssets.documentId, data.id),
+                                eq(documentAssets.userId, user.id),
+                            ))
+                            .limit(1)
+                            .all();
+                        return found ?? null;
+                    });
+                    if (
+                        !meta || !parseDocumentAssetFsFilename(meta.storageRef)
+                    ) {
+                        return c.fail(404, "附件不存在");
+                    }
+                    const etag = `"${meta.sha256 || meta.id}"`;
+                    if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+                        const headers: Record<string, string> = {
+                            "Cache-Control": "private, no-cache",
+                            "ETag": etag,
+                            "X-Content-Type-Options": "nosniff",
+                        };
+                        if (meta.kind === "file") {
+                            const allowInline = data.disposition === "inline" &&
+                                isHttpInlineDispositionAllowed(meta.mimeType);
+                            headers["Content-Security-Policy"] = allowInline &&
+                                    meta.mimeType === "application/pdf"
+                                ? "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
+                                : "sandbox";
+                        }
+                        return new Response(null, { status: 304, headers });
+                    }
+                }
                 const result = await assets.readStream(
-                    c.get("user").id,
+                    user.id,
                     data.id,
                     data.assetId,
                 );
+                const etag = `"${result.asset.sha256 || result.asset.assetId}"`;
                 if (result.asset.kind === "image") {
                     return new Response(result.stream, {
                         headers: {
                             "Content-Type": result.asset.mimeType,
                             "Content-Length": String(result.asset.byteSize),
-                            "Cache-Control": "no-store",
+                            "Cache-Control": "private, no-cache",
+                            "ETag": etag,
                             "X-Content-Type-Options": "nosniff",
                         },
                     });
@@ -556,7 +688,8 @@ export function registerDocumentsRoutes(
                             disposition,
                             result.asset.originalName,
                         ),
-                        "Cache-Control": "private, no-store",
+                        "Cache-Control": "private, no-cache",
+                        "ETag": etag,
                         "X-Content-Type-Options": "nosniff",
                         "Content-Security-Policy": csp,
                     },

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, ne, or } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import type { HomeContinueDto } from "@shared/contracts.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import { documents } from "../../db/schema.ts";
@@ -9,12 +9,16 @@ export class HomeService {
     constructor(private readonly store: DatabaseStore) {}
 
     async getContinue(userId: string): Promise<HomeContinueDto> {
-        const { document, conversation } = await this.store.run(
+        const { document, conversation } = await this.store.read(
             async (db) => {
                 const [document] = await db.select({
                     id: documents.id,
                     title: documents.title,
-                    body: documents.currentBody,
+                    displayTitle: documents.displayTitle,
+                    metaSynced: documents.metaSynced,
+                    body: sql<
+                        string
+                    >`CASE WHEN ${documents.metaSynced} = 0 AND (${documents.title} IS NULL OR trim(${documents.title}) = '') THEN substr(${documents.currentBody}, 1, 4096) ELSE '' END`,
                     updatedAt: documents.updatedAt,
                 }).from(documents).where(
                     and(
@@ -50,10 +54,9 @@ export class HomeService {
             document: document
                 ? {
                     id: document.id,
-                    displayTitle: documentDisplayTitle(
-                        document.title,
-                        document.body,
-                    ),
+                    displayTitle: document.metaSynced === 1
+                        ? document.displayTitle
+                        : documentDisplayTitle(document.title, document.body),
                     updatedAt: document.updatedAt,
                 }
                 : null,

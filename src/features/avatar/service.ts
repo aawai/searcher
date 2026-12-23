@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
+import { dirname, join } from "@std/path";
 import sharp from "sharp";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
     AVATAR_DISPLAY_SIZE,
     AVATAR_MAX_INPUT_PIXELS,
@@ -16,6 +17,10 @@ import {
 } from "@shared/avatar.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import { userAvatars } from "../../db/schema.ts";
+import {
+    AvatarAssetStore,
+    computeSha256Hex,
+} from "../../internal/storage/binary-asset-store.ts";
 import { validateRasterMagicBytes } from "../wallpaper/service.ts";
 
 export class AvatarValidationError extends Error {
@@ -44,18 +49,52 @@ const META_COLUMNS = {
     updatedAt: userAvatars.updatedAt,
 };
 
-function toNodeBuffer(bytes: Uint8Array): Buffer {
-    return Buffer.isBuffer(bytes)
-        ? bytes
-        : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-}
-
 function toUint8Array(data: Buffer): Uint8Array<ArrayBuffer> {
     if (data.buffer instanceof ArrayBuffer) {
         return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     }
     return new Uint8Array(data);
 }
+
+function defaultAvatarAssetStore(store: DatabaseStore): AvatarAssetStore {
+    return store.storagePath === ":memory:"
+        ? new AvatarAssetStore(":memory:")
+        : new AvatarAssetStore(join(dirname(store.storagePath), "avatars"));
+}
+
+function matchesIfNoneMatch(
+    header: string | undefined,
+    etag: string,
+): boolean {
+    if (!header) return false;
+    return header.split(",").some((part) => {
+        const candidate = part.trim();
+        return candidate === "*" || candidate === etag ||
+            candidate === `W/${etag}`;
+    });
+}
+
+async function removeAvatarRefs(
+    store: AvatarAssetStore,
+    refs: Array<string | null | undefined>,
+): Promise<void> {
+    const unique = Array.from(
+        new Set(refs.filter((ref): ref is string => Boolean(ref))),
+    );
+    await Promise.all(unique.map((ref) => store.remove(ref).catch(() => {})));
+}
+
+export type AvatarReadResult =
+    | {
+        notModified: true;
+        etag: string;
+    }
+    | {
+        notModified: false;
+        bytes: Uint8Array<ArrayBuffer>;
+        contentType: string;
+        etag: string;
+    };
 
 export interface RenderedAvatarResult {
     originalMimeType: AvatarOriginalMimeType;
@@ -160,17 +199,20 @@ function toMetaDto(row: {
 export class AvatarService {
     readonly #store: DatabaseStore;
     readonly #now: () => number;
+    readonly #avatarAssets: AvatarAssetStore;
 
     constructor(
         store: DatabaseStore,
         now: () => number = () => Date.now(),
+        avatarAssets?: AvatarAssetStore,
     ) {
         this.#store = store;
         this.#now = now;
+        this.#avatarAssets = avatarAssets ?? defaultAvatarAssetStore(store);
     }
 
     async getMeta(userId: string): Promise<AvatarMetaDto | null> {
-        return await this.#store.run(async (db) => {
+        return await this.#store.read(async (db) => {
             const [row] = await db
                 .select(META_COLUMNS)
                 .from(userAvatars)
@@ -187,32 +229,90 @@ export class AvatarService {
         cropInput?: Partial<AvatarCrop> | null,
     ): Promise<AvatarMetaDto> {
         const rendered = await renderAvatarFromOriginal(bytes, cropInput);
+        const avatarId = crypto.randomUUID();
+        const [originalSha256, displaySha256] = await Promise.all([
+            computeSha256Hex(bytes),
+            computeSha256Hex(rendered.displayBuffer),
+        ]);
+
+        let originalStorageRef: string | undefined;
+        let displayStorageRef: string | undefined;
+        try {
+            originalStorageRef = await this.#avatarAssets.write(
+                `${avatarId}-orig`,
+                bytes,
+            );
+            displayStorageRef = await this.#avatarAssets.write(
+                `${avatarId}-disp`,
+                rendered.displayBuffer,
+            );
+        } catch (error) {
+            await removeAvatarRefs(this.#avatarAssets, [
+                originalStorageRef,
+                displayStorageRef,
+            ]);
+            throw error;
+        }
+
         const payload = {
-            avatarId: crypto.randomUUID(),
+            avatarId,
             originalMimeType: rendered.originalMimeType,
             originalByteSize: bytes.length,
             originalWidth: rendered.originalWidth,
             originalHeight: rendered.originalHeight,
-            originalData: toNodeBuffer(bytes),
+            originalStorageRef,
+            originalSha256,
+            originalData: null,
             displayMimeType: rendered.displayMimeType,
             displayByteSize: rendered.displayBuffer.length,
             displaySize: AVATAR_DISPLAY_SIZE,
-            displayData: rendered.displayBuffer,
+            displayStorageRef,
+            displaySha256,
+            displayData: null,
             cropX: rendered.crop.x,
             cropY: rendered.crop.y,
             cropSize: rendered.crop.size,
             updatedAt: this.#now(),
         };
 
-        await this.#store.run(async (db) => {
-            await db
-                .insert(userAvatars)
-                .values({ userId, ...payload })
-                .onConflictDoUpdate({
-                    target: userAvatars.userId,
-                    set: payload,
-                });
-        });
+        let prevRefs: Array<string | null> = [];
+        try {
+            prevRefs = await this.#store.run(async (db) => {
+                const [prev] = await db
+                    .select({
+                        originalStorageRef: userAvatars.originalStorageRef,
+                        displayStorageRef: userAvatars.displayStorageRef,
+                    })
+                    .from(userAvatars)
+                    .where(eq(userAvatars.userId, userId))
+                    .limit(1)
+                    .all();
+                await db
+                    .insert(userAvatars)
+                    .values({ userId, ...payload })
+                    .onConflictDoUpdate({
+                        target: userAvatars.userId,
+                        set: payload,
+                    })
+                    .run();
+                return prev
+                    ? [prev.originalStorageRef, prev.displayStorageRef]
+                    : [];
+            });
+        } catch (error) {
+            await removeAvatarRefs(this.#avatarAssets, [
+                originalStorageRef,
+                displayStorageRef,
+            ]);
+            throw error;
+        }
+
+        await removeAvatarRefs(
+            this.#avatarAssets,
+            prevRefs.filter((ref) =>
+                ref !== originalStorageRef && ref !== displayStorageRef
+            ),
+        );
 
         return toMetaDto(payload);
     }
@@ -221,9 +321,14 @@ export class AvatarService {
         userId: string,
         cropInput: AvatarCrop,
     ): Promise<AvatarMetaDto> {
-        const existing = await this.#store.run(async (db) => {
+        const existing = await this.#store.read(async (db) => {
             const [row] = await db
-                .select({ originalData: userAvatars.originalData })
+                .select({
+                    avatarId: userAvatars.avatarId,
+                    originalStorageRef: userAvatars.originalStorageRef,
+                    originalSha256: userAvatars.originalSha256,
+                    displayStorageRef: userAvatars.displayStorageRef,
+                })
                 .from(userAvatars)
                 .where(eq(userAvatars.userId, userId))
                 .limit(1)
@@ -235,89 +340,246 @@ export class AvatarService {
             throw new AvatarNotFoundError("尚未上传头像，无法重新裁剪");
         }
 
+        let originalBytes: Uint8Array<ArrayBuffer> | null = null;
+        if (existing.originalStorageRef) {
+            originalBytes = await this.#avatarAssets.readBytes(
+                existing.originalStorageRef,
+            );
+        } else {
+            const legacy = await this.#store.read(async (db) => {
+                const [row] = await db
+                    .select({ originalData: userAvatars.originalData })
+                    .from(userAvatars)
+                    .where(and(
+                        eq(userAvatars.userId, userId),
+                        eq(userAvatars.avatarId, existing.avatarId),
+                    ))
+                    .limit(1)
+                    .all();
+                return row ?? null;
+            });
+            if (legacy?.originalData) {
+                originalBytes = toUint8Array(legacy.originalData);
+            }
+        }
+
+        if (!originalBytes) {
+            throw new AvatarNotFoundError("头像原图不存在，请重新上传");
+        }
+
         const rendered = await renderAvatarFromOriginal(
-            toUint8Array(existing.originalData),
+            originalBytes,
             cropInput,
         );
+        const newAvatarId = crypto.randomUUID();
+        const displaySha256 = await computeSha256Hex(rendered.displayBuffer);
+        const originalSha256 = existing.originalSha256 ??
+            await computeSha256Hex(originalBytes);
 
-        const updated = await this.#store.run(async (db) => {
-            const [row] = await db
-                .update(userAvatars)
-                .set({
-                    avatarId: crypto.randomUUID(),
-                    displayMimeType: rendered.displayMimeType,
-                    displayByteSize: rendered.displayBuffer.length,
-                    displaySize: AVATAR_DISPLAY_SIZE,
-                    displayData: rendered.displayBuffer,
-                    cropX: rendered.crop.x,
-                    cropY: rendered.crop.y,
-                    cropSize: rendered.crop.size,
-                    updatedAt: this.#now(),
-                })
-                .where(eq(userAvatars.userId, userId))
-                .returning(META_COLUMNS)
-                .all();
-            return row ?? null;
-        });
+        const newlyWrittenRefs: string[] = [];
+        let displayStorageRef: string;
+        let originalStorageRef = existing.originalStorageRef;
+        try {
+            if (!originalStorageRef) {
+                originalStorageRef = await this.#avatarAssets.write(
+                    `${newAvatarId}-orig`,
+                    originalBytes,
+                );
+                newlyWrittenRefs.push(originalStorageRef);
+            }
+            displayStorageRef = await this.#avatarAssets.write(
+                `${newAvatarId}-disp`,
+                rendered.displayBuffer,
+            );
+            newlyWrittenRefs.push(displayStorageRef);
+        } catch (error) {
+            await removeAvatarRefs(this.#avatarAssets, newlyWrittenRefs);
+            throw error;
+        }
 
-        if (!updated) throw new AvatarNotFoundError();
+        let updated: Parameters<typeof toMetaDto>[0] | null = null;
+        try {
+            updated = await this.#store.run(async (db) => {
+                const [row] = await db
+                    .update(userAvatars)
+                    .set({
+                        avatarId: newAvatarId,
+                        originalStorageRef,
+                        originalSha256,
+                        originalData: null,
+                        displayMimeType: rendered.displayMimeType,
+                        displayByteSize: rendered.displayBuffer.length,
+                        displaySize: AVATAR_DISPLAY_SIZE,
+                        displayStorageRef,
+                        displaySha256,
+                        displayData: null,
+                        cropX: rendered.crop.x,
+                        cropY: rendered.crop.y,
+                        cropSize: rendered.crop.size,
+                        updatedAt: this.#now(),
+                    })
+                    .where(and(
+                        eq(userAvatars.userId, userId),
+                        eq(userAvatars.avatarId, existing.avatarId),
+                    ))
+                    .returning(META_COLUMNS)
+                    .all();
+                return row ?? null;
+            });
+        } catch (error) {
+            await removeAvatarRefs(this.#avatarAssets, newlyWrittenRefs);
+            throw error;
+        }
+
+        if (!updated) {
+            await removeAvatarRefs(this.#avatarAssets, newlyWrittenRefs);
+            throw new AvatarNotFoundError();
+        }
+
+        if (
+            existing.displayStorageRef &&
+            existing.displayStorageRef !== displayStorageRef
+        ) {
+            await removeAvatarRefs(this.#avatarAssets, [
+                existing.displayStorageRef,
+            ]);
+        }
+
         return toMetaDto(updated);
     }
 
     async remove(userId: string): Promise<void> {
-        await this.#store.run(async (db) => {
-            await db.delete(userAvatars).where(eq(userAvatars.userId, userId));
+        const deleted = await this.#store.run(async (db) => {
+            const [row] = await db
+                .delete(userAvatars)
+                .where(eq(userAvatars.userId, userId))
+                .returning({
+                    originalStorageRef: userAvatars.originalStorageRef,
+                    displayStorageRef: userAvatars.displayStorageRef,
+                })
+                .all();
+            return row ?? null;
         });
+        if (deleted) {
+            await removeAvatarRefs(this.#avatarAssets, [
+                deleted.originalStorageRef,
+                deleted.displayStorageRef,
+            ]);
+        }
     }
 
     async readDisplay(
         avatarId: string,
         requester: { id: string; role: string },
-    ): Promise<{ bytes: Uint8Array<ArrayBuffer>; contentType: string } | null> {
-        return await this.#store.run(async (db) => {
+        ifNoneMatch?: string,
+    ): Promise<AvatarReadResult | null> {
+        const meta = await this.#store.read(async (db) => {
             const [row] = await db
                 .select({
                     userId: userAvatars.userId,
+                    avatarId: userAvatars.avatarId,
                     contentType: userAvatars.displayMimeType,
-                    data: userAvatars.displayData,
+                    storageRef: userAvatars.displayStorageRef,
+                    sha256: userAvatars.displaySha256,
                 })
                 .from(userAvatars)
                 .where(eq(userAvatars.avatarId, avatarId))
                 .limit(1)
                 .all();
-            if (
-                !row ||
-                (row.userId !== requester.id && requester.role !== "admin")
-            ) {
-                return null;
-            }
-            return {
-                bytes: toUint8Array(row.data),
-                contentType: row.contentType,
-            };
+            return row ?? null;
         });
+        if (
+            !meta ||
+            (meta.userId !== requester.id && requester.role !== "admin")
+        ) {
+            return null;
+        }
+        const etag = `"${meta.sha256 ?? meta.avatarId}"`;
+        if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+            return { notModified: true, etag };
+        }
+        if (meta.storageRef) {
+            const bytes = await this.#avatarAssets.readBytes(meta.storageRef);
+            return bytes
+                ? {
+                    notModified: false,
+                    bytes,
+                    contentType: meta.contentType,
+                    etag,
+                }
+                : null;
+        }
+        const legacy = await this.#store.read(async (db) => {
+            const [row] = await db
+                .select({ data: userAvatars.displayData })
+                .from(userAvatars)
+                .where(eq(userAvatars.avatarId, avatarId))
+                .limit(1)
+                .all();
+            return row ?? null;
+        });
+        return legacy?.data
+            ? {
+                notModified: false,
+                bytes: toUint8Array(legacy.data),
+                contentType: meta.contentType,
+                etag,
+            }
+            : null;
     }
 
     async readOriginal(
         avatarId: string,
         requesterUserId: string,
-    ): Promise<{ bytes: Uint8Array<ArrayBuffer>; contentType: string } | null> {
-        return await this.#store.run(async (db) => {
+        ifNoneMatch?: string,
+    ): Promise<AvatarReadResult | null> {
+        const meta = await this.#store.read(async (db) => {
             const [row] = await db
                 .select({
                     userId: userAvatars.userId,
+                    avatarId: userAvatars.avatarId,
                     contentType: userAvatars.originalMimeType,
-                    data: userAvatars.originalData,
+                    storageRef: userAvatars.originalStorageRef,
+                    sha256: userAvatars.originalSha256,
                 })
                 .from(userAvatars)
                 .where(eq(userAvatars.avatarId, avatarId))
                 .limit(1)
                 .all();
-            if (!row || row.userId !== requesterUserId) return null;
-            return {
-                bytes: toUint8Array(row.data),
-                contentType: row.contentType,
-            };
+            return row ?? null;
         });
+        if (!meta || meta.userId !== requesterUserId) return null;
+        const etag = `"${meta.sha256 ?? meta.avatarId}"`;
+        if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+            return { notModified: true, etag };
+        }
+        if (meta.storageRef) {
+            const bytes = await this.#avatarAssets.readBytes(meta.storageRef);
+            return bytes
+                ? {
+                    notModified: false,
+                    bytes,
+                    contentType: meta.contentType,
+                    etag,
+                }
+                : null;
+        }
+        const legacy = await this.#store.read(async (db) => {
+            const [row] = await db
+                .select({ data: userAvatars.originalData })
+                .from(userAvatars)
+                .where(eq(userAvatars.avatarId, avatarId))
+                .limit(1)
+                .all();
+            return row ?? null;
+        });
+        return legacy?.data
+            ? {
+                notModified: false,
+                bytes: toUint8Array(legacy.data),
+                contentType: meta.contentType,
+                etag,
+            }
+            : null;
     }
 }

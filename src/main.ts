@@ -2,6 +2,9 @@ import { flushLogger, logger } from "@logger";
 import { createApp } from "./app.ts";
 import { openDatabase } from "./db/database.ts";
 import { migrateDatabase } from "./db/migrate.ts";
+import { backfillDocumentMaterializedData } from "./db/m4-backfill.ts";
+import { cleanupLegacyInlineAiMessageBlobs } from "./db/ai-parts-cleanup.ts";
+import { migrateInlineBlobsToDisk } from "./db/blob-migrator.ts";
 import { AuthService } from "./features/auth/service.ts";
 import { AiService } from "./features/ai/service.ts";
 import { dirname, join } from "@std/path";
@@ -10,6 +13,10 @@ import {
     backfillLegacySqliteDocumentAssets,
     DocumentAssetStore,
 } from "./features/documents/asset-store.ts";
+import {
+    AiBlobStore,
+    AvatarAssetStore,
+} from "./internal/storage/binary-asset-store.ts";
 
 export function isLoopbackOriginHost(hostname: string): boolean {
     return ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
@@ -103,6 +110,16 @@ if (import.meta.main) {
                 ? ":memory:"
                 : join(dirname(dbPath), "document-assets"),
         );
+        const avatarAssets = new AvatarAssetStore(
+            dbPath === ":memory:"
+                ? ":memory:"
+                : join(dirname(dbPath), "avatars"),
+        );
+        const aiBlobs = new AiBlobStore(
+            dbPath === ":memory:"
+                ? ":memory:"
+                : join(dirname(dbPath), "ai-blobs"),
+        );
         const migratedAssets = await backfillLegacySqliteDocumentAssets(
             store,
             documentAssets,
@@ -114,10 +131,40 @@ if (import.meta.main) {
             );
         }
         await migrateDatabase(store);
+        const backfilledDocs = await backfillDocumentMaterializedData(store);
+        if (backfilledDocs > 0) {
+            logger.info(
+                { backfilledDocs },
+                "Backfilled materialized document metadata and relations",
+            );
+        }
+        const aiCleanup = await cleanupLegacyInlineAiMessageBlobs(store);
+        if (aiCleanup.cleanedMessages > 0) {
+            logger.info(
+                aiCleanup,
+                "Cleaned redundant inline base64 images from AI message parts",
+            );
+        }
+        const blobMigration = await migrateInlineBlobsToDisk(store, {
+            avatarStore: avatarAssets,
+            aiBlobStore: aiBlobs,
+            extraFreedBytes: aiCleanup.freedBytes,
+        });
+        if (
+            blobMigration.migratedAvatars > 0 ||
+            blobMigration.migratedAiBlobs > 0 ||
+            blobMigration.checkpointed ||
+            blobMigration.vacuumed
+        ) {
+            logger.info(
+                blobMigration,
+                "Migrated inline avatars and AI blobs to disk",
+            );
+        }
         const auth = new AuthService({ store, origin });
         await auth.getDummyHash();
         const icons = new WebAppIconService();
-        ai = new AiService({ store, icons });
+        ai = new AiService({ store, icons, aiBlobs });
         ai.startTemporaryCleanup();
         const app = createApp({
             store,
@@ -126,6 +173,8 @@ if (import.meta.main) {
             ai,
             icons,
             documentAssets,
+            avatarAssets,
+            aiBlobs,
         });
         server = Deno.serve({ port }, app.fetch);
         logger.info({ port }, "Searcher started");

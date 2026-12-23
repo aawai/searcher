@@ -1,8 +1,12 @@
 import { type ComponentProps, lazy, Suspense } from "react";
-import { LibraryAppsView } from "../library/LibraryAppsView.tsx";
+import type { LibraryAppsView as LibraryAppsViewComponent } from "../library/LibraryAppsView.tsx";
 import { LoadingState } from "../../components/searcher/semantic.tsx";
 import type { DocumentsWorkspace as DocumentsWorkspaceComponent } from "./DocumentsWorkspace.tsx";
 import { WorkspaceActivity } from "./WorkspaceActivity.ts";
+
+const LibraryAppsView = lazy(async () => ({
+    default: (await import("../library/LibraryAppsView.tsx")).LibraryAppsView,
+}));
 
 const DocumentsWorkspace = lazy(async () => ({
     default: (await import("./DocumentsWorkspace.tsx")).DocumentsWorkspace,
@@ -16,7 +20,7 @@ export type HomeWorkspaceContentProps =
     | {
         view: "apps";
         active: boolean;
-        apps: ComponentProps<typeof LibraryAppsView>;
+        apps: ComponentProps<typeof LibraryAppsViewComponent>;
     }
     | {
         view: "notes";
@@ -32,7 +36,15 @@ export function HomeWorkspaceContent(props: HomeWorkspaceContentProps) {
                 data-active={props.active ? "true" : undefined}
             >
                 <WorkspaceActivity value={props.active}>
-                    <LibraryAppsView {...props.apps} />
+                    <Suspense
+                        fallback={
+                            <LoadingState density="compact">
+                                加载中…
+                            </LoadingState>
+                        }
+                    >
+                        <LibraryAppsView {...props.apps} />
+                    </Suspense>
                 </WorkspaceActivity>
             </div>
         );

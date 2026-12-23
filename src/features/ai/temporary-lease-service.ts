@@ -1,7 +1,13 @@
-import { and, eq, isNull, or, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
-import { aiConversations, aiTemporaryLeases } from "../../db/ai-schema.ts";
+import {
+    aiBlobs,
+    aiConversations,
+    aiTemporaryLeases,
+} from "../../db/ai-schema.ts";
+import type { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
 import type { ActiveStreamTracker } from "./active-stream-tracker.ts";
+import { defaultAiBlobStore } from "./attachments.ts";
 import { AiServiceError } from "./errors.ts";
 
 export const TEMP_LEASE_TTL_MS = 30 * 60 * 1000;
@@ -10,12 +16,22 @@ export interface AiTemporaryLeaseServiceDeps {
     store: DatabaseStore;
     now: () => number;
     activeStreams: ActiveStreamTracker;
+    getAiBlobs?: () => AiBlobStore;
+}
+
+async function removeBlobRefs(
+    blobStore: AiBlobStore,
+    refs: string[],
+): Promise<void> {
+    if (refs.length === 0) return;
+    await Promise.all(refs.map((ref) => blobStore.remove(ref).catch(() => {})));
 }
 
 export class AiTemporaryLeaseService {
     readonly #store: DatabaseStore;
     readonly #now: () => number;
     readonly #activeStreams: ActiveStreamTracker;
+    readonly #getAiBlobs: () => AiBlobStore;
     #cleanupTimer?: ReturnType<typeof setInterval>;
     #cleanupInFlight?: Promise<void>;
 
@@ -23,6 +39,10 @@ export class AiTemporaryLeaseService {
         this.#store = deps.store;
         this.#now = deps.now;
         this.#activeStreams = deps.activeStreams;
+        const fallbackStore = deps.getAiBlobs
+            ? undefined
+            : defaultAiBlobStore(deps.store);
+        this.#getAiBlobs = deps.getAiBlobs ?? (() => fallbackStore!);
     }
 
     startTemporaryCleanup(): void {
@@ -52,17 +72,31 @@ export class AiTemporaryLeaseService {
      * remaining active streams or valid temporary leases.
      */
     async finishStream(conversationId: string): Promise<void> {
-        await this.#store.run(async (db) => {
+        const refsToRemove = await this.#store.run(async (db) => {
             if (!this.#activeStreams.release(conversationId)) {
-                return;
+                return [];
             }
-            await db.delete(aiConversations).where(and(
+            const blobRows = await db
+                .select({ storageRef: aiBlobs.storageRef })
+                .from(aiBlobs)
+                .where(and(
+                    eq(aiBlobs.conversationId, conversationId),
+                    isNotNull(aiBlobs.storageRef),
+                ))
+                .all();
+            const deleted = await db.delete(aiConversations).where(and(
                 eq(aiConversations.id, conversationId),
                 eq(aiConversations.historyEnabled, false),
                 eq(aiConversations.temporaryDeletePending, true),
                 sql`not exists (select 1 from ai_temporary_leases l where l.conversation_id = ${aiConversations.id} and l.released = 0 and l.expires_at > ${this.#now()})`,
-            )).run();
+            )).returning({ id: aiConversations.id }).all();
+            return deleted.length > 0
+                ? blobRows
+                    .map((r) => r.storageRef)
+                    .filter((r): r is string => r !== null)
+                : [];
         });
+        await removeBlobRefs(this.#getAiBlobs(), refsToRemove);
     }
 
     async #temporaryConversation(
@@ -141,13 +175,13 @@ export class AiTemporaryLeaseService {
         conversationId: string,
         leaseId?: string,
     ): Promise<void> {
-        await this.#store.nativeTransaction((db) => {
+        const refsToRemove = await this.#store.nativeTransaction((db) => {
             const conv = db.prepare(`select id from ai_conversations
                 where id = ? and user_id = ? and history_enabled = 0 limit 1`)
                 .all(conversationId, userId);
             if (!conv.length) {
                 if (leaseId) throw new AiServiceError("临时对话不存在", 404);
-                return;
+                return [];
             }
             if (leaseId) {
                 const lease = db.prepare(`select id from ai_temporary_leases
@@ -180,18 +214,24 @@ export class AiTemporaryLeaseService {
                     )
                         .run(conversationId);
                 } else {
+                    const blobRows = db.prepare(
+                        "select storage_ref from ai_blobs where conversation_id = ? and storage_ref is not null",
+                    ).all(conversationId) as Array<{ storage_ref: string }>;
                     db.prepare("delete from ai_conversations where id = ?").run(
                         conversationId,
                     );
+                    return blobRows.map((r) => r.storage_ref);
                 }
             }
+            return [];
         });
+        await removeBlobRefs(this.#getAiBlobs(), refsToRemove);
     }
 
     async purgeExpiredTemporaryConversations(
         ttlMs = TEMP_LEASE_TTL_MS,
     ): Promise<number> {
-        return await this.#store.run(async (db) => {
+        const { count, refs } = await this.#store.run(async (db) => {
             const now = this.#now();
             const expired = await db.select({ id: aiConversations.id }).from(
                 aiConversations,
@@ -205,14 +245,30 @@ export class AiTemporaryLeaseService {
                     sql`not exists (select 1 from ai_temporary_leases l where l.conversation_id = ${aiConversations.id} and l.released = 0 and l.expires_at > ${now})`,
                 )).all();
             let count = 0;
+            const refs: string[] = [];
             for (const { id } of expired) {
                 if (this.#activeStreams.has(id)) continue;
-                await db.delete(aiConversations).where(
+                const blobRows = await db
+                    .select({ storageRef: aiBlobs.storageRef })
+                    .from(aiBlobs)
+                    .where(and(
+                        eq(aiBlobs.conversationId, id),
+                        isNotNull(aiBlobs.storageRef),
+                    ))
+                    .all();
+                const deleted = await db.delete(aiConversations).where(
                     eq(aiConversations.id, id),
-                ).run();
-                count++;
+                ).returning({ id: aiConversations.id }).all();
+                if (deleted.length > 0) {
+                    count++;
+                    for (const row of blobRows) {
+                        if (row.storageRef) refs.push(row.storageRef);
+                    }
+                }
             }
-            return count;
+            return { count, refs };
         });
+        await removeBlobRefs(this.#getAiBlobs(), refs);
+        return count;
     }
 }

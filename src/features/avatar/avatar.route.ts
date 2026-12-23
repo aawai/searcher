@@ -11,6 +11,7 @@ import {
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import {
     AvatarNotFoundError,
+    type AvatarReadResult,
     AvatarService,
     AvatarValidationError,
 } from "./service.ts";
@@ -65,11 +66,22 @@ function parseFormCrop(formData: FormData): Partial<AvatarCrop> | null {
 
 function serveAvatarImage(
     c: Context<AppEnv>,
-    result: { bytes: Uint8Array<ArrayBuffer>; contentType: string },
+    result: AvatarReadResult,
     inline = false,
 ): Response {
+    if (result.notModified) {
+        return new Response(null, {
+            status: 304,
+            headers: {
+                "Cache-Control": "private, max-age=31536000, immutable",
+                "ETag": result.etag,
+                "X-Content-Type-Options": "nosniff",
+            },
+        });
+    }
     c.header("Content-Type", result.contentType);
     c.header("Cache-Control", "private, max-age=31536000, immutable");
+    c.header("ETag", result.etag);
     c.header("X-Content-Type-Options", "nosniff");
     if (inline) c.header("Content-Disposition", "inline");
     c.header("Content-Length", String(result.bytes.length));
@@ -82,7 +94,11 @@ function serveAvatarImage(
 export function registerAvatarRoutes(
     routes: Routes<AppEnv>,
     deps: AppDeps,
-    service: AvatarService = new AvatarService(deps.store, deps.now),
+    service: AvatarService = new AvatarService(
+        deps.store,
+        deps.now,
+        deps.avatarAssets,
+    ),
 ): void {
     routes.get(
         "/api/account/avatar",
@@ -113,11 +129,13 @@ export function registerAvatarRoutes(
 
         const bytes = new Uint8Array(await file.arrayBuffer());
         try {
+            const userId = c.get("user").id;
             const avatar = await service.upload(
-                c.get("user").id,
+                userId,
                 bytes,
                 parseFormCrop(formData),
             );
+            deps.auth.invalidateUserSessionsCache(userId);
             return c.success({ avatar, avatarUrl: avatar.avatarUrl });
         } catch (err) {
             if (err instanceof AvatarValidationError) {
@@ -132,7 +150,9 @@ export function registerAvatarRoutes(
         validator(cropSchema),
         async (c, data) => {
             try {
-                const avatar = await service.recrop(c.get("user").id, data);
+                const userId = c.get("user").id;
+                const avatar = await service.recrop(userId, data);
+                deps.auth.invalidateUserSessionsCache(userId);
                 return c.success({ avatar, avatarUrl: avatar.avatarUrl });
             } catch (err) {
                 if (err instanceof AvatarNotFoundError) {
@@ -147,7 +167,9 @@ export function registerAvatarRoutes(
     );
 
     routes.delete("/api/account/avatar", async (c) => {
-        await service.remove(c.get("user").id);
+        const userId = c.get("user").id;
+        await service.remove(userId);
+        deps.auth.invalidateUserSessionsCache(userId);
         return c.success({ avatarUrl: null });
     });
 
@@ -155,7 +177,11 @@ export function registerAvatarRoutes(
         "/api/avatars/:id",
         validator(avatarIdParam),
         async (c, data) => {
-            const result = await service.readDisplay(data.id, c.get("user"));
+            const result = await service.readDisplay(
+                data.id,
+                c.get("user"),
+                c.req.header("if-none-match"),
+            );
             return result
                 ? serveAvatarImage(c, result)
                 : failResponse(c, 404, "头像不存在");
@@ -169,6 +195,7 @@ export function registerAvatarRoutes(
             const result = await service.readOriginal(
                 data.id,
                 c.get("user").id,
+                c.req.header("if-none-match"),
             );
             return result
                 ? serveAvatarImage(c, result, true)

@@ -529,14 +529,14 @@ Deno.test("production navigation contracts", async (t) => {
             await visit("/admin");
             await openSettings(page);
             assertEquals(
-                await viewTransitions(page, 1),
-                1,
-                "user menu from full page",
+                await viewTransitions(page, 0),
+                0,
+                "window route from full page",
             );
             await page.locator('[data-topbar-action="home"]').click();
             await at("/");
             await page.locator("main.home").waitFor();
-            assertEquals(await viewTransitions(page, 2), 2, "home wordmark");
+            assertEquals(await viewTransitions(page, 1), 1, "home wordmark");
 
             await harness.withPage({}, async (guest, guestContext) => {
                 await trackViewTransitions(guestContext);

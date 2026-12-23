@@ -356,3 +356,20 @@ Deno.test("SearcherComposer: shows processing chip and disables send while parsi
         }
     });
 });
+
+Deno.test("SearcherComposer: gates document parser preload behind explicit attachment intent", async () => {
+    const source = await Deno.readTextFile(
+        new URL("./SearcherComposer.tsx", import.meta.url),
+    );
+    assertEquals(source.includes("shouldIdlePreloadDocumentParser"), false);
+    assertEquals(source.includes("requestIdleCallback"), false);
+    assertEquals(
+        /on(?:MouseEnter|Focus)=\{[\s\S]{0,120}?preloadDocumentParser/.test(
+            source,
+        ),
+        false,
+    );
+    // Explicit intent call sites remain wired (onDragEnter, handleDrop, onClick).
+    const matches = source.match(/preloadDocumentParser\(\)/g) ?? [];
+    assertEquals(matches.length, 3);
+});

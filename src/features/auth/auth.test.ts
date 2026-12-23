@@ -1,16 +1,39 @@
-import { assertEquals, assertNotEquals } from "@std/assert";
+import { assert, assertEquals, assertNotEquals } from "@std/assert";
 import { STATUS_CODE } from "@std/http";
 import { eq, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import sharp from "sharp";
+import { Routes } from "@internal/hono/routes.ts";
+import { responseMiddleware } from "@internal/hono/middleware/response.ts";
 import type { UserDto } from "@shared/contracts.ts";
-import { users } from "../../db/schema.ts";
+import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
+import { sessions, users } from "../../db/schema.ts";
+import type { AppEnv } from "../../serve/env.ts";
 import {
     cookieHeader,
+    createTestStore,
     expectEnvelope,
+    expectOk,
     extractCookie,
+    insertTestUser,
     TEST_ORIGIN,
     TEST_PASSWORD,
 } from "../../testing/helpers.ts";
-import { SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME } from "./service.ts";
+import { AuditService } from "../audit/service.ts";
+import { registerAvatarRoutes } from "../avatar/avatar.route.ts";
+import { SystemSettingsStore } from "../system/settings-store.ts";
+import { registerUserRoutes } from "../users/users.route.ts";
+import { registerAuthRoutes } from "./auth.route.ts";
+import { createSessionMiddleware } from "./middleware.ts";
+import { createApiSecurityMiddleware } from "./security.ts";
+import {
+    AuthService,
+    SECURE_SESSION_COOKIE_NAME,
+    SESSION_ACTIVITY_THROTTLE_MS,
+    SESSION_CACHE_MAX_ENTRIES,
+    SESSION_CACHE_TTL_MS,
+    SESSION_COOKIE_NAME,
+} from "./service.ts";
 import { withAuthTestApp } from "./test-app.ts";
 
 Deno.test("auth security: multiple configured origins accept same-site requests with protocol-appropriate cookies", async () => {
@@ -585,4 +608,613 @@ Deno.test("auth security: listUserSessions excludes sessions with stale authVers
         assertEquals(listed.length, 1);
         assertEquals(listed[0].isCurrent, true);
     });
+});
+
+function spyStoreRead(store: DatabaseStore) {
+    const original = store.read.bind(store);
+    const state = { calls: 0, lastSelectKeys: [] as string[] };
+    store.read = <T>(
+        fn: (db: SearchDatabase) => Promise<T> | T,
+    ): Promise<T> => {
+        state.calls += 1;
+        return original((db) => {
+            const proxy = new Proxy(db, {
+                get(target, prop) {
+                    if (prop === "select") {
+                        return (fields?: Record<string, unknown>) => {
+                            state.lastSelectKeys = fields
+                                ? Object.keys(fields)
+                                : [];
+                            return (target.select as (
+                                f?: Record<string, unknown>,
+                            ) => unknown)(fields);
+                        };
+                    }
+                    const value = Reflect.get(target, prop, target);
+                    return typeof value === "function"
+                        ? value.bind(target)
+                        : value;
+                },
+            });
+            return fn(proxy);
+        });
+    };
+    return state;
+}
+
+Deno.test("auth session cache: slim SELECT, 10s TTL hit/expiry, shallow copy isolation, and expiresAt cap", async () => {
+    const store = await createTestStore();
+    try {
+        let clock = 1_000_000;
+        const auth = new AuthService({
+            store,
+            origin: TEST_ORIGIN,
+            now: () => clock,
+        });
+        const readSpy = spyStoreRead(store);
+        const userId = await insertTestUser(store, {
+            username: "cache_ttl_user",
+            displayName: "Initial Display",
+            role: "user",
+        });
+        const { token } = await auth.createSession(userId, 1);
+
+        // 1. Cache miss uses slim SELECT (no passwordHash or whole-table select)
+        const first = await auth.authenticateSessionToken(token);
+        assertNotEquals(first, null);
+        assertEquals(first!.displayName, "Initial Display");
+        assertEquals(first!.role, "user");
+        assertEquals(readSpy.calls, 1);
+        assertEquals(readSpy.lastSelectKeys.includes("passwordHash"), false);
+        assertEquals(readSpy.lastSelectKeys.includes("user"), false);
+        assertEquals(readSpy.lastSelectKeys.includes("session"), false);
+        assertEquals(readSpy.lastSelectKeys.includes("userId"), true);
+        assertEquals(readSpy.lastSelectKeys.includes("avatarId"), true);
+
+        // Mutating returned DTO must not poison cached entry
+        first!.displayName = "Tampered Name";
+
+        // Update DB directly behind cache's back
+        await store.run(async (db) => {
+            await db.update(users)
+                .set({ displayName: "Updated Display", role: "admin" })
+                .where(eq(users.id, userId));
+        });
+
+        // 2. Cache hit within TTL (< 10_000 ms): zero DB read, original cached DTO
+        clock += SESSION_CACHE_TTL_MS - 1;
+        const hit = await auth.authenticateSessionToken(token);
+        assertEquals(readSpy.calls, 1);
+        assertEquals(hit!.displayName, "Initial Display");
+        assertEquals(hit!.role, "user");
+
+        // 3. Cache expiry at TTL boundary: re-queries DB and observes updates
+        clock += 1;
+        const refreshed = await auth.authenticateSessionToken(token);
+        assertEquals(readSpy.calls, 2);
+        assertEquals(refreshed!.displayName, "Updated Display");
+        assertEquals(refreshed!.role, "admin");
+
+        // 4. Short-lived session caps cachedUntil at expiresAt and deletes on expiry
+        const shortToken = auth.generateSessionToken();
+        const shortHash = await auth.hashToken(shortToken);
+        await store.run(async (db) => {
+            await db.insert(sessions).values({
+                tokenHash: shortHash,
+                userId,
+                authVersion: 1,
+                lastActiveAt: clock,
+                expiresAt: clock + 3_000,
+                createdAt: clock,
+            });
+        });
+        assertNotEquals(await auth.authenticateSessionToken(shortToken), null);
+        clock += 2_999;
+        assertNotEquals(await auth.authenticateSessionToken(shortToken), null);
+        clock += 1;
+        assertEquals(await auth.authenticateSessionToken(shortToken), null);
+        const remaining = await store.run((db) =>
+            db.select({ tokenHash: sessions.tokenHash })
+                .from(sessions)
+                .where(eq(sessions.tokenHash, shortHash))
+                .all()
+        );
+        assertEquals(remaining.length, 0);
+    } finally {
+        await store.close();
+    }
+});
+
+Deno.test("auth session cache: cache hit throttles async lastActiveAt updates cleanly", async () => {
+    const store = await createTestStore();
+    try {
+        let clock = 0;
+        const auth = new AuthService({
+            store,
+            origin: TEST_ORIGIN,
+            now: () => clock,
+        });
+        const readSpy = spyStoreRead(store);
+        const userId = await insertTestUser(store, {
+            username: "cache_activity_user",
+        });
+        const { token, tokenHash } = await auth.createSession(userId, 1);
+
+        // Cache miss at t=55s (< 60s throttle): populates cache with lastActiveAt=0
+        clock = SESSION_ACTIVITY_THROTTLE_MS - 5_000;
+        assertNotEquals(
+            await auth.authenticateSessionToken(token, {
+                updateActivity: true,
+            }),
+            null,
+        );
+        assertEquals(readSpy.calls, 1);
+
+        let runCalls = 0;
+        const originalRun = store.run.bind(store);
+        store.run = <T>(fn: Parameters<typeof originalRun>[0]): Promise<T> => {
+            runCalls += 1;
+            return originalRun(fn) as Promise<T>;
+        };
+
+        // Cache hit at t=61s (>= 60s throttle): triggers single async write
+        clock = SESSION_ACTIVITY_THROTTLE_MS + 1_000;
+        assertNotEquals(
+            await auth.authenticateSessionToken(token, {
+                updateActivity: true,
+            }),
+            null,
+        );
+        assertEquals(readSpy.calls, 1);
+        assertEquals(runCalls, 1);
+
+        // Second cache hit at t=62s: throttled, no duplicate write
+        clock = SESSION_ACTIVITY_THROTTLE_MS + 2_000;
+        assertNotEquals(
+            await auth.authenticateSessionToken(token, {
+                updateActivity: true,
+            }),
+            null,
+        );
+        assertEquals(readSpy.calls, 1);
+        assertEquals(runCalls, 1);
+
+        await auth.flushPendingActivity();
+        store.run = originalRun;
+
+        const [sessionRow] = await store.run((db) =>
+            db.select({ lastActiveAt: sessions.lastActiveAt })
+                .from(sessions)
+                .where(eq(sessions.tokenHash, tokenHash))
+                .limit(1)
+                .all()
+        );
+        assertEquals(
+            sessionRow?.lastActiveAt,
+            SESSION_ACTIVITY_THROTTLE_MS + 1_000,
+        );
+    } finally {
+        await store.close();
+    }
+});
+
+Deno.test("auth session cache: bounded LRU evicts least-recently-used entry at SESSION_CACHE_MAX_ENTRIES", async () => {
+    const store = await createTestStore();
+    try {
+        const clock = 10_000;
+        const auth = new AuthService({
+            store,
+            origin: TEST_ORIGIN,
+            now: () => clock,
+        });
+        const userId = await insertTestUser(store, {
+            username: "cache_lru_user",
+        });
+
+        const total = SESSION_CACHE_MAX_ENTRIES + 1;
+        const tokens = Array.from(
+            { length: total },
+            (_, idx) => `lru-token-${idx}`,
+        );
+        const hashes = await Promise.all(
+            tokens.map((token) => auth.hashToken(token)),
+        );
+        await store.run(async (db) => {
+            await db.insert(sessions).values(
+                hashes.map((tokenHash) => ({
+                    tokenHash,
+                    userId,
+                    authVersion: 1,
+                    lastActiveAt: clock,
+                    expiresAt: clock + 60_000,
+                    createdAt: clock,
+                })),
+            );
+        });
+
+        const readSpy = spyStoreRead(store);
+        // Fill cache to exact max capacity [0 .. MAX-1]
+        for (let i = 0; i < SESSION_CACHE_MAX_ENTRIES; i++) {
+            assertNotEquals(
+                await auth.authenticateSessionToken(tokens[i]),
+                null,
+            );
+        }
+        assertEquals(readSpy.calls, SESSION_CACHE_MAX_ENTRIES);
+
+        // Promote token[0] to MRU so token[1] becomes LRU
+        readSpy.calls = 0;
+        assertNotEquals(await auth.authenticateSessionToken(tokens[0]), null);
+        assertEquals(readSpy.calls, 0);
+
+        // Insert MAX+1 entry -> must evict token[1], keeping token[0]
+        assertNotEquals(
+            await auth.authenticateSessionToken(tokens[total - 1]),
+            null,
+        );
+        assertEquals(readSpy.calls, 1);
+
+        readSpy.calls = 0;
+        assertNotEquals(await auth.authenticateSessionToken(tokens[0]), null);
+        assertEquals(readSpy.calls, 0);
+        assertNotEquals(await auth.authenticateSessionToken(tokens[1]), null);
+        assertEquals(readSpy.calls, 1);
+    } finally {
+        await store.close();
+    }
+});
+
+Deno.test("auth session cache: revocation methods, clear/role invalidation, and in-flight epoch guard", async () => {
+    const store = await createTestStore();
+    try {
+        const clock = 50_000;
+        const auth = new AuthService({
+            store,
+            origin: TEST_ORIGIN,
+            now: () => clock,
+        });
+        const readSpy = spyStoreRead(store);
+        const userA = await insertTestUser(store, {
+            username: "cache_revoke_a",
+            role: "user",
+        });
+        const userB = await insertTestUser(store, {
+            username: "cache_revoke_b",
+            role: "user",
+        });
+
+        // 1. revokeSession
+        const s1 = await auth.createSession(userA, 1);
+        assertNotEquals(await auth.authenticateSessionToken(s1.token), null);
+        await auth.revokeSession(s1.token);
+        assertEquals(await auth.authenticateSessionToken(s1.token), null);
+
+        // 2. revokeOtherUserSessions keeps current cached, evicts others
+        const sKeep = await auth.createSession(userA, 1);
+        const sOther = await auth.createSession(userA, 1);
+        assertNotEquals(await auth.authenticateSessionToken(sKeep.token), null);
+        assertNotEquals(
+            await auth.authenticateSessionToken(sOther.token),
+            null,
+        );
+        await auth.revokeOtherUserSessions(userA, sKeep.token);
+        readSpy.calls = 0;
+        assertNotEquals(await auth.authenticateSessionToken(sKeep.token), null);
+        assertEquals(readSpy.calls, 0);
+        assertEquals(await auth.authenticateSessionToken(sOther.token), null);
+
+        // 3. revokeUserSessionById
+        const sById = await auth.createSession(userA, 1);
+        assertNotEquals(await auth.authenticateSessionToken(sById.token), null);
+        assertEquals(
+            await auth.revokeUserSessionById(
+                userA,
+                sById.tokenHash.slice(0, 16),
+            ),
+            true,
+        );
+        assertEquals(await auth.authenticateSessionToken(sById.token), null);
+
+        // 4. revokeAllUserSessions leaves other users cached
+        const sB = await auth.createSession(userB, 1);
+        assertNotEquals(await auth.authenticateSessionToken(sKeep.token), null);
+        assertNotEquals(await auth.authenticateSessionToken(sB.token), null);
+        await auth.revokeAllUserSessions(userA);
+        assertEquals(await auth.authenticateSessionToken(sKeep.token), null);
+        readSpy.calls = 0;
+        assertNotEquals(await auth.authenticateSessionToken(sB.token), null);
+        assertEquals(readSpy.calls, 0);
+
+        // 5. invalidateUserSessionsCache immediately reflects direct DB role change
+        await store.run(async (db) => {
+            await db.update(users).set({ role: "admin" }).where(
+                eq(users.id, userB),
+            );
+        });
+        assertEquals(
+            (await auth.authenticateSessionToken(sB.token))!.role,
+            "user",
+        );
+        auth.invalidateUserSessionsCache(userB);
+        assertEquals(
+            (await auth.authenticateSessionToken(sB.token))!.role,
+            "admin",
+        );
+
+        // 6. clearSessionCache drops cached entries
+        readSpy.calls = 0;
+        assertNotEquals(await auth.authenticateSessionToken(sB.token), null);
+        assertEquals(readSpy.calls, 0);
+        auth.clearSessionCache();
+        assertNotEquals(await auth.authenticateSessionToken(sB.token), null);
+        assertEquals(readSpy.calls, 1);
+
+        // 7. In-flight store.read() epoch guard prevents stale repopulation
+        const sRace = await auth.createSession(userB, 1);
+        const origRead = store.read.bind(store);
+        let releaseRead!: () => void;
+        let readEntered!: () => void;
+        const enteredPromise = new Promise<void>((resolve) => {
+            readEntered = resolve;
+        });
+        const gatePromise = new Promise<void>((resolve) => {
+            releaseRead = resolve;
+        });
+        store.read = async <T>(
+            fn: Parameters<typeof origRead>[0],
+        ): Promise<T> => {
+            const result = await origRead(fn);
+            readEntered();
+            await gatePromise;
+            return result as T;
+        };
+
+        const inflightAuth = auth.authenticateSessionToken(sRace.token);
+        await enteredPromise;
+        await store.run(async (db) => {
+            await db.update(users)
+                .set({ displayName: "Post-Invalidation" })
+                .where(eq(users.id, userB));
+        });
+        auth.invalidateUserSessionsCache(userB);
+        releaseRead();
+        await inflightAuth;
+        store.read = origRead;
+
+        const afterRace = await auth.authenticateSessionToken(sRace.token);
+        assertEquals(afterRace!.displayName, "Post-Invalidation");
+    } finally {
+        await store.close();
+    }
+});
+
+Deno.test("auth session cache: HTTP mutations invalidate cached sessions immediately (profile, avatar, password, admin actions)", async () => {
+    const store = await createTestStore();
+    try {
+        // Freeze clock so cache never expires via TTL during this test.
+        const fixedClock = 100_000;
+        const auth = new AuthService({
+            store,
+            origin: TEST_ORIGIN,
+            now: () => fixedClock,
+        });
+        const settings = new SystemSettingsStore(":memory:");
+        const audit = new AuditService({ store, now: () => fixedClock });
+        const deps = {
+            store,
+            auth,
+            origin: TEST_ORIGIN,
+            settings,
+            now: () => fixedClock,
+        };
+        const app = new Hono<AppEnv>();
+        app.use("*", responseMiddleware);
+        app.use("/api/*", createApiSecurityMiddleware({ origin: TEST_ORIGIN }));
+        const routes = new Routes<AppEnv>();
+        registerAuthRoutes(routes, deps);
+        registerUserRoutes(routes, deps, audit);
+        registerAvatarRoutes(routes, deps);
+        routes.mount(app, [createSessionMiddleware(auth)]);
+
+        const request = (
+            path: string,
+            opts: {
+                method?: string;
+                token?: string;
+                body?: unknown;
+                form?: FormData;
+            } = {},
+        ) => {
+            const headers: Record<string, string> = { origin: TEST_ORIGIN };
+            if (opts.token) headers.cookie = cookieHeader(opts.token);
+            let body: BodyInit | undefined;
+            if (opts.form) {
+                body = opts.form;
+            } else if (opts.body !== undefined) {
+                headers["content-type"] = "application/json";
+                body = JSON.stringify(opts.body);
+            }
+            return app.request(path, {
+                method: opts.method ?? "GET",
+                headers,
+                body,
+            });
+        };
+
+        const adminId = await insertTestUser(store, {
+            username: "cache_http_admin",
+            role: "admin",
+        });
+        const adminSession = await auth.createSession(adminId, 1);
+
+        const regRes = await request("/api/auth/register", {
+            method: "POST",
+            body: {
+                username: "cache_http_user",
+                displayName: "Before Patch",
+                password: TEST_PASSWORD,
+            },
+        });
+        const regData = await expectOk<{ user: UserDto }>(regRes);
+        const userId = regData.user.id;
+        let userToken = extractCookie(regRes)!;
+        assert(userToken);
+
+        const getMe = async (token: string) =>
+            (await expectOk<{ user: UserDto }>(
+                await request("/api/auth/me", { token }),
+            )).user;
+
+        // Prime session cache
+        assertEquals((await getMe(userToken)).displayName, "Before Patch");
+
+        // 1. Profile update invalidates immediately
+        await expectOk(
+            await request("/api/account", {
+                method: "PATCH",
+                token: userToken,
+                body: { displayName: "After Patch" },
+            }),
+        );
+        assertEquals((await getMe(userToken)).displayName, "After Patch");
+
+        // 2. Avatar upload / recrop / delete invalidate immediately
+        const pngBytes = new Uint8Array(
+            await sharp({
+                create: {
+                    width: 16,
+                    height: 16,
+                    channels: 4,
+                    background: { r: 100, g: 120, b: 200, alpha: 1 },
+                },
+            }).png().toBuffer(),
+        );
+        const form = new FormData();
+        form.append(
+            "avatar",
+            new File([pngBytes as BlobPart], "a.png", { type: "image/png" }),
+        );
+        const uploaded = await expectOk<{ avatarUrl: string }>(
+            await request("/api/account/avatar", {
+                method: "POST",
+                token: userToken,
+                form,
+            }),
+        );
+        assertEquals((await getMe(userToken)).avatarUrl, uploaded.avatarUrl);
+
+        const recropped = await expectOk<{ avatarUrl: string }>(
+            await request("/api/account/avatar/crop", {
+                method: "PATCH",
+                token: userToken,
+                body: { x: 0, y: 0, size: 0.5 },
+            }),
+        );
+        assertNotEquals(recropped.avatarUrl, uploaded.avatarUrl);
+        assertEquals((await getMe(userToken)).avatarUrl, recropped.avatarUrl);
+
+        await expectOk(
+            await request("/api/account/avatar", {
+                method: "DELETE",
+                token: userToken,
+            }),
+        );
+        assertEquals((await getMe(userToken)).avatarUrl, null);
+
+        // 3. Admin disable immediately invalidates cached session
+        await expectEnvelope(
+            await request(`/api/admin/users/${userId}`, {
+                method: "PATCH",
+                token: adminSession.token,
+                body: { disabled: true },
+            }),
+            STATUS_CODE.OK,
+        );
+        assertEquals(
+            (await request("/api/auth/me", { token: userToken })).status,
+            STATUS_CODE.Unauthorized,
+        );
+
+        // Re-enable user and log in again
+        await expectEnvelope(
+            await request(`/api/admin/users/${userId}`, {
+                method: "PATCH",
+                token: adminSession.token,
+                body: { disabled: false },
+            }),
+            STATUS_CODE.OK,
+        );
+        const loginAfterEnable = await request("/api/auth/login", {
+            method: "POST",
+            body: { username: "cache_http_user", password: TEST_PASSWORD },
+        });
+        assertEquals(loginAfterEnable.status, STATUS_CODE.OK);
+        userToken = extractCookie(loginAfterEnable)!;
+        await getMe(userToken); // warm cache
+
+        // 4. Admin password reset immediately invalidates cached session
+        await expectEnvelope(
+            await request(`/api/admin/users/${userId}/password`, {
+                method: "PUT",
+                token: adminSession.token,
+                body: { password: "TempPassword123!" },
+            }),
+            STATUS_CODE.OK,
+        );
+        assertEquals(
+            (await request("/api/auth/me", { token: userToken })).status,
+            STATUS_CODE.Unauthorized,
+        );
+
+        const loginAfterReset = await request("/api/auth/login", {
+            method: "POST",
+            body: { username: "cache_http_user", password: "TempPassword123!" },
+        });
+        assertEquals(loginAfterReset.status, STATUS_CODE.OK);
+        userToken = extractCookie(loginAfterReset)!;
+        await getMe(userToken); // warm cache
+
+        // 5. Self password change immediately invalidates cached session
+        await expectEnvelope(
+            await request("/api/account/password", {
+                method: "PUT",
+                token: userToken,
+                body: {
+                    currentPassword: "TempPassword123!",
+                    newPassword: "FinalPassword123!",
+                },
+            }),
+            STATUS_CODE.OK,
+        );
+        assertEquals(
+            (await request("/api/auth/me", { token: userToken })).status,
+            STATUS_CODE.Unauthorized,
+        );
+
+        const loginAfterSelfChange = await request("/api/auth/login", {
+            method: "POST",
+            body: {
+                username: "cache_http_user",
+                password: "FinalPassword123!",
+            },
+        });
+        assertEquals(loginAfterSelfChange.status, STATUS_CODE.OK);
+        userToken = extractCookie(loginAfterSelfChange)!;
+        await getMe(userToken); // warm cache
+
+        // 6. Admin soft-delete immediately invalidates cached session
+        await expectEnvelope(
+            await request(`/api/admin/users/${userId}?confirm=true`, {
+                method: "DELETE",
+                token: adminSession.token,
+            }),
+            STATUS_CODE.OK,
+        );
+        assertEquals(
+            (await request("/api/auth/me", { token: userToken })).status,
+            STATUS_CODE.Unauthorized,
+        );
+    } finally {
+        await store.close();
+    }
 });

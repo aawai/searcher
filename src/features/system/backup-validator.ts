@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BackupManifest } from "./types.ts";
 import { parseDocumentAssetFsFilename } from "../documents/asset-store.ts";
+import { parseBinaryAssetFsFilename } from "../../internal/storage/binary-asset-store.ts";
 import {
     MAX_USER_WALLPAPERS,
     validateRasterMagicBytes,
@@ -95,7 +96,10 @@ export function validateBackupConsistency(
     const { files, manifest, db } = ctx;
 
     // 1. Root manifest basic schema check
-    if (manifest.version !== "1.0.0" || manifest.appName !== "Searcher") {
+    if (
+        (manifest.version !== "1.0.0" && manifest.version !== "2.0.0") ||
+        manifest.appName !== "Searcher"
+    ) {
         throw new BackupValidationError("备份文件版本或应用标识不兼容");
     }
     if (
@@ -312,7 +316,161 @@ export function validateBackupConsistency(
         );
     }
 
-    // 7. Root manifest assets.wallpapersCount check
+    // 7. Avatar assets (fs-backed) consistency check
+    const avatarFiles = Object.keys(files).filter((k) =>
+        k.startsWith("assets/avatars/")
+    );
+    const expectedAvatarPaths = new Set<string>();
+    const hasUserAvatarsTable = db
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='user_avatars'",
+        )
+        .all().length > 0;
+    if (hasUserAvatarsTable) {
+        const avatarCols = new Set(
+            (db.prepare("PRAGMA table_info(user_avatars)").all() as Array<
+                { name: string }
+            >).map((c) => c.name),
+        );
+        if (
+            avatarCols.has("original_storage_ref") &&
+            avatarCols.has("display_storage_ref")
+        ) {
+            const avatarRows = db
+                .prepare(
+                    "SELECT user_id AS userId, avatar_id AS avatarId, original_storage_ref AS originalStorageRef, original_byte_size AS originalByteSize, display_storage_ref AS displayStorageRef, display_byte_size AS displayByteSize FROM user_avatars",
+                )
+                .all() as Array<{
+                    userId: string;
+                    avatarId: string;
+                    originalStorageRef: string | null;
+                    originalByteSize: number;
+                    displayStorageRef: string | null;
+                    displayByteSize: number;
+                }>;
+            for (const row of avatarRows) {
+                const refs: Array<
+                    readonly [string | null, number, string]
+                > = [
+                    [
+                        row.originalStorageRef,
+                        row.originalByteSize,
+                        "原图",
+                    ],
+                    [
+                        row.displayStorageRef,
+                        row.displayByteSize,
+                        "展示图",
+                    ],
+                ];
+                for (const [storageRef, expectedSize, label] of refs) {
+                    if (storageRef === null) continue;
+                    const filename = parseBinaryAssetFsFilename(storageRef);
+                    if (!filename) {
+                        throw new BackupValidationError(
+                            `用户头像 ${row.avatarId} ${label}存储路径非法: ${storageRef}`,
+                        );
+                    }
+                    const payloadPath = `assets/avatars/${filename}`;
+                    const bytes = files[payloadPath];
+                    if (!bytes) {
+                        throw new BackupValidationError(
+                            `用户头像 ${row.avatarId} ${label}对应的资源文件不存在: ${payloadPath}`,
+                        );
+                    }
+                    if (bytes.length !== expectedSize) {
+                        throw new BackupValidationError(
+                            `用户头像 ${row.avatarId} ${label}实际大小（${bytes.length}）与数据库记录（${expectedSize}）不一致`,
+                        );
+                    }
+                    expectedAvatarPaths.add(payloadPath);
+                }
+            }
+        }
+    }
+    for (const path of avatarFiles) {
+        if (!expectedAvatarPaths.has(path)) {
+            throw new BackupValidationError(
+                `备份头像目录包含未登记的文件: ${path}`,
+            );
+        }
+    }
+    if (
+        typeof manifest.assets.avatarsCount === "number" &&
+        manifest.assets.avatarsCount !== expectedAvatarPaths.size
+    ) {
+        throw new BackupValidationError(
+            `备份清单头像统计数量 (${manifest.assets.avatarsCount}) 与实际文件数量 (${expectedAvatarPaths.size}) 不一致`,
+        );
+    }
+
+    // 8. AI blob assets (fs-backed) consistency check
+    const aiBlobFiles = Object.keys(files).filter((k) =>
+        k.startsWith("assets/ai-blobs/")
+    );
+    const expectedAiBlobPaths = new Set<string>();
+    const hasAiBlobsTable = db
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='ai_blobs'",
+        )
+        .all().length > 0;
+    if (hasAiBlobsTable) {
+        const aiBlobCols = new Set(
+            (db.prepare("PRAGMA table_info(ai_blobs)").all() as Array<
+                { name: string }
+            >).map((c) => c.name),
+        );
+        if (aiBlobCols.has("storage_ref")) {
+            const aiBlobRows = db
+                .prepare(
+                    "SELECT id, storage_ref AS storageRef, size FROM ai_blobs",
+                )
+                .all() as Array<{
+                    id: string;
+                    storageRef: string | null;
+                    size: number;
+                }>;
+            for (const row of aiBlobRows) {
+                if (row.storageRef === null) continue;
+                const filename = parseBinaryAssetFsFilename(row.storageRef);
+                if (!filename) {
+                    throw new BackupValidationError(
+                        `AI 附件 ${row.id} 的存储路径非法: ${row.storageRef}`,
+                    );
+                }
+                const payloadPath = `assets/ai-blobs/${filename}`;
+                const bytes = files[payloadPath];
+                if (!bytes) {
+                    throw new BackupValidationError(
+                        `AI 附件 ${row.id} 对应的资源文件不存在: ${payloadPath}`,
+                    );
+                }
+                if (bytes.length !== row.size) {
+                    throw new BackupValidationError(
+                        `AI 附件 ${row.id} 实际大小（${bytes.length}）与数据库记录（${row.size}）不一致`,
+                    );
+                }
+                expectedAiBlobPaths.add(payloadPath);
+            }
+        }
+    }
+    for (const path of aiBlobFiles) {
+        if (!expectedAiBlobPaths.has(path)) {
+            throw new BackupValidationError(
+                `备份 AI 附件目录包含未登记的文件: ${path}`,
+            );
+        }
+    }
+    if (
+        typeof manifest.assets.aiBlobsCount === "number" &&
+        manifest.assets.aiBlobsCount !== expectedAiBlobPaths.size
+    ) {
+        throw new BackupValidationError(
+            `备份清单 AI 附件统计数量 (${manifest.assets.aiBlobsCount}) 与实际文件数量 (${expectedAiBlobPaths.size}) 不一致`,
+        );
+    }
+
+    // 9. Root manifest assets.wallpapersCount check
     if (
         typeof manifest.assets.wallpapersCount === "number" &&
         manifest.assets.wallpapersCount !== wallpaperMap.size

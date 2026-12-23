@@ -50,9 +50,10 @@ Deno.test("notes unification upgrade keeps documents and removes legacy notes da
                     "SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name",
                 ).all(),
                 [
-                    { name: "documents_ad" },
+                    { name: "document_fts_map_ad" },
                     { name: "documents_ai" },
                     { name: "documents_au" },
+                    { name: "documents_soft_delete_meta_cleanup" },
                 ],
             );
             assertEquals(
@@ -92,7 +93,10 @@ Deno.test("upgraded documents keep FTS sync, accept nullable titles and drop doc
             );
             assertEquals(
                 native.prepare(
-                    "SELECT document_id FROM documents_fts WHERE documents_fts MATCH 'searchable'",
+                    `SELECT m.document_id
+                     FROM documents_fts
+                     JOIN document_fts_map m ON m.fts_rowid = documents_fts.rowid
+                     WHERE documents_fts MATCH 'searchable'`,
                 ).all(),
                 [{ document_id: "doc-1" }],
             );

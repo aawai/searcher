@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { createBodyLimitMiddleware } from "@internal/hono/body-policy.ts";
-import { serveStatic } from "hono/deno";
+import { getMimeType } from "hono/utils/mime";
 import { bufferToHex } from "@internal/tool/encoding.ts";
 import { Routes } from "@internal/hono/routes.ts";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
@@ -25,10 +25,14 @@ import { registerPortabilityRoutes } from "./features/portability/portability.ro
 import { registerSystemRoutes } from "./features/system/system.route.ts";
 import { SystemService } from "./features/system/service.ts";
 import { SystemSettingsStore } from "./features/system/settings-store.ts";
-import { dirname, join } from "@std/path";
+import { dirname, join, resolve, SEPARATOR } from "@std/path";
 import { WebAppIconService } from "./features/webapp-icons/service.ts";
 import { WallpaperService } from "./features/wallpaper/service.ts";
 import { DocumentAssetStore } from "./features/documents/asset-store.ts";
+import {
+    AiBlobStore,
+    AvatarAssetStore,
+} from "./internal/storage/binary-asset-store.ts";
 import type { AppDeps, AppEnv } from "./serve/env.ts";
 import {
     PWA_ICONS_PATH,
@@ -43,6 +47,237 @@ const staticNotFound = (c: Context) => c.text("Not Found", 404);
 
 const PRECOMPRESSED_EXT_RE =
     /\.(?:png|jpe?g|webp|avif|gif|ico|woff2?|zip|gz|br|mp4|webm|mp3|ogg|pdf)$/i;
+const PRECOMPRESSIBLE_ASSET_EXT_RE = /\.(?:js|css|wasm|svg)$/i;
+const VERSIONED_ASSET_RE =
+    /^.+-[A-Za-z0-9_-]{8,}\.(?:js|css|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|wasm)$/;
+const ASSET_CONTENT_TYPES: Readonly<Record<string, string>> = {
+    ".wasm": "application/wasm",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+};
+const STATIC_ETAG_CACHE_MAX_ENTRIES = 256;
+
+interface ResolvedStaticFile {
+    path: string;
+    stat: Deno.FileInfo;
+    realBaseDir: string;
+}
+
+interface EtagCacheEntry {
+    mtimeMs: number;
+    size: number;
+    etag: string;
+}
+
+class StaticEtagCache {
+    readonly #maxEntries: number;
+    readonly #entries = new Map<string, EtagCacheEntry>();
+
+    constructor(maxEntries = STATIC_ETAG_CACHE_MAX_ENTRIES) {
+        this.#maxEntries = maxEntries;
+    }
+
+    async getOrCompute(
+        filePath: string,
+        stat: Deno.FileInfo,
+    ): Promise<{ etag: string; bytes?: Uint8Array }> {
+        const mtimeMs = stat.mtime ? stat.mtime.getTime() : null;
+        if (mtimeMs !== null) {
+            const cached = this.#entries.get(filePath);
+            if (
+                cached && cached.mtimeMs === mtimeMs &&
+                cached.size === stat.size
+            ) {
+                this.#entries.delete(filePath);
+                this.#entries.set(filePath, cached);
+                return { etag: cached.etag };
+            }
+        }
+
+        const bytes = await Deno.readFile(filePath);
+        const etag = await computeSha256Etag(bytes);
+        if (mtimeMs !== null) {
+            this.#entries.delete(filePath);
+            if (this.#entries.size >= this.#maxEntries) {
+                const oldestKey = this.#entries.keys().next().value;
+                if (oldestKey !== undefined) {
+                    this.#entries.delete(oldestKey);
+                }
+            }
+            this.#entries.set(filePath, { mtimeMs, size: stat.size, etag });
+        }
+        return { etag, bytes };
+    }
+}
+
+function getStaticContentType(filename: string): string {
+    const dotIndex = filename.lastIndexOf(".");
+    if (dotIndex !== -1) {
+        const ext = filename.slice(dotIndex).toLowerCase();
+        const explicit = ASSET_CONTENT_TYPES[ext];
+        if (explicit) return explicit;
+    }
+    return getMimeType(filename) ?? "application/octet-stream";
+}
+
+function parseAcceptedEncodings(
+    header: string | undefined,
+): Array<"br" | "gzip"> {
+    if (!header) return [];
+    const scores = new Map<"br" | "gzip", number>();
+    for (const rawPart of header.split(",")) {
+        const segments = rawPart.trim().split(";");
+        const encoding = segments[0]?.trim().toLowerCase();
+        if (encoding !== "br" && encoding !== "gzip") continue;
+        const parsedQ = (() => {
+            for (let i = 1; i < segments.length; i++) {
+                const param = segments[i]?.trim();
+                if (!param || !/^q\s*=/i.test(param)) continue;
+                const value = Number(
+                    param.slice(param.indexOf("=") + 1).trim(),
+                );
+                return Number.isFinite(value) ? value : 0;
+            }
+            return 1;
+        })();
+        if (parsedQ <= 0) {
+            scores.delete(encoding);
+            continue;
+        }
+        const prev = scores.get(encoding) ?? 0;
+        if (parsedQ > prev) {
+            scores.set(encoding, parsedQ);
+        }
+    }
+    return [...scores.entries()]
+        .sort((a, b) => {
+            if (b[1] !== a[1]) return b[1] - a[1];
+            return a[0] === "br" ? -1 : 1;
+        })
+        .map(([encoding]) => encoding);
+}
+
+function isWithinDir(baseDir: string, targetPath: string): boolean {
+    const prefix = baseDir.endsWith(SEPARATOR)
+        ? baseDir
+        : `${baseDir}${SEPARATOR}`;
+    return targetPath.startsWith(prefix);
+}
+
+function decodeSafeSegments(relativePath: string): string[] | null {
+    if (!relativePath) return null;
+    const decoded = (() => {
+        try {
+            return decodeURIComponent(relativePath);
+        } catch {
+            return null;
+        }
+    })();
+    if (!decoded || decoded.includes("\0") || decoded.includes("\\")) {
+        return null;
+    }
+    const segments = decoded.split("/");
+    for (const seg of segments) {
+        if (!seg || seg === "." || seg === "..") {
+            return null;
+        }
+    }
+    return segments;
+}
+
+async function tryStatFile(filePath: string): Promise<Deno.FileInfo | null> {
+    try {
+        const stat = await Deno.stat(filePath);
+        return stat.isFile ? stat : null;
+    } catch {
+        return null;
+    }
+}
+
+async function resolveContainedFile(
+    baseDir: string,
+    relativePath: string,
+): Promise<ResolvedStaticFile | null> {
+    const segments = decodeSafeSegments(relativePath);
+    if (!segments) return null;
+    const resolvedBase = resolve(baseDir);
+    const candidate = resolve(resolvedBase, ...segments);
+    if (!isWithinDir(resolvedBase, candidate)) return null;
+    const stat = await tryStatFile(candidate);
+    if (!stat) return null;
+    try {
+        const [realBaseDir, realCandidate] = await Promise.all([
+            Deno.realPath(resolvedBase),
+            Deno.realPath(candidate),
+        ]);
+        if (!isWithinDir(realBaseDir, realCandidate)) return null;
+        return { path: realCandidate, stat, realBaseDir };
+    } catch {
+        return null;
+    }
+}
+
+async function tryResolveSidecar(
+    baseFile: ResolvedStaticFile,
+    suffix: ".br" | ".gz",
+): Promise<{ path: string; stat: Deno.FileInfo } | null> {
+    const candidate = `${baseFile.path}${suffix}`;
+    const stat = await tryStatFile(candidate);
+    if (!stat) return null;
+    try {
+        const realPath = await Deno.realPath(candidate);
+        if (!isWithinDir(baseFile.realBaseDir, realPath)) return null;
+        return { path: realPath, stat };
+    } catch {
+        return null;
+    }
+}
+
+async function hasPrecompressedAssetSidecar(
+    staticRoot: string,
+    path: string,
+): Promise<boolean> {
+    if (
+        !path.startsWith("/assets/") || !PRECOMPRESSIBLE_ASSET_EXT_RE.test(path)
+    ) {
+        return false;
+    }
+    const assetsDir = join(staticRoot, "assets");
+    const resolved = await resolveContainedFile(
+        assetsDir,
+        path.slice("/assets/".length),
+    );
+    if (!resolved) return false;
+    const [br, gz] = await Promise.all([
+        tryResolveSidecar(resolved, ".br"),
+        tryResolveSidecar(resolved, ".gz"),
+    ]);
+    return br !== null || gz !== null;
+}
+
+async function buildFileResponse(
+    method: string,
+    filePath: string,
+    headers: Headers,
+    prefetchedBytes?: Uint8Array,
+): Promise<Response | null> {
+    if (method === "HEAD") {
+        return new Response(null, { status: 200, headers });
+    }
+    if (prefetchedBytes !== undefined) {
+        return new Response(prefetchedBytes.slice(), { status: 200, headers });
+    }
+    try {
+        const file = await Deno.open(filePath, { read: true });
+        return new Response(file.readable, { status: 200, headers });
+    } catch (error) {
+        if (error instanceof Deno.errors.NotFound) {
+            return null;
+        }
+        throw error;
+    }
+}
 
 function shouldSkipCompression(path: string): boolean {
     if (
@@ -82,11 +317,17 @@ function matchesIfNoneMatch(
     return false;
 }
 
-async function computeSha256Etag(content: string): Promise<string> {
-    const digest = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(content),
-    );
+async function computeSha256Etag(
+    content: string | Uint8Array,
+): Promise<string> {
+    const bytes = typeof content === "string"
+        ? new TextEncoder().encode(content)
+        : content.buffer instanceof ArrayBuffer &&
+                content.byteOffset === 0 &&
+                content.byteLength === content.buffer.byteLength
+        ? new Uint8Array(content.buffer)
+        : new Uint8Array(content.slice());
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
     return `"${bufferToHex(digest)}"`;
 }
 
@@ -150,15 +391,37 @@ export function createApp(
                 ? ":memory:"
                 : join(dirname(deps.store.storagePath), "document-assets"),
         );
+    const avatarAssetStore = deps.avatarAssets ??
+        new AvatarAssetStore(
+            deps.store.storagePath === ":memory:"
+                ? ":memory:"
+                : join(dirname(deps.store.storagePath), "avatars"),
+        );
+    const aiBlobStore = deps.aiBlobs ?? deps.ai?.aiBlobs ??
+        new AiBlobStore(
+            deps.store.storagePath === ":memory:"
+                ? ":memory:"
+                : join(dirname(deps.store.storagePath), "ai-blobs"),
+        );
     const sharedDeps: AppDeps = {
         ...deps,
         wallpaper: wallpaperService,
         icons: deps.icons ?? new WebAppIconService(),
         documentAssets: documentAssetStore,
+        avatarAssets: avatarAssetStore,
+        aiBlobs: aiBlobStore,
         settings: settingsStore,
     };
     if (deps.ai && !deps.ai.icons && sharedDeps.icons) {
         deps.ai.setIcons(sharedDeps.icons);
+    }
+    if (
+        deps.ai &&
+        (!deps.ai.aiBlobs ||
+            (deps.aiBlobs && deps.ai.aiBlobs !== deps.aiBlobs)) &&
+        sharedDeps.aiBlobs
+    ) {
+        deps.ai.setAiBlobs(sharedDeps.aiBlobs);
     }
     const systemService = new SystemService({
         store: sharedDeps.store,
@@ -166,6 +429,9 @@ export function createApp(
         wallpaperService: sharedDeps.wallpaper,
         iconService: sharedDeps.icons,
         documentAssetStore: sharedDeps.documentAssets,
+        avatarAssetStore: sharedDeps.avatarAssets,
+        aiBlobStore: sharedDeps.aiBlobs,
+        auth: sharedDeps.auth,
         now: sharedDeps.now,
     });
     const app = new Hono<AppEnv>();
@@ -224,9 +490,18 @@ export function createApp(
             );
         }
     });
+    const staticEtagCache = new StaticEtagCache();
+    const assetsDir = join(staticRoot, "assets");
     const compressMiddleware = compress();
     app.use("*", async (c, next) => {
         if (shouldSkipCompression(c.req.path)) {
+            await next();
+            return;
+        }
+        if (
+            (c.req.method === "GET" || c.req.method === "HEAD") &&
+            await hasPrecompressedAssetSidecar(staticRoot, c.req.path)
+        ) {
             await next();
             return;
         }
@@ -251,48 +526,133 @@ export function createApp(
     registerPortabilityRoutes(routes, sharedDeps);
     registerSystemRoutes(routes, sharedDeps, systemService);
     routes.mount(app, [createSessionMiddleware(deps.auth)]);
-    app.on(
-        ["GET", "HEAD"],
-        "/assets/*",
-        serveStatic({
-            root: staticRoot,
-            onFound: (_path, c) => {
-                // Vite's default content hashes use base64url characters.
-                const filename = c.req.path.slice(
-                    c.req.path.lastIndexOf("/") + 1,
-                );
-                const versioned =
-                    /^.+-[A-Za-z0-9_-]{8,}\.(?:js|css|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|wasm)$/
-                        .test(filename);
-                if (filename.endsWith(".wasm")) {
-                    c.header("Content-Type", "application/wasm");
+    app.on(["GET", "HEAD"], "/assets/*", async (c) => {
+        const relativePath = c.req.path.slice("/assets/".length);
+        const resolved = await resolveContainedFile(assetsDir, relativePath);
+        if (!resolved) {
+            return staticNotFound(c);
+        }
+
+        const filename = c.req.path.slice(c.req.path.lastIndexOf("/") + 1);
+        const versioned = VERSIONED_ASSET_RE.test(filename);
+        const headers = new Headers({
+            "Content-Type": getStaticContentType(filename),
+            "Cache-Control": versioned
+                ? "public, max-age=31536000, immutable"
+                : "no-cache",
+        });
+
+        const selectedFile = await (async () => {
+            if (!PRECOMPRESSIBLE_ASSET_EXT_RE.test(filename)) {
+                return {
+                    path: resolved.path,
+                    size: resolved.stat.size,
+                    encoding: null as "br" | "gzip" | null,
+                    hasSidecars: false,
+                };
+            }
+            const [br, gz] = await Promise.all([
+                tryResolveSidecar(resolved, ".br"),
+                tryResolveSidecar(resolved, ".gz"),
+            ]);
+            const hasSidecars = br !== null || gz !== null;
+            for (
+                const encoding of parseAcceptedEncodings(
+                    c.req.header("accept-encoding"),
+                )
+            ) {
+                const candidate = encoding === "br" ? br : gz;
+                if (candidate) {
+                    return {
+                        path: candidate.path,
+                        size: candidate.stat.size,
+                        encoding,
+                        hasSidecars,
+                    };
                 }
-                c.header(
-                    "Cache-Control",
-                    versioned
-                        ? "public, max-age=31536000, immutable"
-                        : "no-cache",
-                );
-            },
-        }),
-    );
+            }
+            return {
+                path: resolved.path,
+                size: resolved.stat.size,
+                encoding: null as "br" | "gzip" | null,
+                hasSidecars,
+            };
+        })();
+
+        if (selectedFile.hasSidecars) {
+            headers.set("Vary", "Accept-Encoding");
+        }
+        if (selectedFile.encoding) {
+            headers.set("Content-Encoding", selectedFile.encoding);
+        }
+        headers.set("Content-Length", String(selectedFile.size));
+
+        const res = await buildFileResponse(
+            c.req.method,
+            selectedFile.path,
+            headers,
+        );
+        return res ?? staticNotFound(c);
+    });
     app.all("/assets/*", staticNotFound);
     app.all("/assets", staticNotFound);
 
     // Unversioned install files revalidate so a deploy reaches clients at once.
-    const revalidated = serveStatic<AppEnv>({
-        root: staticRoot,
-        onFound: (_path, c) => c.header("Cache-Control", "no-cache"),
-    });
+    const createRevalidatedHandler = (
+        baseDir: string,
+        prefix: string,
+    ) =>
+    async (c: Context<AppEnv>) => {
+        const relativePath = c.req.path.slice(prefix.length);
+        const resolved = await resolveContainedFile(baseDir, relativePath);
+        if (!resolved) {
+            return staticNotFound(c);
+        }
+        const { etag, bytes } = await staticEtagCache.getOrCompute(
+            resolved.path,
+            resolved.stat,
+        );
+        if (matchesIfNoneMatch(c.req.header("if-none-match"), etag)) {
+            c.header("ETag", etag);
+            c.header("Cache-Control", "no-cache");
+            return c.body(null, 304);
+        }
+        const filename = c.req.path.slice(c.req.path.lastIndexOf("/") + 1);
+        const headers = new Headers({
+            "Content-Type": getStaticContentType(filename),
+            "Cache-Control": "no-cache",
+            "ETag": etag,
+            "Content-Length": String(resolved.stat.size),
+        });
+        const res = await buildFileResponse(
+            c.req.method,
+            resolved.path,
+            headers,
+            bytes,
+        );
+        return res ?? staticNotFound(c);
+    };
     for (
-        const path of [
-            PWA_MANIFEST_PATH,
-            SERVICE_WORKER_PATH,
-            `${PWA_ICONS_PATH}/*`,
-            "/textures/*",
+        const { path, baseDir, prefix } of [
+            { path: PWA_MANIFEST_PATH, baseDir: staticRoot, prefix: "/" },
+            { path: SERVICE_WORKER_PATH, baseDir: staticRoot, prefix: "/" },
+            {
+                path: `${PWA_ICONS_PATH}/*`,
+                baseDir: join(staticRoot, PWA_ICONS_PATH.slice(1)),
+                prefix: `${PWA_ICONS_PATH}/`,
+            },
+            {
+                path: "/textures/*",
+                baseDir: join(staticRoot, "textures"),
+                prefix: "/textures/",
+            },
         ]
     ) {
-        app.on(["GET", "HEAD"], path, revalidated);
+        app.on(
+            ["GET", "HEAD"],
+            path,
+            createRevalidatedHandler(baseDir, prefix),
+        );
         app.all(path, staticNotFound);
     }
     app.all(PWA_ICONS_PATH, staticNotFound);

@@ -1,5 +1,6 @@
 import {
     createContext,
+    memo,
     useCallback,
     useContext,
     useEffect,
@@ -76,10 +77,7 @@ import {
     ImagePreviewDialog,
     type ImagePreviewItem,
 } from "./ImagePreviewDialog.tsx";
-import {
-    preloadDocumentParser,
-    shouldIdlePreloadDocumentParser,
-} from "../../lib/document-parser.ts";
+import { preloadDocumentParser } from "../../lib/document-parser.ts";
 
 const ComposerAttachmentPreviewContext = createContext<
     ((attachmentId: string) => void) | null
@@ -200,7 +198,11 @@ function ComposerAttachmentChip() {
     );
 }
 
-export function SearcherComposer({
+const COMPOSER_ATTACHMENT_COMPONENTS = {
+    Attachment: ComposerAttachmentChip,
+} as const;
+
+export const SearcherComposer = memo(function SearcherComposer({
     models,
     modelOptions,
     selectedModelId,
@@ -301,34 +303,6 @@ export function SearcherComposer({
     const isComposerEmpty = composerText.trim().length === 0 &&
         composerAttachments.length === 0;
 
-    // Network-aware idle preload so first document upload feels instantaneous.
-    useEffect(() => {
-        if (!shouldIdlePreloadDocumentParser()) return;
-        let idleId: number | null = null;
-        const win = globalThis as typeof globalThis & {
-            requestIdleCallback?: (
-                cb: () => void,
-                opts?: { timeout: number },
-            ) => number;
-            cancelIdleCallback?: (id: number) => void;
-        };
-        const timerId = globalThis.setTimeout(() => {
-            if (typeof win.requestIdleCallback === "function") {
-                idleId = win.requestIdleCallback(
-                    () => preloadDocumentParser(),
-                    { timeout: 3000 },
-                );
-            } else {
-                preloadDocumentParser();
-            }
-        }, 1500);
-        return () => {
-            globalThis.clearTimeout(timerId);
-            if (idleId !== null && typeof win.cancelIdleCallback === "function") {
-                win.cancelIdleCallback(idleId);
-            }
-        };
-    }, []);
     const previewableImages = useMemo<ImagePreviewItem[]>(
         () =>
             composerAttachments.flatMap((att) => {
@@ -351,7 +325,7 @@ export function SearcherComposer({
         ? previewableImages.findIndex((item) => item.id === previewImageId)
         : -1;
 
-    const handleToggleMentionedNote = (note: MentionedNoteItem) => {
+    const handleToggleMentionedNote = useCallback((note: MentionedNoteItem) => {
         setMentionError(null);
         setMentionedNotes((prev) => {
             if (prev.some((item) => item.id === note.id)) {
@@ -360,12 +334,12 @@ export function SearcherComposer({
             if (prev.length >= MAX_MENTIONED_NOTES) return prev;
             return [...prev, note];
         });
-    };
+    }, []);
 
-    const handleRemoveMentionedNote = (id: string) => {
+    const handleRemoveMentionedNote = useCallback((id: string) => {
         setMentionError(null);
         setMentionedNotes((prev) => prev.filter((item) => item.id !== id));
-    };
+    }, []);
 
     const handleSendWithMentions = async () => {
         if (
@@ -432,6 +406,7 @@ export function SearcherComposer({
             : [];
         if (files.length === 0) return;
         e.preventDefault();
+        preloadDocumentParser();
         for (const file of files) {
             try {
                 await aui.composer.addAttachment(file);
@@ -683,9 +658,7 @@ export function SearcherComposer({
                         value={setPreviewImageId}
                     >
                         <ComposerPrimitive.Attachments
-                            components={{
-                                Attachment: ComposerAttachmentChip,
-                            }}
+                            components={COMPOSER_ATTACHMENT_COMPONENTS}
                         />
                     </ComposerAttachmentPreviewContext.Provider>
                     {pendingAttachments.map((pending) => (
@@ -811,10 +784,6 @@ export function SearcherComposer({
                                             variant="ghost"
                                             size="icon"
                                             className="ask-composer__icon-btn"
-                                            onMouseEnter={() =>
-                                                preloadDocumentParser()}
-                                            onFocus={() =>
-                                                preloadDocumentParser()}
                                             onClick={() =>
                                                 preloadDocumentParser()}
                                             aria-label={supportsVision
@@ -1201,4 +1170,4 @@ export function SearcherComposer({
             )}
         </div>
     );
-}
+});

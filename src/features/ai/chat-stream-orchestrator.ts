@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
 import {
     aiBlobs,
@@ -7,6 +7,10 @@ import {
     aiModels,
     aiProviders,
 } from "../../db/ai-schema.ts";
+import {
+    type AiBlobStore,
+    encodeBytesToBase64,
+} from "../../internal/storage/binary-asset-store.ts";
 import { decryptApiKey } from "./crypto.ts";
 import {
     type OpenAIChatMessage,
@@ -22,12 +26,14 @@ import {
 } from "./reasoning.ts";
 import {
     isStrictReasoningModel,
+    type NativeWebSearchMode,
     parseModelMetadata,
-    resolveEffectiveCapability,
-    resolveNativeWebSearchMode,
-    resolveReasoningTransport,
+    resolveEffectiveCapabilityFromMetadata,
+    resolveNativeWebSearchModeFromMetadata,
+    resolveReasoningTransportFromMetadata,
 } from "./model-capabilities.ts";
 import {
+    defaultAiBlobStore,
     processAndStoreAttachments,
     validateAttachments,
 } from "./attachments.ts";
@@ -84,6 +90,7 @@ export interface AiChatStreamOrchestratorDeps {
     conversations: AiConversationService;
     temporaryLeases: AiTemporaryLeaseService;
     webSearch: AiWebSearchService;
+    getAiBlobs?: () => AiBlobStore;
 }
 
 type ActiveWebSearchChannel =
@@ -102,6 +109,7 @@ export class AiChatStreamOrchestrator {
     readonly #conversations: AiConversationService;
     readonly #temporaryLeases: AiTemporaryLeaseService;
     readonly #webSearch: AiWebSearchService;
+    readonly #getAiBlobs: () => AiBlobStore;
 
     constructor(deps: AiChatStreamOrchestratorDeps) {
         this.#store = deps.store;
@@ -113,16 +121,20 @@ export class AiChatStreamOrchestrator {
         this.#conversations = deps.conversations;
         this.#temporaryLeases = deps.temporaryLeases;
         this.#webSearch = deps.webSearch;
+        const fallbackStore = deps.getAiBlobs
+            ? undefined
+            : defaultAiBlobStore(deps.store);
+        this.#getAiBlobs = deps.getAiBlobs ?? (() => fallbackStore!);
     }
 
     #resolveWebSearchChannel(
         model: typeof aiModels.$inferSelect,
         requestTools: ToolsConfig | undefined,
         externalSummary: WebSearchCapabilitiesSummary,
+        nativeMode: NativeWebSearchMode,
     ): ActiveWebSearchChannel {
         if (!requestTools?.webSearch) return "none";
 
-        const nativeMode = resolveNativeWebSearchMode(model.metadataJson);
         const canUseExternal = model.supportsTools &&
             externalSummary.externalConfigured;
         const canUseNative = nativeMode !== "disabled";
@@ -152,6 +164,7 @@ export class AiChatStreamOrchestrator {
     }
 
     async #buildLlmMessages(params: {
+        userId: string;
         systemInstruction?: string;
         branchChain: typeof aiMessages.$inferSelect[];
         model: typeof aiModels.$inferSelect;
@@ -160,6 +173,7 @@ export class AiChatStreamOrchestrator {
         attachmentParts: Awaited<ReturnType<typeof processAndStoreAttachments>>;
     }): Promise<OpenAIChatMessage[]> {
         const {
+            userId,
             systemInstruction,
             branchChain,
             model,
@@ -175,67 +189,126 @@ export class AiChatStreamOrchestrator {
             });
         }
 
+        // Pre-parse user message parts once and batch-fetch all distinct historical image blobs.
+        const parsedPartsByMsgId = new Map<string, unknown[]>();
+        const blobIdSet = new Set<string>();
         for (const m of branchChain) {
             if (m.role === "user" && m.partsJson) {
                 try {
                     const parts = JSON.parse(m.partsJson);
                     if (Array.isArray(parts)) {
-                        const blocks: Array<
-                            | { type: "text"; text: string }
-                            | {
-                                type: "image_url";
-                                image_url: { url: string };
-                            }
-                        > = [];
-                        for (const p of parts) {
-                            if (
-                                p.type === "attachment" &&
-                                p.mimeType?.startsWith("image/")
-                            ) {
-                                if (model.supportsVision) {
-                                    const blob = await this.#store.run(
-                                        async (db) => {
-                                            const [row] = await db
-                                                .select()
-                                                .from(aiBlobs)
-                                                .where(eq(aiBlobs.id, p.id))
-                                                .limit(1)
-                                                .all();
-                                            return row;
-                                        },
-                                    );
-                                    if (blob && blob.data) {
-                                        blocks.push({
-                                            type: "image_url",
-                                            image_url: { url: blob.data },
-                                        });
-                                    }
-                                } else {
-                                    blocks.push({
-                                        type: "text",
-                                        text: `[Attached image: ${p.name}]`,
-                                    });
+                        parsedPartsByMsgId.set(m.id, parts);
+                        if (model.supportsVision) {
+                            for (const p of parts) {
+                                if (
+                                    p &&
+                                    typeof p === "object" &&
+                                    p.type === "attachment" &&
+                                    p.mimeType?.startsWith("image/") &&
+                                    typeof p.id === "string" &&
+                                    p.id.length > 0
+                                ) {
+                                    blobIdSet.add(p.id);
                                 }
-                            } else if (p.type === "attachment" && p.data) {
-                                blocks.push({
-                                    type: "text",
-                                    text:
-                                        `[Attached file: ${p.name}]\n${p.data}\n`,
-                                });
-                            } else if (p.type === "text" && p.text) {
-                                blocks.push({ type: "text", text: p.text });
                             }
-                        }
-                        if (blocks.length > 0) {
-                            llmMessages.push({
-                                role: "user",
-                                content: blocks,
-                            });
-                            continue;
                         }
                     }
                 } catch {
-                    // fallback
+                    // fallback to plain content below
+                }
+            }
+        }
+
+        const blobMap = new Map<string, string>();
+        if (blobIdSet.size > 0) {
+            const blobIds = Array.from(blobIdSet);
+            const rows = await this.#store.read(async (db) => {
+                return await db
+                    .select({
+                        id: aiBlobs.id,
+                        mimeType: aiBlobs.mimeType,
+                        storageRef: aiBlobs.storageRef,
+                        data: aiBlobs.data,
+                    })
+                    .from(aiBlobs)
+                    .where(
+                        and(
+                            inArray(aiBlobs.id, blobIds),
+                            eq(aiBlobs.userId, userId),
+                        ),
+                    )
+                    .all();
+            });
+            const blobStore = this.#getAiBlobs();
+            for (const row of rows) {
+                if (row.storageRef) {
+                    const bytes = await blobStore.readBytes(row.storageRef);
+                    if (bytes) {
+                        blobMap.set(
+                            row.id,
+                            `data:${row.mimeType};base64,${
+                                encodeBytesToBase64(bytes)
+                            }`,
+                        );
+                    }
+                } else if (row.data) {
+                    blobMap.set(row.id, row.data);
+                }
+            }
+        }
+
+        for (const m of branchChain) {
+            const parts = parsedPartsByMsgId.get(m.id);
+            if (parts) {
+                const blocks: Array<
+                    | { type: "text"; text: string }
+                    | {
+                        type: "image_url";
+                        image_url: { url: string };
+                    }
+                > = [];
+                for (const rawPart of parts) {
+                    const p = rawPart as {
+                        type?: string;
+                        id?: string;
+                        name?: string;
+                        mimeType?: string;
+                        data?: string;
+                        text?: string;
+                    };
+                    if (
+                        p.type === "attachment" &&
+                        p.mimeType?.startsWith("image/")
+                    ) {
+                        if (model.supportsVision) {
+                            const data = p.id ? blobMap.get(p.id) : undefined;
+                            if (data) {
+                                blocks.push({
+                                    type: "image_url",
+                                    image_url: { url: data },
+                                });
+                            }
+                        } else {
+                            blocks.push({
+                                type: "text",
+                                text: `[Attached image: ${p.name}]`,
+                            });
+                        }
+                    } else if (p.type === "attachment" && p.data) {
+                        blocks.push({
+                            type: "text",
+                            text: `[Attached file: ${p.name}]\n${p.data}\n`,
+                        });
+                    } else if (p.type === "text" && p.text) {
+                        blocks.push({ type: "text", text: p.text });
+                    }
+                }
+                if (blocks.length > 0) {
+                    llmMessages.push({
+                        role: "user",
+                        content: blocks,
+                    });
+                    continue;
                 }
             }
             const sanitizedContent = m.role === "assistant"
@@ -299,6 +372,7 @@ export class AiChatStreamOrchestrator {
             provider: typeof aiProviders.$inferSelect;
             model: typeof aiModels.$inferSelect;
         },
+        options?: { attachmentsValidated?: boolean },
     ): AsyncGenerator<ChatStreamEvent, void, unknown> {
         // 0. Preliminary validation (zero mutations on 4xx)
         if (
@@ -309,7 +383,11 @@ export class AiChatStreamOrchestrator {
             throw new AiServiceError("消息内容不能为空", 400);
         }
 
-        if (request.attachments && request.attachments.length > 0) {
+        if (
+            !options?.attachmentsValidated &&
+            request.attachments &&
+            request.attachments.length > 0
+        ) {
             validateAttachments(request.attachments);
         }
 
@@ -336,12 +414,15 @@ export class AiChatStreamOrchestrator {
         // Load user defaults from preferences
         const userDefaults = await this.#providers.loadUserAiDefaults(userId);
 
-        const capability = resolveEffectiveCapability(
-            model.metadataJson,
+        const metadata = parseModelMetadata(model.metadataJson);
+        const capability = resolveEffectiveCapabilityFromMetadata(
+            metadata,
             model.modelId,
         );
-        const transport = resolveReasoningTransport(model.metadataJson);
-        const metadata = parseModelMetadata(model.metadataJson);
+        const transport = resolveReasoningTransportFromMetadata(metadata);
+        const nativeWebSearchMode = resolveNativeWebSearchModeFromMetadata(
+            metadata,
+        );
         const isReasoningStrict = isStrictReasoningModel(
             model.modelId,
             metadata,
@@ -510,6 +591,8 @@ export class AiChatStreamOrchestrator {
                 convId,
                 request.attachments,
                 this.#store,
+                { validated: true },
+                this.#getAiBlobs(),
             );
 
             // 4. Insert new user message if not regenerate
@@ -521,7 +604,22 @@ export class AiChatStreamOrchestrator {
                     userParts.push({ type: "text", text: request.message });
                 }
                 for (const att of attachmentParts) {
-                    userParts.push(att);
+                    if (
+                        att.mimeType.toLowerCase().startsWith("image/") &&
+                        att.id &&
+                        att.url?.startsWith("/api/ai/blobs/")
+                    ) {
+                        userParts.push({
+                            type: "attachment",
+                            id: att.id,
+                            name: att.name,
+                            mimeType: att.mimeType,
+                            size: att.size,
+                            url: att.url,
+                        });
+                    } else {
+                        userParts.push(att);
+                    }
                 }
 
                 await this.#store.run(async (db: SearchDatabase) => {
@@ -590,6 +688,7 @@ export class AiChatStreamOrchestrator {
 
             // 6. Prepare LLM message history with attachment replay
             const llmMessages = await this.#buildLlmMessages({
+                userId,
                 systemInstruction,
                 branchChain,
                 model,
@@ -604,6 +703,7 @@ export class AiChatStreamOrchestrator {
                 model,
                 request.tools,
                 webSearchSummary,
+                nativeWebSearchMode,
             );
             const effectiveToolDefs = searchChannel === "gemini_native"
                 ? []
@@ -1067,6 +1167,7 @@ export class AiChatStreamOrchestrator {
                         .where(eq(aiConversations.id, convId!))
                         .run();
                 });
+                pendingAssistantId = undefined;
 
                 // Prepare done event to yield OUTSIDE finally so early gen.return()
                 // never suspends cleanup in outer finally.
@@ -1110,11 +1211,28 @@ export class AiChatStreamOrchestrator {
             if (registered) {
                 try {
                     if (createdNewConv && historyEnabled && !metaYielded) {
-                        await this.#store.run(async (db) => {
+                        const refs = await this.#store.run(async (db) => {
+                            const blobRows = await db
+                                .select({ storageRef: aiBlobs.storageRef })
+                                .from(aiBlobs)
+                                .where(and(
+                                    eq(aiBlobs.conversationId, convId!),
+                                    isNotNull(aiBlobs.storageRef),
+                                ))
+                                .all();
                             await db.delete(aiConversations).where(
                                 eq(aiConversations.id, convId!),
                             ).run();
+                            return blobRows
+                                .map((r) => r.storageRef)
+                                .filter((r): r is string => r !== null);
                         });
+                        const blobStore = this.#getAiBlobs();
+                        await Promise.all(
+                            refs.map((ref) =>
+                                blobStore.remove(ref).catch(() => {})
+                            ),
+                        );
                     } else if (pendingAssistantId) {
                         await this.#store.run(async (db) => {
                             await db.update(aiMessages).set({

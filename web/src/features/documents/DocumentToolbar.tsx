@@ -138,24 +138,39 @@ export function DocumentToolbar({
         const toolbar = toolbarRef.current;
         if (!toolbar || typeof ResizeObserver === "undefined") return;
         const updateDividers = () => {
-            for (
-                const divider of toolbar.querySelectorAll<HTMLElement>(
+            const dividers = Array.from(
+                toolbar.querySelectorAll<HTMLElement>(
                     ":scope > .document-editor-toolbar-divider",
-                )
-            ) {
+                ),
+            );
+            // Batch all offsetTop reads before mutating attributes to avoid layout thrashing.
+            const states = dividers.map((divider) => {
                 const prev = divider.previousElementSibling as
                     | HTMLElement
                     | null;
                 const next = divider.nextElementSibling as HTMLElement | null;
-                if (prev && next && prev.offsetTop !== next.offsetTop) {
+                return Boolean(
+                    prev && next && prev.offsetTop !== next.offsetTop,
+                );
+            });
+            for (let i = 0; i < dividers.length; i++) {
+                const divider = dividers[i];
+                const wrapped = states[i];
+                const hasAttr = divider.hasAttribute("data-line-break");
+                if (wrapped && !hasAttr) {
                     divider.setAttribute("data-line-break", "true");
-                } else {
+                } else if (!wrapped && hasAttr) {
                     divider.removeAttribute("data-line-break");
                 }
             }
         };
-        updateDividers();
-        const observer = new ResizeObserver(updateDividers);
+        let lastWidth = -1;
+        const observer = new ResizeObserver((entries) => {
+            const width = entries[0]?.contentRect.width ?? toolbar.clientWidth;
+            if (width === lastWidth) return;
+            lastWidth = width;
+            updateDividers();
+        });
         observer.observe(toolbar);
         return () => observer.disconnect();
     }, []);

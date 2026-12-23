@@ -69,7 +69,8 @@ import type {
     MastheadBands,
     MastheadBandTone,
 } from "../design-system/wallpaper-accent.ts";
-import { api, ApiError, json } from "../lib/api.ts";
+import { api, ApiError, json, sessionConfirmGate } from "../lib/api.ts";
+import { createDeferred } from "../lib/deferred.ts";
 import { deleteLocal, getLocal, setLocal } from "../lib/local.ts";
 import {
     clearAllSnapshots,
@@ -84,8 +85,10 @@ import {
     normalizeFirstFrame,
     readFirstFrame,
     readFirstFrameOwner,
+    readFirstFrameUser,
     writeFirstFrame,
     writeFirstFrameOwner,
+    writeFirstFrameUser,
     writeFirstFrameWallpaperAccent,
 } from "./appearance-first-frame.ts";
 import {
@@ -562,6 +565,8 @@ export type AuthState = {
     authSession: AuthSession;
     searchContinuation: { current: SearchContinuation | null };
     ready: boolean;
+    authConfirmed: boolean;
+    awaitSessionConfirmed: () => Promise<boolean>;
     syncFailed: boolean;
     connectionError: boolean;
     retryConnection: () => Promise<void>;
@@ -613,10 +618,31 @@ export function useAuthState(): AuthState {
     return state;
 }
 
+export function AuthGate(
+    { children, fallback }: { children: ReactNode; fallback: ReactNode },
+) {
+    return useAppState().authConfirmed ? children : fallback;
+}
+
 export function AppState({ children }: { children: ReactNode }) {
     const [firstFrame] = useState(firstFrameStorage);
-    const [user, setUser] = useState<UserDto | null>(null);
+    const [initialUser] = useState<UserDto | null>(() => {
+        const cached = readFirstFrameUser(firstFrame);
+        const matched = cached && cached.id === readFirstFrameOwner(firstFrame)
+            ? cached
+            : null;
+        if (matched) sessionConfirmGate.hold();
+        return matched;
+    });
+    const [user, setUser] = useState<UserDto | null>(initialUser);
     const [authReady, setAuthReady] = useState(false);
+    const [authConfirmed, setAuthConfirmed] = useState(false);
+    const authConfirmedRef = useRef(false);
+    const confirmDeferredRef = useRef(createDeferred<boolean>());
+    const awaitSessionConfirmed = useCallback(
+        () => confirmDeferredRef.current.promise,
+        [],
+    );
     const [hydrated, setHydrated] = useState(false);
     // Gate release requires both auth resolution and owner-matched IDB hydration.
     const ready = authReady && hydrated;
@@ -638,7 +664,7 @@ export function AppState({ children }: { children: ReactNode }) {
     });
     const [syncFailed, setSyncFailed] = useState(false);
     const [authConnectionError, setAuthConnectionError] = useState(false);
-    const userRef = useRef<UserDto | null>(null);
+    const userRef = useRef<UserDto | null>(initialUser);
     const searchContinuation = useRef<SearchContinuation | null>(null);
     const storeRef = useRef<AppearanceOwnerStore<Appearance> | null>(null);
     const pendingFirstFrameRef = useRef<
@@ -707,7 +733,7 @@ export function AppState({ children }: { children: ReactNode }) {
     );
     const sessionRef = useRef<AuthSession | null>(null);
     sessionRef.current ??= createAuthSession(
-        null,
+        initialUser?.id ?? null,
         (s) => sessionRef.current === s,
     );
     const [preferencesCache] = useState(() =>
@@ -772,7 +798,9 @@ export function AppState({ children }: { children: ReactNode }) {
         void cleanupLegacyNoteDrafts().catch(() => undefined);
         return () => sessionRef.current!.documentEvents.dispose();
     }, []);
-    const sync = useRef<AppearanceSyncQueue>(emptySyncQueue(null));
+    const sync = useRef<AppearanceSyncQueue>(
+        emptySyncQueue(initialUser?.id ?? null),
+    );
     // Per-owner revisions live inside storeRef.current.
     useEffect(() => {
         // 旧缓存未关联用户，不能作为匿名或账号偏好继续使用。
@@ -806,8 +834,24 @@ export function AppState({ children }: { children: ReactNode }) {
         },
     ), [updatePreferencesCache]);
 
+    const markConfirmed = useCallback((confirmed: boolean) => {
+        authConfirmedRef.current = true;
+        setAuthConfirmed(true);
+        confirmDeferredRef.current.resolve(confirmed);
+        confirmDeferredRef.current = {
+            promise: Promise.resolve(confirmed),
+            resolve: () => {},
+            reject: () => {},
+        };
+    }, []);
+    const clearAuthCache = useCallback((nextOwner: string | null = null) => {
+        sessionConfirmGate.resolve(false);
+        void clearAllSnapshots();
+        writeFirstFrameOwner(firstFrame, nextOwner);
+    }, [firstFrame]);
     const checkAuth = useCallback(async () => {
         const session = sessionRef.current!;
+        const optimisticId = userRef.current?.id ?? null;
         try {
             let outcome:
                 | { type: "success"; user: UserDto | null }
@@ -829,18 +873,30 @@ export function AppState({ children }: { children: ReactNode }) {
                 },
                 outcome,
             );
-            if (
-                (outcome.type === "success" && next.user === null) ||
-                (outcome.type === "error" && isUnauthorized(outcome.error))
-            ) {
-                void clearAllSnapshots();
+            if (!next.connectionError) {
+                const nextId = next.user?.id ?? null;
+                const matched = next.user !== null &&
+                    (optimisticId === null || optimisticId === nextId);
+                if (next.user === null || (optimisticId && !matched)) {
+                    clearAuthCache(nextId);
+                    if (next.user) writeFirstFrameUser(firstFrame, next.user);
+                    confirmDeferredRef.current.resolve(false);
+                    markConfirmed(next.user !== null);
+                } else {
+                    sessionConfirmGate.resolve(true);
+                    if (next.user) {
+                        writeFirstFrameOwner(firstFrame, nextId);
+                        writeFirstFrameUser(firstFrame, next.user);
+                    }
+                    markConfirmed(next.user !== null);
+                }
             }
             updateUser(next.user);
             setAuthConnectionError(next.connectionError);
         } finally {
             setAuthReady(true);
         }
-    }, [updateUser]);
+    }, [clearAuthCache, firstFrame, markConfirmed, updateUser]);
 
     const retryFailedAppearanceSync = useCallback(async () => {
         const queue = sync.current;
@@ -876,9 +932,10 @@ export function AppState({ children }: { children: ReactNode }) {
 
     // A connection error leaves the owner unknown, so the next load keeps its guess.
     useEffect(() => {
-        if (!authReady || authConnectionError) return;
+        if (!authConfirmed || authConnectionError) return;
         writeFirstFrameOwner(firstFrame, user?.id ?? null);
-    }, [authReady, authConnectionError, user?.id, firstFrame]);
+        if (user) writeFirstFrameUser(firstFrame, user);
+    }, [authConfirmed, authConnectionError, user, firstFrame]);
 
     // 设备缓存按 owner 隔离；账号共享偏好始终以云端为准。
     useEffect(() => {
@@ -891,15 +948,18 @@ export function AppState({ children }: { children: ReactNode }) {
             store.isAlive() &&
             (userRef.current?.id ?? null) === userId;
         const initialRevision = store.revision();
-        sync.current = emptySyncQueue(userId);
+        if (sync.current.owner !== userId) {
+            sync.current = emptySyncQueue(userId);
+        }
         setSyncFailed(false);
         async function loadCloudAppearance(force = false) {
-            if (!userId) return;
+            if (!userId || !authConfirmedRef.current) return;
             const prefs = await loadPreferences({ force });
-            if (!prefs || !active()) return;
-            if (Object.keys(sync.current.pending).length === 0) {
-                setSyncFailed(false);
-            }
+            if (
+                !prefs || !active() ||
+                Object.keys(sync.current.pending).length > 0
+            ) return;
+            setSyncFailed(false);
             await store.applyCloud(
                 appearanceFromPreferences(prefs),
                 initialRevision,
@@ -907,9 +967,20 @@ export function AppState({ children }: { children: ReactNode }) {
         }
         const retryLoad = () => loadCloudAppearance(true);
         retryAppearanceLoad.current = retryLoad;
-        void store.hydrate().then((hydrated) =>
-            hydrated && active() ? loadCloudAppearance(false) : undefined
-        ).catch((err) => {
+        void store.hydrate().then(async (hydrated) => {
+            if (
+                !hydrated || !active() || !userId || !authConfirmedRef.current
+            ) {
+                return undefined;
+            }
+            if (Object.keys(sync.current.pending).length > 0) {
+                await sendPendingAppearance(sync.current, userId).catch(
+                    () => {},
+                );
+                if (!active()) return undefined;
+            }
+            return loadCloudAppearance(false);
+        }).catch((err) => {
             if (active() && !isUnauthorized(err)) setSyncFailed(true);
         });
         return () => {
@@ -918,11 +989,19 @@ export function AppState({ children }: { children: ReactNode }) {
                 retryAppearanceLoad.current = () => Promise.resolve();
             }
         };
-    }, [authReady, user?.id, getOrCreateStore, loadPreferences]);
+    }, [
+        authReady,
+        authConfirmed,
+        user?.id,
+        getOrCreateStore,
+        loadPreferences,
+        sendPendingAppearance,
+    ]);
 
     useEffect(() => {
         const expired = () => {
-            void clearAllSnapshots();
+            clearAuthCache();
+            markConfirmed(false);
             updateUser(null, false, true);
             setSyncFailed(false);
             setAuthConnectionError(false);
@@ -930,7 +1009,7 @@ export function AppState({ children }: { children: ReactNode }) {
         globalThis.addEventListener("searcher:auth-expired", expired);
         return () =>
             globalThis.removeEventListener("searcher:auth-expired", expired);
-    }, [updateUser]);
+    }, [clearAuthCache, markConfirmed, updateUser]);
 
     const [prefersDark, setPrefersDark] = useState(() =>
         typeof globalThis.matchMedia === "function"
@@ -1051,6 +1130,7 @@ export function AppState({ children }: { children: ReactNode }) {
                 }
                 return localDone;
             }
+            if (!authConfirmedRef.current) return localDone;
             const syncDone = sendPendingAppearance(queue, owner);
             return Promise.allSettled([localDone, syncDone]).then(
                 ([localResult, syncResult]) => {
@@ -1079,17 +1159,23 @@ export function AppState({ children }: { children: ReactNode }) {
         (
             nextUser: UserDto,
             options?: { initialPreferences?: RegistrationInitialPreferences },
-        ) => updateUser(
-            nextUser,
-            true,
-            false,
-            options?.initialPreferences
-                ? appearanceFromInitialPreferences(
-                    options.initialPreferences,
-                )
-                : undefined,
-        ),
-        [updateUser],
+        ) => {
+            sessionConfirmGate.resolve(true);
+            markConfirmed(true);
+            writeFirstFrameOwner(firstFrame, nextUser.id);
+            writeFirstFrameUser(firstFrame, nextUser);
+            updateUser(
+                nextUser,
+                true,
+                false,
+                options?.initialPreferences
+                    ? appearanceFromInitialPreferences(
+                        options.initialPreferences,
+                    )
+                    : undefined,
+            );
+        },
+        [firstFrame, markConfirmed, updateUser],
     );
 
     const updateProfile = useCallback(
@@ -1120,10 +1206,10 @@ export function AppState({ children }: { children: ReactNode }) {
         if (!session.isCurrent()) return true;
         await api("/api/auth/logout", { method: "POST" });
         if (!session.isCurrent()) return true;
-        void clearAllSnapshots();
+        clearAuthCache();
         updateUser(null);
         return true;
-    }, [updateUser]);
+    }, [clearAuthCache, updateUser]);
 
     const authSession = sessionRef.current!;
     const appearanceValue = useMemo<AppearanceState>(
@@ -1155,6 +1241,8 @@ export function AppState({ children }: { children: ReactNode }) {
             authSession,
             searchContinuation,
             ready,
+            authConfirmed,
+            awaitSessionConfirmed,
             syncFailed,
             connectionError: authConnectionError,
             retryConnection,
@@ -1170,6 +1258,8 @@ export function AppState({ children }: { children: ReactNode }) {
             user,
             authSession,
             ready,
+            authConfirmed,
+            awaitSessionConfirmed,
             syncFailed,
             authConnectionError,
             retryConnection,
@@ -1199,9 +1289,7 @@ export function AppState({ children }: { children: ReactNode }) {
 }
 
 export function errorMessage(error: unknown) {
-    return error instanceof ApiError
-        ? error.message
-        : "网络异常，请重试";
+    return error instanceof ApiError ? error.message : "网络异常，请重试";
 }
 
 export function handleAuthCheckResult(
