@@ -8,7 +8,12 @@ import {
     aiProviders,
 } from "../../db/ai-schema.ts";
 import { createTestClock, jsonResponse } from "../../testing/helpers.ts";
-import { decryptApiKey, encryptApiKey, maskApiKey } from "./crypto.ts";
+import {
+    decryptApiKey,
+    encryptApiKey,
+    getCryptoVault,
+    maskApiKey,
+} from "./crypto.ts";
 import { AiService, AiServiceError } from "./service.ts";
 import {
     type ChatStreamMeta,
@@ -63,6 +68,14 @@ Deno.test("AI Crypto: encryptApiKey & decryptApiKey works with mask", async () =
     assertEquals(masked.startsWith("sk-"), true);
     assertEquals(masked.endsWith("7890"), true);
     assertEquals(masked.includes("..."), true);
+
+    // Bounded LRU vault cache reuses instances per key and evicts past 16.
+    const first = getCryptoVault("vault-cache-key-0");
+    assertEquals(getCryptoVault("vault-cache-key-0") === first, true);
+    for (let i = 1; i <= 16; i++) {
+        getCryptoVault(`vault-cache-key-${i}`);
+    }
+    assertEquals(getCryptoVault("vault-cache-key-0") === first, false);
 });
 
 Deno.test("AI Service: Provider creation requires /models discovery & sets default model", async () => {

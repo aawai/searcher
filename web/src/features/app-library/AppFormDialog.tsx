@@ -1,4 +1,6 @@
-import { lazy, Suspense } from "react";
+import { lazy, type RefObject, Suspense } from "react";
+import type { AppSessionNavigation } from "../../components/searcher/AppSessionProvider.tsx";
+import type { AppSessionOptions } from "../../components/searcher/useAppSession.ts";
 import { LoadingState } from "../../components/searcher/semantic.tsx";
 import {
     Dialog,
@@ -8,9 +10,9 @@ import {
     DialogTitle,
 } from "../../components/ui/dialog.tsx";
 
-const LazyAppForm = lazy(() =>
-    import("../../components/searcher/AppForm.tsx").then((m) => ({
-        default: m.AppForm,
+const LazyAppFormModalBody = lazy(() =>
+    import("./AppFormModalBody.tsx").then((m) => ({
+        default: m.AppFormModalBody,
     }))
 );
 
@@ -20,13 +22,22 @@ export type AppFormTarget =
     | { mode: "edit"; id: string; expandIcon?: boolean };
 
 /**
- * Hosts the app form on the home page. The form state lives in the surrounding
- * app session; closing (Escape, backdrop, cancel) is routed through
- * `onRequestClose` so unsaved changes can be confirmed first.
+ * Hosts the app form on the home page. The heavy app session hooks are lazily
+ * loaded inside `AppFormModalBody` only while `target` is open; closing
+ * (Escape, backdrop, cancel) routes through `onRequestClose`.
  */
-export function AppFormDialog({ target, onRequestClose }: {
+export function AppFormDialog({
+    target,
+    onRequestClose,
+    sessionOptions,
+    navigationRef,
+    onStateChange,
+}: {
     target: AppFormTarget | null;
     onRequestClose: () => void;
+    sessionOptions: AppSessionOptions;
+    navigationRef: RefObject<AppSessionNavigation | null>;
+    onStateChange: () => void;
 }) {
     if (!target) return null;
     return (
@@ -51,7 +62,11 @@ export function AppFormDialog({ target, onRequestClose }: {
                     <Suspense
                         fallback={<LoadingState>加载中…</LoadingState>}
                     >
-                        <LazyAppForm />
+                        <LazyAppFormModalBody
+                            sessionOptions={sessionOptions}
+                            navigationRef={navigationRef}
+                            onStateChange={onStateChange}
+                        />
                     </Suspense>
                 </DialogPopup>
             </DialogPortal>

@@ -1,5 +1,6 @@
 import {
     lazy,
+    type ReactNode,
     Suspense,
     useEffect,
     useLayoutEffect,
@@ -24,7 +25,7 @@ import {
     Trash2,
     UserRound,
 } from "lucide-react";
-import { AppState, errorMessage, useAppState } from "./app/state.tsx";
+import { AppState, AuthGate, errorMessage, useAppState } from "./app/state.tsx";
 import { UserAvatar } from "./components/searcher/UserAvatar.tsx";
 import { WallpaperSurface } from "./components/wallpaper/WallpaperSurface.tsx";
 import { resolveBackdropPolarity } from "./design-system/wallpaper-accent.ts";
@@ -195,7 +196,6 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
                 render={
                     <Link
                         to={routes.ask}
-                        viewTransition
                         data-topbar-action="ai"
                         className={active
                             ? "topbar-link topbar-link--active"
@@ -234,10 +234,8 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
 /** The top bar's settings entry toggles the guest settings window when already open. */
 function SettingsTopbarLink({
     active,
-    desktopActive,
 }: {
     active: boolean;
-    desktopActive: boolean;
 }) {
     const windowManager = useWindowManager();
     const settingsOpen = windowManager?.activeId === "settings";
@@ -247,7 +245,6 @@ function SettingsTopbarLink({
                 render={
                     <Link
                         to={routes.settings()}
-                        viewTransition={!desktopActive}
                         data-topbar-action="settings"
                         className={active
                             ? "topbar-link topbar-link--active"
@@ -340,10 +337,7 @@ function TopbarUserMenu({
                     data-user-menu-item="settings"
                     onClick={(event) => {
                         recordMenuOrigin("settings", event.currentTarget);
-                        navigate(
-                            routes.settings(),
-                            desktopActive ? undefined : { viewTransition: true },
-                        );
+                        navigate(routes.settings());
                     }}
                 >
                     <Settings
@@ -359,7 +353,9 @@ function TopbarUserMenu({
                         recordMenuOrigin("settings", event.currentTarget);
                         navigate(
                             routes.account,
-                            desktopActive ? undefined : { viewTransition: true },
+                            desktopActive
+                                ? undefined
+                                : { viewTransition: true },
                         );
                     }}
                 >
@@ -374,10 +370,7 @@ function TopbarUserMenu({
                     data-user-menu-item="trash"
                     onClick={(event) => {
                         recordMenuOrigin("trash", event.currentTarget);
-                        navigate(
-                            routes.trash,
-                            desktopActive ? undefined : { viewTransition: true },
-                        );
+                        navigate(routes.trash);
                     }}
                 >
                     <Trash2
@@ -450,7 +443,6 @@ function Layout() {
     const {
         user,
         authSession,
-        ready,
         appearance,
         resolvedTheme,
         resolvedScheme,
@@ -659,10 +651,7 @@ function Layout() {
                                 void setAppearance(patch)}
                         />
                         {!desktopTopbar && (
-                            <SettingsTopbarLink
-                                active={isSettingsPage}
-                                desktopActive={hasVisibleDesktop}
-                            />
+                            <SettingsTopbarLink active={isSettingsPage} />
                         )}
                         {(user || !isAuthPage) && (
                             <Separator
@@ -782,24 +771,14 @@ function Layout() {
                         </AlertDialogFooter>
                     </AlertDialogContent>
                 </AlertDialog>
-                {!ready
-                    ? (
-                        <LoadingState className="page" announce>
-                            加载中…
-                        </LoadingState>
-                    )
-                    : (
-                        <>
-                            <DesktopStage />
-                            <RouteErrorBoundary locationKey={location.pathname}>
-                                <Suspense fallback={<RouteLoadingFallback />}>
-                                    <Outlet context={outletContext} />
-                                </Suspense>
-                            </RouteErrorBoundary>
-                            <WorkspaceDock aiAvailable={aiModels.length > 0} />
-                            <CommandPaletteHost aiModels={aiModels} />
-                        </>
-                    )}
+                <DesktopStage />
+                <RouteErrorBoundary locationKey={location.pathname}>
+                    <Suspense fallback={<RouteLoadingFallback />}>
+                        <Outlet context={outletContext} />
+                    </Suspense>
+                </RouteErrorBoundary>
+                <WorkspaceDock aiAvailable={aiModels.length > 0} />
+                <CommandPaletteHost aiModels={aiModels} />
             </div>
         </DesktopCoordinator>
     );
@@ -822,6 +801,18 @@ function SettingsRoute() {
 function AccountRoute() {
     const { user } = useAppState();
     return user ? null : <AccountPage />;
+}
+
+export function AdminAuthGate({ children }: { children: ReactNode }) {
+    return (
+        <AuthGate
+            fallback={
+                <LoadingState className="page" announce>加载中…</LoadingState>
+            }
+        >
+            {children}
+        </AuthGate>
+    );
 }
 
 function TrashRoute() {
@@ -874,7 +865,14 @@ export function App() {
                         path: `${routes.admin()}/overview`,
                         element: <Navigate to={routes.admin()} replace />,
                     },
-                    { path: `${routes.admin()}/*`, element: <AdminPage /> },
+                    {
+                        path: `${routes.admin()}/*`,
+                        element: (
+                            <AdminAuthGate>
+                                <AdminPage />
+                            </AdminAuthGate>
+                        ),
+                    },
                     { path: routes.trash, element: <TrashRoute /> },
                     { path: routes.share, element: <SharePage /> },
                     {

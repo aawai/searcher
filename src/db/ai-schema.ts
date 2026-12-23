@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import {
     check,
     index,
@@ -85,6 +85,16 @@ export const aiConversations = sqliteTable("ai_conversations", {
 }, (t) => [
     index("ai_conversations_user_idx").on(t.userId),
     index("ai_conversations_deleted_at_idx").on(t.deletedAt),
+    index("ai_conversations_user_hist_del_upd_idx").on(
+        t.userId,
+        t.historyEnabled,
+        t.deletedAt,
+        desc(t.updatedAt),
+    ),
+    index("ai_conversations_temp_user_upd_idx").on(
+        t.userId,
+        t.updatedAt,
+    ).where(sql`${t.historyEnabled} = 0`),
 ]);
 
 export const aiTemporaryLeases = sqliteTable("ai_temporary_leases", {
@@ -127,6 +137,7 @@ export const aiMessages = sqliteTable("ai_messages", {
 }, (t) => [
     index("ai_messages_conversation_idx").on(t.conversationId),
     index("ai_messages_variant_group_idx").on(t.variantGroupId),
+    index("ai_messages_conv_created_idx").on(t.conversationId, t.createdAt),
     check(
         "ai_messages_role_check",
         sql`${t.role} in ('system', 'user', 'assistant')`,
@@ -147,12 +158,18 @@ export const aiBlobs = sqliteTable("ai_blobs", {
         { onDelete: "cascade" },
     ),
     mimeType: text("mime_type").notNull(),
-    data: text("data").notNull(),
+    storageRef: text("storage_ref"),
+    sha256: text("sha256"),
+    data: text("data"),
     size: integer("size").notNull(),
     createdAt: integer("created_at").notNull(),
 }, (t) => [
     index("ai_blobs_user_idx").on(t.userId),
     index("ai_blobs_conversation_idx").on(t.conversationId),
+    check(
+        "ai_blobs_storage_check",
+        sql`(${t.storageRef} is not null and ${t.storageRef} like 'fs:%') or ${t.data} is not null`,
+    ),
 ]);
 
 export const aiWebSearchConfigs = sqliteTable("ai_web_search_configs", {

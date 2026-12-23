@@ -1,10 +1,15 @@
 import { assertEquals } from "@std/assert";
+import { join } from "@std/path";
 import { eq } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
 import { Routes } from "@internal/hono/routes.ts";
+import {
+    AiBlobStore,
+    computeSha256Hex,
+} from "../../internal/storage/binary-asset-store.ts";
 import type { UserDto } from "@shared/contracts.ts";
-import { aiBlobs, aiConversations } from "../../db/ai-schema.ts";
+import { aiBlobs, aiConversations, aiMessages } from "../../db/ai-schema.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import { preferences } from "../../db/schema.ts";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
@@ -41,12 +46,14 @@ function buildRouteApp(
     currentUser: UserDto | null,
     mockFetch?: typeof fetch,
     icons?: WebAppIconService,
+    aiBlobs?: AiBlobStore,
 ) {
     const service = new AiService({
         store,
         encryptionKey: TEST_KEY,
         fetchFn: mockFetch,
         icons,
+        aiBlobs,
     });
     const app = new Hono<AppEnv>();
     app.use("*", responseMiddleware);
@@ -56,6 +63,7 @@ function buildRouteApp(
         auth: {} as unknown as AppDeps["auth"],
         origin: "http://localhost:8000",
         icons,
+        aiBlobs,
     };
     registerAiRoutes(routes, deps, service);
     const mockAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -530,7 +538,7 @@ Deno.test("AI Route: HTTP POST /api/ai/conversations/:id/restore restores delete
     );
 });
 
-Deno.test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporary conversation, messages and blobs (Cache-Control: no-store)", async () => {
+Deno.test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporary conversation, messages and blobs (private, no-cache + ETag/304)", async () => {
     const mockFetch = createOpenAIMockFetch({
         models: ["model-vision-temp"],
         chatText: "temp",
@@ -570,12 +578,37 @@ Deno.test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes tem
             assertEquals(Boolean(storedBlob), true);
 
             const blobRes = await app.request(`/api/ai/blobs/${storedBlob.id}`);
+            const blobEtag = blobRes.headers.get("etag");
             assertEquals([
                 blobRes.status,
                 blobRes.headers.get("content-type"),
                 blobRes.headers.get("cache-control"),
-            ], [200, "image/png", "no-store"]);
+                Boolean(
+                    blobEtag && blobEtag.startsWith('"') &&
+                        blobEtag.endsWith('"'),
+                ),
+            ], [200, "image/png", "private, no-cache", true]);
+            await blobRes.arrayBuffer();
 
+            const notModified = await app.request(
+                `/api/ai/blobs/${storedBlob.id}`,
+                { headers: { "if-none-match": blobEtag! } },
+            );
+            assertEquals(notModified.status, 304);
+            assertEquals(
+                notModified.headers.get("cache-control"),
+                "private, no-cache",
+            );
+            assertEquals(notModified.headers.get("etag"), blobEtag);
+            assertEquals((await notModified.arrayBuffer()).byteLength, 0);
+
+            assertEquals(
+                (await buildRouteApp(store, SECOND_USER, mockFetch).app.request(
+                    `/api/ai/blobs/${storedBlob.id}`,
+                    { headers: { "if-none-match": blobEtag! } },
+                )).status,
+                404,
+            );
             assertEquals(
                 (await buildRouteApp(store, SECOND_USER, mockFetch).app.request(
                     `/api/ai/blobs/${storedBlob.id}`,
@@ -606,6 +639,12 @@ Deno.test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes tem
                 404,
             );
             assertEquals(
+                (await app.request(`/api/ai/blobs/${storedBlob.id}`, {
+                    headers: { "if-none-match": blobEtag! },
+                })).status,
+                404,
+            );
+            assertEquals(
                 (await store.run((db) =>
                     db.select().from(aiBlobs).where(
                         eq(aiBlobs.id, storedBlob.id),
@@ -615,6 +654,353 @@ Deno.test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes tem
             );
         },
     );
+});
+
+Deno.test("AI Route: chat/stream strips persisted image data from parts_json while sending image to LLM and serving blob", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const mockFetch = createOpenAIMockFetch({
+        models: ["model-vision-strip"],
+        onChat: ({ body }) => {
+            capturedBodies.push(body);
+            return new Response(
+                `${sseContent("vision ok")}${SSE_DONE}`,
+                {
+                    status: 200,
+                    headers: { "Content-Type": "text/event-stream" },
+                },
+            );
+        },
+    });
+    await withRouteApp(
+        TEST_USER,
+        mockFetch,
+        async ({ app, service, store }) => {
+            const provider = await createTestProvider(service, "user-1");
+            const res = await reqJson(app, "POST", "/api/ai/chat/stream", {
+                providerId: provider.id,
+                modelId: "model-vision-strip",
+                message: "Describe image and notes",
+                historyEnabled: true,
+                attachments: [
+                    {
+                        id: "img-input-1",
+                        name: "pixel.png",
+                        type: "image",
+                        mimeType: "image/png",
+                        data: PNG_1X1_DATA_URL,
+                    },
+                    {
+                        id: "txt-input-1",
+                        name: "notes.txt",
+                        type: "text",
+                        mimeType: "text/plain",
+                        data: "hello attachment",
+                    },
+                ],
+            });
+            assertEquals(res.status, 200);
+            const meta = parseSseEvents(await res.text())[0].data as {
+                conversationId: string;
+                userMessageId: string;
+            };
+
+            const [storedBlob] = await store.run((db) =>
+                db.select().from(aiBlobs).where(
+                    eq(aiBlobs.conversationId, meta.conversationId),
+                ).limit(1).all()
+            );
+            assertEquals(Boolean(storedBlob), true);
+
+            const [userMsg] = await store.run((db) =>
+                db.select().from(aiMessages).where(
+                    eq(aiMessages.id, meta.userMessageId),
+                ).limit(1).all()
+            );
+            const parts = JSON.parse(userMsg.partsJson!) as Array<
+                Record<string, unknown>
+            >;
+            const imagePart = parts.find((p) =>
+                p.type === "attachment" &&
+                typeof p.mimeType === "string" &&
+                p.mimeType.startsWith("image/")
+            )!;
+            const textPart = parts.find((p) =>
+                p.type === "attachment" && p.mimeType === "text/plain"
+            )!;
+
+            assertEquals("data" in imagePart, false);
+            assertEquals(imagePart, {
+                type: "attachment",
+                id: storedBlob.id,
+                name: "pixel.png",
+                mimeType: "image/png",
+                size: storedBlob.size,
+                url: `/api/ai/blobs/${storedBlob.id}`,
+            });
+            assertEquals(textPart.data, "hello attachment");
+
+            // Immediate LLM request still received the full image data URL.
+            assertEquals(capturedBodies.length, 1);
+            const firstTurnMessages = capturedBodies[0].messages as Array<{
+                role: string;
+                content: unknown;
+            }>;
+            const firstUserContent = firstTurnMessages.find((m) =>
+                m.role === "user"
+            )?.content as Array<{
+                type: string;
+                image_url?: { url: string };
+            }>;
+            assertEquals(
+                firstUserContent.some((b) =>
+                    b.type === "image_url" &&
+                    b.image_url?.url === PNG_1X1_DATA_URL
+                ),
+                true,
+            );
+
+            // Blob endpoint serves the persisted image cleanly.
+            const blobRes = await app.request(`/api/ai/blobs/${storedBlob.id}`);
+            assertEquals(blobRes.status, 200);
+            assertEquals(blobRes.headers.get("content-type"), "image/png");
+            const bytes = new Uint8Array(await blobRes.arrayBuffer());
+            assertEquals(bytes, PNG_1X1_BYTES);
+
+            // Second turn replays historical image payload from ai_blobs.
+            const followUp = await reqJson(app, "POST", "/api/ai/chat/stream", {
+                conversationId: meta.conversationId,
+                providerId: provider.id,
+                modelId: "model-vision-strip",
+                message: "Follow-up question",
+                historyEnabled: true,
+            });
+            assertEquals(followUp.status, 200);
+            await followUp.text();
+            assertEquals(capturedBodies.length, 2);
+            const secondTurnMessages = capturedBodies[1].messages as Array<{
+                role: string;
+                content: unknown;
+            }>;
+            const replayedUserContent = secondTurnMessages.find((m) =>
+                m.role === "user"
+            )?.content as Array<{
+                type: string;
+                image_url?: { url: string };
+            }>;
+            assertEquals(
+                replayedUserContent.some((b) =>
+                    b.type === "image_url" &&
+                    b.image_url?.url === PNG_1X1_DATA_URL
+                ),
+                true,
+            );
+        },
+    );
+});
+
+Deno.test("AI Route: disk-backed blobs stream with zero atob(), skip disk read on 304, support legacy inline fallback, and clean up disk on temp delete", async () => {
+    await withTempDir("ai_blob_route_", async (tempDir) => {
+        const blobStore = new AiBlobStore(join(tempDir, "ai-blobs"));
+        let streamOpens = 0;
+        const origOpenStream = blobStore.openStream.bind(blobStore);
+        blobStore.openStream = async (ref: string) => {
+            streamOpens++;
+            return await origOpenStream(ref);
+        };
+        const capturedBodies: Array<Record<string, unknown>> = [];
+        const mockFetch = createOpenAIMockFetch({
+            models: ["model-vision-disk"],
+            onChat: ({ body }) => {
+                capturedBodies.push(body);
+                return new Response(
+                    `${sseContent("disk ok")}${SSE_DONE}`,
+                    {
+                        status: 200,
+                        headers: { "Content-Type": "text/event-stream" },
+                    },
+                );
+            },
+        });
+
+        await withAiTestStore(async (store) => {
+            const { app, service } = buildRouteApp(
+                store,
+                TEST_USER,
+                mockFetch,
+                undefined,
+                blobStore,
+            );
+            const provider = await createTestProvider(service, "user-1");
+            const chatRes = await reqJson(app, "POST", "/api/ai/chat/stream", {
+                providerId: provider.id,
+                modelId: "model-vision-disk",
+                message: "Disk temp image",
+                historyEnabled: false,
+                attachments: [{
+                    id: "disk-img-1",
+                    name: "pixel.png",
+                    type: "image",
+                    mimeType: "image/png",
+                    data: PNG_1X1_DATA_URL,
+                }],
+            });
+            assertEquals(chatRes.status, 200);
+            const convId = (parseSseEvents(await chatRes.text())[0].data as {
+                conversationId: string;
+            }).conversationId;
+
+            const [storedBlob] = await store.read((db) =>
+                db.select().from(aiBlobs).where(
+                    eq(aiBlobs.conversationId, convId),
+                ).limit(1).all()
+            );
+            const expectedSha = await computeSha256Hex(PNG_1X1_BYTES);
+            assertEquals(storedBlob.data, null);
+            assertEquals(storedBlob.storageRef, `fs:${storedBlob.id}.bin`);
+            assertEquals(storedBlob.sha256, expectedSha);
+            assertEquals(storedBlob.size, PNG_1X1_BYTES.byteLength);
+            assertEquals(
+                await blobStore.listFiles(),
+                [`${storedBlob.id}.bin`],
+            );
+
+            // GET /api/ai/blobs/:id streams raw bytes with zero atob() calls.
+            const origAtob = globalThis.atob;
+            let atobCalls = 0;
+            globalThis.atob = (input: string) => {
+                atobCalls++;
+                return origAtob(input);
+            };
+            try {
+                streamOpens = 0;
+                const blob200 = await app.request(
+                    `/api/ai/blobs/${storedBlob.id}`,
+                );
+                assertEquals(blob200.status, 200);
+                assertEquals(blob200.headers.get("etag"), `"${expectedSha}"`);
+                assertEquals(
+                    blob200.headers.get("cache-control"),
+                    "private, no-cache",
+                );
+                assertEquals(
+                    new Uint8Array(await blob200.arrayBuffer()),
+                    PNG_1X1_BYTES,
+                );
+                assertEquals(atobCalls, 0);
+                assertEquals(streamOpens, 1);
+
+                // 304 skips openStream and does zero atob().
+                streamOpens = 0;
+                const blob304 = await app.request(
+                    `/api/ai/blobs/${storedBlob.id}`,
+                    { headers: { "if-none-match": `"${expectedSha}"` } },
+                );
+                assertEquals(blob304.status, 304);
+                assertEquals(blob304.headers.get("etag"), `"${expectedSha}"`);
+                assertEquals((await blob304.arrayBuffer()).byteLength, 0);
+                assertEquals(atobCalls, 0);
+                assertEquals(streamOpens, 0);
+            } finally {
+                globalThis.atob = origAtob;
+            }
+
+            // Deleting temporary conversation removes disk blob file (zero orphans).
+            assertEquals(
+                (await reqJson(
+                    app,
+                    "DELETE",
+                    `/api/ai/conversations/${convId}/temporary`,
+                )).status,
+                200,
+            );
+            assertEquals(await blobStore.listFiles(), []);
+
+            // Legacy inline fallback (storage_ref = NULL) serves 200, 304, and LLM replay.
+            const legacyConvId = "legacy-conv-1";
+            const legacyMsgId = "legacy-msg-1";
+            const legacyBlobId = "legacy-blob-1";
+            await store.run(async (db) => {
+                await db.insert(aiConversations).values({
+                    id: legacyConvId,
+                    userId: "user-1",
+                    title: "Legacy",
+                    historyEnabled: true,
+                    activeLeafMessageId: legacyMsgId,
+                    createdAt: 1,
+                    updatedAt: 1,
+                }).run();
+                await db.insert(aiBlobs).values({
+                    id: legacyBlobId,
+                    userId: "user-1",
+                    conversationId: legacyConvId,
+                    mimeType: "image/png",
+                    storageRef: null,
+                    sha256: null,
+                    data: PNG_1X1_DATA_URL,
+                    size: PNG_1X1_BYTES.byteLength,
+                    createdAt: 1,
+                }).run();
+                await db.insert(aiMessages).values({
+                    id: legacyMsgId,
+                    conversationId: legacyConvId,
+                    parentMessageId: null,
+                    role: "user",
+                    content: "old image",
+                    partsJson: JSON.stringify([{
+                        type: "attachment",
+                        id: legacyBlobId,
+                        name: "old.png",
+                        mimeType: "image/png",
+                        size: PNG_1X1_BYTES.byteLength,
+                        url: `/api/ai/blobs/${legacyBlobId}`,
+                    }]),
+                    status: "complete",
+                    createdAt: 1,
+                }).run();
+            });
+            const legacy200 = await app.request(
+                `/api/ai/blobs/${legacyBlobId}`,
+            );
+            assertEquals(legacy200.status, 200);
+            assertEquals(legacy200.headers.get("etag"), `"${legacyBlobId}"`);
+            assertEquals(
+                new Uint8Array(await legacy200.arrayBuffer()),
+                PNG_1X1_BYTES,
+            );
+            const legacy304 = await app.request(
+                `/api/ai/blobs/${legacyBlobId}`,
+                { headers: { "if-none-match": `"${legacyBlobId}"` } },
+            );
+            assertEquals(legacy304.status, 304);
+            assertEquals((await legacy304.arrayBuffer()).byteLength, 0);
+
+            const replayRes = await reqJson(app, "POST", "/api/ai/chat/stream", {
+                conversationId: legacyConvId,
+                providerId: provider.id,
+                modelId: "model-vision-disk",
+                message: "Replay legacy",
+                historyEnabled: true,
+            });
+            assertEquals(replayRes.status, 200);
+            await replayRes.text();
+            const replayMsgs = capturedBodies[1].messages as Array<{
+                role: string;
+                content: unknown;
+            }>;
+            const replayBlocks = replayMsgs.find((m) => m.role === "user")
+                ?.content as Array<{
+                type: string;
+                image_url?: { url: string };
+            }>;
+            assertEquals(
+                replayBlocks.some((b) =>
+                    b.type === "image_url" &&
+                    b.image_url?.url === PNG_1X1_DATA_URL
+                ),
+                true,
+            );
+        });
+    });
 });
 
 Deno.test("AI Logo candidates route validates model, styles, metadata lengths, auth, ownership, and image format", async () => {

@@ -1,3 +1,4 @@
+import type { HomeContinueDto } from "@shared/contracts.ts";
 import type {
     CreateDocumentInput,
     DocumentDto,
@@ -111,12 +112,12 @@ import type { NavigationIntent } from "./navigation-guards.tsx";
 import { errorMessage, openWebAppUrl, useAppState } from "./state.tsx";
 import { notifyTrashChange, subscribeTrashChanges } from "./trash-events.ts";
 
-import {
-    type AppSessionNavigation,
-    AppSessionProvider,
-    type AppSessionRouteIntent,
+import type {
+    AppSessionNavigation,
+    AppSessionRouteIntent,
 } from "../components/searcher/AppSessionProvider.tsx";
 import type { AppSessionOptions } from "../components/searcher/useAppSession.ts";
+import { useHomeLeaveGuard } from "./use-home-leave-guard.ts";
 import {
     AppFormDialog,
     type AppFormTarget,
@@ -196,6 +197,7 @@ export function DesktopHost(
     const { location, navigate, Link, active } = host;
     const {
         user,
+        authConfirmed,
         appearance,
         resolvedScheme,
         effectiveWallpaper,
@@ -206,6 +208,8 @@ export function DesktopHost(
         setAppearance,
         loadWebApps,
     } = useAppState();
+    const authConfirmedRef = useRef(authConfirmed);
+    authConfirmedRef.current = authConfirmed;
     const aiAvailable = aiModels.length > 0;
     const inlineAnswer = useInlineAnswer({ user, models: aiModels, active });
     const overlayActive = useEscapeLayerActive("overlay");
@@ -245,6 +249,12 @@ export function DesktopHost(
         "loading" | "ready" | "offline" | "error"
     >("loading");
     const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
+    const [notesLoadedUserId, setNotesLoadedUserId] = useState<string | null>(
+        null,
+    );
+    const [cachedContinue, setCachedContinue] = useState<
+        { owner: string; data: HomeContinueDto } | null
+    >(null);
     const [appsOwnerId, setAppsOwnerId] = useState<string | null>(null);
     const [reloadApps, setReloadApps] = useState(0);
     const ownsCurrentUserData = Boolean(user && appsOwnerId === user.id);
@@ -265,6 +275,12 @@ export function DesktopHost(
         dismissLayoutError: appLayout.dismissError,
     });
     const appSession = useRef<AppSessionNavigation | null>(null);
+    const [appSessionRevision, setAppSessionRevision] = useState(0);
+    const onAppSessionStateChange = useCallback(
+        () => setAppSessionRevision((v) => v + 1),
+        [],
+    );
+    const onRouteCommitted = useCallback(() => setAppForm(null), []);
     const [libraryState, dispatchLibrary] = useReducer(
         libraryReducer,
         initialLibraryState,
@@ -575,6 +591,8 @@ export function DesktopHost(
         setHomeNotes([]);
         setInboxNote(null);
         setLoadedUserId(null);
+        setNotesLoadedUserId(null);
+        setCachedContinue(null);
         setAppsOwnerId(user?.id ?? null);
         setAppsStatus("loading");
         setHomeNotesLoading(Boolean(user));
@@ -841,6 +859,16 @@ export function DesktopHost(
         },
         onClose: requestCloseAppForm,
     };
+    useHomeLeaveGuard({
+        sessionKey: appSessionOptions.sessionKey,
+        navigationRef: appSession,
+        revision: appSessionRevision,
+        onRouteBlocked,
+        onRouteCommitted,
+        isExternalDirty: isNoteDirty,
+        willDestroyContent: leavesLocation,
+        externalDestroysContent: discardsIdentity,
+    });
     useEffect(() => setEngine(appearance.engine), [appearance.engine]);
     useEffect(() => {
         void getLocal<Reachability>("reachability")
@@ -853,26 +881,63 @@ export function DesktopHost(
     useEffect(() => {
         if (!user) return;
         let active = true;
+        let appsResolved = false;
+        let appsHasSnapshot = false;
+        let notesResolved = false;
+        let notesHasSnapshot = false;
         const userId = user.id;
-        setAppsStatus("loading");
+        const isInitial = reloadApps === 0;
+        if (isInitial) setAppsStatus("loading");
+        const appsSnapshot = isInitial
+            ? readSnapshot<{ apps: ExtendedWebApp[]; groups: WebAppGroup[] }>(
+                userId,
+                OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
+            )
+            : Promise.resolve(null);
+        const notesSnapshot = isInitial
+            ? readSnapshot<HomeNoteItem[]>(
+                userId,
+                OFFLINE_SNAPSHOT_KEYS.HOME_NOTES,
+            )
+            : Promise.resolve(null);
+        if (isInitial) {
+            void appsSnapshot.then((cached) => {
+                if (
+                    !active || appsResolved || !cached ||
+                    !Array.isArray(cached.apps) || !Array.isArray(cached.groups)
+                ) return;
+                appsHasSnapshot = true;
+                setApps(cached.apps);
+                setGroups(cached.groups);
+                setAppsStatus("ready");
+            });
+            setHomeNotesLoading(true);
+            void notesSnapshot.then((cached) => {
+                if (!active || notesResolved || !Array.isArray(cached)) return;
+                notesHasSnapshot = true;
+                setHomeNotes(applyEditorDraft(cached));
+                setHomeNotesLoading(false);
+            });
+        }
         Promise.all([
-            loadWebApps({ force: reloadApps > 0 }),
+            loadWebApps({ force: !isInitial }),
             api<WebAppGroup[]>("/api/webapp-groups"),
         ]).then(([nextApps, nextGroups]) => {
+            appsResolved = true;
             if (!active) return;
             setApps(nextApps);
             setGroups(nextGroups);
             setLoadedUserId(userId);
             setAppsStatus("ready");
         }).catch(async (cause: unknown) => {
+            appsResolved = true;
             if (!active) return;
             if (!(cause instanceof ApiError)) {
-                const cached = await readSnapshot<
-                    { apps: ExtendedWebApp[]; groups: WebAppGroup[] }
-                >(
-                    userId,
-                    OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
-                );
+                if (appsHasSnapshot) {
+                    setAppsStatus("offline");
+                    return;
+                }
+                const cached = await appsSnapshot;
                 if (!active) return;
                 if (
                     cached && Array.isArray(cached.apps) &&
@@ -884,24 +949,44 @@ export function DesktopHost(
                     return;
                 }
             }
-            if (active) {
-                setAppsStatus("error");
-            }
+            setAppsStatus("error");
         });
-        setHomeNotesLoading(true);
         setHomeNotesError("");
         fetchInboxNote().then((doc) => {
             if (!active) return;
             setInboxNote(doc);
         }).catch(() => {});
-        fetchHomeNotesWithFallback(userId).then(({ items, fromSnapshot }) => {
+        fetchHomeNotesWithFallback(
+            authConfirmedRef.current ? userId : undefined,
+        ).then(({ items, fromSnapshot }) => {
+            notesResolved = true;
             if (!active) return;
             setHomeNotes(applyEditorDraft(items));
             if (fromSnapshot) {
                 setHomeNotesError("连接失败，已显示本地缓存");
+            } else {
+                setNotesLoadedUserId(userId);
             }
-        }).catch((cause: unknown) => {
-            if (active) setHomeNotesError(errorMessage(cause));
+        }).catch(async (cause: unknown) => {
+            notesResolved = true;
+            if (!active) return;
+            if (!(cause instanceof ApiError)) {
+                const cached = isInitial
+                    ? await notesSnapshot
+                    : await readSnapshot<HomeNoteItem[]>(
+                        userId,
+                        OFFLINE_SNAPSHOT_KEYS.HOME_NOTES,
+                    );
+                if (!active) return;
+                if (Array.isArray(cached)) {
+                    if (!notesHasSnapshot) {
+                        setHomeNotes(applyEditorDraft(cached));
+                    }
+                    setHomeNotesError("连接失败，已显示本地缓存");
+                    return;
+                }
+            }
+            setHomeNotesError(errorMessage(cause));
         }).finally(() => {
             if (active) setHomeNotesLoading(false);
         });
@@ -927,8 +1012,8 @@ export function DesktopHost(
 
     useEffect(() => {
         if (
-            user && ownsCurrentUserData && loadedUserId === user.id &&
-            appsStatus === "ready"
+            user && authConfirmed && ownsCurrentUserData &&
+            loadedUserId === user.id && appsStatus === "ready"
         ) {
             void writeSnapshot(user.id, OFFLINE_SNAPSHOT_KEYS.WEBAPPS, {
                 apps,
@@ -937,6 +1022,7 @@ export function DesktopHost(
         }
     }, [
         user?.id,
+        authConfirmed,
         ownsCurrentUserData,
         loadedUserId,
         appsStatus,
@@ -945,7 +1031,8 @@ export function DesktopHost(
     ]);
     useEffect(() => {
         if (
-            user && ownsCurrentUserData && !notesLoading && !notesError
+            user && authConfirmed && ownsCurrentUserData &&
+            notesLoadedUserId === user.id && !notesLoading && !notesError
         ) {
             void writeSnapshot(
                 user.id,
@@ -953,7 +1040,15 @@ export function DesktopHost(
                 homeNotes,
             );
         }
-    }, [user?.id, ownsCurrentUserData, homeNotes, notesLoading, notesError]);
+    }, [
+        user?.id,
+        authConfirmed,
+        ownsCurrentUserData,
+        notesLoadedUserId,
+        homeNotes,
+        notesLoading,
+        notesError,
+    ]);
     useEffect(() => {
         if (
             !user || !ownsCurrentUserData || notesLoading ||
@@ -995,13 +1090,35 @@ export function DesktopHost(
         });
     }, [authSession, user?.id, ownsCurrentUserData, notesLoading, appsStatus]);
     const showContinue = Boolean(user) && appearance.showHomeContinue;
-    const continueCandidates = useHomeContinue({
+    const liveContinue = useHomeContinue({
         userId: user?.id ?? null,
         enabled: showContinue,
         events: authSession.documentEvents,
         // Closing the workspace may have changed what to continue.
         refreshKey: libraryState.selection,
     });
+    useEffect(() => {
+        if (!user || !showContinue) return;
+        let active = true;
+        const userId = user.id;
+        void readSnapshot<HomeContinueDto>(userId, "home-continue").then(
+            (data) => {
+                if (active && data) setCachedContinue({ owner: userId, data });
+            },
+        );
+        return () => {
+            active = false;
+        };
+    }, [user?.id, showContinue]);
+    useEffect(() => {
+        if (user && authConfirmed && liveContinue) {
+            void writeSnapshot(user.id, "home-continue", liveContinue);
+        }
+    }, [user?.id, authConfirmed, liveContinue]);
+    const continueCandidates = liveContinue ??
+        (user && showContinue && cachedContinue?.owner === user.id
+            ? cachedContinue.data
+            : null);
 
     async function checkConnections() {
         setIsCheckingConnections(true);
@@ -1265,7 +1382,12 @@ export function DesktopHost(
                 () => void setAppearance({ theme: target.theme }),
             );
         } else if (target.type === "route") {
-            navigate(target.to, { viewTransition: true });
+            navigate(
+                target.to,
+                /^\/(admin|login|register|share|account)(\/|$)/.test(target.to)
+                    ? { viewTransition: true }
+                    : undefined,
+            );
         } else if (target.type === "library") {
             navigate("/?view=notes");
         } else if (target.type === "apps") {
@@ -1619,98 +1741,90 @@ export function DesktopHost(
     );
     return (
         <PageHostProvider host={host}>
-            <AppSessionProvider
-                options={appSessionOptions}
-                navigationRef={appSession}
-                onRouteBlocked={onRouteBlocked}
-                onRouteCommitted={() => setAppForm(null)}
-                isExternalDirty={isNoteDirty}
-                willDestroyContent={leavesLocation}
-                externalDestroysContent={discardsIdentity}
-            >
-                <PageShell archetype="search" className="home">
-                    {host.active && <h1 className="sr-only">Searcher</h1>}
-                    <StatusBanner
-                        tone="error"
-                        presentation="floating"
-                        open={Boolean(error)}
+            <PageShell archetype="search" className="home">
+                {host.active && <h1 className="sr-only">Searcher</h1>}
+                <StatusBanner
+                    tone="error"
+                    presentation="floating"
+                    open={Boolean(error)}
+                >
+                    <span>{error}</span>
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="关闭错误提示"
+                        onClick={() => setError("")}
                     >
-                        <span>{error}</span>
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label="关闭错误提示"
-                            onClick={() => setError("")}
-                        >
-                            <X size="1em" className="icon-md" />
-                        </Button>
-                    </StatusBanner>
-                    <ZenLayout
-                        user={user}
-                        engine={engine}
-                        setEngine={setEngine}
-                        reachability={reachability}
-                        isCheckingConnections={isCheckingConnections}
-                        onCheckConnections={checkConnections}
-                        search={search}
-                        apps={currentApps}
-                        groups={currentGroups}
-                        homeNotes={currentNotes}
-                        inboxNote={ownsCurrentUserData ? inboxNote : null}
-                        notesLoading={currentNotesLoading}
-                        onTaskDocumentUpdated={(doc) =>
-                            applyServerHomeNote(doc.id, doc, true)}
-                        openApp={openApp}
-                        openFolder={openAppFolder}
-                        openNote={(paper, origin) =>
-                            openDocument(paper.id, origin)}
-                        deleteNote={deleteNote}
-                        updateNote={updateNote}
-                        reorderNotes={reorderNotes}
-                        toggleTask={toggleTask}
-                        openLibrary={(request, origin) => {
-                            if (request === "notes") {
-                                const rect = rectFromElement(origin);
-                                if (rect) {
-                                    windowManager?.recordOrigin("notes", rect);
-                                }
-                            }
-                            requestLibraryEntry(request);
-                        }}
-                        openDocument={openDocument}
-                        onOpenConversationOrigin={(origin) => {
+                        <X size="1em" className="icon-md" />
+                    </Button>
+                </StatusBanner>
+                <ZenLayout
+                    user={user}
+                    engine={engine}
+                    setEngine={setEngine}
+                    reachability={reachability}
+                    isCheckingConnections={isCheckingConnections}
+                    onCheckConnections={checkConnections}
+                    search={search}
+                    apps={currentApps}
+                    groups={currentGroups}
+                    homeNotes={currentNotes}
+                    inboxNote={ownsCurrentUserData ? inboxNote : null}
+                    notesLoading={currentNotesLoading}
+                    onTaskDocumentUpdated={(doc) =>
+                        applyServerHomeNote(doc.id, doc, true)}
+                    openApp={openApp}
+                    openFolder={openAppFolder}
+                    openNote={(paper, origin) => openDocument(paper.id, origin)}
+                    deleteNote={deleteNote}
+                    updateNote={updateNote}
+                    reorderNotes={reorderNotes}
+                    toggleTask={toggleTask}
+                    openLibrary={(request, origin) => {
+                        if (request === "notes") {
                             const rect = rectFromElement(origin);
                             if (rect) {
-                                windowManager?.recordOrigin("ai", rect);
+                                windowManager?.recordOrigin("notes", rect);
                             }
-                        }}
-                        aiAvailable={aiAvailable}
-                        inlineAnswer={inlineAnswer}
-                        onSearchCommand={runSearchCommand}
-                        onCapture={(text) =>
-                            captureNote({ title: null, body: text })}
-                        appearance={appearance}
-                        scheme={resolvedScheme}
-                        wallpaper={wallpaper}
-                        showContinue={showContinue}
-                        continueCandidates={continueCandidates}
-                        viewport={home}
+                        }
+                        requestLibraryEntry(request);
+                    }}
+                    openDocument={openDocument}
+                    onOpenConversationOrigin={(origin) => {
+                        const rect = rectFromElement(origin);
+                        if (rect) {
+                            windowManager?.recordOrigin("ai", rect);
+                        }
+                    }}
+                    aiAvailable={aiAvailable}
+                    inlineAnswer={inlineAnswer}
+                    onSearchCommand={runSearchCommand}
+                    onCapture={(text) =>
+                        captureNote({ title: null, body: text })}
+                    appearance={appearance}
+                    scheme={resolvedScheme}
+                    wallpaper={wallpaper}
+                    showContinue={showContinue}
+                    continueCandidates={continueCandidates}
+                    viewport={home}
+                />
+                {renderLibraryWindow("apps")}
+                {renderLibraryWindow("notes")}
+                <WindowSurfaceProvider
+                    value={visibleLibrarySurface("apps")}
+                >
+                    <AppFormDialog
+                        target={user && ownsCurrentUserData ? appForm : null}
+                        onRequestClose={requestCloseAppForm}
+                        sessionOptions={appSessionOptions}
+                        navigationRef={appSession}
+                        onStateChange={onAppSessionStateChange}
                     />
-                    {renderLibraryWindow("apps")}
-                    {renderLibraryWindow("notes")}
-                    <WindowSurfaceProvider
-                        value={visibleLibrarySurface("apps")}
-                    >
-                        <AppFormDialog
-                            target={user && ownsCurrentUserData ? appForm : null}
-                            onRequestClose={requestCloseAppForm}
-                        />
-                    </WindowSurfaceProvider>
-                    {undoFeedback}
-                    {taskConflictFeedback}
-                    {confirmDialog}
-                </PageShell>
-            </AppSessionProvider>
+                </WindowSurfaceProvider>
+                {undoFeedback}
+                {taskConflictFeedback}
+                {confirmDialog}
+            </PageShell>
         </PageHostProvider>
     );
 }

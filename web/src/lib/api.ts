@@ -8,7 +8,39 @@ export class ApiError extends Error {
         super(message);
     }
 }
+export class SessionConfirmGate {
+    #p: Promise<boolean> | null = null;
+    #r: ((ok: boolean) => void) | null = null;
+    hold(): void {
+        this.#p ??= new Promise<boolean>((resolve) => {
+            this.#r = resolve;
+        });
+    }
+    resolve(ok: boolean): void {
+        const resolve = this.#r;
+        this.#p = this.#r = null;
+        resolve?.(ok);
+    }
+    isHeld(): boolean {
+        return this.#p !== null;
+    }
+    wait(): Promise<boolean> {
+        return this.#p ?? Promise.resolve(true);
+    }
+}
+export const sessionConfirmGate = new SessionConfirmGate();
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const method = (init.method ?? "GET").toUpperCase();
+    if (
+        sessionConfirmGate.isHeld() &&
+        method !== "GET" && method !== "HEAD" &&
+        path.startsWith("/api/") && !path.startsWith("/api/auth/")
+    ) {
+        if (!(await sessionConfirmGate.wait())) {
+            throw new ApiError(401, "未登录");
+        }
+        init.signal?.throwIfAborted();
+    }
     const headers = new Headers(init.headers);
     if (typeof init.body === "string" && !headers.has("Content-Type")) {
         headers.set("Content-Type", "application/json");
@@ -23,6 +55,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
             ? await response.json()
             : undefined;
     if (response.status === 401) {
+        sessionConfirmGate.resolve(false);
         globalThis.dispatchEvent(new Event("searcher:auth-expired"));
     }
     if (!response.ok || !result?.status) {

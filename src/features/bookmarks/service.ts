@@ -205,7 +205,7 @@ export class BookmarksService {
             groupId?: string | null;
         } = {},
     ): Promise<WebAppDto[]> {
-        return await this.store.run(async (db) => {
+        return await this.store.read(async (db) => {
             const conditions = [eq(webapps.userId, userId)];
             if (!options.includeDeleted) {
                 conditions.push(isNull(webapps.deletedAt));
@@ -245,7 +245,7 @@ export class BookmarksService {
         const urlHas = (term: string) =>
             sql`instr(lower(${webapps.url}), lower(${term})) > 0`;
         const whole = terms.join(" ");
-        return await this.store.run(async (db) => {
+        return await this.store.read(async (db) => {
             const rows = await db
                 .select()
                 .from(webapps)
@@ -273,7 +273,7 @@ export class BookmarksService {
     }
 
     async getWebAppById(userId: string, id: string): Promise<WebAppDto> {
-        return await this.store.run(async (db) =>
+        return await this.store.read(async (db) =>
             this.toWebAppDto(await this.requireWebApp(db, userId, id))
         );
     }
@@ -462,7 +462,7 @@ export class BookmarksService {
     // --- WebApp Groups ---
 
     async listGroups(userId: string): Promise<WebAppGroupDto[]> {
-        return await this.store.run(async (db) =>
+        return await this.store.read(async (db) =>
             await db
                 .select()
                 .from(webappGroups)

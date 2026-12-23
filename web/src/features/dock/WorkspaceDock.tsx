@@ -1,5 +1,4 @@
 import {
-    type ButtonHTMLAttributes,
     type CSSProperties,
     type KeyboardEvent as ReactKeyboardEvent,
     type MouseEvent as ReactMouseEvent,
@@ -12,6 +11,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
     AlertCircle,
@@ -29,27 +29,6 @@ import {
     SlidersHorizontal,
     SquareArrowOutUpRight,
 } from "lucide-react";
-import {
-    closestCenter,
-    DndContext,
-    type DragEndEvent,
-    KeyboardSensor,
-    MouseSensor,
-    TouchSensor,
-    useSensor,
-    useSensors,
-} from "@dnd-kit/core";
-import { keyboardDragAccessibility } from "../../components/searcher/drag-accessibility.ts";
-import { getSortableTransition } from "../../components/searcher/drag-motion.ts";
-import {
-    arrayMove,
-    horizontalListSortingStrategy,
-    SortableContext,
-    sortableKeyboardCoordinates,
-    useSortable,
-    verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import {
     type DockBallSide,
     type DockEdge,
@@ -90,16 +69,42 @@ import {
     canTriggerDockFocusShortcut,
     resolveDockRouteFlags,
 } from "./dock-shortcut.ts";
+import {
+    captureDockFocusTarget,
+    type DockFocusTarget,
+    findDockFocusable,
+    LazyChunkLoader,
+    moveArrayItem,
+} from "./dock-dnd-loader.ts";
 import { computeMobileSystemGroupWidth } from "./mobile-dock-layout.ts";
+import type {
+    DockDragEndDetail,
+    DockItemButtonProps,
+    WorkspaceDockDndPrimitives,
+} from "./WorkspaceDockDnd.tsx";
 import "./dock.css";
 
 const TOUCH_HOLD_MS = 250;
 const TOUCH_TOLERANCE = 8;
 const COMPAT_MOUSE_WINDOW_MS = 500;
+const IDLE_DND_LOAD_TIMEOUT_MS = 1500;
+const FALLBACK_DND_LOAD_DELAY_MS = 200;
 const DOCK_ITEM_SELECTOR =
     "button[data-dock-id], button[data-dock-app-id], button[data-dock-action], button.dock-item--error";
 /** One arrow press moves the collapsed ball this share of its vertical range. */
 const BALL_KEY_STEP = 0.05;
+
+interface IdleScheduler {
+    requestIdleCallback?: (
+        callback: () => void,
+        options?: { timeout?: number },
+    ) => number;
+    cancelIdleCallback?: (handle: number) => void;
+}
+
+const defaultDockDndLoader = new LazyChunkLoader<WorkspaceDockDndPrimitives>(
+    () => import("./WorkspaceDockDnd.tsx").then((mod) => mod.dockDndPrimitives),
+);
 
 const OPPOSITE_SIDE: Record<DockEdge, DockEdge> = {
     bottom: "top",
@@ -158,7 +163,7 @@ function reorderInOrder<T>(
     const from = order.indexOf(fromId);
     const to = order.indexOf(toId);
     if (from !== -1 && to !== -1 && from !== to) {
-        void persist(arrayMove([...order], from, to));
+        void persist(moveArrayItem(order, from, to));
     }
 }
 
@@ -183,12 +188,14 @@ function useDockGroupOverflow(
         itemCount,
         vertical,
         trackVertical,
+        remountKey,
         onOverflowChange,
     }: {
         enabled: boolean;
         itemCount: number;
         vertical: boolean;
         trackVertical: boolean;
+        remountKey?: boolean;
         onOverflowChange?: (overflowing: boolean) => void;
     },
 ) {
@@ -238,7 +245,15 @@ function useDockGroupOverflow(
             group.removeEventListener("scroll", markEdges);
             if (!vertical) group.removeEventListener("wheel", onWheel);
         };
-    }, [ref, enabled, itemCount, vertical, trackVertical, onOverflowChange]);
+    }, [
+        ref,
+        enabled,
+        itemCount,
+        vertical,
+        trackVertical,
+        remountKey,
+        onOverflowChange,
+    ]);
 }
 
 function DockMoveMenuItems({
@@ -291,52 +306,26 @@ type DockItem =
 type DockItemMenu = DockItem & { anchor: HTMLElement; touch: boolean };
 type OptionsMenuAnchor = HTMLElement | { x: number; y: number } | null;
 
-function SortableDockItem({
-    sortableId,
+function DockStaticItem({
     className,
     tooltipText,
     tooltipSide,
     buttonProps,
     children,
 }: {
-    sortableId: string;
     className: string;
     tooltipText: string;
     tooltipSide: DockEdge;
-    buttonProps: ButtonHTMLAttributes<HTMLButtonElement> & {
-        "data-dock-id"?: DockSystemId;
-        "data-dock-app-id"?: string;
-        "data-active"?: string;
-        "data-window-status"?: "visible" | "minimized";
-        "data-capture-pulse"?: "a" | "b";
-    };
+    buttonProps: DockItemButtonProps;
     children: ReactNode;
 }) {
-    const {
-        attributes,
-        listeners,
-        setNodeRef,
-        transform,
-        transition,
-        isDragging,
-    } = useSortable({ id: sortableId, transition: getSortableTransition() });
-
     return (
         <Tooltip>
             <TooltipTrigger
                 render={
                     <button
-                        ref={setNodeRef}
-                        style={{
-                            transform: CSS.Transform.toString(transform),
-                            transition,
-                        }}
-                        {...attributes}
-                        {...listeners}
                         type="button"
-                        className={`${className}${
-                            isDragging ? " is-dragging" : ""
-                        }`}
+                        className={className}
                         {...buttonProps}
                     >
                         {children}
@@ -350,13 +339,14 @@ function SortableDockItem({
     );
 }
 
-function SortableSystemItem({
+function DockSystemItem({
     id,
     isActive,
     windowStatus,
     aiDisabled,
     tooltipSide,
     capturePulse,
+    SortableItem,
     onClick,
     onContextMenu,
 }: {
@@ -366,6 +356,7 @@ function SortableSystemItem({
     aiDisabled: boolean;
     tooltipSide: DockEdge;
     capturePulse?: "a" | "b";
+    SortableItem: WorkspaceDockDndPrimitives["SortableItem"] | null;
     onClick: () => void;
     onContextMenu: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
@@ -381,64 +372,115 @@ function SortableSystemItem({
                 : "已打开"
         }）`
         : label;
-
-    return (
-        <SortableDockItem
-            sortableId={`system:${id}`}
-            className="dock-item dock-item--system ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]"
-            tooltipText={tooltipText}
-            tooltipSide={tooltipSide}
-            buttonProps={{
-                "data-dock-id": id,
-                "data-active": isActive ? "true" : undefined,
-                "data-window-status": windowStatus,
-                "data-capture-pulse": capturePulse,
-                "aria-current": isActive ? "page" : undefined,
-                "aria-label": windowStatus ? tooltipText : label,
-                onPointerEnter: id === "ai" ? preloadAskWindow : undefined,
-                onFocus: id === "ai" ? preloadAskWindow : undefined,
-                onClick,
-                onContextMenu,
-            }}
-        >
+    const className =
+        "dock-item dock-item--system ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]";
+    const buttonProps: DockItemButtonProps = {
+        "data-dock-id": id,
+        "data-active": isActive ? "true" : undefined,
+        "data-window-status": windowStatus,
+        "data-capture-pulse": capturePulse,
+        "aria-current": isActive ? "page" : undefined,
+        "aria-label": windowStatus ? tooltipText : label,
+        onPointerEnter: id === "ai" ? preloadAskWindow : undefined,
+        onFocus: id === "ai" ? preloadAskWindow : undefined,
+        onClick,
+        onContextMenu,
+    };
+    const content = (
+        <>
             <MenuIcon icon={icon} className="icon-lg" strokeWidth={1.75} />
             <span className="sr-only">{label}</span>
-        </SortableDockItem>
+        </>
+    );
+
+    if (SortableItem) {
+        return (
+            <SortableItem
+                sortableId={`system:${id}`}
+                className={className}
+                tooltipText={tooltipText}
+                tooltipSide={tooltipSide}
+                buttonProps={buttonProps}
+            >
+                {content}
+            </SortableItem>
+        );
+    }
+
+    return (
+        <DockStaticItem
+            className={className}
+            tooltipText={tooltipText}
+            tooltipSide={tooltipSide}
+            buttonProps={buttonProps}
+        >
+            {content}
+        </DockStaticItem>
     );
 }
 
-function SortableAppItem({
+function DockAppItem({
     app,
     tooltipSide,
+    SortableItem,
     onOpen,
     onContextMenu,
 }: {
     app: ExtendedWebApp;
     tooltipSide: DockEdge;
+    SortableItem: WorkspaceDockDndPrimitives["SortableItem"] | null;
     onOpen: (app: ExtendedWebApp) => void;
     onContextMenu: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
-    return (
-        <SortableDockItem
-            sortableId={`app:${app.id}`}
-            className="dock-item dock-item--app ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]"
-            tooltipText={app.name}
-            tooltipSide={tooltipSide}
-            buttonProps={{
-                "data-dock-app-id": app.id,
-                "aria-label": app.name,
-                onClick: () => onOpen(app),
-                onContextMenu,
-            }}
-        >
+    const className =
+        "dock-item dock-item--app ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]";
+    const buttonProps: DockItemButtonProps = {
+        "data-dock-app-id": app.id,
+        "aria-label": app.name,
+        onClick: () => onOpen(app),
+        onContextMenu,
+    };
+    const content = (
+        <>
             <WebAppGlyph app={app} variant="dock" className="dock-glyph" />
             <span className="sr-only">{app.name}</span>
-        </SortableDockItem>
+        </>
+    );
+
+    if (SortableItem) {
+        return (
+            <SortableItem
+                sortableId={`app:${app.id}`}
+                className={className}
+                tooltipText={app.name}
+                tooltipSide={tooltipSide}
+                buttonProps={buttonProps}
+            >
+                {content}
+            </SortableItem>
+        );
+    }
+
+    return (
+        <DockStaticItem
+            className={className}
+            tooltipText={app.name}
+            tooltipSide={tooltipSide}
+            buttonProps={buttonProps}
+        >
+            {content}
+        </DockStaticItem>
     );
 }
 
 export function WorkspaceDock(
-    { aiAvailable = true }: { aiAvailable?: boolean },
+    {
+        aiAvailable = true,
+        dndLoader = defaultDockDndLoader,
+    }: {
+        aiAvailable?: boolean;
+        dndLoader?: LazyChunkLoader<WorkspaceDockDndPrimitives>;
+    },
 ): ReactNode {
     const { user, appearance } = useAppState();
     const location = useLocation();
@@ -470,6 +512,21 @@ export function WorkspaceDock(
     const [ballMenuOpen, setBallMenuOpen] = useState(false);
     const [autoHidden, setAutoHidden] = useState(false);
     const [notesCapturePulse, setNotesCapturePulse] = useState(0);
+    const [loadedDnd, setLoadedDnd] = useState<
+        WorkspaceDockDndPrimitives | null
+    >(() => dndLoader.getCached());
+    const [dndActive, setDndActive] = useState<boolean>(
+        () => dndLoader.getCached() !== null,
+    );
+    const loadedDndRef = useRef<WorkspaceDockDndPrimitives | null>(loadedDnd);
+    loadedDndRef.current = loadedDnd;
+    const dndActiveRef = useRef(dndActive);
+    dndActiveRef.current = dndActive;
+    const mountedRef = useRef(true);
+    const pendingFocusTargetRef = useRef<DockFocusTarget>(null);
+    const pendingDndSwapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
     const notesCaptureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
         null,
     );
@@ -479,6 +536,8 @@ export function WorkspaceDock(
     const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const barHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const barHoldStartRef = useRef<{ x: number; y: number } | null>(null);
+    const itemHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const itemHoldStartRef = useRef<{ x: number; y: number } | null>(null);
     const touchActiveRef = useRef(false);
     const multipleTouchRef = useRef(false);
     const touchContextDeadlineRef = useRef(0);
@@ -545,7 +604,20 @@ export function WorkspaceDock(
         barHoldStartRef.current = null;
     }, []);
 
-    useEffect(() => clearBarHoldTimer, [clearBarHoldTimer]);
+    const clearItemHoldTimer = useCallback(() => {
+        if (itemHoldTimerRef.current !== null) {
+            clearTimeout(itemHoldTimerRef.current);
+            itemHoldTimerRef.current = null;
+        }
+        itemHoldStartRef.current = null;
+    }, []);
+
+    const clearHoldTimers = useCallback(() => {
+        clearBarHoldTimer();
+        clearItemHoldTimer();
+    }, [clearBarHoldTimer, clearItemHoldTimer]);
+
+    useEffect(() => clearHoldTimers, [clearHoldTimers]);
 
     // Mobile visualViewport keyboard detection
     useEffect(() => {
@@ -587,12 +659,52 @@ export function WorkspaceDock(
     const effectiveAutoHide = !isMobile && layout.autoHide && !isCollapsed;
     const keepDockRevealed = optionsMenuOpen || Boolean(itemMenu) ||
         isDraggingItem || Boolean(error);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            if (pendingDndSwapTimerRef.current !== null) {
+                clearTimeout(pendingDndSwapTimerRef.current);
+                pendingDndSwapTimerRef.current = null;
+            }
+        };
+    }, []);
+
+    const requestDockDnd = useCallback(() => {
+        if (loadedDndRef.current) return;
+        const cached = dndLoader.getCached();
+        if (cached) {
+            setLoadedDnd(cached);
+            return;
+        }
+        void dndLoader.load().then(
+            (primitives) => {
+                if (mountedRef.current) setLoadedDnd(primitives);
+            },
+            () => {
+                // Keep static dock functional if lazy DnD chunk fails to load.
+            },
+        );
+    }, [dndLoader]);
+
     const barPresence = usePresence<HTMLElement>(isMounted && !isCollapsed);
     const ballPresence = usePresence<HTMLButtonElement>(
         isMounted && isCollapsed,
     );
     const systemGroupRef = useRef<HTMLDivElement | null>(null);
     const appsGroupRef = useRef<HTMLDivElement | null>(null);
+    const [systemGroupEl, setSystemGroupEl] = useState<HTMLDivElement | null>(
+        null,
+    );
+    const [appsGroupEl, setAppsGroupEl] = useState<HTMLDivElement | null>(null);
+    const setSystemGroupRef = useCallback((el: HTMLDivElement | null) => {
+        systemGroupRef.current = el;
+        setSystemGroupEl((prev) => (prev === el ? prev : el));
+    }, []);
+    const setAppsGroupRef = useCallback((el: HTMLDivElement | null) => {
+        appsGroupRef.current = el;
+        setAppsGroupEl((prev) => (prev === el ? prev : el));
+    }, []);
 
     const clearHideTimer = useCallback(() => {
         if (hideTimerRef.current !== null) {
@@ -785,18 +897,21 @@ export function WorkspaceDock(
         visibleSystemIds.length,
         pinnedApps.length,
         hasError,
+        dndActive,
     ]);
     useDockGroupOverflow(systemGroupRef, {
         enabled: barPresence.mounted,
         itemCount: visibleSystemIds.length,
         vertical,
         trackVertical: false,
+        remountKey: dndActive,
     });
     useDockGroupOverflow(appsGroupRef, {
         enabled: barPresence.mounted,
         itemCount: pinnedApps.length,
         vertical,
         trackVertical: true,
+        remountKey: dndActive,
         onOverflowChange: setAppsOverflowing,
     });
 
@@ -948,26 +1063,6 @@ export function WorkspaceDock(
         revealDock,
     ]);
 
-    // dnd-kit sensors configuration
-    const sensors = useSensors(
-        useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
-        useSensor(TouchSensor, {
-            activationConstraint: {
-                delay: TOUCH_HOLD_MS,
-                tolerance: TOUCH_TOLERANCE,
-            },
-        }),
-        useSensor(KeyboardSensor, {
-            // Enter stays a click so keyboard users can activate entries.
-            keyboardCodes: {
-                start: ["Space"],
-                cancel: ["Escape"],
-                end: ["Space"],
-            },
-            coordinateGetter: sortableKeyboardCoordinates,
-        }),
-    );
-
     // Navigation handler
     const handleSystemNavigate = useCallback((id: DockSystemId) => {
         if (id === "home") {
@@ -1034,18 +1129,17 @@ export function WorkspaceDock(
         [visibleSystemIds, preferences.systemOrder, setSystemOrder],
     );
 
-    const handleDragEnd = useCallback((event: DragEndEvent) => {
-        const { active, over } = event;
-        const activeItem = parseDockSortableId(String(active.id));
-        const isTouch = event.activatorEvent.type === "touchstart";
+    const handleDragEnd = useCallback((detail: DockDragEndDetail) => {
+        const activeItem = parseDockSortableId(detail.activeId);
+        const isTouch = detail.activatorEventType === "touchstart";
         if (isTouch) suppressTouchMouseRef.current = true;
         if (
             isTouch &&
             !multipleTouchRef.current &&
             !touchMovedRef.current &&
-            Math.hypot(event.delta.x, event.delta.y) < TOUCH_TOLERANCE
+            Math.hypot(detail.delta.x, detail.delta.y) < TOUCH_TOLERANCE
         ) {
-            const target = event.activatorEvent.target;
+            const target = detail.activatorEventTarget;
             const anchor = target instanceof Element
                 ? target.closest("button")
                 : null;
@@ -1056,9 +1150,11 @@ export function WorkspaceDock(
         }
         if (
             (isTouch && multipleTouchRef.current) ||
-            !over || active.id === over.id || !activeItem
+            !detail.overId ||
+            detail.activeId === detail.overId ||
+            !activeItem
         ) return;
-        const overItem = parseDockSortableId(String(over.id));
+        const overItem = parseDockSortableId(detail.overId);
         if (!overItem || overItem.kind !== activeItem.kind) return;
 
         if (activeItem.kind === "system" && overItem.kind === "system") {
@@ -1082,6 +1178,26 @@ export function WorkspaceDock(
         setSystemOrder,
         setAppOrder,
     ]);
+
+    const handleDndStart = useCallback(() => {
+        touchMovedRef.current = false;
+        setIsDraggingItem(true);
+    }, []);
+
+    const handleDndMove = useCallback((delta: { x: number; y: number }) => {
+        if (Math.hypot(delta.x, delta.y) >= TOUCH_TOLERANCE) {
+            touchMovedRef.current = true;
+        }
+    }, []);
+
+    const handleDndCancel = useCallback(() => {
+        setIsDraggingItem(false);
+    }, []);
+
+    const handleDndEnd = useCallback((detail: DockDragEndDetail) => {
+        setIsDraggingItem(false);
+        handleDragEnd(detail);
+    }, [handleDragEnd]);
 
     // Collapsed floating ball real-time drag state
     const [ballDragState, setBallDragState] = useState<
@@ -1210,6 +1326,74 @@ export function WorkspaceDock(
         setLayout(next);
     };
 
+    // Load lazy DnD chunk during idle time when dock bar is mounted.
+    useEffect(() => {
+        if (!barPresence.mounted || loadedDnd) return;
+        const scheduler = globalThis as typeof globalThis & IdleScheduler;
+        if (typeof scheduler.requestIdleCallback === "function") {
+            const handle = scheduler.requestIdleCallback(requestDockDnd, {
+                timeout: IDLE_DND_LOAD_TIMEOUT_MS,
+            });
+            return () => scheduler.cancelIdleCallback?.(handle);
+        }
+        const timer = setTimeout(requestDockDnd, FALLBACK_DND_LOAD_DELAY_MS);
+        return () => clearTimeout(timer);
+    }, [barPresence.mounted, loadedDnd, requestDockDnd]);
+
+    const swapBlockedRef = useRef(false);
+    swapBlockedRef.current = !barPresence.mounted ||
+        barPresence.ending ||
+        itemMenu !== null ||
+        optionsMenuOpen ||
+        isDraggingItem ||
+        Boolean(ballDragState?.isDragging);
+
+    const activateDndIfSafe = useCallback(() => {
+        if (
+            !loadedDndRef.current ||
+            dndActiveRef.current ||
+            swapBlockedRef.current ||
+            touchActiveRef.current
+        ) return;
+        pendingFocusTargetRef.current = captureDockFocusTarget(
+            barPresence.ref.current,
+            document.activeElement,
+        );
+        setDndActive(true);
+    }, [barPresence.ref]);
+
+    useEffect(() => {
+        if (loadedDnd && !dndActive) activateDndIfSafe();
+    }, [
+        loadedDnd,
+        dndActive,
+        barPresence.mounted,
+        barPresence.ending,
+        itemMenu,
+        optionsMenuOpen,
+        isDraggingItem,
+        ballDragState?.isDragging,
+        activateDndIfSafe,
+    ]);
+
+    const scheduleDndSwapAfterTouch = useCallback(() => {
+        if (!loadedDndRef.current || dndActiveRef.current) return;
+        if (pendingDndSwapTimerRef.current !== null) {
+            clearTimeout(pendingDndSwapTimerRef.current);
+        }
+        pendingDndSwapTimerRef.current = setTimeout(() => {
+            pendingDndSwapTimerRef.current = null;
+            activateDndIfSafe();
+        }, 0);
+    }, [activateDndIfSafe]);
+
+    useLayoutEffect(() => {
+        if (!dndActive || !pendingFocusTargetRef.current) return;
+        const target = pendingFocusTargetRef.current;
+        pendingFocusTargetRef.current = null;
+        findDockFocusable(barPresence.ref.current, target)?.focus();
+    }, [dndActive, barPresence.ref]);
+
     if (!barPresence.mounted && !ballPresence.mounted) return null;
 
     const topRatio = Math.max(0, Math.min(1, layout.ballY ?? 0.5));
@@ -1223,9 +1407,17 @@ export function WorkspaceDock(
             top: `calc(var(--dock-ball-inset-top) + (100dvh - var(--dock-ball-inset-top) - var(--dock-ball-inset-bottom)) * ${topRatio})`,
         };
 
-    const sortableStrategy = vertical
-        ? verticalListSortingStrategy
-        : horizontalListSortingStrategy;
+    const activeDnd = dndActive && loadedDnd ? loadedDnd : null;
+    const SortableGroup = activeDnd?.SortableGroup ?? null;
+    const SortableItem = activeDnd?.SortableItem ?? null;
+    const DndWrapper = activeDnd?.DndWrapper ?? null;
+    const useSystemPortal = Boolean(
+        DndWrapper && SortableGroup && systemGroupEl &&
+            visibleSystemIds.length > 0,
+    );
+    const useAppsPortal = Boolean(
+        DndWrapper && SortableGroup && appsGroupEl && pinnedApps.length > 0,
+    );
     const menuApp = itemMenu?.kind === "app"
         ? pinnedApps.find((app) => app.id === itemMenu.id)
         : undefined;
@@ -1351,46 +1543,53 @@ export function WorkspaceDock(
         ? "a"
         : "b";
 
+    const systemItemNodes = visibleSystemIds.map((id) => (
+        <DockSystemItem
+            key={id}
+            id={id}
+            isActive={activeSystemId === id}
+            windowStatus={id !== "home"
+                ? windowManager?.windows.find((w) => w.id === id)?.status
+                : undefined}
+            aiDisabled={id === "ai" && !aiAvailable}
+            tooltipSide={menuSide}
+            capturePulse={id === "notes" ? notesCapturePhase : undefined}
+            SortableItem={SortableItem}
+            onClick={() => handleSystemNavigate(id)}
+            onContextMenu={(event) =>
+                openItemContextMenu(event, { kind: "system", id })}
+        />
+    ));
+
     const dockSystemGroup = visibleSystemIds.length > 0 && (
         <div
-            ref={systemGroupRef}
+            ref={setSystemGroupRef}
             className={`dock-group dock-group--system flex items-center gap-1 box-border shrink-0 ${
                 vertical ? "flex-col" : "flex-row"
             }`}
         >
-            <SortableContext
-                items={visibleSystemIds.map((id) =>
-                    `system:${id}`
-                )}
-                strategy={sortableStrategy}
-            >
-                {visibleSystemIds.map((id) => (
-                    <SortableSystemItem
-                        key={id}
-                        id={id}
-                        isActive={activeSystemId === id}
-                        windowStatus={id !== "home"
-                            ? windowManager?.windows.find((w) => w.id === id)
-                                ?.status
-                            : undefined}
-                        aiDisabled={id === "ai" && !aiAvailable}
-                        tooltipSide={menuSide}
-                        capturePulse={id === "notes"
-                            ? notesCapturePhase
-                            : undefined}
-                        onClick={() =>
-                            handleSystemNavigate(id)}
-                        onContextMenu={(event) =>
-                            openItemContextMenu(event, { kind: "system", id })}
-                    />
-                ))}
-            </SortableContext>
+            {!useSystemPortal && systemItemNodes}
         </div>
     );
 
+    const appItemNodes = pinnedApps.map((app) => (
+        <DockAppItem
+            key={app.id}
+            app={app}
+            tooltipSide={menuSide}
+            SortableItem={SortableItem}
+            onOpen={handleOpenApp}
+            onContextMenu={(event) =>
+                openItemContextMenu(event, {
+                    kind: "app",
+                    id: app.id,
+                })}
+        />
+    ));
+
     const dockAppsGroup = pinnedApps.length > 0 && (
         <div
-            ref={appsGroupRef}
+            ref={setAppsGroupRef}
             className={`dock-group dock-group--apps flex items-center gap-1 box-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-md:flex-[0_1_auto] max-md:min-w-[var(--dock-item-size)] max-md:max-w-none ${
                 vertical
                     ? "flex-col min-w-0 shrink overflow-x-hidden overflow-y-auto max-h-[min(45vh,400px)] max-w-none"
@@ -1399,26 +1598,7 @@ export function WorkspaceDock(
                     : "flex-row min-w-0 shrink overflow-x-auto overflow-y-hidden max-w-[min(52vw,480px)]"
             }`}
         >
-            <SortableContext
-                items={pinnedApps.map((a) =>
-                    `app:${a.id}`
-                )}
-                strategy={sortableStrategy}
-            >
-                {pinnedApps.map((app) => (
-                    <SortableAppItem
-                        key={app.id}
-                        app={app}
-                        tooltipSide={menuSide}
-                        onOpen={handleOpenApp}
-                        onContextMenu={(event) =>
-                            openItemContextMenu(event, {
-                                kind: "app",
-                                id: app.id,
-                            })}
-                    />
-                ))}
-            </SortableContext>
+            {!useAppsPortal && appItemNodes}
         </div>
     );
 
@@ -1458,6 +1638,7 @@ export function WorkspaceDock(
             inert={barPresence.ending || undefined}
             onPointerEnter={() => {
                 dockHoveredRef.current = true;
+                requestDockDnd();
                 if (effectiveAutoHide) revealDock();
             }}
             onPointerLeave={() => {
@@ -1466,6 +1647,7 @@ export function WorkspaceDock(
             }}
             onFocusCapture={() => {
                 dockFocusedRef.current = true;
+                requestDockDnd();
                 if (effectiveAutoHide) revealDock();
             }}
             onBlurCapture={(event) => {
@@ -1475,6 +1657,32 @@ export function WorkspaceDock(
                 ) return;
                 dockFocusedRef.current = false;
                 if (effectiveAutoHide) scheduleHide();
+            }}
+            onTouchStartCapture={(event) => {
+                requestDockDnd();
+                if (event.touches.length === 1) {
+                    suppressTouchMouseRef.current = false;
+                }
+                touchActiveRef.current = true;
+                multipleTouchRef.current = event.touches.length !== 1;
+            }}
+            onTouchEndCapture={(event) => {
+                touchActiveRef.current = event.touches.length > 0;
+                const touch = event.changedTouches[0];
+                touchReleaseRef.current = touch
+                    ? { x: touch.clientX, y: touch.clientY }
+                    : null;
+                touchContextDeadlineRef.current = Date.now() +
+                    COMPAT_MOUSE_WINDOW_MS;
+                if (event.touches.length === 0) {
+                    scheduleDndSwapAfterTouch();
+                }
+            }}
+            onTouchCancelCapture={() => {
+                touchActiveRef.current = false;
+                touchContextDeadlineRef.current = Date.now() +
+                    COMPAT_MOUSE_WINDOW_MS;
+                scheduleDndSwapAfterTouch();
             }}
         >
             {effectiveAutoHide && (
@@ -1504,66 +1712,96 @@ export function WorkspaceDock(
                     />
                 </div>
             )}
-            <DndContext
-                accessibility={keyboardDragAccessibility}
-                sensors={sensors}
-                collisionDetection={closestCenter}
-                onDragStart={() => {
-                    touchMovedRef.current = false;
-                    setIsDraggingItem(true);
-                }}
-                onDragMove={(event) => {
-                    if (
-                        Math.hypot(event.delta.x, event.delta.y) >=
-                            TOUCH_TOLERANCE
-                    ) touchMovedRef.current = true;
-                }}
-                onDragCancel={() => setIsDraggingItem(false)}
-                onDragEnd={(event) => {
-                    setIsDraggingItem(false);
-                    handleDragEnd(event);
-                }}
-            >
-                <nav
-                    ref={barPresence.ref}
-                    className={`dock-bar flex items-center gap-1 p-1 box-border pointer-events-auto select-none rounded-[var(--shape-dock-radius)] max-w-full ${
-                        vertical
-                            ? "flex-col md:w-[var(--dock-size)]"
-                            : "flex-row md:h-[var(--dock-size)]"
-                    }`}
-                    data-ending-style={barPresence.ending ? "" : undefined}
-                    aria-label="任务栏"
-                    onContextMenu={handleBarContextMenu}
-                    onTouchStart={(event) => {
-                        clearBarHoldTimer();
-                        if (event.touches.length !== 1) return;
-                        const target = event.target instanceof Element
-                            ? event.target
-                            : null;
-                        if (target?.closest(DOCK_ITEM_SELECTOR)) return;
-                        const touch = event.touches[0];
-                        if (!touch) return;
-                        const start = { x: touch.clientX, y: touch.clientY };
-                        barHoldStartRef.current = start;
-                        barHoldTimerRef.current = setTimeout(() => {
-                            barHoldTimerRef.current = null;
-                            barHoldStartRef.current = null;
-                            touchReleaseRef.current = start;
-                            touchContextDeadlineRef.current = Date.now() +
-                                COMPAT_MOUSE_WINDOW_MS;
-                            suppressTouchMouseRef.current = true;
-                            setItemMenu(null);
-                            setOptionsMenuAnchor(start);
-                            setOptionsMenuOpen(true);
-                        }, TOUCH_HOLD_MS);
-                    }}
-                    onTouchMove={(event) => {
-                        if (!barHoldStartRef.current) return;
-                        if (event.touches.length !== 1) {
-                            clearBarHoldTimer();
-                            return;
+            <nav
+                ref={barPresence.ref}
+                className={`dock-bar flex items-center gap-1 p-1 box-border pointer-events-auto select-none rounded-[var(--shape-dock-radius)] max-w-full ${
+                    vertical
+                        ? "flex-col md:w-[var(--dock-size)]"
+                        : "flex-row md:h-[var(--dock-size)]"
+                }`}
+                data-ending-style={barPresence.ending ? "" : undefined}
+                aria-label="任务栏"
+                onContextMenu={handleBarContextMenu}
+                onTouchStart={(event) => {
+                    requestDockDnd();
+                    clearHoldTimers();
+                    if (event.touches.length !== 1) return;
+                    const target = event.target instanceof Element
+                        ? event.target
+                        : null;
+                    const touch = event.touches[0];
+                    if (!touch) return;
+                    const start = { x: touch.clientX, y: touch.clientY };
+                    const itemBtn = target?.closest<HTMLButtonElement>(
+                        "button[data-dock-id], button[data-dock-app-id]",
+                    );
+                    if (itemBtn) {
+                        if (!dndActiveRef.current) {
+                            const sysId = itemBtn.getAttribute("data-dock-id");
+                            const appId = itemBtn.getAttribute(
+                                "data-dock-app-id",
+                            );
+                            const item: DockItem | null = sysId
+                                ? {
+                                    kind: "system",
+                                    id: sysId as DockSystemId,
+                                }
+                                : appId
+                                ? { kind: "app", id: appId }
+                                : null;
+                            if (item) {
+                                itemHoldStartRef.current = start;
+                                itemHoldTimerRef.current = setTimeout(() => {
+                                    itemHoldTimerRef.current = null;
+                                    itemHoldStartRef.current = null;
+                                    touchReleaseRef.current = start;
+                                    touchContextDeadlineRef.current =
+                                        Date.now() + COMPAT_MOUSE_WINDOW_MS;
+                                    suppressTouchMouseRef.current = true;
+                                    swapBlockedRef.current = true;
+                                    setItemMenu({
+                                        ...item,
+                                        anchor: itemBtn,
+                                        touch: true,
+                                    });
+                                }, TOUCH_HOLD_MS);
+                            }
                         }
-                        const touch = event.touches[0];
+                        return;
+                    }
+                    if (target?.closest(DOCK_ITEM_SELECTOR)) return;
+                    barHoldStartRef.current = start;
+                    barHoldTimerRef.current = setTimeout(() => {
+                        barHoldTimerRef.current = null;
+                        barHoldStartRef.current = null;
+                        touchReleaseRef.current = start;
+                        touchContextDeadlineRef.current = Date.now() +
+                            COMPAT_MOUSE_WINDOW_MS;
+                        suppressTouchMouseRef.current = true;
+                        swapBlockedRef.current = true;
+                        setItemMenu(null);
+                        setOptionsMenuAnchor(start);
+                        setOptionsMenuOpen(true);
+                    }, TOUCH_HOLD_MS);
+                }}
+                onTouchMove={(event) => {
+                    if (event.touches.length !== 1) {
+                        clearHoldTimers();
+                        return;
+                    }
+                    const touch = event.touches[0];
+                    if (itemHoldStartRef.current) {
+                        if (
+                            !touch ||
+                            Math.hypot(
+                                    touch.clientX - itemHoldStartRef.current.x,
+                                    touch.clientY - itemHoldStartRef.current.y,
+                                ) >= TOUCH_TOLERANCE
+                        ) {
+                            clearItemHoldTimer();
+                        }
+                    }
+                    if (barHoldStartRef.current) {
                         if (
                             !touch ||
                             Math.hypot(
@@ -1573,141 +1811,157 @@ export function WorkspaceDock(
                         ) {
                             clearBarHoldTimer();
                         }
-                    }}
-                    onTouchEnd={clearBarHoldTimer}
-                    onTouchCancel={clearBarHoldTimer}
-                    onTouchStartCapture={(event) => {
-                        if (event.touches.length === 1) {
-                            suppressTouchMouseRef.current = false;
-                        }
-                        touchActiveRef.current = true;
-                        multipleTouchRef.current = event.touches.length !== 1;
-                    }}
-                    onTouchEndCapture={(event) => {
-                        touchActiveRef.current = event.touches.length > 0;
-                        const touch = event.changedTouches[0];
-                        touchReleaseRef.current = touch
-                            ? { x: touch.clientX, y: touch.clientY }
-                            : null;
-                        touchContextDeadlineRef.current = Date.now() +
-                            COMPAT_MOUSE_WINDOW_MS;
-                    }}
-                    onTouchCancelCapture={() => {
-                        touchActiveRef.current = false;
-                        touchContextDeadlineRef.current = Date.now() +
-                            COMPAT_MOUSE_WINDOW_MS;
-                    }}
-                >
-                    {dockSystemGroup}
-                    {hasDivider && (isMobile
-                        ? (
-                            <div
-                                className="dock-divider shrink-0 rounded-full w-px h-[18px] mx-1"
-                                aria-hidden="true"
-                            />
-                        )
-                        : (
-                            <Tooltip>
-                                <TooltipTrigger
-                                    render={
-                                        <button
-                                            ref={optionsRef}
-                                            type="button"
-                                            className={`dock-divider dock-divider--interactive ui-focus-ring relative flex items-center justify-center p-0 m-0 border-0 bg-transparent cursor-pointer shrink-0 ${
-                                                vertical
-                                                    ? "h-[10px] w-7"
-                                                    : "w-[10px] h-7"
-                                            }`}
-                                            aria-label="任务栏选项"
-                                            aria-haspopup="menu"
-                                            aria-expanded={optionsMenuOpen}
-                                            data-dock-action="menu"
-                                            data-open={optionsMenuOpen
-                                                ? ""
-                                                : undefined}
-                                            onClick={(event) => {
-                                                setItemMenu(null);
-                                                setOptionsMenuAnchor(
-                                                    event.currentTarget,
-                                                );
-                                                setOptionsMenuOpen((open) =>
-                                                    !open
-                                                );
-                                            }}
-                                            onContextMenu={(event) => {
-                                                event.preventDefault();
-                                                const native =
-                                                    event.nativeEvent;
-                                                if (
-                                                    touchActiveRef.current ||
-                                                    Date.now() <
-                                                        touchContextDeadlineRef
-                                                            .current ||
-                                                    ("pointerType" in native &&
-                                                        native.pointerType ===
-                                                            "touch")
-                                                ) return;
-                                                setItemMenu(null);
-                                                setOptionsMenuAnchor(
-                                                    event.currentTarget,
-                                                );
-                                                setOptionsMenuOpen(true);
-                                            }}
-                                        />
-                                    }
-                                />
-                                <TooltipContent side={menuSide} sideOffset={10}>
-                                    任务栏选项
-                                </TooltipContent>
-                            </Tooltip>
-                        ))}
-                    {dockAppsGroup}
-                    {isEmptyDock && (
-                        <button
-                            ref={optionsRef}
-                            type="button"
-                            className="dock-item dock-item--action ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border shrink-0 w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]"
-                            aria-label="任务栏选项"
-                            aria-haspopup="menu"
-                            aria-expanded={optionsMenuOpen}
-                            data-dock-action="menu"
-                            onClick={(event) => {
-                                setOptionsMenuAnchor(event.currentTarget);
-                                setOptionsMenuOpen((open) => !open);
-                            }}
-                        >
-                            <MenuIcon
-                                icon={SlidersHorizontal}
-                                className="icon-md"
-                                strokeWidth={1.75}
-                            />
-                        </button>
-                    )}
-                    {error && (
+                    }
+                }}
+                onTouchEnd={clearHoldTimers}
+                onTouchCancel={clearHoldTimers}
+            >
+                {dockSystemGroup}
+                {hasDivider && (isMobile
+                    ? (
+                        <div
+                            className="dock-divider shrink-0 rounded-full w-px h-[18px] mx-1"
+                            aria-hidden="true"
+                        />
+                    )
+                    : (
                         <Tooltip>
                             <TooltipTrigger
                                 render={
                                     <button
+                                        ref={optionsRef}
                                         type="button"
-                                        className="dock-item dock-item--error ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]"
-                                        role="alert"
-                                        aria-label={`任务栏同步错误：${error}，重试`}
-                                        onClick={() => void refreshApps()}
-                                    >
-                                        <MenuIcon
-                                            icon={AlertCircle}
-                                            className="icon-lg"
-                                        />
-                                    </button>
+                                        className={`dock-divider dock-divider--interactive ui-focus-ring relative flex items-center justify-center p-0 m-0 border-0 bg-transparent cursor-pointer shrink-0 ${
+                                            vertical
+                                                ? "h-[10px] w-7"
+                                                : "w-[10px] h-7"
+                                        }`}
+                                        aria-label="任务栏选项"
+                                        aria-haspopup="menu"
+                                        aria-expanded={optionsMenuOpen}
+                                        data-dock-action="menu"
+                                        data-open={optionsMenuOpen
+                                            ? ""
+                                            : undefined}
+                                        onClick={(event) => {
+                                            setItemMenu(null);
+                                            setOptionsMenuAnchor(
+                                                event.currentTarget,
+                                            );
+                                            setOptionsMenuOpen((open) => !open);
+                                        }}
+                                        onContextMenu={(event) => {
+                                            event.preventDefault();
+                                            const native = event.nativeEvent;
+                                            if (
+                                                touchActiveRef
+                                                    .current ||
+                                                Date.now() <
+                                                    touchContextDeadlineRef
+                                                        .current ||
+                                                ("pointerType" in
+                                                        native &&
+                                                    native
+                                                            .pointerType ===
+                                                        "touch")
+                                            ) return;
+                                            setItemMenu(null);
+                                            setOptionsMenuAnchor(
+                                                event.currentTarget,
+                                            );
+                                            setOptionsMenuOpen(true);
+                                        }}
+                                    />
                                 }
                             />
-                            <TooltipContent side={menuSide} sideOffset={10}>
-                                {error}（点击重试）
+                            <TooltipContent
+                                side={menuSide}
+                                sideOffset={10}
+                            >
+                                任务栏选项
                             </TooltipContent>
                         </Tooltip>
-                    )}
-                </nav>
-            </DndContext>
+                    ))}
+                {dockAppsGroup}
+                {isEmptyDock && (
+                    <button
+                        ref={optionsRef}
+                        type="button"
+                        className="dock-item dock-item--action ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border shrink-0 w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]"
+                        aria-label="任务栏选项"
+                        aria-haspopup="menu"
+                        aria-expanded={optionsMenuOpen}
+                        data-dock-action="menu"
+                        onClick={(event) => {
+                            setOptionsMenuAnchor(event.currentTarget);
+                            setOptionsMenuOpen((open) => !open);
+                        }}
+                    >
+                        <MenuIcon
+                            icon={SlidersHorizontal}
+                            className="icon-md"
+                            strokeWidth={1.75}
+                        />
+                    </button>
+                )}
+                {error && (
+                    <Tooltip>
+                        <TooltipTrigger
+                            render={
+                                <button
+                                    type="button"
+                                    className="dock-item dock-item--error ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]"
+                                    role="alert"
+                                    aria-label={`任务栏同步错误：${error}，重试`}
+                                    onClick={() => void refreshApps()}
+                                >
+                                    <MenuIcon
+                                        icon={AlertCircle}
+                                        className="icon-lg"
+                                    />
+                                </button>
+                            }
+                        />
+                        <TooltipContent side={menuSide} sideOffset={10}>
+                            {error}（点击重试）
+                        </TooltipContent>
+                    </Tooltip>
+                )}
+            </nav>
+            {(useSystemPortal || useAppsPortal) && DndWrapper &&
+                SortableGroup && (
+                <DndWrapper
+                    touchHoldMs={TOUCH_HOLD_MS}
+                    touchTolerance={TOUCH_TOLERANCE}
+                    onDragStart={handleDndStart}
+                    onDragMove={handleDndMove}
+                    onDragCancel={handleDndCancel}
+                    onDragEnd={handleDndEnd}
+                >
+                    {useSystemPortal && systemGroupEl &&
+                        createPortal(
+                            <SortableGroup
+                                items={visibleSystemIds.map((id) =>
+                                    `system:${id}`
+                                )}
+                                vertical={vertical}
+                            >
+                                {systemItemNodes}
+                            </SortableGroup>,
+                            systemGroupEl,
+                        )}
+                    {useAppsPortal && appsGroupEl &&
+                        createPortal(
+                            <SortableGroup
+                                items={pinnedApps.map((a) => `app:${a.id}`)}
+                                vertical={vertical}
+                            >
+                                {appItemNodes}
+                            </SortableGroup>,
+                            appsGroupEl,
+                        )}
+                </DndWrapper>
+            )}
         </aside>
     );
 

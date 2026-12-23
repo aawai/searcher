@@ -4,8 +4,16 @@ import * as fflate from "fflate";
 import { logger } from "@logger";
 import { DatabaseStore } from "../../db/database.ts";
 import { migrateDatabase } from "../../db/migrate.ts";
+import { backfillDocumentMaterializedData } from "../../db/m4-backfill.ts";
+import { cleanupLegacyInlineAiMessageBlobs } from "../../db/ai-parts-cleanup.ts";
+import { migrateInlineBlobsToDisk } from "../../db/blob-migrator.ts";
 import { aiModels, aiProviders } from "../../db/ai-schema.ts";
 import { auditLogs, documents, users, webapps } from "../../db/schema.ts";
+import {
+    AiBlobStore,
+    AvatarAssetStore,
+    parseBinaryAssetFsFilename,
+} from "../../internal/storage/binary-asset-store.ts";
 import { and, count, eq, isNull, type SQL } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as v from "@valibot/valibot";
@@ -97,6 +105,7 @@ const ConfigExportImportSchema = v.object({
 import type { WallpaperService } from "../wallpaper/service.ts";
 import type { WebAppIconService } from "../webapp-icons/service.ts";
 import type { DocumentAssetStore } from "../documents/asset-store.ts";
+import type { AuthService } from "../auth/service.ts";
 
 export interface SystemServiceDeps {
     store: DatabaseStore;
@@ -104,7 +113,33 @@ export interface SystemServiceDeps {
     wallpaperService?: WallpaperService;
     iconService?: WebAppIconService;
     documentAssetStore?: DocumentAssetStore;
+    avatarAssetStore?: AvatarAssetStore;
+    aiBlobStore?: AiBlobStore;
+    auth?: AuthService;
     now?: () => number;
+}
+
+type AssetKind =
+    | "wallpapers"
+    | "icons"
+    | "document-assets"
+    | "avatars"
+    | "ai-blobs";
+
+type MemoryAssetKind = "avatars" | "ai-blobs";
+
+interface StagedAssetDir {
+    dir: string;
+    stage: string;
+    old: string;
+    moved: boolean;
+    installed: boolean;
+}
+
+interface MemoryAssetSnapshot {
+    kind: MemoryAssetKind;
+    store: AvatarAssetStore | AiBlobStore;
+    previous: Map<string, Uint8Array<ArrayBuffer>>;
 }
 
 export class SystemService {
@@ -113,6 +148,9 @@ export class SystemService {
     readonly #wallpaperService?: WallpaperService;
     readonly #iconService?: WebAppIconService;
     readonly #documentAssetStore?: DocumentAssetStore;
+    readonly #avatarAssetStore: AvatarAssetStore;
+    readonly #aiBlobStore: AiBlobStore;
+    readonly #auth?: AuthService;
     readonly #now: () => number;
     #lockTail: Promise<void> = Promise.resolve();
 
@@ -122,6 +160,19 @@ export class SystemService {
         this.#wallpaperService = deps.wallpaperService;
         this.#iconService = deps.iconService;
         this.#documentAssetStore = deps.documentAssetStore;
+        this.#auth = deps.auth;
+        this.#avatarAssetStore = deps.avatarAssetStore ??
+            new AvatarAssetStore(
+                this.#store.storagePath === ":memory:"
+                    ? ":memory:"
+                    : join(dirname(this.#store.storagePath), "avatars"),
+            );
+        this.#aiBlobStore = deps.aiBlobStore ??
+            new AiBlobStore(
+                this.#store.storagePath === ":memory:"
+                    ? ":memory:"
+                    : join(dirname(this.#store.storagePath), "ai-blobs"),
+            );
         this.#now = deps.now ?? (() => Date.now());
     }
 
@@ -141,12 +192,8 @@ export class SystemService {
         }
     }
 
-    #assetDirs(): Array<
-        readonly ["wallpapers" | "icons" | "document-assets", string]
-    > {
-        const dirs: Array<
-            readonly ["wallpapers" | "icons" | "document-assets", string]
-        > = [];
+    #assetDirs(): Array<readonly [AssetKind, string]> {
+        const dirs: Array<readonly [AssetKind, string]> = [];
         if (this.#wallpaperService?.storageDir) {
             dirs.push(["wallpapers", this.#wallpaperService.storageDir]);
         }
@@ -160,15 +207,42 @@ export class SystemService {
         ) {
             dirs.push(["document-assets", this.#documentAssetStore.storageDir]);
         }
+        if (
+            !this.#avatarAssetStore.isMemory &&
+            this.#avatarAssetStore.storageDir
+        ) {
+            dirs.push(["avatars", this.#avatarAssetStore.storageDir]);
+        }
+        if (!this.#aiBlobStore.isMemory && this.#aiBlobStore.storageDir) {
+            dirs.push(["ai-blobs", this.#aiBlobStore.storageDir]);
+        }
         return dirs;
+    }
+
+    #memoryAssetStores(): Array<
+        readonly [MemoryAssetKind, AvatarAssetStore | AiBlobStore]
+    > {
+        const stores: Array<
+            readonly [MemoryAssetKind, AvatarAssetStore | AiBlobStore]
+        > = [];
+        if (this.#avatarAssetStore.isMemory) {
+            stores.push(["avatars", this.#avatarAssetStore]);
+        }
+        if (this.#aiBlobStore.isMemory) {
+            stores.push(["ai-blobs", this.#aiBlobStore]);
+        }
+        return stores;
     }
 
     #withAssetLock<T>(fn: () => Promise<T>): Promise<T> {
         return this.#withLock(() => {
+            const runWithAiBlobs = () => this.#aiBlobStore.withLock(fn);
+            const runWithAvatars = () =>
+                this.#avatarAssetStore.withLock(runWithAiBlobs);
             const runWithDocAssets = () =>
                 this.#documentAssetStore
-                    ? this.#documentAssetStore.withLock(fn)
-                    : fn();
+                    ? this.#documentAssetStore.withLock(runWithAvatars)
+                    : runWithAvatars();
             const runWithIcon = () =>
                 this.#iconService
                     ? this.#iconService.withLock(runWithDocAssets)
@@ -187,7 +261,7 @@ export class SystemService {
 
     async getOverview(): Promise<SystemOverviewDto> {
         const settings = await this.#settingsStore.get();
-        return await this.#store.run(async (db) => {
+        return await this.#store.read(async (db) => {
             const countOf = async (table: SQLiteTable, cond?: SQL) => {
                 const [row] = await db.select({ count: count() }).from(table)
                     .where(cond).all();
@@ -228,7 +302,7 @@ export class SystemService {
 
     async exportConfig(): Promise<ConfigExportDto> {
         const settings = await this.#settingsStore.get();
-        return await this.#store.run(async (db) => {
+        return await this.#store.read(async (db) => {
             const providers = await db
                 .select()
                 .from(aiProviders)
@@ -291,7 +365,7 @@ export class SystemService {
         let importedModelsCount = 0;
         const providers = cfg.systemAiProviders ?? [];
         if (providers.length > 0) {
-            await this.#store.run(async (db) => {
+            await this.#store.read(async (db) => {
                 // A name created earlier in the same file is updated by later entries.
                 const createdNames = new Set<string>();
                 for (const p of providers) {
@@ -489,89 +563,247 @@ export class SystemService {
         }
     }
 
-    async #archive(native: DatabaseSync): Promise<Uint8Array> {
-        const zipFiles: fflate.AsyncZippable = {
-            "database.sqlite": [await this.#snapshotNative(native), {
-                level: 6,
-            }],
+    async #captureSnapshotAndCounts(native: DatabaseSync): Promise<{
+        snapshotPath: string;
+        counts: BackupManifest["counts"];
+    }> {
+        const snapshotPath = await Deno.makeTempFile({
+            prefix: "searcher-snapshot-",
+            suffix: ".sqlite",
+        });
+        try {
+            await backup(native, snapshotPath);
+            const countTable = (name: string) =>
+                Number(
+                    native.prepare(`SELECT count(*) AS total FROM ${name}`)
+                        .all()[0]?.total ?? 0,
+                );
+            return {
+                snapshotPath,
+                counts: {
+                    users: countTable("users"),
+                    webapps: countTable("webapps"),
+                    documents: countTable("documents"),
+                    auditLogs: countTable("audit_logs"),
+                    aiProviders: countTable("ai_providers"),
+                    aiModels: countTable("ai_models"),
+                },
+            };
+        } catch (error) {
+            await Deno.remove(snapshotPath).catch(() => {});
+            throw error;
+        }
+    }
+
+    #collectReferencedBinaryAssets(
+        db: DatabaseSync,
+    ): Record<"document-assets" | "avatars" | "ai-blobs", Set<string>> {
+        const referenced: Record<
+            "document-assets" | "avatars" | "ai-blobs",
+            Set<string>
+        > = {
+            "document-assets": new Set<string>(),
+            "avatars": new Set<string>(),
+            "ai-blobs": new Set<string>(),
         };
-        const assets = {
-            wallpapersCount: 0,
-            iconsCount: 0,
-            documentAssetsCount: 0,
+        const hasTable = (name: string) =>
+            db.prepare(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?",
+            ).all(name).length > 0;
+        const getColumns = (table: string) =>
+            new Set(
+                (db.prepare(`PRAGMA table_info(${table})`).all() as Array<
+                    { name: string }
+                >).map((c) => c.name),
+            );
+        const recordRef = (
+            bucket: Set<string>,
+            ref: string | null | undefined,
+        ) => {
+            if (typeof ref !== "string") return;
+            const filename = parseBinaryAssetFsFilename(ref);
+            if (filename) bucket.add(filename);
         };
-        for (const [kind, dir] of this.#assetDirs()) {
-            try {
-                for await (const entry of Deno.readDir(dir)) {
-                    if (!entry.isFile) continue;
-                    if (
-                        kind === "wallpapers" &&
-                        entry.name !== "manifest.json" &&
-                        !/^[0-9a-fA-F-]+\.bin$/.test(entry.name)
-                    ) {
-                        continue;
-                    }
-                    if (
-                        kind === "document-assets" &&
-                        !/^[A-Za-z0-9_-]+\.bin$/.test(entry.name)
-                    ) {
-                        continue;
-                    }
-                    zipFiles[`assets/${kind}/${entry.name}`] = [
-                        await Deno.readFile(join(dir, entry.name)),
-                        { level: kind === "document-assets" ? 0 : 6 },
-                    ];
-                    if (entry.name !== "manifest.json") {
-                        if (kind === "wallpapers") assets.wallpapersCount++;
-                        else if (kind === "icons") assets.iconsCount++;
-                        else assets.documentAssetsCount++;
-                    }
+
+        if (hasTable("document_assets")) {
+            const cols = getColumns("document_assets");
+            if (cols.has("storage_ref")) {
+                const rows = db.prepare(
+                    "SELECT storage_ref AS storageRef FROM document_assets WHERE storage_ref IS NOT NULL",
+                ).all() as Array<{ storageRef: string | null }>;
+                for (const row of rows) {
+                    recordRef(referenced["document-assets"], row.storageRef);
                 }
-            } catch (error) {
-                if (!(error instanceof Deno.errors.NotFound)) throw error;
             }
         }
-        const countTable = (name: string) =>
-            Number(
-                native.prepare(`SELECT count(*) AS total FROM ${name}`).all()[0]
-                    ?.total ?? 0,
-            );
-        const manifest: BackupManifest = {
-            version: "1.0.0",
-            createdAt: this.#now(),
-            appName: "Searcher",
-            counts: {
-                users: countTable("users"),
-                webapps: countTable("webapps"),
-                documents: countTable("documents"),
-                auditLogs: countTable("audit_logs"),
-                aiProviders: countTable("ai_providers"),
-                aiModels: countTable("ai_models"),
-            },
-            assets,
-        };
-        zipFiles["manifest.json"] = [
-            new TextEncoder().encode(JSON.stringify(manifest)),
-            { level: 6 },
-        ];
-        zipFiles["assets/system-settings.json"] = [
-            new TextEncoder().encode(
-                JSON.stringify(await this.#settingsStore.get()),
-            ),
-            { level: 6 },
-        ];
-        return await new Promise<Uint8Array>((resolve, reject) => {
-            fflate.zip(
-                zipFiles,
-                (error, output) => error ? reject(error) : resolve(output),
-            );
-        });
+        if (hasTable("user_avatars")) {
+            const cols = getColumns("user_avatars");
+            const hasOrig = cols.has("original_storage_ref");
+            const hasDisp = cols.has("display_storage_ref");
+            if (hasOrig || hasDisp) {
+                const rows = db.prepare(
+                    `SELECT ${
+                        hasOrig ? "original_storage_ref" : "NULL"
+                    } AS origRef, ${
+                        hasDisp ? "display_storage_ref" : "NULL"
+                    } AS dispRef FROM user_avatars`,
+                ).all() as Array<{
+                    origRef: string | null;
+                    dispRef: string | null;
+                }>;
+                for (const row of rows) {
+                    recordRef(referenced.avatars, row.origRef);
+                    recordRef(referenced.avatars, row.dispRef);
+                }
+            }
+        }
+        if (hasTable("ai_blobs")) {
+            const cols = getColumns("ai_blobs");
+            if (cols.has("storage_ref")) {
+                const rows = db.prepare(
+                    "SELECT storage_ref AS storageRef FROM ai_blobs WHERE storage_ref IS NOT NULL",
+                ).all() as Array<{ storageRef: string | null }>;
+                for (const row of rows) {
+                    recordRef(referenced["ai-blobs"], row.storageRef);
+                }
+            }
+        }
+        return referenced;
+    }
+
+    async #packageArchive(
+        snapshotPath: string,
+        counts: BackupManifest["counts"],
+    ): Promise<Uint8Array> {
+        try {
+            let referencedFiles: Record<
+                "document-assets" | "avatars" | "ai-blobs",
+                Set<string>
+            >;
+            const copy = new DatabaseSync(snapshotPath);
+            try {
+                copy.exec("PRAGMA journal_mode=DELETE");
+                referencedFiles = this.#collectReferencedBinaryAssets(copy);
+            } finally {
+                copy.close();
+            }
+            const dbBytes = await Deno.readFile(snapshotPath);
+            const zipFiles: fflate.AsyncZippable = {
+                "database.sqlite": [dbBytes, { level: 6 }],
+            };
+            const assets = {
+                wallpapersCount: 0,
+                iconsCount: 0,
+                documentAssetsCount: 0,
+                avatarsCount: 0,
+                aiBlobsCount: 0,
+            };
+            for (const [kind, dir] of this.#assetDirs()) {
+                try {
+                    for await (const entry of Deno.readDir(dir)) {
+                        if (!entry.isFile) continue;
+                        if (
+                            kind === "wallpapers" &&
+                            entry.name !== "manifest.json" &&
+                            !/^[0-9a-fA-F-]+\.bin$/.test(entry.name)
+                        ) {
+                            continue;
+                        }
+                        if (
+                            (kind === "document-assets" ||
+                                kind === "avatars" ||
+                                kind === "ai-blobs") &&
+                            (!/^[A-Za-z0-9_-]+\.bin$/.test(entry.name) ||
+                                !referencedFiles[kind].has(entry.name))
+                        ) {
+                            continue;
+                        }
+                        const storeRaw = kind === "document-assets" ||
+                            kind === "avatars" ||
+                            kind === "ai-blobs";
+                        zipFiles[`assets/${kind}/${entry.name}`] = [
+                            await Deno.readFile(join(dir, entry.name)),
+                            { level: storeRaw ? 0 : 6 },
+                        ];
+                        if (entry.name !== "manifest.json") {
+                            if (kind === "wallpapers") assets.wallpapersCount++;
+                            else if (kind === "icons") assets.iconsCount++;
+                            else if (kind === "document-assets") {
+                                assets.documentAssetsCount++;
+                            } else if (kind === "avatars") {
+                                assets.avatarsCount++;
+                            } else assets.aiBlobsCount++;
+                        }
+                    }
+                } catch (error) {
+                    if (!(error instanceof Deno.errors.NotFound)) throw error;
+                }
+            }
+            for (const [kind, memStore] of this.#memoryAssetStores()) {
+                for (const filename of await memStore.listFiles()) {
+                    if (!referencedFiles[kind].has(filename)) continue;
+                    const bytes = await memStore.readBytes(`fs:${filename}`);
+                    if (!bytes) continue;
+                    zipFiles[`assets/${kind}/${filename}`] = [
+                        bytes,
+                        { level: 0 },
+                    ];
+                    if (kind === "avatars") assets.avatarsCount++;
+                    else assets.aiBlobsCount++;
+                }
+            }
+            const manifest: BackupManifest = {
+                version: "2.0.0",
+                createdAt: this.#now(),
+                appName: "Searcher",
+                counts,
+                assets,
+            };
+            zipFiles["manifest.json"] = [
+                new TextEncoder().encode(JSON.stringify(manifest)),
+                { level: 6 },
+            ];
+            zipFiles["assets/system-settings.json"] = [
+                new TextEncoder().encode(
+                    JSON.stringify(await this.#settingsStore.get()),
+                ),
+                { level: 6 },
+            ];
+            return await new Promise<Uint8Array>((resolve, reject) => {
+                fflate.zip(
+                    zipFiles,
+                    (error, output) => error ? reject(error) : resolve(output),
+                );
+            });
+        } finally {
+            await Deno.remove(snapshotPath).catch((error) => {
+                if (!(error instanceof Deno.errors.NotFound)) {
+                    logger.warn({
+                        event: "backup-snapshot-cleanup-failed",
+                        snapshotPath,
+                        error: String(error),
+                    });
+                }
+            });
+        }
+    }
+
+    async #archive(native: DatabaseSync): Promise<Uint8Array> {
+        const { snapshotPath, counts } = await this.#captureSnapshotAndCounts(
+            native,
+        );
+        return await this.#packageArchive(snapshotPath, counts);
     }
 
     async createFullBackupZip(): Promise<Uint8Array> {
-        return await this.#withAssetLock(() =>
-            this.#store.exclusiveNative((native) => this.#archive(native))
-        );
+        return await this.#withAssetLock(async () => {
+            // Hold the DB exclusive window only for the online snapshot and table counts;
+            // journal normalization, asset reads, and zip compression run outside the DB lock.
+            const { snapshotPath, counts } = await this.#store.exclusiveNative(
+                (native) => this.#captureSnapshotAndCounts(native),
+            );
+            return await this.#packageArchive(snapshotPath, counts);
+        });
     }
 
     async #unpack(zipBytes: Uint8Array): Promise<{
@@ -589,7 +821,7 @@ export class SystemService {
         const unzip = new fflate.Unzip((file) => {
             const path = file.name;
             const asset =
-                /^assets\/(wallpapers|icons|document-assets)\/([A-Za-z0-9_.-]+)$/
+                /^assets\/(wallpapers|icons|document-assets|avatars|ai-blobs)\/([A-Za-z0-9_.-]+)$/
                     .exec(path);
             if (
                 ![
@@ -610,6 +842,10 @@ export class SystemService {
                 ? 2 * 1024 * 1024
                 : asset?.[1] === "document-assets"
                 ? 25 * 1024 * 1024
+                : asset?.[1] === "avatars"
+                ? 10 * 1024 * 1024
+                : asset?.[1] === "ai-blobs"
+                ? 5 * 1024 * 1024
                 : 1024 * 1024;
             if (file.originalSize !== undefined && file.originalSize > limit) {
                 throw new Error("备份资源超过大小限制");
@@ -655,7 +891,10 @@ export class SystemService {
         const decodeJson = <T>(bytes: Uint8Array): T =>
             JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
         const manifest = decodeJson<BackupManifest>(files["manifest.json"]);
-        if (manifest.version !== "1.0.0" || manifest.appName !== "Searcher") {
+        if (
+            (manifest.version !== "1.0.0" && manifest.version !== "2.0.0") ||
+            manifest.appName !== "Searcher"
+        ) {
             throw new Error("备份文件版本或应用标识不兼容");
         }
         const settings = decodeJson<SystemSettingsDto>(
@@ -702,9 +941,13 @@ export class SystemService {
                 migration.hash === backupMigration?.hash &&
                 migration.created_at === backupMigration?.created_at
             );
+            const isOlderKnownMigration = Boolean(
+                knownMigration && backupMigration?.hash !== currentHash,
+            );
             if (
                 !backupMigration || !knownMigration ||
-                (backupMigration.hash !== currentHash && !hasLegacyData)
+                (isOlderKnownMigration && manifest.version !== "1.0.0" &&
+                    !hasLegacyData)
             ) {
                 throw new Error("备份数据库迁移版本与当前服务不兼容");
             }
@@ -733,6 +976,10 @@ export class SystemService {
                 warnings.push(
                     "备份包含旧版便签数据；便签、便签版本历史与旧首页布局已忽略，不会恢复。现有文档数据已保留。",
                 );
+            } else if (isOlderKnownMigration && manifest.version === "1.0.0") {
+                await migrateDatabase(new DatabaseStore(testDb));
+                validateBackupConsistency({ files, manifest, db: testDb });
+                files["database.sqlite"] = await this.#snapshotNative(testDb);
             } else {
                 validateBackupConsistency({ files, manifest, db: testDb });
             }
@@ -759,6 +1006,72 @@ export class SystemService {
         }
     }
 
+    async #rollbackRestore(
+        error: unknown,
+        replace: (bytes: Uint8Array) => Promise<void>,
+        ctx: {
+            currentBytes: Uint8Array;
+            previousSettings: SystemSettingsDto;
+            snapshotPath: string;
+            staged: StagedAssetDir[];
+            memSnapshots: MemoryAssetSnapshot[];
+        },
+    ): Promise<never> {
+        const failures: unknown[] = [];
+        try {
+            await replace(ctx.currentBytes);
+        } catch (cause) {
+            failures.push(cause);
+        }
+        this.#auth?.clearSessionCache();
+        for (const item of [...ctx.staged].reverse()) {
+            try {
+                if (item.installed) {
+                    await Deno.remove(item.dir, { recursive: true });
+                    item.installed = false;
+                }
+                if (item.moved) {
+                    await Deno.rename(item.old, item.dir);
+                    item.moved = false;
+                }
+            } catch (cause) {
+                failures.push(cause);
+            }
+        }
+        for (const mem of ctx.memSnapshots) {
+            try {
+                mem.store.restoreMemory(mem.previous);
+            } catch (cause) {
+                failures.push(cause);
+            }
+        }
+        try {
+            await this.#settingsStore.update(ctx.previousSettings);
+        } catch (cause) {
+            failures.push(cause);
+        }
+        if (failures.length) {
+            logger.error({
+                event: "backup-restore-rollback-incomplete",
+                snapshotPath: ctx.snapshotPath,
+                error: String(error),
+                failures: failures.map(String),
+            });
+            throw new AggregateError(
+                [error, ...failures],
+                "数据还原失败且自动回滚未完全成功，请查看服务端日志并使用还原前快照处理",
+            );
+        }
+        logger.error({
+            event: "backup-restore-rolled-back",
+            snapshotPath: ctx.snapshotPath,
+            error: String(error),
+        });
+        throw new Error(
+            "数据还原失败，已自动回滚至还原前状态（备份快照已保留在服务器数据目录）",
+        );
+    }
+
     async restoreFromBackupZip(zipBytes: Uint8Array): Promise<{
         manifest: BackupManifest;
         snapshotCreated: boolean;
@@ -768,137 +1081,158 @@ export class SystemService {
         const { files, manifest, settings, warnings } = await this.#unpack(
             zipBytes,
         );
-        const runRestore = () =>
-            this.#store.exclusiveNative(async (native, replace) => {
-                const currentBytes = await this.#snapshotNative(native);
-                const previousSettings = await this.#settingsStore.get();
-                const snapshot = await this.#archive(native);
-                const snapshotPath = await Deno.makeTempFile({
-                    ...(this.#store.storagePath === ":memory:"
-                        ? {}
-                        : { dir: dirname(this.#store.storagePath) }),
-                    prefix: "searcher-before-restore-",
-                    suffix: ".zip",
-                });
-                await Deno.writeFile(snapshotPath, snapshot);
-
-                const staged: Array<{
-                    dir: string;
-                    stage: string;
-                    old: string;
-                    moved: boolean;
-                    installed: boolean;
-                }> = [];
-                try {
-                    for (const [kind, dir] of this.#assetDirs()) {
-                        await Deno.mkdir(dirname(dir), { recursive: true });
-                        const stage = await Deno.makeTempDir({
-                            dir: dirname(dir),
-                            prefix: ".searcher-assets-",
-                        });
-                        const old =
-                            `${dir}.before-restore-${crypto.randomUUID()}`;
-                        const item = {
-                            dir,
-                            stage,
-                            old,
-                            moved: false,
-                            installed: false,
-                        };
-                        staged.push(item);
-                        for (const [path, bytes] of Object.entries(files)) {
-                            const prefix = `assets/${kind}/`;
-                            if (path.startsWith(prefix)) {
-                                await Deno.writeFile(
-                                    join(stage, path.slice(prefix.length)),
-                                    bytes,
-                                );
-                            }
-                        }
-                    }
-                    // Invalidate caches before swapping directories so lockless reads miss and wait on withLock.
-                    this.#wallpaperService?.invalidateCache();
-                    this.#iconService?.invalidateCache();
-                    for (const item of staged) {
-                        try {
-                            await Deno.rename(item.dir, item.old);
-                            item.moved = true;
-                        } catch (error) {
-                            if (!(error instanceof Deno.errors.NotFound)) {
-                                throw error;
-                            }
-                        }
-                        await Deno.rename(item.stage, item.dir);
-                        item.installed = true;
-                    }
-                    await replace(files["database.sqlite"]);
-                    await this.#settingsStore.update(settings);
-                } catch (error) {
-                    const failures: unknown[] = [];
-                    try {
-                        await replace(currentBytes);
-                    } catch (cause) {
-                        failures.push(cause);
-                    }
-                    for (const item of staged.reverse()) {
-                        try {
-                            if (item.installed) {
-                                await Deno.remove(item.dir, {
-                                    recursive: true,
-                                });
-                            }
-                            if (item.moved) {
-                                await Deno.rename(item.old, item.dir);
-                            }
-                        } catch (cause) {
-                            failures.push(cause);
-                        }
-                    }
-                    try {
-                        await this.#settingsStore.update(previousSettings);
-                    } catch (cause) {
-                        failures.push(cause);
-                    }
-                    if (failures.length) {
-                        logger.error({
-                            event: "backup-restore-rollback-incomplete",
-                            snapshotPath,
-                            error: String(error),
-                            failures: failures.map(String),
-                        });
-                        throw new AggregateError(
-                            [error, ...failures],
-                            "数据还原失败且自动回滚未完全成功，请查看服务端日志并使用还原前快照处理",
-                        );
-                    }
-                    logger.error({
-                        event: "backup-restore-rolled-back",
-                        snapshotPath,
-                        error: String(error),
+        const runRestore = async () => {
+            const committed = await this.#store.exclusiveNative(
+                async (native, replace) => {
+                    const currentBytes = await this.#snapshotNative(native);
+                    const previousSettings = await this.#settingsStore.get();
+                    const snapshot = await this.#archive(native);
+                    const snapshotPath = await Deno.makeTempFile({
+                        ...(this.#store.storagePath === ":memory:"
+                            ? {}
+                            : { dir: dirname(this.#store.storagePath) }),
+                        prefix: "searcher-before-restore-",
+                        suffix: ".zip",
                     });
-                    throw new Error(
-                        "数据还原失败，已自动回滚至还原前状态（备份快照已保留在服务器数据目录）",
-                    );
-                } finally {
-                    this.#wallpaperService?.invalidateCache();
-                    this.#iconService?.invalidateCache();
-                    for (const item of staged) {
-                        await Deno.remove(item.stage, { recursive: true })
-                            .catch(() => {});
+                    await Deno.writeFile(snapshotPath, snapshot);
+
+                    const staged: StagedAssetDir[] = [];
+                    const memSnapshots: MemoryAssetSnapshot[] = this
+                        .#memoryAssetStores().map(([kind, store]) => ({
+                            kind,
+                            store,
+                            previous: store.snapshotMemory(),
+                        }));
+                    try {
+                        for (const [kind, dir] of this.#assetDirs()) {
+                            await Deno.mkdir(dirname(dir), { recursive: true });
+                            const stage = await Deno.makeTempDir({
+                                dir: dirname(dir),
+                                prefix: ".searcher-assets-",
+                            });
+                            const old =
+                                `${dir}.before-restore-${crypto.randomUUID()}`;
+                            const item: StagedAssetDir = {
+                                dir,
+                                stage,
+                                old,
+                                moved: false,
+                                installed: false,
+                            };
+                            staged.push(item);
+                            const prefix = `assets/${kind}/`;
+                            for (const [path, bytes] of Object.entries(files)) {
+                                if (path.startsWith(prefix)) {
+                                    await Deno.writeFile(
+                                        join(stage, path.slice(prefix.length)),
+                                        bytes,
+                                    );
+                                }
+                            }
+                        }
+                        // Invalidate caches before swapping directories so lockless reads miss and wait on withLock.
+                        this.#wallpaperService?.invalidateCache();
+                        this.#iconService?.invalidateCache();
+                        for (const item of staged) {
+                            try {
+                                await Deno.rename(item.dir, item.old);
+                                item.moved = true;
+                            } catch (error) {
+                                if (!(error instanceof Deno.errors.NotFound)) {
+                                    throw error;
+                                }
+                            }
+                            await Deno.rename(item.stage, item.dir);
+                            item.installed = true;
+                        }
+                        for (const mem of memSnapshots) {
+                            const next = new Map<
+                                string,
+                                Uint8Array<ArrayBuffer>
+                            >();
+                            const prefix = `assets/${mem.kind}/`;
+                            for (const [path, bytes] of Object.entries(files)) {
+                                if (path.startsWith(prefix)) {
+                                    const copy = new Uint8Array(
+                                        bytes.byteLength,
+                                    );
+                                    copy.set(bytes);
+                                    next.set(path.slice(prefix.length), copy);
+                                }
+                            }
+                            mem.store.restoreMemory(next);
+                        }
+                        await replace(files["database.sqlite"]);
+                        this.#auth?.clearSessionCache();
+                        await this.#settingsStore.update(settings);
+                    } catch (error) {
+                        for (const item of staged) {
+                            await Deno.remove(item.stage, { recursive: true })
+                                .catch(() => {});
+                        }
+                        await this.#rollbackRestore(error, replace, {
+                            currentBytes,
+                            previousSettings,
+                            snapshotPath,
+                            staged,
+                            memSnapshots,
+                        });
+                    } finally {
+                        this.#wallpaperService?.invalidateCache();
+                        this.#iconService?.invalidateCache();
+                        for (const item of staged) {
+                            await Deno.remove(item.stage, { recursive: true })
+                                .catch(() => {});
+                        }
+                    }
+                    return {
+                        currentBytes,
+                        previousSettings,
+                        snapshotPath,
+                        staged,
+                        memSnapshots,
+                    };
+                },
+            );
+
+            let postRestoreOk = false;
+            try {
+                // Run post-restore migration, materialization backfill, legacy parts_json cleanup,
+                // and inline blob disk offload outside exclusiveNative to avoid nested store.run().
+                await migrateDatabase(this.#store);
+                await backfillDocumentMaterializedData(this.#store);
+                const cleaned = await cleanupLegacyInlineAiMessageBlobs(
+                    this.#store,
+                );
+                await migrateInlineBlobsToDisk(this.#store, {
+                    avatarStore: this.#avatarAssetStore,
+                    aiBlobStore: this.#aiBlobStore,
+                    extraFreedBytes: cleaned.freedBytes,
+                });
+                postRestoreOk = true;
+            } catch (error) {
+                await this.#store.exclusiveNative((_native, replace) =>
+                    this.#rollbackRestore(error, replace, committed)
+                );
+            } finally {
+                this.#wallpaperService?.invalidateCache();
+                this.#iconService?.invalidateCache();
+                if (postRestoreOk) {
+                    for (const item of committed.staged) {
+                        if (item.moved) {
+                            await Deno.remove(item.old, { recursive: true })
+                                .catch(() => {});
+                        }
                     }
                 }
-                for (const item of staged) {
-                    if (item.moved) {
-                        await Deno.remove(item.old, { recursive: true });
-                    }
-                }
-                return {
-                    manifest,
-                    snapshotCreated: true,
-                    snapshotPath,
-                    warnings,
-                };
-            });
+            }
+            return {
+                manifest,
+                snapshotCreated: true,
+                snapshotPath: committed.snapshotPath,
+                warnings,
+            };
+        };
         return await this.#withAssetLock(runRestore);
     }
 }

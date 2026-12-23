@@ -3,8 +3,15 @@ import react from "@vitejs/plugin-react";
 import deno from "@deno/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { createRequire } from "node:module";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Buffer } from "node:buffer";
+import {
+    brotliCompressSync,
+    constants as zlibConstants,
+    gzipSync,
+} from "node:zlib";
 import { firstFramePlugin } from "./vite-first-frame.ts";
 import { serviceWorkerPlugin } from "./vite-service-worker.ts";
 
@@ -112,6 +119,70 @@ function woff2OnlyFontsPlugin(): Plugin {
     };
 }
 
+const PRECOMPRESS_EXTENSIONS = new Set([".js", ".css", ".wasm", ".svg"]);
+const PRECOMPRESS_MIN_BYTES = 1024;
+
+function walkAssetFiles(dir: string): string[] {
+    let entries;
+    try {
+        entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+        return [];
+    }
+    const files: string[] = [];
+    for (const entry of entries) {
+        const fullPath = join(dir, entry.name);
+        if (entry.isDirectory()) {
+            files.push(...walkAssetFiles(fullPath));
+        } else if (entry.isFile()) {
+            files.push(fullPath);
+        }
+    }
+    return files;
+}
+
+/**
+ * Emits `.br` and `.gz` sidecar files strictly during `writeBundle` so Vite's
+ * `manifest.json`, `bundle-report.json`, and `sw.js` generated in
+ * `generateBundle` remain untouched.
+ */
+function precompressAssetsPlugin(): Plugin {
+    const defaultDistDir = fileURLToPath(new URL("./dist", import.meta.url));
+    return {
+        name: "precompress-assets",
+        apply: "build",
+        writeBundle(options) {
+            const outDir = options.dir ? resolve(options.dir) : defaultDistDir;
+            const assetsDir = join(outDir, "assets");
+            for (const filePath of walkAssetFiles(assetsDir)) {
+                if (filePath.endsWith(".br") || filePath.endsWith(".gz")) {
+                    continue;
+                }
+                const ext = extname(filePath).toLowerCase();
+                if (!PRECOMPRESS_EXTENSIONS.has(ext)) {
+                    continue;
+                }
+                if (statSync(filePath).size < PRECOMPRESS_MIN_BYTES) {
+                    continue;
+                }
+                const raw = readFileSync(filePath);
+                const br = brotliCompressSync(raw, {
+                    params: {
+                        [zlibConstants.BROTLI_PARAM_QUALITY]: 6,
+                    },
+                });
+                if (br.byteLength < raw.byteLength) {
+                    writeFileSync(`${filePath}.br`, br);
+                }
+                const gz = gzipSync(raw, { level: 9 });
+                if (gz.byteLength < raw.byteLength) {
+                    writeFileSync(`${filePath}.gz`, gz);
+                }
+            }
+        },
+    };
+}
+
 export default defineConfig({
     root: fileURLToPath(new URL(".", import.meta.url)),
     resolve: {
@@ -135,6 +206,7 @@ export default defineConfig({
         woff2OnlyFontsPlugin(),
         firstFramePlugin(),
         serviceWorkerPlugin(),
+        precompressAssetsPlugin(),
     ],
     build: {
         outDir: "dist",

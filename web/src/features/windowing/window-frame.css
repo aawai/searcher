@@ -33,6 +33,10 @@
         contain: layout style;
         will-change: transform, opacity;
     }
+    &[data-interacting="true"] {
+        transition: none;
+        will-change: transform;
+    }
     &[data-origin-motion="true"],
     &[data-origin-motion="true"] * {
         pointer-events: none !important;
@@ -335,12 +339,12 @@
             backdrop-filter: var(--window-shell-inactive-glass-filter);
             box-shadow: var(--window-shell-inner-edge-inactive);
         }
-        &:is([data-origin-motion="true"], [data-ending-style])::before {
+        &:is([data-origin-motion="true"], [data-ending-style], [data-interacting="true"])::before {
             background: var(--window-shell-solid-bg);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
-        &[data-active="false"]:is([data-origin-motion="true"], [data-ending-style])::before {
+        &[data-active="false"]:is([data-origin-motion="true"], [data-ending-style], [data-interacting="true"])::before {
             background: var(--window-shell-inactive-bg);
         }
         &[data-window-id="apps"]::before {
@@ -349,7 +353,7 @@
         &[data-window-id="apps"][data-active="false"]::before {
             background: color-mix(in srgb, var(--apps-window-canvas) 95%, transparent);
         }
-        &[data-window-id="apps"]:is([data-origin-motion="true"], [data-ending-style])::before {
+        &[data-window-id="apps"]:is([data-origin-motion="true"], [data-ending-style], [data-interacting="true"])::before {
             background: var(--apps-window-canvas);
         }
     }

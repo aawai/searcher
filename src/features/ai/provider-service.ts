@@ -8,9 +8,10 @@ import {
     applyNativeWebSearchOverride,
     applyVisionOverride,
     mergeModelMetadata,
-    populateModelDtoCapabilities,
-    resolveNativeWebSearchMode,
+    populateModelDtoCapabilitiesFromMetadata,
+    resolveNativeWebSearchModeFromMetadata,
     resolveVisionOverride,
+    validateModelMetadata,
 } from "./model-capabilities.ts";
 import type {
     AiGenerationDefaultsDto,
@@ -31,24 +32,32 @@ import type {
 } from "./types.ts";
 import { AiServiceError } from "./errors.ts";
 
-function sanitizePublicMetadataJson(
+function parseRawMetadata(
     metadataJson: string | null | undefined,
-): string | null {
-    if (!metadataJson) return null;
+): Record<string, unknown> | null {
+    if (!metadataJson || typeof metadataJson !== "string") return null;
     try {
         const parsed = JSON.parse(metadataJson);
-        if (!parsed || typeof parsed !== "object") return null;
-        const sanitized: Record<string, unknown> = {};
-        if (parsed.capabilities && typeof parsed.capabilities === "object") {
-            sanitized.capabilities = parsed.capabilities;
-        }
-        if (typeof parsed.discoveryMode === "string") {
-            sanitized.discoveryMode = parsed.discoveryMode;
-        }
-        return JSON.stringify(sanitized);
+        return parsed && typeof parsed === "object"
+            ? parsed as Record<string, unknown>
+            : null;
     } catch {
         return null;
     }
+}
+
+function sanitizePublicMetadataObject(
+    parsed: Record<string, unknown> | null,
+): string | null {
+    if (!parsed) return null;
+    const sanitized: Record<string, unknown> = {};
+    if (parsed.capabilities && typeof parsed.capabilities === "object") {
+        sanitized.capabilities = parsed.capabilities;
+    }
+    if (typeof parsed.discoveryMode === "string") {
+        sanitized.discoveryMode = parsed.discoveryMode;
+    }
+    return JSON.stringify(sanitized);
 }
 
 export interface AiProviderServiceDeps {
@@ -110,7 +119,12 @@ export class AiProviderService {
         r: typeof aiModels.$inferSelect,
         providerEnabled = true,
     ): AiModelDto {
-        const caps = populateModelDtoCapabilities(r);
+        const rawMeta = parseRawMetadata(r.metadataJson);
+        const metadata = validateModelMetadata(rawMeta);
+        const caps = populateModelDtoCapabilitiesFromMetadata(
+            metadata,
+            r.modelId,
+        );
         return {
             id: r.id,
             providerId: r.providerId,
@@ -129,8 +143,10 @@ export class AiProviderService {
             defaultReasoningEffort: caps.defaultReasoningEffort,
             reasoningCapabilitySource: caps.reasoningCapabilitySource,
             isReasoningStrict: caps.isReasoningStrict,
-            nativeWebSearchMode: resolveNativeWebSearchMode(r.metadataJson),
-            metadataJson: sanitizePublicMetadataJson(r.metadataJson),
+            nativeWebSearchMode: resolveNativeWebSearchModeFromMetadata(
+                metadata,
+            ),
+            metadataJson: sanitizePublicMetadataObject(rawMeta),
             updatedAt: r.updatedAt,
         };
     }
@@ -249,7 +265,7 @@ export class AiProviderService {
         userId: string,
     ): Promise<AiGenerationDefaultsDto | undefined> {
         try {
-            const userPrefs = await this.#store.run(async (db) => {
+            const userPrefs = await this.#store.read(async (db) => {
                 const [row] = await db
                     .select()
                     .from(preferences)
@@ -274,7 +290,7 @@ export class AiProviderService {
         userId: string,
         _isAdmin = false,
     ): Promise<AiProviderDto[]> {
-        return await this.#store.run(async (db: SearchDatabase) => {
+        return await this.#store.read(async (db: SearchDatabase) => {
             const rows = await db
                 .select()
                 .from(aiProviders)
@@ -354,7 +370,7 @@ export class AiProviderService {
         input: UpdateProviderInput,
         isAdmin = false,
     ): Promise<AiProviderDto> {
-        const existing = await this.#store.run((db) =>
+        const existing = await this.#store.read((db) =>
             this.#requireEditableProvider(
                 db,
                 providerId,
@@ -499,7 +515,7 @@ export class AiProviderService {
         providerId: string,
         isAdmin = false,
     ): Promise<AiModelDto[]> {
-        const existing = await this.#store.run((db) =>
+        const existing = await this.#store.read((db) =>
             this.#requireEditableProvider(
                 db,
                 providerId,
@@ -544,7 +560,7 @@ export class AiProviderService {
         providerId?: string,
         isAdmin = false,
     ): Promise<AiModelDto[]> {
-        return await this.#store.run(async (db: SearchDatabase) => {
+        return await this.#store.read(async (db: SearchDatabase) => {
             const providers = await db
                 .select()
                 .from(aiProviders)
@@ -713,7 +729,7 @@ export class AiProviderService {
         provider: typeof aiProviders.$inferSelect;
         model: typeof aiModels.$inferSelect;
     }> {
-        return await this.#store.run(async (db: SearchDatabase) => {
+        return await this.#store.read(async (db: SearchDatabase) => {
             const [model] = await db
                 .select()
                 .from(aiModels)
@@ -746,7 +762,7 @@ export class AiProviderService {
         provider: typeof aiProviders.$inferSelect;
         model: typeof aiModels.$inferSelect;
     }> {
-        return await this.#store.run(async (db: SearchDatabase) => {
+        return await this.#store.read(async (db: SearchDatabase) => {
             const accessibleProvider = and(
                 eq(aiProviders.enabled, true),
                 or(

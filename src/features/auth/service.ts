@@ -17,6 +17,16 @@ export const SESSION_NORMAL_MAX_AGE_SECONDS = 7 * 24 * 60 * 60; // 7 days
 export const SESSION_REMEMBER_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days
 export const SESSION_MAX_AGE_SECONDS = SESSION_NORMAL_MAX_AGE_SECONDS;
 export const SESSION_ACTIVITY_THROTTLE_MS = 60_000;
+export const SESSION_CACHE_TTL_MS = 10_000;
+export const SESSION_CACHE_MAX_ENTRIES = 2_048;
+
+interface CachedSessionEntry {
+    user: UserDto;
+    expiresAt: number;
+    lastActiveAt: number | null;
+    cachedUntil: number;
+}
+
 export interface AuthServiceOptions {
     store: DatabaseStore;
     origin: string;
@@ -30,6 +40,10 @@ export class AuthService {
     readonly #now: () => number;
     readonly #vault: CryptoVault;
     #dummyHashPromise: Promise<string>;
+    readonly #sessionCache = new Map<string, CachedSessionEntry>();
+    readonly #userSessionHashes = new Map<string, Set<string>>();
+    readonly #pendingActivityUpdates = new Set<Promise<void>>();
+    #cacheEpoch = 0;
 
     constructor(options: AuthServiceOptions) {
         this.#store = options.store;
@@ -185,18 +199,166 @@ export class AuthService {
         return inserted ? { token, tokenHash, expiresAt, maxAgeSeconds } : null;
     }
 
+    invalidateSessionCache(tokenHash: string): void {
+        this.#cacheEpoch += 1;
+        this.#deleteCachedSession(tokenHash);
+    }
+
+    invalidateUserSessionsCache(userId: string): void {
+        this.#cacheEpoch += 1;
+        const hashes = this.#userSessionHashes.get(userId);
+        if (!hashes) return;
+        for (const tokenHash of hashes) {
+            this.#sessionCache.delete(tokenHash);
+        }
+        this.#userSessionHashes.delete(userId);
+    }
+
+    clearSessionCache(): void {
+        this.#cacheEpoch += 1;
+        this.#sessionCache.clear();
+        this.#userSessionHashes.clear();
+    }
+
+    async flushPendingActivity(): Promise<void> {
+        while (this.#pendingActivityUpdates.size > 0) {
+            await Promise.allSettled([...this.#pendingActivityUpdates]);
+        }
+    }
+
+    #deleteCachedSession(tokenHash: string): void {
+        const entry = this.#sessionCache.get(tokenHash);
+        if (!entry) return;
+        this.#sessionCache.delete(tokenHash);
+        this.#removeUserHashIndex(entry.user.id, tokenHash);
+    }
+
+    #removeUserHashIndex(userId: string, tokenHash: string): void {
+        const hashes = this.#userSessionHashes.get(userId);
+        if (!hashes) return;
+        hashes.delete(tokenHash);
+        if (hashes.size === 0) {
+            this.#userSessionHashes.delete(userId);
+        }
+    }
+
+    #evictOtherUserSessions(userId: string, keepTokenHash: string): void {
+        this.#cacheEpoch += 1;
+        const hashes = this.#userSessionHashes.get(userId);
+        if (!hashes) return;
+        for (const tokenHash of hashes) {
+            if (tokenHash === keepTokenHash) continue;
+            this.#sessionCache.delete(tokenHash);
+            hashes.delete(tokenHash);
+        }
+        if (hashes.size === 0) {
+            this.#userSessionHashes.delete(userId);
+        }
+    }
+
+    #getCachedSession(
+        tokenHash: string,
+        currentTime: number,
+    ): CachedSessionEntry | null {
+        const entry = this.#sessionCache.get(tokenHash);
+        if (!entry) return null;
+        if (
+            entry.cachedUntil <= currentTime || entry.expiresAt <= currentTime
+        ) {
+            this.#deleteCachedSession(tokenHash);
+            return null;
+        }
+        // Promote entry to most-recently-used tail.
+        this.#sessionCache.delete(tokenHash);
+        this.#sessionCache.set(tokenHash, entry);
+        return entry;
+    }
+
+    #setCachedSession(tokenHash: string, entry: CachedSessionEntry): void {
+        const existing = this.#sessionCache.get(tokenHash);
+        if (existing) {
+            this.#removeUserHashIndex(existing.user.id, tokenHash);
+            this.#sessionCache.delete(tokenHash);
+        } else {
+            while (this.#sessionCache.size >= SESSION_CACHE_MAX_ENTRIES) {
+                const oldestHash = this.#sessionCache.keys().next().value;
+                if (oldestHash === undefined) break;
+                this.#deleteCachedSession(oldestHash);
+            }
+        }
+        this.#sessionCache.set(tokenHash, entry);
+        let hashes = this.#userSessionHashes.get(entry.user.id);
+        if (!hashes) {
+            hashes = new Set<string>();
+            this.#userSessionHashes.set(entry.user.id, hashes);
+        }
+        hashes.add(tokenHash);
+    }
+
+    #scheduleActivityUpdate(
+        tokenHash: string,
+        entry: CachedSessionEntry,
+        newLastActiveAt: number,
+        previousLastActiveAt: number | null,
+    ): void {
+        entry.lastActiveAt = newLastActiveAt;
+        const task: Promise<void> = this.#store.run(async (db) => {
+            await db.update(sessions).set({
+                lastActiveAt: newLastActiveAt,
+            }).where(eq(sessions.tokenHash, tokenHash));
+        }).catch(() => {
+            if (
+                this.#sessionCache.get(tokenHash) === entry &&
+                entry.lastActiveAt === newLastActiveAt
+            ) {
+                entry.lastActiveAt = previousLastActiveAt;
+            }
+        }).finally(() => {
+            this.#pendingActivityUpdates.delete(task);
+        });
+        this.#pendingActivityUpdates.add(task);
+    }
+
     async authenticateSessionToken(
         token: string,
         options: { updateActivity?: boolean } = {},
     ): Promise<UserDto | null> {
         const tokenHash = await this.hashToken(token);
         const currentTime = this.#now();
+        const cached = this.#getCachedSession(tokenHash, currentTime);
+        if (cached) {
+            if (
+                options.updateActivity &&
+                (cached.lastActiveAt === null ||
+                    currentTime - cached.lastActiveAt >=
+                        SESSION_ACTIVITY_THROTTLE_MS)
+            ) {
+                this.#scheduleActivityUpdate(
+                    tokenHash,
+                    cached,
+                    currentTime,
+                    cached.lastActiveAt,
+                );
+            }
+            return { ...cached.user };
+        }
 
-        return await this.#store.run(async (db) => {
+        const startEpoch = this.#cacheEpoch;
+        const row = await this.#store.read(async (db) => {
             const rows = await db
                 .select({
-                    user: users,
-                    session: sessions,
+                    userId: users.id,
+                    username: users.username,
+                    email: users.email,
+                    displayName: users.displayName,
+                    role: users.role,
+                    mustChangePassword: users.mustChangePassword,
+                    userAuthVersion: users.authVersion,
+                    disabled: users.disabled,
+                    softDeletedAt: users.softDeletedAt,
+                    expiresAt: sessions.expiresAt,
+                    sessionAuthVersion: sessions.authVersion,
+                    lastActiveAt: sessions.lastActiveAt,
                     avatarId: userAvatars.avatarId,
                 })
                 .from(sessions)
@@ -205,67 +367,96 @@ export class AuthService {
                 .where(eq(sessions.tokenHash, tokenHash))
                 .limit(1)
                 .all();
+            return rows[0] ?? null;
+        });
 
-            if (rows.length === 0) {
-                return null;
-            }
+        if (!row) {
+            this.#deleteCachedSession(tokenHash);
+            return null;
+        }
 
-            const { user, session, avatarId } = rows[0];
-
-            if (session.expiresAt <= currentTime) {
-                // Expired session: clean up
+        if (
+            row.expiresAt <= currentTime ||
+            row.sessionAuthVersion !== row.userAuthVersion
+        ) {
+            this.invalidateSessionCache(tokenHash);
+            await this.#store.run(async (db) => {
                 await db.delete(sessions).where(
                     eq(sessions.tokenHash, tokenHash),
                 );
-                return null;
-            }
+            });
+            return null;
+        }
 
-            if (user.disabled || user.softDeletedAt !== null) {
-                return null;
-            }
+        if (row.disabled || row.softDeletedAt !== null) {
+            this.invalidateSessionCache(tokenHash);
+            return null;
+        }
 
-            if (session.authVersion !== user.authVersion) {
-                // Outdated session: clean up
-                await db.delete(sessions).where(
-                    eq(sessions.tokenHash, tokenHash),
-                );
-                return null;
-            }
-
-            if (
-                options.updateActivity &&
-                (!session.lastActiveAt ||
-                    currentTime - session.lastActiveAt >=
-                        SESSION_ACTIVITY_THROTTLE_MS)
-            ) {
+        const needsActivityUpdate = Boolean(
+            options.updateActivity &&
+                (row.lastActiveAt === null ||
+                    currentTime - row.lastActiveAt >=
+                        SESSION_ACTIVITY_THROTTLE_MS),
+        );
+        if (needsActivityUpdate) {
+            await this.#store.run(async (db) => {
                 await db.update(sessions).set({
                     lastActiveAt: currentTime,
                 }).where(eq(sessions.tokenHash, tokenHash));
-            }
+            });
+        }
 
-            return {
-                id: user.id,
-                username: user.username,
-                email: user.email ?? undefined,
-                displayName: user.displayName,
-                role: user.role,
-                avatarUrl: avatarId ? avatarDisplayUrl(avatarId) : null,
-                mustChangePassword: Boolean(user.mustChangePassword),
-            };
-        });
+        const user: UserDto = {
+            id: row.userId,
+            username: row.username,
+            email: row.email ?? undefined,
+            displayName: row.displayName,
+            role: row.role,
+            avatarUrl: row.avatarId ? avatarDisplayUrl(row.avatarId) : null,
+            mustChangePassword: Boolean(row.mustChangePassword),
+        };
+
+        if (this.#cacheEpoch === startEpoch) {
+            this.#setCachedSession(tokenHash, {
+                user,
+                expiresAt: row.expiresAt,
+                lastActiveAt: needsActivityUpdate
+                    ? currentTime
+                    : row.lastActiveAt,
+                cachedUntil: Math.min(
+                    currentTime + SESSION_CACHE_TTL_MS,
+                    row.expiresAt,
+                ),
+            });
+        }
+
+        return { ...user };
     }
 
     async revokeSession(token: string): Promise<void> {
         const tokenHash = await this.hashToken(token);
-        await this.#store.run(async (db) => {
-            await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
-        });
+        this.invalidateSessionCache(tokenHash);
+        try {
+            await this.#store.run(async (db) => {
+                await db.delete(sessions).where(
+                    eq(sessions.tokenHash, tokenHash),
+                );
+            });
+        } finally {
+            this.invalidateSessionCache(tokenHash);
+        }
     }
 
     async revokeAllUserSessions(userId: string): Promise<void> {
-        await this.#store.run(async (db) => {
-            await db.delete(sessions).where(eq(sessions.userId, userId));
-        });
+        this.invalidateUserSessionsCache(userId);
+        try {
+            await this.#store.run(async (db) => {
+                await db.delete(sessions).where(eq(sessions.userId, userId));
+            });
+        } finally {
+            this.invalidateUserSessionsCache(userId);
+        }
     }
 
     async revokeOtherUserSessions(
@@ -273,14 +464,19 @@ export class AuthService {
         currentToken: string,
     ): Promise<void> {
         const currentTokenHash = await this.hashToken(currentToken);
-        await this.#store.run(async (db) => {
-            await db.delete(sessions).where(
-                and(
-                    eq(sessions.userId, userId),
-                    ne(sessions.tokenHash, currentTokenHash),
-                ),
-            );
-        });
+        this.#evictOtherUserSessions(userId, currentTokenHash);
+        try {
+            await this.#store.run(async (db) => {
+                await db.delete(sessions).where(
+                    and(
+                        eq(sessions.userId, userId),
+                        ne(sessions.tokenHash, currentTokenHash),
+                    ),
+                );
+            });
+        } finally {
+            this.#evictOtherUserSessions(userId, currentTokenHash);
+        }
     }
 
     async listUserSessions(
@@ -360,6 +556,7 @@ export class AuthService {
             await db.delete(sessions).where(
                 eq(sessions.tokenHash, target.tokenHash),
             );
+            this.invalidateSessionCache(target.tokenHash);
             return true;
         });
     }

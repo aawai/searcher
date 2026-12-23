@@ -139,7 +139,7 @@ export function DesktopCoordinator(
         children: ReactNode;
     },
 ) {
-    const { user, ready, authSession } = useAuthState();
+    const { user, authSession } = useAuthState();
     const authenticated = Boolean(user);
     const epoch = useRef({ session: authSession, authenticated, value: 0 });
     if (
@@ -151,13 +151,6 @@ export function DesktopCoordinator(
             authenticated,
             value: epoch.current.value + 1,
         };
-    }
-    if (!ready) {
-        return (
-            <WindowManagerContext value={null}>
-                <StageContext value={null}>{children}</StageContext>
-            </WindowManagerContext>
-        );
     }
     return (
         <WindowSession
@@ -627,6 +620,17 @@ function ActiveDesktopStage(
             trash: make("trash"),
         } satisfies Record<WindowId, (rect: Rect | null) => void>;
     }, []);
+    const widthReporters = useMemo(() => {
+        const make = (id: WindowId) => (width: number) => setWidth(id, width);
+        return {
+            apps: make("apps"),
+            notes: make("notes"),
+            ai: make("ai"),
+            settings: make("settings"),
+            trash: make("trash"),
+        } satisfies Record<WindowId, (width: number) => void>;
+    }, [setWidth]);
+    const hasVisibleWindow = state.windows.some((w) => w.status === "visible");
     // Keep desktop occlusion attributes synced without rerendering on drag/resize.
     useEffect(() => {
         const shell = desktop.current?.closest<HTMLElement>(".app-shell");
@@ -636,7 +640,7 @@ function ActiveDesktopStage(
                 mastheadOccluded: false,
                 heroOccluded: false,
             });
-        if (!visible) {
+        if (!visible || !hasVisibleWindow) {
             clear();
             syncOcclusionRef.current = () => {};
             return;
@@ -708,11 +712,33 @@ function ActiveDesktopStage(
         sync();
         syncOcclusionRef.current = scheduleSync;
         globalThis.addEventListener("resize", scheduleSync);
+        const occlusionTargets =
+            ".home-masthead__column, .home-masthead__stamp, .search-frame";
+        const hasOcclusionTarget = (list: NodeList): boolean => {
+            for (let i = 0; i < list.length; i++) {
+                const n = list[i];
+                if (
+                    n instanceof Element &&
+                    (n.matches(occlusionTargets) ||
+                        n.querySelector(occlusionTargets) !== null)
+                ) return true;
+            }
+            return false;
+        };
         // Only recompute layout when lazy masthead/stamp or hero nodes actually swap.
         const mutationObserver = typeof MutationObserver === "function" &&
                 desktop.current
-            ? new MutationObserver(() => {
+            ? new MutationObserver((records) => {
+                const relevant = records.some((r) =>
+                    !(r.target instanceof Element &&
+                        r.target.closest(
+                            '[role="listbox"], .ProseMirror, .ask-thread',
+                        )) &&
+                    (hasOcclusionTarget(r.addedNodes) ||
+                        hasOcclusionTarget(r.removedNodes))
+                );
                 if (
+                    relevant &&
                     refreshObservers() &&
                     Object.keys(windowRectsRef.current).length > 0
                 ) {
@@ -736,7 +762,7 @@ function ActiveDesktopStage(
             syncOcclusionRef.current = () => {};
             clear();
         };
-    }, [visible]);
+    }, [visible, hasVisibleWindow]);
     // Stable ref callbacks: a changing identity would re-run them every render.
     const mounts = useMemo(() => {
         const mount = (key: string) => (node: HTMLElement | null) =>
@@ -904,7 +930,7 @@ function ActiveDesktopStage(
                                 ? () => manager.minimize(id)
                                 : undefined}
                             onClose={() => manager.close(id)}
-                            onHostWidthChange={(width) => setWidth(id, width)}
+                            onHostWidthChange={widthReporters[id]}
                             onVisibleRectChange={rectReporters[id]}
                             onSurfaceChange={isLibraryWindow(id)
                                 ? surfaceReporters[id]

@@ -276,6 +276,7 @@ export function registerUserRoutes(
                     );
                 }
 
+                auth.invalidateUserSessionsCache(targetId);
                 await audit.log({
                     actorUserId: currentUser.id,
                     action: data.disabled
@@ -373,6 +374,7 @@ export function registerUserRoutes(
                     );
                 }
 
+                auth.invalidateUserSessionsCache(targetId);
                 await audit.log({
                     actorUserId: c.get("user").id,
                     action: "admin.user.reset_password",
@@ -443,6 +445,7 @@ export function registerUserRoutes(
                     });
                 });
 
+                auth.invalidateUserSessionsCache(targetId);
                 await audit.log({
                     actorUserId: currentUser.id,
                     action: "admin.user.delete",

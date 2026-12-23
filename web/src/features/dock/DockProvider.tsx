@@ -4,6 +4,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useMemo,
     useRef,
     useState,
 } from "react";
@@ -28,6 +29,7 @@ import { getLocal, setLocal } from "../../lib/local.ts";
 import {
     OFFLINE_SNAPSHOT_KEYS,
     readSnapshot,
+    writeSnapshot,
 } from "../../lib/offline-snapshot.ts";
 
 export type {
@@ -75,6 +77,8 @@ function toggleInList<T>(list: readonly T[], item: T, include: boolean): T[] {
 
 export interface DockSessionProps {
     userId: string | null;
+    authConfirmed?: boolean;
+    awaitSessionConfirmed?: () => Promise<boolean>;
     loadPreferences?: (
         options?: { force?: boolean },
     ) => Promise<PreferencesDto | null>;
@@ -86,6 +90,8 @@ export interface DockSessionProps {
 export function DockProviderSession(
     {
         userId,
+        authConfirmed = true,
+        awaitSessionConfirmed,
         loadPreferences,
         updatePreferencesCache,
         loadWebApps,
@@ -94,6 +100,10 @@ export function DockProviderSession(
 ) {
     const ownerRef = useRef<string | null>(userId);
     ownerRef.current = userId;
+    const authConfirmedRef = useRef(authConfirmed);
+    authConfirmedRef.current = authConfirmed;
+    const awaitSessionConfirmedRef = useRef(awaitSessionConfirmed);
+    awaitSessionConfirmedRef.current = awaitSessionConfirmed;
     const sessionRef = useRef(0);
     const isActive = (s: number) =>
         sessionRef.current === s && ownerRef.current === userId;
@@ -192,7 +202,40 @@ export function DockProviderSession(
             isActive(currentSession) && refreshEpochRef.current === epoch;
 
         if (!isActive(currentSession)) return;
+        const confirmPromise = authConfirmedRef.current
+            ? null
+            : (awaitSessionConfirmedRef.current?.() ?? Promise.resolve(false));
         lastRefreshAtRef.current = Date.now();
+        let networkSettled = false;
+        const cachedAppsPromise = !force
+            ? readSnapshot<{ apps: ExtendedWebApp[] }>(
+                userId,
+                OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
+            )
+            : Promise.resolve(null);
+        if (!force) {
+            void cachedAppsPromise.then((cached) => {
+                if (
+                    !isCurrent() || networkSettled || !cached ||
+                    !Array.isArray(cached.apps)
+                ) return;
+                setApps(cached.apps);
+                setReady(true);
+            });
+            void readSnapshot<DockPreferences>(userId, "dock-prefs").then(
+                (cached) => {
+                    if (
+                        !isCurrent() || networkSettled || !cached ||
+                        mutationRevisionRef.current !== startRevision ||
+                        pendingMutationsRef.current !== 0
+                    ) return;
+                    const normalized = normalizeDockPreferences(cached);
+                    confirmedPreferencesRef.current = normalized;
+                    latestPreferencesRef.current = normalized;
+                    setPreferences(normalized);
+                },
+            );
+        }
         try {
             const [prefs, webappsList] = await Promise.all([
                 loadPreferences
@@ -202,6 +245,7 @@ export function DockProviderSession(
                     ? loadWebApps({ force })
                     : api<ExtendedWebApp[]>("/api/webapps"),
             ]);
+            networkSettled = true;
             if (!isCurrent()) return;
 
             // Only apply server dock preferences if no mutations occurred while or before GET was in flight
@@ -214,16 +258,36 @@ export function DockProviderSession(
                 confirmedPreferencesRef.current = normalized;
                 latestPreferencesRef.current = normalized;
                 setPreferences(normalized);
+                if (!confirmPromise) {
+                    void writeSnapshot(userId, "dock-prefs", normalized);
+                } else {
+                    void confirmPromise.then((ok) => {
+                        if (
+                            ok && isCurrent() &&
+                            mutationRevisionRef.current === startRevision &&
+                            pendingMutationsRef.current === 0
+                        ) {
+                            void writeSnapshot(
+                                userId,
+                                "dock-prefs",
+                                normalized,
+                            );
+                        }
+                    });
+                }
             }
             if (Array.isArray(webappsList)) setApps(webappsList);
             setError("");
         } catch (err) {
+            networkSettled = true;
             if (!isCurrent()) return;
             if (!(err instanceof ApiError)) {
-                const cached = await readSnapshot<{ apps: ExtendedWebApp[] }>(
-                    userId,
-                    OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
-                );
+                const cached = !force
+                    ? await cachedAppsPromise
+                    : await readSnapshot<{ apps: ExtendedWebApp[] }>(
+                        userId,
+                        OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
+                    );
                 if (!isCurrent()) return;
                 if (cached && Array.isArray(cached.apps)) setApps(cached.apps);
             }
@@ -283,6 +347,10 @@ export function DockProviderSession(
             setError("");
 
             const currentSession = sessionRef.current;
+            const confirmPromise = authConfirmedRef.current
+                ? null
+                : (awaitSessionConfirmedRef.current?.() ??
+                    Promise.resolve(false));
             const task = async () => {
                 if (!isActive(currentSession)) return;
                 try {
@@ -299,6 +367,23 @@ export function DockProviderSession(
                     if (res?.dock) {
                         const normalized = normalizeDockPreferences(res.dock);
                         confirmedPreferencesRef.current = normalized;
+                        if (!confirmPromise) {
+                            void writeSnapshot(
+                                userId,
+                                "dock-prefs",
+                                normalized,
+                            );
+                        } else {
+                            void confirmPromise.then((ok) => {
+                                if (ok && isActive(currentSession)) {
+                                    void writeSnapshot(
+                                        userId,
+                                        "dock-prefs",
+                                        normalized,
+                                    );
+                                }
+                            });
+                        }
                         if (mutationRevisionRef.current === revision) {
                             latestPreferencesRef.current = normalized;
                             setPreferences(normalized);
@@ -398,7 +483,7 @@ export function DockProviderSession(
         setLayoutState((prev) => normalizeDockLayout({ ...prev, ...patch }));
     }, []);
 
-    const value: DockContextValue = {
+    const value = useMemo<DockContextValue>(() => ({
         preferences,
         apps,
         ready,
@@ -412,7 +497,21 @@ export function DockProviderSession(
         refreshApps,
         suppressed,
         setSuppressed,
-    };
+    }), [
+        preferences,
+        apps,
+        ready,
+        error,
+        layout,
+        setLayout,
+        setSystemOrder,
+        setSystemVisible,
+        setAppOrder,
+        setPinned,
+        refreshApps,
+        suppressed,
+        setSuppressed,
+    ]);
 
     return <DockContext.Provider value={value}>{children}
     </DockContext.Provider>;
@@ -425,6 +524,8 @@ export interface DockProviderProps {
 export function DockProvider({ children }: DockProviderProps) {
     const {
         user,
+        authConfirmed,
+        awaitSessionConfirmed,
         loadPreferences,
         updatePreferencesCache,
         loadWebApps,
@@ -432,6 +533,8 @@ export function DockProvider({ children }: DockProviderProps) {
     return (
         <DockProviderSession
             userId={user?.id ?? null}
+            authConfirmed={authConfirmed}
+            awaitSessionConfirmed={awaitSessionConfirmed}
             loadPreferences={loadPreferences}
             updatePreferencesCache={updatePreferencesCache}
             loadWebApps={loadWebApps}

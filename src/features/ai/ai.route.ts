@@ -11,6 +11,7 @@ import type { Routes } from "@internal/hono/routes.ts";
 import * as v from "@valibot/valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { aiBlobs } from "../../db/ai-schema.ts";
+import { decodeBase64ToBytes } from "../../internal/storage/binary-asset-store.ts";
 import { AiService, AiServiceError } from "./service.ts";
 import { OpenAIClientError } from "./client.ts";
 import {
@@ -23,8 +24,8 @@ import {
     isStrictReasoningModel,
     NATIVE_WEB_SEARCH_MODES,
     parseModelMetadata,
-    resolveEffectiveCapability,
-    resolveReasoningTransport,
+    resolveEffectiveCapabilityFromMetadata,
+    resolveReasoningTransportFromMetadata,
 } from "./model-capabilities.ts";
 import {
     buildProviderGenerationParams,
@@ -204,6 +205,18 @@ const LogoFields = {
     ),
 };
 
+function matchesIfNoneMatch(
+    header: string | undefined,
+    etag: string,
+): boolean {
+    if (!header) return false;
+    return header.split(",").some((part) => {
+        const candidate = part.trim();
+        return candidate === "*" || candidate === etag ||
+            candidate === `W/${etag}`;
+    });
+}
+
 async function aiResponse<T>(
     c: Context<AppEnv>,
     fn: () => Promise<T>,
@@ -234,6 +247,7 @@ export function registerAiRoutes(
             store: deps.store,
             now: deps.now,
             icons: deps.icons ?? new WebAppIconService(),
+            aiBlobs: deps.aiBlobs,
         });
     const idParam = validator({ id: param(IdParamSchema) });
 
@@ -520,30 +534,71 @@ export function registerAiRoutes(
     // 11.9. GET /api/ai/blobs/:id - 获取持久化附件
     routes.get("/api/ai/blobs/:id", idParam, async (c, data) => {
         const user = c.get("user");
-        const blob = await deps.store.run(async (db) => {
+        const meta = await deps.store.read(async (db) => {
             const [row] = await db
-                .select()
+                .select({
+                    id: aiBlobs.id,
+                    userId: aiBlobs.userId,
+                    mimeType: aiBlobs.mimeType,
+                    storageRef: aiBlobs.storageRef,
+                    sha256: aiBlobs.sha256,
+                })
                 .from(aiBlobs)
                 .where(eq(aiBlobs.id, data.id))
                 .limit(1)
                 .all();
             return row;
         });
-        if (!blob || (blob.userId !== user.id && user.role !== "admin")) {
+        if (!meta || (meta.userId !== user.id && user.role !== "admin")) {
             return c.fail(404, "附件不存在");
         }
-        const commaIndex = blob.data.indexOf(",");
-        const base64Str = commaIndex >= 0
-            ? blob.data.slice(commaIndex + 1)
-            : blob.data;
-        const bytes = Uint8Array.from(
-            atob(base64Str),
-            (ch) => ch.charCodeAt(0),
-        );
+        const etag = `"${meta.sha256 ?? meta.id}"`;
+        if (matchesIfNoneMatch(c.req.header("if-none-match"), etag)) {
+            return new Response(null, {
+                status: 304,
+                headers: {
+                    "Cache-Control": "private, no-cache",
+                    "ETag": etag,
+                    "X-Content-Type-Options": "nosniff",
+                },
+            });
+        }
+        if (meta.storageRef) {
+            const blobStore = deps.aiBlobs ?? service.aiBlobs;
+            const opened = await blobStore.openStream(meta.storageRef);
+            if (!opened) {
+                return c.fail(404, "附件不存在");
+            }
+            return new Response(opened.stream, {
+                headers: {
+                    "Content-Type": meta.mimeType,
+                    "Content-Length": String(opened.size),
+                    "Cache-Control": "private, no-cache",
+                    "ETag": etag,
+                    "X-Content-Type-Options": "nosniff",
+                },
+            });
+        }
+        const legacy = await deps.store.read(async (db) => {
+            const [row] = await db
+                .select({ data: aiBlobs.data })
+                .from(aiBlobs)
+                .where(eq(aiBlobs.id, data.id))
+                .limit(1)
+                .all();
+            return row;
+        });
+        if (!legacy?.data) {
+            return c.fail(404, "附件不存在");
+        }
+        const bytes = decodeBase64ToBytes(legacy.data);
         return new Response(bytes, {
             headers: {
-                "Content-Type": blob.mimeType,
-                "Cache-Control": "no-store",
+                "Content-Type": meta.mimeType,
+                "Content-Length": String(bytes.byteLength),
+                "Cache-Control": "private, no-cache",
+                "ETag": etag,
+                "X-Content-Type-Options": "nosniff",
             },
         });
     });
@@ -622,12 +677,14 @@ export function registerAiRoutes(
                         );
                     }
                 }
-                const capability = resolveEffectiveCapability(
-                    model.metadataJson,
+                const metadata = parseModelMetadata(model.metadataJson);
+                const capability = resolveEffectiveCapabilityFromMetadata(
+                    metadata,
                     model.modelId,
                 );
-                const transport = resolveReasoningTransport(model.metadataJson);
-                const metadata = parseModelMetadata(model.metadataJson);
+                const transport = resolveReasoningTransportFromMetadata(
+                    metadata,
+                );
                 const isReasoningStrict = isStrictReasoningModel(
                     model.modelId,
                     metadata,
@@ -674,6 +731,7 @@ export function registerAiRoutes(
                 body,
                 abortController.signal,
                 resolvedTarget,
+                { attachmentsValidated: true },
             );
 
             const textEncoder = new TextEncoder();

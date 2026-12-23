@@ -163,3 +163,58 @@ Deno.test("logger 不主动读取或解析 request body，保持 body 未读契�
     assertEquals(rawBodyUsedBeforeHandler, false);
     assertEquals(bodyReadByHandler, true);
 });
+
+Deno.test("logger 在生产环境跳过成功的 /assets/*、/icons/*、/textures/* 访问日志，保留错误、API 和非生产日志", async () => {
+    const previousEnv = Deno.env.get("NODE_ENV");
+    try {
+        Deno.env.set("NODE_ENV", "production");
+        const { app, records } = createLoggedApp();
+        app.get("/assets/app.js", (c) => c.text("ok", 200));
+        app.get("/assets/missing.js", (c) => c.text("missing", 404));
+        app.get("/icons/icon.svg", (c) => c.body(null, 304));
+        app.get("/icons/error.svg", (c) => c.text("boom", 500));
+        app.get("/textures/paper.webp", (c) => c.text("ok", 200));
+        app.get("/api/ping", (c) => c.text("pong", 200));
+        app.get("/sw.js", (c) => c.text("sw", 200));
+
+        await (await app.request("http://localhost/assets/app.js")).text();
+        await (await app.request("http://localhost/icons/icon.svg")).text();
+        await (await app.request("http://localhost/textures/paper.webp"))
+            .text();
+        assertEquals(records.length, 0);
+
+        await (await app.request("http://localhost/assets/missing.js")).text();
+        await (await app.request("http://localhost/icons/error.svg")).text();
+        await (await app.request("http://localhost/api/ping")).text();
+        await (await app.request("http://localhost/sw.js")).text();
+        assertEquals(
+            records.map((entry) => [entry.obj.path, entry.obj.status]),
+            [
+                ["/assets/missing.js", 404],
+                ["/icons/error.svg", 500],
+                ["/api/ping", 200],
+                ["/sw.js", 200],
+            ],
+        );
+
+        Deno.env.set("NODE_ENV", "development");
+        await (await app.request("http://localhost/assets/app.js")).text();
+        await (await app.request("http://localhost/icons/icon.svg")).text();
+        await (await app.request("http://localhost/textures/paper.webp"))
+            .text();
+        assertEquals(
+            records.slice(4).map((entry) => [entry.obj.path, entry.obj.status]),
+            [
+                ["/assets/app.js", 200],
+                ["/icons/icon.svg", 304],
+                ["/textures/paper.webp", 200],
+            ],
+        );
+    } finally {
+        if (previousEnv === undefined) {
+            Deno.env.delete("NODE_ENV");
+        } else {
+            Deno.env.set("NODE_ENV", previousEnv);
+        }
+    }
+});

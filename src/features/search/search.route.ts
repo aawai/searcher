@@ -15,6 +15,7 @@ import {
     PERSONAL_SEARCH_MAX_LIMIT,
     PERSONAL_SEARCH_QUERY_MAX_LENGTH,
 } from "@shared/personal-search.ts";
+import { resolveOptionalSessionUser } from "../auth/middleware.ts";
 import { BookmarksService } from "../bookmarks/service.ts";
 import { DocumentsService } from "../documents/service.ts";
 import { PersonalSearchService } from "./personal.ts";
@@ -98,7 +99,7 @@ export function registerSearchRoutes(
             language: v.optional(SuggestionLanguageSchema, "zh-CN"),
         })),
         async (c, data) => {
-            const user = c.get("user");
+            const user = await resolveOptionalSessionUser(c, deps.auth);
             const defaultEngine = deps.settings
                 ? (await deps.settings.get()).defaultEngine
                 : "bing";
@@ -107,7 +108,7 @@ export function registerSearchRoutes(
                 data.q,
                 engine as EngineId,
                 user?.id,
-                undefined,
+                c.req.raw.signal,
                 data.language,
             );
             return c.success(suggestions);

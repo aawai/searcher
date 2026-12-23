@@ -1,6 +1,9 @@
 import {
     type KeyboardEvent as ReactKeyboardEvent,
+    memo,
     type RefObject,
+    useCallback,
+    useMemo,
     useRef,
     useState,
 } from "react";
@@ -81,7 +84,7 @@ function bucket(time: number) {
         : "更早";
 }
 
-function ConversationSidebarItem({
+const ConversationSidebarItem = memo(function ConversationSidebarItem({
     item,
     isSelected,
     isStreaming,
@@ -98,17 +101,32 @@ function ConversationSidebarItem({
     isStreaming: boolean;
     filter: string;
     renaming: boolean;
-    onSelect: () => void;
-    onStartRename: () => void;
-    onCommitRename: (nextTitle: string) => Promise<void>;
+    onSelect: (id: string) => void;
+    onStartRename: (id: string) => void;
+    onCommitRename: (id: string, nextTitle: string) => Promise<void>;
     onCancelRename: () => void;
-    onDelete: () => void;
+    onDelete: (id: string, title: string) => void;
 }) {
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
     const [dropdownMenuOpen, setDropdownMenuOpen] = useState(false);
     const titleButtonRef = useRef<HTMLButtonElement>(null);
     const menuOpen = contextMenuOpen || dropdownMenuOpen;
-    const titleSegments = splitHighlightSegments(item.title, filter);
+    const titleSegments = useMemo(
+        () => splitHighlightSegments(item.title, filter),
+        [item.title, filter],
+    );
+    const handleSelect = useCallback(() => {
+        onSelect(item.id);
+    }, [onSelect, item.id]);
+    const handleStartRename = useCallback(() => {
+        onStartRename(item.id);
+    }, [onStartRename, item.id]);
+    const handleCommitRename = useCallback((nextTitle: string) => {
+        return onCommitRename(item.id, nextTitle);
+    }, [onCommitRename, item.id]);
+    const handleDelete = useCallback(() => {
+        onDelete(item.id, item.title);
+    }, [onDelete, item.id, item.title]);
 
     const renderMenuItems = (kind: "context" | "dropdown") => {
         const Item = kind === "context" ? ContextMenuItem : DropdownMenuItem;
@@ -117,7 +135,7 @@ function ConversationSidebarItem({
             : DropdownMenuSeparator;
         return (
             <>
-                <Item data-ask-action="rename" onClick={onStartRename}>
+                <Item data-ask-action="rename" onClick={handleStartRename}>
                     <Pencil
                         size="1em"
                         className="icon-sm"
@@ -129,7 +147,7 @@ function ConversationSidebarItem({
                 <Item
                     variant="destructive"
                     data-agent-confirm="删除该 AI 历史对话"
-                    onClick={onDelete}
+                    onClick={handleDelete}
                 >
                     <Trash2
                         size="1em"
@@ -166,7 +184,7 @@ function ConversationSidebarItem({
                     ) {
                         event.preventDefault();
                         event.stopPropagation();
-                        onStartRename();
+                        handleStartRename();
                     }
                 }}
             >
@@ -178,7 +196,7 @@ function ConversationSidebarItem({
                                 ariaLabel="对话标题"
                                 placeholder="对话标题"
                                 variant="row"
-                                onCommit={onCommitRename}
+                                onCommit={handleCommitRename}
                                 onCancel={onCancelRename}
                                 restoreFocusRef={titleButtonRef}
                             />
@@ -190,7 +208,7 @@ function ConversationSidebarItem({
                             type="button"
                             variant="content"
                             className="ask-sidebar__item-title flex min-h-[var(--control-height)] min-w-0 flex-1 items-center justify-start rounded-[inherit] px-2 text-left"
-                            onClick={onSelect}
+                            onClick={handleSelect}
                             aria-current={isSelected ? "page" : undefined}
                             title={item.title}
                         >
@@ -254,9 +272,9 @@ function ConversationSidebarItem({
             </ContextMenuContent>
         </ContextMenu>
     );
-}
+});
 
-function ConversationSidebarContent({
+const ConversationSidebarContent = memo(function ConversationSidebarContent({
     isSheet,
     filter,
     onFilterChange,
@@ -295,6 +313,29 @@ function ConversationSidebarContent({
 }) {
     const listRef = useRef<HTMLDivElement>(null);
     useScrollEdges(listRef, [filteredCount]);
+
+    const handleItemSelect = useCallback((id: string) => {
+        onSelectConversation(id);
+        if (!keepDrawerOpenOnSelect) {
+            onDrawerOpenChange(false);
+        }
+    }, [onSelectConversation, keepDrawerOpenOnSelect, onDrawerOpenChange]);
+    const handleItemStartRename = useCallback((id: string) => {
+        onRenamingIdChange(id);
+    }, [onRenamingIdChange]);
+    const handleItemCommitRename = useCallback(
+        async (id: string, nextTitle: string) => {
+            await onRenameConversation(id, nextTitle);
+            onRenamingIdChange(null);
+        },
+        [onRenameConversation, onRenamingIdChange],
+    );
+    const handleItemCancelRename = useCallback(() => {
+        onRenamingIdChange(null);
+    }, [onRenamingIdChange]);
+    const handleItemDelete = useCallback((id: string, title: string) => {
+        void onDeleteConversation(id, title);
+    }, [onDeleteConversation]);
 
     const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
         if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -428,30 +469,11 @@ function ConversationSidebarContent({
                                                 streamingConversationId}
                                             filter={filter}
                                             renaming={renamingId === item.id}
-                                            onSelect={() => {
-                                                onSelectConversation(item.id);
-                                                if (!keepDrawerOpenOnSelect) {
-                                                    onDrawerOpenChange(false);
-                                                }
-                                            }}
-                                            onStartRename={() =>
-                                                onRenamingIdChange(item.id)}
-                                            onCommitRename={async (
-                                                nextTitle,
-                                            ) => {
-                                                await onRenameConversation(
-                                                    item.id,
-                                                    nextTitle,
-                                                );
-                                                onRenamingIdChange(null);
-                                            }}
-                                            onCancelRename={() =>
-                                                onRenamingIdChange(null)}
-                                            onDelete={() =>
-                                                void onDeleteConversation(
-                                                    item.id,
-                                                    item.title,
-                                                )}
+                                            onSelect={handleItemSelect}
+                                            onStartRename={handleItemStartRename}
+                                            onCommitRename={handleItemCommitRename}
+                                            onCancelRename={handleItemCancelRename}
+                                            onDelete={handleItemDelete}
                                         />
                                     ))}
                                 </div>
@@ -469,9 +491,9 @@ function ConversationSidebarContent({
             </div>
         </div>
     );
-}
+});
 
-export function ConversationSidebar({
+export const ConversationSidebar = memo(function ConversationSidebar({
     history,
     historyLoaded = true,
     activeId,
@@ -491,28 +513,28 @@ export function ConversationSidebar({
     const [filter, setFilter] = useState("");
     const [renamingId, setRenamingId] = useState<string | null>(null);
 
-    // Filter out temporary conversations (historyEnabled === false) from history list
-    const visibleHistory = history.filter((item) =>
-        item.historyEnabled !== false
-    );
-
-    const filtered = visibleHistory.filter((item) =>
-        item.title.toLowerCase().includes(filter.toLowerCase())
-    );
-
-    const grouped: Partial<
-        Record<ReturnType<typeof bucket>, AiConversationDto[]>
-    > = {};
-    for (const item of filtered) {
-        const key = bucket(item.updatedAt);
-        (grouped[key] ??= []).push(item);
-    }
+    const { grouped, filteredCount } = useMemo(() => {
+        // Filter out temporary conversations (historyEnabled === false) from history list
+        const query = filter.toLowerCase();
+        const nextGrouped: Partial<
+            Record<ReturnType<typeof bucket>, AiConversationDto[]>
+        > = {};
+        let count = 0;
+        for (const item of history) {
+            if (item.historyEnabled === false) continue;
+            if (query && !item.title.toLowerCase().includes(query)) continue;
+            const key = bucket(item.updatedAt);
+            (nextGrouped[key] ??= []).push(item);
+            count += 1;
+        }
+        return { grouped: nextGrouped, filteredCount: count };
+    }, [history, filter]);
 
     const sharedProps = {
         filter,
         onFilterChange: setFilter,
         grouped,
-        filteredCount: filtered.length,
+        filteredCount,
         historyLoaded,
         activeId,
         streamingConversationId,
@@ -554,4 +576,4 @@ export function ConversationSidebar({
             </WindowDrawer>
         </>
     );
-}
+});

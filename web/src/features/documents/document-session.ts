@@ -143,12 +143,16 @@ export function createDocumentSession(
         delete: (key: string) => deleteLocal(key),
     };
 
+    const cachedDocument = documentId
+        ? options.cache?.getDocument(userId, documentId)
+        : undefined;
+    let verifiedWithServer = !documentId;
     let snapshot: DocumentSessionSnapshot = {
         loading: false,
         error: null,
-        document: null,
-        title: "",
-        body: "",
+        document: cachedDocument ?? null,
+        title: cachedDocument?.title ?? "",
+        body: cachedDocument?.body ?? "",
         saveStatus: "saved",
         conflict: null,
         draft: null,
@@ -245,6 +249,7 @@ export function createDocumentSession(
                         break;
                     }
                     if (snapshot.saveStatus === "saved" && !snapshot.draft) {
+                        options.cache?.setDocument(userId, current);
                         update({
                             document: current,
                             title: current.title ?? "",
@@ -252,6 +257,7 @@ export function createDocumentSession(
                         });
                         options.onDocumentUpdated?.(current);
                     } else {
+                        options.cache?.setDocument(userId, current);
                         update({
                             conflict: current,
                             saveStatus: "conflict",
@@ -330,6 +336,7 @@ export function createDocumentSession(
     async function applyCleanDocument(doc: DocumentDto): Promise<void> {
         clearAutosaveTimer();
         hasPendingAutosave = false;
+        options.cache?.setDocument(userId, doc);
         snapshot = {
             ...snapshot,
             document: doc,
@@ -424,6 +431,9 @@ export function createDocumentSession(
                         origin,
                     },
             );
+            options.selfEcho?.record(userId, updated.id, updated.version);
+            options.cache?.setDocument(userId, updated);
+            verifiedWithServer = true;
             if (creating) {
                 documentId = updated.id;
                 if (!isDestroyed) subscribeEvents();
@@ -527,10 +537,12 @@ export function createDocumentSession(
         async load(): Promise<void> {
             if (!documentId) return;
             subscribeEvents();
-            if (snapshot.document !== null) return;
+            if (snapshot.document !== null && verifiedWithServer) return;
             if (loadPromise !== null) return await loadPromise;
 
-            update({ loading: true, error: null });
+            const hadCachedDoc = snapshot.document !== null;
+            const cachedVersion = snapshot.document?.version ?? 0;
+            if (!hadCachedDoc) update({ loading: true, error: null });
 
             loadPromise = (async () => {
                 try {
@@ -557,6 +569,8 @@ export function createDocumentSession(
                     }
 
                     const serverDoc = await request<DocumentDto>(docUrl());
+                    verifiedWithServer = true;
+                    options.cache?.setDocument(userId, serverDoc);
                     const parsed = parseDraft(draftRaw, userId, documentId);
                     let offerDraft: DocumentLocalDraft | null = null;
                     if (
@@ -572,6 +586,34 @@ export function createDocumentSession(
 
                     await takeTasks();
                     const pendingTasks = retainedPendingTasks.splice(0);
+
+                    if (
+                        hadCachedDoc &&
+                        serverDoc.version === cachedVersion &&
+                        pendingTasks.length === 0 &&
+                        offerDraft === snapshot.draft &&
+                        snapshot.error === null
+                    ) {
+                        return;
+                    }
+
+                    if (
+                        hadCachedDoc &&
+                        serverDoc.version > cachedVersion &&
+                        (userEditedSinceLoad ||
+                            snapshot.saveStatus !== "saved" ||
+                            snapshot.draft !== null)
+                    ) {
+                        snapshot = {
+                            ...snapshot,
+                            conflict: serverDoc,
+                            saveStatus: "conflict",
+                            error: "文档已在别处更新，请处理冲突",
+                            draft: offerDraft ?? snapshot.draft,
+                        };
+                        notify();
+                        return;
+                    }
 
                     snapshot = {
                         ...snapshot,
@@ -636,6 +678,9 @@ export function createDocumentSession(
                     notify();
                     void refreshRemote();
                 } catch (err) {
+                    if (err instanceof ApiError && err.code === 404) {
+                        options.cache?.deleteDocument(userId, documentId);
+                    }
                     update({
                         loading: false,
                         error: errText(err, "加载文档失败"),
@@ -759,6 +804,8 @@ export function createDocumentSession(
                         "PATCH",
                         { version, ...change },
                     );
+                    options.selfEcho?.record(userId, updated.id, updated.version);
+                    options.cache?.setDocument(userId, updated);
                     update({ document: updated });
                     options.onDocumentUpdated?.(updated);
                     return true;
@@ -866,6 +913,12 @@ export function createDocumentSession(
                                 origin: "conflict_resolution",
                             },
                         );
+                        options.selfEcho?.record(
+                            userId,
+                            updated.id,
+                            updated.version,
+                        );
+                        options.cache?.setDocument(userId, updated);
                         const cleanup = finishSaveWrite(
                             updated,
                             resolvingTitle,
@@ -917,6 +970,12 @@ export function createDocumentSession(
                                     null,
                             },
                         );
+                        options.selfEcho?.record(
+                            userId,
+                            created.id,
+                            created.version,
+                        );
+                        options.cache?.setDocument(userId, created);
                         const hasNewEdits = snapshot.title !== resolvingTitle ||
                             snapshot.body !== resolvingBody;
                         if (hasNewEdits) {
@@ -1027,6 +1086,11 @@ export function createDocumentSession(
                         "POST",
                         { version: currentVersion },
                     );
+                    options.selfEcho?.record(
+                        userId,
+                        restored.id,
+                        restored.version,
+                    );
                     await applyCleanDocument(restored);
                     return true;
                 } catch (err) {
@@ -1065,6 +1129,7 @@ export function createDocumentSession(
                         { method: "DELETE" },
                     );
                     isTrashed = true;
+                    options.cache?.deleteDocument(userId, documentId);
                     unsubscribeEvents?.();
                     unsubscribeEvents = undefined;
                     clearAutosaveTimer();

@@ -1,0 +1,380 @@
+{
+  "metadata": {
+    "timestamp": "2026-12-23T06:38:50.144Z",
+    "gitSha": "2e34f561",
+    "denoVersion": "2.9.8",
+    "platform": "linux-x86_64"
+  },
+  "backend": {
+    "seedSummary": {
+      "documents": 500,
+      "notebooks": 10,
+      "webapps": 50,
+      "webappGroups": 5,
+      "rawImageBytes": 2097152,
+      "imageDataUrlBytes": 2796226,
+      "hubBacklinkSeededCount": 200
+    },
+    "homeBurst8Concurrent": {
+      "rounds": 6,
+      "endpoints": [
+        "/api/auth/session",
+        "/api/preferences",
+        "/api/webapps",
+        "/api/documents?scope=home",
+        "/api/home/continue",
+        "/api/ai/models",
+        "/api/documents/tags",
+        "/api/documents/tasks/overview"
+      ],
+      "allStatus200": true,
+      "burstWallMs": {
+        "iterations": 6,
+        "minMs": 18.16,
+        "p50Ms": 18.9,
+        "p95Ms": 36.39,
+        "maxMs": 36.39,
+        "avgMs": 22.38
+      },
+      "requestMs": {
+        "iterations": 48,
+        "minMs": 16.91,
+        "p50Ms": 18.24,
+        "p95Ms": 34.18,
+        "maxMs": 35.42,
+        "avgMs": 21.28
+      },
+      "perEndpoint": [
+        {
+          "endpoint": "/api/auth/session",
+          "statusCodes": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200
+          ],
+          "stats": {
+            "iterations": 6,
+            "minMs": 17.18,
+            "p50Ms": 18.32,
+            "p95Ms": 35.42,
+            "maxMs": 35.42,
+            "avgMs": 21.53
+          }
+        },
+        {
+          "endpoint": "/api/preferences",
+          "statusCodes": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200
+          ],
+          "stats": {
+            "iterations": 6,
+            "minMs": 17.06,
+            "p50Ms": 18.2,
+            "p95Ms": 34.18,
+            "maxMs": 34.18,
+            "avgMs": 21.22
+          }
+        },
+        {
+          "endpoint": "/api/webapps",
+          "statusCodes": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200
+          ],
+          "stats": {
+            "iterations": 6,
+            "minMs": 17.08,
+            "p50Ms": 18.26,
+            "p95Ms": 34.08,
+            "maxMs": 34.08,
+            "avgMs": 21.23
+          }
+        },
+        {
+          "endpoint": "/api/documents?scope=home",
+          "statusCodes": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200
+          ],
+          "stats": {
+            "iterations": 6,
+            "minMs": 17.38,
+            "p50Ms": 18.59,
+            "p95Ms": 34.32,
+            "maxMs": 34.32,
+            "avgMs": 21.53
+          }
+        },
+        {
+          "endpoint": "/api/home/continue",
+          "statusCodes": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200
+          ],
+          "stats": {
+            "iterations": 6,
+            "minMs": 16.96,
+            "p50Ms": 18.12,
+            "p95Ms": 33.79,
+            "maxMs": 33.79,
+            "avgMs": 21.06
+          }
+        },
+        {
+          "endpoint": "/api/ai/models",
+          "statusCodes": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200
+          ],
+          "stats": {
+            "iterations": 6,
+            "minMs": 16.93,
+            "p50Ms": 18.1,
+            "p95Ms": 33.62,
+            "maxMs": 33.62,
+            "avgMs": 21.01
+          }
+        },
+        {
+          "endpoint": "/api/documents/tags",
+          "statusCodes": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200
+          ],
+          "stats": {
+            "iterations": 6,
+            "minMs": 16.91,
+            "p50Ms": 18.06,
+            "p95Ms": 33.47,
+            "maxMs": 33.47,
+            "avgMs": 20.96
+          }
+        },
+        {
+          "endpoint": "/api/documents/tasks/overview",
+          "statusCodes": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200
+          ],
+          "stats": {
+            "iterations": 6,
+            "minMs": 17.84,
+            "p50Ms": 18.6,
+            "p95Ms": 34.18,
+            "maxMs": 34.18,
+            "avgMs": 21.72
+          }
+        }
+      ]
+    },
+    "documentAutoSavePatch": {
+      "stats": {
+        "iterations": 12,
+        "minMs": 3.57,
+        "p50Ms": 4.18,
+        "p95Ms": 10.19,
+        "maxMs": 10.19,
+        "avgMs": 4.81
+      },
+      "statusCodes": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200
+      ],
+      "finalVersion": 13
+    },
+    "documentTags": {
+      "stats": {
+        "iterations": 12,
+        "minMs": 1,
+        "p50Ms": 1.15,
+        "p95Ms": 1.82,
+        "maxMs": 1.82,
+        "avgMs": 1.26
+      },
+      "statusCodes": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200
+      ],
+      "tagCount": 30
+    },
+    "documentBacklinks": {
+      "stats": {
+        "iterations": 12,
+        "minMs": 4.04,
+        "p50Ms": 4.19,
+        "p95Ms": 5.95,
+        "maxMs": 5.95,
+        "avgMs": 4.39
+      },
+      "statusCodes": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200
+      ],
+      "backlinkCount": 199,
+      "outlinkCount": 2
+    },
+    "documentTasksOverview": {
+      "stats": {
+        "iterations": 12,
+        "minMs": 13.03,
+        "p50Ms": 13.93,
+        "p95Ms": 16.87,
+        "maxMs": 16.87,
+        "avgMs": 14.12
+      },
+      "statusCodes": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200
+      ],
+      "documentCount": 500
+    },
+    "aiChatStreamWithImage": {
+      "iterations": 3,
+      "statusCodes": [
+        200,
+        200,
+        200
+      ],
+      "ttfbMs": {
+        "iterations": 3,
+        "minMs": 45.94,
+        "p50Ms": 49.19,
+        "p95Ms": 50.31,
+        "maxMs": 50.31,
+        "avgMs": 48.48
+      },
+      "firstTokenMs": {
+        "iterations": 3,
+        "minMs": 55.18,
+        "p50Ms": 59.9,
+        "p95Ms": 77.07,
+        "maxMs": 77.07,
+        "avgMs": 64.05
+      },
+      "totalMs": {
+        "iterations": 3,
+        "minMs": 55.24,
+        "p50Ms": 59.97,
+        "p95Ms": 77.22,
+        "maxMs": 77.22,
+        "avgMs": 64.14
+      }
+    },
+    "aiBlobRepeatVisit": {
+      "blobId": "blob_5fb74538-8b6a-42ac-9f30-ac8739fa97c8",
+      "status": 200,
+      "bytes": 2097152,
+      "durationMs": 137.36,
+      "etag": "\"blob_5fb74538-8b6a-42ac-9f30-ac8739fa97c8\"",
+      "cacheControl": "private, no-cache",
+      "usedIfNoneMatch": true,
+      "repeatStatus": 304,
+      "repeatBytes": 0,
+      "repeatDurationMs": 1.13,
+      "dbFileBytes": 16298304,
+      "sqliteFileBytes": 9920512,
+      "walFileBytes": 6377792,
+      "aiBlobRowBytes": 2796226,
+      "aiMessagePartsBytes": 260,
+      "rawImageBytes": 2097152
+    },
+    "staticAssetsCold": {
+      "css": {
+        "kind": "css",
+        "filename": "web-DOJ8cEea.css",
+        "path": "/assets/web-DOJ8cEea.css",
+        "status": 200,
+        "ms": 15.77,
+        "contentEncoding": "br",
+        "transferBytes": 87414,
+        "rawBytes": 473527,
+        "cacheControl": "public, max-age=31536000, immutable",
+        "vary": "Accept-Encoding"
+      },
+      "wasm": {
+        "kind": "wasm",
+        "filename": "anydoc_wasm_bg-CYalBtHl.wasm",
+        "path": "/assets/anydoc_wasm_bg-CYalBtHl.wasm",
+        "status": 200,
+        "ms": 5.7,
+        "contentEncoding": "br",
+        "transferBytes": 2145924,
+        "rawBytes": 6698015,
+        "cacheControl": "public, max-age=31536000, immutable",
+        "vary": "Accept-Encoding"
+      }
+    }
+  }
+}

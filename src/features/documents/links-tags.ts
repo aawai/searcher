@@ -34,7 +34,8 @@ const SKIPPED_NODE_TYPES = new Set([
     "imageReference",
 ]);
 
-const URL_PATTERN = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s<>()[\]"']+/g;
+const URL_PATTERN =
+    /(?<![a-zA-Z0-9+.-])[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s<>()[\]"']+/g;
 const TAG_PATTERN =
     /(?:^|[\s(\[{（【「『,，。、;；：])#([\p{L}\p{N}_](?:[\p{L}\p{N}_/-]*[\p{L}\p{N}_])?)/gu;
 const PURE_NUMERIC_PATTERN = /^\p{N}+$/u;
@@ -106,30 +107,36 @@ function extractFromText(
     links: WikiLinkRef[],
     seenLinks: Set<string>,
 ): void {
-    const withoutUrls = rawText.replace(URL_PATTERN, " ");
+    const withoutUrls = rawText.includes("://")
+        ? rawText.replace(URL_PATTERN, " ")
+        : rawText;
 
-    TAG_PATTERN.lastIndex = 0;
-    for (const match of withoutUrls.matchAll(TAG_PATTERN)) {
-        const candidate = match[1];
-        if (
-            !candidate ||
-            PURE_NUMERIC_PATTERN.test(candidate) ||
-            candidate.includes("//")
-        ) continue;
-        const normalized = normalizeTag(candidate);
-        if (!normalized || seenTags.has(normalized)) continue;
-        seenTags.add(normalized);
-        tags.push(normalized);
+    if (withoutUrls.includes("#")) {
+        TAG_PATTERN.lastIndex = 0;
+        for (const match of withoutUrls.matchAll(TAG_PATTERN)) {
+            const candidate = match[1];
+            if (
+                !candidate ||
+                PURE_NUMERIC_PATTERN.test(candidate) ||
+                candidate.includes("//")
+            ) continue;
+            const normalized = normalizeTag(candidate);
+            if (!normalized || seenTags.has(normalized)) continue;
+            seenTags.add(normalized);
+            tags.push(normalized);
+        }
     }
 
-    WIKILINK_PATTERN.lastIndex = 0;
-    for (const match of withoutUrls.matchAll(WIKILINK_PATTERN)) {
-        const parsed = match[1] ? parseWikiLink(match[1]) : null;
-        if (!parsed) continue;
-        const key = normalizeLinkTarget(parsed.target);
-        if (!key || seenLinks.has(key)) continue;
-        seenLinks.add(key);
-        links.push(parsed);
+    if (withoutUrls.includes("[[")) {
+        WIKILINK_PATTERN.lastIndex = 0;
+        for (const match of withoutUrls.matchAll(WIKILINK_PATTERN)) {
+            const parsed = match[1] ? parseWikiLink(match[1]) : null;
+            if (!parsed) continue;
+            const key = normalizeLinkTarget(parsed.target);
+            if (!key || seenLinks.has(key)) continue;
+            seenLinks.add(key);
+            links.push(parsed);
+        }
     }
 }
 
@@ -190,17 +197,193 @@ function extractContextBlocks(node: MdastNode, blocks: string[]): void {
     }
 }
 
+const FENCE_OPEN_PATTERN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const HEADING_LINE_PATTERN = /^ {0,3}#{1,6}(?:\s+(.*)|\s*)$/;
+const BLOCKQUOTE_PREFIX_PATTERN = /^ {0,3}>\s?(.*)$/;
+const LIST_ITEM_PREFIX_PATTERN =
+    /^ {0,3}(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
+const UNSAFE_FAST_CHARS = /[<`*_\\~]/;
+
+function isFenceCloseLine(
+    line: string,
+    fenceChar: "`" | "~",
+    fenceLen: number,
+): boolean {
+    let i = 0;
+    while (i < line.length && i < 3 && line[i] === " ") i++;
+    let count = 0;
+    while (i < line.length && line[i] === fenceChar) {
+        count++;
+        i++;
+    }
+    if (count < fenceLen) return false;
+    while (i < line.length) {
+        if (line[i] !== " " && line[i] !== "\t") return false;
+        i++;
+    }
+    return true;
+}
+
+function formatSnippetAroundMatch(
+    block: string,
+    matchIndex: number,
+    maxLength: number,
+): string {
+    if (block.length <= maxLength) return block;
+    const start = Math.max(
+        0,
+        Math.min(
+            matchIndex - Math.floor(maxLength / 2),
+            block.length - maxLength,
+        ),
+    );
+    const end = Math.min(block.length, start + maxLength);
+    return `${start > 0 ? "…" : ""}${block.slice(start, end).trim()}${
+        end < block.length ? "…" : ""
+    }`;
+}
+
+function hasOnlyWikiLinkBracketsAndPipes(text: string): boolean {
+    WIKILINK_PATTERN.lastIndex = 0;
+    const stripped = text.replace(WIKILINK_PATTERN, "");
+    return !stripped.includes("[") && !stripped.includes("]") &&
+        !stripped.includes("|");
+}
+
+function extractBacklinkSnippetFast(
+    body: string,
+    normalizedTarget: string,
+    maxLength: number,
+): string | null | "fallback" {
+    if (body.includes("<")) return "fallback";
+
+    const lines = body.split(/\r?\n/u);
+    let fenceChar: "`" | "~" | null = null;
+    let fenceLen = 0;
+    let blockLines: string[] = [];
+
+    const inspectBlock = (): string | null | "fallback" => {
+        if (blockLines.length === 0) return null;
+        const combined = blockLines.join(" ").replace(/\s+/gu, " ").trim();
+        blockLines = [];
+        if (!combined || !combined.includes("[[")) return null;
+
+        WIKILINK_PATTERN.lastIndex = 0;
+        let matchedIndex: number | null = null;
+        for (const match of combined.matchAll(WIKILINK_PATTERN)) {
+            const parsed = match[1] ? parseWikiLink(match[1]) : null;
+            if (
+                parsed &&
+                normalizeLinkTarget(parsed.target) === normalizedTarget
+            ) {
+                matchedIndex = match.index ?? 0;
+                break;
+            }
+        }
+        if (matchedIndex === null) return null;
+
+        if (
+            UNSAFE_FAST_CHARS.test(combined) ||
+            combined.includes("://") ||
+            !hasOnlyWikiLinkBracketsAndPipes(combined)
+        ) {
+            return "fallback";
+        }
+        return formatSnippetAroundMatch(combined, matchedIndex, maxLength);
+    };
+
+    for (const line of lines) {
+        if (fenceChar !== null) {
+            if (isFenceCloseLine(line, fenceChar, fenceLen)) {
+                fenceChar = null;
+                fenceLen = 0;
+            }
+            continue;
+        }
+
+        const fenceMatch = FENCE_OPEN_PATTERN.exec(line);
+        if (fenceMatch) {
+            const marker = fenceMatch[1];
+            const info = fenceMatch[2] ?? "";
+            if (marker[0] === "`" && info.includes("`")) {
+                return "fallback";
+            }
+            const flushed = inspectBlock();
+            if (flushed !== null) return flushed;
+            fenceChar = marker[0] as "`" | "~";
+            fenceLen = marker.length;
+            continue;
+        }
+
+        if (line.trim().length === 0) {
+            const flushed = inspectBlock();
+            if (flushed !== null) return flushed;
+            continue;
+        }
+
+        if (line.startsWith("\t") || /^ {4,}/.test(line)) {
+            const flushed = inspectBlock();
+            if (flushed !== null) return flushed;
+            return "fallback";
+        }
+
+        const headingMatch = HEADING_LINE_PATTERN.exec(line);
+        if (headingMatch) {
+            const flushed = inspectBlock();
+            if (flushed !== null) return flushed;
+            blockLines.push((headingMatch[1] ?? "").trim());
+            const headingResult = inspectBlock();
+            if (headingResult !== null) return headingResult;
+            continue;
+        }
+
+        const blockquoteMatch = BLOCKQUOTE_PREFIX_PATTERN.exec(line);
+        if (blockquoteMatch) {
+            const flushed = inspectBlock();
+            if (flushed !== null) return flushed;
+            blockLines.push((blockquoteMatch[1] ?? "").trim());
+            continue;
+        }
+
+        const listMatch = LIST_ITEM_PREFIX_PATTERN.exec(line);
+        if (listMatch) {
+            const flushed = inspectBlock();
+            if (flushed !== null) return flushed;
+            blockLines.push((listMatch[1] ?? "").trim());
+            continue;
+        }
+
+        blockLines.push(line.trim());
+    }
+
+    return inspectBlock();
+}
+
 /**
  * Extracts a short readable snippet around the first wikilink mentioning `targetTitle`.
- * Falls back to `documentSnippet(body, maxLength)` when no direct block match is found.
+ * Uses a line-based fast path for plain Markdown blocks (skipping fenced code blocks)
+ * and falls back to full remark AST parsing for HTML, inline code, or formatted blocks.
+ * Falls back to `fallbackSnippet ?? documentSnippet(body, maxLength)` when no direct match is found.
  */
 export function extractBacklinkSnippet(
     body: string,
     targetTitle: string,
     maxLength = 140,
+    fallbackSnippet?: string,
 ): string {
     const normalizedTarget = normalizeLinkTarget(targetTitle);
-    if (!body || !normalizedTarget) return documentSnippet(body, maxLength);
+    const resolveFallback = () =>
+        fallbackSnippet ?? documentSnippet(body, maxLength);
+    if (!body || !normalizedTarget) return resolveFallback();
+
+    const fastResult = extractBacklinkSnippetFast(
+        body,
+        normalizedTarget,
+        maxLength,
+    );
+    if (fastResult !== "fallback") {
+        return fastResult ?? resolveFallback();
+    }
 
     const blocks: string[] = [];
     extractContextBlocks(processor.parse(body) as MdastNode, blocks);
@@ -214,21 +397,13 @@ export function extractBacklinkSnippet(
                 normalizeLinkTarget(parsed.target) !== normalizedTarget
             ) continue;
 
-            if (block.length <= maxLength) return block;
-            const matchIndex = match.index ?? 0;
-            const start = Math.max(
-                0,
-                Math.min(
-                    matchIndex - Math.floor(maxLength / 2),
-                    block.length - maxLength,
-                ),
+            return formatSnippetAroundMatch(
+                block,
+                match.index ?? 0,
+                maxLength,
             );
-            const end = Math.min(block.length, start + maxLength);
-            return `${start > 0 ? "…" : ""}${block.slice(start, end).trim()}${
-                end < block.length ? "…" : ""
-            }`;
         }
     }
 
-    return documentSnippet(body, maxLength);
+    return resolveFallback();
 }

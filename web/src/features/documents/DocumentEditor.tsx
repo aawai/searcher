@@ -113,9 +113,15 @@ import {
     removeLinkAtRange,
 } from "../markdown-editor/commands.ts";
 import { createDocumentSession } from "./document-session.ts";
+import { documentLruCache } from "./document-cache.ts";
+import { documentSelfEchoRegistry } from "./document-self-echo.ts";
+import {
+    MilkdownEnginePool,
+    type PooledEngineBinding,
+    type PooledEngineHandle,
+} from "./milkdown-engine-pool.ts";
 import {
     appendMarkdownToEnd,
-    createDocumentExtensions,
     findDocumentAttachmentPosByAssetId,
     insertDocumentPageBreak,
     insertExistingDocumentAttachment,
@@ -438,6 +444,7 @@ export interface DocumentEditorProps {
     onAttachmentsDrawerChange?: (open: boolean, restoreFocus?: boolean) => void;
     focusTitleSignal?: number;
     eventSubscriptions?: DocumentEventSubscriptions;
+    enginePool?: MilkdownEnginePool;
     /** Leads the header row, before the title: the host's navigation toggle. */
     leading?: ReactNode;
     onAskWithNote?: (payload: {
@@ -474,6 +481,7 @@ export function DocumentEditor({
     focusTitleSignal,
     leading,
     eventSubscriptions,
+    enginePool,
     onAskWithNote,
 }: DocumentEditorProps) {
     // 1. Session Setup & useSyncExternalStore
@@ -525,6 +533,8 @@ export function DocumentEditor({
                 callbacksRef.current.onRestorePendingTasks?.(id, toggles),
             onTaskConflict: (doc) => callbacksRef.current.onTaskConflict?.(doc),
             events: eventSubscriptions,
+            cache: documentLruCache,
+            selfEcho: documentSelfEchoRegistry,
         }), [
         userId,
         sessionDocumentId,
@@ -773,7 +783,11 @@ export function DocumentEditor({
     const visibleAttachments = narrow
         ? attachmentsDrawerOpen
         : showAttachments;
-    const [attachments, setAttachments] = useState<DocumentAssetDto[]>([]);
+    const [attachments, setAttachments] = useState<DocumentAssetDto[]>(() =>
+        requestedDocumentId
+            ? documentLruCache.getAttachments(userId, requestedDocumentId) ?? []
+            : []
+    );
     const [attachmentsLoading, setAttachmentsLoading] = useState(false);
     const [attachmentsError, setAttachmentsError] = useState<string | null>(
         null,
@@ -1028,9 +1042,12 @@ export function DocumentEditor({
     paperSettingsRef.current = paperSettings;
     const loadedPaperDocIdRef = useRef<string | null>(null);
     const paperLoadSeqRef = useRef(0);
-    const hasMountedRichRef = useRef(false);
     const paginationRef = useRef<DocumentPagination | null>(null);
     const paginationViewportRef = useRef<HTMLDivElement>(null);
+    const viewModeRef = useRef(viewMode);
+    viewModeRef.current = viewMode;
+    const localEnginePoolRef = useRef<MilkdownEnginePool | null>(null);
+    const pooledEngineRef = useRef<PooledEngineHandle | null>(null);
 
     const loadPaper = useCallback(async (targetId: string) => {
         if (!targetId) return;
@@ -1220,18 +1237,7 @@ export function DocumentEditor({
         };
     }, [editorReady, richMode]);
 
-    // 5. Notify parent of save changes, dirty guard & beforeunload
-    const prevSaveStatusRef = useRef(snapshot.saveStatus);
-    useEffect(() => {
-        if (prevSaveStatusRef.current !== snapshot.saveStatus) {
-            if (
-                snapshot.saveStatus === "saved" &&
-                prevSaveStatusRef.current === "saving"
-            ) onChanged?.();
-            prevSaveStatusRef.current = snapshot.saveStatus;
-        }
-    }, [snapshot.saveStatus, onChanged]);
-
+    // 5. Notify parent of dirty guard & beforeunload (content saves patch sidebar in place via onDocumentUpdated).
     useEffect(() => {
         const isUnsaved = snapshot.saveStatus === "dirty" ||
             snapshot.saveStatus === "error" || hasConflict;
@@ -1309,6 +1315,7 @@ export function DocumentEditor({
             const items = await listDocumentAssets(targetId, "file");
             if (seq !== attachmentsLoadSeqRef.current) return;
             setAttachments(items);
+            documentLruCache.setAttachments(userId, targetId, items);
         } catch (error) {
             if (seq !== attachmentsLoadSeqRef.current) return;
             setAttachmentsError(
@@ -1356,6 +1363,7 @@ export function DocumentEditor({
                     uploaded,
                     ...prev.filter((a) => a.assetId !== uploaded.assetId),
                 ]);
+                documentLruCache.upsertAttachment(userId, id, uploaded);
                 return uploaded;
             } finally {
                 setUploadingAttachments((prev) =>
@@ -1370,126 +1378,163 @@ export function DocumentEditor({
         setUploadError(message);
     }, []);
 
-    // 7. Dynamic import and mount of Milkdown in rich modes
-    useEffect(() => {
-        if (!richMode) hasMountedRichRef.current = false;
-    }, [richMode, initKey]);
-
+    // 7. Reusable pooled Milkdown mount in rich modes (decoupled from needsPagination).
     const isDocumentReady = !snapshot.loading &&
-        (Boolean(snapshot.document) || isNewSession) &&
-        (!needsPagination || !documentId || Boolean(paperSettings) ||
-            hasMountedRichRef.current || Boolean(paperError));
+        (Boolean(snapshot.document) || isNewSession);
+
+    const pooledBindingRef = useRef<PooledEngineBinding>({
+        getDocumentId: () => "",
+        onChange: () => {},
+        onComposition: () => {},
+        onUpload: () => Promise.reject(new Error("编辑器未就绪")),
+        onUploadAttachment: () => Promise.reject(new Error("编辑器未就绪")),
+        getAssetMeta: () => undefined,
+        onError: () => {},
+        onToolbarStateChange: () => {},
+        onKeyDown: () => false,
+        onPaginationLayout: () => {},
+    });
+    pooledBindingRef.current = {
+        getDocumentId: () => session.getSnapshot().document?.id ?? "",
+        onChange: (event) => {
+            if (event.origin === "user") {
+                lastEditorBodyRef.current = event.markdown;
+                session.edit({ body: event.markdown });
+            }
+        },
+        onComposition: (event) => session.setComposing(event.type !== "end"),
+        onUpload: handleUpload,
+        onUploadAttachment: handleUploadAttachment,
+        getAssetMeta: (assetId) =>
+            getCachedDocumentAsset(
+                session.getSnapshot().document?.id ?? "",
+                assetId,
+            ),
+        onError: handleUploadError,
+        onToolbarStateChange: (view) => {
+            setActiveCommands(getDocumentToolbarState(view.state));
+            setActiveTextStyle(getActiveTextStyle(view.state));
+            syncContextualOverlaysRef.current(view);
+        },
+        onKeyDown: (view, event) => handleEditorKeyDownRef.current(view, event),
+        onPaginationLayout: (layout) => {
+            setPageCount(layout.pages);
+            restoreModeScrollAnchor(layout.mode);
+        },
+    };
+
+    useEffect(() => () => {
+        localEnginePoolRef.current?.destroyAll();
+        localEnginePoolRef.current = null;
+    }, []);
 
     useEffect(() => {
-        if (!richMode || !isDocumentReady || !editorRootRef.current) return;
+        if (
+            !richMode || !isDocumentReady || !editorRootRef.current ||
+            !paginationViewportRef.current
+        ) return;
 
-        let isMounted = true;
-        const initEditor = async () => {
-            try {
-                setInitError(null);
-                // Exception (lazy chunk boundary): keep Milkdown/ProseMirror dynamically imported.
-                const { createMarkdownEditor } = await import(
-                    "../markdown-editor/runtime.ts"
-                );
-                if (!isMounted || !editorRootRef.current) return;
+        const mountPoint = editorRootRef.current;
+        const viewport = paginationViewportRef.current;
+        const scrollViewport = viewport.parentElement ?? undefined;
+        const pool = enginePool ??
+            (localEnginePoolRef.current ??= new MilkdownEnginePool({
+                maxIdle: 0,
+            }));
+        const binding: PooledEngineBinding = {
+            getDocumentId: () => pooledBindingRef.current.getDocumentId(),
+            onChange: (event) => pooledBindingRef.current.onChange(event),
+            onComposition: (event) =>
+                pooledBindingRef.current.onComposition(event),
+            onUpload: (file) => pooledBindingRef.current.onUpload(file),
+            onUploadAttachment: (file) =>
+                pooledBindingRef.current.onUploadAttachment(file),
+            getAssetMeta: (assetId) =>
+                pooledBindingRef.current.getAssetMeta(assetId),
+            onError: (message) => pooledBindingRef.current.onError(message),
+            onToolbarStateChange: (view) =>
+                pooledBindingRef.current.onToolbarStateChange(view),
+            onKeyDown: (view, event) =>
+                pooledBindingRef.current.onKeyDown(view, event),
+            onPaginationLayout: (layout) =>
+                pooledBindingRef.current.onPaginationLayout(layout),
+        };
+        const initialBody = session.getSnapshot().body;
+        const initialMode = viewModeRef.current === "page"
+            ? "page"
+            : "continuous";
+        const initialPaper = paperSettingsRef.current ?? DEFAULT_PAPER_SETTINGS;
+        lastEditorBodyRef.current = initialBody;
+        setInitError(null);
 
-                const plugins = createDocumentExtensions({
-                    get documentId() {
-                        return session.getSnapshot().document?.id ?? "";
-                    },
-                    onUpload: handleUpload,
-                    onUploadAttachment: handleUploadAttachment,
-                    getAssetMeta: (assetId) =>
-                        getCachedDocumentAsset(
-                            session.getSnapshot().document?.id ?? "",
-                            assetId,
-                        ),
-                    onError: handleUploadError,
-                    onToolbarStateChange: (view) => {
-                        setActiveCommands(getDocumentToolbarState(view.state));
-                        setActiveTextStyle(getActiveTextStyle(view.state));
-                        syncContextualOverlaysRef.current(view);
-                    },
-                    onKeyDown: (view, event) =>
-                        handleEditorKeyDownRef.current(view, event),
-                });
-                const paper = paperSettingsRef.current ??
-                    (needsPagination ? DEFAULT_PAPER_SETTINGS : null);
-                if (paper && paginationViewportRef.current) {
-                    const { createDocumentPagination } = await import(
-                        "./document-pagination.ts"
-                    );
-                    if (
-                        !isMounted || !editorRootRef.current ||
-                        !paginationViewportRef.current
-                    ) return;
-                    const pagination = createDocumentPagination(
-                        editorRootRef.current,
-                        paginationViewportRef.current,
-                        {
-                            paper,
-                            scrollViewport:
-                                paginationViewportRef.current.parentElement ??
-                                    undefined,
-                            onLayout: (layout) => {
-                                setPageCount(layout.pages);
-                                restoreModeScrollAnchor(layout.mode);
-                            },
-                        },
-                    );
-                    paginationRef.current = pagination;
-                    plugins.push(pagination.plugin);
-                }
-                const initialBody = session.getSnapshot().body;
-                lastEditorBodyRef.current = initialBody;
-                const handle = await createMarkdownEditor(
-                    editorRootRef.current,
-                    initialBody,
-                    (event) => {
-                        if (event.origin === "user") {
-                            lastEditorBodyRef.current = event.markdown;
-                            session.edit({ body: event.markdown });
-                        }
-                    },
-                    {
-                        plugins,
-                        onComposition: (event) =>
-                            session.setComposing(event.type !== "end"),
-                    },
-                );
-                if (!isMounted) {
-                    void handle.destroy();
-                } else {
-                    editorHandleRef.current = handle;
-                    hasMountedRichRef.current = true;
-                    paginationRef.current?.attach(handle);
-                    setEditorReady((value) => value + 1);
-                }
-            } catch (err) {
-                if (isMounted) {
-                    setInitError(err instanceof Error ? err.message : "请重试");
-                }
-            }
+        const attachHandle = (handle: PooledEngineHandle) => {
+            pooledEngineRef.current = handle;
+            editorHandleRef.current = handle.editor;
+            paginationRef.current = handle.pagination;
+            setEditorReady((value) => value + 1);
         };
 
-        void initEditor();
+        const reusedHandle = pool.acquireSync({
+            userId,
+            mountPoint,
+            viewport,
+            scrollViewport,
+            markdown: initialBody,
+            mode: initialMode,
+            paper: initialPaper,
+            binding,
+        });
+        if (reusedHandle) {
+            attachHandle(reusedHandle);
+            return () => {
+                pooledEngineRef.current = null;
+                paginationRef.current = null;
+                editorHandleRef.current = null;
+                reusedHandle.release();
+            };
+        }
+
+        let isMounted = true;
+        void pool.createAndAcquire(
+            {
+                userId,
+                mountPoint,
+                viewport,
+                scrollViewport,
+                markdown: initialBody,
+                mode: initialMode,
+                paper: initialPaper,
+                binding,
+            },
+            () => !isMounted,
+        ).then((handle) => {
+            if (!handle) return;
+            if (!isMounted) {
+                handle.release();
+                return;
+            }
+            attachHandle(handle);
+        }).catch((err: unknown) => {
+            if (isMounted) {
+                setInitError(err instanceof Error ? err.message : "请重试");
+            }
+        });
 
         return () => {
             isMounted = false;
-            paginationRef.current?.destroy();
+            const handle = pooledEngineRef.current;
+            pooledEngineRef.current = null;
             paginationRef.current = null;
-            const handle = editorHandleRef.current;
             editorHandleRef.current = null;
-            if (handle) void handle.destroy();
+            handle?.release();
         };
     }, [
-        handleUpload,
-        handleUploadError,
+        enginePool,
+        userId,
         isDocumentReady,
         session,
         richMode,
         initKey,
-        needsPagination,
     ]);
 
     // 8. Programmatic synchronization into rich editor
@@ -1508,9 +1553,13 @@ export function DocumentEditor({
 
     useEffect(() => {
         const activePaper = paperPreview ?? paperSettings ??
-            (needsPagination ? DEFAULT_PAPER_SETTINGS : null);
-        if (activePaper) paginationRef.current?.setPaper(activePaper);
-        if (richMode) paginationRef.current?.setMode(viewMode);
+            DEFAULT_PAPER_SETTINGS;
+        paginationRef.current?.setPaper(activePaper);
+        if (richMode) {
+            paginationRef.current?.setMode(
+                viewMode === "page" ? "page" : "continuous",
+            );
+        }
         if (viewMode === "continuous" && !paginationRef.current) {
             const raf = requestAnimationFrame(() =>
                 restoreModeScrollAnchor("continuous")
@@ -1532,6 +1581,7 @@ export function DocumentEditor({
             !editorHandleRef.current
         ) return;
         setPrintRequested(false);
+        paginationRef.current?.flush();
         const body = editorRootRef.current?.querySelector<HTMLElement>(
             ".ProseMirror",
         );
@@ -2019,6 +2069,11 @@ export function DocumentEditor({
             await deleteDocumentAsset(documentId, asset.assetId);
             setAttachments((prev) =>
                 prev.filter((item) => item.assetId !== asset.assetId)
+            );
+            documentLruCache.removeAttachment(
+                userId,
+                documentId,
+                asset.assetId,
             );
             setSelectedAttachment((prev) =>
                 prev?.assetId === asset.assetId ? null : prev
@@ -3143,7 +3198,8 @@ export function DocumentEditor({
                         if (
                             event.target !== scrollAreaRef.current &&
                             event.target !== paginationViewportRef.current &&
-                            event.target !== editorRootRef.current
+                            event.target !== editorRootRef.current &&
+                            event.target !== pooledEngineRef.current?.hostElement
                         ) {
                             return;
                         }
@@ -3193,7 +3249,7 @@ export function DocumentEditor({
                     >
                         <div
                             ref={editorRootRef}
-                            className={`document-continuous-editor flex-[1_0_auto] cursor-text flex-col ${
+                            className={`flex-[1_0_auto] cursor-text flex-col ${
                                 richMode ? "flex" : "hidden"
                             }`}
                             onMouseUp={updateSelectionTrigger}

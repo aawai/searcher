@@ -1,4 +1,12 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+    memo,
+    type ReactNode,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import { usePageHost } from "../../app/page-host.tsx";
 import {
     ActionBarPrimitive,
@@ -85,7 +93,36 @@ function AssistantActionButton({
     );
 }
 
-export function SearcherAssistantMessage() {
+const ThinkingElapsedBadge = memo(function ThinkingElapsedBadge({
+    messageId,
+    createdAt,
+}: {
+    messageId?: string;
+    createdAt?: number;
+}) {
+    const [elapsedMs, setElapsedMs] = useState(0);
+
+    useEffect(() => {
+        const startedAt = createdAt &&
+                Math.abs(Date.now() - createdAt) < 3_600_000
+            ? createdAt
+            : Date.now();
+        const tick = () => {
+            setElapsedMs(Math.max(0, Date.now() - startedAt));
+        };
+        tick();
+        const timer = globalThis.setInterval(tick, 100);
+        return () => globalThis.clearInterval(timer);
+    }, [messageId, createdAt]);
+
+    return (
+        <span className="ask-thinking-indicator__elapsed ms-1 text-[length:var(--font-metadata-size)] text-[var(--muted)] opacity-[0.82] tabular-nums">
+            {formatLiveElapsedMs(elapsedMs)}
+        </span>
+    );
+});
+
+export const SearcherAssistantMessage = memo(function SearcherAssistantMessage() {
     const rawMessage = useAuiState(
         (s) =>
             s.message?.metadata?.custom?.rawMessage as
@@ -116,53 +153,55 @@ export function SearcherAssistantMessage() {
     const [toolsExpanded, setToolsExpanded] = useState(false);
 
     // Extract tool calls, tool results, and sources from parts
-    const toolCallParts = (rawMessage?.parts ?? []).filter((p) =>
-        p.type === "tool-call"
-    );
-    const toolResultParts = (rawMessage?.parts ?? []).filter((p) =>
-        p.type === "tool-result"
-    );
-    const sourcesParts = (rawMessage?.parts ?? []).filter((p) =>
-        p.type === "sources"
-    );
-
-    const allSources = orderSources(
-        sourcesParts.flatMap((p) => p.type === "sources" ? p.sources : []),
-    );
+    const messageParts = rawMessage?.parts;
+    const { toolCallParts, toolResultParts, allSources, hasPendingTool } =
+        useMemo(() => {
+            const parts = messageParts ?? [];
+            const calls = parts.filter((p) => p.type === "tool-call");
+            const results = parts.filter((p) => p.type === "tool-result");
+            const sources = orderSources(
+                parts.flatMap((p) => p.type === "sources" ? p.sources : []),
+            );
+            const pending = calls.some((call) =>
+                call.type === "tool-call" &&
+                !results.some((res) =>
+                    res.type === "tool-result" && res.callId === call.callId
+                )
+            );
+            return {
+                toolCallParts: calls,
+                toolResultParts: results,
+                allSources: sources,
+                hasPendingTool: pending,
+            };
+        }, [messageParts]);
 
     const hasTools = toolCallParts.length > 0 || toolResultParts.length > 0;
     const isStreamingMessage = rawMessage?.status === "streaming";
-    const hasPendingTool = toolCallParts.some((call) =>
-        call.type === "tool-call" &&
-        !toolResultParts.some((res) =>
-            res.type === "tool-result" && res.callId === call.callId
-        )
-    );
     const isInterrupted = rawMessage?.status === "interrupted";
     const isFailed = rawMessage?.status === "failed";
     const hasContent = contentText.trim().length > 0;
     const isThinking = isStreamingMessage && !hasContent;
     const thinkingLabel = hasPendingTool ? "调用工具…" : "思考中…";
     const canSaveToNote = !isStreamingMessage && hasContent;
-    const messageMetrics = extractMessageMetrics(rawMessage?.parts);
-    const [liveElapsedMs, setLiveElapsedMs] = useState(0);
-
-    useEffect(() => {
-        if (!isThinking) {
-            setLiveElapsedMs(0);
-            return;
-        }
-        const startedAt = rawMessage?.createdAt &&
-                Math.abs(Date.now() - rawMessage.createdAt) < 3_600_000
-            ? rawMessage.createdAt
-            : Date.now();
-        const tick = () => {
-            setLiveElapsedMs(Math.max(0, Date.now() - startedAt));
-        };
-        tick();
-        const timer = globalThis.setInterval(tick, 100);
-        return () => globalThis.clearInterval(timer);
-    }, [isThinking, rawMessage?.id, rawMessage?.createdAt]);
+    const messageMetrics = useMemo(
+        () => extractMessageMetrics(messageParts),
+        [messageParts],
+    );
+    const setDetailsAnchorRef = useCallback((node: HTMLElement | null) => {
+        detailsAnchorRef.current = node;
+    }, []);
+    const handleToggleDetails = useCallback(() => {
+        setDetailsOpen((prev) => !prev);
+    }, []);
+    const handleOpenSaveNote = useCallback(() => {
+        setSaveNoteOpen(true);
+    }, []);
+    const handleOpenDocument = useCallback((documentId: string) => {
+        navigate(routes.home, {
+            state: { openDocumentId: documentId },
+        });
+    }, [navigate]);
 
     const {
         exitingThinkingLabel,
@@ -314,9 +353,10 @@ export function SearcherAssistantMessage() {
                                 aria-hidden="true"
                             />
                             <span>{thinkingLabel}</span>
-                            <span className="ask-thinking-indicator__elapsed ms-1 text-[length:var(--font-metadata-size)] text-[var(--muted)] opacity-[0.82] tabular-nums">
-                                {formatLiveElapsedMs(liveElapsedMs)}
-                            </span>
+                            <ThinkingElapsedBadge
+                                messageId={rawMessage?.id}
+                                createdAt={rawMessage?.createdAt}
+                            />
                         </div>
                     )
                     : (
@@ -501,7 +541,7 @@ export function SearcherAssistantMessage() {
                         label="存为文档"
                         icon={<FilePlus2 size="1em" className="icon-sm" />}
                         disabled={!canSaveToNote}
-                        onClick={() => setSaveNoteOpen(true)}
+                        onClick={handleOpenSaveNote}
                     />
                     {!isInterrupted && !isFailed && (
                         <AssistantActionButton
@@ -516,15 +556,13 @@ export function SearcherAssistantMessage() {
                     )}
                     {rawMessage && (isStreamingMessage || !messageMetrics) && (
                         <span
-                            ref={(node) => {
-                                detailsAnchorRef.current = node;
-                            }}
+                            ref={setDetailsAnchorRef}
                             className="inline-flex"
                         >
                             <AssistantActionButton
                                 label="消息详情"
                                 icon={<Info size="1em" className="icon-sm" />}
-                                onClick={() => setDetailsOpen((prev) => !prev)}
+                                onClick={handleToggleDetails}
                             />
                         </span>
                     )}
@@ -533,9 +571,7 @@ export function SearcherAssistantMessage() {
                             <TooltipTrigger
                                 render={
                                     <button
-                                        ref={(node) => {
-                                            detailsAnchorRef.current = node;
-                                        }}
+                                        ref={setDetailsAnchorRef}
                                         type="button"
                                         className="ask-duration-meta"
                                         aria-label={`耗时 ${
@@ -543,8 +579,7 @@ export function SearcherAssistantMessage() {
                                                 messageMetrics.durationMs,
                                             )
                                         }，点击查看消息详情`}
-                                        onClick={() =>
-                                            setDetailsOpen((prev) => !prev)}
+                                        onClick={handleToggleDetails}
                                     >
                                         {formatDurationMs(
                                             messageMetrics.durationMs,
@@ -574,11 +609,8 @@ export function SearcherAssistantMessage() {
                 onOpenChange={setSaveNoteOpen}
                 content={contentText}
                 sources={allSources}
-                onOpenDocument={(documentId) =>
-                    navigate(routes.home, {
-                        state: { openDocumentId: documentId },
-                    })}
+                onOpenDocument={handleOpenDocument}
             />
         </MessagePrimitive.Root>
     );
-}
+});

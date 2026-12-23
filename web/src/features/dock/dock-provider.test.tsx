@@ -9,6 +9,11 @@ import { DOCK_SYSTEM_ITEMS, moveDockItem } from "./DockOrderList.tsx";
 import type { PreferencesDto } from "@shared/contracts.ts";
 import { DEFAULT_DOCK_PREFERENCES } from "@shared/dock.ts";
 import { deleteLocal, getLocal, setLocal } from "../../lib/local.ts";
+import {
+    OFFLINE_SNAPSHOT_KEYS,
+    readSnapshot,
+    writeSnapshot,
+} from "../../lib/offline-snapshot.ts";
 import { setupMockIndexedDB } from "../../lib/test-mock-idb.ts";
 import {
     flushMicrotasks,
@@ -386,5 +391,161 @@ Deno.test("DockProvider: window.focus respects 30s cooldown while manual refresh
         });
     } finally {
         Date.now = originalDateNow;
+    }
+});
+
+Deno.test("DockProvider: memoizes context value across parent re-renders and renders IDB snapshots before network settles", async () => {
+    if (
+        typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
+    ) {
+        setupMockIndexedDB();
+    }
+
+    const userId = "user-dock-swr";
+    const cachedApp = {
+        id: "app-cached",
+        name: "Cached App",
+        url: "https://example.com",
+        icon: "",
+        sortOrder: 0,
+        groupId: null,
+        openMode: "global" as const,
+        createdAt: 1,
+        updatedAt: 1,
+    };
+    const cachedPrefs = {
+        ...DEFAULT_DOCK_PREFERENCES,
+        appIds: ["app-cached"],
+    };
+    await writeSnapshot(userId, OFFLINE_SNAPSHOT_KEYS.WEBAPPS, {
+        apps: [cachedApp],
+        groups: [],
+    });
+    await writeSnapshot(userId, "dock-prefs", cachedPrefs);
+
+    const netGate = Promise.withResolvers<void>();
+    const fetchMock: typeof fetch = (input) => {
+        const url = String(input);
+        return netGate.promise.then(() =>
+            url.includes("/api/webapps")
+                ? okEnvelopeResponse([{ ...cachedApp, name: "Fresh App" }])
+                : okEnvelopeResponse({
+                    dock: {
+                        ...DEFAULT_DOCK_PREFERENCES,
+                        appIds: ["app-fresh"],
+                    },
+                })
+        );
+    };
+
+    const seenValues: DockContextValue[] = [];
+    await withMockFetch(fetchMock, async () => {
+        await withMounted(async (ctx) => {
+            function Capture() {
+                const dock = useDock();
+                useEffect(() => {
+                    seenValues.push(dock);
+                }, [dock]);
+                return <div>{dock.apps[0]?.name ?? ""}</div>;
+            }
+            const renderShell = (tick: number) =>
+                act(async () => {
+                    ctx.root.render(
+                        <div data-tick={tick}>
+                            <DockProviderSession userId={userId}>
+                                <Capture />
+                            </DockProviderSession>
+                        </div>,
+                    );
+                    await flushMicrotasks(8);
+                });
+
+            await renderShell(1);
+            // SWR: snapshot content is visible and ready before network settles.
+            assertEquals(seenValues.at(-1)?.ready, true);
+            assertEquals(seenValues.at(-1)?.apps[0]?.name, "Cached App");
+            assertEquals(
+                seenValues.at(-1)?.preferences.appIds,
+                ["app-cached"],
+            );
+
+            // Re-rendering parent with unchanged props preserves exact context value identity.
+            const before = seenValues.at(-1)!;
+            await renderShell(2);
+            assertEquals(seenValues.at(-1), before);
+
+            // Network resolves and reconciles + persists updated dock-prefs snapshot.
+            netGate.resolve();
+            await act(async () => {
+                await flushMicrotasks(10);
+            });
+            assertEquals(seenValues.at(-1)?.apps[0]?.name, "Fresh App");
+            assertEquals(
+                seenValues.at(-1)?.preferences.appIds,
+                ["app-fresh"],
+            );
+            assertEquals(
+                (await readSnapshot<typeof cachedPrefs>(userId, "dock-prefs"))
+                    ?.appIds,
+                ["app-fresh"],
+            );
+        });
+    });
+});
+
+Deno.test("DockProvider: pre-confirm GET does not persist dock-prefs snapshot when session confirmation resolves false", async () => {
+    if (
+        typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
+    ) {
+        setupMockIndexedDB();
+    }
+
+    for (const confirmOk of [false, true] as const) {
+        const userId = `user-dock-confirm-${confirmOk}`;
+        const confirmGate = Promise.withResolvers<boolean>();
+        const fetchMock: typeof fetch = (input) =>
+            Promise.resolve(
+                String(input).includes("/api/webapps")
+                    ? okEnvelopeResponse([])
+                    : okEnvelopeResponse({
+                        dock: {
+                            ...DEFAULT_DOCK_PREFERENCES,
+                            appIds: ["other-user-app"],
+                        },
+                    }),
+            );
+
+        await withMockFetch(fetchMock, async () => {
+            await withMounted(async (ctx) => {
+                await act(async () => {
+                    ctx.root.render(
+                        <DockProviderSession
+                            userId={userId}
+                            authConfirmed={false}
+                            awaitSessionConfirmed={() => confirmGate.promise}
+                        >
+                            <Harness onDock={() => {}} />
+                        </DockProviderSession>,
+                    );
+                    await flushMicrotasks(8);
+                });
+
+                // Before confirmation settles, GET result must not be persisted.
+                assertEquals(await readSnapshot(userId, "dock-prefs"), null);
+
+                confirmGate.resolve(confirmOk);
+                await act(async () => {
+                    await flushMicrotasks(8);
+                });
+                const saved = await readSnapshot<PreferencesDto["dock"]>(
+                    userId,
+                    "dock-prefs",
+                );
+                assertEquals(
+                    saved?.appIds ?? null,
+                    confirmOk ? ["other-user-app"] : null,
+                );
+            });
+        });
     }
 });

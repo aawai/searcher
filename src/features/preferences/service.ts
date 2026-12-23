@@ -506,7 +506,7 @@ export class PreferencesService {
     }
 
     async get(userId: string): Promise<PreferencesDto> {
-        const row = await this.store.run(async (db) => {
+        const row = await this.store.read(async (db) => {
             const [found] = await db.select().from(preferences)
                 .where(eq(preferences.userId, userId)).limit(1).all();
             return found ?? null;

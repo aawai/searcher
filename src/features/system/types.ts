@@ -51,7 +51,7 @@ export interface ConfigImportResultDto {
 }
 
 export interface BackupManifest {
-    version: "1.0.0";
+    version: "1.0.0" | "2.0.0";
     createdAt: number;
     appName: "Searcher";
     counts: {
@@ -66,5 +66,7 @@ export interface BackupManifest {
         wallpapersCount: number;
         iconsCount: number;
         documentAssetsCount?: number;
+        avatarsCount?: number;
+        aiBlobsCount?: number;
     };
 }

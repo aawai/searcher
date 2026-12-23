@@ -55,6 +55,7 @@ import {
     runPresetFlipAnimation,
 } from "./window-motion.ts";
 import { WindowFrameMenu } from "./WindowFrameMenu.tsx";
+import { windowGlobalCoordinator } from "./window-global-coordinator.ts";
 import "./window-frame.css";
 
 type Operation = {
@@ -93,8 +94,15 @@ const RESIZE_DIRECTIONS: readonly Direction[] = [
     "sw",
 ];
 
-const CHROME_SELECTOR =
-    ".topbar, .dock-container, .dock-ball, .connection-banner";
+function clearInteracting(node: HTMLElement | null) {
+    if (!node) return;
+    const hadTransform = node.style.transform !== "";
+    node.style.transform = "";
+    if (hadTransform && typeof getComputedStyle === "function") {
+        void getComputedStyle(node).transform;
+    }
+    delete node.dataset.interacting;
+}
 
 function rectEqual(a: Rect | undefined, b: Rect | undefined): boolean {
     if (a === b) return true;
@@ -278,7 +286,7 @@ export function WindowFrame(
     useLayoutEffect(() => {
         const bar = titlebar.current;
         const root = frame.current;
-        if (!bar || !root) return;
+        if (!open || minimized || !bar || !root) return;
         const sync = () => {
             const h = bar.offsetHeight;
             if (h > 0) {
@@ -318,17 +326,25 @@ export function WindowFrame(
             pointerId: number;
             x: number;
             y: number;
+            lastX: number;
+            lastY: number;
             before: Rect;
             direction: Direction | "move";
         }
         | null
     >(null);
+    const stopDragRef = useRef<(() => void) | null>(null);
+    const pendingDragCommitRef = useRef(false);
     const [geometry, setGeometry] = useState<Geometry | null>(null);
     const [bounds, setBounds] = useState<Rect | null>(null);
     const [maximized, setMaximized] = useState(false);
     const [operation, setOperation] = useState<Operation | null>(null);
     const [menuOpen, setMenuOpen] = useState(false);
     const [announcement, setAnnouncement] = useState("");
+    const geometryRef = useRef(geometry);
+    geometryRef.current = geometry;
+    const operationRef = useRef(operation);
+    operationRef.current = operation;
     const stack = useEscapeLayerStack();
     const anchorRef = useRef(anchorTo);
     anchorRef.current = anchorTo;
@@ -341,14 +357,25 @@ export function WindowFrame(
     const lastCustomOriginRef = useRef<Rect | null>(null);
     const geometryReadyRef = useRef(false);
     const initialOpenRef = useRef(open && !minimized);
+    const cancelDrag = useCallback(() => {
+        stopDragRef.current?.();
+        drag.current = null;
+        pendingDragCommitRef.current = false;
+        clearInteracting(frame.current);
+    }, []);
     useEffect(() => () => {
+        cancelDrag();
         flipAnimationRef.current?.cancel();
         flipAnimationRef.current = null;
         originAnimationRef.current?.cancel();
         originAnimationRef.current = null;
-    }, []);
+    }, [cancelDrag]);
 
     useLayoutEffect(() => {
+        if (!open || minimized) {
+            measureRef.current = () => {};
+            return;
+        }
         const measure = () => {
             const node = safe.current;
             if (!node) return;
@@ -445,62 +472,13 @@ export function WindowFrame(
         };
         measureRef.current = measure;
         measure();
-        globalThis.addEventListener("resize", measure);
-        const resizeObserver = new ResizeObserver(measure);
-        const ballStyleObserver = new MutationObserver(measure);
-        const observeDock = () => {
-            resizeObserver.disconnect();
-            ballStyleObserver.disconnect();
-            document.querySelectorAll(CHROME_SELECTOR).forEach((node) => {
-                resizeObserver.observe(node);
-                if (node.classList.contains("dock-ball")) {
-                    ballStyleObserver.observe(node, {
-                        attributes: true,
-                        attributeFilter: ["style"],
-                    });
-                }
-            });
-            measure();
-        };
-        observeDock();
-        const isChromeNode = (node: Node): boolean =>
-            node instanceof Element &&
-            (node.matches(CHROME_SELECTOR) ||
-                Boolean(node.querySelector(CHROME_SELECTOR)));
-        const observer = new MutationObserver((records) => {
-            const affectsChrome = records.some((record) => {
-                if (record.type === "attributes") {
-                    return record.target instanceof Element &&
-                        record.target.matches(CHROME_SELECTOR);
-                }
-                return Array.from(record.addedNodes).some(isChromeNode) ||
-                    Array.from(record.removedNodes).some(isChromeNode);
-            });
-            if (affectsChrome) observeDock();
-        });
-        observer.observe(document.body, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: [
-                "data-edge",
-                "data-auto-hide",
-                "data-ball-side",
-                "inert",
-            ],
-        });
-        return () => {
-            globalThis.removeEventListener("resize", measure);
-            resizeObserver.disconnect();
-            ballStyleObserver.disconnect();
-            observer.disconnect();
-        };
-    }, [id]);
+        return windowGlobalCoordinator.subscribe(measure);
+    }, [id, open, minimized]);
 
-    // The Dock may have moved its icon while the window was away.
+    // The Dock may have moved its anchor while the window is open.
     useLayoutEffect(() => {
         measureRef.current();
-    }, [open, minimized, anchorTo]);
+    }, [anchorTo]);
 
     useEffect(() => {
         if (!open) setMaximized(false);
@@ -509,9 +487,9 @@ export function WindowFrame(
     useEffect(() => {
         if (!open || minimized || !active || !geometry?.wide) {
             setOperation(null);
-            drag.current = null;
+            cancelDrag();
         }
-    }, [open, minimized, active, geometry?.wide]);
+    }, [open, minimized, active, geometry?.wide, cancelDrag]);
 
     useLayoutEffect(() => {
         const node = host.current;
@@ -581,7 +559,8 @@ export function WindowFrame(
     }, [active, open, minimized]);
 
     const finishOperation = (canceled: boolean) => {
-        if (canceled && operation) setBounds(operation.saved);
+        const currentOp = operationRef.current;
+        if (canceled && currentOp) setBounds(currentOp.saved);
         setOperation(null);
         setAnnouncement(canceled ? "已取消窗口调整" : "已完成窗口调整");
     };
@@ -652,73 +631,6 @@ export function WindowFrame(
         return () => globalThis.removeEventListener("keydown", keydown, true);
     }, [operation, geometry, active, open, minimized, stack]);
 
-    useEffect(() => {
-        let pendingFrame = 0;
-        let pendingPoint:
-            | { pointerId: number; clientX: number; clientY: number }
-            | null = null;
-        const flushMove = () => {
-            pendingFrame = 0;
-            const next = pendingPoint;
-            pendingPoint = null;
-            const current = drag.current;
-            if (
-                !next || !current || current.pointerId !== next.pointerId ||
-                !geometry
-            ) {
-                return;
-            }
-            const dx = next.clientX - current.x;
-            const dy = next.clientY - current.y;
-            if (!dx && !dy) return;
-            setBounds(
-                applyFrameDelta(
-                    current.before,
-                    current.direction,
-                    dx,
-                    dy,
-                    geometry,
-                ),
-            );
-        };
-        const move = (event: globalThis.PointerEvent) => {
-            const current = drag.current;
-            if (
-                !current || current.pointerId !== event.pointerId || !geometry
-            ) {
-                return;
-            }
-            pendingPoint = {
-                pointerId: event.pointerId,
-                clientX: event.clientX,
-                clientY: event.clientY,
-            };
-            if (!pendingFrame) {
-                pendingFrame = requestAnimationFrame(flushMove);
-            }
-        };
-        const end = (event: globalThis.PointerEvent) => {
-            if (drag.current?.pointerId !== event.pointerId) return;
-            if (pendingFrame) {
-                cancelAnimationFrame(pendingFrame);
-                flushMove();
-            }
-            drag.current = null;
-            if (event.pointerType === "touch" && operation) {
-                finishOperation(event.type === "pointercancel");
-            }
-        };
-        globalThis.addEventListener("pointermove", move);
-        globalThis.addEventListener("pointerup", end);
-        globalThis.addEventListener("pointercancel", end);
-        return () => {
-            if (pendingFrame) cancelAnimationFrame(pendingFrame);
-            globalThis.removeEventListener("pointermove", move);
-            globalThis.removeEventListener("pointerup", end);
-            globalThis.removeEventListener("pointercancel", end);
-        };
-    }, [geometry, operation]);
-
     const area = geometry?.area;
     const initial = geometry && area ? initialRect(geometry, area) : null;
     const rect = geometry && area && initial
@@ -726,6 +638,13 @@ export function WindowFrame(
             ? area
             : project(bounds ?? initial, area))
         : null;
+    const rectRef = useRef(rect);
+    rectRef.current = rect;
+    useLayoutEffect(() => {
+        if (!pendingDragCommitRef.current) return;
+        pendingDragCommitRef.current = false;
+        clearInteracting(frame.current);
+    }, [rect?.x, rect?.y, rect?.width, rect?.height]);
     const beginPointer = (
         event: PointerEvent,
         direction: Direction | "move",
@@ -739,16 +658,113 @@ export function WindowFrame(
         pendingFlipRef.current = null;
         flipAnimationRef.current?.cancel();
         flipAnimationRef.current = null;
-        // Pin the rectangle the user sees before the first move, so the frame
-        // never falls back to its initial placement between press and move.
-        setBounds((previous) => previous ?? rect);
+        if (frame.current) frame.current.dataset.interacting = "true";
+        if (direction !== "move") setBounds((previous) => previous ?? rect);
         drag.current = {
             pointerId: event.pointerId,
             x: event.clientX,
             y: event.clientY,
+            lastX: event.clientX,
+            lastY: event.clientY,
             before: rect,
             direction,
         };
+        let pendingFrame = 0;
+        const flushMove = () => {
+            pendingFrame = 0;
+            const current = drag.current;
+            const g = geometryRef.current;
+            if (!current || !g) return;
+            const dx = current.lastX - current.x;
+            const dy = current.lastY - current.y;
+            if (!dx && !dy) return;
+            const next = applyFrameDelta(
+                current.before,
+                current.direction,
+                dx,
+                dy,
+                g,
+            );
+            if (current.direction === "move") {
+                const node = frame.current;
+                if (node) {
+                    node.style.transform = `translate3d(${
+                        next.x - current.before.x
+                    }px, ${next.y - current.before.y}px, 0)`;
+                }
+            } else {
+                setBounds(next);
+            }
+        };
+        const move = (ev: globalThis.PointerEvent) => {
+            const current = drag.current;
+            if (!current || current.pointerId !== ev.pointerId) return;
+            current.lastX = ev.clientX;
+            current.lastY = ev.clientY;
+            if (!pendingFrame) {
+                pendingFrame = requestAnimationFrame(flushMove);
+            }
+        };
+        const cleanup = () => {
+            if (pendingFrame) {
+                cancelAnimationFrame(pendingFrame);
+                pendingFrame = 0;
+            }
+            globalThis.removeEventListener("pointermove", move);
+            globalThis.removeEventListener("pointerup", end);
+            globalThis.removeEventListener("pointercancel", end);
+            if (stopDragRef.current === cleanup) stopDragRef.current = null;
+        };
+        const end = (ev: globalThis.PointerEvent) => {
+            const current = drag.current;
+            if (!current || current.pointerId !== ev.pointerId) return;
+            if (ev.type === "pointerup") {
+                current.lastX = ev.clientX;
+                current.lastY = ev.clientY;
+            }
+            cleanup();
+            drag.current = null;
+            const g = geometryRef.current;
+            if (current.direction === "move") {
+                if (!g) {
+                    clearInteracting(frame.current);
+                    return;
+                }
+                const finalRect = applyFrameDelta(
+                    current.before,
+                    "move",
+                    current.lastX - current.x,
+                    current.lastY - current.y,
+                    g,
+                );
+                const changed = !rectEqual(finalRect, current.before);
+                const willLayout = changed &&
+                    !rectEqual(finalRect, rectRef.current ?? undefined);
+                pendingDragCommitRef.current = willLayout;
+                if (changed) setBounds(finalRect);
+                if (!willLayout) clearInteracting(frame.current);
+            } else {
+                if (g && (current.lastX !== current.x || current.lastY !== current.y)) {
+                    setBounds(
+                        applyFrameDelta(
+                            current.before,
+                            current.direction,
+                            current.lastX - current.x,
+                            current.lastY - current.y,
+                            g,
+                        ),
+                    );
+                }
+                clearInteracting(frame.current);
+            }
+            if (ev.pointerType === "touch" && operationRef.current) {
+                finishOperation(ev.type === "pointercancel");
+            }
+        };
+        stopDragRef.current = cleanup;
+        globalThis.addEventListener("pointermove", move);
+        globalThis.addEventListener("pointerup", end);
+        globalThis.addEventListener("pointercancel", end);
     };
     const beginOperation = (kind: "move" | "resize", direction?: Direction) => {
         if (!rect || !geometry?.wide || maximized) return;

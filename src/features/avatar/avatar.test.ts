@@ -1,11 +1,36 @@
-import { assert, assertEquals, assertNotEquals } from "@std/assert";
-import sharp from "sharp";
 import {
+    assert,
+    assertEquals,
+    assertNotEquals,
+    assertRejects,
+} from "@std/assert";
+import { eq } from "drizzle-orm";
+import sharp from "sharp";
+import { join } from "@std/path";
+import type { UserDto } from "@shared/contracts.ts";
+import { createApp } from "../../app.ts";
+import { type DatabaseStore, openDatabase } from "../../db/database.ts";
+import { migrateDatabase } from "../../db/migrate.ts";
+import { userAvatars, users } from "../../db/schema.ts";
+import { AuthService } from "../auth/service.ts";
+import { SystemSettingsStore } from "../system/settings-store.ts";
+import {
+    AvatarAssetStore,
+    computeSha256Hex,
+} from "../../internal/storage/binary-asset-store.ts";
+import {
+    cookieHeader,
+    expectOk,
+    extractCookie,
     SVG_SAMPLE,
+    TEST_ORIGIN,
+    TEST_PASSWORD,
     type TestAppContext,
+    type TestRequestOptions,
     withTempDir,
     withTestApp,
 } from "../../testing/helpers.ts";
+import { AvatarService } from "./service.ts";
 
 interface AvatarMeta {
     avatarId: string;
@@ -221,6 +246,326 @@ Deno.test("Avatar: EXIF orientation is normalized and cross-user/invalid request
                 body: makeAvatarForm(SVG_SAMPLE, "bad.svg", "image/svg+xml"),
             })).status,
             400,
+        );
+    });
+});
+
+async function withDiskAvatarApp<T>(
+    prefix: string,
+    fn: (ctx: {
+        store: DatabaseStore;
+        avatarDir: string;
+        avatarAssets: AvatarAssetStore;
+        request: (path: string, opts?: TestRequestOptions) => Promise<Response>;
+        ok: <R>(path: string, opts?: TestRequestOptions) => Promise<R>;
+        registerUser: (
+            username: string,
+        ) => Promise<{ user: UserDto; token: string }>;
+    }) => Promise<T>,
+): Promise<T> {
+    return await withTempDir(prefix, async (tempDir) => {
+        const dbPath = join(tempDir, "test.sqlite");
+        const avatarDir = join(tempDir, "avatars");
+        await Deno.writeTextFile(
+            join(tempDir, "index.html"),
+            "<!doctype html><html><body>ok</body></html>",
+        );
+        const avatarAssets = new AvatarAssetStore(avatarDir);
+        const store = openDatabase(dbPath);
+        await migrateDatabase(store);
+        const auth = new AuthService({ store, origin: TEST_ORIGIN });
+        const app = createApp(
+            {
+                store,
+                auth,
+                origin: TEST_ORIGIN,
+                avatarAssets,
+                settings: new SystemSettingsStore(":memory:"),
+            },
+            { frontendPath: tempDir },
+        );
+        const request = async (
+            path: string,
+            opts: TestRequestOptions = {},
+        ): Promise<Response> => {
+            const headers: Record<string, string> = {};
+            if (opts.origin !== null) {
+                headers.origin = opts.origin ?? TEST_ORIGIN;
+            }
+            if (opts.cookie) {
+                headers.cookie = opts.cookie;
+            } else if (opts.token) {
+                headers.cookie = cookieHeader(opts.token);
+            }
+            let body: BodyInit | undefined;
+            if (opts.body !== undefined) {
+                if (opts.body instanceof FormData) {
+                    body = opts.body;
+                } else {
+                    headers["content-type"] = "application/json";
+                    body = JSON.stringify(opts.body);
+                }
+            }
+            if (opts.headers) Object.assign(headers, opts.headers);
+            return await app.request(path, {
+                method: opts.method ?? "GET",
+                headers,
+                body,
+            });
+        };
+        const ok = async <R>(path: string, opts?: TestRequestOptions) =>
+            await expectOk<R>(await request(path, opts));
+        const registerUser = async (username: string) => {
+            const res = await request("/api/auth/register", {
+                method: "POST",
+                body: {
+                    username,
+                    displayName: `${username} Display`,
+                    password: TEST_PASSWORD,
+                },
+            });
+            const data = await expectOk<{ user: UserDto }>(res);
+            const token = extractCookie(res);
+            assert(token, "Missing session cookie after register");
+            return { user: data.user, token };
+        };
+        try {
+            return await fn({
+                store,
+                avatarDir,
+                avatarAssets,
+                request,
+                ok,
+                registerUser,
+            });
+        } finally {
+            await store.close();
+        }
+    });
+}
+
+Deno.test("Avatar: disk offload stores raw bytes with null inline columns, supports 304 without disk read, cleans up files, and rolls back on DB failure", async () => {
+    await withDiskAvatarApp("avatar_disk_", async (ctx) => {
+        const { store, avatarDir, avatarAssets } = ctx;
+        let diskReads = 0;
+        const origReadBytes = avatarAssets.readBytes.bind(avatarAssets);
+        avatarAssets.readBytes = async (ref: string) => {
+            diskReads++;
+            return await origReadBytes(ref);
+        };
+
+        const userA = await ctx.registerUser("disk_avatar_a");
+        const userB = await ctx.registerUser("disk_avatar_b");
+        const pngBytes = await makeTwoTonePng();
+        const expectedOrigSha = await computeSha256Hex(pngBytes);
+
+        // 1. Upload writes raw files to disk and leaves DB inline columns null.
+        const uploaded = await ctx.ok<AvatarUploadData>(
+            "/api/account/avatar",
+            {
+                method: "POST",
+                token: userA.token,
+                body: makeAvatarForm(pngBytes, "disk.png", "image/png", {
+                    cropX: "0",
+                    cropY: "0",
+                    cropSize: "1",
+                }),
+            },
+        );
+        const firstId = uploaded.avatar.avatarId;
+        const [row1] = await store.read((db) =>
+            db.select().from(userAvatars).where(
+                eq(userAvatars.avatarId, firstId),
+            ).limit(1).all()
+        );
+        assertEquals(row1.originalData, null);
+        assertEquals(row1.displayData, null);
+        assertEquals(row1.originalStorageRef, `fs:${firstId}-orig.bin`);
+        assertEquals(row1.displayStorageRef, `fs:${firstId}-disp.bin`);
+        assertEquals(row1.originalSha256, expectedOrigSha);
+        assert(row1.displaySha256 && row1.displaySha256.length > 0);
+        assertEquals(
+            new Uint8Array(
+                await Deno.readFile(join(avatarDir, `${firstId}-orig.bin`)),
+            ),
+            pngBytes,
+        );
+        assertEquals(
+            (await avatarAssets.listFiles()).sort(),
+            [`${firstId}-disp.bin`, `${firstId}-orig.bin`],
+        );
+
+        // 2. Display & original return strong SHA-256 ETag and 304 skips disk read.
+        diskReads = 0;
+        const disp200 = await ctx.request(`/api/avatars/${firstId}`, {
+            token: userA.token,
+        });
+        assertEquals(disp200.status, 200);
+        const dispEtag = disp200.headers.get("etag");
+        assertEquals(dispEtag, `"${row1.displaySha256}"`);
+        assertEquals(diskReads, 1);
+        await disp200.arrayBuffer();
+
+        diskReads = 0;
+        const disp304 = await ctx.request(`/api/avatars/${firstId}`, {
+            token: userA.token,
+            headers: { "if-none-match": dispEtag! },
+        });
+        assertEquals(disp304.status, 304);
+        assertEquals(disp304.headers.get("etag"), dispEtag);
+        assertEquals((await disp304.arrayBuffer()).byteLength, 0);
+        assertEquals(diskReads, 0);
+
+        const orig304 = await ctx.request(`/api/avatars/${firstId}/original`, {
+            token: userA.token,
+            headers: { "if-none-match": `"${expectedOrigSha}"` },
+        });
+        assertEquals(orig304.status, 304);
+        assertEquals((await orig304.arrayBuffer()).byteLength, 0);
+        assertEquals(diskReads, 0);
+
+        // Auth/ownership still enforced with If-None-Match.
+        assertEquals(
+            (await ctx.request(`/api/avatars/${firstId}`, {
+                headers: { "if-none-match": dispEtag! },
+            })).status,
+            401,
+        );
+        assertEquals(
+            (await ctx.request(`/api/avatars/${firstId}`, {
+                token: userB.token,
+                headers: { "if-none-match": dispEtag! },
+            })).status,
+            404,
+        );
+        assertEquals(
+            (await ctx.request(`/api/avatars/${firstId}/original`, {
+                token: userB.token,
+                headers: { "if-none-match": `"${expectedOrigSha}"` },
+            })).status,
+            404,
+        );
+
+        // 3. Recrop reuses original file and removes old display file.
+        const recropped = await ctx.ok<AvatarUploadData>(
+            "/api/account/avatar/crop",
+            {
+                method: "PATCH",
+                token: userA.token,
+                body: { x: 0.5, y: 0, size: 1 },
+            },
+        );
+        const secondId = recropped.avatar.avatarId;
+        assertEquals(
+            (await avatarAssets.listFiles()).sort(),
+            [`${firstId}-orig.bin`, `${secondId}-disp.bin`].sort(),
+        );
+
+        // 4. Remove deletes DB row and both disk files.
+        await ctx.ok("/api/account/avatar", {
+            method: "DELETE",
+            token: userA.token,
+        });
+        assertEquals(await avatarAssets.listFiles(), []);
+
+        // 5. DB failure during upload rolls back newly written disk files.
+        await store.nativeTransaction((native) => {
+            native.exec(`
+                CREATE TRIGGER fail_avatar_insert
+                BEFORE INSERT ON user_avatars
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated avatar failure');
+                END;
+            `);
+        });
+        const svc = new AvatarService(store, () => Date.now(), avatarAssets);
+        await assertRejects(
+            () => svc.upload(userA.user.id, pngBytes),
+            Error,
+        );
+        assertEquals(await avatarAssets.listFiles(), []);
+    });
+});
+
+Deno.test("Avatar: legacy inline BLOB fallback serves 200/304 and migrates to disk on recrop", async () => {
+    await withDiskAvatarApp("avatar_legacy_", async (ctx) => {
+        const { store, avatarAssets } = ctx;
+        const pngBytes = await makeTwoTonePng();
+        const dispBytes = new Uint8Array(
+            await sharp(pngBytes).resize(256, 256).webp().toBuffer(),
+        );
+        const legacyId = crypto.randomUUID();
+
+        const user = await ctx.registerUser("legacy_avatar_user");
+        const [userRow] = await store.read((db) =>
+            db.select({ id: users.id }).from(users).where(
+                eq(users.username, "legacy_avatar_user"),
+            ).limit(1).all()
+        );
+        await store.nativeTransaction((native) => {
+            native.prepare(`
+                INSERT INTO user_avatars (
+                    user_id, avatar_id,
+                    original_mime_type, original_byte_size, original_width, original_height,
+                    original_storage_ref, original_sha256, original_data,
+                    display_mime_type, display_byte_size, display_size,
+                    display_storage_ref, display_sha256, display_data,
+                    crop_x, crop_y, crop_size, updated_at
+                ) VALUES (?, ?, 'image/png', ?, 400, 200, NULL, NULL, ?, 'image/webp', ?, 256, NULL, NULL, ?, 0, 0, 1, ?)
+            `).run(
+                userRow.id,
+                legacyId,
+                pngBytes.byteLength,
+                pngBytes,
+                dispBytes.byteLength,
+                dispBytes,
+                Date.now(),
+            );
+        });
+
+        // Legacy row serves 200 and 304 using avatarId as fallback ETag.
+        const res200 = await ctx.request(`/api/avatars/${legacyId}`, {
+            token: user.token,
+        });
+        assertEquals(res200.status, 200);
+        assertEquals(res200.headers.get("etag"), `"${legacyId}"`);
+        assertEquals(new Uint8Array(await res200.arrayBuffer()), dispBytes);
+
+        const res304 = await ctx.request(`/api/avatars/${legacyId}`, {
+            token: user.token,
+            headers: { "if-none-match": `"${legacyId}"` },
+        });
+        assertEquals(res304.status, 304);
+        assertEquals((await res304.arrayBuffer()).byteLength, 0);
+
+        const orig200 = await ctx.request(`/api/avatars/${legacyId}/original`, {
+            token: user.token,
+        });
+        assertEquals(orig200.status, 200);
+        assertEquals(new Uint8Array(await orig200.arrayBuffer()), pngBytes);
+
+        // Recrop migrates legacy original + new display to disk and nulls inline columns.
+        const recropped = await ctx.ok<AvatarUploadData>(
+            "/api/account/avatar/crop",
+            {
+                method: "PATCH",
+                token: user.token,
+                body: { x: 0.5, y: 0, size: 1 },
+            },
+        );
+        const newId = recropped.avatar.avatarId;
+        const [row] = await store.read((db) =>
+            db.select().from(userAvatars).where(
+                eq(userAvatars.userId, userRow.id),
+            ).limit(1).all()
+        );
+        assertEquals(row.originalData, null);
+        assertEquals(row.displayData, null);
+        assertEquals(row.originalStorageRef, `fs:${newId}-orig.bin`);
+        assertEquals(row.displayStorageRef, `fs:${newId}-disp.bin`);
+        assertEquals(
+            (await avatarAssets.listFiles()).sort(),
+            [`${newId}-disp.bin`, `${newId}-orig.bin`],
         );
     });
 });

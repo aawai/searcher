@@ -39,6 +39,10 @@ import {
 import { BREAKPOINTS } from "../../design-system/breakpoints.ts";
 import type { MentionedNoteItem } from "../ask/NoteMentionPicker.tsx";
 import type { DocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
+import { clearDocumentAssetCache } from "../documents/document-attachments-api.ts";
+import { documentLruCache } from "../documents/document-cache.ts";
+import { documentSelfEchoRegistry } from "../documents/document-self-echo.ts";
+import { MilkdownEnginePool } from "../documents/milkdown-engine-pool.ts";
 import type {
     DocumentEditorDraftSync,
     DocumentEditorTaskBridge,
@@ -181,6 +185,41 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
     const createdId = useRef<string | null>(null);
     // Where notes the sidebar has not loaded live; a new note's notebook is known here.
     const noteNotebooks = useRef(new Map<string, string | null>());
+    const sidebarPatcherRef = useRef<((doc: DocumentDto) => void) | null>(null);
+    const registerDocumentPatcher = useCallback(
+        (patcher: ((doc: DocumentDto) => void) | null) => {
+            sidebarPatcherRef.current = patcher;
+        },
+        [],
+    );
+    const handleEditorDocumentUpdated = useCallback((doc: DocumentDto) => {
+        if (doc.notebookId !== undefined) {
+            noteNotebooks.current.set(doc.id, doc.notebookId);
+        }
+        sidebarPatcherRef.current?.(doc);
+        props.onDocumentUpdated?.(doc);
+    }, [props.onDocumentUpdated]);
+    const enginePoolRef = useRef<MilkdownEnginePool | null>(null);
+    if (!enginePoolRef.current) {
+        enginePoolRef.current = new MilkdownEnginePool({ maxIdle: 1 });
+    }
+    const previousUserIdRef = useRef(props.userId);
+    useEffect(() => {
+        if (previousUserIdRef.current !== props.userId) {
+            const prevUserId = previousUserIdRef.current;
+            previousUserIdRef.current = props.userId;
+            enginePoolRef.current?.clearUser(prevUserId);
+            documentLruCache.clearUser(prevUserId);
+            documentSelfEchoRegistry.clearUser(prevUserId);
+            clearDocumentAssetCache();
+        }
+    }, [props.userId]);
+    useEffect(() => () => {
+        enginePoolRef.current?.destroyAll();
+        documentLruCache.clear();
+        documentSelfEchoRegistry.clear();
+        clearDocumentAssetCache();
+    }, []);
     const refresh = () => setRevision((value) => value + 1);
     const collapseRef = useRef<HTMLButtonElement>(null);
     // The collapse and expand buttons replace each other; focus follows the toggle.
@@ -439,6 +478,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 onScopeChange={(nextScope) => void handleScopeChange(nextScope)}
                 revision={revision}
                 eventSubscriptions={props.eventSubscriptions}
+                registerDocumentPatcher={registerDocumentPatcher}
                 onOpenDocument={openDocument}
                 onNewDocument={(target) => void newDocument(target)}
                 onDocumentTrashed={props.onDocumentTrashed}
@@ -707,7 +747,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                 onOpenDocument={(id) => void openDocument(id)}
                                 onDirtyChange={props.onDirtyChange}
                                 onChanged={refresh}
-                                onDocumentUpdated={props.onDocumentUpdated}
+                                onDocumentUpdated={handleEditorDocumentUpdated}
                                 onDraftSync={props.onDraftSync}
                                 onTaskBridgeChange={props.onTaskBridgeChange}
                                 onTakePendingTasks={props.onTakePendingTasks}
@@ -740,6 +780,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                     ? focusTitleSignal
                                     : undefined}
                                 eventSubscriptions={props.eventSubscriptions}
+                                enginePool={enginePoolRef.current}
                                 onAskWithNote={props.onAskWithNote}
                             />
                         </Suspense>

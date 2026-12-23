@@ -434,7 +434,10 @@ Deno.test("workspace dock contracts", async (t) => {
                             if (!frame || !bar) return false;
                             const fr = frame.getBoundingClientRect();
                             const dr = bar.getBoundingClientRect();
-                            return fr.height > 0 && fr.bottom <= dr.top + 1;
+                            return fr.height > 0 &&
+                                !frame.hasAttribute("data-origin-motion") &&
+                                fr.left >= 0 && fr.right <= 390 &&
+                                fr.top >= 0 && fr.bottom <= dr.top + 1;
                         },
                         undefined,
                         { timeout: 5000 },
@@ -450,6 +453,7 @@ Deno.test("workspace dock contracts", async (t) => {
                     assert(
                         windowBox.x >= 0 &&
                             windowBox.x + windowBox.width <= 390,
+                        `mobile window horizontal bounds (${JSON.stringify(windowBox)}) must fit in 390px viewport`,
                     );
                     assert(windowBox.y >= 0);
 
@@ -496,11 +500,14 @@ Deno.test("workspace dock contracts", async (t) => {
             await t.step(
                 "admin user avatar menu has strictly 5 items (including 管理后台)",
                 async () => {
-                    await app.store.run((db) =>
+                    const [updated] = await app.store.run((db) =>
                         db.update(users).set({ role: "admin" }).where(
                             eq(users.username, creds.username),
-                        )
+                        ).returning({ id: users.id }).all()
                     );
+                    if (updated) {
+                        app.auth.invalidateUserSessionsCache(updated.id);
+                    }
                     await page.reload();
                     await page.locator("main.home").waitFor({
                         state: "visible",
@@ -1490,6 +1497,15 @@ Deno.test("workspace dock contracts", async (t) => {
             const btn2 = dockAppButton(page, "Touch Beta");
             await btn1.waitFor({ state: "visible" });
             await btn2.waitFor({ state: "visible" });
+            // Wait for lazy WorkspaceDockDnd portal upgrade so the buttons do
+            // not remount between boundingBox() and touchStart and drag
+            // listeners are attached.
+            await page.locator(
+                `nav.dock-bar button[data-dock-app-id="${app1.id}"][aria-roledescription="sortable"]`,
+            ).waitFor({ state: "visible" });
+            await page.locator(
+                `nav.dock-bar button[data-dock-app-id="${app2.id}"][aria-roledescription="sortable"]`,
+            ).waitFor({ state: "visible" });
 
             const session = await touchContext.newCDPSession(page);
             const start = await centerOf(btn1);
@@ -1611,6 +1627,9 @@ Deno.test("workspace dock contracts", async (t) => {
                     "data-overflow-end",
                 )
             );
+            await page.locator(
+                'nav.dock-bar button[data-dock-id="home"][aria-roledescription="sortable"]',
+            ).waitFor({ state: "visible" });
             await longPress(dockItem(page, "home"));
             await page.locator('[data-dock-action="open-options"]').tap();
             await page.locator(`[data-dock-overflow-app="${extraApps[2].id}"]`)

@@ -449,6 +449,7 @@ export function registerAuthRoutes(
                 return failResponse(c, 409, "邮箱已被使用");
             }
 
+            auth.invalidateUserSessionsCache(user.id);
             const u = updateResult.user;
             return c.success({
                 user: {
@@ -546,6 +547,7 @@ export function registerAuthRoutes(
                     : failResponse(c, 401, "未登录或登录已失效");
             }
 
+            auth.invalidateUserSessionsCache(user.id);
             clearSessionCookie(c);
             return c.success(undefined);
         },

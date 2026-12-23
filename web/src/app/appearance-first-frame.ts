@@ -10,6 +10,7 @@ import {
     type SearchShape,
     type TabIcon,
     type ThemeId,
+    type UserDto,
 } from "@shared/contracts.ts";
 import { applyResolvedTheme, resolveTheme } from "../design-system/theme.ts";
 import type { WallpaperAccent } from "../design-system/wallpaper-accent.ts";
@@ -51,7 +52,13 @@ export type FirstFrameAppearance = {
     wallpaperAccent?: FirstFrameWallpaperAccent;
 };
 
+export type FirstFrameUser = Pick<
+    UserDto,
+    "id" | "username" | "displayName" | "avatarUrl" | "role"
+>;
+
 const OWNER_KEY = "first-frame:owner";
+const USER_KEY = "first-frame:user";
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const WALLPAPER_ACCENT_PREFIX = "--wallpaper-accent";
 const WALLPAPER_AMBIENT_PREFIX = "--wallpaper-ambient-";
@@ -255,7 +262,53 @@ export function writeFirstFrameOwner(
     storage: Storage | null,
     userId: string | null,
 ): void {
+    const changed = readFirstFrameOwner(storage) !== userId;
     writeJson(storage, OWNER_KEY, userId);
+    if (userId === null || changed) clearFirstFrameUser(storage);
+}
+
+function pickFirstFrameUser(raw: unknown): FirstFrameUser | null {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    if (
+        typeof r.id !== "string" || !r.id ||
+        typeof r.username !== "string" || !r.username ||
+        typeof r.displayName !== "string" ||
+        (r.role !== "user" && r.role !== "admin")
+    ) return null;
+    const out: FirstFrameUser = {
+        id: r.id,
+        username: r.username,
+        displayName: r.displayName,
+        role: r.role,
+    };
+    if (r.avatarUrl === null || typeof r.avatarUrl === "string") {
+        out.avatarUrl = r.avatarUrl;
+    }
+    return out;
+}
+
+/** 仅读取经过字段白名单校验的非敏感用户展示快照。 */
+export function readFirstFrameUser(
+    storage: Storage | null,
+): FirstFrameUser | null {
+    return pickFirstFrameUser(readJson(storage, USER_KEY));
+}
+
+export function writeFirstFrameUser(
+    storage: Storage | null,
+    user: FirstFrameUser,
+): void {
+    const clean = pickFirstFrameUser(user);
+    if (clean) writeJson(storage, USER_KEY, clean);
+}
+
+export function clearFirstFrameUser(storage: Storage | null): void {
+    try {
+        storage?.removeItem(USER_KEY);
+    } catch {
+        // Ignore disabled/unavailable storage.
+    }
 }
 
 export function applyTheme(
@@ -302,7 +355,10 @@ export function applyFirstFrameWallpaperAccent(
         set(prop, l && d ? `light-dark(${l}, ${d})` : undefined);
     }
     for (let i = 0; i < WALLPAPER_AMBIENT_SLOTS.length; i++) {
-        set(WALLPAPER_AMBIENT_PREFIX + WALLPAPER_AMBIENT_SLOTS[i], accent?.a?.[i]);
+        set(
+            WALLPAPER_AMBIENT_PREFIX + WALLPAPER_AMBIENT_SLOTS[i],
+            accent?.a?.[i],
+        );
     }
 }
 

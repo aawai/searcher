@@ -10,15 +10,24 @@ import {
     lt,
     ne,
     or,
+    type SQL,
     sql,
 } from "drizzle-orm";
 import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
 import {
     documentAssets,
+    documentLinks,
     documentNotebooks,
     documents,
+    documentTags,
     documentVersions,
 } from "../../db/schema.ts";
+import {
+    clearDocumentRelations,
+    computeDocumentMaterializedMetadata,
+    type DocumentMaterializedMetadata,
+    syncDocumentRelations,
+} from "../../db/m4-backfill.ts";
 import {
     type CreateDocumentInput,
     DOCUMENT_BODY_MAX_LENGTH,
@@ -49,12 +58,7 @@ import {
     type UpdateDocumentInput,
     type UpdateHomeOrderInput,
 } from "../../shared/documents.ts";
-import {
-    analyzeDocumentTasks,
-    extractPrimaryCommand,
-    insertTaskIntoMarkdown,
-    normalizeCodeLang,
-} from "../../shared/markdown.ts";
+import { insertTaskIntoMarkdown, normalizeCodeLang } from "../../shared/markdown.ts";
 import { remark } from "remark";
 import remarkGfm from "remark-gfm";
 import {
@@ -66,9 +70,6 @@ import {
 import { documentDisplayTitle, documentSnippet } from "./markdown.ts";
 import {
     extractBacklinkSnippet,
-    extractDocumentMetadata,
-    extractTags,
-    extractWikiLinks,
     normalizeLinkTarget,
     normalizeTag,
 } from "./links-tags.ts";
@@ -91,6 +92,9 @@ type DocWithNotebook = { doc: DocRow; notebookName: string | null };
 const SUMMARY_COLUMNS = {
     id: documents.id,
     title: documents.title,
+    displayTitle: documents.displayTitle,
+    snippet: documents.snippet,
+    metaSynced: documents.metaSynced,
     kind: documents.kind,
     openTaskCount: documents.openTaskCount,
     totalTaskCount: documents.totalTaskCount,
@@ -172,7 +176,7 @@ function docWhere(userId: string, id: string, liveOnly = false) {
 function bodyPreviewExpr() {
     return sql<
         string
-    >`CASE WHEN length(trim(coalesce(${documents.title}, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(${documents.currentBody}, 1, 4096) ELSE substr(${documents.currentBody}, 1, 300) END`
+    >`CASE WHEN ${documents.metaSynced} = 0 THEN CASE WHEN length(trim(coalesce(${documents.title}, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(${documents.currentBody}, 1, 4096) ELSE substr(${documents.currentBody}, 1, 300) END ELSE '' END`
         .as("body_preview");
 }
 
@@ -356,55 +360,144 @@ export class DocumentsService {
         return limit;
     }
 
-    #deriveMetadata(body: string): {
-        openTaskCount: number;
-        totalTaskCount: number;
-        primaryCommand: string | null;
-        primaryCommandLang: string | null;
-    } {
-        const tasks = analyzeDocumentTasks(body);
-        const cmd = extractPrimaryCommand(body);
+    #materializedColumns(meta: DocumentMaterializedMetadata) {
         return {
-            openTaskCount: tasks.open,
-            totalTaskCount: tasks.total,
-            primaryCommand: cmd?.command ?? null,
-            primaryCommandLang: cmd?.lang ?? null,
+            displayTitle: meta.displayTitle,
+            snippet: meta.snippet,
+            metaSynced: 1,
+            openTaskCount: meta.openTaskCount,
+            totalTaskCount: meta.totalTaskCount,
+            primaryCommand: meta.primaryCommand,
+            primaryCommandLang: meta.primaryCommandLang,
         };
     }
 
     async #ensureDerivedMetadataForUser(
-        db: DbHandle,
         userId: string,
     ): Promise<void> {
-        const pending = await db
-            .select({
-                id: documents.id,
-                currentBody: documents.currentBody,
-            })
-            .from(documents)
-            .where(
-                and(
-                    eq(documents.userId, userId),
-                    isNull(documents.deletedAt),
-                    isNull(documents.totalTaskCount),
+        let afterId: string | null = null;
+        while (true) {
+            const pending = await this.store.read((db) =>
+                db
+                    .select({
+                        id: documents.id,
+                        title: documents.title,
+                        currentBody: documents.currentBody,
+                        currentVersion: documents.currentVersion,
+                    })
+                    .from(documents)
+                    .where(
+                        and(
+                            eq(documents.userId, userId),
+                            isNull(documents.deletedAt),
+                            or(
+                                isNull(documents.totalTaskCount),
+                                eq(documents.metaSynced, 0),
+                            ),
+                            afterId !== null
+                                ? gt(documents.id, afterId)
+                                : undefined,
+                        ),
+                    )
+                    .orderBy(asc(documents.id))
+                    .limit(200)
+                    .all()
+            );
+            if (pending.length === 0) return;
+            const updates = pending.map((row) => ({
+                id: row.id,
+                currentVersion: row.currentVersion,
+                meta: computeDocumentMaterializedMetadata(
+                    row.title,
+                    row.currentBody,
                 ),
-            )
-            .all();
-        for (const row of pending) {
-            const derived = this.#deriveMetadata(row.currentBody);
-            await db
-                .update(documents)
-                .set(derived)
-                .where(
-                    and(eq(documents.id, row.id), eq(documents.userId, userId)),
-                )
-                .run();
+            }));
+            await this.#tx(async (tx) => {
+                for (const item of updates) {
+                    const updated = await tx
+                        .update(documents)
+                        .set(this.#materializedColumns(item.meta))
+                        .where(
+                            and(
+                                eq(documents.id, item.id),
+                                eq(documents.userId, userId),
+                                isNull(documents.deletedAt),
+                                eq(
+                                    documents.currentVersion,
+                                    item.currentVersion,
+                                ),
+                                or(
+                                    isNull(documents.totalTaskCount),
+                                    eq(documents.metaSynced, 0),
+                                ),
+                            ),
+                        )
+                        .returning({ id: documents.id })
+                        .all();
+                    if (updated.length > 0) {
+                        await syncDocumentRelations(
+                            tx,
+                            item.id,
+                            userId,
+                            item.meta,
+                        );
+                    }
+                }
+            });
+            afterId = pending[pending.length - 1].id;
+            if (pending.length < 200) return;
         }
+    }
+
+    async #backfillDerivedMetadata(
+        userId: string,
+        id: string,
+        title: string | null,
+        currentBody: string,
+        currentVersion: number,
+    ): Promise<DocWithNotebook | null> {
+        const meta = computeDocumentMaterializedMetadata(title, currentBody);
+        return await this.#tx(async (tx) => {
+            const updated = await tx
+                .update(documents)
+                .set(this.#materializedColumns(meta))
+                .where(
+                    and(
+                        docWhere(userId, id, true),
+                        eq(documents.currentVersion, currentVersion),
+                        or(
+                            isNull(documents.totalTaskCount),
+                            eq(documents.metaSynced, 0),
+                        ),
+                    ),
+                )
+                .returning({ id: documents.id })
+                .all();
+            if (updated.length > 0) {
+                await syncDocumentRelations(tx, id, userId, meta);
+            }
+            const [row] = await tx
+                .select({
+                    doc: documents,
+                    notebookName: documentNotebooks.name,
+                })
+                .from(documents)
+                .leftJoin(
+                    documentNotebooks,
+                    eq(documents.notebookId, documentNotebooks.id),
+                )
+                .where(docWhere(userId, id))
+                .limit(1);
+            return row ?? null;
+        });
     }
 
     #toSummaryDto(row: {
         id: string;
         title: string | null;
+        displayTitle: string;
+        snippet: string;
+        metaSynced: number;
         kind: DocumentKind;
         openTaskCount: number;
         totalTaskCount: number | null;
@@ -417,13 +510,17 @@ export class DocumentsService {
         homeSortOrder: number;
         createdAt: number;
         updatedAt: number;
-        bodyPreview: string;
+        bodyPreview?: string;
     }): DocumentSummaryDto {
+        const synced = row.metaSynced === 1;
+        const fallbackBody = synced ? "" : (row.bodyPreview ?? "");
         return {
             id: row.id,
             title: row.title,
-            displayTitle: documentDisplayTitle(row.title, row.bodyPreview),
-            snippet: documentSnippet(row.bodyPreview),
+            displayTitle: synced
+                ? row.displayTitle
+                : documentDisplayTitle(row.title, fallbackBody),
+            snippet: synced ? row.snippet : documentSnippet(fallbackBody),
             kind: row.kind,
             openTaskCount: row.openTaskCount,
             totalTaskCount: row.totalTaskCount ?? 0,
@@ -447,7 +544,7 @@ export class DocumentsService {
             ...this.#toSummaryDto({
                 ...doc,
                 notebookName,
-                bodyPreview: doc.currentBody,
+                bodyPreview: doc.metaSynced === 1 ? undefined : doc.currentBody,
             }),
             body: doc.currentBody,
             version: doc.currentVersion,
@@ -616,31 +713,30 @@ export class DocumentsService {
     }
 
     async get(userId: string, id: string): Promise<DocumentDto> {
-        return await this.store.run(async (db) => {
-            const { doc, notebookName } = await this.#findDocWithNotebook(
-                db,
+        const { doc, notebookName } = await this.store.read((db) =>
+            this.#findDocWithNotebook(db, userId, id)
+        );
+        if (
+            doc.deletedAt === null &&
+            (doc.totalTaskCount === null || doc.metaSynced === 0)
+        ) {
+            const updated = await this.#backfillDerivedMetadata(
                 userId,
                 id,
+                doc.title,
+                doc.currentBody,
+                doc.currentVersion,
             );
-            if (doc.totalTaskCount === null && doc.deletedAt === null) {
-                const derived = this.#deriveMetadata(doc.currentBody);
-                await db
-                    .update(documents)
-                    .set(derived)
-                    .where(docWhere(userId, id))
-                    .run();
-                return this.#toDocumentDto(
-                    { ...doc, ...derived },
-                    notebookName,
-                );
+            if (updated) {
+                return this.#toDocumentDto(updated.doc, updated.notebookName);
             }
-            return this.#toDocumentDto(doc, notebookName);
-        });
+        }
+        return this.#toDocumentDto(doc, notebookName);
     }
 
     async getInbox(userId: string): Promise<DocumentDto | null> {
-        return await this.store.run(async (db) => {
-            const [doc] = await db
+        const [doc] = await this.store.read((db) =>
+            db
                 .select()
                 .from(documents)
                 .where(
@@ -650,25 +746,33 @@ export class DocumentsService {
                         isNull(documents.deletedAt),
                     ),
                 )
-                .limit(1);
-            if (!doc) return null;
-            if (doc.totalTaskCount === null) {
-                const derived = this.#deriveMetadata(doc.currentBody);
-                await db
-                    .update(documents)
-                    .set(derived)
-                    .where(docWhere(userId, doc.id))
-                    .run();
-                return this.#toDocumentDto({ ...doc, ...derived }, null);
+                .limit(1)
+        );
+        if (!doc) return null;
+        if (doc.totalTaskCount === null || doc.metaSynced === 0) {
+            const updated = await this.#backfillDerivedMetadata(
+                userId,
+                doc.id,
+                doc.title,
+                doc.currentBody,
+                doc.currentVersion,
+            );
+            if (updated) {
+                return this.#toDocumentDto(updated.doc, null);
             }
-            return this.#toDocumentDto(doc, null);
-        });
+        }
+        return this.#toDocumentDto(doc, null);
     }
 
     async ensureInbox(userId: string): Promise<DocumentDto> {
+        const existing = await this.getInbox(userId);
+        if (existing) return existing;
+
+        const inboxTitle = "待办";
+        const inboxMeta = computeDocumentMaterializedMetadata(inboxTitle, "");
         try {
             const result = await this.#tx(async (tx) => {
-                const [existing] = await tx
+                const [found] = await tx
                     .select()
                     .from(documents)
                     .where(
@@ -679,26 +783,9 @@ export class DocumentsService {
                         ),
                     )
                     .limit(1);
-                if (existing) {
-                    if (existing.totalTaskCount === null) {
-                        const derived = this.#deriveMetadata(
-                            existing.currentBody,
-                        );
-                        await tx
-                            .update(documents)
-                            .set(derived)
-                            .where(docWhere(userId, existing.id))
-                            .run();
-                        return {
-                            dto: this.#toDocumentDto(
-                                { ...existing, ...derived },
-                                null,
-                            ),
-                            created: false,
-                        };
-                    }
+                if (found) {
                     return {
-                        dto: this.#toDocumentDto(existing, null),
+                        doc: found,
                         created: false,
                     };
                 }
@@ -709,12 +796,9 @@ export class DocumentsService {
                     id: documentId,
                     userId,
                     notebookId: null,
-                    title: "待办",
+                    title: inboxTitle,
+                    ...this.#materializedColumns(inboxMeta),
                     kind: "inbox",
-                    openTaskCount: 0,
-                    totalTaskCount: 0,
-                    primaryCommand: null,
-                    primaryCommandLang: null,
                     currentBody: "",
                     currentVersion: 1,
                     isFavorite: false,
@@ -727,6 +811,7 @@ export class DocumentsService {
                     updatedAt: currentTime,
                 };
                 await tx.insert(documents).values(docRow).run();
+                await syncDocumentRelations(tx, documentId, userId, inboxMeta);
                 await this.#insertVersion(tx, {
                     documentId,
                     userId,
@@ -737,19 +822,36 @@ export class DocumentsService {
                     createdAt: currentTime,
                 });
                 return {
-                    dto: this.#toDocumentDto(docRow, null),
+                    doc: docRow,
                     created: true,
                 };
             });
             if (result.created) {
+                const dto = this.#toDocumentDto(result.doc, null);
                 this.#emitUpdated(
                     userId,
-                    result.dto.id,
-                    result.dto.version,
-                    result.dto.updatedAt,
+                    dto.id,
+                    dto.version,
+                    dto.updatedAt,
                 );
+                return dto;
             }
-            return result.dto;
+            if (
+                result.doc.totalTaskCount === null ||
+                result.doc.metaSynced === 0
+            ) {
+                const updated = await this.#backfillDerivedMetadata(
+                    userId,
+                    result.doc.id,
+                    result.doc.title,
+                    result.doc.currentBody,
+                    result.doc.currentVersion,
+                );
+                if (updated) {
+                    return this.#toDocumentDto(updated.doc, null);
+                }
+            }
+            return this.#toDocumentDto(result.doc, null);
         } catch (cause) {
             if (isInboxUniqueConstraintError(cause)) {
                 const winner = await this.getInbox(userId);
@@ -817,9 +919,10 @@ export class DocumentsService {
         const targetId = input.targetDocumentId
             ? input.targetDocumentId
             : (await this.ensureInbox(userId)).id;
-        const document = await this.#tx(async (tx) => {
-            const { doc: current, notebookName } = await this
-                .#findDocWithNotebook(tx, userId, targetId, true);
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const { doc: current } = await this.store.read((db) =>
+                this.#findDocWithNotebook(db, userId, targetId, true)
+            );
             const nextBody = insertTaskIntoMarkdown(
                 current.currentBody,
                 input.text,
@@ -828,42 +931,63 @@ export class DocumentsService {
                 throw new DocumentValidationError("请输入待办内容");
             }
             this.#validateBody(nextBody);
-            const currentTime = this.now();
-            const nextVersion = current.currentVersion + 1;
-            const derived = this.#deriveMetadata(nextBody);
-            const patch = {
-                currentBody: nextBody,
-                currentVersion: nextVersion,
-                updatedAt: currentTime,
-                ...derived,
-            };
-            await tx
-                .update(documents)
-                .set(patch)
-                .where(
-                    and(
-                        docWhere(userId, targetId, true),
-                        eq(documents.currentVersion, current.currentVersion),
-                    ),
-                )
-                .run();
-            await this.#maybeRecordAutosaveSnapshot(tx, {
-                documentId: targetId,
-                userId,
-                version: nextVersion,
-                title: current.title,
-                body: nextBody,
-                createdAt: currentTime,
+            const meta = computeDocumentMaterializedMetadata(
+                current.title,
+                nextBody,
+            );
+            const outcome = await this.#tx(async (tx) => {
+                const { doc: live, notebookName } = await this
+                    .#findDocWithNotebook(tx, userId, targetId, true);
+                if (live.currentVersion !== current.currentVersion) {
+                    return { retry: true as const };
+                }
+                const currentTime = this.now();
+                const nextVersion = live.currentVersion + 1;
+                const patch = {
+                    currentBody: nextBody,
+                    currentVersion: nextVersion,
+                    updatedAt: currentTime,
+                    ...this.#materializedColumns(meta),
+                };
+                const updated = await tx
+                    .update(documents)
+                    .set(patch)
+                    .where(
+                        and(
+                            docWhere(userId, targetId, true),
+                            eq(documents.currentVersion, current.currentVersion),
+                        ),
+                    )
+                    .returning({ id: documents.id })
+                    .all();
+                if (updated.length === 0) {
+                    return { retry: true as const };
+                }
+                await syncDocumentRelations(tx, targetId, userId, meta);
+                await this.#maybeRecordAutosaveSnapshot(tx, {
+                    documentId: targetId,
+                    userId,
+                    version: nextVersion,
+                    title: live.title,
+                    body: nextBody,
+                    createdAt: currentTime,
+                });
+                return {
+                    retry: false as const,
+                    dto: this.#toDocumentDto({ ...live, ...patch }, notebookName),
+                };
             });
-            return this.#toDocumentDto({ ...current, ...patch }, notebookName);
-        });
-        this.#emitUpdated(
-            userId,
-            document.id,
-            document.version,
-            document.updatedAt,
-        );
-        return { document };
+            if (!outcome.retry) {
+                this.#emitUpdated(
+                    userId,
+                    outcome.dto.id,
+                    outcome.dto.version,
+                    outcome.dto.updatedAt,
+                );
+                return { document: outcome.dto };
+            }
+        }
+        throw new DocumentConflictError(await this.get(userId, targetId));
     }
 
     async clearCompletedInboxTasks(
@@ -871,6 +995,42 @@ export class DocumentsService {
         version: number,
     ): Promise<DocumentDto> {
         this.#assertVersion(version);
+        const [initial] = await this.store.read((db) =>
+            db
+                .select()
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.userId, userId),
+                        eq(documents.kind, "inbox"),
+                        isNull(documents.deletedAt),
+                    ),
+                )
+                .limit(1)
+        );
+        if (!initial) throw new DocumentNotFoundError();
+        this.#assertCurrentVersion(
+            { doc: initial, notebookName: null },
+            version,
+        );
+        const nextBody = removeCompletedTaskLines(initial.currentBody);
+        if (nextBody === initial.currentBody) {
+            if (initial.totalTaskCount === null || initial.metaSynced === 0) {
+                const updated = await this.#backfillDerivedMetadata(
+                    userId,
+                    initial.id,
+                    initial.title,
+                    initial.currentBody,
+                    initial.currentVersion,
+                );
+                if (updated) return this.#toDocumentDto(updated.doc, null);
+            }
+            return this.#toDocumentDto(initial, null);
+        }
+        const meta = computeDocumentMaterializedMetadata(
+            initial.title,
+            nextBody,
+        );
         const result = await this.#tx(async (tx) => {
             const [current] = await tx
                 .select()
@@ -888,21 +1048,13 @@ export class DocumentsService {
                 { doc: current, notebookName: null },
                 version,
             );
-            const nextBody = removeCompletedTaskLines(current.currentBody);
-            if (nextBody === current.currentBody) {
-                return {
-                    dto: this.#toDocumentDto(current, null),
-                    changed: false,
-                };
-            }
             const currentTime = this.now();
             const nextVersion = current.currentVersion + 1;
-            const derived = this.#deriveMetadata(nextBody);
             const patch = {
                 currentBody: nextBody,
                 currentVersion: nextVersion,
                 updatedAt: currentTime,
-                ...derived,
+                ...this.#materializedColumns(meta),
             };
             await tx
                 .update(documents)
@@ -914,6 +1066,7 @@ export class DocumentsService {
                     ),
                 )
                 .run();
+            await syncDocumentRelations(tx, current.id, userId, meta);
             await this.#insertVersion(tx, {
                 documentId: current.id,
                 userId,
@@ -923,26 +1076,21 @@ export class DocumentsService {
                 reason: "manual",
                 createdAt: currentTime,
             });
-            return {
-                dto: this.#toDocumentDto({ ...current, ...patch }, null),
-                changed: true,
-            };
+            return this.#toDocumentDto({ ...current, ...patch }, null);
         });
-        if (result.changed) {
-            this.#emitUpdated(
-                userId,
-                result.dto.id,
-                result.dto.version,
-                result.dto.updatedAt,
-            );
-        }
-        return result.dto;
+        this.#emitUpdated(
+            userId,
+            result.id,
+            result.version,
+            result.updatedAt,
+        );
+        return result;
     }
 
     async tasksOverview(userId: string): Promise<DocumentTasksOverviewDto> {
-        return await this.store.run(async (db) => {
-            await this.#ensureDerivedMetadataForUser(db, userId);
-            const rows = await db
+        await this.#ensureDerivedMetadataForUser(userId);
+        const rows = await this.store.read((db) =>
+            db
                 .select({
                     doc: documents,
                     notebookName: documentNotebooks.name,
@@ -968,25 +1116,25 @@ export class DocumentsService {
                     desc(documents.updatedAt),
                     desc(documents.id),
                 )
-                .all();
-            let inbox: DocumentDto | null = null;
-            const items: DocumentDto[] = [];
-            for (const row of rows) {
-                const dto = this.#toDocumentDto(row.doc, row.notebookName);
-                if (row.doc.kind === "inbox") {
-                    inbox = dto;
-                } else if ((row.doc.totalTaskCount ?? 0) > 0) {
-                    items.push(dto);
-                }
+                .all()
+        );
+        let inbox: DocumentDto | null = null;
+        const items: DocumentDto[] = [];
+        for (const row of rows) {
+            const dto = this.#toDocumentDto(row.doc, row.notebookName);
+            if (row.doc.kind === "inbox") {
+                inbox = dto;
+            } else if ((row.doc.totalTaskCount ?? 0) > 0) {
+                items.push(dto);
             }
-            return { inbox, items };
-        });
+        }
+        return { inbox, items };
     }
 
     async tasksSummary(userId: string): Promise<DocumentTasksSummaryDto> {
-        return await this.store.run(async (db) => {
-            await this.#ensureDerivedMetadataForUser(db, userId);
-            const rows = await db
+        await this.#ensureDerivedMetadataForUser(userId);
+        const rows = await this.store.read((db) =>
+            db
                 .select({
                     id: documents.id,
                     kind: documents.kind,
@@ -1004,33 +1152,33 @@ export class DocumentsService {
                         ),
                     ),
                 )
-                .all();
-            let inboxId: string | null = null;
-            let inboxTitle: string | null = null;
-            let inboxOpenCount = 0;
-            let totalOpenCount = 0;
-            for (const row of rows) {
-                const open = row.openTaskCount ?? 0;
-                totalOpenCount += open;
-                if (row.kind === "inbox") {
-                    inboxId = row.id;
-                    inboxTitle = row.title?.trim() || "待办";
-                    inboxOpenCount = open;
-                }
+                .all()
+        );
+        let inboxId: string | null = null;
+        let inboxTitle: string | null = null;
+        let inboxOpenCount = 0;
+        let totalOpenCount = 0;
+        for (const row of rows) {
+            const open = row.openTaskCount ?? 0;
+            totalOpenCount += open;
+            if (row.kind === "inbox") {
+                inboxId = row.id;
+                inboxTitle = row.title?.trim() || "待办";
+                inboxOpenCount = open;
             }
-            return {
-                inboxId,
-                inboxTitle,
-                inboxOpenCount,
-                totalOpenCount,
-            };
-        });
+        }
+        return {
+            inboxId,
+            inboxTitle,
+            inboxOpenCount,
+            totalOpenCount,
+        };
     }
 
     async snippetLangs(userId: string): Promise<DocumentSnippetLangsDto> {
-        return await this.store.run(async (db) => {
-            await this.#ensureDerivedMetadataForUser(db, userId);
-            const rows = await db
+        await this.#ensureDerivedMetadataForUser(userId);
+        const rows = await this.store.read((db) =>
+            db
                 .select({
                     lang: documents.primaryCommandLang,
                 })
@@ -1046,18 +1194,18 @@ export class DocumentsService {
                         ),
                     ),
                 )
-                .all();
-            const counts = new Map<string, number>();
-            for (const row of rows) {
-                const lang = normalizeCodeLang(row.lang);
-                if (!lang) continue;
-                counts.set(lang, (counts.get(lang) ?? 0) + 1);
-            }
-            const items: DocumentSnippetLangCountDto[] = [...counts.entries()]
-                .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-                .map(([lang, count]) => ({ lang, count }));
-            return { items };
-        });
+                .all()
+        );
+        const counts = new Map<string, number>();
+        for (const row of rows) {
+            const lang = normalizeCodeLang(row.lang);
+            if (!lang) continue;
+            counts.set(lang, (counts.get(lang) ?? 0) + 1);
+        }
+        const items: DocumentSnippetLangCountDto[] = [...counts.entries()]
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            .map(([lang, count]) => ({ lang, count }));
+        return { items };
     }
 
     async markOpened(userId: string, id: string): Promise<void> {
@@ -1077,7 +1225,7 @@ export class DocumentsService {
     }
 
     async lastOpened(userId: string): Promise<{ id: string } | null> {
-        return await this.store.run(async (db) => {
+        return await this.store.read(async (db) => {
             const rows = await db
                 .select({ id: documents.id })
                 .from(documents)
@@ -1180,7 +1328,9 @@ export class DocumentsService {
                     ...current,
                     notebookId: input.notebookId,
                     notebookName,
-                    bodyPreview: current.currentBody,
+                    bodyPreview: current.metaSynced === 1
+                        ? undefined
+                        : current.currentBody,
                 }),
                 version: current.currentVersion,
             };
@@ -1210,7 +1360,10 @@ export class DocumentsService {
         if (kind !== "doc" && kind !== "snippet") {
             throw new DocumentValidationError("文档类型无效");
         }
-        const derived = this.#deriveMetadata(initialBody);
+        const meta = computeDocumentMaterializedMetadata(
+            initialTitle,
+            initialBody,
+        );
 
         const result = await this.#tx(async (tx) => {
             const notebookName = notebookId !== null
@@ -1228,8 +1381,8 @@ export class DocumentsService {
                 userId,
                 notebookId,
                 title: initialTitle,
+                ...this.#materializedColumns(meta),
                 kind,
-                ...derived,
                 currentBody: initialBody,
                 currentVersion: 1,
                 isFavorite: input.isFavorite ?? false,
@@ -1243,6 +1396,7 @@ export class DocumentsService {
             };
 
             await tx.insert(documents).values(docRow).run();
+            await syncDocumentRelations(tx, documentId, userId, meta);
             await this.#insertVersion(tx, {
                 documentId,
                 userId,
@@ -1267,39 +1421,57 @@ export class DocumentsService {
         this.#validateTitle(input.title);
         this.#validateBody(input.body);
 
+        const snapshot = await this.store.read((db) =>
+            this.#requireLiveDocForVersion(db, userId, id, input.version)
+        );
+        if (input.kind !== undefined) {
+            if (snapshot.doc.kind === "inbox") {
+                if ((input.kind as string) !== "inbox") {
+                    throw new DocumentValidationError("待办文档类型不可更改");
+                }
+            } else if (input.kind !== "doc" && input.kind !== "snippet") {
+                throw new DocumentValidationError("文档类型无效");
+            }
+        }
+        const nextTitle = input.title !== undefined
+            ? input.title
+            : snapshot.doc.title;
+        const nextBody = input.body ?? snapshot.doc.currentBody;
+        const needsFullMeta = input.body !== undefined ||
+            snapshot.doc.totalTaskCount === null ||
+            snapshot.doc.metaSynced === 0;
+        const fullMeta = needsFullMeta
+            ? computeDocumentMaterializedMetadata(nextTitle, nextBody)
+            : null;
+        const nextDisplayTitle = fullMeta
+            ? fullMeta.displayTitle
+            : (nextTitle !== snapshot.doc.title
+                ? documentDisplayTitle(nextTitle, nextBody)
+                : snapshot.doc.displayTitle);
+
         const result = await this.#tx(async (tx) => {
             const { doc: current, notebookName } = await this
                 .#requireLiveDocForVersion(tx, userId, id, input.version);
-            if (input.kind !== undefined) {
-                if (current.kind === "inbox") {
-                    if ((input.kind as string) !== "inbox") {
-                        throw new DocumentValidationError(
-                            "待办文档类型不可更改",
-                        );
-                    }
-                } else if (input.kind !== "doc" && input.kind !== "snippet") {
-                    throw new DocumentValidationError("文档类型无效");
-                }
-            }
             const currentTime = this.now();
             const nextVersion = current.currentVersion + 1;
             const updatedIsHomeFixed = input.isHomeFixed ?? current.isHomeFixed;
-            const nextBody = input.body ?? current.currentBody;
-            const derived = input.body !== undefined ||
-                    current.totalTaskCount === null
-                ? this.#deriveMetadata(nextBody)
+            const derivedCols = fullMeta
+                ? this.#materializedColumns(fullMeta)
                 : {
+                    displayTitle: nextDisplayTitle,
+                    snippet: current.snippet,
+                    metaSynced: 1,
                     openTaskCount: current.openTaskCount,
                     totalTaskCount: current.totalTaskCount,
                     primaryCommand: current.primaryCommand,
                     primaryCommandLang: current.primaryCommandLang,
                 };
             const patch = {
-                title: input.title !== undefined ? input.title : current.title,
+                title: nextTitle,
                 kind: current.kind === "inbox"
                     ? "inbox" as const
                     : (input.kind ?? current.kind),
-                ...derived,
+                ...derivedCols,
                 currentBody: nextBody,
                 isFavorite: input.isFavorite ?? current.isFavorite,
                 isHomeFixed: updatedIsHomeFixed,
@@ -1322,6 +1494,9 @@ export class DocumentsService {
                     ),
                 )
                 .run();
+            if (fullMeta) {
+                await syncDocumentRelations(tx, id, userId, fullMeta);
+            }
 
             if (
                 patch.title !== current.title ||
@@ -1471,73 +1646,114 @@ export class DocumentsService {
                     ),
                 )
                 .run();
+            await clearDocumentRelations(tx, id);
             return { version: nextVersion, updatedAt: currentTime };
         });
         this.#emitUpdated(userId, id, event.version, event.updatedAt);
     }
 
     async restore(userId: string, id: string): Promise<DocumentDto> {
-        const result = await this.#tx(async (tx) => {
-            const { doc: current, notebookName } = await this
-                .#findDocWithNotebook(tx, userId, id);
-            if (current.deletedAt === null) {
-                return {
-                    dto: this.#toDocumentDto(current, notebookName),
-                    changed: false,
-                };
-            }
-            let finalNotebookId = current.notebookId;
-            let finalNotebookName = notebookName;
-
-            if (finalNotebookId !== null) {
-                const foundName = await this.#findNotebookName(
-                    tx,
-                    userId,
-                    finalNotebookId,
-                );
-                if (foundName === null) {
-                    finalNotebookId = null;
-                    finalNotebookName = null;
-                } else {
-                    finalNotebookName = foundName;
-                }
-            }
-
-            const patch = {
-                deletedAt: null,
-                notebookId: finalNotebookId,
-                sortOrder: await this.#nextSortOrder(
-                    tx,
-                    userId,
-                    finalNotebookId,
-                ),
-                updatedAt: this.now(),
-                currentVersion: current.currentVersion + 1,
-            };
-
-            await tx
-                .update(documents)
-                .set(patch)
-                .where(docWhere(userId, id))
-                .run();
-
-            return {
-                dto: this.#toDocumentDto(
-                    { ...current, ...patch },
-                    finalNotebookName,
-                ),
-                changed: true,
-            };
-        });
-        if (result.changed) {
-            this.#emitUpdated(
-                userId,
-                id,
-                result.dto.version,
-                result.dto.updatedAt,
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const snapshot = await this.store.read((db) =>
+                this.#findDocWithNotebook(db, userId, id)
             );
+            if (snapshot.doc.deletedAt === null) {
+                if (
+                    snapshot.doc.totalTaskCount === null ||
+                    snapshot.doc.metaSynced === 0
+                ) {
+                    const updated = await this.#backfillDerivedMetadata(
+                        userId,
+                        id,
+                        snapshot.doc.title,
+                        snapshot.doc.currentBody,
+                        snapshot.doc.currentVersion,
+                    );
+                    if (updated) {
+                        return this.#toDocumentDto(
+                            updated.doc,
+                            updated.notebookName,
+                        );
+                    }
+                }
+                return this.#toDocumentDto(snapshot.doc, snapshot.notebookName);
+            }
+            const meta = computeDocumentMaterializedMetadata(
+                snapshot.doc.title,
+                snapshot.doc.currentBody,
+            );
+            const outcome = await this.#tx(async (tx) => {
+                const { doc: current, notebookName } = await this
+                    .#findDocWithNotebook(tx, userId, id);
+                if (current.deletedAt === null) {
+                    return {
+                        retry: false as const,
+                        dto: this.#toDocumentDto(current, notebookName),
+                        changed: false,
+                    };
+                }
+                if (current.currentVersion !== snapshot.doc.currentVersion) {
+                    return { retry: true as const };
+                }
+                let finalNotebookId = current.notebookId;
+                let finalNotebookName = notebookName;
+
+                if (finalNotebookId !== null) {
+                    const foundName = await this.#findNotebookName(
+                        tx,
+                        userId,
+                        finalNotebookId,
+                    );
+                    if (foundName === null) {
+                        finalNotebookId = null;
+                        finalNotebookName = null;
+                    } else {
+                        finalNotebookName = foundName;
+                    }
+                }
+
+                const patch = {
+                    deletedAt: null,
+                    notebookId: finalNotebookId,
+                    sortOrder: await this.#nextSortOrder(
+                        tx,
+                        userId,
+                        finalNotebookId,
+                    ),
+                    updatedAt: this.now(),
+                    currentVersion: current.currentVersion + 1,
+                    ...this.#materializedColumns(meta),
+                };
+
+                await tx
+                    .update(documents)
+                    .set(patch)
+                    .where(docWhere(userId, id))
+                    .run();
+                await syncDocumentRelations(tx, id, userId, meta);
+
+                return {
+                    retry: false as const,
+                    dto: this.#toDocumentDto(
+                        { ...current, ...patch },
+                        finalNotebookName,
+                    ),
+                    changed: true,
+                };
+            });
+            if (!outcome.retry) {
+                if (outcome.changed) {
+                    this.#emitUpdated(
+                        userId,
+                        id,
+                        outcome.dto.version,
+                        outcome.dto.updatedAt,
+                    );
+                }
+                return outcome.dto;
+            }
         }
-        return result.dto;
+        return await this.get(userId, id);
     }
 
     async permanentDelete(
@@ -1598,7 +1814,7 @@ export class DocumentsService {
     }
 
     async versions(userId: string, id: string): Promise<DocumentVersionDto[]> {
-        return await this.store.run(async (db) => {
+        const rows = await this.store.read(async (db) => {
             const docExists = await db
                 .select({ id: documents.id })
                 .from(documents)
@@ -1606,7 +1822,7 @@ export class DocumentsService {
                 .limit(1);
             if (docExists.length === 0) throw new DocumentNotFoundError();
 
-            const rows = await db
+            return await db
                 .select()
                 .from(documentVersions)
                 .where(
@@ -1617,17 +1833,17 @@ export class DocumentsService {
                 )
                 .orderBy(desc(documentVersions.version))
                 .all();
-
-            return rows.map((r) => ({
-                id: r.id,
-                documentId: r.documentId,
-                version: r.version,
-                title: r.title,
-                body: r.body,
-                reason: r.reason as DocumentVersionReason,
-                createdAt: r.createdAt,
-            }));
         });
+
+        return rows.map((r) => ({
+            id: r.id,
+            documentId: r.documentId,
+            version: r.version,
+            title: r.title,
+            body: r.body,
+            reason: r.reason as DocumentVersionReason,
+            createdAt: r.createdAt,
+        }));
     }
 
     async restoreVersion(
@@ -1638,6 +1854,29 @@ export class DocumentsService {
     ): Promise<DocumentDto> {
         this.#assertVersion(version);
         this.#assertVersion(targetVersion, "目标版本号");
+
+        const initialTarget = await this.store.read(async (db) => {
+            await this.#requireLiveDocForVersion(db, userId, id, version);
+            const [target] = await db
+                .select()
+                .from(documentVersions)
+                .where(
+                    and(
+                        eq(documentVersions.documentId, id),
+                        eq(documentVersions.userId, userId),
+                        eq(documentVersions.version, targetVersion),
+                    ),
+                )
+                .limit(1);
+            if (!target) {
+                throw new DocumentNotFoundError("指定历史版本不存在");
+            }
+            return target;
+        });
+        const meta = computeDocumentMaterializedMetadata(
+            initialTarget.title,
+            initialTarget.body,
+        );
 
         const result = await this.#tx(async (tx) => {
             const { doc: current, notebookName } = await this
@@ -1661,7 +1900,7 @@ export class DocumentsService {
             const patch = {
                 title: target.title,
                 currentBody: target.body,
-                ...this.#deriveMetadata(target.body),
+                ...this.#materializedColumns(meta),
                 currentVersion: current.currentVersion + 1,
                 updatedAt: this.now(),
             };
@@ -1676,6 +1915,7 @@ export class DocumentsService {
                     ),
                 )
                 .run();
+            await syncDocumentRelations(tx, id, userId, meta);
 
             await this.#insertVersion(tx, {
                 documentId: id,
@@ -1724,134 +1964,127 @@ export class DocumentsService {
             scope.type,
         );
 
-        return await this.store.run(async (db) => {
-            if (scope.type === "tasks" || scope.type === "snippets") {
-                await this.#ensureDerivedMetadataForUser(db, userId);
-            }
-            const baseWhere = and(
-                eq(documents.userId, userId),
-                isNull(documents.deletedAt),
-                scope.type === "home"
-                    ? eq(documents.isHomeFixed, true)
-                    : scope.type === "recent"
-                    ? ne(documents.kind, "inbox")
-                    : scope.type === "favorite"
-                    ? eq(documents.isFavorite, true)
-                    : scope.type === "tasks"
-                    ? gt(documents.totalTaskCount, 0)
-                    : scope.type === "snippets"
-                    ? (() => {
-                        const snippetBase = or(
-                            eq(documents.kind, "snippet"),
-                            isNotNull(documents.primaryCommand),
-                        );
-                        const lang = normalizeCodeLang(scope.lang);
-                        return lang
-                            ? and(
-                                snippetBase,
-                                eq(documents.primaryCommandLang, lang),
-                            )
-                            : snippetBase;
-                    })()
-                    : scope.type === "notebook"
-                    ? eq(documents.notebookId, scope.notebookId)
-                    : scope.type === "uncategorized"
-                    ? isNull(documents.notebookId)
-                    : undefined,
-            );
-
-            let cursorCondition;
-            if (cursorPayload) {
-                const { fav, snip, home, created, upd, id, sort } =
-                    cursorPayload.v;
-                if (
-                    (scope.type === "notebook" ||
-                        scope.type === "uncategorized") && sort !== undefined
-                ) {
-                    cursorCondition = or(
-                        gt(documents.sortOrder, sort),
-                        and(
-                            eq(documents.sortOrder, sort),
-                            gt(documents.id, id),
-                        ),
+        await this.#ensureDerivedMetadataForUser(userId);
+        const baseWhere = and(
+            eq(documents.userId, userId),
+            isNull(documents.deletedAt),
+            scope.type === "home"
+                ? eq(documents.isHomeFixed, true)
+                : scope.type === "recent"
+                ? ne(documents.kind, "inbox")
+                : scope.type === "favorite"
+                ? eq(documents.isFavorite, true)
+                : scope.type === "tasks"
+                ? gt(documents.totalTaskCount, 0)
+                : scope.type === "snippets"
+                ? (() => {
+                    const snippetBase = or(
+                        eq(documents.kind, "snippet"),
+                        isNotNull(documents.primaryCommand),
                     );
-                } else if (
-                    scope.type === "home" && home !== undefined &&
-                    created !== undefined
-                ) {
-                    cursorCondition = or(
-                        gt(documents.homeSortOrder, home),
-                        and(
-                            eq(documents.homeSortOrder, home),
-                            or(
-                                gt(documents.createdAt, created),
-                                and(
-                                    eq(documents.createdAt, created),
-                                    gt(documents.id, id),
-                                ),
+                    const lang = normalizeCodeLang(scope.lang);
+                    return lang
+                        ? and(
+                            snippetBase,
+                            eq(documents.primaryCommandLang, lang),
+                        )
+                        : snippetBase;
+                })()
+                : scope.type === "notebook"
+                ? eq(documents.notebookId, scope.notebookId)
+                : scope.type === "uncategorized"
+                ? isNull(documents.notebookId)
+                : undefined,
+        );
+
+        let cursorCondition: SQL | undefined;
+        if (cursorPayload) {
+            const { fav, snip, home, created, upd, id, sort } = cursorPayload.v;
+            if (
+                (scope.type === "notebook" ||
+                    scope.type === "uncategorized") && sort !== undefined
+            ) {
+                cursorCondition = or(
+                    gt(documents.sortOrder, sort),
+                    and(
+                        eq(documents.sortOrder, sort),
+                        gt(documents.id, id),
+                    ),
+                );
+            } else if (
+                scope.type === "home" && home !== undefined &&
+                created !== undefined
+            ) {
+                cursorCondition = or(
+                    gt(documents.homeSortOrder, home),
+                    and(
+                        eq(documents.homeSortOrder, home),
+                        or(
+                            gt(documents.createdAt, created),
+                            and(
+                                eq(documents.createdAt, created),
+                                gt(documents.id, id),
                             ),
                         ),
-                    );
-                } else if (scope.type === "all" && fav !== undefined) {
-                    const favExpr = sql<
-                        number
-                    >`CASE WHEN ${documents.isFavorite} THEN 1 ELSE 0 END`;
-                    cursorCondition = or(
-                        lt(favExpr, fav),
-                        and(
-                            eq(favExpr, fav),
-                            updatedAtCursorCondition(upd, id),
-                        ),
-                    );
-                } else if (scope.type === "snippets" && snip !== undefined) {
-                    const snipExpr = sql<
-                        number
-                    >`CASE WHEN ${documents.kind} = 'snippet' THEN 1 ELSE 0 END`;
-                    cursorCondition = or(
-                        lt(snipExpr, snip),
-                        and(
-                            eq(snipExpr, snip),
-                            updatedAtCursorCondition(upd, id),
-                        ),
-                    );
-                } else {
-                    cursorCondition = updatedAtCursorCondition(upd, id);
-                }
-            }
-
-            const order = scope.type === "home"
-                ? [
-                    asc(documents.homeSortOrder),
-                    asc(documents.createdAt),
-                    asc(documents.id),
-                ]
-                : scope.type === "notebook" || scope.type === "uncategorized"
-                ? [asc(documents.sortOrder), asc(documents.id)]
-                : scope.type === "snippets"
-                ? [
-                    desc(
-                        sql<
-                            number
-                        >`CASE WHEN ${documents.kind} = 'snippet' THEN 1 ELSE 0 END`,
                     ),
-                    desc(documents.updatedAt),
-                    desc(documents.id),
-                ]
-                : [
-                    ...(scope.type === "all"
-                        ? [desc(documents.isFavorite)]
-                        : []),
-                    desc(documents.updatedAt),
-                    desc(documents.id),
-                ];
+                );
+            } else if (scope.type === "all" && fav !== undefined) {
+                const favExpr = sql<
+                    number
+                >`CASE WHEN ${documents.isFavorite} THEN 1 ELSE 0 END`;
+                cursorCondition = or(
+                    lt(favExpr, fav),
+                    and(
+                        eq(favExpr, fav),
+                        updatedAtCursorCondition(upd, id),
+                    ),
+                );
+            } else if (scope.type === "snippets" && snip !== undefined) {
+                const snipExpr = sql<
+                    number
+                >`CASE WHEN ${documents.kind} = 'snippet' THEN 1 ELSE 0 END`;
+                cursorCondition = or(
+                    lt(snipExpr, snip),
+                    and(
+                        eq(snipExpr, snip),
+                        updatedAtCursorCondition(upd, id),
+                    ),
+                );
+            } else {
+                cursorCondition = updatedAtCursorCondition(upd, id);
+            }
+        }
 
-            const rows = await db
+        const order = scope.type === "home"
+            ? [
+                asc(documents.homeSortOrder),
+                asc(documents.createdAt),
+                asc(documents.id),
+            ]
+            : scope.type === "notebook" || scope.type === "uncategorized"
+            ? [asc(documents.sortOrder), asc(documents.id)]
+            : scope.type === "snippets"
+            ? [
+                desc(
+                    sql<
+                        number
+                    >`CASE WHEN ${documents.kind} = 'snippet' THEN 1 ELSE 0 END`,
+                ),
+                desc(documents.updatedAt),
+                desc(documents.id),
+            ]
+            : [
+                ...(scope.type === "all" ? [desc(documents.isFavorite)] : []),
+                desc(documents.updatedAt),
+                desc(documents.id),
+            ];
+
+        const rows = await this.store.read((db) =>
+            db
                 .select({
                     ...SUMMARY_COLUMNS,
                     sortOrder: documents.sortOrder,
-                    bodyPreview: includeBody
-                        ? documents.currentBody
-                        : bodyPreviewExpr(),
+                    ...(includeBody ? { currentBody: documents.currentBody } : {}),
                     currentVersion: documents.currentVersion,
                 })
                 .from(documents)
@@ -1861,52 +2094,52 @@ export class DocumentsService {
                 )
                 .where(and(baseWhere, cursorCondition))
                 .orderBy(...order)
-                .limit(limit + 1);
+                .limit(limit + 1)
+        );
 
-            const { items, nextCursor } = paginate(
-                rows,
-                limit,
-                (last): ListCursorPayload => ({
-                    u: userId,
-                    s: scopeKey,
-                    v: {
-                        ...(scope.type === "all"
-                            ? { fav: last.isFavorite ? 1 : 0 }
-                            : {}),
-                        ...(scope.type === "snippets"
-                            ? { snip: last.kind === "snippet" ? 1 : 0 }
-                            : {}),
-                        ...(scope.type === "home"
-                            ? {
-                                home: last.homeSortOrder,
-                                created: last.createdAt,
-                            }
-                            : {}),
-                        ...(scope.type === "notebook" ||
-                                scope.type === "uncategorized"
-                            ? { sort: last.sortOrder }
-                            : {}),
-                        upd: last.updatedAt,
-                        id: last.id,
-                    },
-                }),
-            );
+        const { items, nextCursor } = paginate(
+            rows,
+            limit,
+            (last): ListCursorPayload => ({
+                u: userId,
+                s: scopeKey,
+                v: {
+                    ...(scope.type === "all"
+                        ? { fav: last.isFavorite ? 1 : 0 }
+                        : {}),
+                    ...(scope.type === "snippets"
+                        ? { snip: last.kind === "snippet" ? 1 : 0 }
+                        : {}),
+                    ...(scope.type === "home"
+                        ? {
+                            home: last.homeSortOrder,
+                            created: last.createdAt,
+                        }
+                        : {}),
+                    ...(scope.type === "notebook" ||
+                            scope.type === "uncategorized"
+                        ? { sort: last.sortOrder }
+                        : {}),
+                    upd: last.updatedAt,
+                    id: last.id,
+                },
+            }),
+        );
 
-            if (includeBody) {
-                return {
-                    items: items.map((r): DocumentDto => ({
-                        ...this.#toSummaryDto(r),
-                        body: r.bodyPreview,
-                        version: r.currentVersion,
-                    })),
-                    nextCursor,
-                };
-            }
+        if (includeBody) {
             return {
-                items: items.map((r) => this.#toSummaryDto(r)),
+                items: items.map((r): DocumentDto => ({
+                    ...this.#toSummaryDto(r),
+                    body: "currentBody" in r ? String(r.currentBody) : "",
+                    version: r.currentVersion,
+                })),
                 nextCursor,
             };
-        });
+        }
+        return {
+            items: items.map((r) => this.#toSummaryDto(r)),
+            nextCursor,
+        };
     }
 
     async listTrash(
@@ -1920,16 +2153,15 @@ export class DocumentsService {
             userId,
             scopeKey,
         );
+        const cursorCondition = cursorPayload
+            ? updatedAtCursorCondition(
+                cursorPayload.v.upd,
+                cursorPayload.v.id,
+            )
+            : undefined;
 
-        return await this.store.run(async (db) => {
-            const cursorCondition = cursorPayload
-                ? updatedAtCursorCondition(
-                    cursorPayload.v.upd,
-                    cursorPayload.v.id,
-                )
-                : undefined;
-
-            const rows = await db
+        const rows = await this.store.read((db) =>
+            db
                 .select({
                     ...SUMMARY_COLUMNS,
                     bodyPreview: bodyPreviewExpr(),
@@ -1947,22 +2179,22 @@ export class DocumentsService {
                     ),
                 )
                 .orderBy(desc(documents.updatedAt), desc(documents.id))
-                .limit(limit + 1);
+                .limit(limit + 1)
+        );
 
-            const { items, nextCursor } = paginate(
-                rows,
-                limit,
-                (last): ListCursorPayload => ({
-                    u: userId,
-                    s: scopeKey,
-                    v: { upd: last.updatedAt, id: last.id },
-                }),
-            );
-            return {
-                items: items.map((r) => this.#toSummaryDto(r)),
-                nextCursor,
-            };
-        });
+        const { items, nextCursor } = paginate(
+            rows,
+            limit,
+            (last): ListCursorPayload => ({
+                u: userId,
+                s: scopeKey,
+                v: { upd: last.updatedAt, id: last.id },
+            }),
+        );
+        return {
+            items: items.map((r) => this.#toSummaryDto(r)),
+            nextCursor,
+        };
     }
 
     async search(
@@ -1991,65 +2223,68 @@ export class DocumentsService {
             }
         }
 
-        return await this.store.run(async (db) => {
-            await this.#ensureDerivedMetadataForUser(db, userId);
-            // MATCH results rank by bm25 (lower is better); scan-only results by recency.
-            const scanTitleHit = (term: string) =>
-                sql`instr(lower(coalesce(d.title, '')), lower(${term})) > 0`;
-            const scanHit = (term: string) =>
-                sql`(${
-                    scanTitleHit(term)
-                } OR instr(lower(d.current_body), lower(${term})) > 0)`;
-            const scanTitleBonus = terms.scan.length > 0
-                ? sql`CASE WHEN ${
-                    sql.join(terms.scan.map(scanTitleHit), sql` AND `)
-                } THEN ${SCAN_TITLE_HIT_BONUS} ELSE 0 END`
-                : sql`0`;
-            const rankExpr = terms.match !== null
-                ? sql`documents_fts.rank`
-                : sql`(-d.updated_at - ${scanTitleBonus})`;
-            const scanSql = terms.scan.length > 0
-                ? sql` AND ${sql.join(terms.scan.map(scanHit), sql` AND `)}`
-                : sql``;
-            const sourceSql = terms.match !== null
-                ? sql`FROM documents_fts
-                JOIN documents d ON d.id = documents_fts.document_id
+        await this.#ensureDerivedMetadataForUser(userId);
+        // MATCH results rank by bm25 (lower is better); scan-only results by recency.
+        const scanTitleHit = (term: string) =>
+            sql`instr(lower(coalesce(d.title, '')), lower(${term})) > 0`;
+        const scanHit = (term: string) =>
+            sql`(${
+                scanTitleHit(term)
+            } OR instr(lower(d.current_body), lower(${term})) > 0)`;
+        const scanTitleBonus = terms.scan.length > 0
+            ? sql`CASE WHEN ${
+                sql.join(terms.scan.map(scanTitleHit), sql` AND `)
+            } THEN ${SCAN_TITLE_HIT_BONUS} ELSE 0 END`
+            : sql`0`;
+        const rankExpr = terms.match !== null
+            ? sql`documents_fts.rank`
+            : sql`(-d.updated_at - ${scanTitleBonus})`;
+        const scanSql = terms.scan.length > 0
+            ? sql` AND ${sql.join(terms.scan.map(scanHit), sql` AND `)}`
+            : sql``;
+        const sourceSql = terms.match !== null
+            ? sql`FROM documents_fts
+                JOIN document_fts_map m ON m.fts_rowid = documents_fts.rowid
+                JOIN documents d ON d.id = m.document_id
                 LEFT JOIN document_notebooks nb ON nb.id = d.notebook_id
                 WHERE documents_fts MATCH ${terms.match}
-                  AND documents_fts.user_id = ${userId}`
-                : sql`FROM documents d
+                  AND d.user_id = ${userId}`
+            : sql`FROM documents d
                 LEFT JOIN document_notebooks nb ON nb.id = d.notebook_id
                 WHERE d.user_id = ${userId}`;
-            const cursorSql = cursorPayload
-                ? sql`AND (${rankExpr} > ${cursorPayload.v.rank} OR (${rankExpr} = ${cursorPayload.v.rank} AND d.id < ${cursorPayload.v.id}))`
-                : sql``;
+        const cursorSql = cursorPayload
+            ? sql`AND (${rankExpr} > ${cursorPayload.v.rank} OR (${rankExpr} = ${cursorPayload.v.rank} AND d.id < ${cursorPayload.v.id}))`
+            : sql``;
 
-            type RawRow = [
-                string,
-                string | null,
-                string,
-                number,
-                number | null,
-                string | null,
-                string | null,
-                string | null,
-                number,
-                number,
-                number,
-                number,
-                number,
-                string,
-                string | null,
-                number,
-            ];
+        type RawRow = [
+            string,
+            string | null,
+            string,
+            string,
+            number,
+            string,
+            number,
+            number | null,
+            string | null,
+            string | null,
+            string | null,
+            number,
+            number,
+            number,
+            number,
+            number,
+            string | null,
+            number,
+        ];
 
-            const rawRows = await db.all<RawRow>(sql`
+        const rawRows = await this.store.read((db) =>
+            db.all<RawRow>(sql`
                 SELECT
-                    d.id, d.title, d.kind, d.open_task_count, d.total_task_count,
+                    d.id, d.title, d.display_title, d.snippet, d.meta_synced,
+                    d.kind, d.open_task_count, d.total_task_count,
                     d.primary_command, d.primary_command_lang,
                     d.notebook_id, d.is_favorite, d.is_home_fixed,
                     d.home_sort_order, d.created_at, d.updated_at,
-                    CASE WHEN length(trim(coalesce(d.title, ''), ${TITLE_WHITESPACE})) = 0 THEN substr(d.current_body, 1, 4096) ELSE substr(d.current_body, 1, 300) END AS body_preview,
                     nb.name AS notebook_name,
                     ${rankExpr} AS rank
                 ${sourceSql}
@@ -2058,43 +2293,45 @@ export class DocumentsService {
                   ${cursorSql}
                 ORDER BY rank ASC, d.id DESC
                 LIMIT ${limit + 1}
-            `);
+            `)
+        );
 
-            const rows = rawRows.map((r) => ({
-                id: String(r[0]),
-                title: r[1] === null ? null : String(r[1]),
-                kind: (r[2] === "inbox" || r[2] === "snippet"
-                    ? r[2]
-                    : "doc") as DocumentKind,
-                openTaskCount: Number(r[3] ?? 0),
-                totalTaskCount: r[4] === null ? null : Number(r[4]),
-                primaryCommand: r[5] === null ? null : String(r[5]),
-                primaryCommandLang: r[6] === null ? null : String(r[6]),
-                notebookId: r[7] ? String(r[7]) : null,
-                isFavorite: Boolean(r[8]),
-                isHomeFixed: Boolean(r[9]),
-                homeSortOrder: Number(r[10]),
-                createdAt: Number(r[11]),
-                updatedAt: Number(r[12]),
-                bodyPreview: String(r[13] ?? ""),
-                notebookName: r[14] ? String(r[14]) : null,
-                rank: Number(r[15]),
-            }));
+        const rows = rawRows.map((r) => ({
+            id: String(r[0]),
+            title: r[1] === null ? null : String(r[1]),
+            displayTitle: String(r[2] ?? ""),
+            snippet: String(r[3] ?? ""),
+            metaSynced: Number(r[4] ?? 0),
+            kind: (r[5] === "inbox" || r[5] === "snippet"
+                ? r[5]
+                : "doc") as DocumentKind,
+            openTaskCount: Number(r[6] ?? 0),
+            totalTaskCount: r[7] === null ? null : Number(r[7]),
+            primaryCommand: r[8] === null ? null : String(r[8]),
+            primaryCommandLang: r[9] === null ? null : String(r[9]),
+            notebookId: r[10] ? String(r[10]) : null,
+            isFavorite: Boolean(r[11]),
+            isHomeFixed: Boolean(r[12]),
+            homeSortOrder: Number(r[13]),
+            createdAt: Number(r[14]),
+            updatedAt: Number(r[15]),
+            notebookName: r[16] ? String(r[16]) : null,
+            rank: Number(r[17]),
+        }));
 
-            const { items, nextCursor } = paginate(
-                rows,
-                limit,
-                (last): SearchCursorPayload => ({
-                    u: userId,
-                    q: cleanQuery,
-                    v: { rank: last.rank, id: last.id },
-                }),
-            );
-            return {
-                items: items.map((r) => this.#toSummaryDto(r)),
-                nextCursor,
-            };
-        });
+        const { items, nextCursor } = paginate(
+            rows,
+            limit,
+            (last): SearchCursorPayload => ({
+                u: userId,
+                q: cleanQuery,
+                v: { rank: last.rank, id: last.id },
+            }),
+        );
+        return {
+            items: items.map((r) => this.#toSummaryDto(r)),
+            nextCursor,
+        };
     }
 
     async #listByTag(
@@ -2113,187 +2350,217 @@ export class DocumentsService {
             userId,
             scopeKey,
         );
+        const cursorCondition = cursorPayload
+            ? updatedAtCursorCondition(
+                cursorPayload.v.upd,
+                cursorPayload.v.id,
+            )
+            : undefined;
 
-        return await this.store.run(async (db) => {
-            const cursorCondition = cursorPayload
-                ? updatedAtCursorCondition(
-                    cursorPayload.v.upd,
-                    cursorPayload.v.id,
+        await this.#ensureDerivedMetadataForUser(userId);
+        const rows = await this.store.read((db) =>
+            db
+                .select(SUMMARY_COLUMNS)
+                .from(documentTags)
+                .innerJoin(
+                    documents,
+                    eq(documents.id, documentTags.documentId),
                 )
-                : undefined;
-
-            const candidates = await db
-                .select({
-                    ...SUMMARY_COLUMNS,
-                    currentBody: documents.currentBody,
-                })
-                .from(documents)
                 .leftJoin(
                     documentNotebooks,
                     eq(documents.notebookId, documentNotebooks.id),
                 )
                 .where(
                     and(
+                        eq(documentTags.userId, userId),
+                        eq(documentTags.tag, normalizedTag),
                         eq(documents.userId, userId),
                         isNull(documents.deletedAt),
-                        sql`instr(${documents.currentBody}, '#') > 0`,
                         cursorCondition,
                     ),
                 )
                 .orderBy(desc(documents.updatedAt), desc(documents.id))
-                .all();
+                .limit(limit + 1)
+                .all()
+        );
 
-            const matched: typeof candidates = [];
-            for (const row of candidates) {
-                if (extractTags(row.currentBody).includes(normalizedTag)) {
-                    matched.push(row);
-                    if (matched.length > limit) break;
-                }
-            }
-
-            const { items, nextCursor } = paginate(
-                matched,
-                limit,
-                (last): ListCursorPayload => ({
-                    u: userId,
-                    s: scopeKey,
-                    v: { upd: last.updatedAt, id: last.id },
-                }),
-            );
-            return {
-                items: items.map((row) =>
-                    this.#toSummaryDto({ ...row, bodyPreview: row.currentBody })
-                ),
-                nextCursor,
-            };
-        });
+        const { items, nextCursor } = paginate(
+            rows,
+            limit,
+            (last): ListCursorPayload => ({
+                u: userId,
+                s: scopeKey,
+                v: { upd: last.updatedAt, id: last.id },
+            }),
+        );
+        return {
+            items: items.map((row) => this.#toSummaryDto(row)),
+            nextCursor,
+        };
     }
 
     async listTags(userId: string): Promise<DocumentTagsDto> {
-        return await this.store.run(async (db) => {
-            const rows = await db
-                .select({ currentBody: documents.currentBody })
-                .from(documents)
-                .where(
-                    and(
-                        eq(documents.userId, userId),
-                        isNull(documents.deletedAt),
-                        sql`instr(${documents.currentBody}, '#') > 0`,
-                    ),
-                )
-                .all();
-
-            const counts = new Map<string, number>();
-            for (const row of rows) {
-                for (const tag of extractTags(row.currentBody)) {
-                    counts.set(tag, (counts.get(tag) ?? 0) + 1);
-                }
-            }
-
-            const items = [...counts.entries()]
-                .map(([tag, count]) => ({ tag, count }))
-                .sort((a, b) =>
-                    b.count - a.count || a.tag.localeCompare(b.tag)
-                );
-
-            return { items };
-        });
+        await this.#ensureDerivedMetadataForUser(userId);
+        type RawTagRow = [string, number];
+        const rows = await this.store.read((db) =>
+            db.all<RawTagRow>(sql`
+                SELECT tag, COUNT(*) AS count
+                FROM document_tags
+                WHERE user_id = ${userId}
+                GROUP BY tag
+                ORDER BY count DESC, tag ASC
+            `)
+        );
+        return {
+            items: rows.map((row) => ({
+                tag: String(row[0]),
+                count: Number(row[1]),
+            })),
+        };
     }
 
     async getBacklinks(
         userId: string,
         id: string,
     ): Promise<DocumentBacklinksDto> {
-        return await this.store.run(async (db) => {
-            const rows = await db
-                .select({
-                    id: documents.id,
-                    title: documents.title,
-                    currentBody: documents.currentBody,
-                    updatedAt: documents.updatedAt,
-                })
-                .from(documents)
-                .where(
-                    and(
-                        eq(documents.userId, userId),
-                        isNull(documents.deletedAt),
-                    ),
-                )
-                .all();
-
-            if (!rows.some((row) => row.id === id)) {
-                throw new DocumentNotFoundError();
-            }
-
-            const enriched = rows.map((row) => ({
-                ...row,
-                displayTitle: documentDisplayTitle(row.title, row.currentBody),
-            }));
-            const current = enriched.find((row) => row.id === id)!;
-
-            const byTitle = new Map<string, typeof enriched>();
-            for (const row of enriched) {
-                const key = normalizeLinkTarget(row.displayTitle);
-                if (!key) continue;
-                const bucket = byTitle.get(key);
-                if (bucket) bucket.push(row);
-                else byTitle.set(key, [row]);
-            }
-
-            const currentTitleKey = normalizeLinkTarget(current.displayTitle);
-            const { tags, links } = extractDocumentMetadata(
-                current.currentBody,
-            );
-
-            const outlinks: DocumentLinkItemDto[] = [];
-            const seenOutlinkIds = new Set<string>();
-            for (const link of links) {
-                const targets = byTitle.get(normalizeLinkTarget(link.target));
-                if (!targets) continue;
-                for (const target of targets) {
-                    if (target.id === id || seenOutlinkIds.has(target.id)) {
-                        continue;
-                    }
-                    seenOutlinkIds.add(target.id);
-                    outlinks.push({
-                        id: target.id,
-                        displayTitle: target.displayTitle,
-                        snippet: documentSnippet(target.currentBody),
-                        updatedAt: target.updatedAt,
-                    });
+        await this.#ensureDerivedMetadataForUser(userId);
+        const { current, tags, outlinks, backlinkRows } = await this.store.read(
+            async (db) => {
+                const [currentDoc] = await db
+                    .select({
+                        id: documents.id,
+                        displayTitle: documents.displayTitle,
+                    })
+                    .from(documents)
+                    .where(docWhere(userId, id, true))
+                    .limit(1)
+                    .all();
+                if (!currentDoc) {
+                    throw new DocumentNotFoundError();
                 }
-            }
 
-            const backlinks: DocumentLinkItemDto[] = [];
-            if (currentTitleKey) {
-                for (const other of enriched) {
-                    if (other.id === id || !other.currentBody.includes("[[")) {
-                        continue;
-                    }
-                    const matchesCurrent = extractWikiLinks(other.currentBody)
-                        .some(
-                            (link) =>
-                                normalizeLinkTarget(link.target) ===
-                                    currentTitleKey,
-                        );
-                    if (!matchesCurrent) continue;
-                    backlinks.push({
-                        id: other.id,
-                        displayTitle: other.displayTitle,
-                        snippet: extractBacklinkSnippet(
-                            other.currentBody,
-                            current.displayTitle,
+                const tagRows = await db
+                    .select({ tag: documentTags.tag })
+                    .from(documentTags)
+                    .where(
+                        and(
+                            eq(documentTags.documentId, id),
+                            eq(documentTags.userId, userId),
                         ),
-                        updatedAt: other.updatedAt,
-                    });
+                    )
+                    .orderBy(asc(documentTags.tag))
+                    .all();
+
+                const outlinkRows = await db
+                    .select({ targetNorm: documentLinks.targetNorm })
+                    .from(documentLinks)
+                    .where(
+                        and(
+                            eq(documentLinks.sourceDocumentId, id),
+                            eq(documentLinks.userId, userId),
+                        ),
+                    )
+                    .all();
+
+                const targetNorms = new Set(
+                    outlinkRows.map((row) => row.targetNorm).filter(Boolean),
+                );
+                const resolvedOutlinks: DocumentLinkItemDto[] = [];
+                if (targetNorms.size > 0) {
+                    const targetCandidates = await db
+                        .select({
+                            id: documents.id,
+                            displayTitle: documents.displayTitle,
+                            snippet: documents.snippet,
+                            updatedAt: documents.updatedAt,
+                        })
+                        .from(documents)
+                        .where(
+                            and(
+                                eq(documents.userId, userId),
+                                isNull(documents.deletedAt),
+                                ne(documents.id, id),
+                            ),
+                        )
+                        .all();
+                    const seenOutlinkIds = new Set<string>();
+                    for (const target of targetCandidates) {
+                        const key = normalizeLinkTarget(target.displayTitle);
+                        if (
+                            !key || !targetNorms.has(key) ||
+                            seenOutlinkIds.has(target.id)
+                        ) {
+                            continue;
+                        }
+                        seenOutlinkIds.add(target.id);
+                        resolvedOutlinks.push({
+                            id: target.id,
+                            displayTitle: target.displayTitle,
+                            snippet: target.snippet,
+                            updatedAt: target.updatedAt,
+                        });
+                    }
                 }
-            }
 
-            backlinks.sort(
-                (a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id),
-            );
+                const currentTitleKey = normalizeLinkTarget(
+                    currentDoc.displayTitle,
+                );
+                const matchedBacklinks = currentTitleKey
+                    ? await db
+                        .select({
+                            id: documents.id,
+                            displayTitle: documents.displayTitle,
+                            snippet: documents.snippet,
+                            currentBody: documents.currentBody,
+                            updatedAt: documents.updatedAt,
+                        })
+                        .from(documentLinks)
+                        .innerJoin(
+                            documents,
+                            eq(documents.id, documentLinks.sourceDocumentId),
+                        )
+                        .where(
+                            and(
+                                eq(documentLinks.userId, userId),
+                                eq(documentLinks.targetNorm, currentTitleKey),
+                                ne(documentLinks.sourceDocumentId, id),
+                                eq(documents.userId, userId),
+                                isNull(documents.deletedAt),
+                            ),
+                        )
+                        .orderBy(desc(documents.updatedAt), desc(documents.id))
+                        .all()
+                    : [];
 
-            return { tags, outlinks, backlinks };
-        });
+                return {
+                    current: currentDoc,
+                    tags: tagRows.map((row) => row.tag),
+                    outlinks: resolvedOutlinks,
+                    backlinkRows: matchedBacklinks,
+                };
+            },
+        );
+
+        const backlinks: DocumentLinkItemDto[] = [];
+        const seenBacklinkIds = new Set<string>();
+        for (const other of backlinkRows) {
+            if (seenBacklinkIds.has(other.id)) continue;
+            seenBacklinkIds.add(other.id);
+            backlinks.push({
+                id: other.id,
+                displayTitle: other.displayTitle,
+                snippet: extractBacklinkSnippet(
+                    other.currentBody,
+                    current.displayTitle,
+                    140,
+                    other.snippet.length <= 140
+                        ? other.snippet
+                        : other.snippet.slice(0, 140).trim(),
+                ),
+                updatedAt: other.updatedAt,
+            });
+        }
+
+        return { tags, outlinks, backlinks };
     }
 }

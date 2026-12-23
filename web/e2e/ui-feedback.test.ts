@@ -250,9 +250,11 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
                 });
             });
             await page.goto(origin + "/");
-            await page.locator('[data-slot="loading-state"]').waitFor({
-                state: "visible",
-            });
+            await page.locator("#search-query").waitFor({ state: "visible" });
+            assertEquals(
+                await page.locator('[data-slot="loading-state"]').count(),
+                0,
+            );
             authGate.resolve();
             const banner = page.locator(
                 '.connection-banner[data-banner-kind="connection"]',

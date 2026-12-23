@@ -1,0 +1,96 @@
+{
+  "metadata": {
+    "timestamp": "2026-12-23T05:42:23.508Z",
+    "gitSha": "2e34f561",
+    "denoVersion": "2.9.8",
+    "platform": "linux-x86_64"
+  },
+  "frontend": {
+    "initialBundle": {
+      "jsOnlyRawBytes": 950897,
+      "jsOnlyGzipBytes": 313780,
+      "jsOnlyRequests": 5,
+      "jsFiles": [
+        "assets/index-CXRBzBWL.js",
+        "assets/rolldown-runtime-CK5xzyS1.js",
+        "assets/ui-vendor-C0x4Mm6r.js",
+        "assets/react-vendor-DTsSBCM8.js",
+        "assets/web-DuiFct5Q.js"
+      ],
+      "jsCssRawBytes": 1424424,
+      "jsCssGzipBytes": 414285,
+      "jsCssRequests": 6,
+      "cssFiles": [
+        "assets/web-DOJ8cEea.css"
+      ]
+    },
+    "homeFirstLoad": {
+      "samplesPerMode": 3,
+      "coldVisit": {
+        "fcpMs": 212,
+        "searchInputReadyMs": 188.3
+      },
+      "authenticatedVisit": {
+        "fcpMs": 248,
+        "searchInputReadyMs": 217.5
+      }
+    },
+    "aiPageWasmPreload": {
+      "route": "/ask",
+      "waitMs": 3000,
+      "wasmRequested": false,
+      "wasmRequestCount": 0,
+      "wasmTotalBytes": 0,
+      "wasmUrls": []
+    },
+    "aiStreaming120Frames": {
+      "chunksSent": 120,
+      "chunkIntervalMs": 16,
+      "streamDurationMs": 2214.98,
+      "codeBlockAndTableUnmounts": 0,
+      "preUnmounts": 0,
+      "codeUnmounts": 0,
+      "tableUnmounts": 0,
+      "longTaskTotalMs": 140,
+      "longTaskCount": 2
+    },
+    "documentContinuousTyping50": {
+      "keystrokes": 50,
+      "totalTypingMs": 1331.13,
+      "layoutCountDelta": 78,
+      "layoutDurationMsDelta": 19.97
+    },
+    "documentSwitch10": {
+      "switches": 10,
+      "avgSwitchMs": 148.5,
+      "p95SwitchMs": 193.98,
+      "samplesMs": [
+        159.42,
+        174.03,
+        165.43,
+        193.98,
+        150.71,
+        118.5,
+        133.15,
+        145.98,
+        114.33,
+        129.49
+      ]
+    },
+    "documentAutoSaveSidebarRequests": {
+      "patchStatus": 200,
+      "windowMs": 2500,
+      "sidebarApiRequestCount": 0,
+      "requestUrls": []
+    },
+    "windowDrag30Frames": {
+      "windowId": "apps",
+      "frames": 30,
+      "movedDistancePx": 120,
+      "avgFrameMs": 33.18,
+      "p95FrameMs": 33.94,
+      "layoutCountDelta": 4,
+      "layoutDurationMsDelta": 0.61
+    }
+  }
+}

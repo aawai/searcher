@@ -6,12 +6,13 @@ import {
     useCallback,
     useEffect,
     useLayoutEffect,
+    useMemo,
     useRef,
     useState,
 } from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import { Button } from "../components/ui/button.tsx";
 import {
     Tooltip,
@@ -101,6 +102,14 @@ const NO_TOOLS: ToolsConfig = {
 function conversationPath(id: string): string {
     return `/api/ai/conversations/${encodeURIComponent(id)}`;
 }
+
+import {
+    type ConversationModelResolution,
+    resolveConversationModelFallback,
+} from "./ask-model-fallback.ts";
+
+export type { ConversationModelResolution };
+export { resolveConversationModelFallback };
 
 /** The conversation an AI address names: null for `/ask`, undefined for other pages. */
 function aiTarget(pathname: string): string | null | undefined {
@@ -266,6 +275,7 @@ function AskWorkspaceContent(
         if (fullScreen) setDrawerOpen(false);
     }
     const [error, setError] = useState<string | null>(null);
+    const [modelNotice, setModelNotice] = useState<string | null>(null);
     const [leaseOwner] = useState(() => new TemporaryLeaseOwner(setError));
     const [undoConversation, setUndoConversation] = useState<
         {
@@ -513,6 +523,7 @@ function AskWorkspaceContent(
         modelInitializedRef.current = true;
         const def = pickDefaultModelId(models);
         setSelectedModelId(def);
+        if (!def) setModelNotice(null);
         const activeModel = models.find((item) => item.id === def);
         if (!activeModel) return;
         if (!userEditedConfigRef.current) {
@@ -609,8 +620,12 @@ function AskWorkspaceContent(
     }, [shownConversationId]);
 
     // Handle model change and resolve reasoning level compatibility
-    function handleSelectModel(newModelId: string) {
+    function handleSelectModel(
+        newModelId: string,
+        options?: { preserveNotice?: boolean },
+    ) {
         setSelectedModelId(newModelId);
+        if (!options?.preserveNotice) setModelNotice(null);
         const newModel = models.find((m) => m.id === newModelId);
         if (!newModel) return;
         setGenerationConfig(
@@ -709,12 +724,17 @@ function AskWorkspaceContent(
             ) ?? live.conversation.messages.findLast((message) =>
                 message.role === "assistant"
             );
-            const liveModel = models.find((model) =>
-                model.providerId === liveActive?.providerId &&
-                model.modelId === liveActive?.modelId
-            );
-            if (liveModel) {
-                handleSelectModel(liveModel.id);
+            const liveResolution = resolveConversationModelFallback({
+                models,
+                activeMessage: liveActive,
+            });
+            if (liveResolution.modelId) {
+                handleSelectModel(liveResolution.modelId, {
+                    preserveNotice: true,
+                });
+                setModelNotice(liveResolution.fallbackNotice);
+            } else {
+                setModelNotice(null);
             }
             if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
             setError(null);
@@ -731,17 +751,20 @@ function AskWorkspaceContent(
             ) ?? data.messages.findLast((message) =>
                 message.role === "assistant"
             );
-            const previousModel = models.find((model) =>
-                model.providerId === activeMessage?.providerId &&
-                model.modelId === activeMessage?.modelId
-            );
-            if (previousModel) {
-                handleSelectModel(previousModel.id);
+            const resolution = resolveConversationModelFallback({
+                models,
+                activeMessage,
+            });
+            if (resolution.modelId) {
+                handleSelectModel(resolution.modelId, {
+                    preserveNotice: true,
+                });
+                setModelNotice(resolution.fallbackNotice);
             } else if (activeMessage?.modelId) {
                 setSelectedModelId(null);
-                setError("原模型不可用，请重选模型");
-                if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
-                return;
+                setModelNotice(null);
+            } else {
+                setModelNotice(null);
             }
             if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
             setError(null);
@@ -787,6 +810,7 @@ function AskWorkspaceContent(
         setNewConvSystemInstruction(null);
         setDrawerOpen(false);
         setError(null);
+        setModelNotice(null);
     }
 
     async function patchConversation(
@@ -901,6 +925,47 @@ function AskWorkspaceContent(
         });
     }
 
+    const modelOptions = useMemo(
+        () =>
+            models.map((model) => ({
+                id: model.id,
+                label: model.displayName,
+                provider: providers.find((p) => p.id === model.providerId)
+                    ?.name ?? "服务商",
+            })),
+        [models, providers],
+    );
+    const routeIdRef = useRef(routeId);
+    routeIdRef.current = routeId;
+    const openConversationRef = useRef(openConversation);
+    openConversationRef.current = openConversation;
+    const startNewConversationRef = useRef(startNewConversation);
+    startNewConversationRef.current = startNewConversation;
+    const renameConversationRef = useRef(renameConversation);
+    renameConversationRef.current = renameConversation;
+    const deleteConversationRef = useRef(deleteConversation);
+    deleteConversationRef.current = deleteConversation;
+    const handleCollapseSidebar = useCallback(() => {
+        setSidebarCollapsed(true);
+    }, []);
+    const handleSelectSidebarConversation = useCallback((id: string) => {
+        if (id === routeIdRef.current) void openConversationRef.current(id);
+        else navigate(routes.askConversation(id));
+    }, [navigate]);
+    const handleNewSidebarConversation = useCallback(() => {
+        if (routeIdRef.current) navigate(routes.ask);
+        else startNewConversationRef.current();
+    }, [navigate]);
+    const handleRenameSidebarConversation = useCallback(
+        (id: string, nextTitle: string) =>
+            renameConversationRef.current(id, nextTitle),
+        [],
+    );
+    const handleDeleteSidebarConversation = useCallback(
+        (id: string, title: string) => deleteConversationRef.current(id, title),
+        [],
+    );
+
     if (!user) {
         return (
             <PageShell
@@ -929,12 +994,6 @@ function AskWorkspaceContent(
         );
     }
 
-    const modelOptions = models.map((model) => ({
-        id: model.id,
-        label: model.displayName,
-        provider: providers.find((p) => p.id === model.providerId)?.name ??
-            "服务商",
-    }));
     const useDrawerMode = host.narrow || Boolean(fullScreen);
     const keepDrawerOpenOnSelect = !host.narrow && Boolean(fullScreen);
     const keepDrawerOpenOnSelectRef = useRef(keepDrawerOpenOnSelect);
@@ -1017,17 +1076,11 @@ function AskWorkspaceContent(
                     restoreFocusRef={sidebarTriggerRef}
                     onCollapse={useLeadingToggle
                         ? undefined
-                        : () => setSidebarCollapsed(true)}
-                    onSelectConversation={(id) => {
-                        if (id === routeId) void openConversation(id);
-                        else navigate(routes.askConversation(id));
-                    }}
-                    onNewConversation={() => {
-                        if (routeId) navigate(routes.ask);
-                        else startNewConversation();
-                    }}
-                    onRenameConversation={renameConversation}
-                    onDeleteConversation={deleteConversation}
+                        : handleCollapseSidebar}
+                    onSelectConversation={handleSelectSidebarConversation}
+                    onNewConversation={handleNewSidebarConversation}
+                    onRenameConversation={handleRenameSidebarConversation}
+                    onDeleteConversation={handleDeleteSidebarConversation}
                 />
 
                 {modelsLoaded && models.length === 0
@@ -1185,6 +1238,24 @@ function AskWorkspaceContent(
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+            <StatusBanner
+                open={Boolean(modelNotice) && !error}
+                tone="info"
+                density="compact"
+                className="ask-page-banner flex items-center justify-between gap-2"
+            >
+                <span className="min-w-0 flex-1">{modelNotice}</span>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 min-h-6 w-6 min-w-6 shrink-0 text-inherit"
+                    aria-label="关闭提示"
+                    onClick={() => setModelNotice(null)}
+                >
+                    <X size="1em" className="icon-sm" aria-hidden="true" />
+                </Button>
+            </StatusBanner>
             <StatusBanner
                 open={Boolean(error)}
                 tone="error"

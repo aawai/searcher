@@ -1,5 +1,12 @@
+import { dirname, join } from "@std/path";
+import { inArray } from "drizzle-orm";
 import type { DatabaseStore } from "../../db/database.ts";
 import { aiBlobs } from "../../db/ai-schema.ts";
+import {
+    AiBlobStore,
+    computeSha256Hex,
+    decodeBase64ToBytes,
+} from "../../internal/storage/binary-asset-store.ts";
 import type { AttachmentInput, AttachmentPart } from "./types.ts";
 
 export const MAX_ATTACHMENTS = 4;
@@ -137,8 +144,16 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
                     `不支持的图片格式（${att.mimeType}），仅支持 PNG、JPEG、WebP`,
                 );
             }
-            // Verify actual decoded MIME / magic bytes
-            const detectedMime = detectImageMimeFromBytes(att.data);
+            // Validate full base64 charset and compute decoded size without allocating a 5 MB string.
+            const raw = getBase64Payload(att.data);
+            const size = validateBase64AndMeasure(raw);
+            if (size === null) {
+                throw new AttachmentValidationError(
+                    `图片附件 ${att.name} 内容损坏或非有效图片数据`,
+                );
+            }
+            // Verify actual decoded MIME / magic bytes from the prefix only
+            const detectedMime = detectImageMimeFromBytes(raw);
             if (!detectedMime) {
                 throw new AttachmentValidationError(
                     `图片附件 ${att.name} 内容损坏或非有效图片数据`,
@@ -152,8 +167,6 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
                     `图片附件 ${att.name} 的文件内容与类型不符`,
                 );
             }
-            // If data is a base64 data URL, estimate/check size
-            const size = estimateBase64Size(att.data);
             if (size > MAX_IMAGE_SIZE) {
                 throw new AttachmentValidationError(
                     `图片附件 ${att.name} 大小超过 5 MB 上限`,
@@ -176,23 +189,47 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
     }
 }
 
-function estimateBase64Size(data: string): number {
+function getBase64Payload(data: string): string {
     const commaIndex = data.indexOf(",");
-    const base64Str = commaIndex >= 0 ? data.slice(commaIndex + 1) : data;
-    const padding = base64Str.endsWith("==")
-        ? 2
-        : base64Str.endsWith("=")
-        ? 1
-        : 0;
-    return Math.floor((base64Str.length * 3) / 4) - padding;
+    return commaIndex >= 0 ? data.slice(commaIndex + 1) : data;
+}
+
+function validateBase64AndMeasure(raw: string): number | null {
+    const len = raw.length;
+    if (len === 0 || len % 4 === 1) return null;
+    let padding = 0;
+    if (raw.charCodeAt(len - 1) === 0x3d /* '=' */) {
+        padding++;
+        if (len >= 2 && raw.charCodeAt(len - 2) === 0x3d /* '=' */) {
+            padding++;
+        }
+    }
+    if (padding > 0 && len % 4 !== 0) return null;
+    const bodyLen = len - padding;
+    for (let i = 0; i < bodyLen; i++) {
+        const c = raw.charCodeAt(i);
+        const valid = (c >= 0x41 && c <= 0x5a) || // A-Z
+            (c >= 0x61 && c <= 0x7a) || // a-z
+            (c >= 0x30 && c <= 0x39) || // 0-9
+            c === 0x2b || // +
+            c === 0x2f; // /
+        if (!valid) return null;
+    }
+    return Math.floor((len * 3) / 4) - padding;
+}
+
+export function defaultAiBlobStore(store: DatabaseStore): AiBlobStore {
+    return store.storagePath === ":memory:"
+        ? new AiBlobStore(":memory:")
+        : new AiBlobStore(join(dirname(store.storagePath), "ai-blobs"));
 }
 
 export function detectImageMimeFromBytes(base64Data: string): string | null {
-    const commaIndex = base64Data.indexOf(",");
-    const raw = commaIndex >= 0 ? base64Data.slice(commaIndex + 1) : base64Data;
+    const raw = getBase64Payload(base64Data);
+    if (raw.length === 0) return null;
     let bin: string;
     try {
-        bin = atob(raw);
+        bin = atob(raw.slice(0, 48));
     } catch {
         return null;
     }
@@ -231,62 +268,94 @@ export function detectImageMimeFromBytes(base64Data: string): string | null {
 }
 
 /**
- * Persists image attachments to DB blobs table and returns unified AttachmentPart array.
+ * Persists image attachments as raw binary files on disk (`AiBlobStore`) with
+ * metadata rows in `ai_blobs`, and returns the unified AttachmentPart array.
  */
 export async function processAndStoreAttachments(
     userId: string,
     conversationId: string,
     attachments: AttachmentInput[] | undefined,
     store: DatabaseStore,
+    options?: { validated?: boolean },
+    aiBlobStore?: AiBlobStore,
 ): Promise<AttachmentPart[]> {
     if (!attachments || attachments.length === 0) return [];
 
-    validateAttachments(attachments);
+    if (!options?.validated) {
+        validateAttachments(attachments);
+    }
 
+    const blobStore = aiBlobStore ?? defaultAiBlobStore(store);
     const parts: AttachmentPart[] = [];
+    const writtenBlobs: Array<{ id: string; storageRef: string }> = [];
     const now = Date.now();
 
-    for (const att of attachments) {
-        const mimeLower = att.mimeType.toLowerCase();
-        const isImage = att.type === "image" ||
-            ALLOWED_IMAGE_MIME_TYPES.includes(mimeLower);
+    try {
+        for (const att of attachments) {
+            const mimeLower = att.mimeType.toLowerCase();
+            const isImage = att.type === "image" ||
+                ALLOWED_IMAGE_MIME_TYPES.includes(mimeLower);
 
-        if (isImage) {
-            const blobId = crypto.randomUUID();
-            const size = estimateBase64Size(att.data);
+            if (isImage) {
+                const blobId = crypto.randomUUID();
+                const bytes = decodeBase64ToBytes(att.data);
+                const sha256 = await computeSha256Hex(bytes);
+                const storageRef = await blobStore.write(blobId, bytes);
 
-            await store.run(async (db) => {
-                await db.insert(aiBlobs).values({
+                try {
+                    await store.run(async (db) => {
+                        await db.insert(aiBlobs).values({
+                            id: blobId,
+                            userId,
+                            conversationId,
+                            mimeType: mimeLower,
+                            storageRef,
+                            sha256,
+                            data: null,
+                            size: bytes.byteLength,
+                            createdAt: now,
+                        }).run();
+                    });
+                } catch (error) {
+                    await blobStore.remove(storageRef).catch(() => {});
+                    throw error;
+                }
+
+                writtenBlobs.push({ id: blobId, storageRef });
+                parts.push({
+                    type: "attachment",
                     id: blobId,
-                    userId,
-                    conversationId,
+                    name: att.name,
                     mimeType: mimeLower,
-                    data: att.data,
+                    size: bytes.byteLength,
+                    url: `/api/ai/blobs/${blobId}`,
+                    data: att.data, // retained for immediate LLM vision transport
+                });
+            } else {
+                const size = new TextEncoder().encode(att.data).length;
+                parts.push({
+                    type: "attachment",
+                    id: att.id || crypto.randomUUID(),
+                    name: att.name,
+                    mimeType: mimeLower,
                     size,
-                    createdAt: now,
-                }).run();
-            });
-
-            parts.push({
-                type: "attachment",
-                id: blobId,
-                name: att.name,
-                mimeType: mimeLower,
-                size,
-                url: `/api/ai/blobs/${blobId}`,
-                data: att.data, // retained for immediate LLM vision transport
-            });
-        } else {
-            const size = new TextEncoder().encode(att.data).length;
-            parts.push({
-                type: "attachment",
-                id: att.id || crypto.randomUUID(),
-                name: att.name,
-                mimeType: mimeLower,
-                size,
-                data: att.data,
-            });
+                    data: att.data,
+                });
+            }
         }
+    } catch (error) {
+        if (writtenBlobs.length > 0) {
+            const ids = writtenBlobs.map((b) => b.id);
+            await store.run(async (db) => {
+                await db.delete(aiBlobs).where(inArray(aiBlobs.id, ids)).run();
+            }).catch(() => {});
+            await Promise.all(
+                writtenBlobs.map((b) =>
+                    blobStore.remove(b.storageRef).catch(() => {})
+                ),
+            );
+        }
+        throw error;
     }
 
     return parts;
