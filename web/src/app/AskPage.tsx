@@ -1006,6 +1006,9 @@ function AskWorkspaceContent(
                     history={history}
                     historyLoaded={baseLoaded}
                     activeId={conversation?.conversation.id ?? null}
+                    streamingConversationId={isStreaming || handedOverStreaming
+                        ? (conversation?.conversation.id ?? null)
+                        : null}
                     drawerOpen={drawerOpen}
                     onDrawerOpenChange={setDrawerOpen}
                     narrow={host.narrow}

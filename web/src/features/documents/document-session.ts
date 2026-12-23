@@ -170,6 +170,7 @@ export function createDocumentSession(
     let loadPromise: Promise<void> | null = null;
     let inFlightSavePromise: Promise<boolean> | null = null;
     let isDestroyed = false;
+    let isTrashed = false;
     let userEditedSinceLoad = false;
     let pendingRemoteVersion = 0;
     let remoteRefresh: Promise<void> | null = null;
@@ -1049,12 +1050,49 @@ export function createDocumentSession(
             });
         },
 
+        async trash(): Promise<boolean> {
+            if (!documentId || isDestroyed || isTrashed) return false;
+            clearAutosaveTimer();
+            hasPendingAutosave = false;
+            return await runExclusiveMutation(async () => {
+                if (!documentId || isDestroyed || isTrashed) return false;
+                clearAutosaveTimer();
+                hasPendingAutosave = false;
+                try {
+                    const latest = await request<DocumentDto>(docUrl());
+                    await request<null>(
+                        docUrl(`?version=${latest.version}`),
+                        { method: "DELETE" },
+                    );
+                    isTrashed = true;
+                    unsubscribeEvents?.();
+                    unsubscribeEvents = undefined;
+                    clearAutosaveTimer();
+                    hasPendingAutosave = false;
+                    await clearDraft();
+                    update({
+                        saveStatus: "saved",
+                        draft: null,
+                        conflict: null,
+                        error: null,
+                    });
+                    return true;
+                } catch (err) {
+                    if (snapshot.saveStatus === "dirty" && !isDestroyed) {
+                        scheduleAutosave();
+                    }
+                    throw err;
+                }
+            });
+        },
+
         async destroy(): Promise<void> {
             unsubscribeEvents?.();
             unsubscribeEvents = undefined;
             isDestroyed = true;
             clearAutosaveTimer();
             listeners.clear();
+            if (isTrashed) return;
 
             if (loadPromise !== null) {
                 try {

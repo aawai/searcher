@@ -88,10 +88,12 @@ import {
     MoreHorizontal,
     Paperclip,
     Pin,
-    Terminal,
     Printer,
     RefreshCw,
     Settings,
+    Star,
+    Terminal,
+    Trash2,
     Type,
 } from "lucide-react";
 import type {
@@ -185,6 +187,8 @@ import {
 import { DocumentToolbar } from "./DocumentToolbar.tsx";
 import { DocumentHistoryDialog } from "./DocumentHistoryDialog.tsx";
 import { ConflictDialog } from "../../components/searcher/ConflictDialog.tsx";
+import { WorkspaceConfirmDialog } from "../workspace/workspace-dialogs.tsx";
+import { notifyTrashChange } from "../../app/trash-events.ts";
 
 // Outline and attachments UI are loaded only when requested; they must not inflate the editor's initial chunk.
 const DocumentOutline = lazy(() =>
@@ -409,6 +413,7 @@ export interface DocumentEditorProps {
     onCreated?: (id: string) => void;
     userId: string;
     onOpenDocument?: (id: string) => void;
+    onDocumentTrashed?: (id: string) => void;
     onChanged?: () => void;
     onDirtyChange?: (dirty: boolean) => void;
     narrow?: boolean;
@@ -448,6 +453,7 @@ export function DocumentEditor({
     onCreated,
     userId,
     onOpenDocument,
+    onDocumentTrashed,
     onChanged,
     onDirtyChange,
     onDocumentUpdated,
@@ -775,6 +781,9 @@ export function DocumentEditor({
     const [uploadingAttachments, setUploadingAttachments] = useState<
         UploadingAttachmentItem[]
     >([]);
+    const [trashOpen, setTrashOpen] = useState(false);
+    const [trashPending, setTrashPending] = useState(false);
+    const [trashError, setTrashError] = useState<string | null>(null);
     const [previewAsset, setPreviewAsset] = useState<DocumentAssetDto | null>(
         null,
     );
@@ -2889,6 +2898,33 @@ export function DocumentEditor({
                                 sideOffset={4}
                                 data-document-editor-owner={documentEditorOwner}
                             >
+                                {snapshot.document && (
+                                    <DropdownMenuItem
+                                        data-notes-action="toggle-favorite"
+                                        onClick={() => {
+                                            void session.updatePresentation({
+                                                isFavorite: !snapshot.document
+                                                    ?.isFavorite,
+                                            }).then((saved) => {
+                                                if (saved) onChanged?.();
+                                            });
+                                        }}
+                                    >
+                                        <Star
+                                            className={`icon-sm${
+                                                snapshot.document.isFavorite
+                                                    ? " documents-favorite-icon"
+                                                    : ""
+                                            }`}
+                                            aria-hidden="true"
+                                        />
+                                        <span>
+                                            {snapshot.document.isFavorite
+                                                ? "取消收藏"
+                                                : "收藏"}
+                                        </span>
+                                    </DropdownMenuItem>
+                                )}
                                 <DropdownMenuItem
                                     onClick={() => {
                                         void session.updatePresentation({
@@ -2992,6 +3028,27 @@ export function DocumentEditor({
                                     />
                                     <span>页面设置</span>
                                 </DropdownMenuItem>
+                                {snapshot.document &&
+                                    snapshot.document.kind !== "inbox" && (
+                                    <>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                            variant="destructive"
+                                            data-notes-action="trash"
+                                            onClick={() => {
+                                                setTrashError(null);
+                                                setTrashPending(false);
+                                                setTrashOpen(true);
+                                            }}
+                                        >
+                                            <Trash2
+                                                className="icon-sm"
+                                                aria-hidden="true"
+                                            />
+                                            <span>移至回收站</span>
+                                        </DropdownMenuItem>
+                                    </>
+                                )}
                             </DropdownMenuContent>
                         </DropdownMenu>
                         {copied && (
@@ -3615,6 +3672,44 @@ export function DocumentEditor({
                 onMerge={async () => {
                     session.edit({ body: mergeBody });
                     await handleResolveConflict("local");
+                }}
+            />
+            <WorkspaceConfirmDialog
+                open={trashOpen}
+                onOpenChange={(open) => {
+                    if (!open && !trashPending) setTrashOpen(false);
+                }}
+                title="移至回收站"
+                description={`“${
+                    documentDisplayTitle(snapshot.document?.title ?? null)
+                }”可在回收站中恢复。`}
+                error={trashError}
+                pending={trashPending}
+                confirmLabel="移至回收站"
+                pendingLabel="移入中…"
+                agentConfirm="将该文档移入回收站"
+                onConfirm={async () => {
+                    const docId = snapshot.document?.id;
+                    if (!docId || trashPending) return;
+                    setTrashPending(true);
+                    setTrashError(null);
+                    try {
+                        if (!await session.trash()) return;
+                        notifyTrashChange({
+                            userId,
+                            domain: "documents",
+                            source: "desktop",
+                        });
+                        setTrashOpen(false);
+                        onChanged?.();
+                        onDocumentTrashed?.(docId);
+                    } catch (err) {
+                        setTrashError(
+                            err instanceof Error ? err.message : String(err),
+                        );
+                    } finally {
+                        setTrashPending(false);
+                    }
                 }}
             />
         </div>

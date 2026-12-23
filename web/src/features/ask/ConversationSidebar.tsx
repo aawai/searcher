@@ -1,4 +1,9 @@
-import { type RefObject, useState } from "react";
+import {
+    type KeyboardEvent as ReactKeyboardEvent,
+    type RefObject,
+    useRef,
+    useState,
+} from "react";
 import {
     MoreHorizontal,
     PanelLeftClose,
@@ -8,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import { SearchField } from "../../components/searcher/semantic.tsx";
+import { useScrollEdges } from "../../components/ui/use-scroll-edges.ts";
 import {
     ContextMenu,
     ContextMenuContent,
@@ -36,6 +42,7 @@ interface ConversationSidebarProps {
     history: AiConversationDto[];
     historyLoaded?: boolean;
     activeId: string | null;
+    streamingConversationId?: string | null;
     drawerOpen: boolean;
     onDrawerOpenChange: (open: boolean) => void;
     narrow?: boolean;
@@ -77,6 +84,7 @@ function bucket(time: number) {
 function ConversationSidebarItem({
     item,
     isSelected,
+    isStreaming,
     filter,
     renaming,
     onSelect,
@@ -87,6 +95,7 @@ function ConversationSidebarItem({
 }: {
     item: AiConversationDto;
     isSelected: boolean;
+    isStreaming: boolean;
     filter: string;
     renaming: boolean;
     onSelect: () => void;
@@ -97,6 +106,7 @@ function ConversationSidebarItem({
 }) {
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
     const [dropdownMenuOpen, setDropdownMenuOpen] = useState(false);
+    const titleButtonRef = useRef<HTMLButtonElement>(null);
     const menuOpen = contextMenuOpen || dropdownMenuOpen;
     const titleSegments = splitHighlightSegments(item.title, filter);
 
@@ -143,8 +153,22 @@ function ConversationSidebarItem({
             <ContextMenuTrigger
                 className={`ask-sidebar__item ${
                     isSelected ? "is-active " : ""
-                }relative flex min-w-0 items-center rounded-[var(--control-radius)]`}
+                }relative flex min-w-0 items-center rounded-[var(--control-radius)] select-none`}
                 data-menu-open={menuOpen ? "true" : undefined}
+                data-streaming={isStreaming ? "true" : undefined}
+                onKeyDown={(event) => {
+                    if (
+                        event.key === "F2" &&
+                        !renaming &&
+                        !(event.target as HTMLElement).closest(
+                            "input, textarea",
+                        )
+                    ) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onStartRename();
+                    }
+                }}
             >
                 {renaming
                     ? (
@@ -156,11 +180,13 @@ function ConversationSidebarItem({
                                 variant="row"
                                 onCommit={onCommitRename}
                                 onCancel={onCancelRename}
+                                restoreFocusRef={titleButtonRef}
                             />
                         </div>
                     )
                     : (
                         <Button
+                            ref={titleButtonRef}
                             type="button"
                             variant="content"
                             className="ask-sidebar__item-title flex min-h-[var(--control-height)] min-w-0 flex-1 items-center justify-start rounded-[inherit] px-2 text-left"
@@ -168,7 +194,7 @@ function ConversationSidebarItem({
                             aria-current={isSelected ? "page" : undefined}
                             title={item.title}
                         >
-                            <span className="ask-sidebar__item-text min-w-0 truncate">
+                            <span className="ask-sidebar__item-text min-w-0 overflow-hidden whitespace-nowrap">
                                 {titleSegments.map((segment, idx) =>
                                     segment.match
                                         ? (
@@ -184,6 +210,15 @@ function ConversationSidebarItem({
                             </span>
                         </Button>
                     )}
+
+                {isStreaming && !renaming && (
+                    <span
+                        className="ask-sidebar__streaming-dot"
+                        data-streaming="true"
+                        role="status"
+                        aria-label="正在生成"
+                    />
+                )}
 
                 <DropdownMenu
                     open={dropdownMenuOpen}
@@ -221,45 +256,87 @@ function ConversationSidebarItem({
     );
 }
 
-export function ConversationSidebar({
-    history,
-    historyLoaded = true,
+function ConversationSidebarContent({
+    isSheet,
+    filter,
+    onFilterChange,
+    grouped,
+    filteredCount,
+    historyLoaded,
     activeId,
-    drawerOpen,
+    streamingConversationId,
+    renamingId,
+    onRenamingIdChange,
+    keepDrawerOpenOnSelect,
     onDrawerOpenChange,
-    narrow = false,
-    keepDrawerOpenOnSelect = false,
-    transparentBackdrop = false,
-    restoreFocusRef,
     onCollapse,
     onSelectConversation,
     onNewConversation,
     onRenameConversation,
     onDeleteConversation,
-}: ConversationSidebarProps) {
-    const [filter, setFilter] = useState("");
-    const [renamingId, setRenamingId] = useState<string | null>(null);
+}: {
+    isSheet: boolean;
+    filter: string;
+    onFilterChange: (next: string) => void;
+    grouped: Partial<Record<ReturnType<typeof bucket>, AiConversationDto[]>>;
+    filteredCount: number;
+    historyLoaded: boolean;
+    activeId: string | null;
+    streamingConversationId: string | null;
+    renamingId: string | null;
+    onRenamingIdChange: (id: string | null) => void;
+    keepDrawerOpenOnSelect: boolean;
+    onDrawerOpenChange: (open: boolean) => void;
+    onCollapse?: () => void;
+    onSelectConversation: (id: string) => void;
+    onNewConversation: () => void;
+    onRenameConversation: (id: string, newTitle: string) => Promise<void>;
+    onDeleteConversation: (id: string, title: string) => Promise<void>;
+}) {
+    const listRef = useRef<HTMLDivElement>(null);
+    useScrollEdges(listRef, [filteredCount]);
 
-    // Filter out temporary conversations (historyEnabled === false) from history list
-    const visibleHistory = history.filter((item) =>
-        item.historyEnabled !== false
-    );
+    const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const target = event.target as HTMLElement;
+        if (target.closest("input, textarea")) return;
+        const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
+        if (!keys.includes(event.key)) return;
+        const list = listRef.current;
+        if (!list) return;
+        const buttons = Array.from(
+            list.querySelectorAll<HTMLButtonElement>(
+                ".ask-sidebar__item-title",
+            ),
+        );
+        if (buttons.length === 0) return;
+        const rowTitle = target.closest(".ask-sidebar__item")
+            ?.querySelector<HTMLButtonElement>(".ask-sidebar__item-title") ??
+            null;
+        const currentIndex = rowTitle ? buttons.indexOf(rowTitle) : -1;
+        let nextIndex = -1;
+        if (event.key === "ArrowDown") {
+            nextIndex = currentIndex < 0
+                ? 0
+                : Math.min(currentIndex + 1, buttons.length - 1);
+        } else if (event.key === "ArrowUp") {
+            nextIndex = currentIndex < 0
+                ? buttons.length - 1
+                : Math.max(currentIndex - 1, 0);
+        } else if (event.key === "Home") {
+            nextIndex = 0;
+        } else if (event.key === "End") {
+            nextIndex = buttons.length - 1;
+        }
+        if (nextIndex >= 0) {
+            event.preventDefault();
+            buttons[nextIndex].focus();
+        }
+    };
 
-    const filtered = visibleHistory.filter((item) =>
-        item.title.toLowerCase().includes(filter.toLowerCase())
-    );
-
-    const grouped: Partial<
-        Record<ReturnType<typeof bucket>, AiConversationDto[]>
-    > = {};
-    for (const item of filtered) {
-        const key = bucket(item.updatedAt);
-        (grouped[key] ??= []).push(item);
-    }
-
-    const renderContent = (isSheet: boolean) => (
-        <div className="ask-sidebar__content flex h-full min-h-0 min-w-0 flex-col gap-3 p-3">
-            <div className="ask-sidebar__top flex shrink-0 flex-col gap-2">
+    return (
+        <div className="ask-sidebar__content flex h-full min-h-0 min-w-0 flex-col gap-2 p-3">
+            <div className="ask-sidebar__top flex shrink-0 flex-col gap-2 pb-1">
                 <div className="ask-sidebar__top-row flex min-w-0 items-center gap-1">
                     <Button
                         variant="ghost"
@@ -302,20 +379,32 @@ export function ConversationSidebar({
                     )}
                 </div>
 
-                <SearchField
-                    wrapperClassName="ask-sidebar__search"
-                    value={filter}
-                    onValueChange={setFilter}
-                    clearLabel="清空搜索"
-                    placeholder="搜索"
-                    aria-label="搜索历史对话"
-                />
+                <div
+                    onKeyDown={(event) => {
+                        if (event.key === "Escape" && filter.length > 0) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            onFilterChange("");
+                        }
+                    }}
+                >
+                    <SearchField
+                        wrapperClassName="ask-sidebar__search"
+                        value={filter}
+                        onValueChange={onFilterChange}
+                        clearLabel="清空搜索"
+                        placeholder="搜索"
+                        aria-label="搜索历史对话"
+                    />
+                </div>
             </div>
 
             <div
+                ref={listRef}
                 className="ask-sidebar__list flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain px-0.5 pt-1 pb-3"
                 role="navigation"
                 aria-label="历史对话列表"
+                onKeyDown={handleListKeyDown}
             >
                 {(["今天", "昨天", "最近 7 天", "更早"] as const).map(
                     (group) => {
@@ -335,6 +424,8 @@ export function ConversationSidebar({
                                             key={item.id}
                                             item={item}
                                             isSelected={item.id === activeId}
+                                            isStreaming={item.id ===
+                                                streamingConversationId}
                                             filter={filter}
                                             renaming={renamingId === item.id}
                                             onSelect={() => {
@@ -344,7 +435,7 @@ export function ConversationSidebar({
                                                 }
                                             }}
                                             onStartRename={() =>
-                                                setRenamingId(item.id)}
+                                                onRenamingIdChange(item.id)}
                                             onCommitRename={async (
                                                 nextTitle,
                                             ) => {
@@ -352,10 +443,10 @@ export function ConversationSidebar({
                                                     item.id,
                                                     nextTitle,
                                                 );
-                                                setRenamingId(null);
+                                                onRenamingIdChange(null);
                                             }}
                                             onCancelRename={() =>
-                                                setRenamingId(null)}
+                                                onRenamingIdChange(null)}
                                             onDelete={() =>
                                                 void onDeleteConversation(
                                                     item.id,
@@ -369,7 +460,7 @@ export function ConversationSidebar({
                     },
                 )}
 
-                {filtered.length === 0 &&
+                {filteredCount === 0 &&
                     (historyLoaded || filter.trim() !== "") && (
                     <div className="ask-sidebar__empty px-3 py-6 text-center text-[var(--muted)]">
                         {filter ? "无匹配对话" : "暂无对话"}
@@ -378,6 +469,63 @@ export function ConversationSidebar({
             </div>
         </div>
     );
+}
+
+export function ConversationSidebar({
+    history,
+    historyLoaded = true,
+    activeId,
+    streamingConversationId = null,
+    drawerOpen,
+    onDrawerOpenChange,
+    narrow = false,
+    keepDrawerOpenOnSelect = false,
+    transparentBackdrop = false,
+    restoreFocusRef,
+    onCollapse,
+    onSelectConversation,
+    onNewConversation,
+    onRenameConversation,
+    onDeleteConversation,
+}: ConversationSidebarProps) {
+    const [filter, setFilter] = useState("");
+    const [renamingId, setRenamingId] = useState<string | null>(null);
+
+    // Filter out temporary conversations (historyEnabled === false) from history list
+    const visibleHistory = history.filter((item) =>
+        item.historyEnabled !== false
+    );
+
+    const filtered = visibleHistory.filter((item) =>
+        item.title.toLowerCase().includes(filter.toLowerCase())
+    );
+
+    const grouped: Partial<
+        Record<ReturnType<typeof bucket>, AiConversationDto[]>
+    > = {};
+    for (const item of filtered) {
+        const key = bucket(item.updatedAt);
+        (grouped[key] ??= []).push(item);
+    }
+
+    const sharedProps = {
+        filter,
+        onFilterChange: setFilter,
+        grouped,
+        filteredCount: filtered.length,
+        historyLoaded,
+        activeId,
+        streamingConversationId,
+        renamingId,
+        onRenamingIdChange: setRenamingId,
+        keepDrawerOpenOnSelect,
+        onDrawerOpenChange,
+        onCollapse,
+        onSelectConversation,
+        onNewConversation,
+        onRenameConversation,
+        onDeleteConversation,
+    };
 
     return (
         <>
@@ -385,7 +533,7 @@ export function ConversationSidebar({
                 className="ask-sidebar flex h-full w-[var(--layout-ask-sidebar)] shrink-0 flex-col bg-[var(--surface-grouped-canvas)]"
                 aria-label="历史对话"
             >
-                {renderContent(false)}
+                <ConversationSidebarContent {...sharedProps} isSheet={false} />
             </aside>
 
             <WindowDrawer
@@ -402,7 +550,7 @@ export function ConversationSidebar({
                 bodyClassName="ask-history-drawer__inner flex min-h-0 flex-1 flex-col p-0"
                 dataAttributes={{ "data-ask-drawer": "" }}
             >
-                {renderContent(true)}
+                <ConversationSidebarContent {...sharedProps} isSheet />
             </WindowDrawer>
         </>
     );

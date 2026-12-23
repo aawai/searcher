@@ -10,9 +10,7 @@ import {
     indexNoteNotebooks,
     type NodePage,
     resolveCreateTarget,
-    resolveNewNotebookParent,
     ROOT_KEY,
-    type SidebarSelection,
 } from "./notes-tree-model.ts";
 
 const notebook = (
@@ -68,61 +66,42 @@ const notebooks = [
     notebook("r", "读书", 2),
 ];
 const known = new Map<string, string | null>([["n-w", "w"], ["n-none", null]]);
-const create = (selection: SidebarSelection, treeMode = true) =>
+const create = (activeNoteId: string | null, treeMode = true) =>
     resolveCreateTarget({
-        selection,
+        activeNoteId,
         treeMode,
         notebooks,
         noteNotebookId: (id) => known.get(id),
     });
 
-Deno.test("create target: selected notebook, selected note's notebook, otherwise root", () => {
-    assertEquals(create({ kind: "notebook", id: "r" }), {
-        notebookId: "r",
-        isHomeFixed: false,
-        notebookName: "读书",
-    });
+Deno.test("create target: open note's notebook in tree mode, otherwise root", () => {
     const cases: ReadonlyArray<
-        [SidebarSelection, string | null, string | null]
+        [string | null, string | null, string | null]
     > = [
-        [{ kind: "notebook", id: "w1" }, "w1", "周报"],
-        [{ kind: "note", id: "n-w" }, "w", "工作"],
-        [{ kind: "note", id: "n-none" }, null, null],
-        [{ kind: "note", id: "unknown" }, null, null],
+        ["n-w", "w", "工作"],
+        ["n-none", null, null],
+        ["unknown", null, null],
         [null, null, null],
-        [{ kind: "notebook", id: "deleted" }, null, null],
     ];
-    for (const [sel, nbId, nbName] of cases) {
-        const target = create(sel);
+    for (const [noteId, nbId, nbName] of cases) {
+        const target = create(noteId);
         assertEquals(target.notebookId, nbId);
         assertEquals(target.notebookName, nbName);
+        assertEquals(target.isHomeFixed, false);
     }
 });
 
-Deno.test("create target: list mode ignores the selection and never pins to home", () => {
-    assertEquals(create({ kind: "notebook", id: "w" }, false), {
+Deno.test("create target: list mode ignores open note and never pins to home", () => {
+    assertEquals(create("n-w", false), {
         notebookId: null,
         isHomeFixed: false,
         notebookName: null,
     });
     assertEquals(
-        createTargetTitle(create({ kind: "notebook", id: "w" })),
+        createTargetTitle(create("n-w")),
         "在“工作”中新建文档",
     );
     assertEquals(createTargetTitle(create(null)), "新建文档");
-});
-
-Deno.test("new notebook parent: only a selected root notebook, never a third level", () => {
-    const cases: ReadonlyArray<[SidebarSelection, string | null]> = [
-        [{ kind: "notebook", id: "w" }, "w"],
-        [{ kind: "notebook", id: "w1" }, null],
-        [{ kind: "note", id: "n-w" }, null],
-        [null, null],
-        [{ kind: "notebook", id: "gone" }, null],
-    ];
-    for (const [sel, expected] of cases) {
-        assertEquals(resolveNewNotebookParent(sel, notebooks), expected);
-    }
 });
 
 Deno.test("tree entries: root notebooks precede root notes and share positions", () => {

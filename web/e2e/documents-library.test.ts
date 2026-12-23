@@ -331,7 +331,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
             await waitForRowCount(4);
             assertEquals(
                 await panel.locator("[data-document-id] [data-pinned]").count(),
-                2,
+                0,
             );
             assertEquals(await panel.getByRole("radio").count(), 0);
 
@@ -522,7 +522,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
     );
 
     await t.step(
-        "New note targets follow the selected tree node, never pin to home",
+        "New note targets follow the open note or folder quick-create, never pin to home",
         async () => {
             const notebook = await apiRequest<{ id: string }>(
                 page,
@@ -537,28 +537,37 @@ Deno.test("production documents library workspace contracts", async (t) => {
                 '[data-notes-sidebar] [data-notes-action="create"]',
             );
             const tree = panel.locator("[data-notes-tree]");
-            const saveNew = async (text: string) => {
-                await create.click();
+            const saveNew = async (
+                trigger: Locator,
+                text: string,
+            ) => {
+                await trigger.click();
                 const response = waitForDocCreate();
                 await titleBox.fill(text);
                 return (await (await response).json()).data as DocumentDto;
             };
 
             // e2e-copy-ok: dynamic fixture entity text
-            await tree.getByRole("treeitem", {
+            const targetFolder = tree.getByRole("treeitem", {
                 name: "创建目标笔记本",
                 exact: true,
-            }).click();
-            await expectTooltip(create, "在“创建目标笔记本”中新建文档");
-            const inNotebook = await saveNew("笔记本目标");
+            });
+            await targetFolder.hover();
+            const inNotebook = await saveNew(
+                targetFolder.locator(
+                    '[data-notes-action="create-in-notebook"]',
+                ),
+                "笔记本目标",
+            );
             assertEquals(inNotebook.notebookId, notebook.id);
             assertEquals(inNotebook.isHomeFixed, false);
             // e2e-copy-ok: dynamic fixture entity text
             await tree.getByRole("treeitem", { name: "笔记本目标" }).waitFor();
+            await expectTooltip(create, "在“创建目标笔记本”中新建文档");
 
             await openNoteRows(page);
             await expectTooltip(create, "新建文档");
-            const recent = await saveNew("最近目标");
+            const recent = await saveNew(create, "最近目标");
             assertEquals(recent.notebookId, null);
             assertEquals(recent.isHomeFixed, false);
             await row(recent.id).waitFor();

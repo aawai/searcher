@@ -40,13 +40,18 @@ export interface DocumentSession {
     setComposing(composing: boolean): void;
     save(origin?: "autosave" | "manual"): Promise<boolean>;
     updatePresentation(
-        change: { isHomeFixed?: boolean; kind?: "doc" | "snippet" },
+        change: {
+            isFavorite?: boolean;
+            isHomeFixed?: boolean;
+            kind?: "doc" | "snippet";
+        },
     ): Promise<boolean>;
     applyDraft(): void;
     discardDraft(): Promise<void>;
     resolveConflict(choice: "server" | "local" | "new"): Promise<string | null>;
     listVersions(): Promise<DocumentVersionDto[]>;
     restoreVersion(version: number): Promise<boolean>;
+    trash(): Promise<boolean>;
     destroy(): Promise<void>;
 }
 export interface DocumentSessionOptions {
