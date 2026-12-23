@@ -4,6 +4,7 @@ import { deriveWallpaperAccent } from "../design-system/wallpaper-accent.ts";
 import {
     applyFirstFrameWallpaperAccent,
     applyStoredFirstFrame,
+    applyStyleAttributes,
     clearFirstFrameUser,
     compactWallpaperAccent,
     type FirstFrameUser,
@@ -49,7 +50,8 @@ const DEFAULT_GUEST_FRAME = {
     theme: "system",
     accent: "wallpaper",
     shape: "rounded",
-    glassIntensity: "regular",
+    glassIntensity: "clear",
+    visualStyle: "standard",
     tabIcon: "editorial",
 };
 
@@ -71,6 +73,7 @@ Deno.test("First frame: each owner paints its own snapshot and the last confirme
             accent: "rose",
             shape: "pill",
             glassIntensity: "off",
+            visualStyle: "vivid",
             tabIcon: "keycap",
         }),
     );
@@ -82,8 +85,9 @@ Deno.test("First frame: each owner paints its own snapshot and the last confirme
     assertEquals(readFirstFrame(storage, "user-a"), {
         theme: "light",
         accent: "rose",
-        shape: "pill",
+        shape: "rounded",
         glassIntensity: "off",
+        visualStyle: "vivid",
         tabIcon: "keycap",
     });
     assertEquals(
@@ -160,7 +164,7 @@ Deno.test("First frame: compact wallpaper accent persists per owner (<350B), sur
         }),
     );
     const saved = readFirstFrame(storage, "user-a");
-    assertEquals(saved.shape, "pill");
+    assertEquals(saved.shape, "rounded");
     assertEquals(saved.wallpaperAccent, compact);
 
     // Owner isolation: other owners do not inherit user-a's wallpaper accent.
@@ -187,7 +191,8 @@ Deno.test("First frame: applyStoredFirstFrame paints --wallpaper-accent* synchro
         theme: "dark",
         accent: "wallpaper",
         shape: "rounded",
-        glassIntensity: "regular",
+        glassIntensity: "clear",
+        visualStyle: "standard",
         tabIcon: "editorial",
         wallpaperAccent: sample,
     });
@@ -402,4 +407,31 @@ Deno.test("First frame user: allowlists display fields, rejects invalid payloads
     });
     clearFirstFrameUser(storage);
     assertEquals(readFirstFrameUser(storage), null);
+});
+
+Deno.test("First frame: applyStyleAttributes keeps data-visual-style=vivid orthogonal to high contrast", () => {
+    const win = new Window();
+    try {
+        const doc = win.document as unknown as Document;
+        const root = doc.documentElement;
+        root.dataset.contrast = "more";
+        applyStyleAttributes(root, {
+            accent: "rose",
+            shape: "rounded",
+            glassIntensity: "clear",
+            visualStyle: "vivid",
+        });
+        assertEquals(root.dataset.visualStyle, "vivid");
+        assertEquals(root.dataset.contrast, "more");
+
+        applyStyleAttributes(root, {
+            accent: "rose",
+            shape: "rounded",
+            glassIntensity: "clear",
+            visualStyle: "standard",
+        });
+        assertEquals(root.dataset.visualStyle, undefined);
+    } finally {
+        win.close();
+    }
 });

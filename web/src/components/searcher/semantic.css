@@ -763,6 +763,9 @@
     flex-shrink: 0;
     opacity: 0.78;
 }
+[data-slot="radio-group"][data-variant="segmented"].appearance-picker-style {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 [data-slot="radio-group"][data-variant="segmented"].appearance-picker-dark-mode {
     width: 100%;
     min-width: 0;
@@ -1484,6 +1487,13 @@
         &:focus-visible {
             outline-color: CanvasText;
         }
+    }
+}
+
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] .appearance-picker-contrast-btn {
+        border: 1.5px solid var(--vivid-ink-border);
+        box-shadow: var(--vivid-shadow-sm);
     }
 }
 

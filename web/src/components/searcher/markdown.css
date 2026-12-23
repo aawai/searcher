@@ -320,3 +320,16 @@
         border-bottom-color: CanvasText;
     }
 }
+
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] .markdown {
+        blockquote {
+            border-left: 4px solid var(--accent);
+            color: var(--foreground);
+        }
+        pre:not(.ask-codeblock__pre) {
+            border: 2px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-sm);
+        }
+    }
+}

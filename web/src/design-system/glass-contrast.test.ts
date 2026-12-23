@@ -31,7 +31,7 @@ const OPAQUE_SURFACES = [
     "--surface-soft",
 ] as const;
 const STATUS_BANNER_TONES = ["info", "error", "warning", "success"] as const;
-const GLASS_TIERS = ["off", "soft", "regular", "clear"] as const;
+const GLASS_TIERS = ["off", "clear"] as const;
 
 function resolveColorValue(tokens: Map<string, string>, expr: string): Rgb {
     const trimmed = expr.trim();
@@ -191,14 +191,6 @@ Deno.test("glass tiers form a monotonic, clearly separated progression with tran
     assert(tiers.clear.topWhiteLightPct <= 30);
 
     assert(tiers.off.blurLight === 0 && tiers.off.blurDark === 0);
-    assert(
-        tiers.soft.blurLight > tiers.regular.blurLight &&
-            tiers.regular.blurLight > tiers.clear.blurLight,
-    );
-    assert(
-        tiers.soft.blurDark > tiers.regular.blurDark &&
-            tiers.regular.blurDark > tiers.clear.blurDark,
-    );
     assert(tiers.clear.blurLight <= 8 && tiers.clear.blurDark <= 8);
 
     for (const tier of GLASS_TIERS) {

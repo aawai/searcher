@@ -628,6 +628,7 @@ function Layout() {
                         <AppearancePicker
                             theme={appearance.theme}
                             resolvedScheme={resolvedScheme}
+                            visualStyle={appearance.visualStyle}
                             accent={appearance.accent}
                             botanicalScene={appearance.botanicalScene}
                             wallpaper={appearance.wallpaper}
@@ -639,6 +640,8 @@ function Layout() {
                             historyOwnerKey={user?.id ?? null}
                             onThemeChange={(theme) =>
                                 void setAppearance({ theme })}
+                            onVisualStyleChange={(visualStyle) =>
+                                void setAppearance({ visualStyle })}
                             onAccentChange={(accent) =>
                                 void setAppearance({ accent })}
                             onBotanicalSceneChange={(botanicalScene) =>

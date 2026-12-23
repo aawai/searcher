@@ -1,16 +1,24 @@
 import type {
     AccentPreference,
     DarkWallpaperMode,
-    GlassIntensity,
 } from "@shared/contracts.ts";
 import type { BotanicalSpecies } from "@shared/wallpaper.ts";
+import type {
+    UiGlassIntensity,
+    VisualStyle,
+} from "../../app/appearance-first-frame.ts";
 
-export type AppearancePresetId = "xuan-ink" | "cold-porcelain" | "pure-solid";
+export type AppearancePresetId =
+    | "xuan-ink"
+    | "vivid-contrast"
+    | "cold-porcelain"
+    | "pure-solid";
 
 export interface AppearancePresetFields {
     readonly accent: AccentPreference;
     readonly botanicalScene: BotanicalSpecies | null;
-    readonly glassIntensity: GlassIntensity;
+    readonly glassIntensity: UiGlassIntensity;
+    readonly visualStyle: VisualStyle;
 }
 
 export interface AppearancePresetSwatch {
@@ -38,7 +46,7 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
     {
         id: "xuan-ink",
         label: "水墨节气",
-        subtitle: "节气 · 墨蓝 · 磨砂",
+        subtitle: "节气 · 墨蓝 · 通透",
         swatches: {
             light: {
                 canvas: "#F4F4F6",
@@ -54,13 +62,37 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
         fields: {
             accent: "wallpaper",
             botanicalScene: "auto",
-            glassIntensity: "regular",
+            glassIntensity: "clear",
+            visualStyle: "standard",
+        },
+    },
+    {
+        id: "vivid-contrast",
+        label: "鲜明撞色",
+        subtitle: "硬边 · 双墨 · 复古印刷",
+        swatches: {
+            light: {
+                canvas: "#F5F5F3",
+                secondary: "#F59E0B",
+                accent: "#BE123C",
+            },
+            dark: {
+                canvas: "#0E0F13",
+                secondary: "#F59E0B",
+                accent: "#FB7185",
+            },
+        },
+        fields: {
+            accent: "rose",
+            botanicalScene: null,
+            glassIntensity: "clear",
+            visualStyle: "vivid",
         },
     },
     {
         id: "cold-porcelain",
         label: "极简冷瓷",
-        subtitle: "素底 · 无彩 · 雾面",
+        subtitle: "素底 · 无彩 · 通透",
         swatches: {
             light: {
                 canvas: "#FFFFFF",
@@ -76,7 +108,8 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
         fields: {
             accent: "mono",
             botanicalScene: null,
-            glassIntensity: "soft",
+            glassIntensity: "clear",
+            visualStyle: "standard",
         },
     },
     {
@@ -99,6 +132,7 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
             accent: "wallpaper",
             botanicalScene: null,
             glassIntensity: "off",
+            visualStyle: "standard",
         },
     },
 ];
@@ -106,7 +140,8 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
 export type AppearancePresetMatchable = {
     accent: AccentPreference;
     botanicalScene: BotanicalSpecies | null;
-    glassIntensity: GlassIntensity;
+    glassIntensity: UiGlassIntensity;
+    visualStyle: VisualStyle;
 };
 
 /**
@@ -125,7 +160,8 @@ export function matchAppearancePreset(
         if (
             appearance.accent === f.accent &&
             botanicalMatches &&
-            appearance.glassIntensity === f.glassIntensity
+            appearance.glassIntensity === f.glassIntensity &&
+            appearance.visualStyle === f.visualStyle
         ) {
             return preset.id;
         }
@@ -135,8 +171,8 @@ export function matchAppearancePreset(
 
 /**
  * Builds a non-destructive appearance patch that only touches accent,
- * botanical scene, and glass intensity. Never touches theme, shape,
- * darkWallpaperMode, or custom wallpapers.
+ * botanical scene, glass intensity, and visual style. Never touches theme,
+ * shape, darkWallpaperMode, or custom wallpapers.
  */
 export function applyAppearancePresetPatch(
     preset: AppearancePreset,
@@ -150,6 +186,7 @@ export function applyAppearancePresetPatch(
         accent: preset.fields.accent,
         botanicalScene,
         glassIntensity: preset.fields.glassIntensity,
+        visualStyle: preset.fields.visualStyle,
     };
 }
 

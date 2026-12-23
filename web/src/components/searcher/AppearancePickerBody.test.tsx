@@ -6,6 +6,7 @@ import type {
     ThemeId,
 } from "@shared/contracts.ts";
 import type { BotanicalSpecies } from "@shared/wallpaper.ts";
+import type { VisualStyle } from "../../app/appearance-first-frame.ts";
 import { withUi } from "../ui/test-helpers.ts";
 import { EscapeLayerProvider } from "../ui/escape-layer-stack.tsx";
 import { Popover, PopoverContent } from "../ui/popover.tsx";
@@ -16,12 +17,14 @@ function renderPicker(
     overrides?: Partial<{
         theme: ThemeId;
         resolvedScheme: "light" | "dark";
+        visualStyle: VisualStyle;
         accent: AccentPreference;
         botanicalScene: BotanicalSpecies | null;
         wallpaper: string;
         darkWallpaperMode: DarkWallpaperMode;
         darkWallpaper: string;
         onThemeChange: (next: ThemeId) => void;
+        onVisualStyleChange: (next: VisualStyle) => void;
         onAccentChange: (next: AccentPreference) => void;
         onBotanicalSceneChange: (next: BotanicalSpecies | null) => void;
         onDarkWallpaperModeChange: (next: DarkWallpaperMode) => void;
@@ -37,6 +40,7 @@ function renderPicker(
                             theme={overrides?.theme ?? "light"}
                             resolvedScheme={overrides?.resolvedScheme ??
                                 "light"}
+                            visualStyle={overrides?.visualStyle ?? "standard"}
                             accent={overrides?.accent ?? "wallpaper"}
                             botanicalScene={overrides?.botanicalScene ===
                                     undefined
@@ -51,6 +55,8 @@ function renderPicker(
                             historyOwnerKey={null}
                             onThemeChange={overrides?.onThemeChange ??
                                 (() => {})}
+                            onVisualStyleChange={overrides
+                                ?.onVisualStyleChange ?? (() => {})}
                             onAccentChange={overrides?.onAccentChange ??
                                 (() => {})}
                             onBotanicalSceneChange={overrides
@@ -269,23 +275,32 @@ Deno.test("AppearancePickerBody hides dark wallpaper strategy without wallpaper 
     );
 });
 
-Deno.test("AppearancePickerBody supports orthogonal high-contrast toggle and preserves contrast when switching light/dark", async () => {
+Deno.test("AppearancePickerBody supports orthogonal visual styles (standard / vivid) and independent high-contrast toggle", async () => {
     await withSafeDispatchEvent(() =>
         withUi(async ({ document, render, actFlush }) => {
             const themes: ThemeId[] = [];
+            const styles: VisualStyle[] = [];
             await render(
                 renderPicker({
                     theme: "high-contrast-dark",
                     resolvedScheme: "dark",
+                    visualStyle: "vivid",
                     onThemeChange: (next) => themes.push(next),
+                    onVisualStyleChange: (next) => styles.push(next),
                 }),
                 20,
             );
 
-            const contrastBtn = document.body.querySelector<HTMLButtonElement>(
+            const styleOptions = document.body.querySelectorAll<HTMLElement>(
+                "[data-picker-style]",
+            );
+            assertEquals(styleOptions.length, 2);
+            assertEquals(styleOptions[0].getAttribute("aria-checked"), "false");
+            assertEquals(styleOptions[1].getAttribute("aria-checked"), "true");
+
+            const contrastBtn = document.body.querySelector<HTMLElement>(
                 "[data-picker-high-contrast]",
             );
-            assertEquals(Boolean(contrastBtn), true);
             assertEquals(contrastBtn?.getAttribute("aria-pressed"), "true");
 
             const modes = document.body.querySelectorAll<HTMLElement>(
@@ -304,50 +319,54 @@ Deno.test("AppearancePickerBody supports orthogonal high-contrast toggle and pre
             await actFlush(() => {
                 modes[0].click();
             }, 10);
-            // Clicking contrast toggle turns high contrast off to resolved scheme
+            // Switching visual style never modifies theme / high contrast
             await actFlush(() => {
-                contrastBtn?.click();
+                styleOptions[0].click();
             }, 10);
             assertEquals(themes, [
                 "high-contrast-light",
                 "system",
-                "dark",
             ]);
+            assertEquals(styles, ["standard"]);
 
-            // When in standard mode (system resolved light), contrast toggle enables high-contrast-light
-            // and immediately toggling it off returns to "system".
+            // Turning high contrast on from system preserves vivid style and returns to system on toggle off
             themes.length = 0;
+            styles.length = 0;
             await render(
                 renderPicker({
                     theme: "system",
                     resolvedScheme: "light",
+                    visualStyle: "vivid",
                     onThemeChange: (next) => themes.push(next),
+                    onVisualStyleChange: (next) => styles.push(next),
                 }),
                 20,
             );
-            const contrastOff = document.body.querySelector<HTMLButtonElement>(
-                "[data-picker-high-contrast]",
-            );
-            assertEquals(contrastOff?.getAttribute("aria-pressed"), "false");
             await actFlush(() => {
-                contrastOff?.click();
+                document.body.querySelector<HTMLElement>(
+                    "[data-picker-high-contrast]",
+                )?.click();
             }, 10);
             assertEquals(themes, ["high-contrast-light"]);
+            assertEquals(styles, []);
 
             await render(
                 renderPicker({
                     theme: "high-contrast-light",
                     resolvedScheme: "light",
+                    visualStyle: "vivid",
                     onThemeChange: (next) => themes.push(next),
+                    onVisualStyleChange: (next) => styles.push(next),
                 }),
                 20,
             );
             await actFlush(() => {
-                document.body.querySelector<HTMLButtonElement>(
+                document.body.querySelector<HTMLElement>(
                     "[data-picker-high-contrast]",
                 )?.click();
             }, 10);
             assertEquals(themes, ["high-contrast-light", "system"]);
+            assertEquals(styles, []);
 
             // Turning on from system, switching mode manually, then turning off stays on that scheme
             themes.length = 0;
@@ -355,12 +374,14 @@ Deno.test("AppearancePickerBody supports orthogonal high-contrast toggle and pre
                 renderPicker({
                     theme: "system",
                     resolvedScheme: "light",
+                    visualStyle: "vivid",
                     onThemeChange: (next) => themes.push(next),
+                    onVisualStyleChange: (next) => styles.push(next),
                 }),
                 20,
             );
             await actFlush(() => {
-                document.body.querySelector<HTMLButtonElement>(
+                document.body.querySelector<HTMLElement>(
                     "[data-picker-high-contrast]",
                 )?.click();
             }, 10);
@@ -368,7 +389,9 @@ Deno.test("AppearancePickerBody supports orthogonal high-contrast toggle and pre
                 renderPicker({
                     theme: "high-contrast-light",
                     resolvedScheme: "light",
+                    visualStyle: "vivid",
                     onThemeChange: (next) => themes.push(next),
+                    onVisualStyleChange: (next) => styles.push(next),
                 }),
                 20,
             );
@@ -381,12 +404,14 @@ Deno.test("AppearancePickerBody supports orthogonal high-contrast toggle and pre
                 renderPicker({
                     theme: "high-contrast-dark",
                     resolvedScheme: "dark",
+                    visualStyle: "vivid",
                     onThemeChange: (next) => themes.push(next),
+                    onVisualStyleChange: (next) => styles.push(next),
                 }),
                 20,
             );
             await actFlush(() => {
-                document.body.querySelector<HTMLButtonElement>(
+                document.body.querySelector<HTMLElement>(
                     "[data-picker-high-contrast]",
                 )?.click();
             }, 10);
@@ -395,6 +420,7 @@ Deno.test("AppearancePickerBody supports orthogonal high-contrast toggle and pre
                 "high-contrast-dark",
                 "dark",
             ]);
+            assertEquals(styles, []);
         })
     );
 });

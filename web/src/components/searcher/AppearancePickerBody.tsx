@@ -1,13 +1,6 @@
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-    ChevronRight,
-    Contrast,
-    ImageOff,
-    Monitor,
-    Moon,
-    Sun,
-} from "lucide-react";
+import { ChevronRight, Contrast, ImageOff, Monitor, Moon, Sun } from "lucide-react";
 import {
     type AccentPreference,
     type DarkWallpaperMode,
@@ -16,6 +9,7 @@ import {
 } from "@shared/contracts.ts";
 import type { BotanicalSpecies } from "@shared/wallpaper.ts";
 import { wallpaperPresentation } from "@shared/wallpaper-presentation.ts";
+import type { VisualStyle } from "../../app/appearance-first-frame.ts";
 import { routes } from "../../app/routes.ts";
 import {
     type ColorScheme,
@@ -50,6 +44,7 @@ export interface AppearancePickerBodyProps {
     open: boolean;
     theme: ThemeId;
     resolvedScheme: ColorScheme;
+    visualStyle: VisualStyle;
     accent: AccentPreference;
     botanicalScene: BotanicalSpecies | null;
     wallpaper: string;
@@ -60,6 +55,7 @@ export interface AppearancePickerBodyProps {
     historyOwnerKey: string | null;
     maxHeightSourceRef?: RefObject<HTMLElement | null>;
     onThemeChange: (next: ThemeId) => void;
+    onVisualStyleChange: (next: VisualStyle) => void;
     onAccentChange: (next: AccentPreference) => void;
     onBotanicalSceneChange: (next: BotanicalSpecies | null) => void;
     onWallpaperChange: (next: {
@@ -80,10 +76,16 @@ const MODE_CHOICES = [
     ["dark", "深色", Moon],
 ] as const;
 
+const VISUAL_STYLE_CHOICES = [
+    ["standard", "标准"],
+    ["vivid", "鲜明撞色"],
+] as const;
+
 export default function AppearancePickerBody({
     open,
     theme,
     resolvedScheme,
+    visualStyle,
     accent,
     botanicalScene,
     wallpaper,
@@ -94,6 +96,7 @@ export default function AppearancePickerBody({
     historyOwnerKey,
     maxHeightSourceRef,
     onThemeChange,
+    onVisualStyleChange,
     onAccentChange,
     onBotanicalSceneChange,
     onWallpaperChange,
@@ -264,33 +267,35 @@ export default function AppearancePickerBody({
                                 type="button"
                                 className="appearance-picker-contrast-btn"
                                 data-picker-high-contrast=""
+                                aria-label="高对比度"
                                 aria-pressed={highContrast}
-                                aria-label={highContrast
-                                    ? "关闭高对比"
-                                    : "高对比"}
-                                title={highContrast ? "关闭高对比" : "高对比"}
+                                title="高对比度"
                                 onClick={(event) => {
-                                    let nextTheme: ThemeId;
-                                    if (!highContrast) {
-                                        returnToSystemRef.current =
-                                            theme === "system";
-                                        nextTheme = resolvedScheme === "dark"
-                                            ? "high-contrast-dark"
-                                            : "high-contrast-light";
-                                    } else {
+                                    const origin = event.currentTarget;
+                                    if (highContrast) {
                                         const shouldReturnToSystem =
                                             returnToSystemRef.current;
                                         returnToSystemRef.current = false;
-                                        nextTheme = shouldReturnToSystem
-                                            ? "system"
-                                            : (resolvedScheme === "dark"
-                                                ? "dark"
-                                                : "light");
+                                        const nextTheme: ThemeId =
+                                            shouldReturnToSystem
+                                                ? "system"
+                                                : resolvedScheme;
+                                        void runThemeIrisTransition(
+                                            origin,
+                                            () => onThemeChange(nextTheme),
+                                        );
+                                    } else {
+                                        returnToSystemRef.current =
+                                            theme === "system";
+                                        const nextTheme: ThemeId =
+                                            resolvedScheme === "dark"
+                                                ? "high-contrast-dark"
+                                                : "high-contrast-light";
+                                        void runThemeIrisTransition(
+                                            origin,
+                                            () => onThemeChange(nextTheme),
+                                        );
                                     }
-                                    void runThemeIrisTransition(
-                                        event.currentTarget,
-                                        () => onThemeChange(nextTheme),
-                                    );
                                 }}
                             >
                                 <Contrast
@@ -300,6 +305,37 @@ export default function AppearancePickerBody({
                                 />
                             </button>
                         </div>
+                    </section>
+                    <section className="appearance-picker-section">
+                        <p
+                            className="appearance-picker-heading"
+                            aria-hidden="true"
+                        >
+                            视觉风格
+                        </p>
+                        <RadioGroup
+                            variant="segmented"
+                            className="appearance-picker-mode appearance-picker-style"
+                            value={visualStyle}
+                            onValueChange={(next) => {
+                                const targetStyle: VisualStyle =
+                                    next === "vivid" ? "vivid" : "standard";
+                                if (targetStyle !== visualStyle) {
+                                    onVisualStyleChange(targetStyle);
+                                }
+                            }}
+                            aria-label="视觉风格"
+                        >
+                            {VISUAL_STYLE_CHOICES.map(([id, label]) => (
+                                <RadioGroupItem
+                                    key={id}
+                                    value={id}
+                                    data-picker-style={id}
+                                >
+                                    <span>{label}</span>
+                                </RadioGroupItem>
+                            ))}
+                        </RadioGroup>
                     </section>
                     <section className="appearance-picker-section">
                         <p

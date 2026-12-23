@@ -87,9 +87,12 @@
 }
 
 @media (forced-colors: none) {
+    ::selection {
+        background: var(--accent-selection-bg);
+    }
     [data-theme="dark"]:not([data-contrast="more"]) .button--primary:is(:disabled, [data-disabled]) {
         opacity: 1;
-        background: color-mix(in srgb, var(--accent) 24%, var(--surface-soft));
+        background: var(--accent-disabled-bg);
         color: color-mix(in srgb, var(--foreground) 76%, transparent);
     }
 }

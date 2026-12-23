@@ -77,9 +77,7 @@ import {
 import "./design-lab.css";
 
 const GLASS_TIERS = [
-    ["off", "关闭"],
-    ["soft", "雾面"],
-    ["regular", "磨砂"],
+    ["off", "实色"],
     ["clear", "通透"],
 ] as const;
 

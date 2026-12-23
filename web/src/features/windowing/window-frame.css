@@ -394,6 +394,14 @@
             border-color: rgb(255 255 255 / 0.07);
         }
     }
+    [data-visual-style="vivid"] .window-frame:not(:has([data-window-fullscreen])) {
+        border: 1px solid var(--vivid-ink-border);
+        box-shadow: 0 0 0 1px var(--vivid-ink-border), var(--vivid-shadow-accent-lg);
+        &[data-active="false"] {
+            border-color: var(--vivid-ink-border);
+            box-shadow: 0 0 0 1px var(--vivid-ink-border), var(--shadow-l2-framed);
+        }
+    }
 }
 @media (forced-colors: active) {
     .window-frame {
