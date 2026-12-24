@@ -136,7 +136,25 @@ try {
         );
         code = 0;
     } else {
-        code = await run("build", ["task", "build"]);
+        if (options.skipBuild) {
+            timings.buildSkipped = true;
+            timings.buildSeconds = 0;
+            const distIndex = await Deno.stat("web/dist/index.html").catch(
+                () => null,
+            );
+            if (!distIndex?.isFile) {
+                console.error(
+                    '--skip-build requires an existing web/dist/index.html build. Run "deno task build" or "deno task check:bundle" first.',
+                );
+                timings.buildExitCode = 1;
+                code = 1;
+            } else {
+                timings.buildExitCode = 0;
+                code = 0;
+            }
+        } else {
+            code = await run("build", ["task", "build"]);
+        }
         if (code === 0) {
             code = await run("test", [
                 "test",
