@@ -53,12 +53,12 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
 
 - **强调色应用标准与四象限正交视觉架构（明暗 × 四套视觉风格 × 高对比度）**：
   - 主题分文件落位在 `web/src/design-system/tokens.css`（基线与跨风格语义 Token：`--font-style-display`、`--style-frame-l1..l3`、`--style-motion-press`）与 `web/src/design-system/themes/{vivid,nocturne,retro}.css`（由 `global.css` 按序引入）。
-  - 玻璃档位精简为 **2 态**：**通透**（`data-glass="clear"`，默认）与**实色**（`data-glass="off"`）。`standard` 与 `nocturne` 支持用户自由切换通透/实色；实色零模糊风格（`vivid` 与 `retro`）由 `isOpaqueVisualStyle()` 统一派生 `data-visual-opaque="true"` 写入 `<html>`，自动锁定全站 `backdrop-filter: none`、移动端 Dock 圆角并禁用设置页通透玻璃开关。
+  - 玻璃档位精简为 **2 态**：**通透**（`data-glass="clear"`，默认）与**实色**（`data-glass="off"`）。仅 `standard` 支持用户自由切换通透/实色（独占现代通透毛玻璃气质）；实色零模糊风格（`vivid`、`nocturne` 与 `retro`）由 `isOpaqueVisualStyle()` 统一派生 `data-visual-opaque="true"` 写入 `<html>`，自动锁定全站 `backdrop-filter: none` 并禁用设置页通透玻璃开关。
   - 三轴完全正交叠加于 `<html>` 根节点：
     1. **明暗模式**：`data-theme="light" | "dark"`（系统 / 浅色 / 深色）
-    2. **视觉风格（四象限）**：默认无属性（`standard` 现代通透）/ `data-visual-style="vivid"`（鲜明撞色 · 孔版双墨）/ `data-visual-style="nocturne"`（静谧暗房 · 银盐胶片）/ `data-visual-style="retro"`（复古掌机 · HD-2D 精修像素）
+    2. **视觉风格（四象限）**：默认无属性（`standard` 现代通透）/ `data-visual-style="vivid"`（鲜明撞色 · 孔版双墨）/ `data-visual-style="nocturne"`（银盐画册 · 出版物装帧）/ `data-visual-style="retro"`（点阵掌机 · 单色液晶）
     3. **高对比度**：`data-contrast="more"`（独立无障碍开关，叠加在当前所选视觉风格之上，保留各风格几何骨架/字族，强制纯白/纯黑画布、`7:1` `--accent-hc` 与高对比边）
-  - **顶层 4 张四象限旗舰预设与入口收口**：设置页收敛为 2×2 四张旗舰氛围预设卡（`xuan-ink` / `vivid-contrast` / `film-nocturne` / `retro-handheld`），原 `cold-porcelain` / `pure-solid` 退回正交自由组合；顶栏快捷 Popover 使用 2 字紧凑标签（`标准` / `撞色` / `暗房` / `掌机` + 完整 `aria-label`）保障 `390px` 单行零折行；`web/src/pwa/theme-color.ts` 提供四风格 × 浅/深查表（零 `getComputedStyle`），`wallpaper-accent.ts` 纳入 `tintedSurface` 保证壁纸派生色在暖纸/奶油/靛蓝底上满足 WCAG AA。
+  - **顶层 4 张四象限旗舰预设与入口收口**：设置页收敛为 2×2 四张旗舰氛围预设卡（`xuan-ink` / `vivid-contrast` / `film-nocturne` / `retro-handheld`），缩略色块各自呈现材质骨架特征；顶栏快捷 Popover 使用 2 字紧凑标签（`标准` / `撞色` / `画册` / `掌机` + 完整 `aria-label`）保障 `390px` 单行零折行；`web/src/pwa/theme-color.ts` 提供四风格 × 浅/深查表（零 `getComputedStyle`），`wallpaper-accent.ts` 纳入 `tintedSurface` 保证壁纸派生色在暖纸/灰绿液晶/炭黑底上满足 WCAG AA。
 
   | 层级 | Token / 范围 | 允许场景（白名单） | 禁区 |
   | :--- | :--- | :--- | :--- |
@@ -80,15 +80,15 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
   | `mono` | `#18181B` / `#F4F4F5` | `#FFFFFF` / `#09090B` | `#FACC15`（单墨瑞士印刷特例） | `#FACC15` | `#18181B` |
   | `wallpaper` | `light-dark(--wallpaper-accent-light, --wallpaper-accent-dark)` | `light-dark(--wallpaper-accent-foreground-light, --wallpaper-accent-foreground-dark)` | `--wallpaper-accent-dark` | `#F59E0B` | `#18181B` |
 
-  **静谧暗房（`nocturne` · `themes/nocturne.css`）核心规范**：
-  - **银盐暖纸 × 静谧暗房**：浅色画布 `#EFECE6` / 卡片 `#F7F4EE` / 凹槽 `#E5E0D6` / 浮层 `#FCF9F4` / 阅读相纸 `#FBF8F2`；深色画布 `#12100F` / 卡片 `#1E1B18` / 凹槽 `#292521` / 浮层 `#26221E` / 台面 `#1C1916`；保留极柔雾面玻璃（`blur(18px) saturate(1.12)`，窗壳 `84%/86%` 填充，仍受玻璃开关控制）。
-  - **标志性细节**：安全灯高光丝线（深色 `inset 0 1px 0 rgb(255 214 165 / 0.13)`）；接触印相编号版式（`tabular-nums` + `0.04–0.06em` 字距）；窗口阅读面零颗粒、仅无壁纸画布叠加 35mm 细颗粒与轻柔暗角；慢呼吸动效 `240–260ms cubic-bezier(0.22, 1, 0.36, 1)`；按需加载 `Newsreader Variable` Latin 单切片（`57K`，`size-adjust: 103%`，正文严守无衬线）；插画切为棕褐银盐墨 / 深色象牙线稿 + 柔琥珀套印。
-  - **7 组低眩光胶片强调色（浅 / 暗，反白字 `#FAF7F2` / `#12100F`）**：`blue` `#2E5384` / `#7EA8DC`、`teal` `#1F6B64` / `#5CB8AD`、`violet` `#60408F` / `#B296E0`、**`orange`（默认）`#A8521E` / `#E5985A`**、`rose` `#9E2F44` / `#E37B8E`、`mono` `#2A2520` / `#E5DDD1`、`wallpaper`（继承壁纸派生色 + AA 兜底）。
+  **银盐画册（`nocturne` · `themes/nocturne.css`）核心规范**：
+  - **暖麻台面 × 银盐象牙相纸 / 暗室黑纸**：浅色画布 `#E8E2D7` / 相纸 `#FAF7F1` / 凹槽 `#E2DBD0` / 浮层 `#FDFBF7` / 阅读纸 `#FBF8F2`；深色画布 `#110F0E` / 卡片 `#1A1715` / 凹槽 `#25211D` / 浮层 `#211D1A` / 阅读纸 `#181513`；`data-visual-opaque="true"` 强制 100% 实色零模糊。
+  - **标志性细节**：「外装帧、内横线」出版物原则——L3 窗口/弹窗/命令面板与文档纸使用 `1px` 外墨线 + 内缩 `3px` 发丝内框 + 极收紧贴地微影（防叠窗粘连），窗口内部卡片/设置组去封闭外框改为顶/底出版物横线；`2–3px` 压痕裁切角；深色顶缘 `1px` 暖红琥珀安全灯丝光；扁平纸签双细线 Dock（激活项去底色仅留强调色图标与边线）；AI 用户提问为书边批注卡；标题统一 `Newsreader Variable` + `Noto Serif SC 600`（正文严守无衬线零颗粒）；`svg.lucide` 纤细 `stroke-width: 1.35`；照片壁纸物理显影融入棉纸/暗室底色（不改原图）；预设 `film-nocturne` 默认纯银盐画布（`botanicalScene: null`）。
+  - **6 组低眩光胶片强调色（浅 / 暗，反白字 `#FAF7F1` / `#110F0E`）**：`blue` `#2E5384` / `#7EA8DC`、`teal` `#1F6B64` / `#5CB8AD`、`violet` `#60408F` / `#B296E0`、**`orange`（默认）`#A8521E` / `#E5985A`**、`rose` `#9E2F44` / `#E37B8E`、`mono` `#2A2520` / `#E5DDD1`、`wallpaper`（继承壁纸派生色 + AA 兜底）。
 
-  **复古掌机（`retro` · `themes/retro.css`）核心规范**：
-  - **奶油 LCD × 16-bit 靛蓝夜空**：浅色画布 `#E7E5D5` / 卡片 `#F3F1E4` / 凹槽 `#DBD8C4` / 浮层 `#F8F6EB` / 框线 `#252932`；深色画布 `#11162B` / 卡片 `#1D2649` / 凹槽 `#141B36` / 浮层 `#25305C` / 框线 `#96A8DE`；`data-visual-opaque="true"` 强制 100% 实色零模糊。
-  - **标志性细节**：大容器采用**无损 16-bit 双线像素框**（`border-radius: 0` + `2px` 外框 + `1px` 内亮边 + 像素底影，**严禁对带阴影/缩放手柄的容器施加 `clip-path`**）；控件使用 **3D 凸/凹 Bevel** + `steps(2, end)` 顿挫按压；激活窗口标题栏叠水平像素扫描线纹（非激活退隐）；命令面板与侧栏选中项配 `4×8px` RPG 像素锚点；`launcher.css` 显式重置 `corner-shape: round; border-radius: 0`；除 `.user-avatar-badge` 与 `.account-avatar` 圆形头像外全面收敛 `0–2px`（移动端 Dock `2px / 0px`）；按需加载 `Silkscreen` 400/700 Latin 单切片（`8.3K` + `7.4K`，`size-adjust: 86%`，纯拉丁数字/键帽/大日期用 `400` 保持清晰内孔，正文/长回答/笔记编辑器严守清晰 `--font-sans`）。
-  - **7 组 16-bit 掌机强调色（浅 / 暗，反白字 `#F8F6EB` / `#0E1326`，`mono` 为 `#F3F1E4` / `#11162B`）**：`blue` `#1E40AF` / `#6FA8FF`、**`teal`（默认）`#0E665E` / `#47D6C3`**、`violet` `#5B21B6` / `#B79CFF`、`orange` `#B03A0B` / `#FF9D4D`、`rose` `#AD143D` / `#FF7B9C`、`mono` `#1E2229` / `#EEF1FF`、`wallpaper`（继承壁纸派生色 + AA 兜底）。
+  **点阵掌机（`retro` · `themes/retro.css`）核心规范**：
+  - **Game Boy Pocket 暖灰绿液晶 × 骨白微磷炭屏**：浅色画布 `#D7DEC8` / 卡片 `#E2E8D5` / 凹槽 `#C9D2B8` / 浮层 `#EAF0DF` / 框线 `#1D2C20` / 反色 `#162218`↔`#E2E8D5`；深色画布 `#0D120F` / 卡片 `#131A16` / 凹槽 `#1B251F` / 浮层 `#17201B` / 框线 `#79A085` / 反色 `#DCEEE0`↔`#0D120F`；`data-visual-opaque="true"` 强制 100% 实色零模糊。
+  - **标志性细节**：9-slice SVG `border-image` **像素阶梯缺角**（零 `clip-path`，兼容缩放手柄与 `forced-colors`）；彻底移除右下实心黑块阴影，卡片/Dock/搜索框零外投影，仅 L3 窗口/弹窗/命令面板保留相位对齐 `4px` L 形 2×2 棋盘格抖动网点底影；1-bit 抖动网点收口于模态遮罩、非激活窗口标题栏、滑块/开关凹槽与引用竖条；**纯单色硬反色**选中行/Dock/主按钮/AI 提问框，用户 7 色仅点亮硬件电源 LED、焦点外框与关键微标；统一按需加载 `Fusion Pixel 12px Proportional SC`（OFL-1.1，单文件 `400` 字重，`font-synthesis-weight: none`，未启用零下载）主导中英混排标题，`Silkscreen` 仅用于纯拉丁/数字徽章；`svg.lucide` 切换方头锐角（`stroke-linecap: square; stroke-linejoin: miter`）；AI 与文档全屏沉浸（像素框 + 虚线分隔 + 框缘/工具栏微点阵，长正文底面保持纯色防频闪）；照片壁纸 `multiply / luminosity` 显影融入液晶底色。
+  - **6 组硬件 LED / 焦点框强调色（浅 / 暗，反白字 `#EEF4E6` / `#0A0F0C`，`mono` 为 `#E2E8D5` / `#0D120F`）**：`blue` `#1B4596` / `#78B2FF`、**`teal`（默认）`#0D5C54` / `#52DEC5`**、`violet` `#52249C` / `#BEA0FF`、`orange` `#9E350B` / `#FFA454`、`rose` `#9E143B` / `#FF85A5`、`mono` `#162218` / `#DCEEE0`、`wallpaper`（继承壁纸派生色 + AA 兜底）。
 
   **鲜明撞色 3 级边框/阴影阶梯、三层版式与机械触感规范**：
   - **边框/阴影阶梯**：**L1 静态分组容器**（`--vivid-frame-l1: 1.5px solid`，无阴影，如设置页大组外框、管理台次级容器）→ **L2 交互件与独立卡片**（`--vivid-frame-l2: 2px solid` + 浅色 `#18181B` / 暗色纯黑 `#000000` 实影，彻底去灰雾）→ **L3 顶级激活与焦点层**（`--vivid-frame-l3: 2px solid` + 浅色 `--accent` / 暗色 `--vivid-dark-shadow-accent` 电光强调色实影）。
@@ -96,15 +96,15 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
   - **三层印刷版式**：展示层 `--font-style-display`（`vivid`: `Space Grotesk Variable` 22K；`nocturne`: `Newsreader Variable` 57K；`retro`: `Silkscreen` 400/700 8.3K+7.4K，未激活风格零网络下载）、索引层 `--font-mono` + `tabular-nums`、阅读层 `--font-sans`（0% 染色污染）。
   - **同步策略**：`visualStyle`（`standard` / `vivid` / `nocturne` / `retro`）接入后端 `preferences` 表云同步（`drizzle/0059_worried_phalanx.sql`），并支持按设备独立启用「仅本设备生效」开关隔离外观、壁纸、刊头与 Dock 布局。
 
-  | 区域 | `standard`（默认） | `vivid`（鲜明撞色） | `nocturne`（静谧暗房） | `retro`（复古掌机） | `+ contrast="more"`（正交叠加） |
+  | 区域 | `standard`（默认） | `vivid`（鲜明撞色） | `nocturne`（银盐画册） | `retro`（点阵掌机） | `+ contrast="more"`（正交叠加） |
   | :--- | :--- | :--- | :--- | :--- | :--- |
-  | **画布与材质** | 通透玻璃或实色中性 `#F4F4F6` / `#0B0C10` | 100% 实色 `#F5F5F3` / `#0E0F13` + 纸纹点阵裁切标 | 柔雾暖玻璃 `#EFECE6` / `#12100F` + 画布 35mm 颗粒暗角 | 100% 实色 `#E7E5D5` / `#11162B` + 画布轻 LCD 点阵 | 纯白 `#FFFFFF` / 纯黑 `#000000`，去模糊去颗粒点阵，保留各风格几何骨架 |
-  | **AI 用户消息气泡** | `#FAFAFB` / `#1D1F28` + `1px` 细边 + `2.5px` 左竖条 | `--vivid-fill` + `2px` 硬框 + 硬影 | 暖相纸 `#FBF8F2` / `#24201C` + 细边左竖条 | 实心 `--accent` + `2px` 框 + 凸 Bevel | `--accent-hc`（`standard`/`nocturne` 维持柔和气泡，`vivid`/`retro` 维持实心硬框） |
-  | **Dock 激活态** | 中性轻灰底 + 强调色图标 + 侧边细条 | `--vivid-fill` + `1.5px` 硬框 + 硬影 | 暖雾高亮底 + 强调色图标 | 实心 `--accent` + 凸 Bevel + `2px` 框（移动端不击穿） | 高对比高亮 + 实体边框 |
-  | **侧栏与列表选中态** | 纯中性底 + 粗字与中性图标 | `--accent-soft` + `3px` 边条 + `1.5px` 内框硬影 | 柔雾中性底（暗房暖灰 `10%`） | `--accent-soft` + `2px` 内框 + `4×8px` RPG 锚点 | `2px` 高对比外框/强调边 |
-  | **Segmented / Tabs / 控件** | 中性白/深灰滑块 + 细影 | `--vivid-fill` 滑块 + `1.5px` 硬框 | 暖白/暖炭滑块 + 安全灯顶边 | 凹槽轨道 + 凸 Bevel 实心滑块 + `steps(2, end)` | `--accent-hc` + `--accent-foreground` |
-  | **输入框聚焦态** | 中性深灰边框 + 极浅中性微环 + `--accent` 光标 | `2px` 实体墨边 + 强调色硬影 | 暖褐/象牙边框 + 柔和安全灯微晕 | 凹槽内影 + `2px` 强调色外框 | `var(--ring)` 强边框与外环 |
-  | **代码块与阅读面** | 纯中性（0% 混色） | 纯中性底 + `2px` 硬框 + 辅墨语言角标 | 纯中性暖井 + 印相语言标；相纸面零颗粒 | 凹槽代码井 + `Silkscreen` 语言角标；正文无衬线 | 实色高对比中性 + 实体边框 |
+  | **画布与材质** | 通透玻璃或实色中性 `#F4F4F6` / `#0B0C10` | 100% 实色 `#F5F5F3` / `#0E0F13` + 纸纹点阵裁切标 | 100% 实色 `#E8E2D7` / `#110F0E` + 颗粒暗角 + 照片银盐显影 | 100% 实色 `#D7DEC8` / `#0D120F` + 液晶点阵 + 照片单色显影 | 纯白 `#FFFFFF` / 纯黑 `#000000`，去模糊去颗粒网点滤镜，保留各风格几何骨架 |
+  | **AI 用户消息气泡** | `#FAFAFB` / `#1D1F28` + `1px` 细边 + `2.5px` 左竖条 | `--vivid-fill` + `2px` 硬框 + 硬影 | 书边批注暖相纸 + `1px` 细边 + `2px` 左竖条 | 像素阶梯框 + 纯单色硬反色（零外影） | `standard`/`nocturne` 柔和气泡，`vivid` 实心，`retro` 黑白硬反色 |
+  | **Dock 激活态** | 中性轻灰底 + 强调色图标 + 侧边细条 | `--vivid-fill` + `1.5px` 硬框 + 硬影 | 扁平双细线纸签条 + 透明底 + 强调色图标与边线 | 像素阶梯框 + 整格硬反色 + 顶部 `2px` LED 条 | 高对比高亮 + 实体边框 |
+  | **侧栏与列表选中态** | 纯中性底 + 粗字与中性图标 | `--accent-soft` + `3px` 边条 + `1.5px` 内框硬影 | 极浅暖灰底 + `2px` 安全灯细左线 | 整行纯单色硬反色 + `▸` 像素光标 | `2px` 高对比外框/强调边 |
+  | **Segmented / Tabs / 控件** | 中性白/深灰滑块 + 细影 | `--vivid-fill` 滑块 + `1.5px` 硬框 | `1px` 墨线外框 + 纸签滑块（底 `2px` 强调丝线） | 像素双框 + 硬反色滑块 + 底 `2px` LED 条 | `--accent-hc` + `--accent-foreground` |
+  | **输入框聚焦态** | 中性深灰边框 + 极浅中性微环 + `--accent` 光标 | `2px` 实体墨边 + 强调色硬影 | 深墨细边（零光晕） | `2px` 硬件强调色外框 | `var(--ring)` 强边框与外环 |
+  | **代码块与阅读面** | 纯中性（0% 混色） | 纯中性底 + `2px` 硬框 + 辅墨语言角标 | 纯中性暖井 + 上下三线框；`Noto Serif SC 600` 标题、无衬线正文 | 像素框代码井 + 虚线顶栏；`Fusion Pixel SC` 标题、纯净无衬线正文 | 实色高对比中性 + 实体边框 |
 - **组件复用建议**：常规交互控件优先复用 `web/src/components/ui/`（ui-sdk primitives）与 `web/src/components/searcher/`（语义组件），避免重复实现基础弹窗、菜单、开关或表单逻辑。
 - **响应式断点**：`web/src/design-system/breakpoints.ts` 提供默认的窄/小/中/宽四档断点常量（`640` / `768` / `1024`）及指针能力媒体查询。
 - **代码卫生门禁**：`deno task check:ui` 执行防 bug、强调色边界与移动端密度卫生检查（`undefined-css-token`、`native-destructive-confirm`、`native-form-control`、`touch-hit-visual-bloat`、`touch-font-on-non-input`、`accent-on-neutral-surface`、`accent-raw-mix`、`semantic-accent-mismatch`）。

@@ -14,9 +14,9 @@ Deno.test("appearance presets are orthogonal to theme/shape/darkWallpaperMode an
     assertEquals(vivid.id, "vivid-contrast");
     assertEquals(vivid.label, "鲜明撞色");
     assertEquals(nocturne.id, "film-nocturne");
-    assertEquals(nocturne.label, "静谧暗房");
+    assertEquals(nocturne.label, "银盐画册");
     assertEquals(retro.id, "retro-handheld");
-    assertEquals(retro.label, "复古掌机");
+    assertEquals(retro.label, "点阵掌机");
 
     // Default state (theme: "system") matches xuan-ink
     assertEquals(
@@ -50,13 +50,13 @@ Deno.test("appearance presets are orthogonal to theme/shape/darkWallpaperMode an
     assertEquals(
         matchAppearancePreset({
             accent: "orange",
-            botanicalScene: "ginkgo",
+            botanicalScene: null,
             glassIntensity: "clear",
             visualStyle: "nocturne",
         }),
         "film-nocturne",
     );
-    // Any non-null botanical species still matches film-nocturne
+    // Adding a botanical scene deviates from pure silver-gelatin paper preset
     assertEquals(
         matchAppearancePreset({
             accent: "orange",
@@ -64,7 +64,7 @@ Deno.test("appearance presets are orthogonal to theme/shape/darkWallpaperMode an
             glassIntensity: "clear",
             visualStyle: "nocturne",
         }),
-        "film-nocturne",
+        null,
     );
     assertEquals(
         matchAppearancePreset({
@@ -129,14 +129,20 @@ Deno.test("appearance presets expose scheme-aware quadrant swatches", () => {
     assertEquals(vivid.swatches.dark.accent, "#FB7185");
     assertEquals(vivid.swatches.dark.secondary, "#F59E0B");
     assertEquals(vivid.subtitle, "硬边 · 双墨 · 复古印刷");
-    assertEquals(nocturne.swatches.light.canvas, "#EFECE6");
+    assertEquals(nocturne.subtitle, "棉纸 · 细线 · 宋体");
+    assertEquals(nocturne.swatches.light.canvas, "#E8E2D7");
+    assertEquals(nocturne.swatches.light.secondary, "#FAF7F1");
     assertEquals(nocturne.swatches.light.accent, "#A8521E");
-    assertEquals(nocturne.swatches.dark.canvas, "#12100F");
+    assertEquals(nocturne.swatches.dark.canvas, "#110F0E");
+    assertEquals(nocturne.swatches.dark.secondary, "#1A1715");
     assertEquals(nocturne.swatches.dark.accent, "#E5985A");
-    assertEquals(retro.swatches.light.canvas, "#E7E5D5");
-    assertEquals(retro.swatches.light.accent, "#0E665E");
-    assertEquals(retro.swatches.dark.canvas, "#11162B");
-    assertEquals(retro.swatches.dark.accent, "#47D6C3");
+    assertEquals(retro.subtitle, "液晶 · 网点 · 反色");
+    assertEquals(retro.swatches.light.canvas, "#D7DEC8");
+    assertEquals(retro.swatches.light.secondary, "#162218");
+    assertEquals(retro.swatches.light.accent, "#0D5C54");
+    assertEquals(retro.swatches.dark.canvas, "#0D120F");
+    assertEquals(retro.swatches.dark.secondary, "#DCEEE0");
+    assertEquals(retro.swatches.dark.accent, "#52DEC5");
 });
 
 Deno.test("applyAppearancePresetPatch preserves botanical species for flora presets and never touches theme/shape/wallpapers", () => {
@@ -173,7 +179,7 @@ Deno.test("applyAppearancePresetPatch preserves botanical species for flora pres
         applyAppearancePresetPatch(nocturne, { botanicalScene: null }),
         {
             accent: "orange",
-            botanicalScene: "ginkgo",
+            botanicalScene: null,
             glassIntensity: "clear",
             visualStyle: "nocturne",
         },
@@ -182,7 +188,7 @@ Deno.test("applyAppearancePresetPatch preserves botanical species for flora pres
         applyAppearancePresetPatch(nocturne, { botanicalScene: "plum" }),
         {
             accent: "orange",
-            botanicalScene: "plum",
+            botanicalScene: null,
             glassIntensity: "clear",
             visualStyle: "nocturne",
         },

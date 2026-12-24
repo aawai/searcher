@@ -55,6 +55,12 @@
         }
     }
     [data-visual-style="nocturne"] {
+        .account-identity-row {
+            border-bottom: 1px solid var(--nocturne-outer-rule);
+        }
+        .account-card-footer {
+            border-top: 1px solid var(--nocturne-inner-rule);
+        }
         .account-identity-name {
             font-family: var(--font-nocturne-display);
             font-weight: 600;
@@ -66,10 +72,10 @@
     }
     [data-visual-style="retro"] {
         .account-identity-row {
-            border-bottom: 2px solid var(--retro-ink-border);
+            border-bottom: 2px dashed var(--retro-ink-border);
         }
         .account-card-footer {
-            border-top: 2px solid var(--retro-ink-border);
+            border-top: 2px dashed var(--retro-ink-border);
         }
         .account-avatar {
             border-radius: 50%;
@@ -79,6 +85,7 @@
         .account-identity-name {
             font-family: var(--font-retro-display);
             font-weight: 400;
+            font-synthesis-weight: none;
         }
         .account-identity-meta {
             font-family: var(--font-mono);

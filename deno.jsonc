@@ -12,7 +12,8 @@
         "db:migrate": "deno run -A src/db/migrate.ts",
         "admin:create": "deno run -A src/commands/admin.ts create",
         "admin:reset": "deno run -A src/commands/admin.ts reset",
-        "test": "deno test -A src web/src",
+        "test": "deno run -A scripts/test-parallel.ts",
+        "test:serial": "deno test -A src web/src",
         // Executing E2E tasks build once; affected --list/empty diff skip execution.
         // Local triage: --timeout 5000; full/affected: --parallel --no-fail-fast.
         "test:routing": "deno run -A scripts/e2e/run.ts routing",
@@ -33,6 +34,7 @@
         "lint": "deno lint src web/src scripts",
         "check:agents": "deno run -A scripts/check-agents.ts",
         "check:bundle": "deno task build && deno run --allow-read --allow-env scripts/check-bundle.ts",
+        "verify": "deno run -A scripts/verify.ts",
         "perf:bench": "deno run -A scripts/perf/bench.ts"
     },
     "imports": {
@@ -40,6 +42,7 @@
         "@fontsource-variable/space-grotesk": "npm:@fontsource-variable/space-grotesk@^5.3.1",
         "@fontsource-variable/newsreader": "npm:@fontsource-variable/newsreader@^5.3.1",
         "@fontsource/silkscreen": "npm:@fontsource/silkscreen@^5.3.1",
+        "@fontsource/fusion-pixel-12px-proportional-sc": "npm:@fontsource/fusion-pixel-12px-proportional-sc@^5.3.1",
         "@fontsource/noto-serif-sc": "npm:@fontsource/noto-serif-sc@^5.3.1",
         "@internal/": "./src/internal/",
         "icojs": "npm:icojs@0.20.1",

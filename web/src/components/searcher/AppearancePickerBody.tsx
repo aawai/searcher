@@ -80,8 +80,8 @@ const MODE_CHOICES = [
 const VISUAL_STYLE_CHOICES = [
     ["standard", "标准", "标准"],
     ["vivid", "撞色", "鲜明撞色"],
-    ["nocturne", "暗房", "静谧暗房"],
-    ["retro", "掌机", "复古掌机"],
+    ["nocturne", "画册", "银盐画册"],
+    ["retro", "掌机", "点阵掌机"],
 ] as const;
 
 export default function AppearancePickerBody({

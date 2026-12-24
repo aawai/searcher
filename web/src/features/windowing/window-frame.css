@@ -426,42 +426,99 @@
             background: transparent;
         }
     }
-    /* Nocturne safelight hairline rim & serif titlebar heading */
+    /* Nocturne (Silver-Gelatin Album V2): double-hairline archival frame, tight grounding shadow, safelight dot. */
     [data-visual-style="nocturne"]:not([data-contrast="more"]) .window-frame {
+        & .window-frame__titlebar {
+            border-bottom: 1px solid var(--nocturne-outer-rule);
+            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line);
+        }
         & .window-frame__title {
             font-family: var(--font-nocturne-display);
-            font-weight: 500;
+            font-weight: 600;
             letter-spacing: -0.01em;
+            &::before {
+                content: "";
+                display: inline-block;
+                vertical-align: 0;
+                margin-inline-end: var(--space-1-5);
+                width: 5px;
+                height: 5px;
+                border-radius: var(--radius-pill);
+                background: var(--accent);
+                border: 1px solid var(--accent);
+            }
         }
         &:not(:has([data-window-fullscreen])) {
-            border-color: rgb(36 28 20 / 0.14);
-            box-shadow: var(--nocturne-safelight-rim), var(--shadow-l3);
-            &[data-active="false"] {
-                border-color: rgb(36 28 20 / 0.09);
-                box-shadow: var(--shadow-l2-framed);
+            border: 1px solid var(--nocturne-outer-rule);
+            border-radius: 3px;
+            box-shadow: var(--nocturne-window-shadow);
+            &::after {
+                content: "";
+                position: absolute;
+                inset: 3px;
+                border: 1px solid var(--nocturne-inner-rule);
+                border-radius: 1px;
+                pointer-events: none;
+                z-index: var(--elevation-local-2);
+            }
+        }
+        &:not(:has([data-window-fullscreen]))[data-active="false"] {
+            border-color: var(--border-subtle);
+            box-shadow: var(--shadow-l2-framed);
+            &::after {
+                opacity: 0.45;
+            }
+            & .window-frame__titlebar {
+                box-shadow: none;
+            }
+            & .window-frame__title::before {
+                background: transparent;
+                border-color: var(--muted);
             }
         }
     }
-    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .window-frame:not(:has([data-window-fullscreen])) {
-        border-color: rgb(255 214 165 / 0.15);
-        box-shadow: var(--nocturne-safelight-rim), var(--shadow-l3);
-        &[data-active="false"] {
-            border-color: rgb(234 227 216 / 0.08);
-            box-shadow: var(--shadow-l2-framed);
-        }
+    [data-visual-style="nocturne"][data-contrast="more"] .window-frame .window-frame__title {
+        font-family: var(--font-nocturne-display);
+        font-weight: 600;
     }
-    /* Retro lossless 16-bit double-pixel frame & horizontal scanline titlebar (no clip-path). */
+    [data-visual-style="nocturne"][data-contrast="more"] .window-frame:not(:has([data-window-fullscreen])) {
+        border: 1px solid var(--border-control);
+        border-radius: 3px;
+        box-shadow: none;
+    }
+    /* Retro (Dot-Matrix Handheld LCD V2): 9-slice stepped pixel bezel + 4px L3 dither shadow, hardware LED, dithered inactive titlebar. */
     [data-visual-style="retro"] .window-frame:not(:has([data-window-fullscreen])) {
         border-radius: 0;
-        border: 2px solid var(--retro-ink-border);
-        box-shadow: var(--retro-frame-double), var(--retro-shadow-accent-md);
+        background-clip: padding-box;
+        border: 3px solid var(--retro-ink-border);
+        border-image-source: var(--retro-pixel-l3-img);
+        border-image-slice: 3 7 7 3;
+        border-image-width: 3px 7px 7px 3px;
+        border-image-outset: 0 4px 4px 0;
+        border-image-repeat: repeat;
+        box-shadow: none;
         &[data-active="false"] {
-            border-color: var(--retro-ink-border);
-            box-shadow: var(--retro-frame-double), var(--retro-shadow-md);
+            border-image-source: var(--retro-pixel-frame-img);
+            border-image-slice: 3;
+            border-image-width: 3px;
+            border-image-outset: 0;
+            border-image-repeat: stretch;
+            box-shadow: none;
         }
         @media (max-width: 767px) {
-            box-shadow: var(--retro-frame-double), var(--retro-shadow-sm);
+            border-image-source: var(--retro-pixel-frame-img);
+            border-image-slice: 3;
+            border-image-width: 3px;
+            border-image-outset: 0;
+            border-image-repeat: stretch;
         }
+    }
+    [data-visual-style="retro"][data-contrast="more"] .window-frame:not(:has([data-window-fullscreen])) {
+        border-image-source: var(--retro-pixel-frame-img);
+        border-image-slice: 3;
+        border-image-width: 3px;
+        border-image-outset: 0;
+        border-image-repeat: stretch;
     }
     [data-visual-style="retro"] .window-frame {
         & .window-frame__titlebar {
@@ -475,13 +532,14 @@
         }
         &[data-active="false"] .window-frame__titlebar {
             background-color: var(--window-shell-inactive-bg);
-            background-image: none;
+            background-image: var(--retro-dither-pattern);
         }
         & .window-frame__title {
             background: var(--window-shell-solid-bg);
             padding-inline: var(--space-1-5);
             font-family: var(--font-retro-display);
-            font-weight: 700;
+            font-weight: 400;
+            font-synthesis-weight: none;
             letter-spacing: 0.02em;
             &::before {
                 content: "";

@@ -150,44 +150,65 @@
             margin-block-end: 2px;
         }
     }
-    /* Nocturne warm darkroom backdrop, safelight panel rim, contact-sheet keycaps */
+    /* Nocturne (Silver-Gelatin Album V2): matte scrim, L3 double-hairline frame, safelight rim */
     [data-visual-style="nocturne"]:not([data-contrast="more"]) {
-        .command-palette-backdrop {
-            background: rgb(22 18 15 / 0.24);
-        }
-        &[data-theme="dark"] .command-palette-backdrop {
-            background: rgb(8 6 5 / 0.56);
-        }
-        .command-palette-panel {
-            border-color: rgb(36 28 20 / 0.14);
-            box-shadow: var(--nocturne-safelight-rim), var(--shadow-l3);
-        }
-        &[data-theme="dark"] .command-palette-panel {
-            border-color: rgb(255 214 165 / 0.16);
-        }
-        .command-palette-kbd {
-            font-variant-numeric: tabular-nums;
-            letter-spacing: 0.04em;
-        }
-    }
-    /* Retro zero-blur double-pixel palette with 4x8px RPG cursor anchor */
-    [data-visual-style="retro"] {
         .command-palette-backdrop {
             background: var(--surface-scrim);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
         .command-palette-panel {
+            background: var(--surface-solid);
+            border-radius: 3px;
+            border: 1px solid var(--nocturne-outer-rule);
+            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line),
+                inset 0 0 0 3px var(--surface-solid),
+                inset 0 0 0 4px var(--nocturne-inner-rule),
+                var(--nocturne-window-shadow);
+        }
+        .command-palette-kbd {
+            border-radius: 2px;
+            border-color: var(--nocturne-outer-rule);
+            box-shadow: none;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.04em;
+        }
+        .command-palette-option[data-highlighted][data-selection-source="keyboard"]::before {
+            width: 2px;
             border-radius: 0;
-            border: 2px solid var(--retro-ink-border);
-            box-shadow: var(--retro-frame-double), var(--retro-shadow-accent-md);
+        }
+    }
+    /* Retro (Dot-Matrix Handheld LCD V2): dither scrim, L3 stepped bezel + 4px dither shadow, hard-invert rows + ▸ cursor. */
+    [data-visual-style="retro"] {
+        .command-palette-backdrop {
+            background-color: var(--surface-scrim);
+            background-image: var(--retro-dither-pattern);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        .command-palette-panel {
+            overflow: visible;
+            border-radius: 0;
+            background: var(--surface-solid);
+            background-clip: padding-box;
+            border: 3px solid var(--retro-ink-border);
+            border-image-source: var(--retro-pixel-l3-img);
+            border-image-slice: 3 7 7 3;
+            border-image-width: 3px 7px 7px 3px;
+            border-image-outset: 0 4px 4px 0;
+            border-image-repeat: repeat;
+            box-shadow: none;
+        }
+        .command-palette-body {
+            overflow-y: auto;
         }
         .command-palette-badge {
             border-radius: 0;
             border: 1.5px solid var(--retro-ink-border);
             color: var(--foreground);
-            font-family: var(--font-retro-display);
+            font-family: var(--font-retro-numeric);
             font-weight: 400;
+            font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }
         .command-palette-kbd {
@@ -195,34 +216,69 @@
             background: var(--surface-solid);
             color: var(--foreground);
             border: 1.5px solid var(--retro-ink-border);
-            box-shadow: var(--retro-bevel-raised), var(--retro-shadow-sm);
-            font-family: var(--font-retro-display);
+            box-shadow: none;
+            font-family: var(--font-retro-numeric);
             font-weight: 400;
+            font-synthesis-weight: none;
         }
         .command-palette-option {
-            padding-inline-start: 20px;
+            padding-inline-start: 22px;
+            border-radius: 0;
         }
         .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
-            border: 1.5px solid var(--retro-ink-border);
-            box-shadow: var(--retro-shadow-sm);
-            margin-inline-end: 2px;
-            margin-block-end: 2px;
+            background: var(--retro-invert-bg);
+            color: var(--retro-invert-ink);
+            border: 0;
+            box-shadow: none;
+            & > span:first-child {
+                color: var(--retro-invert-ink);
+            }
+            & .command-palette-option-subtitle {
+                color: var(--retro-invert-ink);
+                opacity: 0.78;
+            }
+            & .command-palette-badge {
+                background: var(--retro-invert-ink);
+                color: var(--retro-invert-bg);
+                border-color: var(--retro-invert-ink);
+            }
+            & .command-palette-kbd {
+                background: var(--retro-invert-ink);
+                color: var(--retro-invert-bg);
+                border-color: var(--retro-invert-ink);
+            }
             &::before {
-                width: 4px;
-                height: 8px;
+                content: "▸";
+                display: inline-flex;
+                align-items: center;
+                width: auto;
+                height: auto;
                 inset-block: 0;
-                margin-block: auto;
                 inset-inline-start: 7px;
-                border-radius: 0;
-                background: var(--accent);
+                background: transparent;
+                color: var(--retro-led-on-invert);
+                font-family: var(--font-retro-display);
+                font-size: 12px;
+                line-height: 1;
             }
         }
     }
-    [data-visual-style="retro"][data-contrast="more"] .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
-        outline: 2px solid var(--ring);
-        outline-offset: -2px;
-        border-color: var(--border-control);
-        box-shadow: none;
+    [data-visual-style="retro"][data-contrast="more"] {
+        .command-palette-backdrop {
+            background-image: none;
+        }
+        .command-palette-panel {
+            border-image-source: var(--retro-pixel-frame-img);
+            border-image-slice: 3;
+            border-image-width: 3px;
+            border-image-outset: 0;
+            border-image-repeat: stretch;
+        }
+        .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
+            outline: 2px solid var(--ring);
+            outline-offset: -2px;
+            box-shadow: none;
+        }
     }
 }
 
