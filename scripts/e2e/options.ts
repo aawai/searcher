@@ -2,7 +2,7 @@ import { parseArgs } from "@std/cli/parse-args";
 import { isPartition, type Suite, suites } from "./suites.ts";
 
 export const USAGE =
-    "Usage: deno run -A scripts/e2e/run.ts <suite|affected|check> [--serial|--parallel] [--no-fail-fast] [--timeout <ms>] [affected only: --base <git-ref> --list]";
+    "Usage: deno run -A scripts/e2e/run.ts <suite|affected|check> [--serial|--parallel] [--no-fail-fast] [--skip-build] [--timeout <ms>] [affected only: --base <git-ref> --list]";
 
 export type RunOptions =
     | { kind: "check" }
@@ -13,6 +13,7 @@ export type RunOptions =
         list?: boolean;
         parallel: boolean;
         failFast: boolean;
+        skipBuild: boolean;
         /** Implicit Playwright timeout for local triage; null keeps 30s. */
         timeoutMs: number | null;
     };
@@ -49,6 +50,7 @@ export function parseRunOptions(
                 "--parallel",
                 "--fail-fast",
                 "--no-fail-fast",
+                "--skip-build",
                 "--timeout",
                 "--base",
                 "--list",
@@ -70,7 +72,7 @@ export function parseRunOptions(
         fail("--fail-fast and --no-fail-fast are exclusive");
     }
     const parsed = parseArgs(normalized, {
-        boolean: ["serial", "parallel", "fail-fast", "list"],
+        boolean: ["serial", "parallel", "fail-fast", "skip-build", "list"],
         string: ["timeout", "base"],
         negatable: ["fail-fast"],
         default: { "fail-fast": true },
@@ -113,6 +115,7 @@ export function parseRunOptions(
             (!parsed.serial && suite === "workspace"),
         failFast: (suite === "full" || suite === "affected") &&
             parsed["fail-fast"],
+        skipBuild: parsed["skip-build"],
         ...(suite === "affected"
             ? { base: parsed.base ?? "origin/main", list: parsed.list }
             : {}),

@@ -432,7 +432,7 @@ Deno.test("First frame: applyStyleAttributes handles four styles, data-visual-op
             visualStyle: "nocturne",
         });
         assertEquals(root.dataset.visualStyle, "nocturne");
-        assertEquals(root.dataset.visualOpaque, undefined);
+        assertEquals(root.dataset.visualOpaque, "true");
         assertEquals(root.dataset.contrast, "more");
 
         applyStyleAttributes(root, {
@@ -489,12 +489,12 @@ Deno.test("First frame: applyStoredFirstFrame writes theme-color matching noctur
         });
         applyStoredFirstFrame(doc);
         assertEquals(doc.documentElement.dataset.visualStyle, "nocturne");
-        assertEquals(doc.documentElement.dataset.visualOpaque, undefined);
+        assertEquals(doc.documentElement.dataset.visualOpaque, "true");
         assertEquals(
             doc.querySelector('meta[name="theme-color"]')?.getAttribute(
                 "content",
             ),
-            "#EFECE6",
+            "#E8E2D7",
         );
 
         prefersDark = true;
@@ -513,7 +513,7 @@ Deno.test("First frame: applyStoredFirstFrame writes theme-color matching noctur
             doc.querySelector('meta[name="theme-color"]')?.getAttribute(
                 "content",
             ),
-            "#11162B",
+            "#0D120F",
         );
     } finally {
         Object.defineProperty(globalThis, "localStorage", {

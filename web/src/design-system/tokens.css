@@ -19,10 +19,37 @@
     --surface-control-thumb-ink: var(--foreground);
     /* Cross-style semantic defaults (overridden per theme in themes/*.css). */
     --font-style-display: var(--font-sans);
+    --font-nocturne-display: var(--font-serif), Georgia, serif;
+    --font-retro-display: var(--font-mono), var(--font-sans);
+    --font-retro-numeric: var(--font-mono), var(--font-sans);
     --style-frame-l1: 1px solid var(--border);
     --style-frame-l2: 1px solid var(--border);
     --style-frame-l3: 1px solid var(--border-control);
     --style-motion-press: var(--motion-fast);
+    /* Nocturne (Silver-Gelatin Album) defaults (inactive outside nocturne). */
+    --nocturne-outer-rule: var(--border);
+    --nocturne-inner-rule: var(--border-subtle);
+    --nocturne-safelight-line: transparent;
+    --nocturne-safelight-rim: none;
+    --nocturne-window-shadow: none;
+    --nocturne-motion: var(--motion-base);
+    --nocturne-ease: var(--ease-standard);
+    /* Retro (Dot-Matrix Handheld LCD) defaults (inactive outside retro). */
+    --retro-ink-border: var(--border);
+    --retro-invert-bg: var(--foreground);
+    --retro-invert-ink: var(--surface);
+    --retro-led-on-invert: var(--accent);
+    --retro-dither-ink: transparent;
+    --retro-dither-pattern: none;
+    --retro-lcd-dot-ink: transparent;
+    --retro-lcd-dot: none;
+    --retro-pixel-border-img: none;
+    --retro-pixel-frame-img: none;
+    --retro-pixel-l3-img: none;
+    --retro-pixel-double-frame: none;
+    --retro-titlebar-stripe: transparent;
+    --retro-motion-press: var(--motion-fast);
+    --retro-ease-step: var(--ease-standard);
     /* Vivid / Neo-Brutalist defaults (inactive in standard mode). */
     --vivid-ink-border: var(--border);
     --vivid-shadow-sm: none;

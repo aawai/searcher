@@ -86,8 +86,8 @@ const COLOR_SCHEME_CHOICES = [
 const VISUAL_STYLE_CHOICES = [
     ["standard", "标准"],
     ["vivid", "鲜明撞色"],
-    ["nocturne", "静谧暗房"],
-    ["retro", "复古掌机"],
+    ["nocturne", "银盐画册"],
+    ["retro", "点阵掌机"],
 ] as const;
 
 const DARK_WALLPAPER_MODE_DESCRIPTIONS: Readonly<
@@ -1049,8 +1049,10 @@ export function AppearanceSettingsTab({
                                 ? "高对比主题下以实色显示"
                                 : appearance.visualStyle === "vivid"
                                 ? "鲜明撞色下以实色印刷质感显示"
+                                : appearance.visualStyle === "nocturne"
+                                ? "银盐画册下以哑光实色相纸显示"
                                 : appearance.visualStyle === "retro"
-                                ? "复古掌机下以实色面板显示"
+                                ? "点阵掌机下以实色液晶面板显示"
                                 : appearance.glassIntensity !== "off"
                                 ? "透出壁纸，文字可读性受壁纸影响"
                                 : undefined}

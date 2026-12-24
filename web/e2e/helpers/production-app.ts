@@ -367,6 +367,177 @@ export async function createWebApp(
     return (await response.json()).data as { id: string; name: string };
 }
 
+export interface SeededSessionUser {
+    id: string;
+    username: string;
+    displayName: string;
+    role: "user" | "admin";
+}
+
+/**
+ * Inserts a user directly for cookie-authenticated E2E tests, skipping PBKDF2
+ * hashing and the `/login` or `/register` form roundtrips.
+ */
+export async function seedSessionUser(
+    app: ProductionAppInstance,
+    params: {
+        username: string;
+        displayName?: string;
+        role?: "user" | "admin";
+        withAiFixture?: boolean;
+    },
+): Promise<SeededSessionUser> {
+    const id = crypto.randomUUID();
+    const displayName = params.displayName ?? params.username;
+    const role = params.role ?? "user";
+    const now = Date.now();
+
+    await app.store.run(async (db) => {
+        await db.insert(users).values({
+            id,
+            username: params.username,
+            displayName,
+            passwordHash: "pbkdf2:v1:1:00:00",
+            role,
+            disabled: false,
+            mustChangePassword: false,
+            authVersion: 1,
+            createdAt: now,
+            updatedAt: now,
+        });
+
+        if (params.withAiFixture) {
+            const providerId = `prov_${crypto.randomUUID()}`;
+            const modelId = `model_${crypto.randomUUID()}`;
+            const conversationId = `conv_${crypto.randomUUID()}`;
+            const userMessageId = `msg_${crypto.randomUUID()}`;
+            const assistantMessageId = `msg_${crypto.randomUUID()}`;
+
+            await db.insert(aiProviders).values({
+                id: providerId,
+                ownerUserId: id,
+                scope: "user",
+                name: "Mock Stable Provider",
+                baseUrl: "https://example.com/v1",
+                encryptedApiKey: "test_encrypted_key",
+                createdAt: now,
+                updatedAt: now,
+            });
+
+            await db.insert(aiModels).values({
+                id: modelId,
+                providerId,
+                modelId: "mock-model-standard",
+                displayName: "标准稳定模型",
+                enabled: true,
+                visibleToUsers: true,
+                supportsText: true,
+                supportsVision: false,
+                supportsTools: true,
+                supportsStreaming: true,
+                isDefault: true,
+                updatedAt: now,
+            });
+
+            await db.insert(aiConversations).values({
+                id: conversationId,
+                userId: id,
+                title: "排版与代码块几何测试",
+                historyEnabled: true,
+                activeLeafMessageId: assistantMessageId,
+                systemInstruction: null,
+                createdAt: now,
+                updatedAt: now,
+            });
+
+            await db.insert(aiMessages).values([
+                {
+                    id: userMessageId,
+                    conversationId,
+                    parentMessageId: null,
+                    role: "user",
+                    content:
+                        "请输出包含标题、正文、列表、引用、行内代码、代码块和表格的完整排版测试。",
+                    providerId,
+                    modelId: "mock-model-standard",
+                    status: "complete",
+                    createdAt: now,
+                },
+                {
+                    id: assistantMessageId,
+                    conversationId,
+                    parentMessageId: userMessageId,
+                    role: "assistant",
+                    content: FIXTURE_MARKDOWN_CONTENT,
+                    providerId,
+                    modelId: "mock-model-standard",
+                    status: "complete",
+                    createdAt: now + 10,
+                },
+            ]);
+        }
+    });
+
+    return { id, username: params.username, displayName, role };
+}
+
+/**
+ * Seeds a user, mints a session cookie, runs optional API seeding before the
+ * first navigation, and returns an `AsyncDisposable` isolated browser context.
+ */
+export async function openAuthenticatedPage(
+    harness: E2eHarness,
+    params: {
+        username: string;
+        path?: string;
+        displayName?: string;
+        role?: "user" | "admin";
+        withAiFixture?: boolean;
+        contextOptions?: BrowserContextOptions;
+        waitFor?: string | null;
+        beforeGoto?: (ctx: {
+            context: BrowserContext;
+            user: SeededSessionUser;
+        }) => Promise<void>;
+    },
+): Promise<{
+    context: BrowserContext;
+    page: Page;
+    user: SeededSessionUser;
+    [Symbol.asyncDispose]: () => Promise<void>;
+}> {
+    const user = await seedSessionUser(harness.app, {
+        username: params.username,
+        displayName: params.displayName,
+        role: params.role,
+        withAiFixture: params.withAiFixture,
+    });
+    const context = await harness.browser.newContext(params.contextOptions);
+    try {
+        await authenticateContext(context, harness.app, { id: user.id });
+        await params.beforeGoto?.({ context, user });
+        const page = await context.newPage();
+        const targetPath = params.path ?? "/";
+        await page.goto(harness.origin + targetPath);
+        if (typeof params.waitFor === "string") {
+            await page.locator(params.waitFor).first().waitFor({
+                state: "visible",
+            });
+        } else if (params.waitFor === undefined && targetPath === "/") {
+            await page.locator("main.home").waitFor({ state: "visible" });
+        }
+        return {
+            context,
+            page,
+            user,
+            [Symbol.asyncDispose]: () => context.close(),
+        };
+    } catch (error) {
+        await context.close();
+        throw error;
+    }
+}
+
 /** Mints a session cookie for `user` directly on `context`. */
 export async function authenticateContext(
     context: BrowserContext,

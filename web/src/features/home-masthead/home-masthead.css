@@ -592,12 +592,12 @@
             font-weight: 700;
         }
     }
-    /* Nocturne editorial serif masthead + contact-sheet mono metadata */
+    /* Nocturne (Silver-Gelatin Album V2): Noto Serif SC 600 editorial masthead + double hairline rules */
     [data-visual-style="nocturne"] {
         .home-masthead__day {
             font-family: var(--font-nocturne-display);
-            font-weight: 500;
-            letter-spacing: -0.03em;
+            font-weight: 600;
+            letter-spacing: -0.025em;
         }
         .home-masthead__time,
         .home-masthead__entry-no,
@@ -608,54 +608,59 @@
         }
         .home-masthead__entry-title {
             font-family: var(--font-nocturne-display);
-            font-weight: 500;
-            letter-spacing: -0.015em;
+            font-weight: 600;
+            letter-spacing: -0.012em;
         }
         .home-masthead__section-title {
-            letter-spacing: 0.06em;
+            font-family: var(--font-nocturne-display);
+            font-weight: 600;
+            letter-spacing: 0.03em;
+        }
+        .home-masthead__section-head::after {
+            height: 4px;
+            background: transparent;
+            border-top: 1px solid var(--nocturne-outer-rule);
+            border-bottom: 1px solid var(--nocturne-inner-rule);
         }
     }
-    /* Retro Silkscreen display counters & crisp handheld section chrome */
+    /* Retro (Dot-Matrix Handheld LCD V2): unified Fusion Pixel headings, Silkscreen numeric badges, dashed pixel rules */
     [data-visual-style="retro"] {
-        .home-masthead__day {
-            font-family: var(--font-retro-display);
-            font-weight: 400;
-            letter-spacing: 0.02em;
-        }
+        .home-masthead__day,
         .home-masthead__time,
         .home-masthead__entry-no {
-            font-family: var(--font-retro-display);
+            font-family: var(--font-retro-numeric);
             font-weight: 400;
+            font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }
-        .home-masthead__entry-title {
-            font-family: var(--font-retro-display);
-            font-weight: 700;
-        }
+        .home-masthead__entry-title,
         .home-masthead__section-title {
             font-family: var(--font-retro-display);
-            font-weight: 700;
-            letter-spacing: 0.04em;
+            font-weight: 400;
+            font-synthesis-weight: none;
+            letter-spacing: 0.02em;
         }
         .home-masthead__section-head::before {
             border-radius: 0;
             background: var(--accent);
         }
         .home-masthead__section-head::after {
-            height: 2px;
-            background: var(--retro-ink-border);
+            height: 0;
+            background: transparent;
+            border-top: 2px dashed var(--retro-ink-border);
         }
         .home-masthead__section-count {
             display: inline-flex;
             align-items: center;
             padding: 0 5px;
-            background: var(--accent);
-            color: var(--accent-foreground);
+            background: var(--retro-invert-bg);
+            color: var(--retro-invert-ink);
             border: 1.5px solid var(--retro-ink-border);
             border-radius: 0;
-            font-family: var(--font-retro-display);
+            font-family: var(--font-retro-numeric);
             font-weight: 400;
-            box-shadow: var(--retro-bevel-accent-raised);
+            font-synthesis-weight: none;
+            box-shadow: none;
         }
         .home-masthead__todo-target,
         [data-slot="button"].home-masthead__collapse {
@@ -663,11 +668,14 @@
             border-radius: 0;
             background: var(--surface-solid);
             color: var(--foreground);
-            box-shadow: var(--retro-bevel-raised);
+            font-family: var(--font-retro-display);
+            font-weight: 400;
+            font-synthesis-weight: none;
+            box-shadow: none;
         }
         .home-masthead__todo-target[data-non-default="true"] {
-            background: var(--accent-soft);
-            color: var(--accent);
+            background: var(--retro-invert-bg);
+            color: var(--retro-invert-ink);
         }
     }
 }

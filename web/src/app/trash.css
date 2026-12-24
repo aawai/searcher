@@ -55,16 +55,24 @@
         }
     }
     [data-visual-style="nocturne"] .trash-item-date {
+        font-family: var(--font-mono);
         letter-spacing: 0.05em;
         font-variant-numeric: tabular-nums;
     }
     [data-visual-style="retro"] {
         .trash-mobile-list {
-            border: var(--style-frame-l1);
+            border: 2px solid var(--retro-ink-border);
+            border-image-source: var(--retro-pixel-border-img);
+            border-image-slice: 2;
+            border-image-width: 2px;
+            border-image-repeat: stretch;
+            background-clip: padding-box;
             border-radius: 0;
         }
         .trash-item-date {
-            font-family: var(--font-retro-display);
+            font-family: var(--font-retro-numeric);
+            font-weight: 400;
+            font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }
     }

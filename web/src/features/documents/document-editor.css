@@ -1103,52 +1103,111 @@
             }
         }
     }
-    /* Nocturne serif document title over Baryta warm paper (prose stays clean sans). */
+    /* Nocturne (Silver-Gelatin Album V2): Noto Serif SC 600 headings, archival 3-rule code wells (prose stays clean sans). */
     [data-visual-style="nocturne"] {
-        .document-title-input {
+        .document-title-input,
+        .document-continuous-editor .ProseMirror :is(h1, h2, h3) {
             font-family: var(--font-nocturne-display);
             font-weight: 600;
             letter-spacing: -0.02em;
         }
-        .document-continuous-editor .document-code-block__lang-select {
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            font-variant-numeric: tabular-nums;
+        .document-continuous-editor .ProseMirror blockquote {
+            border-left: 2px solid var(--accent);
+            color: var(--muted);
+        }
+        .document-continuous-editor .document-code-block {
+            border: 0;
+            border-block: 1px solid var(--nocturne-outer-rule);
+            border-radius: 0;
+            box-shadow: none;
+            & .document-code-block__header {
+                border-bottom: 1px solid var(--nocturne-inner-rule);
+            }
+            & .document-code-block__lang-select {
+                letter-spacing: 0.06em;
+                text-transform: uppercase;
+                font-variant-numeric: tabular-nums;
+            }
         }
     }
-    /* Retro double-pixel editor chrome & concave code wells (prose stays clean sans). */
+    /* Retro (Dot-Matrix Handheld LCD V2): stepped pixel paper bezel, dotted toolbar chrome, zero-flicker prose. */
     [data-visual-style="retro"] {
+        .pagination-sheet {
+            background-color: var(--surface-document-paper);
+            background-clip: padding-box;
+            border-radius: 0;
+            border: 3px solid var(--retro-ink-border);
+            border-image-source: var(--retro-pixel-frame-img);
+            border-image-slice: 3;
+            border-image-width: 3px;
+            border-image-repeat: stretch;
+            box-shadow: none;
+        }
+        .document-editor-toolbar {
+            border-bottom: 2px dashed var(--retro-ink-border);
+            background-image: var(--retro-lcd-dot);
+        }
         .document-title-input {
+            font-size: 24px;
+            line-height: 1.35;
+        }
+        .document-title-input,
+        .document-continuous-editor .ProseMirror :is(h1, h2, h3) {
             font-family: var(--font-retro-display);
-            font-weight: 700;
+            font-weight: 400;
+            font-synthesis-weight: none;
             letter-spacing: 0.01em;
         }
         .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"],
         .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"]:hover {
-            background-color: var(--accent);
-            color: var(--accent-foreground);
+            background-color: var(--retro-invert-bg);
+            color: var(--retro-invert-ink);
             border-radius: 0;
-            border: 1.5px solid var(--retro-ink-border);
-            box-shadow: var(--retro-bevel-accent-raised);
+            border: 0;
+            box-shadow: inset 0 -2px 0 var(--retro-led-on-invert);
         }
         .document-continuous-editor .ProseMirror blockquote {
-            border-left: 4px solid var(--accent);
+            position: relative;
+            padding-inline-start: var(--space-4);
+            border-left: 0;
+            background: var(--surface-document-paper);
             color: var(--foreground);
+            box-shadow: inset 4px 0 0 var(--retro-ink-border);
+            &::before {
+                content: "";
+                position: absolute;
+                inset-inline-start: 4px;
+                inset-block: 0;
+                width: 4px;
+                background-image: var(--retro-dither-pattern);
+                pointer-events: none;
+            }
+        }
+        .document-continuous-editor .ProseMirror hr {
+            border: 0;
+            border-top: 2px dashed var(--retro-ink-border);
         }
         .document-continuous-editor .document-code-block {
             border: 2px solid var(--retro-ink-border);
+            border-image-source: var(--retro-pixel-border-img);
+            border-image-slice: 2;
+            border-image-width: 2px;
+            border-image-repeat: stretch;
+            background-clip: padding-box;
             border-radius: 0;
-            box-shadow: var(--retro-bevel-sunken);
+            box-shadow: none;
             & .document-code-block__header {
-                border-bottom: 2px solid var(--retro-ink-border);
+                border-bottom: 2px dashed var(--retro-ink-border);
+                background-image: var(--retro-lcd-dot);
             }
             & .document-code-block__lang-select {
-                background: var(--accent);
-                color: var(--accent-foreground);
-                border: 1.5px solid var(--retro-ink-border);
+                background: var(--retro-invert-bg);
+                color: var(--retro-invert-ink);
+                border: 0;
                 border-radius: 0;
-                font-family: var(--font-retro-display);
+                font-family: var(--font-retro-numeric);
                 font-weight: 400;
+                font-synthesis-weight: none;
                 & option {
                     background-color: var(--surface-solid);
                     color: var(--foreground);

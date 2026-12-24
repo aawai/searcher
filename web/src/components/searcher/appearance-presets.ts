@@ -91,41 +91,41 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
     },
     {
         id: "film-nocturne",
-        label: "静谧暗房",
-        subtitle: "银盐 · 琥珀 · 柔雾",
+        label: "银盐画册",
+        subtitle: "棉纸 · 细线 · 宋体",
         swatches: {
             light: {
-                canvas: "#EFECE6",
-                secondary: "#E5E0D6",
+                canvas: "#E8E2D7",
+                secondary: "#FAF7F1",
                 accent: "#A8521E",
             },
             dark: {
-                canvas: "#12100F",
-                secondary: "#26221E",
+                canvas: "#110F0E",
+                secondary: "#1A1715",
                 accent: "#E5985A",
             },
         },
         fields: {
             accent: "orange",
-            botanicalScene: "ginkgo",
+            botanicalScene: null,
             glassIntensity: "clear",
             visualStyle: "nocturne",
         },
     },
     {
         id: "retro-handheld",
-        label: "复古掌机",
-        subtitle: "像素 · 凹凸 · 零模糊",
+        label: "点阵掌机",
+        subtitle: "液晶 · 网点 · 反色",
         swatches: {
             light: {
-                canvas: "#E7E5D5",
-                secondary: "#DBD8C4",
-                accent: "#0E665E",
+                canvas: "#D7DEC8",
+                secondary: "#162218",
+                accent: "#0D5C54",
             },
             dark: {
-                canvas: "#11162B",
-                secondary: "#1D2649",
-                accent: "#47D6C3",
+                canvas: "#0D120F",
+                secondary: "#DCEEE0",
+                accent: "#52DEC5",
             },
         },
         fields: {

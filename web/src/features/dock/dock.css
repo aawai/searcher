@@ -409,35 +409,96 @@
             }
         }
     }
+    /* Nocturne (Silver-Gelatin Album V2): flat double-rule bookmark bar, transparent active slot + safelight edge tick. */
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+        .dock-bar {
+            background: var(--surface-solid);
+            border: 1px solid var(--nocturne-outer-rule);
+            border-radius: 3px;
+            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line),
+                inset 0 0 0 3px var(--surface-solid),
+                inset 0 0 0 4px var(--nocturne-inner-rule);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        .dock-ball {
+            background: var(--surface-solid);
+            border: 1px solid var(--nocturne-outer-rule);
+            border-radius: 3px;
+            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line), var(--nocturne-window-shadow);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        .dock-item {
+            border-radius: 2px;
+            transition: color var(--nocturne-motion) var(--nocturne-ease),
+                background-color var(--nocturne-motion) var(--nocturne-ease);
+            &:hover > :is(svg, .dock-glyph) {
+                transform: none;
+            }
+        }
+        .dock-item[data-active="true"] {
+            background: transparent;
+            color: var(--accent);
+            box-shadow: none;
+        }
+        .dock-item[data-active="true"]:hover {
+            background: var(--surface-highlight);
+        }
+    }
+    [data-visual-style="nocturne"][data-contrast="more"] :is(.dock-bar, .dock-ball) {
+        background: var(--surface-solid);
+        border: 1px solid var(--border-control);
+        border-radius: 3px;
+        box-shadow: none;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    /* Retro (Dot-Matrix Handheld LCD V2): stepped pixel bezel (zero drop shadow), hard-invert active cell + LED top tick. */
     [data-visual-style="retro"] {
         .dock-bar {
-            border-radius: var(--shape-dock-radius);
-            border: 2px solid var(--retro-ink-border);
-            box-shadow: var(--retro-frame-double), var(--retro-shadow-md);
+            border-radius: 0;
+            background: var(--surface-solid);
+            background-clip: padding-box;
+            border: 3px solid var(--retro-ink-border);
+            border-image-source: var(--retro-pixel-frame-img);
+            border-image-slice: 3;
+            border-image-width: 3px;
+            border-image-repeat: stretch;
+            box-shadow: none;
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
         .dock-ball {
             border-radius: 0;
-            border: 2px solid var(--retro-ink-border);
-            box-shadow: var(--retro-bevel-raised), var(--retro-shadow-md);
+            background: var(--surface-solid);
+            background-clip: padding-box;
+            border: 3px solid var(--retro-ink-border);
+            border-image-source: var(--retro-pixel-frame-img);
+            border-image-slice: 3;
+            border-image-width: 3px;
+            border-image-repeat: stretch;
+            box-shadow: none;
         }
         .dock-item {
             border-radius: 0;
-            transition: transform var(--retro-motion-press) var(--retro-ease-step),
-                box-shadow var(--retro-motion-press) var(--retro-ease-step),
-                background var(--retro-motion-press) var(--retro-ease-step);
+            transition: background var(--retro-motion-press) var(--retro-ease-step),
+                color var(--retro-motion-press) var(--retro-ease-step);
+            &:hover > :is(svg, .dock-glyph) {
+                transform: none;
+            }
         }
         .dock-item[data-active="true"] {
-            border: 1.5px solid var(--retro-ink-border);
-            box-shadow: var(--retro-bevel-accent-raised), var(--retro-shadow-sm);
+            background: var(--retro-invert-bg);
+            color: var(--retro-invert-ink);
+            border: 0;
+            box-shadow: inset 0 2px 0 var(--retro-led-on-invert);
             &::after {
                 opacity: 0;
             }
         }
         .dock-item:active {
-            transform: translate(1px, 1px);
-            box-shadow: var(--retro-bevel-pressed);
+            transform: translateY(1px);
             & > :is(svg, .dock-glyph) {
                 transform: none;
             }
@@ -454,7 +515,7 @@
     }
     @media (prefers-reduced-transparency: no-preference) {
         @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-            [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] {
+            [data-theme="dark"]:not([data-contrast="more"]):not([data-glass="off"]):not([data-visual-opaque="true"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="light"] {
                 & .dock-bar {
                     background: var(--material-obsidian-regular);
                     -webkit-backdrop-filter: var(--material-obsidian-filter);
@@ -465,7 +526,7 @@
                 }
             }
         }
-        :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .dock-bar {
+        :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]):not([data-visual-opaque="true"]) .app-shell[data-wallpaper-image="true"][data-wallpaper-polarity="dark"] .dock-bar {
             background: var(--material-pearl-regular);
             -webkit-backdrop-filter: var(--material-pearl-filter);
             backdrop-filter: var(--material-pearl-filter);

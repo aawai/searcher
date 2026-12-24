@@ -118,7 +118,10 @@ export async function ensureSidebarOpen(page: Page): Promise<void> {
 export async function openNoteRows(page: Page): Promise<Locator> {
     const panel = await openNotes(page);
     await ensureSidebarOpen(page);
-    await panel.locator('[data-notes-view="recent"]').click();
+    const recent = panel.locator('[data-notes-view="recent"]');
+    if ((await recent.getAttribute("aria-pressed")) !== "true") {
+        await recent.click();
+    }
     await panel.locator("[data-sidebar-mode='list']").waitFor();
     return panel;
 }

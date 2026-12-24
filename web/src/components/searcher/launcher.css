@@ -477,7 +477,8 @@
         .webapp-glyph {
             corner-shape: round;
             border-radius: var(--radius-launcher-icon);
-            transition: transform var(--vivid-motion-press) var(--ease-standard),
+            transition: transform var(--vivid-motion-press)
+                var(--ease-standard),
                 box-shadow var(--vivid-motion-press) var(--ease-standard);
             &::after {
                 corner-shape: round;
@@ -506,34 +507,62 @@
             box-shadow: none;
         }
     }
-    /* Retro explicit Chromium squircle reset & bevel handheld tiles */
+    /* Nocturne (Silver-Gelatin Album V2): flat archival ink tile rims */
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+        .webapp-glyph {
+            corner-shape: round;
+            border-radius: var(--radius-launcher-icon);
+            box-shadow: var(--icon-plate-edge);
+            &::after {
+                corner-shape: round;
+            }
+            &[data-fallback="true"] {
+                border: 1px solid var(--nocturne-outer-rule);
+                font-family: var(--font-nocturne-display);
+                font-weight: 600;
+            }
+        }
+        .launcher-action-glyph {
+            border: 1px dashed var(--nocturne-outer-rule);
+            border-radius: var(--radius-launcher-icon);
+            background: var(--surface-solid);
+            box-shadow: none;
+        }
+    }
+    /* Retro (Dot-Matrix Handheld LCD V2): stepped pixel tiles, zero drop shadow */
     [data-visual-style="retro"] {
         .webapp-glyph {
             corner-shape: round;
             border-radius: 0;
-            box-shadow: var(--icon-plate-edge), var(--retro-shadow-sm);
-            transition: transform var(--retro-motion-press) var(--retro-ease-step),
-                box-shadow var(--retro-motion-press) var(--retro-ease-step);
+            box-shadow: var(--icon-plate-edge);
+            transition: background var(--retro-motion-press)
+                var(--retro-ease-step);
             &::after {
                 corner-shape: round;
                 border-radius: 0;
             }
             &[data-fallback="true"] {
                 border: 2px solid var(--retro-ink-border);
-                box-shadow: var(--retro-bevel-raised), var(--retro-shadow-sm);
+                border-image-source: var(--retro-pixel-border-img);
+                border-image-slice: 2;
+                border-image-width: 2px;
+                border-image-repeat: stretch;
+                background-clip: padding-box;
+                box-shadow: none;
                 font-family: var(--font-retro-display);
                 font-weight: 400;
+                font-synthesis-weight: none;
             }
         }
         .launcher-action-glyph {
             border: 2px dashed var(--retro-ink-border);
             border-radius: 0;
             background: var(--surface-solid);
-            box-shadow: var(--retro-shadow-sm);
+            box-shadow: none;
         }
         .webapp-icon:active .webapp-glyph:not(.launcher-action-glyph) {
-            transform: translate(1px, 1px);
-            box-shadow: var(--retro-bevel-pressed);
+            transform: translateY(1px);
+            box-shadow: none;
         }
     }
 }

@@ -15,9 +15,11 @@ import "@fontsource-variable/inter/wght.css";
 import "@fontsource-variable/space-grotesk/wght.css";
 // Self-hosted Newsreader Variable Latin for nocturne display headings only (no preload; zero download outside nocturne).
 import "@fontsource-variable/newsreader/wght.css";
-// Self-hosted Silkscreen 400/700 Latin for retro display chrome only (no preload; zero download outside retro).
+// Self-hosted Silkscreen 400/700 Latin for pure numeric/badge retro accents (no preload; zero download outside retro).
 import "@fontsource/silkscreen/400.css";
 import "@fontsource/silkscreen/700.css";
+// Self-hosted Fusion Pixel 12px Proportional SC (single on-demand woff2; zero download outside retro).
+import "@fontsource/fusion-pixel-12px-proportional-sc/400.css";
 import "./components/ui/primitives.css";
 import "./components/wallpaper/wallpaper.css";
 import "./components/searcher/search.css";

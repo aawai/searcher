@@ -257,49 +257,150 @@
             --crop-ink: rgb(228 228 231 / 0.24);
         }
     }
-    /* Nocturne canvas-only 35mm fine grain & gentle optical vignette (zero grain inside windows). */
+    /* Nocturne (Silver-Gelatin Album V2): warm archival print border on canvas + physical silver-gelatin photo development. */
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface {
+        background: var(--background);
+    }
     [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
         & .wallpaper-surface__grain {
             mix-blend-mode: multiply;
             background: url("/textures/xuan-paper-light.webp") 0 0 / 384px 384px repeat;
-            opacity: 0.04;
+            opacity: 0.045;
         }
         &::before {
             background: radial-gradient(
-                ellipse 84% 76% at 50% 42%,
-                rgb(255 250 240 / 0.34) 0%,
+                ellipse 82% 74% at 50% 42%,
+                rgb(255 250 240 / 0.36) 0%,
                 transparent 62%,
-                rgb(36 28 20 / 0.08) 100%
+                rgb(36 28 20 / 0.09) 100%
             );
+        }
+        &::after {
+            content: "";
+            position: absolute;
+            inset: max(12px, env(safe-area-inset-top, 12px)) max(12px, env(safe-area-inset-right, 12px)) max(12px, env(safe-area-inset-bottom, 12px)) max(12px, env(safe-area-inset-left, 12px));
+            border: 1px solid rgb(36 32 28 / 0.18);
+            box-shadow: inset 0 0 0 3px transparent, inset 0 0 0 4px rgb(36 32 28 / 0.08);
+            pointer-events: none;
+            z-index: var(--elevation-local-1);
         }
     }
     [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
         & .wallpaper-surface__grain {
             mix-blend-mode: soft-light;
             background: url("/textures/silk-grain-dark.webp") 0 0 / 384px 384px repeat;
-            opacity: 0.055;
+            opacity: 0.06;
         }
         &::before {
             background: radial-gradient(
                 ellipse 78% 72% at 50% 38%,
                 rgb(255 214 165 / 0.055) 0%,
                 transparent 60%,
-                rgb(0 0 0 / 0.42) 100%
+                rgb(0 0 0 / 0.44) 100%
+            );
+        }
+        &::after {
+            border-color: var(--nocturne-inner-rule);
+            box-shadow: none;
+        }
+    }
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"] {
+        & .wallpaper-surface__image {
+            filter: grayscale(0.82) sepia(0.18) contrast(0.96);
+            mix-blend-mode: multiply;
+            opacity: 0.86;
+        }
+        & .wallpaper-surface__grain {
+            mix-blend-mode: multiply;
+            background: url("/textures/xuan-paper-light.webp") 0 0 / 384px 384px repeat;
+            opacity: 0.06;
+        }
+        &::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: var(--elevation-local-1);
+            background: radial-gradient(
+                ellipse 82% 76% at 50% 44%,
+                transparent 52%,
+                rgb(36 28 20 / 0.16) 100%
             );
         }
     }
-    /* Retro canvas-only subtle LCD dot-grid matrix (zero texture inside windows). */
+    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"] {
+        & .wallpaper-surface__image {
+            filter: grayscale(0.85) sepia(0.22) contrast(1.08) brightness(0.62);
+            mix-blend-mode: normal;
+            opacity: 0.88;
+        }
+        & .wallpaper-surface__grain {
+            mix-blend-mode: soft-light;
+            background: url("/textures/silk-grain-dark.webp") 0 0 / 384px 384px repeat;
+            opacity: 0.07;
+        }
+        &::after {
+            background: radial-gradient(
+                ellipse 80% 74% at 50% 40%,
+                transparent 48%,
+                rgb(12 8 6 / 0.42) 100%
+            );
+        }
+    }
+    /* Retro (Dot-Matrix Handheld LCD V2): LCD dot-grid canvas + bezel rim, physical monochrome photo development (zero hue-rotate plastic tint). */
+    [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface {
+        background: var(--background);
+    }
     [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
         & .wallpaper-surface__grain {
             opacity: 0;
         }
         &::before {
-            background: radial-gradient(circle, rgb(37 41 50 / 0.11) 0.75px, transparent 0.85px) 0 0 / 8px 8px;
+            background: radial-gradient(circle, rgb(22 34 24 / 0.12) 0.75px, transparent 0.85px) 0 0 / 6px 6px;
+        }
+        &::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            box-shadow: inset 0 0 0 2px rgb(29 44 32 / 0.18);
+            pointer-events: none;
+            z-index: var(--elevation-local-1);
         }
     }
     [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
         &::before {
-            background: radial-gradient(circle, rgb(150 168 222 / 0.13) 0.75px, transparent 0.85px) 0 0 / 8px 8px;
+            background: radial-gradient(circle, rgb(220 238 224 / 0.09) 0.75px, transparent 0.85px) 0 0 / 6px 6px;
+        }
+        &::after {
+            box-shadow: inset 0 0 0 2px rgb(121 160 133 / 0.16);
+        }
+    }
+    [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"] {
+        & .wallpaper-surface__image {
+            filter: grayscale(1) contrast(1.42) brightness(1.06);
+            mix-blend-mode: multiply;
+            opacity: 0.76;
+        }
+        & .wallpaper-surface__grain {
+            opacity: 1;
+            mix-blend-mode: normal;
+            background:
+                repeating-linear-gradient(to bottom, transparent 0 2px, rgb(22 34 24 / 0.08) 2px 3px),
+                radial-gradient(circle, rgb(22 34 24 / 0.10) 0.75px, transparent 0.85px) 0 0 / 4px 4px;
+        }
+    }
+    [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"] {
+        & .wallpaper-surface__image {
+            filter: grayscale(1) contrast(1.32) brightness(0.46);
+            mix-blend-mode: luminosity;
+            opacity: 0.58;
+        }
+        & .wallpaper-surface__grain {
+            opacity: 1;
+            mix-blend-mode: normal;
+            background:
+                repeating-linear-gradient(to bottom, transparent 0 2px, rgb(0 0 0 / 0.24) 2px 3px),
+                radial-gradient(circle, rgb(220 238 224 / 0.06) 0.75px, transparent 0.85px) 0 0 / 4px 4px;
         }
     }
 }

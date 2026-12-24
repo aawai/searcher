@@ -398,8 +398,31 @@
         }
     }
     [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+        .admin-sidebar {
+            border-inline-end: 1px solid var(--nocturne-outer-rule);
+        }
+        :is(.admin-sidebar-title, .admin-panel-title, .admin-kpi-value, .admin-kpi-dual-value) {
+            font-family: var(--font-nocturne-display);
+            font-weight: 600;
+            letter-spacing: -0.015em;
+            font-variant-numeric: tabular-nums;
+        }
+        .admin-kpi-card,
+        .admin-surface {
+            background: transparent;
+            border: 0;
+            border-radius: 0;
+            border-top: 1px solid var(--nocturne-outer-rule);
+            border-bottom: 1px solid var(--border-subtle);
+            box-shadow: none;
+        }
+        .admin-surface-header {
+            border-bottom: 1px solid var(--nocturne-inner-rule);
+        }
         .admin-pill,
         .admin-panel-meta:not(:has(.admin-pill)) {
+            border-radius: 2px;
+            border: 1px solid var(--nocturne-outer-rule);
             font-variant-numeric: tabular-nums;
             letter-spacing: 0.05em;
         }
@@ -410,12 +433,14 @@
         }
         :is(.admin-sidebar-title, .admin-panel-title) {
             font-family: var(--font-retro-display);
-            font-weight: 700;
-            letter-spacing: 0.01em;
+            font-weight: 400;
+            font-synthesis-weight: none;
+            letter-spacing: 0.02em;
         }
         :is(.admin-kpi-value, .admin-kpi-dual-value) {
-            font-family: var(--font-retro-display);
+            font-family: var(--font-retro-numeric);
             font-weight: 400;
+            font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }
         :is(.admin-kpi-label, .admin-brand-caption, .admin-panel-meta, .admin-activity-time) {
@@ -425,14 +450,16 @@
         .admin-brand-emblem {
             border: 2px solid var(--retro-ink-border);
             border-radius: 0;
-            box-shadow: var(--retro-bevel-raised), var(--retro-shadow-sm);
+            box-shadow: none;
         }
         .admin-kpi-icon {
             border: 1.5px solid var(--retro-ink-border);
             border-radius: 0;
         }
         .admin-nav {
-            --indicator-shadow: var(--window-sidebar-active-shadow);
+            --indicator-bg: var(--retro-invert-bg);
+            --indicator-shadow: none;
+            --indicator-radius: 0;
         }
         .admin-nav-item {
             padding-inline-start: 22px;
@@ -440,34 +467,42 @@
         .admin-nav-item[aria-current="page"] {
             position: relative;
             border-radius: 0;
+            background: var(--retro-invert-bg);
+            color: var(--retro-invert-ink);
             box-shadow: none;
             &::before {
-                width: 4px;
-                height: 8px;
+                content: "▸";
+                display: inline-flex;
+                align-items: center;
+                width: auto;
+                height: auto;
                 inset-block: 0;
-                margin-block: auto;
-                inset-inline-start: 8px;
+                inset-inline-start: 7px;
                 border-radius: 0;
-                background: var(--accent);
+                background: transparent;
+                color: var(--retro-led-on-invert);
+                font-family: var(--font-retro-display);
+                font-size: 11px;
+                line-height: 1;
             }
         }
         .admin-nav:not([data-indicator-ready="true"]) .admin-nav-item[aria-current="page"] {
-            box-shadow: var(--window-sidebar-active-shadow);
+            box-shadow: none;
         }
-        .admin-kpi-card {
-            border: 2px solid var(--retro-ink-border);
-            border-radius: 0;
-            box-shadow: var(--retro-bevel-raised), var(--retro-shadow-sm);
-            background: var(--surface-solid);
-        }
+        .admin-kpi-card,
         .admin-surface {
-            border: var(--style-frame-l1);
+            border: 2px solid var(--retro-ink-border);
+            border-image-source: var(--retro-pixel-border-img);
+            border-image-slice: 2;
+            border-image-width: 2px;
+            border-image-repeat: stretch;
+            background-clip: padding-box;
             border-radius: 0;
             box-shadow: none;
             background: var(--surface-solid);
         }
         .admin-surface-header {
-            border-bottom: 2px solid var(--retro-ink-border);
+            border-bottom: 2px dashed var(--retro-ink-border);
         }
         .admin-kpi-bar {
             height: 6px;
@@ -480,6 +515,7 @@
             border: 1.5px solid var(--retro-ink-border);
             font-family: var(--font-retro-display);
             font-weight: 400;
+            font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }
     }

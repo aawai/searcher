@@ -489,6 +489,19 @@ for (const scheme of SCHEMES) {
                     accent,
                     `retro ${scheme}/${preset} --accent-foreground on --accent`,
                 );
+                const invertBg = resolveColorValue(
+                    tokens,
+                    "var(--retro-invert-bg)",
+                );
+                const ledOnInvert = resolveColorValue(
+                    tokens,
+                    "var(--retro-led-on-invert)",
+                );
+                assertContrastAA(
+                    ledOnInvert,
+                    invertBg,
+                    `retro ${scheme}/${preset} --retro-led-on-invert on --retro-invert-bg`,
+                );
             }
         }
     });

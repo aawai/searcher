@@ -508,6 +508,7 @@ export function WorkspaceDock(
     >(null);
     const [isDraggingItem, setIsDraggingItem] = useState(false);
     const [appsOverflowing, setAppsOverflowing] = useState(false);
+    const [systemOverflowing, setSystemOverflowing] = useState(false);
     const [itemMenu, setItemMenu] = useState<DockItemMenu | null>(null);
     const [ballMenuOpen, setBallMenuOpen] = useState(false);
     const [autoHidden, setAutoHidden] = useState(false);
@@ -888,7 +889,6 @@ export function WorkspaceDock(
         return () => {
             observer?.disconnect();
             globalThis.removeEventListener("resize", syncSystemWidth);
-            reset();
         };
     }, [
         barPresence.mounted,
@@ -905,6 +905,7 @@ export function WorkspaceDock(
         vertical,
         trackVertical: false,
         remountKey: dndActive,
+        onOverflowChange: setSystemOverflowing,
     });
     useDockGroupOverflow(appsGroupRef, {
         enabled: barPresence.mounted,
@@ -915,8 +916,11 @@ export function WorkspaceDock(
         onOverflowChange: setAppsOverflowing,
     });
 
+    const prevActiveSystemIdRef = useRef<DockSystemId | null>(null);
     // Keep the active system entry visible when mobile system group overflows
     useEffect(() => {
+        const prevActive = prevActiveSystemIdRef.current;
+        prevActiveSystemIdRef.current = activeSystemId;
         if (!isMobile || vertical || !barPresence.mounted || !activeSystemId) {
             return;
         }
@@ -926,12 +930,22 @@ export function WorkspaceDock(
             `[data-dock-id="${activeSystemId}"]`,
         );
         if (!activeEl) return;
+        const groupRect = group.getBoundingClientRect();
+        const elRect = activeEl.getBoundingClientRect();
+        let targetLeft: number | null = null;
+        if (elRect.left < groupRect.left - 0.5) {
+            targetLeft = group.scrollLeft + (elRect.left - groupRect.left);
+        } else if (elRect.right > groupRect.right + 0.5) {
+            targetLeft = group.scrollLeft + (elRect.right - groupRect.right);
+        }
+        if (targetLeft === null) return;
         const reducedMotion = typeof globalThis.matchMedia !== "undefined" &&
             globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        activeEl.scrollIntoView({
-            inline: "nearest",
-            block: "nearest",
-            behavior: reducedMotion ? "auto" : "smooth",
+        const shouldSmooth = !reducedMotion && prevActive !== null &&
+            prevActive !== activeSystemId;
+        group.scrollTo({
+            left: Math.max(0, targetLeft),
+            behavior: shouldSmooth ? "smooth" : "auto",
         });
     }, [
         isMobile,
@@ -939,6 +953,9 @@ export function WorkspaceDock(
         barPresence.mounted,
         activeSystemId,
         visibleSystemIds,
+        pinnedApps.length,
+        dndActive,
+        systemOverflowing,
     ]);
 
     // Portalled mobile panels inherit geometry from :root, not AppShell.

@@ -7,21 +7,25 @@ import { checkE2eCopyDecoupling } from "./copy-decoupling.ts";
 // only schedules; it never changes coverage, and files share no state.
 export const suites = {
     workspace: [
-        "dock",
+        "desktop-windows-geometry",
+        "dock-layout-touch",
         "desktop-windows",
+        "dock",
         "library-windows",
         "ai-window",
         "apps-ordering",
     ],
     routing: ["navigation", "auth", "share", "guest-ai-auth"],
     documents: [
-        "document-vertical-layout",
-        "documents-library",
         "documents-tree",
+        "document-vertical-layout",
         "documents-tree-dnd",
+        "documents-library",
+        "documents-editor-lifecycle",
+        "document-vertical-print",
         "documents-focus",
-        "documents-live-editing",
         "documents-attachments",
+        "documents-live-editing",
     ],
     wallpaper: ["wallpaper"],
     bundle: [
@@ -46,9 +50,10 @@ export const suites = {
 } as const;
 
 const documentsShardA = new Set<string>([
-    "document-vertical-layout",
     "documents-tree",
-    "documents-live-editing",
+    "documents-library",
+    "document-vertical-layout",
+    "documents-attachments",
 ]);
 
 // Execution partitions, not new affected business domains.
@@ -61,6 +66,7 @@ export const documentPartitions = {
 
 // Workspace CI shards, balanced by per-file JUnit time.
 const workspaceShardB = new Set<string>([
+    "desktop-windows-geometry",
     "desktop-windows",
     "ai-window",
 ]);
@@ -92,14 +98,18 @@ export function isPartition(name: string): boolean {
 export function suiteFiles(suite: Suite): string[] {
     let names: readonly string[];
     if (suite === "full") {
-        names = [...new Set(Object.values(suites).flat())];
+        const all = [...new Set(Object.values(suites).flat())];
+        names = all.toSorted((a, b) =>
+            FULL_FILE_WEIGHTS[b] - FULL_FILE_WEIGHTS[a]
+        );
     } else if (suite === "apps") {
         names = suites.workspace.filter((name) =>
             /^(apps-|launcher$|home-launcher-)/.test(name)
         );
     } else if (suite === "layout") {
         names = suites.workspace.filter((name) =>
-            /^(dock|desktop-windows|library-windows)$/.test(name)
+            /^(dock(-layout-touch)?|desktop-windows(-geometry)?|library-windows)$/
+                .test(name)
         );
     } else if (isPartition(suite)) {
         names = partitions[suite];
@@ -110,6 +120,45 @@ export function suiteFiles(suite: Suite): string[] {
 }
 
 type DeclaredSuite = keyof typeof suites;
+type DeclaredFileName = (typeof suites)[DeclaredSuite][number];
+
+/** Per-file JUnit duration (seconds, jobs=4) used to order `full` longest-first. */
+export const FULL_FILE_WEIGHTS: Readonly<Record<DeclaredFileName, number>> = {
+    "ui-feedback": 57,
+    "ai-window": 51,
+    "navigation": 50,
+    "library-windows": 48,
+    "wallpaper": 45,
+    "dock-layout-touch": 43,
+    "inline-ai-answer": 41,
+    "omnibox-unified": 41,
+    "desktop-windows": 40,
+    "desktop-windows-geometry": 39,
+    "documents-tree": 34,
+    "dock": 33,
+    "documents-tree-dnd": 28,
+    "home-masthead-tasks": 27,
+    "documents-library": 28,
+    "documents-editor-lifecycle": 26,
+    "document-vertical-print": 22,
+    "document-vertical-layout": 31,
+    "documents-focus": 20,
+    "documents-attachments": 18,
+    "shortcuts-documents-ask": 18,
+    "shortcuts-search": 16,
+    "apps-ordering": 15,
+    "auth": 14,
+    "home-masthead-document": 12,
+    "ask-accessibility-retry": 11,
+    "documents-live-editing": 9,
+    "pwa": 9,
+    "settings-shortcuts": 7,
+    "share": 6,
+    "bundle-loading": 6,
+    "home-masthead-order": 6,
+    "markdown-editor-loading": 5,
+    "guest-ai-auth": 4,
+};
 
 // Prefixes are repository-relative directories (trailing slash is significant).
 // Shared code/configuration deliberately has no narrow mapping: it selects full.

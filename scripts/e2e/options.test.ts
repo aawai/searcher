@@ -1,13 +1,21 @@
 import { assertEquals, assertThrows } from "@std/assert";
 import { parseRunOptions, type RunOptions } from "./options.ts";
-import { type Suite, suiteFiles } from "./suites.ts";
+import { FULL_FILE_WEIGHTS, type Suite, suiteFiles } from "./suites.ts";
 
 const run = (
     suite: Suite,
     parallel: boolean,
     failFast: boolean,
     timeoutMs: number | null = null,
-): RunOptions => ({ kind: "run", suite, parallel, failFast, timeoutMs });
+    skipBuild = false,
+): RunOptions => ({
+    kind: "run",
+    suite,
+    parallel,
+    failFast,
+    skipBuild,
+    timeoutMs,
+});
 
 Deno.test("defaults keep the merge gates: workspace parallel, full serial fail-fast", () => {
     assertEquals(parseRunOptions(["workspace"]), run("workspace", true, false));
@@ -65,6 +73,26 @@ Deno.test("workspace shards cover workspace exactly once, in workspace order", (
     );
 });
 
+Deno.test("full orders every declared file globally longest-first by FULL_FILE_WEIGHTS", () => {
+    const full = suiteFiles("full");
+    const weightKeys = Object.keys(FULL_FILE_WEIGHTS).map((name) =>
+        `web/e2e/${name}.test.ts`
+    );
+    assertEquals(full.length, new Set(full).size);
+    assertEquals(full.toSorted(), weightKeys.toSorted());
+    const weights = full.map((file) => {
+        const name = file.slice("web/e2e/".length, -".test.ts".length) as keyof typeof FULL_FILE_WEIGHTS;
+        return FULL_FILE_WEIGHTS[name];
+    });
+    for (let i = 1; i < weights.length; i++) {
+        assertEquals(
+            weights[i] <= weights[i - 1],
+            true,
+            `Expected ${full[i]} (${weights[i]}s) <= ${full[i - 1]} (${weights[i - 1]}s)`,
+        );
+    }
+});
+
 Deno.test("full can run in parallel and report every failure", () => {
     assertEquals(
         parseRunOptions(["full", "--parallel", "--no-fail-fast"]),
@@ -101,6 +129,7 @@ Deno.test("affected accepts base/list and existing execution options", () => {
         suite: "affected",
         parallel: false,
         failFast: true,
+        skipBuild: false,
         timeoutMs: null,
         base: "origin/main",
         list: false,
@@ -114,6 +143,7 @@ Deno.test("affected accepts base/list and existing execution options", () => {
             "--list",
             "--parallel",
             "--no-fail-fast",
+            "--skip-build",
             "--timeout",
             "5000",
         ]),
@@ -122,6 +152,7 @@ Deno.test("affected accepts base/list and existing execution options", () => {
             suite: "affected",
             parallel: true,
             failFast: false,
+            skipBuild: true,
             timeoutMs: 5000,
             base: "HEAD~2",
             list: true,
@@ -129,6 +160,17 @@ Deno.test("affected accepts base/list and existing execution options", () => {
     );
     const options = parseRunOptions(["affected", "--base=HEAD", "--serial"]);
     assertEquals(options.kind === "run" && options.base, "HEAD");
+});
+
+Deno.test("skip-build works on normal suites and with leading --", () => {
+    assertEquals(
+        parseRunOptions(["layout", "--parallel", "--skip-build"]),
+        run("layout", true, false, null, true),
+    );
+    assertEquals(
+        parseRunOptions(["layout", "--", "--skip-build", "--timeout", "5000"]),
+        run("layout", false, false, 5000, true),
+    );
 });
 
 Deno.test("conflicting, unknown or malformed options are rejected", () => {
@@ -149,6 +191,9 @@ Deno.test("conflicting, unknown or malformed options are rejected", () => {
             ["full", "--timeout", "9007199254740992"],
             ["full", "--parallel=false"],
             ["check", "--parallel"],
+            ["check", "--skip-build"],
+            ["layout", "--skip-build=true"],
+            ["layout", "--skip-build", "--skip-build"],
             ["full", "--base", "HEAD"],
             ["documents", "--list"],
             ["affected", "--base"],

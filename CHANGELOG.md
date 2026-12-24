@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- 深度重塑四象限视觉风格的第三、第四套风格为「银盐画册（`nocturne`）」与「点阵掌机（`retro`）」（零数据库迁移，保留内部 ID）：
+  - **「银盐画册（画册）」出版物装帧重构**：纳入 `isOpaqueVisualStyle()` 强制 100% 实色零模糊（让「标准」独占通透毛玻璃）；拉大台面与相纸明度差（浅 `#E8E2D7` / `#FAF7F1`，深 `#110F0E` / `#1A1715`）；L3 窗口/弹窗/命令面板与文档纸采用 `1px` 外墨线 + 内缩 `3px` 发丝内框 + 收紧贴地微影，内部卡片与设置组去框改为出版物横线分栏；收敛 `2–3px` 压痕裁切角、深色 `1px` 暖红琥珀安全灯顶缘丝光、扁平纸签双细线 Dock、书边批注 AI 提问卡；全面启用 `Noto Serif SC 600` 标题与纤细 `1.35px` 图标笔触；照片壁纸物理显影融入棉纸/暗室底色，预设取消默认银杏绑定。
+  - **「点阵掌机（掌机）」单色液晶掌机重构**：彻底剥离 `vivid` 式右下黑块硬影，切换浅色 Game Boy Pocket 暖灰绿液晶（`#D7DEC8` / `#E2E8D5` / `#162218`）× 深色骨白微磷炭屏（`#0D120F` / `#131A16` / `#DCEEE0` + `#79A085` 框线）；启用 9-slice SVG 像素阶梯缺角（零 `clip-path`）与相位对齐 L3 棋盘格抖动网点底影，1-bit 抖动网点收口于遮罩、非激活标题栏、凹槽与引用竖条；选中行、Dock、主按钮与 AI 提问框改为纯单色硬反色（配 `▸` 像素光标），用户 7 色仅点亮硬件电源 LED、焦点框与关键微标；按需接入 OFL-1.1 开源 `Fusion Pixel 12px Proportional SC`（单字重 `400`，未启用零下载）统一中英混排标题，并切换方头锐角图标；AI 与文档全屏沉浸且长正文底面保持纯色防频闪；照片壁纸以 `multiply / luminosity` 融入液晶底色。
+  - **预设卡材质预览与顶栏同步**：外观设置页 2×2 预设卡新增对应风格微型材质缩略骨架预览，顶栏快捷切换简称更新为 `标准 / 撞色 / 画册 / 掌机`。
+
 - 扩展全站视觉风格为四象限体系（`standard` / `vivid` / `nocturne` / `retro`），并完成分层 CSS 底座、守卫校验与双新风格全站闭环：
   - **四象限契约、预设收口与 PWA 状态栏查表**：`VISUAL_STYLE_IDS` 扩展为 4 套并预留 `SceneDressId` 着装映射契约（`drizzle/0059_worried_phalanx.sql` 更新 `preferences_visual_style_check`）；顶层氛围预设收敛为 2×2 四象限旗舰卡（`xuan-ink` / `vivid-contrast` / `film-nocturne` / `retro-handheld`），顶栏外观弹层改用 2 字紧凑标签（`标准` / `撞色` / `暗房` / `掌机` + 完整 `aria-label`）保障 `390px` 单行零折行；引入 `data-visual-opaque="true"` 统一托管实色零模糊风格（`vivid`、`retro`）及设置页玻璃开关禁用提示；`theme-color.ts` 升级为四风格 × 浅/深查表（零 `getComputedStyle`），`wallpaper-accent.ts` 将 `tintedSurface` 纳入对比度求解保障暖纸与奶油/靛蓝表面 AA 可读。
   - **分层主题底座与守卫升级**：将 `vivid` 从 `tokens.css` 抽离至 `web/src/design-system/themes/vivid.css` 并新建 `nocturne.css` / `retro.css`，补充 `--font-style-display`、`--style-frame-l1..l3`、`--style-motion-press` 跨风格语义 Token；升级 `scripts/ui-guard/ownership.ts`、`test-helpers.ts`、`glass-contrast.test.ts` 与 `manifest.test.ts` 同步校验四套风格（含高对比 AAA）。
