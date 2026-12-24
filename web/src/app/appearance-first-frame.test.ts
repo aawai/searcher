@@ -513,7 +513,7 @@ Deno.test("First frame: applyStoredFirstFrame writes theme-color matching noctur
             doc.querySelector('meta[name="theme-color"]')?.getAttribute(
                 "content",
             ),
-            "#141C38",
+            "#131B38",
         );
     } finally {
         Object.defineProperty(globalThis, "localStorage", {

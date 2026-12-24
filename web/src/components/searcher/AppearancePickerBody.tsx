@@ -81,7 +81,7 @@ const VISUAL_STYLE_CHOICES = [
     ["standard", "标准", "标准"],
     ["vivid", "撞色", "鲜明撞色"],
     ["nocturne", "画册", "银盐画册"],
-    ["retro", "掌机", "复古掌机"],
+    ["retro", "像素", "像素掌机"],
 ] as const;
 
 export default function AppearancePickerBody({

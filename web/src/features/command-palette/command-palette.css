@@ -102,6 +102,9 @@
     }
 }
 @media (forced-colors: active) {
+    .command-palette-panel {
+        border-image: none;
+    }
     .command-palette-option[data-highlighted] {
         outline: 2px solid Highlight;
         outline-offset: -2px;
@@ -178,7 +181,7 @@
             border-radius: 0;
         }
     }
-    /* Retro V4 (彩色 16-bit 日系轻快掌机): pixel-notched panel + vertical pedestal, sky header, full-color bright icon wells, hard-invert rows + ▸ LED cursor. */
+    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): 9-slice GBA stepped-rounded panel, sky header, bright icon wells, hard-invert rows + ▸ cursor. */
     [data-visual-style="retro"] {
         .command-palette-backdrop {
             background-color: var(--surface-scrim);
@@ -189,9 +192,12 @@
         .command-palette-panel {
             overflow: hidden;
             border-radius: 0;
-            background: var(--surface-solid);
-            border: 0;
-            box-shadow: var(--retro-stage-shadow);
+            background: transparent;
+            box-shadow: none;
+            border-style: solid;
+            border-color: transparent;
+            border-width: 6px 6px 10px 6px;
+            border-image: var(--retro-frame-shell) 6 6 10 6 fill / 6px 6px 10px 6px stretch;
         }
         .command-palette-header {
             background: var(--surface-titlebar);
@@ -308,6 +314,8 @@
         }
         .command-palette-panel {
             border: 2px solid var(--border-control);
+            border-image: none;
+            background: var(--surface-solid);
             box-shadow: none;
         }
         .command-palette-option[data-highlighted][data-selection-source="keyboard"] {

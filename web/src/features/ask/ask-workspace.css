@@ -710,7 +710,8 @@
             height: auto;
             margin-block-end: var(--space-1-5);
             padding: 1px 5px;
-            border: 2px solid var(--retro-ink-border);
+            border: 0;
+            box-shadow: inset 0 -2px 0 rgb(16 28 64 / 0.22);
             background: var(--retro-invert-bg);
             color: var(--retro-invert-ink);
             font-family: var(--font-retro-numeric);
@@ -2294,13 +2295,13 @@
             }
         }
     }
-    /* Retro V3 (精工现代掌机硬件): [YOU]/[AI] RPG dialogue pairing, tactile accent send keys, clean prose. */
+    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): unboxed airy [AI] replies, joyful candy [YOU] bubble, calm dividers, crisp cursor. */
     [data-visual-style="retro"] {
         .window-frame[data-window-id="ai"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) {
             .ask-page-shell:not([data-host-narrow="true"]) .ask-workspace {
                 margin: 0;
                 border: 0;
-                border-inline-start: 2px solid var(--retro-ink-border);
+                border-inline-start: 2px solid var(--border-subtle);
                 border-radius: 0;
                 box-shadow: none;
             }
@@ -2327,11 +2328,9 @@
         .ask-assistant-body-wrap {
             position: relative;
             border: 0;
-            background: var(--surface-solid);
-            box-shadow: inset 0 2px 0 var(--retro-bevel-hi),
-                var(--retro-notch-outline),
-                0 4px 0 0 var(--retro-pedestal);
-            padding: var(--space-3) var(--space-4);
+            background: transparent;
+            box-shadow: none;
+            padding: 0;
             &::before {
                 content: "[AI]";
                 display: inline-block;
@@ -2412,7 +2411,7 @@
         }
         .ask-assistant-body hr {
             border: 0;
-            border-top: 2px dashed var(--retro-ink-border);
+            border-top: 2px dashed var(--border-subtle);
         }
         .ask-thread__dock-gradient {
             display: none;
@@ -2467,7 +2466,7 @@
                 color: var(--retro-invert-ink);
             }
             [data-slot="button"].ask-sidebar__item-title {
-                padding-inline-start: 14px;
+                padding-inline-start: 20px;
             }
         }
         [data-slot="button"].ask-sidebar__new-btn {
@@ -2487,7 +2486,7 @@
             }
             &:active:not(:disabled) {
                 box-shadow: var(--retro-bevel-pressed);
-                transform: translateY(3px);
+                transform: translateY(2px);
             }
         }
         [data-slot="button"].ask-composer__send-btn,
@@ -2509,7 +2508,7 @@
                 &:active {
                     background: var(--accent-active);
                     box-shadow: var(--retro-bevel-pressed);
-                    transform: translateY(3px);
+                    transform: translateY(2px);
                 }
             }
         }
@@ -2526,37 +2525,44 @@
             font-synthesis-weight: none;
             &:active:not(:disabled) {
                 box-shadow: var(--retro-bevel-pressed);
-                transform: translateY(3px);
+                transform: translateY(2px);
             }
         }
         .ask-composer-surface {
             border-radius: 0;
             background: var(--surface-solid);
-            border: 2px solid var(--retro-ink-border);
-            box-shadow: var(--retro-bevel-inset);
+            border: 2px solid var(--border-subtle);
+            box-shadow: none;
+            &:hover:not(:has(.ask-composer__textarea:focus-visible)) {
+                border-color: var(--retro-ink-border);
+            }
             &:has(.ask-composer__textarea:focus-visible) {
                 background: var(--surface-l3);
                 border-color: var(--accent);
-                box-shadow: var(--retro-bevel-inset), inset 0 2px 0 var(--accent);
+                box-shadow: inset 0 0 0 1px var(--accent);
             }
         }
         .ask-header .ask-inline-search[data-expanded="true"] .ask-inline-search__bar,
         .ask-header[data-search-open="true"] .ask-inline-search__bar {
             border-radius: 0;
-            border: 2px solid var(--retro-ink-border);
-            box-shadow: var(--retro-bevel-inset);
+            border: 2px solid var(--border-subtle);
+            box-shadow: none;
             &:focus-within {
                 border-color: var(--accent);
                 outline: 0;
-                box-shadow: var(--retro-bevel-inset), inset 0 0 0 1px var(--accent);
+                box-shadow: inset 0 0 0 1px var(--accent);
             }
         }
         .ask-page-shell:not([data-host-narrow="true"]) .ask-header__right .ask-inline-search[data-expanded="true"] .ask-inline-search__bar {
             border-radius: 0;
         }
     }
-    [data-visual-style="retro"][data-contrast="more"] .ask-user-msg-bubble:not(.is-editing),
-    [data-visual-style="retro"][data-contrast="more"] .ask-assistant-body-wrap {
+    [data-visual-style="retro"]:not([data-contrast="more"]) .ask-sidebar__item.is-active::before {
+        @media (prefers-reduced-motion: no-preference) {
+            animation: retro-cursor-nudge 1.1s steps(2, end) infinite;
+        }
+    }
+    [data-visual-style="retro"][data-contrast="more"] .ask-user-msg-bubble:not(.is-editing) {
         border: 2px solid var(--border-control);
         box-shadow: none;
         background-image: none;

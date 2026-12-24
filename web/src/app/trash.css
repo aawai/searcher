@@ -60,11 +60,14 @@
         font-variant-numeric: tabular-nums;
     }
     [data-visual-style="retro"] {
-        .trash-mobile-list {
-            border: 0;
+        &:not([data-contrast="more"]) .trash-mobile-list {
+            background: transparent;
             border-radius: 0;
-            background: var(--surface-solid);
-            box-shadow: var(--retro-stage-shadow);
+            box-shadow: none;
+            border-style: solid;
+            border-color: transparent;
+            border-width: 6px 6px 10px 6px;
+            border-image: var(--retro-frame-shell) 6 6 10 6 fill / 6px 6px 10px 6px stretch;
         }
         .trash-item-date {
             font-family: var(--font-retro-numeric);
@@ -74,10 +77,17 @@
         }
     }
     [data-visual-style="retro"][data-contrast="more"] .trash-mobile-list {
+        background: var(--surface-solid);
         border: 2px solid var(--border-control);
+        border-image: none;
         box-shadow: none;
     }
     [data-contrast="more"] .trash-mobile-list {
         border: var(--space-hairline) solid var(--border);
+    }
+}
+@media (forced-colors: active) {
+    .trash-mobile-list {
+        border-image: none;
     }
 }

@@ -1,5 +1,5 @@
 import { assertEquals, assertExists } from "@std/assert";
-import { Search } from "lucide-react";
+import { Check, Folder, Plus, Search, Send } from "lucide-react";
 import { ThemeCelestialIcon } from "../searcher/ThemeCelestialIcon.tsx";
 import { ChromeIcon } from "./retro-pixel-icons.tsx";
 import { withUi } from "./test-helpers.ts";
@@ -76,7 +76,29 @@ Deno.test("ThemeCelestialIcon renders 16x16 pixel glyph in retro and 20x20 vecto
     });
 });
 
-Deno.test("RetroHomeHudView reflects dock edge, online status, and day/night labels", async () => {
+Deno.test("ChromeIcon supports plus, check, send, and folder pixel glyphs in retro mode", async () => {
+    await withUi(async ({ document, host, render }) => {
+        document.documentElement.dataset.visualStyle = "retro";
+        for (
+            const [name, fallback] of [
+                ["plus", Plus],
+                ["check", Check],
+                ["send", Send],
+                ["folder", Folder],
+            ] as const
+        ) {
+            await render(
+                <ChromeIcon name={name} fallback={fallback} size="1em" />,
+            );
+            const svg = host.querySelector("svg.retro-pixel-icon");
+            assertExists(svg);
+            assertEquals(svg.getAttribute("viewBox"), "0 0 16 16");
+            assertEquals(svg.getAttribute("shape-rendering"), "crispEdges");
+        }
+    });
+});
+
+Deno.test("RetroHomeHudView reflects dock edge, online status, and day/night labels without corner brackets", async () => {
     await withUi(async ({ host, render }) => {
         const { RetroHomeHudView } = await import(
             "../wallpaper/RetroHomeHud.tsx"
@@ -86,6 +108,10 @@ Deno.test("RetroHomeHudView reflects dock edge, online status, and day/night lab
         );
         const hudDay = host.querySelector<HTMLElement>(".retro-home-hud");
         assertExists(hudDay);
+        assertEquals(
+            hudDay.querySelectorAll(".retro-home-hud__corner").length,
+            0,
+        );
         assertEquals(hudDay.getAttribute("data-dock-edge"), "right");
         assertEquals(hudDay.getAttribute("aria-hidden"), "true");
         assertEquals(

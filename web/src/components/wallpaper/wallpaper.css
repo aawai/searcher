@@ -347,7 +347,7 @@
             );
         }
     }
-    /* Retro V4 (彩色 16-bit 日系轻快掌机): pure white pixel-dot paper (light) × starry indigo night (dark), full-color photo development. */
+    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): grid-free morning sky with pixel clouds (light) × starry indigo night with crescent moon (dark). */
     [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface {
         background: var(--background);
     }
@@ -356,18 +356,52 @@
             opacity: 0;
         }
         &::before {
-            background: radial-gradient(circle, rgb(38 58 102 / 0.11) 1px, transparent 1.15px) 0 0 / 12px 12px;
+            background: var(--retro-sky-bg);
         }
         &::after {
-            content: none;
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: var(--elevation-local-1);
+            pointer-events: none;
+            image-rendering: pixelated;
+            background:
+                var(--retro-sky-art-tr) right 6% top 11% / 144px 56px no-repeat,
+                var(--retro-sky-art-bl) left 5% bottom 14% / 108px 44px no-repeat,
+                var(--retro-sky-art-br) right 10% bottom 18% / 84px 36px no-repeat;
+            @media (prefers-reduced-motion: no-preference) {
+                animation: retro-cloud-drift 10s steps(4, end) infinite alternate;
+            }
         }
     }
     [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
         &::before {
-            background: radial-gradient(circle, rgb(142 180 245 / 0.16) 1px, transparent 1.15px) 0 0 / 12px 12px;
+            image-rendering: pixelated;
+            background:
+                var(--retro-sky-moon) right 6% top 10% / 136px 96px no-repeat,
+                var(--retro-sky-bg);
         }
         &::after {
-            content: none;
+            background:
+                var(--retro-sky-art-tr) right 6% top 10% / 136px 96px no-repeat,
+                var(--retro-sky-art-bl) left 5% bottom 14% / 108px 44px no-repeat,
+                var(--retro-sky-art-br) right 10% bottom 18% / 84px 36px no-repeat;
+            @media (prefers-reduced-motion: no-preference) {
+                animation: retro-star-twinkle 3.4s steps(2, end) infinite;
+            }
+        }
+    }
+    @media (max-width: 767px) {
+        [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived)::after {
+            background: var(--retro-sky-art-tr) right 5% top 10% / 108px 42px no-repeat;
+        }
+        [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived)::before {
+            background:
+                var(--retro-sky-moon) right 5% top 9% / 96px 68px no-repeat,
+                var(--retro-sky-bg);
+        }
+        [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived)::after {
+            background: var(--retro-sky-art-tr) right 5% top 9% / 96px 68px no-repeat;
         }
     }
     [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"] {
@@ -391,51 +425,17 @@
         & .wallpaper-surface__grain {
             opacity: 1;
             mix-blend-mode: normal;
-            background: radial-gradient(circle, rgb(142 180 245 / 0.08) 0.85px, transparent 1.05px) 0 0 / 6px 6px;
+            background: radial-gradient(circle, rgb(142 182 248 / 0.08) 0.85px, transparent 1.05px) 0 0 / 6px 6px;
         }
     }
 }
 
-/* Lightweight real-status viewfinder HUD for retro home screen (desktop 8px frame + plaques, mobile 4px corners). */
+/* Lightweight real-status corner badges for retro home screen (no industrial frame border). */
 .retro-home-hud {
     position: fixed;
     inset: max(8px, env(safe-area-inset-top, 8px)) max(8px, env(safe-area-inset-right, 8px)) max(8px, env(safe-area-inset-bottom, 8px)) max(8px, env(safe-area-inset-left, 8px));
     z-index: var(--elevation-local-1);
     pointer-events: none;
-    border: 1px solid rgb(38 58 102 / 0.16);
-}
-[data-theme="dark"] .retro-home-hud {
-    border-color: rgb(142 180 245 / 0.22);
-}
-.retro-home-hud__corner {
-    position: absolute;
-    width: 8px;
-    height: 8px;
-    border: 0 solid var(--retro-ink-border);
-}
-.retro-home-hud__corner--tl {
-    inset-block-start: -1px;
-    inset-inline-start: -1px;
-    border-block-start-width: 2px;
-    border-inline-start-width: 2px;
-}
-.retro-home-hud__corner--tr {
-    inset-block-start: -1px;
-    inset-inline-end: -1px;
-    border-block-start-width: 2px;
-    border-inline-end-width: 2px;
-}
-.retro-home-hud__corner--bl {
-    inset-block-end: -1px;
-    inset-inline-start: -1px;
-    border-block-end-width: 2px;
-    border-inline-start-width: 2px;
-}
-.retro-home-hud__corner--br {
-    inset-block-end: -1px;
-    inset-inline-end: -1px;
-    border-block-end-width: 2px;
-    border-inline-end-width: 2px;
 }
 .retro-home-hud__plaque {
     position: absolute;
@@ -446,7 +446,7 @@
     padding: 4px 7px;
     background: var(--surface-solid);
     border: 0;
-    box-shadow: var(--retro-notch-outline), 0 4px 0 0 var(--retro-pedestal);
+    box-shadow: var(--retro-notch-outline), 0 3px 0 0 var(--retro-pedestal);
     color: var(--foreground);
     font-family: var(--font-retro-numeric);
     font-size: 10px;
@@ -494,13 +494,6 @@
 }
 @media (max-width: 767px) {
     .retro-home-hud {
-        inset: max(4px, env(safe-area-inset-top, 4px)) max(4px, env(safe-area-inset-right, 4px)) max(4px, env(safe-area-inset-bottom, 4px)) max(4px, env(safe-area-inset-left, 4px));
-    }
-    .retro-home-hud__corner {
-        width: 6px;
-        height: 6px;
-    }
-    .retro-home-hud__plaque {
         display: none;
     }
 }
@@ -511,4 +504,20 @@
 }
 [data-contrast="more"] .retro-home-hud {
     display: none;
+}
+@keyframes retro-cloud-drift {
+    from {
+        transform: translateX(0);
+    }
+    to {
+        transform: translateX(6px);
+    }
+}
+@keyframes retro-star-twinkle {
+    0%, 49% {
+        opacity: 1;
+    }
+    50%, 100% {
+        opacity: 0.6;
+    }
 }

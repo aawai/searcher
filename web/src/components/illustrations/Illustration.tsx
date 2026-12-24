@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { cn } from "../../lib/utils.ts";
+import { useRetroStyle } from "../ui/retro-pixel-icons.tsx";
 import type { IllustrationName } from "./types.ts";
 
 export type { IllustrationName } from "./types.ts";
@@ -12,6 +13,12 @@ export {
 const LazyBotanicalIllustration = lazy(() =>
     import("./botanical.tsx").then((m) => ({
         default: m.BotanicalIllustration,
+    }))
+);
+
+const LazyRetroPixelIllustration = lazy(() =>
+    import("./retro-pixel.tsx").then((m) => ({
+        default: m.RetroPixelIllustration,
     }))
 );
 
@@ -32,20 +39,22 @@ const SIZE_CLASS: Record<"sm" | "md" | "lg", string> = {
 function IllustrationFallback({
     name,
     size,
+    style,
     className,
 }: {
     name: IllustrationName;
     size: "sm" | "md" | "lg";
+    style: "botanical" | "retro-pixel";
     className?: string;
 }) {
     return (
         <svg
-            viewBox="24 10 132 100"
+            viewBox={style === "retro-pixel" ? "0 0 40 30" : "24 10 132 100"}
             fill="none"
             aria-hidden="true"
             className={cn(BASE_ILLUSTRATION_CLASS, SIZE_CLASS[size], className)}
             data-illustration={name}
-            data-illustration-style="botanical"
+            data-illustration-style={style}
             data-size={size}
         />
     );
@@ -56,25 +65,35 @@ export function Illustration({
     size = "md",
     className,
 }: IllustrationProps) {
+    const isRetro = useRetroStyle();
+    const style = isRetro ? "retro-pixel" : "botanical";
+    const cls = cn(BASE_ILLUSTRATION_CLASS, SIZE_CLASS[size], className);
     return (
         <Suspense
             fallback={
                 <IllustrationFallback
                     name={name}
                     size={size}
+                    style={style}
                     className={className}
                 />
             }
         >
-            <LazyBotanicalIllustration
-                name={name}
-                size={size}
-                className={cn(
-                    BASE_ILLUSTRATION_CLASS,
-                    SIZE_CLASS[size],
-                    className,
+            {isRetro
+                ? (
+                    <LazyRetroPixelIllustration
+                        name={name}
+                        size={size}
+                        className={cls}
+                    />
+                )
+                : (
+                    <LazyBotanicalIllustration
+                        name={name}
+                        size={size}
+                        className={cls}
+                    />
                 )}
-            />
         </Suspense>
     );
 }

@@ -66,6 +66,7 @@ import {
     LoadingState,
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { InlineRenameInput } from "../../components/searcher/InlineRenameInput.tsx";
 import {
@@ -1173,7 +1174,11 @@ export function DocumentsSidebar({
                                         />
                                     }
                                 >
-                                    <Plus className="icon-sm" />
+                                    <ChromeIcon
+                                        name="plus"
+                                        fallback={Plus}
+                                        className="icon-sm"
+                                    />
                                 </TooltipTrigger>
                                 <TooltipContent>新建文档</TooltipContent>
                             </Tooltip>
@@ -1705,7 +1710,13 @@ export function DocumentsSidebar({
                         action="create"
                         label="新建文档"
                         tooltip={createTargetTitle(createTarget)}
-                        icon={<Plus className="icon-md" />}
+                        icon={
+                            <ChromeIcon
+                                name="plus"
+                                fallback={Plus}
+                                className="icon-md"
+                            />
+                        }
                         onClick={() => newNote(createTarget.notebookId)}
                     />
                     <SidebarIconButton

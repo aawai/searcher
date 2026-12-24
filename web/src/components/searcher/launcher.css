@@ -558,14 +558,18 @@
             }
         }
         .launcher-action-glyph {
-            border: 2px dashed var(--retro-ink-border);
+            border: 2px dashed var(--border-subtle);
             border-radius: 0;
             background: var(--surface-solid);
             color: var(--muted);
             box-shadow: none;
         }
+        .webapp-icon:hover .launcher-action-glyph {
+            border-color: var(--retro-ink-border);
+            color: var(--foreground);
+        }
         .webapp-icon:active .webapp-glyph:not(.launcher-action-glyph) {
-            transform: translateY(3px);
+            transform: translateY(2px);
             box-shadow: var(--retro-keycap-pressed);
         }
     }

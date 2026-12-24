@@ -486,22 +486,28 @@
         border-radius: 3px;
         box-shadow: none;
     }
-    /* Retro V4 (彩色 16-bit 日系轻快掌机): true 2px pixel-notched shell + vertical pedestal, sky titlebar + tri-color LEDs. */
-    [data-visual-style="retro"] .window-frame:not(:has([data-window-fullscreen])) {
+    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): 9-slice GBA stepped-rounded pixel frame + vertical pedestal, sky titlebar + 6×6px jewel dots. */
+    [data-visual-style="retro"]:not([data-contrast="more"]) .window-frame:not(:has([data-window-fullscreen])) {
         border-radius: 0;
-        border: 0;
-        box-shadow: var(--retro-stage-shadow);
+        background: transparent;
+        box-shadow: none;
+        border-style: solid;
+        border-color: transparent;
+        border-width: 6px 6px 10px 6px;
+        border-image: var(--retro-frame-window) 6 6 10 6 fill / 6px 6px 10px 6px stretch;
+        &::before {
+            display: none;
+        }
         &[data-active="false"] {
-            box-shadow: inset 0 2px 0 var(--retro-bevel-hi),
-                var(--retro-notch-outline);
+            border-image: var(--retro-frame-window-inactive) 6 6 10 6 fill / 6px 6px 10px 6px stretch;
         }
-        @media (max-width: 767px) {
-            box-shadow: inset 0 2px 0 var(--retro-bevel-hi),
-                var(--retro-notch-outline);
-        }
+    }
+    [data-visual-style="retro"] .window-frame:has([data-window-fullscreen]) {
+        border-image: none;
     }
     [data-visual-style="retro"][data-contrast="more"] .window-frame:not(:has([data-window-fullscreen])) {
         border: 2px solid var(--border-control);
+        border-image: none;
         box-shadow: none;
     }
     [data-visual-style="retro"] .window-frame {
@@ -526,18 +532,23 @@
                 content: "";
                 display: inline-block;
                 vertical-align: -1px;
-                margin-inline-end: 22px;
-                width: 5px;
-                height: 5px;
+                margin-inline-end: 26px;
+                width: 6px;
+                height: 6px;
                 border-radius: 0;
                 border: 0;
-                background: #F05252;
-                box-shadow: 7px 0 0 #F5B731, 14px 0 0 var(--accent);
+                background: #F25C54;
+                box-shadow:
+                    0 2px 0 rgb(38 58 102 / 0.22),
+                    10px 0 0 #F7B731,
+                    10px 2px 0 rgb(38 58 102 / 0.22),
+                    20px 0 0 var(--accent),
+                    20px 2px 0 rgb(38 58 102 / 0.22);
             }
         }
         &[data-active="false"] .window-frame__title::before {
             background: var(--border-subtle);
-            box-shadow: 7px 0 0 var(--border-subtle), 14px 0 0 var(--border-subtle);
+            box-shadow: 10px 0 0 var(--border-subtle), 20px 0 0 var(--border-subtle);
         }
         & .window-frame__button {
             border-radius: 0;
@@ -556,6 +567,7 @@
 @media (forced-colors: active) {
     .window-frame {
         outline: 1px solid CanvasText;
+        border-image: none;
         &:not(:has([data-window-fullscreen])) .window-frame__toolbar > :not(:empty)::after,
         &:not(:has([data-window-fullscreen])) .window-frame__fullscreen::after,
         &:has([data-window-fullscreen])[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__fullscreen::before {

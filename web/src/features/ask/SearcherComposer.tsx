@@ -50,6 +50,7 @@ import {
 } from "../../components/ui/tooltip.tsx";
 import { Switch } from "../../components/ui/switch.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import type { AiModelDto } from "@shared/ai/types.ts";
 import {
     type AiCapabilitiesDto,
@@ -601,7 +602,13 @@ export const SearcherComposer = memo(function SearcherComposer({
                 />
             }
         >
-            <ArrowUp size="1em" className="icon-md" aria-hidden="true" />
+            <ChromeIcon
+                name="send"
+                fallback={ArrowUp}
+                size="1em"
+                className="icon-md"
+                aria-hidden="true"
+            />
         </TooltipTrigger>
     );
     return (
