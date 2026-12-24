@@ -687,6 +687,9 @@ export class AuthService {
                     ...(initialPrefs?.glassIntensity !== undefined
                         ? { glassIntensity: initialPrefs.glassIntensity }
                         : {}),
+                    ...(initialPrefs?.visualStyle !== undefined
+                        ? { visualStyle: initialPrefs.visualStyle }
+                        : {}),
                     ...(initialPrefs?.tabIcon !== undefined
                         ? { tabIcon: initialPrefs.tabIcon }
                         : {}),

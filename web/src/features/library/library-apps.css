@@ -80,3 +80,21 @@
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
 }
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] {
+        .library-apps-controls .search-field > .cn-input.search-field-input {
+            border: 1.5px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-sm);
+            &:focus-visible {
+                border-width: 2px;
+                border-color: var(--field-border-focus);
+                box-shadow: var(--shadow-field-focus);
+            }
+        }
+        .library-apps-footer {
+            border-top: 1.5px solid var(--vivid-ink-border);
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+        }
+    }
+}

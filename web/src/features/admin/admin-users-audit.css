@@ -202,6 +202,12 @@
     }
 }
 @media (forced-colors: none) {
+    [data-visual-style="vivid"] {
+        :is(.admin-actor-chip, .admin-meta-chip, .admin-inspector-list, .admin-protected-notice, .admin-raw-json) {
+            border: 1.5px solid var(--vivid-ink-border);
+            border-radius: 2px;
+        }
+    }
     [data-contrast="more"] {
         & :is(.admin-user-avatar, .admin-actor-chip, .admin-meta-chip, .admin-inspector-hero .admin-pill[data-tone="neutral"], .admin-inspector-list, .admin-protected-notice, .admin-raw-json) {
             border: 1px solid var(--border);

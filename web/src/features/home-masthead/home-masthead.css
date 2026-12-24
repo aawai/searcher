@@ -533,20 +533,64 @@
         }
     }
 }
-[data-visual-style="vivid"] {
-    .home-masthead__section-head::after {
-        height: 2px;
-        background: var(--vivid-ink-border);
-    }
-    .home-masthead__section-count {
-        display: inline-flex;
-        align-items: center;
-        padding: 0 5px;
-        background: var(--vivid-secondary);
-        color: var(--vivid-secondary-ink);
-        border: 1.5px solid var(--vivid-ink-border);
-        border-radius: var(--radius-sm);
-        font-weight: 700;
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] {
+        .home-masthead__day {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+            letter-spacing: -0.04em;
+        }
+        .home-masthead__time,
+        .home-masthead__entry-no {
+            font-family: var(--font-mono);
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+        .home-masthead__section-title {
+            font-family: var(--font-mono);
+            font-weight: 700;
+            letter-spacing: 0.04em;
+        }
+        .home-masthead__entry-title {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
+        .home-masthead__section-head::after {
+            height: 2px;
+            background: var(--vivid-ink-border);
+        }
+        .home-masthead__section-count {
+            display: inline-flex;
+            align-items: center;
+            padding: 0 5px;
+            background: var(--vivid-secondary);
+            color: var(--vivid-secondary-ink);
+            border: 1.5px solid var(--vivid-ink-border);
+            border-radius: var(--radius-sm);
+            font-family: var(--font-mono);
+            font-weight: 700;
+        }
+        .home-masthead__todo-target {
+            border: 1.5px solid var(--vivid-ink-border);
+            border-radius: 2px;
+            background: var(--surface-solid);
+            color: var(--foreground);
+            font-family: var(--font-mono);
+            font-weight: 700;
+            &[data-non-default="true"] {
+                background: var(--accent-soft);
+                color: var(--accent);
+            }
+        }
+        [data-slot="button"].home-masthead__collapse {
+            border: 1.5px solid var(--vivid-ink-border);
+            border-radius: 2px;
+            background: var(--surface-solid);
+            color: var(--foreground);
+            font-family: var(--font-mono);
+            font-weight: 700;
+        }
     }
 }
 /* 4. Tasks list */

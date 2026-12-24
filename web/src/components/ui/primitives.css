@@ -1552,16 +1552,53 @@
             color: var(--vivid-fill-ink);
             border: 2px solid var(--vivid-ink-border);
             box-shadow: var(--vivid-shadow-sm);
-            transition: background var(--motion-fast) var(--ease-standard),
-                filter var(--motion-fast) var(--ease-standard),
-                transform var(--motion-fast) var(--ease-standard),
-                box-shadow var(--motion-fast) var(--ease-standard);
-            &:hover:not(:disabled, [data-disabled]) {
-                filter: brightness(0.92);
+            transition: background var(--vivid-motion-press) var(--ease-standard),
+                transform var(--vivid-motion-press) var(--ease-standard),
+                box-shadow var(--vivid-motion-press) var(--ease-standard);
+            @media (hover: hover) {
+                &:hover:not(:disabled, [data-disabled]) {
+                    transform: translate(-1px, -1px);
+                    box-shadow: var(--vivid-shadow-hover-sm);
+                }
             }
             &:active:not(:disabled, [data-disabled]) {
                 background: var(--vivid-fill);
-                filter: brightness(0.88);
+                scale: none;
+                transform: translate(2px, 2px);
+                box-shadow: none;
+            }
+        }
+        :is(.button--subtle, [data-slot="select-trigger"], [data-slot="native-select"]) {
+            border: 1.5px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-sm);
+            transition: background var(--vivid-motion-press) var(--ease-standard),
+                transform var(--vivid-motion-press) var(--ease-standard),
+                box-shadow var(--vivid-motion-press) var(--ease-standard);
+            @media (hover: hover) {
+                &:hover:not(:disabled, [data-disabled], [data-popup-open]) {
+                    transform: translate(-1px, -1px);
+                    box-shadow: var(--vivid-shadow-hover-sm);
+                }
+            }
+            &:active:not(:disabled, [data-disabled]) {
+                scale: none;
+                transform: translate(2px, 2px);
+                box-shadow: none;
+            }
+        }
+        .button--danger {
+            border: 2px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-sm);
+            transition: background var(--vivid-motion-press) var(--ease-standard),
+                transform var(--vivid-motion-press) var(--ease-standard),
+                box-shadow var(--vivid-motion-press) var(--ease-standard);
+            @media (hover: hover) {
+                &:hover:not(:disabled, [data-disabled]) {
+                    transform: translate(-1px, -1px);
+                    box-shadow: var(--vivid-shadow-hover-sm);
+                }
+            }
+            &:active:not(:disabled, [data-disabled]) {
                 scale: none;
                 transform: translate(2px, 2px);
                 box-shadow: none;
@@ -1570,9 +1607,51 @@
         :is([data-slot="checkbox"], .switch) {
             border: 1.5px solid var(--vivid-ink-border);
         }
+        .switch {
+            border-radius: 2px;
+            & .switch-thumb {
+                border-radius: 2px;
+                border: 1.5px solid var(--vivid-ink-border);
+                box-shadow: none;
+            }
+        }
         .switch[data-checked] {
             background: var(--vivid-fill);
             border-color: var(--vivid-ink-border);
+        }
+        .radio-circle {
+            border-radius: 2px;
+            border: 1.5px solid var(--vivid-ink-border);
+            &::after {
+                border-radius: 1px;
+            }
+        }
+        [data-slot="badge"] {
+            border-radius: 2px;
+            border: 1.5px solid var(--vivid-ink-border);
+            font-family: var(--font-mono);
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+        :is([data-slot="popover-content"], .menu-popup, .dialog-panel, [data-slot="alert-dialog-content"], .sheet) {
+            background: var(--surface-solid);
+            border: 2px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-md);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel {
+            background: var(--surface-solid);
+            border: 2px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-md);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        .tooltip-content {
+            border-radius: 2px;
+            border: 1.5px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-sm);
+            font-family: var(--font-mono);
         }
         :is(.cn-input, .cn-textarea) {
             border-width: 1.5px;
@@ -1595,8 +1674,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    [data-visual-style="vivid"] .button--primary:active:not(:disabled, [data-disabled]) {
+    [data-visual-style="vivid"] :is(.button--primary, .button--subtle, .button--danger, [data-slot="select-trigger"], [data-slot="native-select"]):is(:hover, :active) {
         transform: none;
+        transition: none;
     }
     :is(
         .switch-thumb,
@@ -1736,7 +1816,7 @@
     }
 }
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    :root:not([data-contrast="more"]):not([data-glass="off"]) .window-frame__overlays {
+    :root:not([data-contrast="more"]):not([data-glass="off"]):not([data-visual-style="vivid"]) .window-frame__overlays {
         & :is(.dialog-backdrop, [data-slot="alert-dialog-backdrop"], .sheet-backdrop) {
             -webkit-backdrop-filter: blur(2px);
             backdrop-filter: blur(2px);
@@ -1873,7 +1953,7 @@
     border-radius: var(--radius);
 }
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    :root:not([data-contrast="more"]):not([data-glass="off"]) .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel {
+    :root:not([data-contrast="more"]):not([data-glass="off"]):not([data-visual-style="vivid"]) .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel {
         background: color-mix(in srgb, var(--surface-solid) 96%, transparent);
         -webkit-backdrop-filter: blur(24px) saturate(1.5);
         backdrop-filter: blur(24px) saturate(1.5);

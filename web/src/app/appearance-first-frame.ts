@@ -2,13 +2,16 @@ import {
     type AccentPreference,
     DEFAULT_ACCENT,
     DEFAULT_GUEST_ACCENT,
+    DEFAULT_VISUAL_STYLE,
     normalizeAccent,
     normalizeTabIcon,
     normalizeTheme,
+    normalizeVisualStyle,
     type SearchShape,
     type TabIcon,
     type ThemeId,
     type UserDto,
+    type VisualStyle,
 } from "@shared/contracts.ts";
 import {
     applyResolvedTheme,
@@ -18,14 +21,8 @@ import type { WallpaperAccent } from "../design-system/wallpaper-accent.ts";
 import { syncThemeColor } from "../pwa/theme-color.ts";
 import { appearanceStorageKey } from "./appearance-sync.ts";
 
-export type VisualStyle = "standard" | "vivid";
+export { DEFAULT_VISUAL_STYLE, normalizeVisualStyle, type VisualStyle };
 export type UiGlassIntensity = "clear" | "off";
-
-export const DEFAULT_VISUAL_STYLE: VisualStyle = "standard";
-
-export function normalizeVisualStyle(raw: unknown): VisualStyle {
-    return raw === "vivid" ? "vivid" : "standard";
-}
 
 export function normalizeUiGlassIntensity(raw: unknown): UiGlassIntensity {
     return raw === "off" ? "off" : "clear";

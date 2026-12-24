@@ -101,3 +101,31 @@
 .dialog-panel.app-form-dialog {
     padding: 0;
 }
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] [data-slot="radio"].app-ai-candidate-card {
+        border: 1.5px solid var(--vivid-ink-border);
+        box-shadow: var(--vivid-shadow-sm);
+        transition: background var(--vivid-motion-press) var(--ease-standard),
+            transform var(--vivid-motion-press) var(--ease-standard),
+            box-shadow var(--vivid-motion-press) var(--ease-standard);
+        @media (hover: hover) {
+            &:hover {
+                transform: translate(-1px, -1px);
+                box-shadow: var(--vivid-shadow-hover-sm);
+            }
+        }
+        &:active {
+            transform: translate(2px, 2px);
+            box-shadow: none;
+        }
+        &:is(.is-selected, [data-checked]) {
+            box-shadow: var(--vivid-shadow-accent-sm);
+        }
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    [data-visual-style="vivid"] [data-slot="radio"].app-ai-candidate-card:is(:hover, :active) {
+        transform: none;
+        transition: none;
+    }
+}

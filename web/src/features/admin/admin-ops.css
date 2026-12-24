@@ -330,6 +330,23 @@
             }
         }
     }
+    [data-visual-style="vivid"] {
+        .admin-ops-card {
+            border: var(--vivid-frame-l1);
+            box-shadow: none;
+        }
+        .admin-ops-card-head {
+            border-bottom: 1.5px solid var(--vivid-ink-border);
+        }
+        .admin-ops-icon-chip {
+            border: 1.5px solid var(--vivid-ink-border);
+            border-radius: 2px;
+        }
+        .admin-dirty-bar {
+            border: var(--vivid-frame-l2);
+            box-shadow: var(--vivid-shadow-accent-md);
+        }
+    }
     [data-contrast="more"] {
         & .admin-ops-card {
             border-color: var(--border);

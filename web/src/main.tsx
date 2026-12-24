@@ -11,6 +11,8 @@ import "./styles/global.css";
 import "@fontsource/noto-serif-sc/600.css";
 // Self-hosted Inter Variable Latin (single woff2, weight 100-900, unicode-range & size-adjust scoped in Vite).
 import "@fontsource-variable/inter/wght.css";
+// Self-hosted Space Grotesk Variable Latin for vivid display headings only (no preload; zero download in standard mode).
+import "@fontsource-variable/space-grotesk/wght.css";
 import "./components/ui/primitives.css";
 import "./components/wallpaper/wallpaper.css";
 import "./components/searcher/search.css";

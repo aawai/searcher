@@ -377,13 +377,15 @@
             color: var(--vivid-fill-ink);
             border: 1.5px solid var(--vivid-ink-border);
             box-shadow: var(--vivid-shadow-sm);
-            transition: background var(--motion-fast) var(--ease-standard),
-                filter var(--motion-fast) var(--ease-standard),
-                transform var(--motion-fast) var(--ease-standard),
-                box-shadow var(--motion-fast) var(--ease-standard);
-            &:hover {
-                background: var(--vivid-fill);
-                filter: brightness(0.92);
+            transition: background var(--vivid-motion-press) var(--ease-standard),
+                transform var(--vivid-motion-press) var(--ease-standard),
+                box-shadow var(--vivid-motion-press) var(--ease-standard);
+            @media (hover: hover) {
+                &:hover {
+                    background: var(--vivid-fill);
+                    transform: translate(-1px, -1px);
+                    box-shadow: var(--vivid-shadow-hover-sm);
+                }
             }
             &:active {
                 transform: translate(2px, 2px);
@@ -394,8 +396,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    [data-visual-style="vivid"] .search-frame [data-slot="button"].search-submit:not(:disabled):active {
+    [data-visual-style="vivid"] .search-frame [data-slot="button"].search-submit:not(:disabled):is(:hover, :active) {
         transform: none;
+        transition: none;
     }
     :is(.search-frame, .search-engine, .search-engine :is(.engine-icon, .engine-mark), .suggestion-capture-btn) {
         transition: none;

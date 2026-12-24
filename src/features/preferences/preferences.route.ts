@@ -17,6 +17,7 @@ import {
     ICON_STYLE_PROMPT_MAX_LENGTH,
     TAB_ICONS,
     THEME_IDS,
+    VISUAL_STYLE_IDS,
 } from "../../shared/contracts.ts";
 import { DOCK_SYSTEM_IDS } from "../../shared/dock.ts";
 import {
@@ -161,6 +162,7 @@ const PatchPreferencesFields = {
     accent: v.optional(v.picklist(ACCENT_PREFERENCES)),
     searchShape: v.optional(v.picklist(["rounded", "pill"])),
     glassIntensity: v.optional(v.picklist(GLASS_INTENSITIES)),
+    visualStyle: v.optional(v.picklist(VISUAL_STYLE_IDS)),
     tabIcon: v.optional(v.picklist(TAB_ICONS)),
     searchTarget: v.optional(v.picklist(["same", "new"])),
     searchHistoryEnabled: v.optional(v.boolean("搜索历史开关必须为布尔值")),

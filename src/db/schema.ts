@@ -11,7 +11,11 @@ import {
     text,
     uniqueIndex,
 } from "drizzle-orm/sqlite-core";
-import { DARK_WALLPAPER_MODES, THEME_IDS } from "../shared/contracts.ts";
+import {
+    DARK_WALLPAPER_MODES,
+    THEME_IDS,
+    VISUAL_STYLE_IDS,
+} from "../shared/contracts.ts";
 
 export const users = sqliteTable("users", {
     id: text("id").primaryKey(),
@@ -74,6 +78,9 @@ export const preferences = sqliteTable("preferences", {
     glassIntensity: text("glass_intensity", {
         enum: ["off", "soft", "regular", "clear"],
     }).notNull().default("regular"),
+    visualStyle: text("visual_style", {
+        enum: VISUAL_STYLE_IDS,
+    }).notNull().default("standard"),
     tabIcon: text("tab_icon", { enum: ["editorial", "keycap"] })
         .notNull().default("editorial"),
     backgroundImage: text("background_image"),
@@ -123,6 +130,10 @@ export const preferences = sqliteTable("preferences", {
     check(
         "preferences_glass_intensity_check",
         sql`${t.glassIntensity} in ('off','soft','regular','clear')`,
+    ),
+    check(
+        "preferences_visual_style_check",
+        sql`${t.visualStyle} in ('standard','vivid')`,
     ),
     check(
         "preferences_tab_icon_check",

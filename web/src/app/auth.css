@@ -45,6 +45,25 @@
         padding: var(--space-6) var(--space-5);
     }
 }
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] {
+        .auth-panel {
+            border: var(--vivid-frame-l3);
+            box-shadow: var(--vivid-shadow-accent-lg);
+        }
+        .auth-brand {
+            border-bottom: 1.5px solid var(--vivid-ink-border);
+        }
+        .auth-brand-mark,
+        .auth-title {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+        }
+        .auth-footer {
+            border-top: 1.5px solid var(--vivid-ink-border);
+        }
+    }
+}
 @media (forced-colors: active) {
     .auth-panel {
         outline: 1px solid CanvasText;

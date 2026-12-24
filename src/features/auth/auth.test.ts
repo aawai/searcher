@@ -530,6 +530,7 @@ Deno.test("auth contract: register rejects invalid initialPreferences values", a
                 { theme: "invalid-theme" },
                 { accent: "neon" },
                 { botanicalScene: "cactus" },
+                { visualStyle: "neon" },
                 { tabIcon: "invalid" },
             ]
         ) {

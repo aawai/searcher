@@ -1491,13 +1491,60 @@
 }
 
 @media (forced-colors: none) {
-    [data-visual-style="vivid"] .appearance-picker-contrast-btn {
-        border: 1.5px solid var(--vivid-ink-border);
-        box-shadow: var(--vivid-shadow-sm);
+    [data-visual-style="vivid"] {
+        .page-shell .page-header .page-title {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+            letter-spacing: -0.025em;
+        }
+        .settings-group-title {
+            font-family: var(--font-mono);
+            font-weight: 700;
+            letter-spacing: 0.03em;
+        }
+        .accent-swatch-color {
+            border-radius: 3px;
+            border: 1.5px solid var(--vivid-ink-border);
+        }
+        [data-slot="radio-group"][data-variant="swatch"] .radio-item[data-checked]::after,
+        [data-slot="radio-group"][data-variant="swatch"] .radio-item[data-checked] .accent-swatch-color {
+            border-radius: 3px;
+        }
+        .appearance-picker-chip-dot {
+            border-radius: 2px;
+        }
+        .appearance-picker-contrast-btn {
+            border: 1.5px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-sm);
+            transition: background var(--vivid-motion-press) var(--ease-standard),
+                transform var(--vivid-motion-press) var(--ease-standard),
+                box-shadow var(--vivid-motion-press) var(--ease-standard);
+            @media (hover: hover) {
+                &:hover:not(:disabled) {
+                    transform: translate(-1px, -1px);
+                    box-shadow: var(--vivid-shadow-hover-sm);
+                }
+            }
+            &:active:not(:disabled) {
+                transform: translate(2px, 2px);
+                box-shadow: none;
+            }
+        }
+        :is(.status-banner[data-presentation="floating"], .undo-toast) {
+            border-radius: 4px;
+            border: 2px solid var(--vivid-ink-border);
+            box-shadow: var(--vivid-shadow-md);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
+    [data-visual-style="vivid"] .appearance-picker-contrast-btn:is(:hover, :active) {
+        transform: none;
+        transition: none;
+    }
     :is(.appearance-picker-contrast-btn, .theme-choice-preview, .theme-celestial-icon, .botanical-choice-preview, .appearance-picker-wallpaper-item) {
         transition: none;
     }
