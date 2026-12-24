@@ -11,6 +11,8 @@ import {
 
 export { flush, flushMicrotasks, keyDown, setupUiSdkDom, type UiSdkDomEnv };
 
+const nativeSetTimeout = globalThis.setTimeout;
+
 export interface MountedDomContext {
     env: UiSdkDomEnv;
     document: Document;
@@ -85,8 +87,13 @@ export async function withMounted<T>(
     try {
         return await fn(ctx);
     } finally {
-        await act(() => {
+        await act(async () => {
             root.unmount();
+            // Drain @ui-sdk/core Node-compat setTimeout(..., 0) focus-return
+            // timers (clamped to >=1ms) while DOM globals are still mounted.
+            await new Promise<void>((resolve) =>
+                nativeSetTimeout(resolve, 10)
+            );
         });
         host.remove();
         env.restore();
