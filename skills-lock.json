@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "impeccable": {
+      "commit": "a6ee310ec2cd7dd51334d47a111dd25fc38ecdef",
+      "computedHash": "f34f224228e2b70c9d32ea14a2ccf90363811e55936fe1f43e7b6d81b966023e",
+      "skillPath": ".agents/skills/impeccable/SKILL.md",
+      "source": "pbakaus/impeccable",
+      "sourceType": "github"
+    },
+    "threejs-postprocessing": {
+      "commit": "9dd1234d3a3bbc23be6d0d46bce63c2962b940c6",
+      "computedHash": "9063645a48892eb79dcf9b2a7995befdb05c36913cdaa4ce309dca7d73cb77a9",
+      "skillPath": "skills/threejs-postprocessing/SKILL.md",
+      "source": "CloudAI-X/threejs-skills",
+      "sourceType": "github"
+    },
+    "threejs-shaders": {
+      "commit": "9dd1234d3a3bbc23be6d0d46bce63c2962b940c6",
+      "computedHash": "8d658b87650699a6620d49696ba5a79bcdd9265f1a9495669e91a12534c51397",
+      "skillPath": "skills/threejs-shaders/SKILL.md",
+      "source": "CloudAI-X/threejs-skills",
+      "sourceType": "github"
+    },
+    "webgpu-threejs-tsl": {
+      "commit": "af2319bd01bb7cc881267a9ef42cafdaf5e9029d",
+      "computedHash": "5c1e62206eb2f8b050c3cc7572e2f898a011c57d4aae1c7e277f98929c21a0b7",
+      "skillPath": "skills/webgpu-threejs-tsl/SKILL.md",
+      "source": "dgreenheck/webgpu-claude-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
