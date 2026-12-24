@@ -13,6 +13,10 @@ import {
 import { Expand, Maximize2, Minimize2, Minus, Shrink, X } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import {
+    ChromeIcon,
+    type RetroPixelIconName,
+} from "../../components/ui/retro-pixel-icons.tsx";
+import {
     Tooltip,
     TooltipContent,
     TooltipTrigger,
@@ -152,7 +156,8 @@ const RESIZE_DIR_CLASS: Record<string, string> = {
 function FrameActionButton({
     label,
     tooltip,
-    icon: Icon,
+    icon,
+    pixelIcon,
     action,
     dismiss,
     onClick,
@@ -160,6 +165,7 @@ function FrameActionButton({
     label: string;
     tooltip: string;
     icon: typeof X;
+    pixelIcon: RetroPixelIconName;
     action?: "minimize" | "maximize" | "restore" | "close";
     dismiss?: boolean;
     onClick: () => void;
@@ -180,7 +186,12 @@ function FrameActionButton({
                     />
                 }
             >
-                <Icon size="1em" className="icon-md" />
+                <ChromeIcon
+                    name={pixelIcon}
+                    fallback={icon}
+                    size="1em"
+                    className="icon-md"
+                />
             </TooltipTrigger>
             <TooltipContent>{tooltip}</TooltipContent>
         </Tooltip>
@@ -272,7 +283,8 @@ export function WindowFrame(
         active,
         acquireModal: (onChange, parentId) =>
             lockControllerRef.current!.acquireModal(onChange, parentId),
-        acquireDrawer: (layer) => lockControllerRef.current!.acquireDrawer(layer),
+        acquireDrawer: (layer) =>
+            lockControllerRef.current!.acquireDrawer(layer),
         isTopModal: (el) => lockControllerRef.current!.isTopModal(el),
     }), [id, overlayHost, frameNode, active]);
     const onSurfaceChangeRef = useRef(onSurfaceChange);
@@ -744,7 +756,10 @@ export function WindowFrame(
                 if (changed) setBounds(finalRect);
                 if (!willLayout) clearInteracting(frame.current);
             } else {
-                if (g && (current.lastX !== current.x || current.lastY !== current.y)) {
+                if (
+                    g &&
+                    (current.lastX !== current.x || current.lastY !== current.y)
+                ) {
                     setBounds(
                         applyFrameDelta(
                             current.before,
@@ -1088,14 +1103,18 @@ export function WindowFrame(
                                 >
                                     {fullScreen
                                         ? (
-                                            <Shrink
+                                            <ChromeIcon
+                                                name="shrink"
+                                                fallback={Shrink}
                                                 size="1em"
                                                 className="icon-md"
                                                 aria-hidden="true"
                                             />
                                         )
                                         : (
-                                            <Expand
+                                            <ChromeIcon
+                                                name="expand"
+                                                fallback={Expand}
                                                 size="1em"
                                                 className="icon-md"
                                                 aria-hidden="true"
@@ -1118,6 +1137,7 @@ export function WindowFrame(
                                 label={`最小化${title}`}
                                 tooltip="最小化"
                                 icon={Minus}
+                                pixelIcon="minimize"
                                 action="minimize"
                                 dismiss
                                 onClick={onMinimize}
@@ -1130,6 +1150,7 @@ export function WindowFrame(
                                 }${title}`}
                                 tooltip={maximized ? "还原" : "最大化"}
                                 icon={maximized ? Minimize2 : Maximize2}
+                                pixelIcon={maximized ? "shrink" : "maximize"}
                                 action={maximized ? "restore" : "maximize"}
                                 onClick={toggleMaximize}
                             />
@@ -1138,6 +1159,7 @@ export function WindowFrame(
                             label={`关闭${title}`}
                             tooltip="关闭"
                             icon={X}
+                            pixelIcon="close"
                             action="close"
                             dismiss
                             onClick={onClose}

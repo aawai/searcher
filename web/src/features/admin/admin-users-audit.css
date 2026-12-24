@@ -217,11 +217,6 @@
     [data-visual-style="retro"] {
         :is(.admin-actor-chip, .admin-meta-chip, .admin-inspector-list, .admin-protected-notice, .admin-raw-json) {
             border: 2px solid var(--retro-ink-border);
-            border-image-source: var(--retro-pixel-border-img);
-            border-image-slice: 2;
-            border-image-width: 2px;
-            border-image-repeat: stretch;
-            background-clip: padding-box;
             border-radius: 0;
         }
     }

@@ -1,77 +1,123 @@
-/* Dot-Matrix Handheld LCD (retro V2): Game Boy Pocket sage LCD (light) × refined bone-phosphor charcoal (dark).
- * 9-slice SVG stepped pixel corners (zero clip-path), monochrome hard-invert active states,
- * 7-color accents reserved strictly for hardware LED / focus ring / key micro-signals,
- * Fusion Pixel 12px Proportional SC unified CJK/Latin headings, square-miter hardware icons. */
+/* Sunny 16-bit Japanese Handheld (retro V4): Nintendo DS / GBA / Mario Maker inspired.
+ * Light: pure white pixel-dot paper (#FFFFFF) × sky-pastel titlebar (#E6F1FE) × sea-navy colored pixel ink (#263A66).
+ * Dark:  starry indigo night (#141C38) × deep blue screen (#22305C) × warm ivory ink (#F5F3EC) × soft sky outline (#8EB4F5).
+ * True 2px pixel-notched outlines + vertical toy-block pedestals (zero diagonal shadow, zero blur, zero clip-path),
+ * full-color native cartridge icons, unified Fusion Pixel 12px typography app-wide + Silkscreen numerals. */
 
 [data-visual-style="retro"],
 [data-visual-style="retro"] [data-accent] {
-    /* Light: Game Boy Pocket warm sage reflective LCD */
-    --background: #D7DEC8;
-    --foreground: #162218;
-    --surface: #E2E8D5;
-    --surface-solid: #E2E8D5;
-    --surface-titlebar: #CFD8BE;
-    --surface-soft: #C9D2B8;
-    --surface-highlight: rgb(22 34 24 / 0.09);
-    --surface-l3: #EAF0DF;
-    --surface-grouped-canvas: #D7DEC8;
-    --surface-ink-1: #DBE2CD;
-    --surface-document-desk: #CBD4BA;
-    --surface-document-paper: #E6ECDA;
-    --material-solid: #E2E8D5;
-    --window-shell-tint-base: #CFD8BE;
-    --window-shell-solid-tint-base: #CFD8BE;
-    --window-shell-solid-bg: #CFD8BE;
-    --window-shell-inactive-tint-base: #C6D0B4;
-    --window-shell-inactive-bg: #C6D0B4;
-    --window-island-grouped-bg: #DBE2CD;
-    --apps-window-canvas: #D7DEC8;
-    --surface-stage: #CBD4BA;
-    --surface-code-well-base: #D2DBC1;
-    --surface-code-well: #D2DBC1;
-    --surface-chip: #CED7BD;
-    --switch-thumb: #E2E8D5;
+    /* Light: pure white pixel paper × cloud-sky shell × sky-pastel titlebar */
+    --background: #FFFFFF;
+    --foreground: #1E2D52;
+    --surface: #FFFFFF;
+    --surface-solid: #FFFFFF;
+    --surface-titlebar: #E6F1FE;
+    --surface-soft: #EAF1FA;
+    --surface-highlight: rgb(30 45 82 / 0.06);
+    --surface-l3: #FFFFFF;
+    --surface-grouped-canvas: #F5F8FD;
+    --surface-ink-1: #F2F6FC;
+    --surface-document-desk: #EDF3FB;
+    --surface-document-paper: #FFFFFF;
+    --material-solid: #FFFFFF;
+    --window-shell-tint-base: #F2F6FC;
+    --window-shell-solid-tint-base: #F2F6FC;
+    --window-shell-solid-bg: #F2F6FC;
+    --window-shell-inactive-tint-base: #EEF3FA;
+    --window-shell-inactive-bg: #EEF3FA;
+    --window-island-grouped-bg: #F2F6FC;
+    --apps-window-canvas: #F5F8FD;
+    --surface-stage: #EDF3FB;
+    --surface-code-well-base: #F0F5FC;
+    --surface-code-well: #F0F5FC;
+    --surface-chip: #EAF1FA;
+    --switch-thumb: #FFFFFF;
 
-    /* Ink, monochrome hard-invert & 1-bit dither tokens */
-    --muted: #3B4A3D;
-    --ink-faint: #4D5E50;
-    --retro-ink-border: #1D2C20;
-    --retro-invert-bg: #162218;
-    --retro-invert-ink: #E2E8D5;
-    --retro-led-on-invert: light-dark(var(--wallpaper-accent-dark, #52DEC5), var(--wallpaper-accent-light, #0D5C54));
-    --retro-dither-ink: rgb(22 34 24 / 0.68);
-    --retro-dither-pattern: repeating-conic-gradient(var(--retro-dither-ink) 0 25%, transparent 0 50%) 0 0 / 4px 4px;
-    --retro-lcd-dot-ink: rgb(22 34 24 / 0.09);
-    --retro-lcd-dot: radial-gradient(circle, var(--retro-lcd-dot-ink) 0.75px, transparent 0.85px) 0 0 / 6px 6px;
-    --retro-titlebar-stripe: rgb(22 34 24 / 0.16);
-    --retro-pixel-double-frame: inset 0 0 0 1px var(--retro-ink-border);
-    --retro-pixel-border-img: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='6' height='6' viewBox='0 0 6 6' shape-rendering='crispEdges'><rect x='1' y='0' width='4' height='1' fill='%231D2C20'/><rect x='0' y='1' width='6' height='1' fill='%231D2C20'/><rect x='0' y='2' width='2' height='2' fill='%231D2C20'/><rect x='4' y='2' width='2' height='2' fill='%231D2C20'/><rect x='0' y='4' width='6' height='1' fill='%231D2C20'/><rect x='1' y='5' width='4' height='1' fill='%231D2C20'/></svg>");
-    --retro-pixel-frame-img: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='crispEdges'><rect x='2' y='0' width='4' height='1' fill='%231D2C20'/><rect x='1' y='1' width='6' height='1' fill='%231D2C20'/><rect x='0' y='2' width='8' height='1' fill='%231D2C20'/><rect x='0' y='3' width='3' height='2' fill='%231D2C20'/><rect x='5' y='3' width='3' height='2' fill='%231D2C20'/><rect x='0' y='5' width='8' height='1' fill='%231D2C20'/><rect x='1' y='6' width='6' height='1' fill='%231D2C20'/><rect x='2' y='7' width='4' height='1' fill='%231D2C20'/></svg>");
-    --retro-pixel-l3-img: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' shape-rendering='crispEdges'><rect x='3' y='11' width='2' height='2' fill='rgba(22,34,24,0.68)'/><rect x='5' y='10' width='2' height='1' fill='rgba(22,34,24,0.68)'/><rect x='5' y='13' width='2' height='1' fill='rgba(22,34,24,0.68)'/><rect x='7' y='11' width='2' height='2' fill='rgba(22,34,24,0.68)'/><rect x='9' y='9' width='2' height='2' fill='rgba(22,34,24,0.68)'/><rect x='9' y='13' width='2' height='1' fill='rgba(22,34,24,0.68)'/><rect x='10' y='5' width='1' height='2' fill='rgba(22,34,24,0.68)'/><rect x='11' y='3' width='2' height='2' fill='rgba(22,34,24,0.68)'/><rect x='11' y='7' width='2' height='2' fill='rgba(22,34,24,0.68)'/><rect x='11' y='11' width='2' height='2' fill='rgba(22,34,24,0.68)'/><rect x='13' y='5' width='1' height='2' fill='rgba(22,34,24,0.68)'/><rect x='13' y='9' width='1' height='2' fill='rgba(22,34,24,0.68)'/><rect x='13' y='13' width='1' height='1' fill='rgba(22,34,24,0.68)'/><rect x='2' y='0' width='6' height='1' fill='%231D2C20'/><rect x='1' y='1' width='8' height='1' fill='%231D2C20'/><rect x='0' y='2' width='10' height='1' fill='%231D2C20'/><rect x='0' y='3' width='3' height='4' fill='%231D2C20'/><rect x='7' y='3' width='3' height='4' fill='%231D2C20'/><rect x='0' y='7' width='10' height='1' fill='%231D2C20'/><rect x='1' y='8' width='8' height='1' fill='%231D2C20'/><rect x='2' y='9' width='6' height='1' fill='%231D2C20'/></svg>");
+    /* Hue-shifted sea-navy pixel ink, vertical toy-block pedestals & true 2px notched outlines */
+    --muted: #495B82;
+    --ink-faint: #61749C;
+    --retro-ink-border: #263A66;
+    --retro-invert-bg: #1E2D52;
+    --retro-invert-ink: #FFFFFF;
+    --retro-led-on-invert: light-dark(var(--wallpaper-accent-dark, #4CE8D2), var(--wallpaper-accent-light, #0A7A6E));
+    --retro-pedestal: #C5D6F0;
+    --retro-pedestal-btn: #A8BEE2;
+    --retro-bevel-hi: #FFFFFF;
+    --retro-bevel-lo: rgb(38 58 102 / 0.20);
+    --retro-bevel-raised: inset 0 2px 0 var(--retro-bevel-hi), inset 0 -2px 0 var(--retro-bevel-lo);
+    --retro-bevel-inset: inset 0 2px 0 var(--retro-bevel-lo), inset 0 -2px 0 var(--retro-bevel-hi);
+    --retro-bevel-pressed: inset 0 2px 0 var(--retro-bevel-lo);
+    --retro-bevel-accent-hi: rgb(255 255 255 / 0.42);
+    --retro-bevel-accent-lo: rgb(16 28 64 / 0.24);
+    --retro-bevel-accent: inset 0 2px 0 var(--retro-bevel-accent-hi), inset 0 -2px 0 var(--retro-bevel-accent-lo);
+    --retro-notch-outline:
+        0 -2px 0 0 var(--retro-ink-border),
+        0 2px 0 0 var(--retro-ink-border),
+        -2px 0 0 0 var(--retro-ink-border),
+        2px 0 0 0 var(--retro-ink-border);
+    --retro-stage-shadow:
+        inset 0 2px 0 0 var(--retro-bevel-hi),
+        inset 0 -2px 0 0 var(--retro-bevel-lo),
+        var(--retro-notch-outline),
+        0 6px 0 0 var(--retro-pedestal);
+    --retro-keycap-shadow:
+        inset 0 2px 0 0 var(--retro-bevel-hi),
+        inset 0 -2px 0 0 var(--retro-bevel-lo),
+        var(--retro-notch-outline),
+        0 5px 0 0 var(--retro-pedestal-btn);
+    --retro-keycap-accent-shadow:
+        inset 0 2px 0 0 var(--retro-bevel-accent-hi),
+        inset 0 -2px 0 0 var(--retro-bevel-accent-lo),
+        var(--retro-notch-outline),
+        0 5px 0 0 var(--retro-pedestal-btn);
+    --retro-keycap-pressed:
+        inset 0 2px 0 0 var(--retro-bevel-lo),
+        var(--retro-notch-outline);
+    --retro-icon-well-bg: #FFFFFF;
+    --retro-disabled-pattern: repeating-linear-gradient(-45deg, transparent 0 3px, rgb(38 58 102 / 0.12) 3px 5px);
 
-    --border: #1D2C20;
-    --border-subtle: rgb(29 44 32 / 0.30);
-    --field-border: #1D2C20;
-    --field-border-hover: #1D2C20;
-    --field-border-focus: #1D2C20;
-    --border-control: #1D2C20;
-    --window-island-border: #1D2C20;
-    --border-table-header: #1D2C20;
+    --border: #263A66;
+    --border-subtle: rgb(38 58 102 / 0.22);
+    --field-border: #263A66;
+    --field-border-hover: #1E2D52;
+    --field-border-focus: #1E2D52;
+    --border-control: #263A66;
+    --window-island-border: #263A66;
+    --border-table-header: #263A66;
+    --danger: #C62828;
+    --danger-soft: rgb(198 40 40 / 0.10);
 
-    /* Unified CJK/Latin pixel display font + pure numeric badge font */
+    /* Unified app-wide pixel typography (Fusion Pixel 12px locked to 12px/24px + Silkscreen numerals) */
     --font-retro-display: "Fusion Pixel 12px Proportional SC", var(--font-mono), var(--font-sans);
     --font-retro-numeric: "Silkscreen", "Fusion Pixel 12px Proportional SC", var(--font-mono);
     --font-style-display: var(--font-retro-display);
+    --font-sans: "Fusion Pixel 12px Proportional SC", "Inter Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    --font-body-size: 12px;
+    --font-body-line-height: 22px;
+    --font-metadata-size: 12px;
+    --font-metadata-line-height: 18px;
+    --font-title-size: 12px;
+    --font-title-line-height: 18px;
+    --font-page-title-size: 24px;
+    --font-page-title-line-height: 32px;
+    --font-search-input-size: 12px;
+    --font-body-weight: 400;
+    --font-label-weight: 400;
+    --font-title-weight: 400;
+    --font-prose-line-height: 1.9;
+    --font-markdown-title-size: 2em;
+    --font-markdown-section-size: 1em;
+    --font-markdown-subsection-size: 1em;
     --retro-motion-press: 80ms;
     --style-motion-press: var(--retro-motion-press);
     --retro-ease-step: steps(2, end);
 
-    /* Zero-radius pixel base (avatars stay circular; stepped corners rendered via 9-slice SVG border-image) */
+    /* Zero-radius pixel geometry (avatars stay circular) */
     --radius-launcher-ratio: 0;
-    --icon-plate-bg: var(--surface-solid);
-    --icon-plate-edge: inset 0 0 0 2px var(--retro-ink-border);
-    --icon-plate-shadow: none;
-    --icon-fullbleed-edge: inset 0 0 0 2px var(--retro-ink-border);
+    --icon-plate-bg: var(--retro-icon-well-bg);
+    --icon-plate-edge: var(--retro-notch-outline);
+    --icon-plate-shadow: 0 4px 0 0 var(--retro-pedestal-btn);
+    --icon-fullbleed-edge: var(--retro-notch-outline);
     --control-radius: 0px;
     --input-radius: 0px;
     --multiline-radius: 0px;
@@ -93,113 +139,117 @@
     --shape-plate-radius: 0px;
     --window-island-radius: 0px;
 
-    /* Flat shadowless LCD hierarchy (no Vivid-style solid drop shadows) */
-    --style-frame-l1: 2px solid var(--retro-ink-border);
+    /* 3-tier pixel hardware framing */
+    --style-frame-l1: 2px dashed var(--retro-ink-border);
     --style-frame-l2: 2px solid var(--retro-ink-border);
-    --style-frame-l3: 3px solid var(--retro-ink-border);
+    --style-frame-l3: 2px solid var(--retro-ink-border);
     --window-island-shadow: none;
     --window-island-shadow-inactive: none;
     --window-shell-inner-edge: none;
     --window-shell-inner-edge-inactive: none;
     --shadow-l2: none;
     --shadow-l2-framed: none;
-    --shadow-l3: none;
-    --shadow-elevation-material: none;
-    --shadow-elevation-floating: none;
-    --shadow-control-thumb: none;
+    --shadow-l3: var(--retro-stage-shadow);
+    --shadow-elevation-material: var(--retro-stage-shadow);
+    --shadow-elevation-floating: var(--retro-stage-shadow);
+    --shadow-control-thumb: var(--retro-bevel-accent);
     --shadow-kbd: none;
-    --shadow-document-paper: 0 0 0 2px var(--retro-ink-border);
+    --shadow-document-paper: var(--retro-stage-shadow);
     --shadow-material-edge: none;
-    --shadow-field-focus: 0 0 0 2px var(--accent);
-    --scrollbar-thumb: #687864;
-    --scrollbar-thumb-hover: #1D2C20;
-    --surface-scrim: rgb(22 34 24 / 0.42);
+    --shadow-field-focus: inset 0 0 0 2px var(--accent);
+    --scrollbar-thumb: #95AED6;
+    --scrollbar-thumb-hover: #263A66;
+    --surface-scrim: rgb(20 34 68 / 0.34);
 
-    /* Pure monochrome hard-invert active states (0% --accent fill on chrome/bubbles/rows) */
-    --surface-user-note: var(--retro-invert-bg);
-    --surface-user-note-ink: var(--retro-invert-ink);
+    /* 16-bit candy cartridge active keycaps (sidebar rows stay crisp monochrome invert) */
+    --surface-user-note: var(--accent);
+    --surface-user-note-ink: var(--accent-foreground);
     --surface-user-note-border: var(--retro-ink-border);
-    --surface-user-note-shadow: none;
-    --surface-control-thumb: var(--retro-invert-bg);
-    --surface-control-thumb-ink: var(--retro-invert-ink);
+    --surface-user-note-shadow: var(--retro-keycap-accent-shadow);
+    --surface-control-thumb: var(--accent);
+    --surface-control-thumb-ink: var(--accent-foreground);
     --window-sidebar-active-bg: var(--retro-invert-bg);
     --window-sidebar-active-ink: var(--retro-invert-ink);
     --window-sidebar-active-icon: var(--retro-invert-ink);
     --window-sidebar-active-bar: var(--accent);
     --window-sidebar-active-shadow: none;
     --window-sidebar-active-shadow-inactive: none;
-    --dock-active-bg: var(--retro-invert-bg);
-    --dock-active-bg-hover: var(--retro-invert-bg);
-    --dock-active-ink: var(--retro-invert-ink);
-    --dock-active-shadow: none;
-    --masthead-display-ink: #162218;
-    --masthead-textured-muted: #2B3B2D;
-    --masthead-muted: #1E2C20;
-    --masthead-clear-muted: #162218;
-    --masthead-cushion-base: #D7DEC8;
-    --masthead-contrast-text-shadow: 1px 1px 0 rgb(215 222 200 / 0.92);
-    --masthead-contrast-day-text-shadow: 2px 2px 0 rgb(215 222 200 / 0.88);
+    --dock-active-bg: var(--accent);
+    --dock-active-bg-hover: var(--accent-hover);
+    --dock-active-ink: var(--accent-foreground);
+    --dock-active-shadow: var(--retro-bevel-accent), 0 3px 0 0 var(--retro-pedestal-btn);
+    --masthead-display-ink: #1E2D52;
+    --masthead-textured-muted: #3A4D78;
+    --masthead-muted: #2A3C66;
+    --masthead-clear-muted: #1E2D52;
+    --masthead-cushion-base: #FFFFFF;
+    --masthead-contrast-text-shadow: 1px 1px 0 rgb(255 255 255 / 0.92);
+    --masthead-contrast-day-text-shadow: 2px 2px 0 rgb(255 255 255 / 0.88);
 }
 
 [data-theme="dark"][data-visual-style="retro"],
 [data-theme="dark"][data-visual-style="retro"] [data-accent] {
-    /* Dark: refined charcoal olive screen × bone-phosphor ink (zero Matrix neon glare) */
-    --background: #0D120F;
-    --foreground: #DCEEE0;
-    --surface: #131A16;
-    --surface-solid: #131A16;
-    --surface-titlebar: #101612;
-    --surface-soft: #1B251F;
-    --surface-highlight: rgb(220 238 224 / 0.09);
-    --surface-l3: #17201B;
-    --surface-grouped-canvas: #0D120F;
-    --surface-ink-1: #111814;
-    --surface-document-desk: #0A0E0C;
-    --surface-document-paper: #111814;
-    --material-solid: #131A16;
-    --material-dark-base: #101612;
-    --window-shell-tint-base: #101612;
-    --window-shell-solid-tint-base: #101612;
-    --window-shell-solid-bg: #101612;
-    --window-shell-inactive-tint-base: #0C110E;
-    --window-shell-inactive-bg: #0C110E;
-    --window-island-grouped-bg: #111814;
-    --apps-window-canvas: #0D120F;
-    --surface-stage: #0A0E0C;
-    --surface-code-well-base: #0F1511;
-    --surface-code-well: #0F1511;
-    --surface-chip: #161F1A;
-    --switch-thumb: #DCEEE0;
+    /* Dark: 16-bit starry indigo night × warm ivory ink × soft sky-blue pixel outline */
+    --background: #141C38;
+    --foreground: #F5F3EC;
+    --surface: #22305C;
+    --surface-solid: #22305C;
+    --surface-titlebar: #1F2D57;
+    --surface-soft: #162040;
+    --surface-highlight: rgb(245 243 236 / 0.10);
+    --surface-l3: #28386A;
+    --surface-grouped-canvas: #141C38;
+    --surface-ink-1: #1D2A52;
+    --surface-document-desk: #101730;
+    --surface-document-paper: #1D2A52;
+    --material-solid: #22305C;
+    --material-dark-base: #1B264A;
+    --window-shell-tint-base: #1B264A;
+    --window-shell-solid-tint-base: #1B264A;
+    --window-shell-solid-bg: #1B264A;
+    --window-shell-inactive-tint-base: #151F3E;
+    --window-shell-inactive-bg: #151F3E;
+    --window-island-grouped-bg: #1D2A52;
+    --apps-window-canvas: #141C38;
+    --surface-stage: #101730;
+    --surface-code-well-base: #162040;
+    --surface-code-well: #162040;
+    --surface-chip: #253463;
+    --switch-thumb: #F5F3EC;
 
-    --muted: #8CA893;
-    --ink-faint: #6D8B75;
-    --retro-ink-border: #79A085;
-    --retro-invert-bg: #DCEEE0;
-    --retro-invert-ink: #0D120F;
-    --retro-dither-ink: rgb(121 160 133 / 0.42);
-    --retro-lcd-dot-ink: rgb(220 238 224 / 0.07);
-    --retro-titlebar-stripe: rgb(121 160 133 / 0.24);
-    --retro-pixel-border-img: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='6' height='6' viewBox='0 0 6 6' shape-rendering='crispEdges'><rect x='1' y='0' width='4' height='1' fill='%2379A085'/><rect x='0' y='1' width='6' height='1' fill='%2379A085'/><rect x='0' y='2' width='2' height='2' fill='%2379A085'/><rect x='4' y='2' width='2' height='2' fill='%2379A085'/><rect x='0' y='4' width='6' height='1' fill='%2379A085'/><rect x='1' y='5' width='4' height='1' fill='%2379A085'/></svg>");
-    --retro-pixel-frame-img: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='crispEdges'><rect x='2' y='0' width='4' height='1' fill='%2379A085'/><rect x='1' y='1' width='6' height='1' fill='%2379A085'/><rect x='0' y='2' width='8' height='1' fill='%2379A085'/><rect x='0' y='3' width='3' height='2' fill='%2379A085'/><rect x='5' y='3' width='3' height='2' fill='%2379A085'/><rect x='0' y='5' width='8' height='1' fill='%2379A085'/><rect x='1' y='6' width='6' height='1' fill='%2379A085'/><rect x='2' y='7' width='4' height='1' fill='%2379A085'/></svg>");
-    --retro-pixel-l3-img: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' shape-rendering='crispEdges'><rect x='3' y='11' width='2' height='2' fill='rgba(121,160,133,0.42)'/><rect x='5' y='10' width='2' height='1' fill='rgba(121,160,133,0.42)'/><rect x='5' y='13' width='2' height='1' fill='rgba(121,160,133,0.42)'/><rect x='7' y='11' width='2' height='2' fill='rgba(121,160,133,0.42)'/><rect x='9' y='9' width='2' height='2' fill='rgba(121,160,133,0.42)'/><rect x='9' y='13' width='2' height='1' fill='rgba(121,160,133,0.42)'/><rect x='10' y='5' width='1' height='2' fill='rgba(121,160,133,0.42)'/><rect x='11' y='3' width='2' height='2' fill='rgba(121,160,133,0.42)'/><rect x='11' y='7' width='2' height='2' fill='rgba(121,160,133,0.42)'/><rect x='11' y='11' width='2' height='2' fill='rgba(121,160,133,0.42)'/><rect x='13' y='5' width='1' height='2' fill='rgba(121,160,133,0.42)'/><rect x='13' y='9' width='1' height='2' fill='rgba(121,160,133,0.42)'/><rect x='13' y='13' width='1' height='1' fill='rgba(121,160,133,0.42)'/><rect x='2' y='0' width='6' height='1' fill='%2379A085'/><rect x='1' y='1' width='8' height='1' fill='%2379A085'/><rect x='0' y='2' width='10' height='1' fill='%2379A085'/><rect x='0' y='3' width='3' height='4' fill='%2379A085'/><rect x='7' y='3' width='3' height='4' fill='%2379A085'/><rect x='0' y='7' width='10' height='1' fill='%2379A085'/><rect x='1' y='8' width='8' height='1' fill='%2379A085'/><rect x='2' y='9' width='6' height='1' fill='%2379A085'/></svg>");
-    --border: #79A085;
-    --border-subtle: #2D4033;
-    --field-border: #79A085;
-    --field-border-hover: #DCEEE0;
-    --field-border-focus: #DCEEE0;
-    --border-control: #79A085;
-    --window-island-border: #79A085;
-    --border-table-header: #79A085;
-    --scrollbar-thumb: #4D6A56;
-    --scrollbar-thumb-hover: #79A085;
-    --surface-scrim: rgb(7 11 9 / 0.62);
-    --masthead-display-ink: #DCEEE0;
-    --masthead-textured-muted: #A9C2AF;
-    --masthead-muted: #C2D7C7;
-    --masthead-clear-muted: #DCEEE0;
-    --masthead-cushion-base: #0D120F;
-    --masthead-contrast-text-shadow: 1px 1px 0 rgb(8 12 9 / 0.92);
-    --masthead-contrast-day-text-shadow: 2px 2px 0 rgb(8 12 9 / 0.88);
+    --muted: #BAC8EB;
+    --ink-faint: #92A6D4;
+    --retro-ink-border: #8EB4F5;
+    --retro-invert-bg: #F5F3EC;
+    --retro-invert-ink: #141C38;
+    --retro-pedestal: #0A1026;
+    --retro-pedestal-btn: #0D1430;
+    --retro-bevel-hi: rgb(176 206 255 / 0.28);
+    --retro-bevel-lo: rgb(6 10 26 / 0.62);
+    --retro-bevel-accent-hi: rgb(255 255 255 / 0.40);
+    --retro-bevel-accent-lo: rgb(6 10 26 / 0.40);
+    --retro-icon-well-bg: #EEF4FF;
+    --retro-disabled-pattern: repeating-linear-gradient(-45deg, transparent 0 3px, rgb(142 180 245 / 0.16) 3px 5px);
+    --border: #8EB4F5;
+    --border-subtle: #3D528C;
+    --field-border: #8EB4F5;
+    --field-border-hover: #F5F3EC;
+    --field-border-focus: #F5F3EC;
+    --border-control: #8EB4F5;
+    --window-island-border: #8EB4F5;
+    --border-table-header: #8EB4F5;
+    --danger: #FF8585;
+    --danger-soft: rgb(255 133 133 / 0.16);
+    --scrollbar-thumb: #556FA8;
+    --scrollbar-thumb-hover: #8EB4F5;
+    --surface-scrim: rgb(8 12 30 / 0.64);
+    --masthead-display-ink: #F5F3EC;
+    --masthead-textured-muted: #CBD6F2;
+    --masthead-muted: #E0E7FA;
+    --masthead-clear-muted: #F5F3EC;
+    --masthead-cushion-base: #141C38;
+    --masthead-contrast-text-shadow: 1px 1px 0 rgb(6 10 26 / 0.92);
+    --masthead-contrast-day-text-shadow: 2px 2px 0 rgb(6 10 26 / 0.88);
 }
 
 /* 100% solid zero-blur handheld materiality: overrides [data-glass="clear"]. */
@@ -229,7 +279,7 @@
     --material-obsidian-regular: var(--material-dark-base);
     --glass-pearl-fill: 100%;
     --glass-pearl-filter: none;
-    --material-pearl-regular: #E2E8D5;
+    --material-pearl-regular: #FFFFFF;
     --topbar-adaptive-hover-filter: none;
     --canvas-derived-mix: 100%;
     --canvas-derived-filter: none;
@@ -243,7 +293,7 @@
     --masthead-cushion-contrast-peak: 20%;
 }
 
-/* Hardware square-cap miter-join icons (0 TSX changes). */
+/* Hardware square-cap miter-join fallback for secondary Lucide icons. */
 @media (forced-colors: none) {
     [data-visual-style="retro"] svg.lucide {
         stroke-linecap: square;
@@ -256,90 +306,90 @@
     :root:not([data-theme="dark"])[data-visual-style="retro"]:not([data-glass="off"]):not([data-contrast="more"]) :is(.home-masthead__column, .home-masthead__stamp)[data-ink-polarity="dark"] {
         color-scheme: dark;
         color: var(--foreground);
-        --foreground: #EDF3E4;
-        --muted: #E0EBDA;
-        --ink-faint: #C4D6BC;
-        --masthead-display-ink: #EDF3E4;
-        --masthead-textured-muted: #D5E2CE;
-        --masthead-muted: #E0EBDA;
-        --masthead-clear-muted: #EDF3E4;
+        --foreground: #F5F3EC;
+        --muted: #E0E7FA;
+        --ink-faint: #CBD6F2;
+        --masthead-display-ink: #F5F3EC;
+        --masthead-textured-muted: #D5E0F7;
+        --masthead-muted: #E0E7FA;
+        --masthead-clear-muted: #F5F3EC;
         --accent: var(--retro-led-on-invert);
         --masthead-accent-text: var(--retro-led-on-invert);
-        --retro-ink-border: #C4D6BC;
-        --retro-invert-bg: #EDF3E4;
-        --retro-invert-ink: #162218;
-        --masthead-border-clean: rgb(237 243 228 / 0.18);
-        --masthead-border-textured: rgb(237 243 228 / 0.26);
-        --masthead-border-contrast: rgb(237 243 228 / 0.34);
-        --masthead-cushion-base: #141E16;
+        --retro-ink-border: #C7DAFA;
+        --retro-invert-bg: #F5F3EC;
+        --retro-invert-ink: #141C38;
+        --masthead-border-clean: rgb(245 243 236 / 0.18);
+        --masthead-border-textured: rgb(245 243 236 / 0.26);
+        --masthead-border-contrast: rgb(245 243 236 / 0.34);
+        --masthead-cushion-base: #141C38;
         --masthead-cushion-textured-peak: 14%;
         --masthead-cushion-contrast-peak: 22%;
-        --masthead-textured-text-shadow: 1px 1px 0 rgb(12 18 14 / 0.86);
-        --masthead-textured-day-text-shadow: 2px 2px 0 rgb(12 18 14 / 0.82);
-        --masthead-contrast-text-shadow: 1px 1px 0 rgb(12 18 14 / 0.92);
-        --masthead-contrast-day-text-shadow: 2px 2px 0 rgb(12 18 14 / 0.88);
-        --masthead-entry-hover: rgb(237 243 228 / 0.10);
-        --masthead-collapse-hover: rgb(237 243 228 / 0.14);
+        --masthead-textured-text-shadow: 1px 1px 0 rgb(6 10 26 / 0.86);
+        --masthead-textured-day-text-shadow: 2px 2px 0 rgb(6 10 26 / 0.82);
+        --masthead-contrast-text-shadow: 1px 1px 0 rgb(6 10 26 / 0.92);
+        --masthead-contrast-day-text-shadow: 2px 2px 0 rgb(6 10 26 / 0.88);
+        --masthead-entry-hover: rgb(245 243 236 / 0.10);
+        --masthead-collapse-hover: rgb(245 243 236 / 0.14);
     }
 }
 
-/* 6 hardware LED / focus-ring accents (WCAG AA >= 5.6:1; monochrome LCD remains strictly B/G inverted). */
+/* 6 sunny 16-bit candy cartridge accents (all WCAG AA >= 4.5:1 verified across bg/surface/soft/titlebar/l3/ink/LED). */
 [data-visual-style="retro"][data-accent="blue"],
 [data-visual-style="retro"] [data-accent="blue"] {
-    --accent: light-dark(#1B4596, #78B2FF);
-    --accent-hover: light-dark(#143575, #94C3FF);
-    --accent-active: light-dark(#0E2656, #B0D3FF);
-    --accent-foreground: light-dark(#EEF4E6, #0A0F0C);
-    --masthead-accent-text: light-dark(#143575, #94C3FF);
-    --retro-led-on-invert: light-dark(#78B2FF, #1B4596);
+    --accent: light-dark(#1B5FD9, #72B8FF);
+    --accent-hover: light-dark(#154EB5, #8EC7FF);
+    --accent-active: light-dark(#103F94, #ABD6FF);
+    --accent-foreground: light-dark(#FFFFFF, #101730);
+    --masthead-accent-text: light-dark(#154EB5, #8EC7FF);
+    --retro-led-on-invert: light-dark(#6DB5FF, #1B5FD9);
 }
 [data-visual-style="retro"][data-accent="teal"],
 [data-visual-style="retro"] [data-accent="teal"] {
-    --accent: light-dark(#0D5C54, #52DEC5);
-    --accent-hover: light-dark(#094741, #73E7D2);
-    --accent-active: light-dark(#063530, #95EFE0);
-    --accent-foreground: light-dark(#EEF4E6, #0A0F0C);
-    --masthead-accent-text: light-dark(#094741, #73E7D2);
-    --retro-led-on-invert: light-dark(#52DEC5, #0D5C54);
+    --accent: light-dark(#0A7A6E, #4CE8D2);
+    --accent-hover: light-dark(#08665C, #70EFE0);
+    --accent-active: light-dark(#06524A, #94F5EA);
+    --accent-foreground: light-dark(#FFFFFF, #101730);
+    --masthead-accent-text: light-dark(#08665C, #70EFE0);
+    --retro-led-on-invert: light-dark(#4AE8D2, #0A7A6E);
 }
 [data-visual-style="retro"][data-accent="violet"],
 [data-visual-style="retro"] [data-accent="violet"] {
-    --accent: light-dark(#52249C, #BEA0FF);
-    --accent-hover: light-dark(#401A7D, #CEB6FF);
-    --accent-active: light-dark(#301360, #DFCCFF);
-    --accent-foreground: light-dark(#EEF4E6, #0A0F0C);
-    --masthead-accent-text: light-dark(#401A7D, #CEB6FF);
-    --retro-led-on-invert: light-dark(#BEA0FF, #52249C);
+    --accent: light-dark(#6534C9, #C2A6FF);
+    --accent-hover: light-dark(#5428AE, #D2BDFF);
+    --accent-active: light-dark(#431E90, #E2D4FF);
+    --accent-foreground: light-dark(#FFFFFF, #101730);
+    --masthead-accent-text: light-dark(#5428AE, #D2BDFF);
+    --retro-led-on-invert: light-dark(#BEA2FF, #6534C9);
 }
 [data-visual-style="retro"][data-accent="orange"],
 [data-visual-style="retro"] [data-accent="orange"] {
-    --accent: light-dark(#9E350B, #FFA454);
-    --accent-hover: light-dark(#802907, #FFB777);
-    --accent-active: light-dark(#642005, #FFCB9C);
-    --accent-foreground: light-dark(#EEF4E6, #0A0F0C);
-    --masthead-accent-text: light-dark(#802907, #FFB777);
-    --retro-led-on-invert: light-dark(#FFA454, #9E350B);
+    --accent: light-dark(#BA4308, #FFA959);
+    --accent-hover: light-dark(#9C3806, #FFBC7D);
+    --accent-active: light-dark(#7E2C04, #FFD0A3);
+    --accent-foreground: light-dark(#FFFFFF, #101730);
+    --masthead-accent-text: light-dark(#9C3806, #FFBC7D);
+    --retro-led-on-invert: light-dark(#FFA652, #BA4308);
 }
 [data-visual-style="retro"][data-accent="rose"],
 [data-visual-style="retro"] [data-accent="rose"] {
-    --accent: light-dark(#9E143B, #FF85A5);
-    --accent-hover: light-dark(#7E0F2F, #FFA0B9);
-    --accent-active: light-dark(#610B24, #FFBACD);
-    --accent-foreground: light-dark(#EEF4E6, #0A0F0C);
-    --masthead-accent-text: light-dark(#7E0F2F, #FFA0B9);
-    --retro-led-on-invert: light-dark(#FF85A5, #9E143B);
+    --accent: light-dark(#C21A57, #FF82AE);
+    --accent-hover: light-dark(#A31548, #FF9DC0);
+    --accent-active: light-dark(#85103A, #FFB8D1);
+    --accent-foreground: light-dark(#FFFFFF, #101730);
+    --masthead-accent-text: light-dark(#A31548, #FF9DC0);
+    --retro-led-on-invert: light-dark(#FF80AA, #C21A57);
 }
 [data-visual-style="retro"][data-accent="mono"],
 [data-visual-style="retro"] [data-accent="mono"] {
-    --accent: light-dark(#162218, #DCEEE0);
-    --accent-hover: light-dark(#0C140E, #FFFFFF);
-    --accent-active: light-dark(#050906, #FFFFFF);
-    --accent-foreground: light-dark(#E2E8D5, #0D120F);
-    --masthead-accent-text: light-dark(#0C140E, #FFFFFF);
-    --retro-led-on-invert: light-dark(#E2E8D5, #0D120F);
+    --accent: light-dark(#1E2D52, #F5F3EC);
+    --accent-hover: light-dark(#141F3A, #FFFFFF);
+    --accent-active: light-dark(#0C1326, #FFFFFF);
+    --accent-foreground: light-dark(#FFFFFF, #141C38);
+    --masthead-accent-text: light-dark(#141F3A, #FFFFFF);
+    --retro-led-on-invert: light-dark(#FFFFFF, #141C38);
 }
 
-/* Layer C: Retro + High Contrast — preserve stepped pixel geometry with pure B/W AAA contrast & zero dither. */
+/* Layer C: Retro + High Contrast — pure B/W AAA contrast & flat hard borders (zero pedestals/notches/bevels). */
 [data-visual-style="retro"][data-contrast="more"],
 [data-visual-style="retro"][data-contrast="more"] [data-accent] {
     --background: #FFFFFF;
@@ -381,14 +431,23 @@
     --retro-invert-bg: #000000;
     --retro-invert-ink: #FFFFFF;
     --retro-led-on-invert: var(--retro-invert-ink);
-    --retro-dither-ink: transparent;
-    --retro-dither-pattern: none;
-    --retro-lcd-dot-ink: transparent;
-    --retro-lcd-dot: none;
-    --retro-titlebar-stripe: rgb(0 0 0 / 0.14);
-    --retro-pixel-border-img: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='6' height='6' viewBox='0 0 6 6' shape-rendering='crispEdges'><rect x='1' y='0' width='4' height='1' fill='%23000000'/><rect x='0' y='1' width='6' height='1' fill='%23000000'/><rect x='0' y='2' width='2' height='2' fill='%23000000'/><rect x='4' y='2' width='2' height='2' fill='%23000000'/><rect x='0' y='4' width='6' height='1' fill='%23000000'/><rect x='1' y='5' width='4' height='1' fill='%23000000'/></svg>");
-    --retro-pixel-frame-img: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='crispEdges'><rect x='2' y='0' width='4' height='1' fill='%23000000'/><rect x='1' y='1' width='6' height='1' fill='%23000000'/><rect x='0' y='2' width='8' height='1' fill='%23000000'/><rect x='0' y='3' width='3' height='2' fill='%23000000'/><rect x='5' y='3' width='3' height='2' fill='%23000000'/><rect x='0' y='5' width='8' height='1' fill='%23000000'/><rect x='1' y='6' width='6' height='1' fill='%23000000'/><rect x='2' y='7' width='4' height='1' fill='%23000000'/></svg>");
-    --retro-pixel-l3-img: var(--retro-pixel-frame-img);
+    --retro-pedestal: transparent;
+    --retro-pedestal-btn: transparent;
+    --retro-notch-outline: none;
+    --retro-bevel-hi: transparent;
+    --retro-bevel-lo: transparent;
+    --retro-bevel-raised: none;
+    --retro-bevel-inset: none;
+    --retro-bevel-pressed: none;
+    --retro-bevel-accent: none;
+    --retro-stage-shadow: none;
+    --retro-keycap-shadow: none;
+    --retro-keycap-accent-shadow: none;
+    --retro-keycap-pressed: none;
+    --retro-icon-well-bg: #FFFFFF;
+    --retro-disabled-pattern: none;
+    --danger: #A4001D;
+    --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--surface));
     --accent: var(--accent-hc);
     --accent-hover: var(--accent-hc-hover);
     --accent-active: var(--accent-hc-active);
@@ -398,11 +457,11 @@
     --surface-user-note-ink: var(--retro-invert-ink);
     --surface-user-note-border: var(--border-control);
     --surface-user-note-shadow: none;
-    --surface-control-thumb: var(--retro-invert-bg);
-    --surface-control-thumb-ink: var(--retro-invert-ink);
-    --dock-active-bg: var(--retro-invert-bg);
-    --dock-active-bg-hover: var(--retro-invert-bg);
-    --dock-active-ink: var(--retro-invert-ink);
+    --surface-control-thumb: var(--accent-hc);
+    --surface-control-thumb-ink: #FFFFFF;
+    --dock-active-bg: var(--accent-hc);
+    --dock-active-bg-hover: var(--accent-hc-hover);
+    --dock-active-ink: #FFFFFF;
     --dock-active-shadow: none;
     --window-sidebar-active-bg: var(--retro-invert-bg);
     --window-sidebar-active-ink: var(--retro-invert-ink);
@@ -447,20 +506,28 @@
     --retro-ink-border: #FFFFFF;
     --retro-invert-bg: #FFFFFF;
     --retro-invert-ink: #000000;
-    --retro-titlebar-stripe: rgb(255 255 255 / 0.22);
-    --retro-pixel-border-img: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='6' height='6' viewBox='0 0 6 6' shape-rendering='crispEdges'><rect x='1' y='0' width='4' height='1' fill='%23FFFFFF'/><rect x='0' y='1' width='6' height='1' fill='%23FFFFFF'/><rect x='0' y='2' width='2' height='2' fill='%23FFFFFF'/><rect x='4' y='2' width='2' height='2' fill='%23FFFFFF'/><rect x='0' y='4' width='6' height='1' fill='%23FFFFFF'/><rect x='1' y='5' width='4' height='1' fill='%23FFFFFF'/></svg>");
-    --retro-pixel-frame-img: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='crispEdges'><rect x='2' y='0' width='4' height='1' fill='%23FFFFFF'/><rect x='1' y='1' width='6' height='1' fill='%23FFFFFF'/><rect x='0' y='2' width='8' height='1' fill='%23FFFFFF'/><rect x='0' y='3' width='3' height='2' fill='%23FFFFFF'/><rect x='5' y='3' width='3' height='2' fill='%23FFFFFF'/><rect x='0' y='5' width='8' height='1' fill='%23FFFFFF'/><rect x='1' y='6' width='6' height='1' fill='%23FFFFFF'/><rect x='2' y='7' width='4' height='1' fill='%23FFFFFF'/></svg>");
-    --retro-pixel-l3-img: var(--retro-pixel-frame-img);
+    --retro-icon-well-bg: #FFFFFF;
+    --danger: #FF8F8F;
+    --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--surface));
     --accent-foreground: #000000;
+    --surface-control-thumb-ink: #000000;
+    --dock-active-ink: #000000;
 }
 
 @media (forced-colors: active) {
     [data-visual-style="retro"] {
-        --retro-pixel-border-img: none;
-        --retro-pixel-frame-img: none;
-        --retro-pixel-l3-img: none;
-        --retro-dither-pattern: none;
-        --retro-lcd-dot: none;
+        --retro-pedestal: transparent;
+        --retro-pedestal-btn: transparent;
+        --retro-notch-outline: none;
+        --retro-bevel-raised: none;
+        --retro-bevel-inset: none;
+        --retro-bevel-pressed: none;
+        --retro-bevel-accent: none;
+        --retro-stage-shadow: none;
+        --retro-keycap-shadow: none;
+        --retro-keycap-accent-shadow: none;
+        --retro-keycap-pressed: none;
+        --retro-disabled-pattern: none;
     }
 }
 

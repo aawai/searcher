@@ -238,15 +238,15 @@
             stroke-opacity: 0.5;
         }
     }
-    /* Retro (Dot-Matrix Handheld LCD V2): crisp monochrome LCD ink + subtle stepped pixel offset. */
+    /* Retro V4 (彩色 16-bit 日系轻快掌机): sea-navy ink (light) × warm ivory (dark) + stepped offset overprint. */
     [data-visual-style="retro"]:not([data-contrast="more"]) .system-illustration {
-        color: #162218;
+        color: #1E2D52;
         shape-rendering: crispEdges;
         & .ill-overprint {
             translate: 2px 2px;
             & > :is(path, rect, circle, ellipse, polygon) {
-                fill: #1D2C20;
-                fill-opacity: 0.22;
+                fill: #263A66;
+                fill-opacity: 0.16;
             }
         }
         & .ill-registration {
@@ -255,10 +255,10 @@
         }
     }
     [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .system-illustration {
-        color: #DCEEE0;
+        color: #F5F3EC;
         & .ill-overprint > :is(path, rect, circle, ellipse, polygon) {
-            fill: #79A085;
-            fill-opacity: 0.28;
+            fill: #8EB4F5;
+            fill-opacity: 0.24;
         }
         & .ill-registration {
             stroke: var(--retro-ink-border);

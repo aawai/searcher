@@ -113,17 +113,13 @@
     [data-visual-style="retro"] {
         .library-apps-controls .search-field > .cn-input.search-field-input {
             border: 2px solid var(--retro-ink-border);
-            border-image-source: var(--retro-pixel-border-img);
-            border-image-slice: 2;
-            border-image-width: 2px;
-            border-image-repeat: stretch;
-            background-clip: padding-box;
             border-radius: 0;
-            box-shadow: none;
+            box-shadow: var(--retro-bevel-inset);
             &:focus-visible {
-                outline: 2px solid var(--accent);
-                outline-offset: 0;
-                box-shadow: none;
+                border-color: var(--accent);
+                outline: none;
+                box-shadow: var(--retro-bevel-inset),
+                    inset 0 0 0 1px var(--accent);
             }
         }
         .library-apps-footer {

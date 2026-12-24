@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ThemeId } from "@shared/contracts.ts";
 import { cn } from "../../lib/utils.ts";
+import { useRetroStyle } from "../ui/retro-pixel-icons.tsx";
 
 /**
  * Dual-tone solid celestial glyph for the top-bar theme toggle.
@@ -14,10 +15,107 @@ export function ThemeCelestialIcon(
         theme: ThemeId;
         seq: number;
     }>({ theme, seq: 0 });
+    const isRetro = useRetroStyle();
     let seq = glyphState.seq;
     if (glyphState.theme !== theme) {
         seq = glyphState.seq + 1;
         setGlyphState({ theme, seq });
+    }
+
+    if (isRetro) {
+        return (
+            <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                shapeRendering="crispEdges"
+                aria-hidden="true"
+                className={cn("theme-celestial-icon", className)}
+            >
+                <g
+                    key={seq}
+                    className={seq > 0
+                        ? "theme-celestial-glyph--enter"
+                        : undefined}
+                >
+                    {theme === "light" && (
+                        <>
+                            <rect
+                                x="5"
+                                y="5"
+                                width="6"
+                                height="6"
+                                fill="var(--accent)"
+                            />
+                            <path
+                                d="M7 1h2v2H7zM7 13h2v2H7zM1 7h2v2H1zM13 7h2v2h-2zM3 3h2v2H3zM11 3h2v2h-2zM3 11h2v2H3zM11 11h2v2h-2z"
+                                fill="currentColor"
+                            />
+                        </>
+                    )}
+                    {theme === "dark" && (
+                        <>
+                            <path
+                                d="M6 2h4v1H8v1H7v2H6v4h1v2h2v1h2v1H6v-1H4v-1H3v-2H2V6h1V4h1V3h2z"
+                                fill="var(--accent)"
+                            />
+                            <path
+                                d="M12 3h1v1h1v1h-1v1h-1V5h-1V4h1zM13 8h1v1h-1z"
+                                fill="currentColor"
+                            />
+                        </>
+                    )}
+                    {theme === "system" && (
+                        <>
+                            <path
+                                d="M2 2h12v12H2zM4 4v8h8V4z"
+                                fill="currentColor"
+                                fillRule="evenodd"
+                            />
+                            <path d="M4 12V4h8z" fill="var(--accent)" />
+                        </>
+                    )}
+                    {theme === "high-contrast-light" && (
+                        <>
+                            <path
+                                d="M2 2h12v12H2zM4 4v8h8V4z"
+                                fill="currentColor"
+                                fillRule="evenodd"
+                            />
+                            <rect
+                                x="6"
+                                y="6"
+                                width="4"
+                                height="4"
+                                fill="var(--accent)"
+                            />
+                        </>
+                    )}
+                    {theme === "high-contrast-dark" && (
+                        <>
+                            <path
+                                d="M2 2h12v12H2zM4 4v8h8V4z"
+                                fill="currentColor"
+                                fillRule="evenodd"
+                            />
+                            <rect
+                                x="5"
+                                y="5"
+                                width="3"
+                                height="6"
+                                fill="var(--accent)"
+                            />
+                            <rect
+                                x="8"
+                                y="9"
+                                width="3"
+                                height="2"
+                                fill="var(--accent)"
+                            />
+                        </>
+                    )}
+                </g>
+            </svg>
+        );
     }
 
     return (

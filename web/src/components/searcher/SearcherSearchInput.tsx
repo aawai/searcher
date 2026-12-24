@@ -18,6 +18,7 @@ import {
 } from "react";
 import { type EngineId } from "@shared/engines.ts";
 import { Button } from "../ui/button.tsx";
+import { ChromeIcon } from "../ui/retro-pixel-icons.tsx";
 import { defaultPortalContainer } from "../ui/portal-container.ts";
 import { usePresence } from "../ui/presence.ts";
 import { useSmoothPanelHeight } from "../ui/use-smooth-height.ts";
@@ -804,7 +805,9 @@ export function SearcherSearchInput(
                                         disabled={disabled || !query.trim()}
                                         aria-label="搜索"
                                     >
-                                        <Search
+                                        <ChromeIcon
+                                            name="search"
+                                            fallback={Search}
                                             size="1em"
                                             className="icon-lg"
                                         />
@@ -869,14 +872,12 @@ export function SearcherSearchInput(
                     <div
                         ref={suggestionsOuterRef}
                         className="search-suggestions-viewport"
-                        style={suggestionsMaxHeight === null
-                            ? undefined
-                            : {
-                                maxHeight: Math.max(
-                                    0,
-                                    suggestionsMaxHeight - 8,
-                                ),
-                            }}
+                        style={suggestionsMaxHeight === null ? undefined : {
+                            maxHeight: Math.max(
+                                0,
+                                suggestionsMaxHeight - 8,
+                            ),
+                        }}
                     >
                         <div
                             ref={suggestionsInnerRef}

@@ -57,7 +57,7 @@
         }
     }
 }
-[data-theme="dark"] .webapp-glyph[data-icon-mode="glyph"][data-dark-mono="true"] > img {
+[data-theme="dark"]:not([data-visual-style="retro"]) .webapp-glyph[data-icon-mode="glyph"][data-dark-mono="true"] > img {
     filter: invert(1) brightness(0.95);
 }
 [data-contrast="more"] .webapp-glyph[data-fallback="true"] {
@@ -529,27 +529,30 @@
             box-shadow: none;
         }
     }
-    /* Retro (Dot-Matrix Handheld LCD V2): stepped pixel tiles, zero drop shadow */
+    /* Retro V4 (彩色 16-bit 日系轻快掌机): full-color native cartridge icons + 2px pixel-notched frames & vertical pedestal. */
     [data-visual-style="retro"] {
         .webapp-glyph {
             corner-shape: round;
             border-radius: 0;
-            box-shadow: var(--icon-plate-edge);
+            background: var(--retro-icon-well-bg);
+            border: 0;
+            box-shadow: var(--retro-keycap-shadow);
+            color: #1E2D52;
             transition: background var(--retro-motion-press)
                 var(--retro-ease-step);
             &::after {
                 corner-shape: round;
                 border-radius: 0;
             }
+            & img {
+                filter: saturate(1.06) contrast(1.04);
+                image-rendering: pixelated;
+            }
             &[data-fallback="true"] {
-                border: 2px solid var(--retro-ink-border);
-                border-image-source: var(--retro-pixel-border-img);
-                border-image-slice: 2;
-                border-image-width: 2px;
-                border-image-repeat: stretch;
-                background-clip: padding-box;
-                box-shadow: none;
+                border: 0;
+                box-shadow: var(--retro-keycap-shadow);
                 font-family: var(--font-retro-display);
+                font-size: 12px;
                 font-weight: 400;
                 font-synthesis-weight: none;
             }
@@ -558,12 +561,22 @@
             border: 2px dashed var(--retro-ink-border);
             border-radius: 0;
             background: var(--surface-solid);
+            color: var(--muted);
             box-shadow: none;
         }
         .webapp-icon:active .webapp-glyph:not(.launcher-action-glyph) {
-            transform: translateY(1px);
-            box-shadow: none;
+            transform: translateY(3px);
+            box-shadow: var(--retro-keycap-pressed);
         }
+    }
+    [data-visual-style="retro"][data-contrast="more"] .webapp-glyph:not(.launcher-action-glyph) {
+        border: 2px solid var(--border-control);
+        box-shadow: none;
+    }
+    [data-visual-style="retro"][data-contrast="more"] .launcher-action-glyph {
+        border: 2px dashed var(--border-control);
+        color: var(--foreground);
+        box-shadow: none;
     }
 }
 

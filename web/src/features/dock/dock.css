@@ -454,31 +454,21 @@
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
     }
-    /* Retro (Dot-Matrix Handheld LCD V2): stepped pixel bezel (zero drop shadow), hard-invert active cell + LED top tick. */
+    /* Retro V4 (彩色 16-bit 日系轻快掌机): pixel-notched dock + vertical pedestal, candy cartridge active keycap. */
     [data-visual-style="retro"] {
         .dock-bar {
             border-radius: 0;
             background: var(--surface-solid);
-            background-clip: padding-box;
-            border: 3px solid var(--retro-ink-border);
-            border-image-source: var(--retro-pixel-frame-img);
-            border-image-slice: 3;
-            border-image-width: 3px;
-            border-image-repeat: stretch;
-            box-shadow: none;
+            border: 0;
+            box-shadow: var(--retro-stage-shadow);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
         .dock-ball {
             border-radius: 0;
             background: var(--surface-solid);
-            background-clip: padding-box;
-            border: 3px solid var(--retro-ink-border);
-            border-image-source: var(--retro-pixel-frame-img);
-            border-image-slice: 3;
-            border-image-width: 3px;
-            border-image-repeat: stretch;
-            box-shadow: none;
+            border: 0;
+            box-shadow: var(--retro-stage-shadow);
         }
         .dock-item {
             border-radius: 0;
@@ -489,20 +479,26 @@
             }
         }
         .dock-item[data-active="true"] {
-            background: var(--retro-invert-bg);
-            color: var(--retro-invert-ink);
-            border: 0;
-            box-shadow: inset 0 2px 0 var(--retro-led-on-invert);
+            background: var(--accent);
+            color: var(--accent-foreground);
+            border: 2px solid var(--retro-ink-border);
+            box-shadow: var(--retro-bevel-accent),
+                0 2px 0 0 var(--retro-pedestal-btn);
             &::after {
                 opacity: 0;
             }
         }
         .dock-item:active {
-            transform: translateY(1px);
+            transform: translateY(2px);
+            box-shadow: var(--retro-bevel-pressed);
             & > :is(svg, .dock-glyph) {
                 transform: none;
             }
         }
+    }
+    [data-visual-style="retro"][data-contrast="more"] :is(.dock-bar, .dock-ball) {
+        border: 2px solid var(--border-control);
+        box-shadow: none;
     }
     @media (hover: hover) {
         :root:not([data-theme="dark"]):not([data-contrast="more"]) .dock-item--system:not([data-active="true"]):hover,

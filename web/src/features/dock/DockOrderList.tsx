@@ -11,6 +11,7 @@ import {
     Trash2,
 } from "lucide-react";
 import type { DockEdge, DockSystemId } from "@shared/dock.ts";
+import type { RetroPixelIconName } from "../../components/ui/retro-pixel-icons.tsx";
 
 export const DOCK_EDGE_OPTIONS: ReadonlyArray<{
     edge: DockEdge;
@@ -28,14 +29,15 @@ export const DOCK_SYSTEM_ITEMS: Record<
     {
         label: string;
         icon: typeof Home;
+        pixelIcon: RetroPixelIconName;
     }
 > = {
-    home: { label: "首页", icon: Home },
-    apps: { label: "应用", icon: LayoutGrid },
-    notes: { label: "文档", icon: NotebookPen },
-    ai: { label: "AI", icon: Sparkles },
-    settings: { label: "设置", icon: Settings },
-    trash: { label: "回收站", icon: Trash2 },
+    home: { label: "首页", icon: Home, pixelIcon: "home" },
+    apps: { label: "应用", icon: LayoutGrid, pixelIcon: "apps" },
+    notes: { label: "文档", icon: NotebookPen, pixelIcon: "notes" },
+    ai: { label: "AI", icon: Sparkles, pixelIcon: "sparkles" },
+    settings: { label: "设置", icon: Settings, pixelIcon: "settings" },
+    trash: { label: "回收站", icon: Trash2, pixelIcon: "trash" },
 };
 
 export function moveDockItem<T>(

@@ -347,7 +347,7 @@
             );
         }
     }
-    /* Retro (Dot-Matrix Handheld LCD V2): LCD dot-grid canvas + bezel rim, physical monochrome photo development (zero hue-rotate plastic tint). */
+    /* Retro V4 (彩色 16-bit 日系轻快掌机): pure white pixel-dot paper (light) × starry indigo night (dark), full-color photo development. */
     [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface {
         background: var(--background);
     }
@@ -356,51 +356,159 @@
             opacity: 0;
         }
         &::before {
-            background: radial-gradient(circle, rgb(22 34 24 / 0.12) 0.75px, transparent 0.85px) 0 0 / 6px 6px;
+            background: radial-gradient(circle, rgb(38 58 102 / 0.11) 1px, transparent 1.15px) 0 0 / 12px 12px;
         }
         &::after {
-            content: "";
-            position: absolute;
-            inset: 0;
-            box-shadow: inset 0 0 0 2px rgb(29 44 32 / 0.18);
-            pointer-events: none;
-            z-index: var(--elevation-local-1);
+            content: none;
         }
     }
     [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
         &::before {
-            background: radial-gradient(circle, rgb(220 238 224 / 0.09) 0.75px, transparent 0.85px) 0 0 / 6px 6px;
+            background: radial-gradient(circle, rgb(142 180 245 / 0.16) 1px, transparent 1.15px) 0 0 / 12px 12px;
         }
         &::after {
-            box-shadow: inset 0 0 0 2px rgb(121 160 133 / 0.16);
+            content: none;
         }
     }
     [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"] {
         & .wallpaper-surface__image {
-            filter: grayscale(1) contrast(1.42) brightness(1.06);
-            mix-blend-mode: multiply;
-            opacity: 0.76;
+            filter: contrast(1.06) saturate(1.08);
+            mix-blend-mode: normal;
+            opacity: 0.94;
         }
         & .wallpaper-surface__grain {
             opacity: 1;
             mix-blend-mode: normal;
-            background:
-                repeating-linear-gradient(to bottom, transparent 0 2px, rgb(22 34 24 / 0.08) 2px 3px),
-                radial-gradient(circle, rgb(22 34 24 / 0.10) 0.75px, transparent 0.85px) 0 0 / 4px 4px;
+            background: radial-gradient(circle, rgb(38 58 102 / 0.06) 0.85px, transparent 1.05px) 0 0 / 6px 6px;
         }
     }
     [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"] {
         & .wallpaper-surface__image {
-            filter: grayscale(1) contrast(1.32) brightness(0.46);
-            mix-blend-mode: luminosity;
-            opacity: 0.58;
+            filter: contrast(1.08) brightness(0.68) saturate(1.05);
+            mix-blend-mode: normal;
+            opacity: 0.82;
         }
         & .wallpaper-surface__grain {
             opacity: 1;
             mix-blend-mode: normal;
-            background:
-                repeating-linear-gradient(to bottom, transparent 0 2px, rgb(0 0 0 / 0.24) 2px 3px),
-                radial-gradient(circle, rgb(220 238 224 / 0.06) 0.75px, transparent 0.85px) 0 0 / 4px 4px;
+            background: radial-gradient(circle, rgb(142 180 245 / 0.08) 0.85px, transparent 1.05px) 0 0 / 6px 6px;
         }
     }
+}
+
+/* Lightweight real-status viewfinder HUD for retro home screen (desktop 8px frame + plaques, mobile 4px corners). */
+.retro-home-hud {
+    position: fixed;
+    inset: max(8px, env(safe-area-inset-top, 8px)) max(8px, env(safe-area-inset-right, 8px)) max(8px, env(safe-area-inset-bottom, 8px)) max(8px, env(safe-area-inset-left, 8px));
+    z-index: var(--elevation-local-1);
+    pointer-events: none;
+    border: 1px solid rgb(38 58 102 / 0.16);
+}
+[data-theme="dark"] .retro-home-hud {
+    border-color: rgb(142 180 245 / 0.22);
+}
+.retro-home-hud__corner {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border: 0 solid var(--retro-ink-border);
+}
+.retro-home-hud__corner--tl {
+    inset-block-start: -1px;
+    inset-inline-start: -1px;
+    border-block-start-width: 2px;
+    border-inline-start-width: 2px;
+}
+.retro-home-hud__corner--tr {
+    inset-block-start: -1px;
+    inset-inline-end: -1px;
+    border-block-start-width: 2px;
+    border-inline-end-width: 2px;
+}
+.retro-home-hud__corner--bl {
+    inset-block-end: -1px;
+    inset-inline-start: -1px;
+    border-block-end-width: 2px;
+    border-inline-start-width: 2px;
+}
+.retro-home-hud__corner--br {
+    inset-block-end: -1px;
+    inset-inline-end: -1px;
+    border-block-end-width: 2px;
+    border-inline-end-width: 2px;
+}
+.retro-home-hud__plaque {
+    position: absolute;
+    bottom: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 7px;
+    background: var(--surface-solid);
+    border: 0;
+    box-shadow: var(--retro-notch-outline), 0 4px 0 0 var(--retro-pedestal);
+    color: var(--foreground);
+    font-family: var(--font-retro-numeric);
+    font-size: 10px;
+    line-height: 1;
+    letter-spacing: 0.06em;
+    font-weight: 400;
+    font-synthesis-weight: none;
+    white-space: nowrap;
+}
+.retro-home-hud__plaque--start {
+    inset-inline-start: 10px;
+}
+.retro-home-hud__plaque--end {
+    inset-inline-end: 10px;
+}
+.retro-home-hud[data-dock-edge="left"] .retro-home-hud__plaque--start {
+    inset-inline-start: max(76px, calc(var(--dock-inset-left, 0px) + 10px));
+}
+.retro-home-hud[data-dock-edge="right"] .retro-home-hud__plaque--end {
+    inset-inline-end: max(76px, calc(var(--dock-inset-right, 0px) + 10px));
+}
+@media (max-width: 1120px) {
+    .retro-home-hud[data-dock-edge="bottom"] .retro-home-hud__plaque {
+        bottom: max(6px, calc(var(--dock-inset-bottom, 0px) + 2px));
+    }
+}
+.retro-home-hud__led {
+    width: 6px;
+    height: 6px;
+    border: 1px solid var(--retro-ink-border);
+    background: var(--danger);
+    &[data-online="true"] {
+        background: var(--accent);
+    }
+}
+.retro-home-hud__ticks {
+    display: inline-block;
+    width: 14px;
+    height: 6px;
+    background:
+        linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) 0 bottom / 2px 3px no-repeat,
+        linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) 4px bottom / 2px 5px no-repeat,
+        linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) 8px bottom / 2px 3px no-repeat,
+        linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) 12px bottom / 2px 6px no-repeat;
+}
+@media (max-width: 767px) {
+    .retro-home-hud {
+        inset: max(4px, env(safe-area-inset-top, 4px)) max(4px, env(safe-area-inset-right, 4px)) max(4px, env(safe-area-inset-bottom, 4px)) max(4px, env(safe-area-inset-left, 4px));
+    }
+    .retro-home-hud__corner {
+        width: 6px;
+        height: 6px;
+    }
+    .retro-home-hud__plaque {
+        display: none;
+    }
+}
+@media (forced-colors: active) {
+    .retro-home-hud {
+        display: none;
+    }
+}
+[data-contrast="more"] .retro-home-hud {
+    display: none;
 }

@@ -178,35 +178,48 @@
             border-radius: 0;
         }
     }
-    /* Retro (Dot-Matrix Handheld LCD V2): dither scrim, L3 stepped bezel + 4px dither shadow, hard-invert rows + ▸ cursor. */
+    /* Retro V4 (彩色 16-bit 日系轻快掌机): pixel-notched panel + vertical pedestal, sky header, full-color bright icon wells, hard-invert rows + ▸ LED cursor. */
     [data-visual-style="retro"] {
         .command-palette-backdrop {
             background-color: var(--surface-scrim);
-            background-image: var(--retro-dither-pattern);
+            background-image: none;
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
         .command-palette-panel {
-            overflow: visible;
+            overflow: hidden;
             border-radius: 0;
             background: var(--surface-solid);
-            background-clip: padding-box;
-            border: 3px solid var(--retro-ink-border);
-            border-image-source: var(--retro-pixel-l3-img);
-            border-image-slice: 3 7 7 3;
-            border-image-width: 3px 7px 7px 3px;
-            border-image-outset: 0 4px 4px 0;
-            border-image-repeat: repeat;
-            box-shadow: none;
+            border: 0;
+            box-shadow: var(--retro-stage-shadow);
+        }
+        .command-palette-header {
+            background: var(--surface-titlebar);
+            border-bottom: 2px solid var(--retro-ink-border);
+        }
+        .command-palette-input {
+            font-size: 12px;
+            @supports (-webkit-touch-callout: none) {
+                font-size: var(--font-input-touch-size);
+            }
+        }
+        .command-palette-group-label {
+            font-family: var(--font-retro-display);
+            font-size: 12px;
+            font-weight: 400;
+            font-synthesis-weight: none;
+            letter-spacing: 0.04em;
         }
         .command-palette-body {
             overflow-y: auto;
         }
         .command-palette-badge {
             border-radius: 0;
-            border: 1.5px solid var(--retro-ink-border);
+            border: 2px solid var(--retro-ink-border);
+            background: var(--surface-titlebar);
             color: var(--foreground);
-            font-family: var(--font-retro-numeric);
+            font-family: var(--font-retro-display);
+            font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
@@ -215,8 +228,8 @@
             border-radius: 0;
             background: var(--surface-solid);
             color: var(--foreground);
-            border: 1.5px solid var(--retro-ink-border);
-            box-shadow: none;
+            border: 2px solid var(--retro-ink-border);
+            box-shadow: var(--retro-bevel-raised);
             font-family: var(--font-retro-numeric);
             font-weight: 400;
             font-synthesis-weight: none;
@@ -224,6 +237,24 @@
         .command-palette-option {
             padding-inline-start: 22px;
             border-radius: 0;
+            :is(.engine-icon, .engine-mark, .command-palette-app-icon img) {
+                filter: none;
+                image-rendering: pixelated;
+            }
+            :is(.command-palette-app-icon, .engine-mark, .engine-icon) {
+                background: var(--retro-icon-well-bg);
+                color: #1E2D52;
+                border: 2px solid var(--retro-ink-border);
+                border-radius: 0;
+                padding: 2px;
+                box-shadow: none;
+            }
+            .engine-icon {
+                width: 20px;
+                height: 20px;
+                object-fit: contain;
+                flex-shrink: 0;
+            }
         }
         .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
             background: var(--retro-invert-bg);
@@ -237,15 +268,23 @@
                 color: var(--retro-invert-ink);
                 opacity: 0.78;
             }
+            & :is(.command-palette-calc-value, .command-palette-match) {
+                color: var(--retro-led-on-invert);
+            }
+            & .command-palette-lang {
+                background: color-mix(in srgb, var(--retro-invert-ink) 16%, transparent);
+                color: var(--retro-invert-ink);
+            }
             & .command-palette-badge {
-                background: var(--retro-invert-ink);
-                color: var(--retro-invert-bg);
+                background: var(--accent);
+                color: var(--accent-foreground);
                 border-color: var(--retro-invert-ink);
             }
             & .command-palette-kbd {
                 background: var(--retro-invert-ink);
                 color: var(--retro-invert-bg);
                 border-color: var(--retro-invert-ink);
+                box-shadow: none;
             }
             &::before {
                 content: "▸";
@@ -268,11 +307,8 @@
             background-image: none;
         }
         .command-palette-panel {
-            border-image-source: var(--retro-pixel-frame-img);
-            border-image-slice: 3;
-            border-image-width: 3px;
-            border-image-outset: 0;
-            border-image-repeat: stretch;
+            border: 2px solid var(--border-control);
+            box-shadow: none;
         }
         .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
             outline: 2px solid var(--ring);
