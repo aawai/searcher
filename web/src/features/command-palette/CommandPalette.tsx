@@ -36,6 +36,7 @@ import { routes } from "../../app/routes.ts";
 import { useAppState } from "../../app/state.tsx";
 import { runThemeIrisTransition } from "../../design-system/theme-transition.ts";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { QuickCommandIcon } from "../omnibox/OmniboxListbox.tsx";
 import { splitSuggestionLabel } from "../omnibox/split-label.ts";
 import { copyTextToClipboard } from "../../lib/clipboard.ts";
@@ -561,7 +562,9 @@ export function CommandPalette({
                     }}
                 >
                     <div className="command-palette-header flex items-center gap-3 px-4 py-3 shrink-0 border-b border-[var(--border-subtle)]">
-                        <Search
+                        <ChromeIcon
+                            name="search"
+                            fallback={Search}
                             size="1em"
                             className="icon-md shrink-0 text-[var(--muted)]"
                             aria-hidden="true"
@@ -630,7 +633,9 @@ export function CommandPalette({
                     {copiedValue
                         ? copiedValue.startsWith("snippet:")
                             ? "已复制片段命令"
-                            : `已复制计算结果：${copiedValue.slice("calc:".length)}`
+                            : `已复制计算结果：${
+                                copiedValue.slice("calc:".length)
+                            }`
                         : `共 ${flatItems.length} 项结果`}
                 </span>
             </DialogContent>
@@ -694,7 +699,7 @@ function PaletteItemContent({
                                 <span
                                     key={i}
                                     className={seg.kind === "match"
-                                        ? "font-semibold text-[var(--accent)]"
+                                        ? "command-palette-match font-semibold text-[var(--accent)]"
                                         : undefined}
                                 >
                                     {seg.text}
@@ -713,7 +718,7 @@ function PaletteItemContent({
                                 <span
                                     key={i}
                                     className={seg.kind === "match"
-                                        ? "font-semibold text-[var(--foreground)]"
+                                        ? "command-palette-match font-semibold text-[var(--foreground)]"
                                         : undefined}
                                 >
                                     {seg.text}

@@ -125,19 +125,16 @@
     [data-visual-style="retro"] [data-slot="radio"].app-ai-candidate-card {
         border-radius: 0;
         border: 2px solid var(--retro-ink-border);
-        border-image-source: var(--retro-pixel-border-img);
-        border-image-slice: 2;
-        border-image-width: 2px;
-        border-image-repeat: stretch;
-        background-clip: padding-box;
-        box-shadow: none;
+        background: var(--surface-solid);
+        box-shadow: var(--retro-bevel-raised);
         transition: background var(--retro-motion-press) var(--retro-ease-step);
         &:active {
-            transform: translateY(1px);
+            box-shadow: var(--retro-bevel-pressed);
+            transform: translateY(2px);
         }
         &:is(.is-selected, [data-checked]) {
-            outline: 2px solid var(--accent);
-            outline-offset: 1px;
+            border-color: var(--accent);
+            box-shadow: var(--retro-bevel-raised), inset 0 0 0 2px var(--accent);
         }
     }
 }

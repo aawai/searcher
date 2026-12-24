@@ -28,6 +28,8 @@ import {
 import { AppState, AuthGate, errorMessage, useAppState } from "./app/state.tsx";
 import { UserAvatar } from "./components/searcher/UserAvatar.tsx";
 import { WallpaperSurface } from "./components/wallpaper/WallpaperSurface.tsx";
+import { RetroHomeHud } from "./components/wallpaper/RetroHomeHud.tsx";
+import { ChromeIcon } from "./components/ui/retro-pixel-icons.tsx";
 import { resolveBackdropPolarity } from "./design-system/wallpaper-accent.ts";
 import type { ResolvedTheme } from "./design-system/theme.ts";
 import {
@@ -223,7 +225,12 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
                 }
             >
                 <span className="topbar-icon-chip" aria-hidden="true">
-                    <Sparkles size="1em" className="icon-sm" />
+                    <ChromeIcon
+                        name="sparkles"
+                        fallback={Sparkles}
+                        size="1em"
+                        className="icon-sm"
+                    />
                 </span>
             </TooltipTrigger>
             <TooltipContent>AI</TooltipContent>
@@ -275,7 +282,9 @@ function SettingsTopbarLink({
                     className="topbar-icon-chip"
                     aria-hidden="true"
                 >
-                    <Settings
+                    <ChromeIcon
+                        name="settings"
+                        fallback={Settings}
                         size="1em"
                         className="icon-sm"
                     />
@@ -340,7 +349,9 @@ function TopbarUserMenu({
                         navigate(routes.settings());
                     }}
                 >
-                    <Settings
+                    <ChromeIcon
+                        name="settings"
+                        fallback={Settings}
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"
@@ -359,7 +370,9 @@ function TopbarUserMenu({
                         );
                     }}
                 >
-                    <UserRound
+                    <ChromeIcon
+                        name="user"
+                        fallback={UserRound}
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"
@@ -373,7 +386,9 @@ function TopbarUserMenu({
                         navigate(routes.trash);
                     }}
                 >
-                    <Trash2
+                    <ChromeIcon
+                        name="trash"
+                        fallback={Trash2}
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"
@@ -388,7 +403,9 @@ function TopbarUserMenu({
                                 viewTransition: true,
                             })}
                     >
-                        <Shield
+                        <ChromeIcon
+                            name="shield"
+                            fallback={Shield}
                             size="1em"
                             className="icon-sm"
                             aria-hidden="true"
@@ -403,7 +420,9 @@ function TopbarUserMenu({
                     disabled={logoutBusy}
                     onClick={() => void onRequestLogout()}
                 >
-                    <LogOut
+                    <ChromeIcon
+                        name="logout"
+                        fallback={LogOut}
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"
@@ -603,6 +622,14 @@ function Layout() {
                             : "auth-wallpaper-surface"}
                     />
                 )}
+                {isHomePage && !desktopOccluded &&
+                    appearance.visualStyle === "retro" &&
+                    !resolvedTheme.highContrast && (
+                    <RetroHomeHud
+                        scheme={resolvedScheme}
+                        online={online}
+                    />
+                )}
                 <a href="#main-content" className="skip-link">
                     跳到主要内容
                 </a>
@@ -683,7 +710,9 @@ function Layout() {
                                     viewTransition
                                     className="user-link"
                                 >
-                                    <LogIn
+                                    <ChromeIcon
+                                        name="login"
+                                        fallback={LogIn}
                                         size="1em"
                                         className="icon-lg"
                                         aria-hidden="true"

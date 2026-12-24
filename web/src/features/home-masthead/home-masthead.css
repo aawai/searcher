@@ -623,7 +623,7 @@
             border-bottom: 1px solid var(--nocturne-inner-rule);
         }
     }
-    /* Retro (Dot-Matrix Handheld LCD V2): unified Fusion Pixel headings, Silkscreen numeric badges, dashed pixel rules */
+    /* Retro V3 (精工现代掌机硬件): frameless precision LCD clock dial — zero serif clash, strict 12px Fusion Pixel + Silkscreen. */
     [data-visual-style="retro"] {
         .home-masthead__day,
         .home-masthead__time,
@@ -633,12 +633,41 @@
             font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }
+        .home-masthead__date-side {
+            border-inline-start: 2px solid var(--retro-ink-border);
+            padding-inline-start: var(--space-2-5);
+            padding-block-end: 0;
+            align-self: center;
+        }
+        .home-masthead__weekday,
+        .home-masthead__month {
+            font-family: var(--font-retro-display);
+            font-size: 12px;
+            line-height: 1.4;
+            font-weight: 400;
+            font-synthesis-weight: none;
+            letter-spacing: 0.06em;
+        }
+        .home-masthead__weekday {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            &::before {
+                content: "";
+                display: inline-block;
+                width: 4px;
+                height: 4px;
+                background: var(--accent);
+                flex-shrink: 0;
+            }
+        }
         .home-masthead__entry-title,
         .home-masthead__section-title {
             font-family: var(--font-retro-display);
+            font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
-            letter-spacing: 0.02em;
+            letter-spacing: 0.04em;
         }
         .home-masthead__section-head::before {
             border-radius: 0;
@@ -653,25 +682,26 @@
             display: inline-flex;
             align-items: center;
             padding: 0 5px;
-            background: var(--retro-invert-bg);
-            color: var(--retro-invert-ink);
-            border: 1.5px solid var(--retro-ink-border);
+            background: var(--accent);
+            color: var(--accent-foreground);
+            border: 2px solid var(--retro-ink-border);
             border-radius: 0;
             font-family: var(--font-retro-numeric);
             font-weight: 400;
             font-synthesis-weight: none;
-            box-shadow: none;
+            box-shadow: var(--retro-bevel-accent);
         }
         .home-masthead__todo-target,
         [data-slot="button"].home-masthead__collapse {
-            border: 1.5px solid var(--retro-ink-border);
+            border: 2px solid var(--retro-ink-border);
             border-radius: 0;
             background: var(--surface-solid);
             color: var(--foreground);
             font-family: var(--font-retro-display);
+            font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
-            box-shadow: none;
+            box-shadow: var(--retro-bevel-raised);
         }
         .home-masthead__todo-target[data-non-default="true"] {
             background: var(--retro-invert-bg);

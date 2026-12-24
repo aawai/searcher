@@ -368,33 +368,26 @@
     [data-visual-style="retro"] {
         .admin-ops-card {
             border: 2px solid var(--retro-ink-border);
-            border-image-source: var(--retro-pixel-border-img);
-            border-image-slice: 2;
-            border-image-width: 2px;
-            border-image-repeat: stretch;
-            background-clip: padding-box;
             border-radius: 0;
-            box-shadow: none;
+            box-shadow: inset 0 2px 0 var(--retro-bevel-hi);
         }
         .admin-ops-card-head {
             border-bottom: 2px dashed var(--retro-ink-border);
         }
         .admin-ops-icon-chip {
-            border: 1.5px solid var(--retro-ink-border);
+            border: 2px solid var(--retro-ink-border);
             border-radius: 0;
         }
         .admin-dirty-bar {
             border-radius: 0;
             background: var(--surface-solid);
-            background-clip: padding-box;
-            border: 3px solid var(--retro-ink-border);
-            border-image-source: var(--retro-pixel-frame-img);
-            border-image-slice: 3;
-            border-image-width: 3px;
-            border-image-repeat: stretch;
-            outline: 2px solid var(--accent);
-            outline-offset: 2px;
-            box-shadow: none;
+            border: 0;
+            box-shadow: inset 0 2px 0 var(--accent),
+                0 -2px 0 0 var(--accent),
+                0 2px 0 0 var(--accent),
+                -2px 0 0 0 var(--accent),
+                2px 0 0 0 var(--accent),
+                0 6px 0 0 var(--retro-pedestal);
         }
     }
     [data-contrast="more"] {

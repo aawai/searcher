@@ -87,7 +87,7 @@ const VISUAL_STYLE_CHOICES = [
     ["standard", "标准"],
     ["vivid", "鲜明撞色"],
     ["nocturne", "银盐画册"],
-    ["retro", "点阵掌机"],
+    ["retro", "复古掌机"],
 ] as const;
 
 const DARK_WALLPAPER_MODE_DESCRIPTIONS: Readonly<
@@ -904,9 +904,7 @@ export function AppearanceSettingsTab({
                             const nextTheme: ThemeId = next === "system"
                                 ? "system"
                                 : next === "dark"
-                                ? (highContrast
-                                    ? "high-contrast-dark"
-                                    : "dark")
+                                ? (highContrast ? "high-contrast-dark" : "dark")
                                 : (highContrast
                                     ? "high-contrast-light"
                                     : "light");
@@ -1052,7 +1050,7 @@ export function AppearanceSettingsTab({
                                 : appearance.visualStyle === "nocturne"
                                 ? "银盐画册下以哑光实色相纸显示"
                                 : appearance.visualStyle === "retro"
-                                ? "点阵掌机下以实色液晶面板显示"
+                                ? "复古掌机下以实色像素面板显示"
                                 : appearance.glassIntensity !== "off"
                                 ? "透出壁纸，文字可读性受壁纸影响"
                                 : undefined}

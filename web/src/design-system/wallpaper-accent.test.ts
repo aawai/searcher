@@ -566,15 +566,15 @@ Deno.test("wallpaper accent satisfies WCAG AA across nocturne and retro surfaces
         },
         retro: {
             light: {
-                bg: "#E7E5D5",
-                surface: "#F3F1E4",
-                soft: "#DBD8C4",
+                bg: "#FFFFFF",
+                surface: "#FFFFFF",
+                soft: "#EAF1FA",
                 softMix: 9,
             },
             dark: {
-                bg: "#11162B",
-                surface: "#1D2649",
-                soft: "#141B36",
+                bg: "#141C38",
+                surface: "#22305C",
+                soft: "#162040",
                 softMix: 13,
             },
         },
@@ -633,6 +633,15 @@ Deno.test("wallpaper accent satisfies WCAG AA across nocturne and retro surfaces
                     contrast(accent, soft) >= 3,
                     `${style}/${scheme} RGB(${r},${g},${b}) ring on soft`,
                 );
+                if (style === "retro") {
+                    const extra = scheme === "light"
+                        ? hex("#E6F1FE")
+                        : hex("#28386A");
+                    assert(
+                        contrast(accent, extra) >= 4.5,
+                        `${style}/${scheme} RGB(${r},${g},${b}) accent on extra surface`,
+                    );
+                }
             }
         }
     }

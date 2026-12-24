@@ -1,7 +1,4 @@
-import type {
-    AccentPreference,
-    DarkWallpaperMode,
-} from "@shared/contracts.ts";
+import type { AccentPreference, DarkWallpaperMode } from "@shared/contracts.ts";
 import type { BotanicalSpecies } from "@shared/wallpaper.ts";
 import type {
     UiGlassIntensity,
@@ -114,18 +111,18 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
     },
     {
         id: "retro-handheld",
-        label: "点阵掌机",
-        subtitle: "液晶 · 网点 · 反色",
+        label: "复古掌机",
+        subtitle: "纯白 · 星夜 · 彩屏",
         swatches: {
             light: {
-                canvas: "#D7DEC8",
-                secondary: "#162218",
-                accent: "#0D5C54",
+                canvas: "#FFFFFF",
+                secondary: "#E6F1FE",
+                accent: "#0A7A6E",
             },
             dark: {
-                canvas: "#0D120F",
-                secondary: "#DCEEE0",
-                accent: "#52DEC5",
+                canvas: "#141C38",
+                secondary: "#22305C",
+                accent: "#4CE8D2",
             },
         },
         fields: {

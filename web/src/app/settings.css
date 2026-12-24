@@ -816,25 +816,24 @@
     }
     [data-appearance-preset="retro-handheld"] .settings-preset-swatch {
         border-radius: 0;
-        background:
-            repeating-conic-gradient(rgb(22 34 24 / 0.24) 0 25%, transparent 0 50%) 0 0 / 4px 4px,
-            linear-gradient(135deg, var(--preset-canvas) 0 52%, var(--preset-secondary) 52% 100%);
-        border: 2px solid #1D2C20;
-        box-shadow: none;
+        background: linear-gradient(180deg, var(--preset-secondary) 0 34%, var(--preset-canvas) 34% 100%);
+        border: 2px solid #263A66;
+        box-shadow: inset 0 1px 0 #FFFFFF, 0 2px 0 #C5D6F0;
         & .settings-preset-swatch__dot {
-            width: 6px;
-            height: 6px;
+            width: 7px;
+            height: 7px;
             border-radius: 0;
-            border: 1px solid #1D2C20;
+            border: 1.5px solid #263A66;
+            box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45);
         }
     }
     [data-theme="dark"] [data-appearance-preset="retro-handheld"] .settings-preset-swatch {
-        background:
-            repeating-conic-gradient(rgb(121 160 133 / 0.24) 0 25%, transparent 0 50%) 0 0 / 4px 4px,
-            linear-gradient(135deg, var(--preset-canvas) 0 52%, var(--preset-secondary) 52% 100%);
-        border-color: #79A085;
+        background: linear-gradient(180deg, #1F2D57 0 34%, var(--preset-canvas) 34% 100%);
+        border-color: #8EB4F5;
+        box-shadow: inset 0 1px 0 rgb(176 206 255 / 0.28), 0 2px 0 #0A1026;
         & .settings-preset-swatch__dot {
-            border-color: #0D120F;
+            border-color: #101730;
+            box-shadow: none;
         }
     }
 }
@@ -989,24 +988,31 @@
             }
         }
     }
-    /* Retro (Dot-Matrix Handheld LCD V2): stepped pixel groups, hard-invert nav + ▸ cursor, zero drop shadow. */
+    /* Retro V3 (精工现代掌机硬件): break 4-layer wireframe nesting via chassis/screen contrast + dashed rules + tactile preset cards. */
     [data-visual-style="retro"]:not([data-contrast="more"]) {
         .window-frame[data-window-id="settings"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) .settings-layout:not([data-host-narrow="true"]) .settings-panel {
             margin: 0;
             border: 0;
             border-inline-start: 2px solid var(--retro-ink-border);
             border-radius: 0;
+            background: var(--surface-solid);
             box-shadow: none;
         }
         .settings-panel .settings-card.card {
-            border: 2px solid var(--retro-ink-border);
-            border-image-source: var(--retro-pixel-border-img);
-            border-image-slice: 2;
-            border-image-width: 2px;
-            border-image-repeat: stretch;
-            background-clip: padding-box;
+            border: 0;
+            border-top: 2px solid var(--retro-ink-border);
             border-radius: 0;
+            background: transparent;
             box-shadow: none;
+            padding-inline: 0;
+        }
+        .settings-panel .settings-row-label > span:first-child,
+        .settings-panel .settings-row-title {
+            font-family: var(--font-retro-display);
+            font-size: 12px;
+            font-weight: 400;
+            font-synthesis-weight: none;
+            letter-spacing: 0.04em;
         }
         .settings-nav {
             --indicator-bg: var(--retro-invert-bg);
@@ -1020,7 +1026,7 @@
                 font-family: var(--font-retro-display);
                 font-weight: 400;
                 font-synthesis-weight: none;
-                font-size: 0.75rem;
+                font-size: 12px;
                 letter-spacing: 0.04em;
             }
         }
@@ -1043,7 +1049,7 @@
                 background: transparent;
                 color: var(--retro-led-on-invert);
                 font-family: var(--font-retro-display);
-                font-size: 11px;
+                font-size: 12px;
                 line-height: 1;
             }
         }
@@ -1053,9 +1059,9 @@
         .settings-shortcut-keycap {
             background: var(--surface-solid);
             color: var(--foreground);
-            border: 1.5px solid var(--retro-ink-border);
+            border: 2px solid var(--retro-ink-border);
             border-radius: 0;
-            box-shadow: none;
+            box-shadow: var(--retro-bevel-raised);
             font-family: var(--font-retro-numeric);
             font-weight: 400;
             font-synthesis-weight: none;
@@ -1064,53 +1070,60 @@
             font-family: var(--font-retro-display);
             font-weight: 400;
             font-synthesis-weight: none;
-            font-size: 0.75rem;
+            font-size: 12px;
             letter-spacing: 0.04em;
+        }
+        .settings-preset-subtitle {
+            font-size: 12px;
+            line-height: 1.5;
         }
         .settings-preset-card {
             position: relative;
             border: 2px solid var(--retro-ink-border);
-            border-image-source: var(--retro-pixel-border-img);
-            border-image-slice: 2;
-            border-image-width: 2px;
-            border-image-repeat: stretch;
-            background-clip: padding-box;
             border-radius: 0;
             background: var(--surface-solid);
-            box-shadow: none;
+            box-shadow: var(--retro-bevel-raised),
+                0 3px 0 0 var(--retro-pedestal-btn);
             transition: background-color var(--retro-motion-press) var(--retro-ease-step),
                 color var(--retro-motion-press) var(--retro-ease-step);
+            @media (hover: hover) {
+                &:hover:not(:disabled, [aria-pressed="true"]) {
+                    background: var(--surface-soft);
+                }
+            }
             &[aria-pressed="true"] {
                 background: var(--retro-invert-bg);
                 color: var(--retro-invert-ink);
-                box-shadow: inset 0 -2px 0 var(--retro-led-on-invert);
+                box-shadow: inset 0 0 0 2px var(--accent),
+                    0 3px 0 0 var(--retro-pedestal-btn);
                 & .settings-preset-swatch {
                     border-color: var(--retro-invert-ink);
                 }
                 & .settings-preset-subtitle {
                     color: var(--retro-invert-ink);
-                    opacity: 0.78;
+                    opacity: 0.80;
                 }
                 &::after {
                     content: "当前";
                     position: absolute;
-                    inset-block-start: -9px;
+                    inset-block-start: -10px;
                     inset-inline-end: 8px;
-                    padding: 1px 5px;
+                    padding: 1px 6px;
                     border-radius: 0;
-                    border: 1.5px solid var(--retro-ink-border);
+                    border: 2px solid var(--retro-ink-border);
                     background: var(--accent);
                     color: var(--accent-foreground);
                     font-family: var(--font-retro-display);
-                    font-size: 10px;
-                    line-height: 1.2;
+                    font-size: 12px;
+                    line-height: 1.25;
                     font-weight: 400;
                     font-synthesis-weight: none;
                     pointer-events: none;
                 }
             }
             &:active:not(:disabled) {
-                transform: translateY(1px);
+                box-shadow: var(--retro-bevel-pressed);
+                transform: translateY(3px);
             }
         }
     }

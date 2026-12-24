@@ -431,11 +431,27 @@
         .admin-sidebar {
             border-inline-end: 2px solid var(--retro-ink-border);
         }
-        :is(.admin-sidebar-title, .admin-panel-title) {
+        .admin-sidebar-title {
             font-family: var(--font-retro-display);
+            font-size: 12px;
+            font-weight: 400;
+            font-synthesis-weight: none;
+            letter-spacing: 0.04em;
+        }
+        .admin-panel-title {
+            font-family: var(--font-retro-display);
+            font-size: 24px;
+            line-height: 1.25;
             font-weight: 400;
             font-synthesis-weight: none;
             letter-spacing: 0.02em;
+            @media (max-width: 639px) {
+                font-size: 12px;
+                line-height: 1.4;
+                padding: 4px 8px;
+                background: var(--retro-invert-bg);
+                color: var(--retro-invert-ink);
+            }
         }
         :is(.admin-kpi-value, .admin-kpi-dual-value) {
             font-family: var(--font-retro-numeric);
@@ -453,7 +469,7 @@
             box-shadow: none;
         }
         .admin-kpi-icon {
-            border: 1.5px solid var(--retro-ink-border);
+            border: 2px solid var(--retro-ink-border);
             border-radius: 0;
         }
         .admin-nav {
@@ -482,21 +498,23 @@
                 background: transparent;
                 color: var(--retro-led-on-invert);
                 font-family: var(--font-retro-display);
-                font-size: 11px;
+                font-size: 12px;
                 line-height: 1;
             }
         }
         .admin-nav:not([data-indicator-ready="true"]) .admin-nav-item[aria-current="page"] {
             box-shadow: none;
         }
-        .admin-kpi-card,
-        .admin-surface {
+        .admin-kpi-card {
             border: 2px solid var(--retro-ink-border);
-            border-image-source: var(--retro-pixel-border-img);
-            border-image-slice: 2;
-            border-image-width: 2px;
-            border-image-repeat: stretch;
-            background-clip: padding-box;
+            border-radius: 0;
+            box-shadow: inset 0 2px 0 var(--retro-bevel-hi),
+                0 3px 0 0 var(--retro-pedestal);
+            background: var(--surface-solid);
+        }
+        .admin-surface {
+            border: 0;
+            border-top: 2px solid var(--retro-ink-border);
             border-radius: 0;
             box-shadow: none;
             background: var(--surface-solid);
@@ -505,15 +523,17 @@
             border-bottom: 2px dashed var(--retro-ink-border);
         }
         .admin-kpi-bar {
-            height: 6px;
-            border: 1.5px solid var(--retro-ink-border);
+            height: 10px;
+            border: 2px solid var(--retro-ink-border);
             border-radius: 0;
+            box-shadow: var(--retro-bevel-inset);
         }
         .admin-pill,
         .admin-panel-meta:not(:has(.admin-pill)) {
             border-radius: 0;
-            border: 1.5px solid var(--retro-ink-border);
+            border: 2px solid var(--retro-ink-border);
             font-family: var(--font-retro-display);
+            font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;

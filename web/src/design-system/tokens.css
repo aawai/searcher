@@ -34,20 +34,28 @@
     --nocturne-window-shadow: none;
     --nocturne-motion: var(--motion-base);
     --nocturne-ease: var(--ease-standard);
-    /* Retro (Dot-Matrix Handheld LCD) defaults (inactive outside retro). */
+    /* Retro V4 (彩色 16-bit 日系轻快掌机) defaults (inactive outside retro). */
     --retro-ink-border: var(--border);
     --retro-invert-bg: var(--foreground);
     --retro-invert-ink: var(--surface);
     --retro-led-on-invert: var(--accent);
-    --retro-dither-ink: transparent;
-    --retro-dither-pattern: none;
-    --retro-lcd-dot-ink: transparent;
-    --retro-lcd-dot: none;
-    --retro-pixel-border-img: none;
-    --retro-pixel-frame-img: none;
-    --retro-pixel-l3-img: none;
-    --retro-pixel-double-frame: none;
-    --retro-titlebar-stripe: transparent;
+    --retro-bevel-hi: transparent;
+    --retro-bevel-lo: transparent;
+    --retro-bevel-raised: none;
+    --retro-bevel-inset: none;
+    --retro-bevel-pressed: none;
+    --retro-bevel-accent-hi: transparent;
+    --retro-bevel-accent-lo: transparent;
+    --retro-bevel-accent: none;
+    --retro-stage-shadow: none;
+    --retro-pedestal: transparent;
+    --retro-pedestal-btn: transparent;
+    --retro-notch-outline: none;
+    --retro-keycap-shadow: none;
+    --retro-keycap-accent-shadow: none;
+    --retro-keycap-pressed: none;
+    --retro-icon-well-bg: var(--surface-solid);
+    --retro-disabled-pattern: none;
     --retro-motion-press: var(--motion-fast);
     --retro-ease-step: var(--ease-standard);
     /* Vivid / Neo-Brutalist defaults (inactive in standard mode). */

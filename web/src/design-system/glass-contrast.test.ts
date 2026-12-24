@@ -321,19 +321,50 @@ for (const scheme of SCHEMES) {
             const tokens = cascadeVisualTheme("vivid", scheme, preset);
             const fg = resolveColorValue(tokens, "var(--foreground)");
             const muted = resolveColorValue(tokens, "var(--muted)");
-            const inkBorder = resolveColorValue(tokens, "var(--vivid-ink-border)");
-            for (const surfaceToken of ["--background", "--surface", "--surface-l3"] as const) {
+            const inkBorder = resolveColorValue(
+                tokens,
+                "var(--vivid-ink-border)",
+            );
+            for (
+                const surfaceToken of [
+                    "--background",
+                    "--surface",
+                    "--surface-l3",
+                ] as const
+            ) {
                 const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
-                assertContrastAA(fg, bg, `vivid ${scheme}/${preset} --foreground on ${surfaceToken}`);
-                assertContrastAA(muted, bg, `vivid ${scheme}/${preset} --muted on ${surfaceToken}`);
-                assertContrastAA(inkBorder, bg, `vivid ${scheme}/${preset} --vivid-ink-border on ${surfaceToken}`);
+                assertContrastAA(
+                    fg,
+                    bg,
+                    `vivid ${scheme}/${preset} --foreground on ${surfaceToken}`,
+                );
+                assertContrastAA(
+                    muted,
+                    bg,
+                    `vivid ${scheme}/${preset} --muted on ${surfaceToken}`,
+                );
+                assertContrastAA(
+                    inkBorder,
+                    bg,
+                    `vivid ${scheme}/${preset} --vivid-ink-border on ${surfaceToken}`,
+                );
             }
             const fill = resolveColorValue(tokens, "var(--vivid-fill)");
             const fillInk = resolveColorValue(tokens, "var(--vivid-fill-ink)");
-            assertContrastAA(fillInk, fill, `vivid ${scheme}/${preset} --vivid-fill-ink on --vivid-fill`);
+            assertContrastAA(
+                fillInk,
+                fill,
+                `vivid ${scheme}/${preset} --vivid-fill-ink on --vivid-fill`,
+            );
 
-            const secondary = resolveColorValue(tokens, "var(--vivid-secondary)");
-            const secondaryInk = resolveColorValue(tokens, "var(--vivid-secondary-ink)");
+            const secondary = resolveColorValue(
+                tokens,
+                "var(--vivid-secondary)",
+            );
+            const secondaryInk = resolveColorValue(
+                tokens,
+                "var(--vivid-secondary-ink)",
+            );
             assertContrastAA(
                 secondaryInk,
                 secondary,
@@ -342,11 +373,16 @@ for (const scheme of SCHEMES) {
 
             if (scheme === "dark") {
                 const bg = resolveColorValue(tokens, "var(--background)");
-                const darkShadowAccent = resolveColorValue(tokens, "var(--vivid-dark-shadow-accent)");
+                const darkShadowAccent = resolveColorValue(
+                    tokens,
+                    "var(--vivid-dark-shadow-accent)",
+                );
                 const shadowRatio = contrast(darkShadowAccent, bg);
                 assert(
                     shadowRatio >= WCAG_GRAPHIC,
-                    `vivid dark/${preset} --vivid-dark-shadow-accent on --background ${shadowRatio.toFixed(2)}:1 < ${WCAG_GRAPHIC}`,
+                    `vivid dark/${preset} --vivid-dark-shadow-accent on --background ${
+                        shadowRatio.toFixed(2)
+                    }:1 < ${WCAG_GRAPHIC}`,
                 );
             }
         }
@@ -356,14 +392,26 @@ for (const scheme of SCHEMES) {
         const tokens = cascadeVisualTheme("vivid", scheme, "blue", true);
         const fg = resolveColorValue(tokens, "var(--foreground)");
         const muted = resolveColorValue(tokens, "var(--muted)");
-        for (const surfaceToken of ["--background", "--surface", "--surface-l3"] as const) {
+        for (
+            const surfaceToken of [
+                "--background",
+                "--surface",
+                "--surface-l3",
+            ] as const
+        ) {
             const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
             const fgRatio = contrast(fg, bg);
             assert(
                 fgRatio >= WCAG_AAA_TEXT,
-                `vivid-hc ${scheme} --foreground on ${surfaceToken} ${fgRatio.toFixed(2)}:1 < ${WCAG_AAA_TEXT}`,
+                `vivid-hc ${scheme} --foreground on ${surfaceToken} ${
+                    fgRatio.toFixed(2)
+                }:1 < ${WCAG_AAA_TEXT}`,
             );
-            assertContrastAA(muted, bg, `vivid-hc ${scheme} --muted on ${surfaceToken}`);
+            assertContrastAA(
+                muted,
+                bg,
+                `vivid-hc ${scheme} --muted on ${surfaceToken}`,
+            );
         }
     });
 
@@ -430,7 +478,9 @@ for (const scheme of SCHEMES) {
             const fgRatio = contrast(fg, bg);
             assert(
                 fgRatio >= WCAG_AAA_TEXT,
-                `nocturne-hc ${scheme} --foreground on ${surfaceToken} ${fgRatio.toFixed(2)}:1 < ${WCAG_AAA_TEXT}`,
+                `nocturne-hc ${scheme} --foreground on ${surfaceToken} ${
+                    fgRatio.toFixed(2)
+                }:1 < ${WCAG_AAA_TEXT}`,
             );
             assertContrastAA(
                 muted,
@@ -502,6 +552,33 @@ for (const scheme of SCHEMES) {
                     invertBg,
                     `retro ${scheme}/${preset} --retro-led-on-invert on --retro-invert-bg`,
                 );
+                const danger = resolveColorValue(tokens, "var(--danger)");
+                assertContrastAA(
+                    danger,
+                    surface,
+                    `retro ${scheme}/${preset} --danger on --surface`,
+                );
+                const dangerInk = hex(
+                    scheme === "light" ? "#FFFFFF" : "#101730",
+                );
+                assertContrastAA(
+                    dangerInk,
+                    danger,
+                    `retro ${scheme}/${preset} .button--danger ink on --danger`,
+                );
+                const userNoteBg = resolveColorValue(
+                    tokens,
+                    "var(--surface-user-note)",
+                );
+                const userNoteInk = resolveColorValue(
+                    tokens,
+                    "var(--surface-user-note-ink)",
+                );
+                assertContrastAA(
+                    userNoteInk,
+                    userNoteBg,
+                    `retro ${scheme}/${preset} --surface-user-note-ink on --surface-user-note`,
+                );
             }
         }
     });
@@ -522,7 +599,9 @@ for (const scheme of SCHEMES) {
             const fgRatio = contrast(fg, bg);
             assert(
                 fgRatio >= WCAG_AAA_TEXT,
-                `retro-hc ${scheme} --foreground on ${surfaceToken} ${fgRatio.toFixed(2)}:1 < ${WCAG_AAA_TEXT}`,
+                `retro-hc ${scheme} --foreground on ${surfaceToken} ${
+                    fgRatio.toFixed(2)
+                }:1 < ${WCAG_AAA_TEXT}`,
             );
             assertContrastAA(
                 muted,
@@ -530,5 +609,30 @@ for (const scheme of SCHEMES) {
                 `retro-hc ${scheme} --muted on ${surfaceToken}`,
             );
         }
+        const danger = resolveColorValue(tokens, "var(--danger)");
+        const dangerSoft = resolveColorValue(tokens, "var(--danger-soft)");
+        const dangerInk = hex(scheme === "light" ? "#FFFFFF" : "#000000");
+        for (const surfaceToken of ["--background", "--surface"] as const) {
+            const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
+            const dangerRatio = contrast(danger, bg);
+            assert(
+                dangerRatio >= WCAG_AAA_TEXT,
+                `retro-hc ${scheme} --danger on ${surfaceToken} ${
+                    dangerRatio.toFixed(2)
+                }:1 < ${WCAG_AAA_TEXT}`,
+            );
+        }
+        assertContrastAA(
+            danger,
+            dangerSoft,
+            `retro-hc ${scheme} --danger on --danger-soft`,
+        );
+        const dangerInkRatio = contrast(dangerInk, danger);
+        assert(
+            dangerInkRatio >= WCAG_AAA_TEXT,
+            `retro-hc ${scheme} .button--danger ink on --danger ${
+                dangerInkRatio.toFixed(2)
+            }:1 < ${WCAG_AAA_TEXT}`,
+        );
     });
 }

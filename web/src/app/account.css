@@ -84,8 +84,10 @@
         }
         .account-identity-name {
             font-family: var(--font-retro-display);
+            font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
+            letter-spacing: 0.04em;
         }
         .account-identity-meta {
             font-family: var(--font-mono);

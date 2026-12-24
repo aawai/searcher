@@ -372,6 +372,14 @@
             pointer-events: none;
         }
     }
+    [data-visual-style="retro"] :is(.documents-sidebar, .documents-entry, .documents-tree-row, .documents-summary-row) {
+        font-family: var(--font-retro-display);
+        font-size: 12px;
+        line-height: 1.5;
+        letter-spacing: 0.02em;
+        font-weight: 400;
+        font-synthesis-weight: none;
+    }
     [data-visual-style="retro"] :is([data-slot="button"].documents-entry[aria-pressed="true"], .documents-tree-row[data-current], .documents-summary-row:has([aria-current="page"])) {
         position: relative;
         padding-inline-start: 18px;
@@ -391,7 +399,7 @@
             inset-block: 0;
             color: var(--retro-led-on-invert);
             font-family: var(--font-retro-display);
-            font-size: 11px;
+            font-size: 12px;
             line-height: 1;
             pointer-events: none;
         }

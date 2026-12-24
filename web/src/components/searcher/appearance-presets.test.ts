@@ -16,7 +16,7 @@ Deno.test("appearance presets are orthogonal to theme/shape/darkWallpaperMode an
     assertEquals(nocturne.id, "film-nocturne");
     assertEquals(nocturne.label, "银盐画册");
     assertEquals(retro.id, "retro-handheld");
-    assertEquals(retro.label, "点阵掌机");
+    assertEquals(retro.label, "复古掌机");
 
     // Default state (theme: "system") matches xuan-ink
     assertEquals(
@@ -136,13 +136,13 @@ Deno.test("appearance presets expose scheme-aware quadrant swatches", () => {
     assertEquals(nocturne.swatches.dark.canvas, "#110F0E");
     assertEquals(nocturne.swatches.dark.secondary, "#1A1715");
     assertEquals(nocturne.swatches.dark.accent, "#E5985A");
-    assertEquals(retro.subtitle, "液晶 · 网点 · 反色");
-    assertEquals(retro.swatches.light.canvas, "#D7DEC8");
-    assertEquals(retro.swatches.light.secondary, "#162218");
-    assertEquals(retro.swatches.light.accent, "#0D5C54");
-    assertEquals(retro.swatches.dark.canvas, "#0D120F");
-    assertEquals(retro.swatches.dark.secondary, "#DCEEE0");
-    assertEquals(retro.swatches.dark.accent, "#52DEC5");
+    assertEquals(retro.subtitle, "纯白 · 星夜 · 彩屏");
+    assertEquals(retro.swatches.light.canvas, "#FFFFFF");
+    assertEquals(retro.swatches.light.secondary, "#E6F1FE");
+    assertEquals(retro.swatches.light.accent, "#0A7A6E");
+    assertEquals(retro.swatches.dark.canvas, "#141C38");
+    assertEquals(retro.swatches.dark.secondary, "#22305C");
+    assertEquals(retro.swatches.dark.accent, "#4CE8D2");
 });
 
 Deno.test("applyAppearancePresetPatch preserves botanical species for flora presets and never touches theme/shape/wallpapers", () => {

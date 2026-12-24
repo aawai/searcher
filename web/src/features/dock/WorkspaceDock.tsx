@@ -37,6 +37,7 @@ import {
 import { routes } from "../../app/routes.ts";
 import { openWebAppUrl, useAppState } from "../../app/state.tsx";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { QUICK_CAPTURE_EVENT } from "../../components/searcher/quick-capture-feedback.ts";
 import {
     DropdownMenu,
@@ -360,7 +361,7 @@ function DockSystemItem({
     onClick: () => void;
     onContextMenu: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
-    const { label, icon } = DOCK_SYSTEM_ITEMS[id];
+    const { label, icon, pixelIcon } = DOCK_SYSTEM_ITEMS[id];
     const tooltipText = id === "ai" && aiDisabled
         ? "AI（未配置模型）"
         : windowStatus
@@ -388,7 +389,13 @@ function DockSystemItem({
     };
     const content = (
         <>
-            <MenuIcon icon={icon} className="icon-lg" strokeWidth={1.75} />
+            <ChromeIcon
+                name={pixelIcon}
+                fallback={icon}
+                size="1em"
+                className="icon-lg"
+                strokeWidth={1.75}
+            />
             <span className="sr-only">{label}</span>
         </>
     );
