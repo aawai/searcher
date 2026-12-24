@@ -13,6 +13,7 @@ import ts from "typescript";
 
 import { walk } from "@std/fs/walk";
 import { relative } from "@std/path/relative";
+import { dirname } from "@std/path/dirname";
 import { join } from "@std/path/join";
 
 export type OwnershipRuleId =
@@ -632,6 +633,16 @@ const STANDARD_NEUTRAL_SURFACE_TOKENS = new Set([
     "--dock-active-bg",
 ]);
 
+const DESIGN_SYSTEM_THEME_FILE_RE =
+    /(?:^|\/)design-system\/themes\/[^/]+\.css$/;
+
+function isDesignSystemTokenFile(file: string): boolean {
+    const norm = file.replaceAll("\\", "/");
+    return norm === "tokens.css" ||
+        norm.endsWith("design-system/tokens.css") ||
+        DESIGN_SYSTEM_THEME_FILE_RE.test(norm);
+}
+
 const ACCENT_RAW_MIX_ALLOWLIST = [
     "design-system/tokens.css",
     "features/home-masthead/home-masthead.css",
@@ -686,7 +697,7 @@ function indexToLineCol(
 /**
  * Rule: accent-on-neutral-surface
  *
- * Prevents mixing --accent into locked neutral surfaces in tokens.css.
+ * Prevents mixing --accent into locked neutral surfaces in tokens.css and design-system/themes/*.css.
  */
 export function checkAccentOnNeutralSurface(
     cssFiles: { file: string; content: string }[],
@@ -694,14 +705,11 @@ export function checkAccentOnNeutralSurface(
     const violations: OwnershipViolation[] = [];
     const accentRefRe = /var\(\s*--accent(?:-[a-zA-Z0-9_-]+)?\s*(?:,|\))/;
     const contrastMoreRe = /\[\s*data-contrast\s*=\s*["']more["']\s*\]/;
-    const vividStyleRe = /\[\s*data-visual-style\s*=\s*["']vivid["']\s*\]/;
+    const accentFillStyleRe =
+        /\[\s*data-visual-style\s*=\s*["'](?:vivid|retro)["']\s*\]/;
 
     for (const { file, content } of cssFiles) {
-        const norm = file.replaceAll("\\", "/");
-        if (
-            !norm.endsWith("design-system/tokens.css") &&
-            norm !== "tokens.css"
-        ) {
+        if (!isDesignSystemTokenFile(file)) {
             continue;
         }
         const clean = stripCssComments(content);
@@ -723,7 +731,10 @@ export function checkAccentOnNeutralSurface(
                 selectorStack,
                 contrastMoreRe,
             );
-            const isVivid = stackHasAttribute(selectorStack, vividStyleRe);
+            const allowsAccentFill = stackHasAttribute(
+                selectorStack,
+                accentFillStyleRe,
+            );
 
             if (GLOBAL_NEUTRAL_SURFACE_TOKENS.has(prop) && !isHighContrast) {
                 violations.push({
@@ -738,7 +749,7 @@ export function checkAccentOnNeutralSurface(
             } else if (
                 STANDARD_NEUTRAL_SURFACE_TOKENS.has(prop) &&
                 !isHighContrast &&
-                !isVivid
+                !allowsAccentFill
             ) {
                 violations.push({
                     rule: "accent-on-neutral-surface",
@@ -746,7 +757,7 @@ export function checkAccentOnNeutralSurface(
                     line: endLine,
                     column: Math.max(1, endCol - decl.length),
                     message:
-                        `Standard surface token ${prop} must not reference --accent outside [data-visual-style="vivid"] or [data-contrast="more"].`,
+                        `Standard surface token ${prop} must not reference --accent outside [data-visual-style="vivid"], [data-visual-style="retro"], or [data-contrast="more"].`,
                     snippet: decl.replace(/\s+/g, " ").slice(0, 120),
                 });
             }
@@ -813,7 +824,10 @@ export function checkAccentRawMix(
     for (const { file, content } of cssFiles) {
         const norm = file.replaceAll("\\", "/");
         if (norm.includes("/design-lab/")) continue;
-        if (ACCENT_RAW_MIX_ALLOWLIST.some((suffix) => norm.endsWith(suffix))) {
+        if (
+            isDesignSystemTokenFile(norm) ||
+            ACCENT_RAW_MIX_ALLOWLIST.some((suffix) => norm.endsWith(suffix))
+        ) {
             continue;
         }
         const clean = stripCssComments(content);
@@ -966,7 +980,28 @@ export async function scanOwnership(
     ) {
         try {
             tokensCssContent = await Deno.readTextFile(candidate);
-            if (tokensCssContent.length > 0) break;
+            if (tokensCssContent.length > 0) {
+                const themesDir = join(dirname(candidate), "themes");
+                const themeFiles: string[] = [];
+                try {
+                    for await (const themeEntry of Deno.readDir(themesDir)) {
+                        if (
+                            themeEntry.isFile &&
+                            themeEntry.name.endsWith(".css")
+                        ) {
+                            themeFiles.push(themeEntry.name);
+                        }
+                    }
+                    themeFiles.sort();
+                    for (const name of themeFiles) {
+                        tokensCssContent += "\n" +
+                            await Deno.readTextFile(join(themesDir, name));
+                    }
+                } catch {
+                    // No sibling themes directory.
+                }
+                break;
+            }
         } catch {
             // Ignore missing candidate
         }

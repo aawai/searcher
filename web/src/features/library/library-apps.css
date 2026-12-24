@@ -97,4 +97,20 @@
             font-variant-numeric: tabular-nums;
         }
     }
+    [data-visual-style="retro"] {
+        .library-apps-controls .search-field > .cn-input.search-field-input {
+            border: 2px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: var(--retro-bevel-sunken);
+            &:focus-visible {
+                border-color: var(--field-border-focus);
+                box-shadow: var(--shadow-field-focus);
+            }
+        }
+        .library-apps-footer {
+            border-top: 2px solid var(--retro-ink-border);
+            font-family: var(--font-retro-display);
+            font-variant-numeric: tabular-nums;
+        }
+    }
 }

@@ -122,9 +122,28 @@
             box-shadow: var(--vivid-shadow-accent-sm);
         }
     }
+    [data-visual-style="retro"] [data-slot="radio"].app-ai-candidate-card {
+        border-radius: 0;
+        border: 2px solid var(--retro-ink-border);
+        box-shadow: var(--retro-bevel-raised), var(--retro-shadow-sm);
+        transition: background var(--retro-motion-press) var(--retro-ease-step),
+            transform var(--retro-motion-press) var(--retro-ease-step),
+            box-shadow var(--retro-motion-press) var(--retro-ease-step);
+        &:active {
+            transform: translate(1px, 1px);
+            box-shadow: var(--retro-bevel-pressed);
+        }
+        &:is(.is-selected, [data-checked]) {
+            box-shadow: var(--retro-bevel-raised), var(--retro-shadow-accent-sm);
+        }
+    }
 }
 @media (prefers-reduced-motion: reduce) {
     [data-visual-style="vivid"] [data-slot="radio"].app-ai-candidate-card:is(:hover, :active) {
+        transform: none;
+        transition: none;
+    }
+    [data-visual-style="retro"] [data-slot="radio"].app-ai-candidate-card:is(:hover, :active) {
         transform: none;
         transition: none;
     }

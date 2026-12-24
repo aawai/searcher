@@ -592,6 +592,84 @@
             font-weight: 700;
         }
     }
+    /* Nocturne editorial serif masthead + contact-sheet mono metadata */
+    [data-visual-style="nocturne"] {
+        .home-masthead__day {
+            font-family: var(--font-nocturne-display);
+            font-weight: 500;
+            letter-spacing: -0.03em;
+        }
+        .home-masthead__time,
+        .home-masthead__entry-no,
+        .home-masthead__section-count {
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.06em;
+        }
+        .home-masthead__entry-title {
+            font-family: var(--font-nocturne-display);
+            font-weight: 500;
+            letter-spacing: -0.015em;
+        }
+        .home-masthead__section-title {
+            letter-spacing: 0.06em;
+        }
+    }
+    /* Retro Silkscreen display counters & crisp handheld section chrome */
+    [data-visual-style="retro"] {
+        .home-masthead__day {
+            font-family: var(--font-retro-display);
+            font-weight: 400;
+            letter-spacing: 0.02em;
+        }
+        .home-masthead__time,
+        .home-masthead__entry-no {
+            font-family: var(--font-retro-display);
+            font-weight: 400;
+            font-variant-numeric: tabular-nums;
+        }
+        .home-masthead__entry-title {
+            font-family: var(--font-retro-display);
+            font-weight: 700;
+        }
+        .home-masthead__section-title {
+            font-family: var(--font-retro-display);
+            font-weight: 700;
+            letter-spacing: 0.04em;
+        }
+        .home-masthead__section-head::before {
+            border-radius: 0;
+            background: var(--accent);
+        }
+        .home-masthead__section-head::after {
+            height: 2px;
+            background: var(--retro-ink-border);
+        }
+        .home-masthead__section-count {
+            display: inline-flex;
+            align-items: center;
+            padding: 0 5px;
+            background: var(--accent);
+            color: var(--accent-foreground);
+            border: 1.5px solid var(--retro-ink-border);
+            border-radius: 0;
+            font-family: var(--font-retro-display);
+            font-weight: 400;
+            box-shadow: var(--retro-bevel-accent-raised);
+        }
+        .home-masthead__todo-target,
+        [data-slot="button"].home-masthead__collapse {
+            border: 1.5px solid var(--retro-ink-border);
+            border-radius: 0;
+            background: var(--surface-solid);
+            color: var(--foreground);
+            box-shadow: var(--retro-bevel-raised);
+        }
+        .home-masthead__todo-target[data-non-default="true"] {
+            background: var(--accent-soft);
+            color: var(--accent);
+        }
+    }
 }
 /* 4. Tasks list */
 .home-masthead__task-group + .home-masthead__task-group {

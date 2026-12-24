@@ -1,13 +1,23 @@
+import { normalizeVisualStyle, type VisualStyle } from "@shared/contracts.ts";
 import type { ResolvedTheme } from "../design-system/theme.ts";
 
 /**
- * Resolved page background colours matching `tokens.css` and `index.html`.
- * Kept as a lookup table so theme switching avoids forcing a synchronous
- * `getComputedStyle(root)` style recalculation on every toggle.
+ * Resolved page background colours matching `tokens.css`, `themes/*.css`,
+ * and `index.html`. Kept as a lookup table so theme switching avoids forcing
+ * a synchronous `getComputedStyle(root)` style recalculation on every toggle.
  */
+export const VISUAL_STYLE_BACKGROUND_COLORS: Readonly<
+    Record<VisualStyle, Readonly<{ light: string; dark: string }>>
+> = {
+    standard: { light: "#F4F4F6", dark: "#0B0C10" },
+    vivid: { light: "#F5F5F3", dark: "#0E0F13" },
+    nocturne: { light: "#EFECE6", dark: "#12100F" },
+    retro: { light: "#E7E5D5", dark: "#11162B" },
+};
+
 export const THEME_BACKGROUND_COLORS = {
-    light: "#F4F4F6",
-    dark: "#0B0C10",
+    light: VISUAL_STYLE_BACKGROUND_COLORS.standard.light,
+    dark: VISUAL_STYLE_BACKGROUND_COLORS.standard.dark,
     "high-contrast-light": "#FFFFFF",
     "high-contrast-dark": "#000000",
 } as const;
@@ -18,11 +28,14 @@ const CHROME_EDGE_BG_PROP = "--chrome-edge-bg";
 export interface SyncThemeColorOptions {
     /** Optional wallpaper top-edge `#rrggbb` colour for image-wallpaper views. */
     edgeColor?: string | null;
+    /** Optional explicit visual style overriding `root.dataset.visualStyle`. */
+    visualStyle?: VisualStyle;
 }
 
 function resolveThemeColor(
     root: HTMLElement,
     resolved?: ResolvedTheme,
+    options?: SyncThemeColorOptions,
 ): string {
     const scheme = resolved?.scheme ??
         (root.dataset.theme === "light" || root.dataset.theme === "dark"
@@ -37,7 +50,9 @@ function resolveThemeColor(
                 ? THEME_BACKGROUND_COLORS["high-contrast-dark"]
                 : THEME_BACKGROUND_COLORS["high-contrast-light"];
         }
-        return THEME_BACKGROUND_COLORS[scheme];
+        const style = options?.visualStyle ??
+            normalizeVisualStyle(root.dataset.visualStyle);
+        return VISUAL_STYLE_BACKGROUND_COLORS[style][scheme];
     }
     return getComputedStyle(root).getPropertyValue("--background").trim();
 }
@@ -64,7 +79,8 @@ export function syncThemeColor(
             HEX_COLOR_RE.test(options.edgeColor)
         ? options.edgeColor
         : null;
-    const color = effectiveEdgeColor ?? resolveThemeColor(root, resolved);
+    const color = effectiveEdgeColor ??
+        resolveThemeColor(root, resolved, options);
     if (!color) return;
 
     if (effectiveEdgeColor) {

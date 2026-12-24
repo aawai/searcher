@@ -418,16 +418,19 @@ function TopbarUserMenu({
 function ThemeColorSync({
     resolvedTheme,
     wallpaperEdgeColor,
+    visualStyle,
 }: {
     resolvedTheme: ResolvedTheme;
     wallpaperEdgeColor: string | null;
+    visualStyle: Appearance["visualStyle"];
 }) {
     const fullScreenWindowId = useWindowManager()?.fullScreenWindowId ?? null;
     useLayoutEffect(() => {
         syncThemeColor(document.documentElement, resolvedTheme, {
             edgeColor: fullScreenWindowId ? null : wallpaperEdgeColor,
+            visualStyle,
         });
-    }, [resolvedTheme, fullScreenWindowId, wallpaperEdgeColor]);
+    }, [resolvedTheme, fullScreenWindowId, wallpaperEdgeColor, visualStyle]);
     return null;
 }
 
@@ -569,6 +572,7 @@ function Layout() {
             <ThemeColorSync
                 resolvedTheme={resolvedTheme}
                 wallpaperEdgeColor={activeChromeEdgeColor}
+                visualStyle={appearance.visualStyle}
             />
             <div
                 className="app-shell"

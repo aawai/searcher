@@ -547,3 +547,93 @@ Deno.test("srgbToOklch & oklchToSrgb: round-trips in-gamut colors and clamps out
         assert(Number.isInteger(ch) && ch >= 0 && ch <= 255);
     }
 });
+
+Deno.test("wallpaper accent satisfies WCAG AA across nocturne and retro surfaces", () => {
+    const quadrantSurfaces = {
+        nocturne: {
+            light: {
+                bg: "#EFECE6",
+                surface: "#F7F4EE",
+                soft: "#E5E0D6",
+                softMix: 9,
+            },
+            dark: {
+                bg: "#12100F",
+                surface: "#1E1B18",
+                soft: "#292521",
+                softMix: 13,
+            },
+        },
+        retro: {
+            light: {
+                bg: "#E7E5D5",
+                surface: "#F3F1E4",
+                soft: "#DBD8C4",
+                softMix: 9,
+            },
+            dark: {
+                bg: "#11162B",
+                surface: "#1D2649",
+                soft: "#141B36",
+                softMix: 13,
+            },
+        },
+    } as const;
+    const samples: Rgb[] = [
+        [220, 40, 40],
+        [230, 130, 30],
+        [210, 190, 30],
+        [60, 180, 60],
+        [30, 170, 150],
+        [40, 110, 220],
+        [90, 70, 210],
+        [190, 60, 170],
+        [120, 120, 120],
+        [20, 30, 50],
+        [240, 230, 200],
+    ];
+    for (const [r, g, b] of samples) {
+        const data = new Uint8ClampedArray(16 * 16 * 4);
+        for (let i = 0; i < data.length; i += 4) {
+            data[i] = r;
+            data[i + 1] = g;
+            data[i + 2] = b;
+            data[i + 3] = 255;
+        }
+        const derived = deriveWallpaperAccent({ width: 16, height: 16, data });
+        for (const [style, schemes] of Object.entries(quadrantSurfaces)) {
+            for (const scheme of ["light", "dark"] as const) {
+                const palette = derived[scheme];
+                const s = schemes[scheme];
+                const accent = hex(palette.accent);
+                const fg = hex(palette.foreground);
+                const surface = hex(s.surface);
+                const bg = hex(s.bg);
+                const soft = hex(s.soft);
+                const accentSoft = mix(accent, s.softMix, surface);
+                assert(
+                    contrast(accent, surface) >= 4.5,
+                    `${style}/${scheme} RGB(${r},${g},${b}) accent on surface`,
+                );
+                assert(
+                    contrast(accent, accentSoft) >= 4.5,
+                    `${style}/${scheme} RGB(${r},${g},${b}) accent on accent-soft`,
+                );
+                for (const slot of ["accent", "hover", "active"] as const) {
+                    assert(
+                        contrast(fg, hex(palette[slot])) >= 4.5,
+                        `${style}/${scheme} RGB(${r},${g},${b}) fg on ${slot}`,
+                    );
+                }
+                assert(
+                    contrast(accent, bg) >= 3,
+                    `${style}/${scheme} RGB(${r},${g},${b}) ring on bg`,
+                );
+                assert(
+                    contrast(accent, soft) >= 3,
+                    `${style}/${scheme} RGB(${r},${g},${b}) ring on soft`,
+                );
+            }
+        }
+    }
+});

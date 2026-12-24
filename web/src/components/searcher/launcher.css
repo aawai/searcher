@@ -506,9 +506,44 @@
             box-shadow: none;
         }
     }
+    /* Retro explicit Chromium squircle reset & bevel handheld tiles */
+    [data-visual-style="retro"] {
+        .webapp-glyph {
+            corner-shape: round;
+            border-radius: 0;
+            box-shadow: var(--icon-plate-edge), var(--retro-shadow-sm);
+            transition: transform var(--retro-motion-press) var(--retro-ease-step),
+                box-shadow var(--retro-motion-press) var(--retro-ease-step);
+            &::after {
+                corner-shape: round;
+                border-radius: 0;
+            }
+            &[data-fallback="true"] {
+                border: 2px solid var(--retro-ink-border);
+                box-shadow: var(--retro-bevel-raised), var(--retro-shadow-sm);
+                font-family: var(--font-retro-display);
+                font-weight: 400;
+            }
+        }
+        .launcher-action-glyph {
+            border: 2px dashed var(--retro-ink-border);
+            border-radius: 0;
+            background: var(--surface-solid);
+            box-shadow: var(--retro-shadow-sm);
+        }
+        .webapp-icon:active .webapp-glyph:not(.launcher-action-glyph) {
+            transform: translate(1px, 1px);
+            box-shadow: var(--retro-bevel-pressed);
+        }
+    }
 }
+
 @media (prefers-reduced-motion: reduce) {
     [data-visual-style="vivid"] .webapp-icon:is(:hover, :active) .webapp-glyph {
+        transform: none;
+        transition: none;
+    }
+    [data-visual-style="retro"] .webapp-icon:is(:hover, :active) .webapp-glyph {
         transform: none;
         transition: none;
     }

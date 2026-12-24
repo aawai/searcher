@@ -63,6 +63,34 @@
             border-top: 1.5px solid var(--vivid-ink-border);
         }
     }
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+        .auth-panel {
+            box-shadow: var(--nocturne-safelight-rim), var(--shadow-l3);
+        }
+        .auth-brand-mark,
+        .auth-title {
+            font-family: var(--font-nocturne-display);
+            font-weight: 500;
+        }
+    }
+    [data-visual-style="retro"] {
+        .auth-panel {
+            border: 2px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: var(--retro-frame-double), var(--retro-shadow-accent-md);
+        }
+        .auth-brand {
+            border-bottom: 2px solid var(--retro-ink-border);
+        }
+        .auth-brand-mark,
+        .auth-title {
+            font-family: var(--font-retro-display);
+            font-weight: 700;
+        }
+        .auth-footer {
+            border-top: 2px solid var(--retro-ink-border);
+        }
+    }
 }
 @media (forced-colors: active) {
     .auth-panel {

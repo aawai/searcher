@@ -1,6 +1,7 @@
 import { assert } from "@std/assert";
 import {
     cascadeTheme,
+    cascadeVisualTheme,
     compositeRgb,
     contrast,
     declarations,
@@ -314,58 +315,10 @@ const VIVID_PRESETS = [
 const WCAG_AAA_TEXT = 7.0;
 const WCAG_GRAPHIC = 3.0;
 
-function resolveLightDark(value: string, scheme: Scheme): string {
-    if (!value.startsWith("light-dark(") || !value.endsWith(")")) return value;
-    const inner = value.slice("light-dark(".length, -1);
-    let depth = 0;
-    for (let i = 0; i < inner.length; i++) {
-        if (inner[i] === "(") depth++;
-        else if (inner[i] === ")") depth--;
-        else if (inner[i] === "," && depth === 0) {
-            return (scheme === "light" ? inner.slice(0, i) : inner.slice(i + 1)).trim();
-        }
-    }
-    return value;
-}
-
-function cascadeVividTheme(
-    scheme: Scheme,
-    accent: (typeof VIVID_PRESETS)[number],
-    highContrast = false,
-): Map<string, string> {
-    const layers = [
-        declarations(":root"),
-        declarations(`[data-theme="${scheme}"]`),
-        declarations(`[data-accent="${accent}"]`),
-        declarations('[data-visual-style="vivid"]'),
-    ];
-    if (scheme === "dark") {
-        layers.push(declarations('[data-theme="dark"][data-visual-style="vivid"]'));
-    }
-    if (highContrast) {
-        layers.push(declarations('[data-contrast="more"]'));
-        if (scheme === "dark") {
-            layers.push(declarations('[data-theme="dark"][data-contrast="more"]'));
-        }
-        layers.push(declarations('[data-visual-style="vivid"][data-contrast="more"]'));
-        if (scheme === "dark") {
-            layers.push(
-                declarations('[data-theme="dark"][data-visual-style="vivid"][data-contrast="more"]'),
-            );
-        }
-    }
-    return new Map(
-        layers.flatMap((layer) => [...layer]).map(([name, value]) => [
-            name,
-            resolveLightDark(value, scheme),
-        ]),
-    );
-}
-
 for (const scheme of SCHEMES) {
     Deno.test(`vivid ${scheme}: --foreground, --muted, --vivid-ink-border, and dual-ink fills hold WCAG AA (4.5:1)`, () => {
         for (const preset of VIVID_PRESETS) {
-            const tokens = cascadeVividTheme(scheme, preset);
+            const tokens = cascadeVisualTheme("vivid", scheme, preset);
             const fg = resolveColorValue(tokens, "var(--foreground)");
             const muted = resolveColorValue(tokens, "var(--muted)");
             const inkBorder = resolveColorValue(tokens, "var(--vivid-ink-border)");
@@ -400,7 +353,7 @@ for (const scheme of SCHEMES) {
     });
 
     Deno.test(`vivid ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
-        const tokens = cascadeVividTheme(scheme, "blue", true);
+        const tokens = cascadeVisualTheme("vivid", scheme, "blue", true);
         const fg = resolveColorValue(tokens, "var(--foreground)");
         const muted = resolveColorValue(tokens, "var(--muted)");
         for (const surfaceToken of ["--background", "--surface", "--surface-l3"] as const) {
@@ -411,6 +364,158 @@ for (const scheme of SCHEMES) {
                 `vivid-hc ${scheme} --foreground on ${surfaceToken} ${fgRatio.toFixed(2)}:1 < ${WCAG_AAA_TEXT}`,
             );
             assertContrastAA(muted, bg, `vivid-hc ${scheme} --muted on ${surfaceToken}`);
+        }
+    });
+
+    Deno.test(`nocturne ${scheme}: --foreground, --muted, and 7 film accents hold WCAG AA (4.5:1)`, () => {
+        for (const preset of VIVID_PRESETS) {
+            const tokens = cascadeVisualTheme("nocturne", scheme, preset);
+            const fg = resolveColorValue(tokens, "var(--foreground)");
+            const muted = resolveColorValue(tokens, "var(--muted)");
+            for (
+                const surfaceToken of [
+                    "--background",
+                    "--surface",
+                    "--surface-soft",
+                    "--surface-l3",
+                    "--surface-document-paper",
+                ] as const
+            ) {
+                const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
+                assertContrastAA(
+                    fg,
+                    bg,
+                    `nocturne ${scheme}/${preset} --foreground on ${surfaceToken}`,
+                );
+                assertContrastAA(
+                    muted,
+                    bg,
+                    `nocturne ${scheme}/${preset} --muted on ${surfaceToken}`,
+                );
+            }
+            if (preset !== "wallpaper") {
+                const accent = resolveColorValue(tokens, "var(--accent)");
+                const accentFg = resolveColorValue(
+                    tokens,
+                    "var(--accent-foreground)",
+                );
+                const surface = resolveColorValue(tokens, "var(--surface)");
+                assertContrastAA(
+                    accent,
+                    surface,
+                    `nocturne ${scheme}/${preset} --accent on --surface`,
+                );
+                assertContrastAA(
+                    accentFg,
+                    accent,
+                    `nocturne ${scheme}/${preset} --accent-foreground on --accent`,
+                );
+            }
+        }
+    });
+
+    Deno.test(`nocturne ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
+        const tokens = cascadeVisualTheme("nocturne", scheme, "orange", true);
+        const fg = resolveColorValue(tokens, "var(--foreground)");
+        const muted = resolveColorValue(tokens, "var(--muted)");
+        for (
+            const surfaceToken of [
+                "--background",
+                "--surface",
+                "--surface-l3",
+                "--surface-document-paper",
+            ] as const
+        ) {
+            const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
+            const fgRatio = contrast(fg, bg);
+            assert(
+                fgRatio >= WCAG_AAA_TEXT,
+                `nocturne-hc ${scheme} --foreground on ${surfaceToken} ${fgRatio.toFixed(2)}:1 < ${WCAG_AAA_TEXT}`,
+            );
+            assertContrastAA(
+                muted,
+                bg,
+                `nocturne-hc ${scheme} --muted on ${surfaceToken}`,
+            );
+        }
+    });
+
+    Deno.test(`retro ${scheme}: --foreground, --muted, --retro-ink-border, and 7 handheld accents hold WCAG AA (4.5:1)`, () => {
+        for (const preset of VIVID_PRESETS) {
+            const tokens = cascadeVisualTheme("retro", scheme, preset);
+            const fg = resolveColorValue(tokens, "var(--foreground)");
+            const muted = resolveColorValue(tokens, "var(--muted)");
+            const border = resolveColorValue(tokens, "var(--retro-ink-border)");
+            for (
+                const surfaceToken of [
+                    "--background",
+                    "--surface",
+                    "--surface-soft",
+                    "--surface-l3",
+                    "--surface-document-paper",
+                ] as const
+            ) {
+                const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
+                assertContrastAA(
+                    fg,
+                    bg,
+                    `retro ${scheme}/${preset} --foreground on ${surfaceToken}`,
+                );
+                assertContrastAA(
+                    muted,
+                    bg,
+                    `retro ${scheme}/${preset} --muted on ${surfaceToken}`,
+                );
+                assertContrastAA(
+                    border,
+                    bg,
+                    `retro ${scheme}/${preset} --retro-ink-border on ${surfaceToken}`,
+                );
+            }
+            if (preset !== "wallpaper") {
+                const accent = resolveColorValue(tokens, "var(--accent)");
+                const accentFg = resolveColorValue(
+                    tokens,
+                    "var(--accent-foreground)",
+                );
+                const surface = resolveColorValue(tokens, "var(--surface)");
+                assertContrastAA(
+                    accent,
+                    surface,
+                    `retro ${scheme}/${preset} --accent on --surface`,
+                );
+                assertContrastAA(
+                    accentFg,
+                    accent,
+                    `retro ${scheme}/${preset} --accent-foreground on --accent`,
+                );
+            }
+        }
+    });
+
+    Deno.test(`retro ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
+        const tokens = cascadeVisualTheme("retro", scheme, "teal", true);
+        const fg = resolveColorValue(tokens, "var(--foreground)");
+        const muted = resolveColorValue(tokens, "var(--muted)");
+        for (
+            const surfaceToken of [
+                "--background",
+                "--surface",
+                "--surface-l3",
+                "--surface-document-paper",
+            ] as const
+        ) {
+            const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
+            const fgRatio = contrast(fg, bg);
+            assert(
+                fgRatio >= WCAG_AAA_TEXT,
+                `retro-hc ${scheme} --foreground on ${surfaceToken} ${fgRatio.toFixed(2)}:1 < ${WCAG_AAA_TEXT}`,
+            );
+            assertContrastAA(
+                muted,
+                bg,
+                `retro-hc ${scheme} --muted on ${surfaceToken}`,
+            );
         }
     });
 }

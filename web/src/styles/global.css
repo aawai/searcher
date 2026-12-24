@@ -1,4 +1,7 @@
 @import "../design-system/tokens.css";
+@import "../design-system/themes/vivid.css";
+@import "../design-system/themes/nocturne.css";
+@import "../design-system/themes/retro.css";
 
 @layer base {
     * {
@@ -500,6 +503,26 @@
         .top-actions :is([data-open], .topbar-link--active) {
             background: var(--surface-solid);
             box-shadow: inset 0 0 0 1.5px var(--vivid-ink-border), var(--vivid-shadow-sm);
+        }
+    }
+    [data-visual-style="retro"] {
+        .wordmark-small {
+            font-family: var(--font-retro-display);
+            font-weight: 400;
+            letter-spacing: 0.02em;
+        }
+        .user-avatar-trigger {
+            border-radius: 50%;
+        }
+        .user-avatar-badge {
+            border-radius: 50%;
+            border: 2px solid var(--retro-ink-border);
+            box-shadow: none;
+        }
+        .top-actions :is([data-open], .topbar-link--active) {
+            background: var(--surface-solid);
+            border-radius: 0;
+            box-shadow: inset 0 0 0 2px var(--retro-ink-border), var(--retro-bevel-raised), var(--retro-shadow-sm);
         }
     }
 }

@@ -11,8 +11,8 @@ import type {
 export type AppearancePresetId =
     | "xuan-ink"
     | "vivid-contrast"
-    | "cold-porcelain"
-    | "pure-solid";
+    | "film-nocturne"
+    | "retro-handheld";
 
 export interface AppearancePresetFields {
     readonly accent: AccentPreference;
@@ -90,49 +90,49 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
         },
     },
     {
-        id: "cold-porcelain",
-        label: "极简冷瓷",
-        subtitle: "素底 · 无彩 · 通透",
+        id: "film-nocturne",
+        label: "静谧暗房",
+        subtitle: "银盐 · 琥珀 · 柔雾",
         swatches: {
             light: {
-                canvas: "#FFFFFF",
-                secondary: "#F1F2F5",
-                accent: "#27272A",
+                canvas: "#EFECE6",
+                secondary: "#E5E0D6",
+                accent: "#A8521E",
             },
             dark: {
-                canvas: "#101116",
-                secondary: "#22232B",
-                accent: "#E4E4E7",
+                canvas: "#12100F",
+                secondary: "#26221E",
+                accent: "#E5985A",
             },
         },
         fields: {
-            accent: "mono",
-            botanicalScene: null,
+            accent: "orange",
+            botanicalScene: "ginkgo",
             glassIntensity: "clear",
-            visualStyle: "standard",
+            visualStyle: "nocturne",
         },
     },
     {
-        id: "pure-solid",
-        label: "纯粹实色",
-        subtitle: "素底 · 零模糊 · 锐利",
+        id: "retro-handheld",
+        label: "复古掌机",
+        subtitle: "像素 · 凹凸 · 零模糊",
         swatches: {
             light: {
-                canvas: "#FFFFFF",
-                secondary: "#FFFFFF",
-                accent: "#25589B",
+                canvas: "#E7E5D5",
+                secondary: "#DBD8C4",
+                accent: "#0E665E",
             },
             dark: {
-                canvas: "#16171D",
-                secondary: "#16171D",
-                accent: "#78B1F2",
+                canvas: "#11162B",
+                secondary: "#1D2649",
+                accent: "#47D6C3",
             },
         },
         fields: {
-            accent: "wallpaper",
+            accent: "teal",
             botanicalScene: null,
-            glassIntensity: "off",
-            visualStyle: "standard",
+            glassIntensity: "clear",
+            visualStyle: "retro",
         },
     },
 ];

@@ -347,6 +347,25 @@
             box-shadow: var(--vivid-shadow-accent-md);
         }
     }
+    [data-visual-style="retro"] {
+        .admin-ops-card {
+            border: var(--style-frame-l1);
+            border-radius: 0;
+            box-shadow: none;
+        }
+        .admin-ops-card-head {
+            border-bottom: 2px solid var(--retro-ink-border);
+        }
+        .admin-ops-icon-chip {
+            border: 1.5px solid var(--retro-ink-border);
+            border-radius: 0;
+        }
+        .admin-dirty-bar {
+            border: 2px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: var(--retro-frame-double), var(--retro-shadow-accent-md);
+        }
+    }
     [data-contrast="more"] {
         & .admin-ops-card {
             border-color: var(--border);

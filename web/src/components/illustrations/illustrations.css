@@ -215,6 +215,56 @@
             stroke-opacity: 0.55;
         }
     }
+    /* Nocturne silver-gelatin sepia ink (light) / warm ivory (dark) with gentle accent wash. */
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) .system-illustration {
+        color: #3B322B;
+        & .ill-overprint > :is(path, rect, circle, ellipse, polygon) {
+            fill: var(--accent);
+            fill-opacity: 0.24;
+        }
+        & .ill-registration {
+            stroke: #6E655B;
+            stroke-opacity: 0.55;
+        }
+    }
+    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .system-illustration {
+        color: #E5DDD1;
+        & .ill-overprint > :is(path, rect, circle, ellipse, polygon) {
+            fill: var(--accent);
+            fill-opacity: 0.28;
+        }
+        & .ill-registration {
+            stroke: #8F857A;
+            stroke-opacity: 0.5;
+        }
+    }
+    /* Retro HD-2D handheld dual-ink line art with crisp stepped overprint offset. */
+    [data-visual-style="retro"]:not([data-contrast="more"]) .system-illustration {
+        color: #1E2229;
+        shape-rendering: geometricPrecision;
+        & .ill-overprint {
+            translate: 2px 2px;
+            & > :is(path, rect, circle, ellipse, polygon) {
+                fill: var(--accent);
+                fill-opacity: 0.32;
+            }
+        }
+        & .ill-registration {
+            stroke: var(--retro-ink-border);
+            stroke-opacity: 0.65;
+        }
+    }
+    [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .system-illustration {
+        color: #EEF1FF;
+        & .ill-overprint > :is(path, rect, circle, ellipse, polygon) {
+            fill: var(--accent);
+            fill-opacity: 0.38;
+        }
+        & .ill-registration {
+            stroke: var(--retro-ink-border);
+            stroke-opacity: 0.65;
+        }
+    }
 }
 
 /* High contrast & forced-colors: hide overprint tint and render crisp monochrome ink */

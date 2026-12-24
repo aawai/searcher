@@ -332,4 +332,15 @@
             box-shadow: var(--vivid-shadow-sm);
         }
     }
+    [data-visual-style="retro"] .markdown {
+        blockquote {
+            border-left: 4px solid var(--accent);
+            color: var(--foreground);
+        }
+        pre:not(.ask-codeblock__pre) {
+            border: 2px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: var(--retro-bevel-sunken);
+        }
+    }
 }

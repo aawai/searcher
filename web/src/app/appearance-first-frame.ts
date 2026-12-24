@@ -3,6 +3,7 @@ import {
     DEFAULT_ACCENT,
     DEFAULT_GUEST_ACCENT,
     DEFAULT_VISUAL_STYLE,
+    isOpaqueVisualStyle,
     normalizeAccent,
     normalizeTabIcon,
     normalizeTheme,
@@ -21,7 +22,12 @@ import type { WallpaperAccent } from "../design-system/wallpaper-accent.ts";
 import { syncThemeColor } from "../pwa/theme-color.ts";
 import { appearanceStorageKey } from "./appearance-sync.ts";
 
-export { DEFAULT_VISUAL_STYLE, normalizeVisualStyle, type VisualStyle };
+export {
+    DEFAULT_VISUAL_STYLE,
+    isOpaqueVisualStyle,
+    normalizeVisualStyle,
+    type VisualStyle,
+};
 export type UiGlassIntensity = "clear" | "off";
 
 export function normalizeUiGlassIntensity(raw: unknown): UiGlassIntensity {
@@ -329,10 +335,15 @@ export function applyTheme(
     root: HTMLElement,
     theme: ThemeId,
     prefersDark: boolean,
+    visualStyle?: VisualStyle,
 ): void {
     const resolved = resolveTheme(theme, prefersDark);
     applyResolvedTheme(root, resolved);
-    syncThemeColor(root, resolved);
+    syncThemeColor(
+        root,
+        resolved,
+        visualStyle ? { visualStyle } : undefined,
+    );
 }
 
 export function applyStyleAttributes(
@@ -345,10 +356,16 @@ export function applyStyleAttributes(
     root.dataset.accent = appearance.accent;
     root.dataset.shape = "rounded";
     root.dataset.glass = normalizeUiGlassIntensity(appearance.glassIntensity);
-    if (appearance.visualStyle === "vivid") {
-        root.dataset.visualStyle = "vivid";
+    const style = normalizeVisualStyle(appearance.visualStyle);
+    if (style !== "standard") {
+        root.dataset.visualStyle = style;
     } else {
         delete root.dataset.visualStyle;
+    }
+    if (isOpaqueVisualStyle(style)) {
+        root.dataset.visualOpaque = "true";
+    } else {
+        delete root.dataset.visualOpaque;
     }
 }
 
@@ -391,12 +408,13 @@ export function applyStoredFirstFrame(doc: Document): void {
     const storage = firstFrameStorage();
     const appearance = readFirstFrame(storage, readFirstFrameOwner(storage));
     const root = doc.documentElement;
+    applyStyleAttributes(root, appearance);
     applyTheme(
         root,
         appearance.theme,
         matchMedia("(prefers-color-scheme: dark)").matches,
+        appearance.visualStyle,
     );
-    applyStyleAttributes(root, appearance);
     if (appearance.wallpaperAccent) {
         applyFirstFrameWallpaperAccent(root, appearance.wallpaperAccent);
     }

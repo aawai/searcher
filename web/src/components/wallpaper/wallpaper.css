@@ -257,4 +257,49 @@
             --crop-ink: rgb(228 228 231 / 0.24);
         }
     }
+    /* Nocturne canvas-only 35mm fine grain & gentle optical vignette (zero grain inside windows). */
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
+        & .wallpaper-surface__grain {
+            mix-blend-mode: multiply;
+            background: url("/textures/xuan-paper-light.webp") 0 0 / 384px 384px repeat;
+            opacity: 0.04;
+        }
+        &::before {
+            background: radial-gradient(
+                ellipse 84% 76% at 50% 42%,
+                rgb(255 250 240 / 0.34) 0%,
+                transparent 62%,
+                rgb(36 28 20 / 0.08) 100%
+            );
+        }
+    }
+    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
+        & .wallpaper-surface__grain {
+            mix-blend-mode: soft-light;
+            background: url("/textures/silk-grain-dark.webp") 0 0 / 384px 384px repeat;
+            opacity: 0.055;
+        }
+        &::before {
+            background: radial-gradient(
+                ellipse 78% 72% at 50% 38%,
+                rgb(255 214 165 / 0.055) 0%,
+                transparent 60%,
+                rgb(0 0 0 / 0.42) 100%
+            );
+        }
+    }
+    /* Retro canvas-only subtle LCD dot-grid matrix (zero texture inside windows). */
+    [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
+        & .wallpaper-surface__grain {
+            opacity: 0;
+        }
+        &::before {
+            background: radial-gradient(circle, rgb(37 41 50 / 0.11) 0.75px, transparent 0.85px) 0 0 / 8px 8px;
+        }
+    }
+    [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
+        &::before {
+            background: radial-gradient(circle, rgb(150 168 222 / 0.13) 0.75px, transparent 0.85px) 0 0 / 8px 8px;
+        }
+    }
 }

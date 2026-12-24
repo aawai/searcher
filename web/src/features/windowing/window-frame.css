@@ -426,6 +426,82 @@
             background: transparent;
         }
     }
+    /* Nocturne safelight hairline rim & serif titlebar heading */
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) .window-frame {
+        & .window-frame__title {
+            font-family: var(--font-nocturne-display);
+            font-weight: 500;
+            letter-spacing: -0.01em;
+        }
+        &:not(:has([data-window-fullscreen])) {
+            border-color: rgb(36 28 20 / 0.14);
+            box-shadow: var(--nocturne-safelight-rim), var(--shadow-l3);
+            &[data-active="false"] {
+                border-color: rgb(36 28 20 / 0.09);
+                box-shadow: var(--shadow-l2-framed);
+            }
+        }
+    }
+    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .window-frame:not(:has([data-window-fullscreen])) {
+        border-color: rgb(255 214 165 / 0.15);
+        box-shadow: var(--nocturne-safelight-rim), var(--shadow-l3);
+        &[data-active="false"] {
+            border-color: rgb(234 227 216 / 0.08);
+            box-shadow: var(--shadow-l2-framed);
+        }
+    }
+    /* Retro lossless 16-bit double-pixel frame & horizontal scanline titlebar (no clip-path). */
+    [data-visual-style="retro"] .window-frame:not(:has([data-window-fullscreen])) {
+        border-radius: 0;
+        border: 2px solid var(--retro-ink-border);
+        box-shadow: var(--retro-frame-double), var(--retro-shadow-accent-md);
+        &[data-active="false"] {
+            border-color: var(--retro-ink-border);
+            box-shadow: var(--retro-frame-double), var(--retro-shadow-md);
+        }
+        @media (max-width: 767px) {
+            box-shadow: var(--retro-frame-double), var(--retro-shadow-sm);
+        }
+    }
+    [data-visual-style="retro"] .window-frame {
+        & .window-frame__titlebar {
+            border-bottom: 2px solid var(--retro-ink-border);
+            background-color: var(--window-shell-solid-bg);
+            background-image: repeating-linear-gradient(
+                to bottom,
+                transparent 0 2px,
+                var(--retro-titlebar-stripe) 2px 3px
+            );
+        }
+        &[data-active="false"] .window-frame__titlebar {
+            background-color: var(--window-shell-inactive-bg);
+            background-image: none;
+        }
+        & .window-frame__title {
+            background: var(--window-shell-solid-bg);
+            padding-inline: var(--space-1-5);
+            font-family: var(--font-retro-display);
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            &::before {
+                content: "";
+                display: inline-block;
+                vertical-align: -1px;
+                margin-inline-end: var(--space-1-5);
+                width: 6px;
+                height: 6px;
+                border-radius: 0;
+                border: 1.5px solid var(--retro-ink-border);
+                background: var(--accent);
+            }
+        }
+        &[data-active="false"] .window-frame__title {
+            background: var(--window-shell-inactive-bg);
+            &::before {
+                background: transparent;
+            }
+        }
+    }
 }
 @media (forced-colors: active) {
     .window-frame {

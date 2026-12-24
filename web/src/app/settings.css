@@ -122,7 +122,7 @@
         }
     }
 }
-:root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-visual-style="vivid"]) .settings-panel .settings-card.card {
+:root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-visual-opaque="true"]) .settings-panel .settings-card.card {
     box-shadow: 0 1px 2px rgb(15 23 42 / 0.045);
 }
 .window-frame[data-window-id="settings"][data-host-narrow="true"] .window-frame__content {
@@ -791,7 +791,7 @@
         grid-template-columns: 1fr;
     }
 }
-[data-contrast="more"]:not([data-visual-style="vivid"]) .settings-preset-card {
+[data-contrast="more"]:not([data-visual-opaque="true"]) .settings-preset-card {
     border-color: var(--border-control);
     &[aria-pressed="true"] {
         outline: 2px solid var(--accent);
@@ -888,10 +888,117 @@
             }
         }
     }
+    /* Nocturne warm paper card elevation, serif preset labels, soft glow hover */
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+        &:not([data-theme="dark"]) .settings-panel .settings-card.card {
+            box-shadow: 0 1px 2px rgb(36 28 20 / 0.06), inset 0 1px 0 rgb(255 252 246 / 0.72);
+        }
+        .settings-preset-label {
+            font-family: var(--font-nocturne-display);
+            font-weight: 600;
+        }
+        .settings-preset-card {
+            transition: border-color var(--nocturne-motion) var(--nocturne-ease),
+                box-shadow var(--nocturne-motion) var(--nocturne-ease),
+                background-color var(--nocturne-motion) var(--nocturne-ease);
+            @media (hover: hover) {
+                &:hover:not(:disabled) {
+                    border-color: var(--field-border-hover);
+                    box-shadow: var(--nocturne-safelight-rim), 0 4px 12px -6px rgb(36 28 20 / 0.16);
+                }
+            }
+            &[aria-pressed="true"] {
+                border-color: var(--accent);
+                box-shadow: var(--nocturne-safelight-rim), 0 1px 4px -1px rgb(36 28 20 / 0.14);
+            }
+        }
+    }
+    /* Retro HD-2D handheld settings chrome (L1 static groups, bevel preset cards, RPG cursor). */
+    [data-visual-style="retro"] {
+        .window-frame[data-window-id="settings"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) .settings-layout:not([data-host-narrow="true"]) .settings-panel {
+            margin: 0;
+            border: 0;
+            border-inline-start: 2px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: none;
+        }
+        .settings-panel .settings-card.card {
+            border: var(--style-frame-l1);
+            border-radius: 0;
+            box-shadow: none;
+        }
+        .settings-nav-item {
+            padding-inline-start: 22px;
+        }
+        .settings-nav-item[aria-current="page"]::before {
+            width: 4px;
+            height: 8px;
+            inset-block: 0;
+            margin-block: auto;
+            inset-inline-start: 8px;
+            border-radius: 0;
+            background: var(--accent);
+        }
+        .settings-shortcut-keycap {
+            background: var(--surface-solid);
+            color: var(--foreground);
+            border: 1.5px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: var(--shadow-kbd);
+            font-family: var(--font-retro-display);
+            font-weight: 400;
+        }
+        .settings-preset-swatch__dot {
+            border-radius: 0;
+            border: 1px solid var(--retro-ink-border);
+        }
+        .settings-preset-label {
+            font-family: var(--font-retro-display);
+            font-weight: 700;
+        }
+        .settings-preset-card {
+            position: relative;
+            border: 2px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: var(--retro-bevel-raised), var(--retro-shadow-sm);
+            transition: border-color var(--retro-motion-press) var(--retro-ease-step),
+                box-shadow var(--retro-motion-press) var(--retro-ease-step),
+                background-color var(--retro-motion-press) var(--retro-ease-step),
+                transform var(--retro-motion-press) var(--retro-ease-step);
+            &[aria-pressed="true"] {
+                border-color: var(--retro-ink-border);
+                box-shadow: var(--retro-bevel-raised), var(--retro-shadow-accent-sm);
+                &::after {
+                    content: "当前";
+                    position: absolute;
+                    inset-block-start: -8px;
+                    inset-inline-end: 8px;
+                    padding: 1px 5px;
+                    border-radius: 0;
+                    border: 1.5px solid var(--retro-ink-border);
+                    background: var(--accent);
+                    color: var(--accent-foreground);
+                    font-family: var(--font-retro-display);
+                    font-size: 10px;
+                    line-height: 1.2;
+                    font-weight: 700;
+                    pointer-events: none;
+                }
+            }
+            &:active:not(:disabled) {
+                transform: translate(1px, 1px);
+                box-shadow: var(--retro-bevel-pressed);
+            }
+        }
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
     [data-visual-style="vivid"] .settings-preset-card:is(:hover, :active):not(:disabled) {
+        transform: none;
+        transition: none;
+    }
+    [data-visual-style="retro"] .settings-preset-card:is(:hover, :active):not(:disabled) {
         transform: none;
         transition: none;
     }

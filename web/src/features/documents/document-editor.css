@@ -1103,6 +1103,67 @@
             }
         }
     }
+    /* Nocturne serif document title over Baryta warm paper (prose stays clean sans). */
+    [data-visual-style="nocturne"] {
+        .document-title-input {
+            font-family: var(--font-nocturne-display);
+            font-weight: 600;
+            letter-spacing: -0.02em;
+        }
+        .document-continuous-editor .document-code-block__lang-select {
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            font-variant-numeric: tabular-nums;
+        }
+    }
+    /* Retro double-pixel editor chrome & concave code wells (prose stays clean sans). */
+    [data-visual-style="retro"] {
+        .document-title-input {
+            font-family: var(--font-retro-display);
+            font-weight: 700;
+            letter-spacing: 0.01em;
+        }
+        .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"],
+        .document-editor-toolbar :is([data-slot="button"], [data-slot="toolbar-button"])[aria-pressed="true"]:hover {
+            background-color: var(--accent);
+            color: var(--accent-foreground);
+            border-radius: 0;
+            border: 1.5px solid var(--retro-ink-border);
+            box-shadow: var(--retro-bevel-accent-raised);
+        }
+        .document-continuous-editor .ProseMirror blockquote {
+            border-left: 4px solid var(--accent);
+            color: var(--foreground);
+        }
+        .document-continuous-editor .document-code-block {
+            border: 2px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: var(--retro-bevel-sunken);
+            & .document-code-block__header {
+                border-bottom: 2px solid var(--retro-ink-border);
+            }
+            & .document-code-block__lang-select {
+                background: var(--accent);
+                color: var(--accent-foreground);
+                border: 1.5px solid var(--retro-ink-border);
+                border-radius: 0;
+                font-family: var(--font-retro-display);
+                font-weight: 400;
+                & option {
+                    background-color: var(--surface-solid);
+                    color: var(--foreground);
+                }
+            }
+        }
+        :is(
+            .document-attachments-count,
+            .document-attachments-badge,
+            .document-attachment-preview-meta,
+            .document-image-resize-handle
+        ) {
+            border-radius: 0;
+        }
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

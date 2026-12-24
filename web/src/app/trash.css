@@ -54,6 +54,20 @@
             font-variant-numeric: tabular-nums;
         }
     }
+    [data-visual-style="nocturne"] .trash-item-date {
+        letter-spacing: 0.05em;
+        font-variant-numeric: tabular-nums;
+    }
+    [data-visual-style="retro"] {
+        .trash-mobile-list {
+            border: var(--style-frame-l1);
+            border-radius: 0;
+        }
+        .trash-item-date {
+            font-family: var(--font-retro-display);
+            font-variant-numeric: tabular-nums;
+        }
+    }
     [data-contrast="more"] .trash-mobile-list {
         border: var(--space-hairline) solid var(--border);
     }

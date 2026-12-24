@@ -82,6 +82,7 @@ Deno.test("affected: unknown and shared paths override narrow matches", () => {
         const shared of [
             "unknown.txt",
             "web/src/components/Button.tsx",
+            "web/src/design-system/themes/vivid.css",
             "deno.jsonc",
             "web/e2e/helpers/library.ts",
         ]

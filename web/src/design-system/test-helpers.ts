@@ -1,14 +1,56 @@
 export type Rgb = readonly [number, number, number];
 export type Scheme = "light" | "dark";
+export type VisualStyleName = "standard" | "vivid" | "nocturne" | "retro";
 export interface ThemeMode {
     label: string;
     scheme: Scheme;
     highContrast: boolean;
 }
 
-export const tokensCss = await Deno.readTextFile(
-    new URL("./tokens.css", import.meta.url),
-);
+async function loadDesignSystemCss(): Promise<string> {
+    const base = await Deno.readTextFile(
+        new URL("./tokens.css", import.meta.url),
+    );
+    const themeNames: string[] = [];
+    try {
+        for await (
+            const entry of Deno.readDir(new URL("./themes/", import.meta.url))
+        ) {
+            if (entry.isFile && entry.name.endsWith(".css")) {
+                themeNames.push(entry.name);
+            }
+        }
+    } catch {
+        // No themes directory present.
+    }
+    themeNames.sort();
+    const parts = [base];
+    for (const name of themeNames) {
+        parts.push(
+            await Deno.readTextFile(
+                new URL(`./themes/${name}`, import.meta.url),
+            ),
+        );
+    }
+    return parts.join("\n");
+}
+
+export const tokensCss = await loadDesignSystemCss();
+
+export function resolveLightDark(value: string, scheme: Scheme): string {
+    if (!value.startsWith("light-dark(") || !value.endsWith(")")) return value;
+    const inner = value.slice("light-dark(".length, -1);
+    let depth = 0;
+    for (let i = 0; i < inner.length; i++) {
+        if (inner[i] === "(") depth++;
+        else if (inner[i] === ")") depth--;
+        else if (inner[i] === "," && depth === 0) {
+            return (scheme === "light" ? inner.slice(0, i) : inner.slice(i + 1))
+                .trim();
+        }
+    }
+    return value;
+}
 
 export function declarationsFrom(
     source: string,
@@ -56,13 +98,69 @@ export function cascadeTheme(mode: ThemeMode): Map<string, string> {
         }
     }
     return new Map(
-        layers.flatMap((layer) => [...layer]).map(([name, value]) => {
-            const pair = value.match(/^light-dark\(([^,]+), ([^)]+)\)$/);
-            return [
-                name,
-                pair ? pair[mode.scheme === "light" ? 1 : 2] : value,
-            ];
-        }),
+        layers.flatMap((layer) => [...layer]).map(([name, value]) => [
+            name,
+            resolveLightDark(value, mode.scheme),
+        ]),
+    );
+}
+
+export function cascadeVisualTheme(
+    visualStyle: VisualStyleName,
+    scheme: Scheme,
+    accent: string,
+    highContrast = false,
+): Map<string, string> {
+    const layers = [
+        declarations(":root"),
+        declarations(`[data-theme="${scheme}"]`),
+        declarations(`[data-accent="${accent}"]`),
+    ];
+    if (visualStyle !== "standard") {
+        layers.push(
+            declarations(`[data-visual-style="${visualStyle}"]`),
+            declarations(
+                `[data-visual-style="${visualStyle}"][data-accent="${accent}"]`,
+            ),
+        );
+        if (scheme === "dark") {
+            layers.push(
+                declarations(
+                    `[data-theme="dark"][data-visual-style="${visualStyle}"]`,
+                ),
+                declarations(
+                    `[data-theme="dark"][data-visual-style="${visualStyle}"][data-accent="${accent}"]`,
+                ),
+            );
+        }
+    }
+    if (highContrast) {
+        layers.push(declarations('[data-contrast="more"]'));
+        if (scheme === "dark") {
+            layers.push(
+                declarations('[data-theme="dark"][data-contrast="more"]'),
+            );
+        }
+        if (visualStyle !== "standard") {
+            layers.push(
+                declarations(
+                    `[data-visual-style="${visualStyle}"][data-contrast="more"]`,
+                ),
+            );
+            if (scheme === "dark") {
+                layers.push(
+                    declarations(
+                        `[data-theme="dark"][data-visual-style="${visualStyle}"][data-contrast="more"]`,
+                    ),
+                );
+            }
+        }
+    }
+    return new Map(
+        layers.flatMap((layer) => [...layer]).map(([name, value]) => [
+            name,
+            resolveLightDark(value, scheme),
+        ]),
     );
 }
 
