@@ -303,7 +303,7 @@ Deno.test("AppearancePickerBody supports four orthogonal visual styles and indep
             );
             assertEquals(
                 [...styleOptions].map((el) => el.getAttribute("aria-label")),
-                ["标准", "鲜明撞色", "银盐画册", "复古掌机"],
+                ["标准", "鲜明撞色", "银盐画册", "像素掌机"],
             );
             assertEquals(styleOptions[0].getAttribute("aria-checked"), "false");
             assertEquals(styleOptions[1].getAttribute("aria-checked"), "true");

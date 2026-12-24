@@ -1130,16 +1130,19 @@
             }
         }
     }
-    /* Retro V3 (精工现代掌机硬件): crisp hard-shell paper sheet, clean hardware toolbar, 24px pixel title, zero-flicker prose. */
+    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): 9-slice GBA paper sheet, calm hardware toolbar & codeblocks, 24px pixel title. */
     [data-visual-style="retro"] {
-        .pagination-sheet {
-            background-color: var(--surface-document-paper);
+        &:not([data-contrast="more"]) .pagination-sheet {
+            background: transparent;
             border-radius: 0;
-            border: 0;
-            box-shadow: var(--retro-stage-shadow);
+            box-shadow: none;
+            border-style: solid;
+            border-color: transparent;
+            border-width: 6px 6px 10px 6px;
+            border-image: var(--retro-frame-shell) 6 6 10 6 fill / 6px 6px 10px 6px stretch;
         }
         .document-editor-toolbar {
-            border-bottom: 2px solid var(--retro-ink-border);
+            border-bottom: 2px solid var(--border-subtle);
             background: var(--surface-titlebar);
         }
         .document-continuous-editor .ProseMirror {
@@ -1198,14 +1201,14 @@
         }
         .document-continuous-editor .ProseMirror hr {
             border: 0;
-            border-top: 2px dashed var(--retro-ink-border);
+            border-top: 2px dashed var(--border-subtle);
         }
         .document-continuous-editor .document-code-block {
-            border: 2px solid var(--retro-ink-border);
+            border: 2px solid var(--border-subtle);
             border-radius: 0;
-            box-shadow: var(--retro-bevel-inset);
+            box-shadow: none;
             & .document-code-block__header {
-                border-bottom: 2px dashed var(--retro-ink-border);
+                border-bottom: 2px dashed var(--border-subtle);
                 background: var(--surface-titlebar);
             }
             & .document-code-block__lang-select {
@@ -1232,8 +1235,15 @@
         }
     }
     [data-visual-style="retro"][data-contrast="more"] .pagination-sheet {
+        background-color: var(--surface-document-paper);
         border: 2px solid var(--border-control);
+        border-image: none;
         box-shadow: none;
+    }
+}
+@media (forced-colors: active) {
+    .pagination-sheet {
+        border-image: none;
     }
 }
 

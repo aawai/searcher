@@ -1,11 +1,13 @@
 import { assertEquals } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
+import { withMounted } from "../../testing/react.ts";
 import {
     Illustration,
     ILLUSTRATION_NAMES,
     isIllustrationName,
 } from "./Illustration.tsx";
 import { BotanicalIllustration } from "./botanical.tsx";
+import { RetroPixelIllustration } from "./retro-pixel.tsx";
 
 Deno.test("BotanicalIllustration: renders all 8 scenarios and legacy alias in botanical etching style without AppState", () => {
     for (const name of [...ILLUSTRATION_NAMES, "auth-or-error"] as const) {
@@ -66,4 +68,75 @@ Deno.test("Illustration: isIllustrationName validates 8 standard names and legac
     }
     assertEquals(isIllustrationName("auth-or-error"), true);
     assertEquals(isIllustrationName("unknown-scene"), false);
+});
+
+Deno.test("RetroPixelIllustration: renders all 8 scenarios and legacy alias with crispEdges pixel geometry", () => {
+    for (const name of [...ILLUSTRATION_NAMES, "auth-or-error"] as const) {
+        const html = ReactDOMServer.renderToString(
+            <RetroPixelIllustration
+                name={name}
+                size="md"
+                className="system-illustration"
+            />,
+        );
+        assertEquals(html.includes('aria-hidden="true"'), true);
+        assertEquals(html.includes(`data-illustration="${name}"`), true);
+        assertEquals(
+            html.includes('data-illustration-style="retro-pixel"'),
+            true,
+        );
+        assertEquals(html.includes('shape-rendering="crispEdges"'), true);
+        assertEquals(html.includes('data-size="md"'), true);
+    }
+});
+
+Deno.test("Illustration: switches between botanical and retro-pixel when data-visual-style toggles", async () => {
+    await withMounted(async ({ document, host, render, actFlush }) => {
+        const waitForStyle = async (
+            expected: "botanical" | "retro-pixel",
+            requireShapeRendering = false,
+        ) => {
+            for (let i = 0; i < 40; i++) {
+                const svg = host.querySelector("svg.system-illustration");
+                if (
+                    svg &&
+                    svg.getAttribute("data-illustration-style") === expected &&
+                    (!requireShapeRendering ||
+                        svg.getAttribute("shape-rendering") === "crispEdges")
+                ) {
+                    return svg;
+                }
+                await actFlush(() => {}, 10);
+            }
+            return host.querySelector("svg.system-illustration");
+        };
+
+        delete document.documentElement.dataset.visualStyle;
+        await render(<Illustration name="empty-documents" />);
+        const botanical = await waitForStyle("botanical");
+        assertEquals(
+            botanical?.getAttribute("data-illustration-style"),
+            "botanical",
+        );
+
+        await actFlush(() => {
+            document.documentElement.dataset.visualStyle = "retro";
+        }, 10);
+        const retro = await waitForStyle("retro-pixel", true);
+        assertEquals(
+            retro?.getAttribute("data-illustration-style"),
+            "retro-pixel",
+        );
+        assertEquals(retro?.getAttribute("viewBox"), "0 0 40 30");
+        assertEquals(retro?.getAttribute("shape-rendering"), "crispEdges");
+
+        await actFlush(() => {
+            delete document.documentElement.dataset.visualStyle;
+        }, 10);
+        const restored = await waitForStyle("botanical");
+        assertEquals(
+            restored?.getAttribute("data-illustration-style"),
+            "botanical",
+        );
+    });
 });

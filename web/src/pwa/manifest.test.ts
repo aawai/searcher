@@ -234,7 +234,7 @@ Deno.test("theme-color: lookup table matches tokens.css, collapses to single med
             const [style, expectedLight, expectedDark] of [
                 ["vivid", "#F5F5F3", "#0E0F13"],
                 ["nocturne", "#E8E2D7", "#110F0E"],
-                ["retro", "#FFFFFF", "#141C38"],
+                ["retro", "#EDF5FF", "#131B38"],
             ] as const
         ) {
             root.dataset.visualStyle = style;
@@ -253,7 +253,7 @@ Deno.test("theme-color: lookup table matches tokens.css, collapses to single med
             { scheme: "dark", highContrast: false },
             { visualStyle: "retro" },
         );
-        assertEquals(readMetas().map((m) => m.content), ["#141C38"]);
+        assertEquals(readMetas().map((m) => m.content), ["#131B38"]);
         assertEquals(computedStyleCalls, 0);
     } finally {
         win.close();

@@ -1792,11 +1792,12 @@
             }
         }
     }
-    /* Retro V4 (彩色 16-bit 日系轻快掌机): vertical 3D toy-block keycaps, 2px pixel-notched L3 overlays, unified 12px Fusion Pixel. */
+    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): 9-slice GBA overlays, de-boxed single-frame segments/inputs, compact 3px candy keycaps. */
     [data-visual-style="retro"] {
         :is([data-slot="radio-group"][data-variant="segmented"], [data-slot="tabs-list"][data-variant="default"]) {
             border: 2px solid var(--retro-ink-border);
             border-radius: 0;
+            padding: 3px;
             background-color: var(--surface-soft);
             box-shadow: var(--retro-bevel-inset);
         }
@@ -1846,7 +1847,7 @@
                 background: var(--accent-active);
                 box-shadow: var(--retro-bevel-pressed);
                 scale: none;
-                transform: translateY(3px);
+                transform: translateY(2px);
             }
         }
         :is(.button--subtle, [data-slot="select-trigger"], [data-slot="native-select"]) {
@@ -1864,7 +1865,7 @@
             }
             &:active:not(:disabled, [data-disabled]) {
                 scale: none;
-                transform: translateY(3px);
+                transform: translateY(2px);
                 box-shadow: var(--retro-bevel-pressed);
             }
         }
@@ -1899,7 +1900,7 @@
             &:active:not(:disabled, [data-disabled]) {
                 box-shadow: var(--retro-bevel-pressed);
                 scale: none;
-                transform: translateY(3px);
+                transform: translateY(2px);
             }
         }
         [data-slot="checkbox"] {
@@ -2012,19 +2013,25 @@
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
-        :is(.dialog-panel, [data-slot="alert-dialog-content"]) {
-            background: var(--surface-solid);
+        &:not([data-contrast="more"]) :is(.dialog-panel, [data-slot="alert-dialog-content"], .sheet) {
+            background: transparent;
             border-radius: 0;
-            border: 0;
-            box-shadow: var(--retro-stage-shadow);
+            box-shadow: none;
+            border-style: solid;
+            border-color: transparent;
+            border-width: 6px 6px 10px 6px;
+            border-image: var(--retro-frame-shell) 6 6 10 6 fill / 6px 6px 10px 6px stretch;
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
-        :is([data-slot="popover-content"], .menu-popup, .sheet, .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel) {
-            background: var(--surface-solid);
+        &:not([data-contrast="more"]) :is([data-slot="popover-content"], .menu-popup, .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel) {
+            background: transparent;
             border-radius: 0;
-            border: 0;
-            box-shadow: var(--retro-stage-shadow);
+            box-shadow: none;
+            border-style: solid;
+            border-color: transparent;
+            border-width: 6px 6px 8px 6px;
+            border-image: var(--retro-frame-popover) 6 6 8 6 fill / 6px 6px 8px 6px stretch;
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
@@ -2054,17 +2061,19 @@
             font-synthesis-weight: none;
         }
         :is(.cn-input, .cn-textarea) {
-            border: 2px solid var(--retro-ink-border);
+            border: 2px solid var(--border-subtle);
             border-radius: 0;
             background: var(--surface-l3);
-            box-shadow: var(--retro-bevel-inset);
+            box-shadow: none;
             font-size: 12px;
             caret-color: var(--accent);
+            &:hover:not(:disabled, :focus-visible) {
+                border-color: var(--retro-ink-border);
+            }
             &:focus-visible:not([aria-invalid="true"]) {
                 outline: none;
                 border-color: var(--accent);
-                box-shadow: var(--retro-bevel-inset),
-                    inset 0 0 0 1px var(--accent);
+                box-shadow: inset 0 0 0 1px var(--accent);
             }
         }
         @supports (-webkit-touch-callout: none) {
@@ -2073,7 +2082,7 @@
             }
         }
     }
-    :root[data-visual-style="retro"]:not([data-contrast="more"]) :is(.button--primary, .button--subtle, .button--danger):is(:disabled, [data-disabled]) {
+    :root[data-visual-style="retro"]:not([data-contrast="more"]) :is(.button--primary, .button--subtle, .button--danger):not(.ask-jump-latest):is(:disabled, [data-disabled]) {
         background-color: var(--surface-soft);
         background-image: var(--retro-disabled-pattern);
         color: var(--muted);
@@ -2089,6 +2098,8 @@
         }
         :is(.dialog-panel, [data-slot="alert-dialog-content"], [data-slot="popover-content"], .menu-popup, .sheet, .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel, .tooltip-content) {
             border: 2px solid var(--border-control);
+            border-image: none;
+            background: var(--surface-solid);
             box-shadow: none;
         }
         :is(.button--primary, .button--subtle, .button--danger, [data-slot="select-trigger"], [data-slot="native-select"], [data-slot="checkbox"], .switch, .slider-track, .slider-thumb, .cn-input, .cn-textarea) {
@@ -2488,6 +2499,25 @@
     }
 }
 @media (forced-colors: none) {
+    [data-visual-style="retro"]:not([data-contrast="more"]) .window-frame__overlays .sheet {
+        border-image: none;
+        background: var(--surface-solid);
+        border: 0;
+        box-shadow: none;
+        &[data-side="bottom"] {
+            border-top: 2px solid var(--retro-ink-border);
+            box-shadow: inset 0 2px 0 var(--retro-bevel-hi);
+        }
+        &[data-side="top"] {
+            border-bottom: 2px solid var(--retro-ink-border);
+        }
+        &[data-side="left"] {
+            border-right: 2px solid var(--retro-ink-border);
+        }
+        &[data-side="right"] {
+            border-left: 2px solid var(--retro-ink-border);
+        }
+    }
     [data-contrast="more"] {
         & .window-drawer-panel,
         & .window-popover {

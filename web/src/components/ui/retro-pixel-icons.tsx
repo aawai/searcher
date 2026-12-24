@@ -22,10 +22,14 @@ export type RetroPixelIconName =
     | "palette"
     | "refresh"
     | "keyboard"
-    | "search";
+    | "search"
+    | "plus"
+    | "check"
+    | "send"
+    | "folder";
 
 /**
- * 20 bespoke single-tone 16×16 integer-grid pixel Chrome glyphs rendered with
+ * 24 bespoke single-tone 16×16 integer-grid pixel Chrome glyphs rendered with
  * `shape-rendering="crispEdges"` and `fill-rule="evenodd"` so cutouts stay
  * razor-sharp in retro mode with zero extra icon dependency.
  * (The 5 dual-tone celestial theme glyphs live in `ThemeCelestialIcon.tsx`.)
@@ -64,6 +68,10 @@ const RETRO_PIXEL_PATHS: Readonly<Record<RetroPixelIconName, string>> = {
         "M1 3h14v10H1zM3 5v6h10V5zM4 6h2v1H4zM7 6h2v1H7zM10 6h2v1h-2zM4 8h8v2H4z",
     search:
         "M4 2h5v1h1v1h1v5h-1v1H9v1H4v-1H3V9H2V4h1V3h1zM4 4v5h5V4zM10 10h2v1h1v1h1v2h-2v-1h-1v-1h-1z",
+    plus: "M7 2h2v5h5v2H9v5H7V9H2V7h5z",
+    check: "M12 3h2v2h-1v2h-1v2h-1v2h-1v2H6v-2H5V9H3V7h2v1h1v1h2V8h1V6h1V4h2z",
+    send: "M7 2h2v1h1v1h1v1h1v1h1v2h-2V7H9v7H7V7H5v1H3V6h1V5h1V4h1V3h1z",
+    folder: "M1 3h5v1h1v1h8v8H1zM3 6v5h10V6z",
 };
 
 const listeners = new Set<() => void>();

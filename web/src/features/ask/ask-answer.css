@@ -121,11 +121,11 @@
 
 @media (forced-colors: none) {
     [data-visual-style="retro"] .ask-codeblock {
-        border: 2px solid var(--retro-ink-border);
+        border: 2px solid var(--border-subtle);
         border-radius: 0;
-        box-shadow: var(--retro-bevel-inset);
+        box-shadow: none;
         .ask-codeblock__header {
-            border-block-end: 2px dashed var(--retro-ink-border);
+            border-block-end: 2px dashed var(--border-subtle);
             background: var(--surface-titlebar);
         }
         .ask-codeblock__lang {

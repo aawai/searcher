@@ -111,17 +111,17 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
     },
     {
         id: "retro-handheld",
-        label: "复古掌机",
-        subtitle: "纯白 · 星夜 · 彩屏",
+        label: "像素掌机",
+        subtitle: "晴空 · 星夜 · 16-bit",
         swatches: {
             light: {
-                canvas: "#FFFFFF",
-                secondary: "#E6F1FE",
+                canvas: "#EDF5FF",
+                secondary: "#E5F2FE",
                 accent: "#0A7A6E",
             },
             dark: {
-                canvas: "#141C38",
-                secondary: "#22305C",
+                canvas: "#131B38",
+                secondary: "#1E2C57",
                 accent: "#4CE8D2",
             },
         },

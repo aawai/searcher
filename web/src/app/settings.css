@@ -818,7 +818,7 @@
         border-radius: 0;
         background: linear-gradient(180deg, var(--preset-secondary) 0 34%, var(--preset-canvas) 34% 100%);
         border: 2px solid #263A66;
-        box-shadow: inset 0 1px 0 #FFFFFF, 0 2px 0 #C5D6F0;
+        box-shadow: inset 0 1px 0 #FFFFFF, 0 2px 0 #B8CEEE;
         & .settings-preset-swatch__dot {
             width: 7px;
             height: 7px;
@@ -828,9 +828,9 @@
         }
     }
     [data-theme="dark"] [data-appearance-preset="retro-handheld"] .settings-preset-swatch {
-        background: linear-gradient(180deg, #1F2D57 0 34%, var(--preset-canvas) 34% 100%);
-        border-color: #8EB4F5;
-        box-shadow: inset 0 1px 0 rgb(176 206 255 / 0.28), 0 2px 0 #0A1026;
+        background: linear-gradient(180deg, #1B2850 0 34%, var(--preset-canvas) 34% 100%);
+        border-color: #8EB6F8;
+        box-shadow: inset 0 1px 0 rgb(176 206 255 / 0.28), 0 2px 0 #080E22;
         & .settings-preset-swatch__dot {
             border-color: #101730;
             box-shadow: none;
@@ -988,23 +988,50 @@
             }
         }
     }
-    /* Retro V3 (精工现代掌机硬件): break 4-layer wireframe nesting via chassis/screen contrast + dashed rules + tactile preset cards. */
+    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): de-boxed airy rules, accent square group marker, crisp preset cards, gentle cursor nudge. */
     [data-visual-style="retro"]:not([data-contrast="more"]) {
         .window-frame[data-window-id="settings"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) .settings-layout:not([data-host-narrow="true"]) .settings-panel {
             margin: 0;
             border: 0;
-            border-inline-start: 2px solid var(--retro-ink-border);
+            border-inline-start: 2px solid var(--border-subtle);
             border-radius: 0;
             background: var(--surface-solid);
             box-shadow: none;
         }
         .settings-panel .settings-card.card {
             border: 0;
-            border-top: 2px solid var(--retro-ink-border);
+            border-top: 2px solid var(--border-subtle);
             border-radius: 0;
             background: transparent;
             box-shadow: none;
             padding-inline: 0;
+        }
+        .settings-panel .settings-row + .settings-row::before,
+        .settings-panel .settings-disclosure-rows > .settings-row:first-child::before,
+        .settings-nav li + li .settings-nav-item::before {
+            background: var(--border-subtle);
+        }
+        .settings-commands-grid .settings-row:nth-child(n + 3),
+        .settings-commands-grid .settings-row:nth-child(even) {
+            border-color: var(--border-subtle);
+        }
+        .settings-group-title {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-family: var(--font-retro-display);
+            font-size: 12px;
+            font-weight: 400;
+            font-synthesis-weight: none;
+            letter-spacing: 0.04em;
+            &::before {
+                content: "";
+                display: inline-block;
+                width: 4px;
+                height: 4px;
+                background: var(--accent);
+                flex-shrink: 0;
+            }
         }
         .settings-panel .settings-row-label > span:first-child,
         .settings-panel .settings-row-title {
@@ -1051,6 +1078,9 @@
                 font-family: var(--font-retro-display);
                 font-size: 12px;
                 line-height: 1;
+                @media (prefers-reduced-motion: no-preference) {
+                    animation: retro-cursor-nudge 1.1s steps(2, end) infinite;
+                }
             }
         }
         .settings-layout:not([data-host-narrow="true"]) .settings-nav[data-indicator-ready="true"] .settings-nav-item[aria-current="page"] {
@@ -1079,23 +1109,25 @@
         }
         .settings-preset-card {
             position: relative;
-            border: 2px solid var(--retro-ink-border);
+            border: 2px solid var(--border-subtle);
             border-radius: 0;
             background: var(--surface-solid);
-            box-shadow: var(--retro-bevel-raised),
-                0 3px 0 0 var(--retro-pedestal-btn);
+            box-shadow: none;
             transition: background-color var(--retro-motion-press) var(--retro-ease-step),
+                border-color var(--retro-motion-press) var(--retro-ease-step),
                 color var(--retro-motion-press) var(--retro-ease-step);
             @media (hover: hover) {
                 &:hover:not(:disabled, [aria-pressed="true"]) {
+                    border-color: var(--retro-ink-border);
                     background: var(--surface-soft);
                 }
             }
             &[aria-pressed="true"] {
+                border-color: var(--accent);
                 background: var(--retro-invert-bg);
                 color: var(--retro-invert-ink);
-                box-shadow: inset 0 0 0 2px var(--accent),
-                    0 3px 0 0 var(--retro-pedestal-btn);
+                box-shadow: inset 0 2px 0 rgb(255 255 255 / 0.16),
+                    0 3px 0 0 var(--retro-pedestal);
                 & .settings-preset-swatch {
                     border-color: var(--retro-invert-ink);
                 }
@@ -1123,7 +1155,7 @@
             }
             &:active:not(:disabled) {
                 box-shadow: var(--retro-bevel-pressed);
-                transform: translateY(3px);
+                transform: translateY(2px);
             }
         }
     }

@@ -2,7 +2,7 @@ import type { DockEdge } from "@shared/dock.ts";
 import { useDock } from "../../features/dock/DockProvider.tsx";
 
 /**
- * Pure status viewfinder view for the retro handheld home screen.
+ * Pure status badge view for the retro handheld home screen.
  */
 export function RetroHomeHudView({
     scheme,
@@ -19,10 +19,6 @@ export function RetroHomeHudView({
             data-dock-edge={dockEdge}
             aria-hidden="true"
         >
-            <span className="retro-home-hud__corner retro-home-hud__corner--tl" />
-            <span className="retro-home-hud__corner retro-home-hud__corner--tr" />
-            <span className="retro-home-hud__corner retro-home-hud__corner--bl" />
-            <span className="retro-home-hud__corner retro-home-hud__corner--br" />
             <span className="retro-home-hud__plaque retro-home-hud__plaque--start">
                 <span
                     className="retro-home-hud__led"

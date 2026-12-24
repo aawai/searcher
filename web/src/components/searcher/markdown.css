@@ -379,18 +379,18 @@
         }
         hr {
             border: 0;
-            border-top: 2px dashed var(--retro-ink-border);
+            border-top: 2px dashed var(--border-subtle);
         }
         table {
-            border-block: 2px solid var(--retro-ink-border);
+            border-block: 2px solid var(--border-subtle);
         }
         th {
-            border-bottom: 2px dashed var(--retro-ink-border);
+            border-bottom: 2px dashed var(--border-subtle);
         }
         pre:not(.ask-codeblock__pre) {
-            border: 2px solid var(--retro-ink-border);
+            border: 2px solid var(--border-subtle);
             border-radius: 0;
-            box-shadow: var(--retro-bevel-inset);
+            box-shadow: none;
         }
     }
 }

@@ -101,7 +101,7 @@ const SURFACES = {
         background: [0x0b, 0x0c, 0x10],
         surface: [0x16, 0x17, 0x1d],
         surfaceSoft: [0x22, 0x23, 0x2b],
-        tintedSurface: [0x28, 0x38, 0x6a],
+        tintedSurface: [0x24, 0x34, 0x66],
         softMix: 0.13,
     },
 } as const satisfies Record<

@@ -623,7 +623,7 @@
             border-bottom: 1px solid var(--nocturne-inner-rule);
         }
     }
-    /* Retro V3 (精工现代掌机硬件): frameless precision LCD clock dial — zero serif clash, strict 12px Fusion Pixel + Silkscreen. */
+    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): crisp Silkscreen day numeral with soft pixel depth + calm dashed rules. */
     [data-visual-style="retro"] {
         .home-masthead__day,
         .home-masthead__time,
@@ -634,7 +634,7 @@
             font-variant-numeric: tabular-nums;
         }
         .home-masthead__date-side {
-            border-inline-start: 2px solid var(--retro-ink-border);
+            border-inline-start: 2px solid var(--border-subtle);
             padding-inline-start: var(--space-2-5);
             padding-block-end: 0;
             align-self: center;
@@ -676,7 +676,7 @@
         .home-masthead__section-head::after {
             height: 0;
             background: transparent;
-            border-top: 2px dashed var(--retro-ink-border);
+            border-top: 2px dashed var(--border-subtle);
         }
         .home-masthead__section-count {
             display: inline-flex;
@@ -707,6 +707,18 @@
             background: var(--retro-invert-bg);
             color: var(--retro-invert-ink);
         }
+    }
+    [data-visual-style="retro"]:not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]) .home-masthead__day,
+    [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]) .home-masthead__day,
+    :root[data-visual-style="retro"]:not([data-contrast="more"]) .home-masthead[data-mode="side"][data-backdrop-tone="clean"] .home-masthead__column[data-ink-polarity="dark"] .home-masthead__day {
+        background: none;
+        -webkit-background-clip: border-box;
+        background-clip: border-box;
+        color: var(--masthead-display-ink);
+        text-shadow: 3px 3px 0 var(--retro-pedestal);
+    }
+    [data-visual-style="retro"][data-contrast="more"] .home-masthead__day {
+        text-shadow: none;
     }
 }
 /* 4. Tasks list */

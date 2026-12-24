@@ -429,7 +429,7 @@
     }
     [data-visual-style="retro"] {
         .admin-sidebar {
-            border-inline-end: 2px solid var(--retro-ink-border);
+            border-inline-end: 2px solid var(--border-subtle);
         }
         .admin-sidebar-title {
             font-family: var(--font-retro-display);
@@ -505,11 +505,15 @@
         .admin-nav:not([data-indicator-ready="true"]) .admin-nav-item[aria-current="page"] {
             box-shadow: none;
         }
+        &:not([data-contrast="more"]) .admin-nav-item[aria-current="page"]::before {
+            @media (prefers-reduced-motion: no-preference) {
+                animation: retro-cursor-nudge 1.1s steps(2, end) infinite;
+            }
+        }
         .admin-kpi-card {
-            border: 2px solid var(--retro-ink-border);
+            border: 2px solid var(--border-subtle);
             border-radius: 0;
-            box-shadow: inset 0 2px 0 var(--retro-bevel-hi),
-                0 3px 0 0 var(--retro-pedestal);
+            box-shadow: 0 3px 0 0 var(--retro-pedestal);
             background: var(--surface-solid);
         }
         .admin-surface {
