@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- 扩展全站视觉风格为四象限体系（`standard` / `vivid` / `nocturne` / `retro`），并完成分层 CSS 底座、守卫校验与双新风格全站闭环：
+  - **四象限契约、预设收口与 PWA 状态栏查表**：`VISUAL_STYLE_IDS` 扩展为 4 套并预留 `SceneDressId` 着装映射契约（`drizzle/0059_worried_phalanx.sql` 更新 `preferences_visual_style_check`）；顶层氛围预设收敛为 2×2 四象限旗舰卡（`xuan-ink` / `vivid-contrast` / `film-nocturne` / `retro-handheld`），顶栏外观弹层改用 2 字紧凑标签（`标准` / `撞色` / `暗房` / `掌机` + 完整 `aria-label`）保障 `390px` 单行零折行；引入 `data-visual-opaque="true"` 统一托管实色零模糊风格（`vivid`、`retro`）及设置页玻璃开关禁用提示；`theme-color.ts` 升级为四风格 × 浅/深查表（零 `getComputedStyle`），`wallpaper-accent.ts` 将 `tintedSurface` 纳入对比度求解保障暖纸与奶油/靛蓝表面 AA 可读。
+  - **分层主题底座与守卫升级**：将 `vivid` 从 `tokens.css` 抽离至 `web/src/design-system/themes/vivid.css` 并新建 `nocturne.css` / `retro.css`，补充 `--font-style-display`、`--style-frame-l1..l3`、`--style-motion-press` 跨风格语义 Token；升级 `scripts/ui-guard/ownership.ts`、`test-helpers.ts`、`glass-contrast.test.ts` 与 `manifest.test.ts` 同步校验四套风格（含高对比 AAA）。
+  - **「静谧暗房（Nocturne）」全站闭环**：日光银盐暖纸（`#EFECE6`）× 静谧暗房暖炭（`#12100F`）双生色板、7 组低眩光胶片强调色、安全灯顶边高光丝线、接触印相 `tabular-nums` 编号、巴莱塔零颗粒阅读相纸面与 `240–260ms` 慢呼吸曲线，保留柔雾玻璃开关控制；按需引入 `Newsreader Variable` Latin 单切片（`57K`，`size-adjust: 103%`，未激活零下载），适配 10 大模块及银盐棕褐/象牙线稿插画。
+  - **「复古掌机（Retro · HD-2D 精修像素）」全站闭环**：温润奶油 LCD（`#E7E5D5`）× 16-bit 靛蓝夜空（`#11162B`）双生色板、7 组掌机强调色、100% 实色零模糊与无损双线像素框（禁用 `clip-path`）、完整 3D 凸/凹 Bevel 控件与 `steps(2, end)` 顿挫按压、激活窗口标题栏水平扫描线、命令面板与侧栏 `4×8px` RPG 像素锚点、`launcher.css` `corner-shape: round; border-radius: 0` 重置及圆形头像例外保护；按需引入 `Silkscreen` 400/700 Latin 单切片（`8.3K` + `7.4K`，`size-adjust: 86%`，未激活零下载），长正文与笔记编辑器严守清晰无衬线字体，适配 10 大模块及双墨错位套印插画。
+
 - 升格「鲜明撞色（Vivid）」视觉风格为完整的孔版印刷 / 新粗野工业设计体系，并打通跨设备同步与本机独立覆盖：
   - **视觉风格云同步与本设备独立开关**：`visualStyle` 纳入后端 `preferences` 表与 Drizzle 迁移（`0058`）实现跨设备同步；设置页「外观」新增仅存本机的「仅本设备生效」开关，开启后将外观、壁纸、刊头显示/折叠、应用名称与 Dock 布局隔离在当前设备（搜索引擎与打开方式仍云同步），关闭时自动丢弃本机未发队列并拉取恢复云端配置。
   - **暗色双轨硬影、几何全收敛与去噪分层**：暗色模式下淘汰半透明灰白阴影，改用 `#181A22`/`#1E212B` 分层炭黑面 + `#E4E4E7` 实框 + 纯黑 `#000000` 常规硬影 / 电光强调色焦点硬影，并提亮 7 组暗色 `--vivid-fill`（含修复 `wallpaper` 预设暗色写死 `-light`）；修复移动端 Dock 被 `@media (pointer: coarse)` 击穿导致的「外圆内方」缺陷，除用户头像圆形外全面收敛为 `2–4px` 锐角工业件（含 `Switch`、`Swatch`、`badge`、AI 发送键/跳到底部、应用瓷片）；彻底消除命令面板、窗口遮罩与悬浮抽屉模糊残留；建立 L1–L3 边框/阴影阶梯消除设置页三重嵌套黑框与桌面窗口 6px 双轨黑线；统一 `75ms` 机械按压触感（`@media (hover: hover)` 微抬 + `:active` 压平，`prefers-reduced-motion` 无位移退化）。
