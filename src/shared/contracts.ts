@@ -54,6 +54,15 @@ export const DEFAULT_ACCENT: AccentPreference = "wallpaper";
 export const DEFAULT_GUEST_ACCENT: AccentPreference = "wallpaper";
 export const DEFAULT_BOTANICAL_SCENE: BotanicalSpecies = "auto";
 
+/** 视觉风格偏好：标准极简（默认）或鲜明撞色。 */
+export const VISUAL_STYLE_IDS = ["standard", "vivid"] as const;
+export type VisualStyle = (typeof VISUAL_STYLE_IDS)[number];
+export const DEFAULT_VISUAL_STYLE: VisualStyle = "standard";
+
+export function normalizeVisualStyle(raw: unknown): VisualStyle {
+    return raw === "vivid" ? "vivid" : DEFAULT_VISUAL_STYLE;
+}
+
 /** 玻璃效果档位：驱动 Material 与 Floating 表面的 fill、blur、edge。 */
 export const GLASS_INTENSITIES = ["off", "soft", "regular", "clear"] as const;
 export type GlassIntensity = (typeof GLASS_INTENSITIES)[number];
@@ -274,6 +283,7 @@ export interface PreferencesDto {
     accent: AccentPreference;
     searchShape: SearchShape;
     glassIntensity: GlassIntensity;
+    visualStyle: VisualStyle;
     tabIcon: TabIcon;
     backgroundImage: string | null;
     darkWallpaperMode: DarkWallpaperMode;
@@ -303,6 +313,7 @@ export interface RegistrationInitialPreferences {
     accent?: AccentPreference;
     searchShape?: SearchShape;
     glassIntensity?: GlassIntensity;
+    visualStyle?: VisualStyle;
     tabIcon?: TabIcon;
     darkWallpaperMode?: DarkWallpaperMode;
     botanicalScene?: BotanicalSpecies | null;

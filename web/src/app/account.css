@@ -34,6 +34,27 @@
     padding: var(--space-3) var(--space-card-padding);
     text-align: start;
 }
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] {
+        .account-identity-row {
+            border-bottom: 1.5px solid var(--vivid-ink-border);
+        }
+        .account-card-footer {
+            border-top: 1.5px solid var(--vivid-ink-border);
+        }
+        .account-avatar {
+            border: 1.5px solid var(--vivid-ink-border);
+            box-shadow: none;
+        }
+        .account-identity-name {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+        }
+        .account-identity-meta {
+            font-family: var(--font-mono);
+        }
+    }
+}
 @container settings-panel (max-width: 500px) {
     .account-field-row {
         flex-direction: column;

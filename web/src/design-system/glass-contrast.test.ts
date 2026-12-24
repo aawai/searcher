@@ -300,3 +300,117 @@ for (const mode of THEME_MODES) {
         }
     });
 }
+
+const VIVID_PRESETS = [
+    "blue",
+    "teal",
+    "violet",
+    "orange",
+    "rose",
+    "mono",
+    "wallpaper",
+] as const;
+
+const WCAG_AAA_TEXT = 7.0;
+const WCAG_GRAPHIC = 3.0;
+
+function resolveLightDark(value: string, scheme: Scheme): string {
+    if (!value.startsWith("light-dark(") || !value.endsWith(")")) return value;
+    const inner = value.slice("light-dark(".length, -1);
+    let depth = 0;
+    for (let i = 0; i < inner.length; i++) {
+        if (inner[i] === "(") depth++;
+        else if (inner[i] === ")") depth--;
+        else if (inner[i] === "," && depth === 0) {
+            return (scheme === "light" ? inner.slice(0, i) : inner.slice(i + 1)).trim();
+        }
+    }
+    return value;
+}
+
+function cascadeVividTheme(
+    scheme: Scheme,
+    accent: (typeof VIVID_PRESETS)[number],
+    highContrast = false,
+): Map<string, string> {
+    const layers = [
+        declarations(":root"),
+        declarations(`[data-theme="${scheme}"]`),
+        declarations(`[data-accent="${accent}"]`),
+        declarations('[data-visual-style="vivid"]'),
+    ];
+    if (scheme === "dark") {
+        layers.push(declarations('[data-theme="dark"][data-visual-style="vivid"]'));
+    }
+    if (highContrast) {
+        layers.push(declarations('[data-contrast="more"]'));
+        if (scheme === "dark") {
+            layers.push(declarations('[data-theme="dark"][data-contrast="more"]'));
+        }
+        layers.push(declarations('[data-visual-style="vivid"][data-contrast="more"]'));
+        if (scheme === "dark") {
+            layers.push(
+                declarations('[data-theme="dark"][data-visual-style="vivid"][data-contrast="more"]'),
+            );
+        }
+    }
+    return new Map(
+        layers.flatMap((layer) => [...layer]).map(([name, value]) => [
+            name,
+            resolveLightDark(value, scheme),
+        ]),
+    );
+}
+
+for (const scheme of SCHEMES) {
+    Deno.test(`vivid ${scheme}: --foreground, --muted, --vivid-ink-border, and dual-ink fills hold WCAG AA (4.5:1)`, () => {
+        for (const preset of VIVID_PRESETS) {
+            const tokens = cascadeVividTheme(scheme, preset);
+            const fg = resolveColorValue(tokens, "var(--foreground)");
+            const muted = resolveColorValue(tokens, "var(--muted)");
+            const inkBorder = resolveColorValue(tokens, "var(--vivid-ink-border)");
+            for (const surfaceToken of ["--background", "--surface", "--surface-l3"] as const) {
+                const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
+                assertContrastAA(fg, bg, `vivid ${scheme}/${preset} --foreground on ${surfaceToken}`);
+                assertContrastAA(muted, bg, `vivid ${scheme}/${preset} --muted on ${surfaceToken}`);
+                assertContrastAA(inkBorder, bg, `vivid ${scheme}/${preset} --vivid-ink-border on ${surfaceToken}`);
+            }
+            const fill = resolveColorValue(tokens, "var(--vivid-fill)");
+            const fillInk = resolveColorValue(tokens, "var(--vivid-fill-ink)");
+            assertContrastAA(fillInk, fill, `vivid ${scheme}/${preset} --vivid-fill-ink on --vivid-fill`);
+
+            const secondary = resolveColorValue(tokens, "var(--vivid-secondary)");
+            const secondaryInk = resolveColorValue(tokens, "var(--vivid-secondary-ink)");
+            assertContrastAA(
+                secondaryInk,
+                secondary,
+                `vivid ${scheme}/${preset} --vivid-secondary-ink on --vivid-secondary`,
+            );
+
+            if (scheme === "dark") {
+                const bg = resolveColorValue(tokens, "var(--background)");
+                const darkShadowAccent = resolveColorValue(tokens, "var(--vivid-dark-shadow-accent)");
+                const shadowRatio = contrast(darkShadowAccent, bg);
+                assert(
+                    shadowRatio >= WCAG_GRAPHIC,
+                    `vivid dark/${preset} --vivid-dark-shadow-accent on --background ${shadowRatio.toFixed(2)}:1 < ${WCAG_GRAPHIC}`,
+                );
+            }
+        }
+    });
+
+    Deno.test(`vivid ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
+        const tokens = cascadeVividTheme(scheme, "blue", true);
+        const fg = resolveColorValue(tokens, "var(--foreground)");
+        const muted = resolveColorValue(tokens, "var(--muted)");
+        for (const surfaceToken of ["--background", "--surface", "--surface-l3"] as const) {
+            const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
+            const fgRatio = contrast(fg, bg);
+            assert(
+                fgRatio >= WCAG_AAA_TEXT,
+                `vivid-hc ${scheme} --foreground on ${surfaceToken} ${fgRatio.toFixed(2)}:1 < ${WCAG_AAA_TEXT}`,
+            );
+            assertContrastAA(muted, bg, `vivid-hc ${scheme} --muted on ${surfaceToken}`);
+        }
+    });
+}

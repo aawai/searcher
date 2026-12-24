@@ -55,11 +55,9 @@ Deno.test("drizzle 0057 upgrades populated pre-0057 user_avatars and ai_blobs ro
         ) as {
             version: string;
             dialect: string;
-            entries: Array<{ tag: string }>;
+            entries: Array<{ idx: number; tag: string }>;
         };
-        const preEntries = journal.entries.filter((e) =>
-            !e.tag.startsWith("0057_")
-        );
+        const preEntries = journal.entries.filter((e) => e.idx < 57);
         await Deno.writeTextFile(
             join(preMigDir, "meta", "_journal.json"),
             JSON.stringify({ ...journal, entries: preEntries }),

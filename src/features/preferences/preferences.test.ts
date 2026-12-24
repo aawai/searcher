@@ -35,6 +35,7 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
             showHomeContinue: true,
             homeMastheadCollapsed: true,
             tabIcon: "editorial",
+            visualStyle: "standard",
         });
 
         const second = await ctx.registerUser("appearance_b");
@@ -43,6 +44,7 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
             accent: "violet",
             searchShape: "pill",
             glassIntensity: "clear",
+            visualStyle: "vivid",
             tabIcon: "keycap",
             defaultEngine: "google",
             showHomeDate: false,
@@ -127,6 +129,7 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
             homeMastheadCollapsed: true,
             searchShape: "rounded",
             glassIntensity: "regular",
+            visualStyle: "standard",
             tabIcon: "editorial",
             showAppLabels: true,
         });
@@ -170,6 +173,8 @@ Deno.test("preferences: invalid wallpaper and appearance values are rejected", a
             { searchShape: "square" },
             { glassIntensity: "ultra" },
             { glassIntensity: 0.5 },
+            { visualStyle: "neon" },
+            { visualStyle: 1 },
             { tabIcon: "glass" },
             { showAppLabels: "not-a-bool" },
             { accent: "neon_green" },

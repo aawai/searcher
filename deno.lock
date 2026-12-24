@@ -44,6 +44,7 @@
     "npm:@dnd-kit/utilities@3.2.2": "3.2.2_react@19.1.1",
     "npm:@firecrawl/anydoc-wasm@0.2.5": "0.2.5",
     "npm:@fontsource-variable/inter@^5.3.2": "5.3.2",
+    "npm:@fontsource-variable/space-grotesk@^5.3.1": "5.3.1",
     "npm:@fontsource/noto-serif-sc@^5.3.1": "5.3.1",
     "npm:@milkdown/core@7.22.2": "7.22.2",
     "npm:@milkdown/ctx@7.22.2": "7.22.2",
@@ -865,6 +866,9 @@
     },
     "@fontsource-variable/inter@5.3.2": {
       "integrity": "sha512-uCZvVMkXSHx/ZIfx4ahVFFH1iyI+Lm2utPI5X12NXXfoAjWBm50tC6N9clm5vBrAl0Fm0sa5Vrnr1qYGcEs67A=="
+    },
+    "@fontsource-variable/space-grotesk@5.3.1": {
+      "integrity": "sha512-GhwnT6YFaclGwj/9pICM7l1TIXxlV1SH4m2hc0dFkkrmonervA/Hl88sMblYVYMFxfDVLaUQ7Hr4xw8lqM4+Dg=="
     },
     "@fontsource/noto-serif-sc@5.3.1": {
       "integrity": "sha512-nIK2HyNGcUi2TGwIfrk2MItkh0O3Y5+TI8iPfPSzoNY6uyXYfQ9qqch8czk3aa1VhV4EU52uwCYCe1UDKJELpg=="
@@ -5757,6 +5761,7 @@
       "npm:@dnd-kit/utilities@3.2.2",
       "npm:@firecrawl/anydoc-wasm@0.2.5",
       "npm:@fontsource-variable/inter@^5.3.2",
+      "npm:@fontsource-variable/space-grotesk@^5.3.1",
       "npm:@fontsource/noto-serif-sc@^5.3.1",
       "npm:@milkdown/core@7.22.2",
       "npm:@milkdown/ctx@7.22.2",

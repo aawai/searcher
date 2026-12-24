@@ -366,6 +366,8 @@ export function AppearanceSettingsTab({
         user,
         authSession,
         settleAppearanceSync,
+        deviceLocalAppearanceOverride,
+        setDeviceLocalAppearanceOverride,
     } = useAppState();
     const reducedTransparency = useReducedTransparency();
     const highContrast = isHighContrastTheme(appearance.theme);
@@ -540,6 +542,12 @@ export function AppearanceSettingsTab({
         if (!user || parsed?.type !== "uploaded") {
             return { uploaded: false, active: true };
         }
+        if (
+            deviceLocalAppearanceOverride &&
+            (init.method ?? "GET").toUpperCase() === "PATCH"
+        ) {
+            return { uploaded: false, active: true };
+        }
         await settleAppearanceSync();
         if (!isStillActive()) return { uploaded: true, active: false };
         const uuid = parsed.value.replace("/api/wallpaper/", "");
@@ -556,7 +564,7 @@ export function AppearanceSettingsTab({
         try {
             let url: string;
             let id: string;
-            if (user) {
+            if (user && !deviceLocalAppearanceOverride) {
                 await settleAppearanceSync();
                 if (!isStillActive()) return;
                 const form = new FormData();
@@ -569,7 +577,7 @@ export function AppearanceSettingsTab({
                 id = res.id ?? res.url.replace("/api/wallpaper/", "");
             } else {
                 url = await readFileAsDataUrl(file);
-                id = "guest-" + Date.now();
+                id = (user ? "local-" : "guest-") + Date.now();
             }
             if (!isStillActive()) return;
             const existingPres = wallpaperPresentation(
@@ -593,7 +601,9 @@ export function AppearanceSettingsTab({
                 ].slice(0, 5)
             );
             showToast(
-                user ? "已上传并应用壁纸" : "已应用壁纸",
+                user && !deviceLocalAppearanceOverride
+                    ? "已上传并应用壁纸"
+                    : "已应用壁纸",
                 "success",
             );
         } catch (error) {
@@ -990,6 +1000,19 @@ export function AppearanceSettingsTab({
                         onValueChange={(v) => set("accent", v)}
                     />
                 </SettingsRow>
+                {user && (
+                    <SwitchRow
+                        title="仅本设备生效"
+                        description={deviceLocalAppearanceOverride
+                            ? "本设备独立生效中（新上传壁纸仅存本机）；关闭将拉取并恢复云端配置"
+                            : "当前与云端同步；开启后外观、壁纸选用、刊头与任务栏布局仅保存在本机"}
+                        checked={deviceLocalAppearanceOverride}
+                        testId="device-local-appearance-override"
+                        onCheckedChange={(checked) => {
+                            void setDeviceLocalAppearanceOverride(checked);
+                        }}
+                    />
+                )}
                 <SettingsRow title="细节微调">
                     <Button
                         type="button"

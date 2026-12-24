@@ -8,13 +8,16 @@ import {
     DEFAULT_GUEST_ACCENT,
     DEFAULT_TAB_ICON,
     DEFAULT_THEME,
+    DEFAULT_VISUAL_STYLE,
     normalizeAccent,
     normalizeDarkWallpaperMode,
+    normalizeVisualStyle,
     type PreferencesDto,
     type RegistrationInitialPreferences,
     type TabIcon,
     type ThemeId,
     type UserDto,
+    type VisualStyle,
 } from "@shared/contracts.ts";
 import type { EngineId } from "@shared/engines.ts";
 import {
@@ -80,16 +83,13 @@ import {
     applyStyleAttributes,
     applyTabIcon,
     compactWallpaperAccent,
-    DEFAULT_VISUAL_STYLE,
     firstFrameStorage,
     normalizeFirstFrame,
     normalizeUiGlassIntensity,
-    normalizeVisualStyle,
     readFirstFrame,
     readFirstFrameOwner,
     readFirstFrameUser,
     type UiGlassIntensity,
-    type VisualStyle,
     writeFirstFrame,
     writeFirstFrameOwner,
     writeFirstFrameUser,
@@ -109,7 +109,7 @@ export type Appearance = {
     accent: AccentPreference;
     shape: "rounded" | "pill";
     glassIntensity: UiGlassIntensity;
-    /** 纯前端视觉风格偏好（`standard` | `vivid`），仅存 localStorage，不同步后端。 */
+    /** 视觉风格偏好（`standard` | `vivid`），默认随云端同步；开启「仅本设备生效」时按本机隔离。 */
     visualStyle: VisualStyle;
     /** 浏览器标签图标；安装图标不随此项变化。 */
     tabIcon: TabIcon;
@@ -199,12 +199,110 @@ const DIRECT_SYNC_KEYS = [
     "theme",
     "accent",
     "glassIntensity",
+    "visualStyle",
     "tabIcon",
     "darkWallpaperMode",
     "botanicalScene",
     "wallpaperPresentations",
     ...BOOLEAN_APPEARANCE_KEYS,
 ] as const;
+
+function appearanceToPatch(next: Partial<Appearance>): Record<string, unknown> {
+    const updates: Record<string, unknown> = {};
+    for (const key of DIRECT_SYNC_KEYS) {
+        if (next[key] !== undefined) updates[key] = next[key];
+    }
+    if (next.shape !== undefined) updates.searchShape = next.shape;
+    if (next.engine !== undefined) updates.defaultEngine = next.engine;
+    if (next.target !== undefined) {
+        updates.searchTarget = next.target === "new_tab" ? "new" : "same";
+    }
+    if (next.wallpaper !== undefined) {
+        updates.backgroundImage = next.wallpaper || null;
+    }
+    if (next.darkWallpaper !== undefined) {
+        updates.darkBackgroundImage = next.darkWallpaper || null;
+    }
+    return updates;
+}
+
+/** 开启「仅本设备生效」时隔离在本地、不参与云端拉取/回写的外观与设备形态布局字段。 */
+const DEVICE_LOCAL_APPEARANCE_KEYS = new Set<keyof Appearance>([
+    "theme",
+    "accent",
+    "visualStyle",
+    "shape",
+    "glassIntensity",
+    "tabIcon",
+    "wallpaper",
+    "darkWallpaperMode",
+    "darkWallpaper",
+    "botanicalScene",
+    "wallpaperPresentations",
+    ...BOOLEAN_APPEARANCE_KEYS,
+]);
+
+const DEVICE_LOCAL_SENTINEL: Partial<Appearance> = {};
+for (const key of DEVICE_LOCAL_APPEARANCE_KEYS) {
+    (DEVICE_LOCAL_SENTINEL as Record<string, unknown>)[key] = initial[key];
+}
+
+const DEVICE_LOCAL_PATCH_KEYS = new Set<string>(
+    Object.keys(appearanceToPatch(DEVICE_LOCAL_SENTINEL)),
+);
+
+function deviceLocalOverrideKey(userId: string | null): string {
+    return "appearance:device-override:" + (userId ?? "anonymous");
+}
+
+function readDeviceLocalOverride(
+    storage: Storage | null,
+    userId: string | null,
+): boolean {
+    if (!storage) return false;
+    try {
+        return storage.getItem(deviceLocalOverrideKey(userId)) === "1";
+    } catch {
+        return false;
+    }
+}
+
+function writeDeviceLocalOverride(
+    storage: Storage | null,
+    userId: string | null,
+    enabled: boolean,
+): void {
+    if (!storage) return;
+    try {
+        const key = deviceLocalOverrideKey(userId);
+        if (enabled) storage.setItem(key, "1");
+        else storage.removeItem(key);
+    } catch {
+        // 浏览器可能禁用 localStorage 或配额已满。
+    }
+}
+
+function omitDeviceLocalAppearance(
+    patch: Partial<Appearance>,
+): Partial<Appearance> {
+    const filtered: Partial<Appearance> = {};
+    for (const [key, value] of Object.entries(patch)) {
+        if (!DEVICE_LOCAL_APPEARANCE_KEYS.has(key as keyof Appearance)) {
+            (filtered as Record<string, unknown>)[key] = value;
+        }
+    }
+    return filtered;
+}
+
+function omitDeviceLocalPatch(
+    patch: Record<string, unknown>,
+): Record<string, unknown> {
+    const filtered: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(patch)) {
+        if (!DEVICE_LOCAL_PATCH_KEYS.has(key)) filtered[key] = value;
+    }
+    return filtered;
+}
 
 const VALID_ENGINES = new Set<string>([
     "bing",
@@ -230,6 +328,7 @@ function appearanceFromPreferences(prefs: PreferencesDto): Partial<Appearance> {
         accent: normalizeAccent(prefs.accent),
         shape: "rounded",
         glassIntensity: normalizeUiGlassIntensity(prefs.glassIntensity),
+        visualStyle: normalizeVisualStyle(prefs.visualStyle),
         tabIcon: prefs.tabIcon,
         target: prefs.searchTarget === "new" ? "new_tab" : "current",
         wallpaper: prefs.backgroundImage ?? "",
@@ -242,25 +341,6 @@ function appearanceFromPreferences(prefs: PreferencesDto): Partial<Appearance> {
     };
     for (const key of BOOLEAN_APPEARANCE_KEYS) patch[key] = prefs[key];
     return patch;
-}
-
-function appearanceToPatch(next: Partial<Appearance>): Record<string, unknown> {
-    const updates: Record<string, unknown> = {};
-    for (const key of DIRECT_SYNC_KEYS) {
-        if (next[key] !== undefined) updates[key] = next[key];
-    }
-    if (next.shape !== undefined) updates.searchShape = next.shape;
-    if (next.engine !== undefined) updates.defaultEngine = next.engine;
-    if (next.target !== undefined) {
-        updates.searchTarget = next.target === "new_tab" ? "new" : "same";
-    }
-    if (next.wallpaper !== undefined) {
-        updates.backgroundImage = next.wallpaper || null;
-    }
-    if (next.darkWallpaper !== undefined) {
-        updates.darkBackgroundImage = next.darkWallpaper || null;
-    }
-    return updates;
 }
 
 /**
@@ -277,6 +357,7 @@ export function extractGuestRegistrationPreferences(
         accent: appearance.accent,
         searchShape: appearance.shape,
         glassIntensity: appearance.glassIntensity,
+        visualStyle: appearance.visualStyle,
         tabIcon: appearance.tabIcon,
         darkWallpaperMode: appearance.darkWallpaperMode,
         botanicalScene: appearance.botanicalScene,
@@ -299,6 +380,9 @@ export function appearanceFromInitialPreferences(
     if (prefs.searchShape !== undefined) patch.shape = "rounded";
     if (prefs.glassIntensity !== undefined) {
         patch.glassIntensity = normalizeUiGlassIntensity(prefs.glassIntensity);
+    }
+    if (prefs.visualStyle !== undefined) {
+        patch.visualStyle = normalizeVisualStyle(prefs.visualStyle);
     }
     if (prefs.tabIcon !== undefined) patch.tabIcon = prefs.tabIcon;
     if (prefs.darkWallpaperMode !== undefined) {
@@ -568,6 +652,8 @@ export type AppearanceState = {
         options?: { sync?: boolean },
     ) => Promise<void>;
     settleAppearanceSync: () => Promise<void>;
+    deviceLocalAppearanceOverride: boolean;
+    setDeviceLocalAppearanceOverride: (enabled: boolean) => Promise<void>;
 };
 
 export type AuthState = {
@@ -672,6 +758,12 @@ export function AppState({ children }: { children: ReactNode }) {
             ...frame,
         };
     });
+    const [deviceLocalAppearanceOverride, setDeviceLocalOverrideState] =
+        useState<boolean>(() =>
+            readDeviceLocalOverride(firstFrame, readFirstFrameOwner(firstFrame))
+        );
+    const deviceLocalOverrideRef = useRef(deviceLocalAppearanceOverride);
+    deviceLocalOverrideRef.current = deviceLocalAppearanceOverride;
     const [syncFailed, setSyncFailed] = useState(false);
     const [authConnectionError, setAuthConnectionError] = useState(false);
     const userRef = useRef<UserDto | null>(initialUser);
@@ -792,6 +884,12 @@ export function AppState({ children }: { children: ReactNode }) {
                 void clearUserSnapshots(previousUserId);
             }
             if (previousUserId !== nextUserId) {
+                const nextOverride = readDeviceLocalOverride(
+                    firstFrame,
+                    nextUserId,
+                );
+                deviceLocalOverrideRef.current = nextOverride;
+                setDeviceLocalOverrideState(nextOverride);
                 setHydratedOwner(undefined);
                 setValue(
                     getOrCreateStore(nextUserId, seedAppearance).current(),
@@ -846,9 +944,13 @@ export function AppState({ children }: { children: ReactNode }) {
         owner,
         () => sync.current === queue && userRef.current?.id === owner,
         async (patch) => {
+            const payload = deviceLocalOverrideRef.current
+                ? omitDeviceLocalPatch(patch)
+                : patch;
+            if (Object.keys(payload).length === 0) return;
             const updated = await api<PreferencesDto>(
                 "/api/preferences",
-                json("PATCH", patch),
+                json("PATCH", payload),
             );
             if (userRef.current?.id === owner) updatePreferencesCache(updated);
         },
@@ -984,8 +1086,13 @@ export function AppState({ children }: { children: ReactNode }) {
                 Object.keys(sync.current.pending).length > 0
             ) return;
             setSyncFailed(false);
+            const rawPatch = appearanceFromPreferences(prefs);
+            const patch = deviceLocalOverrideRef.current
+                ? omitDeviceLocalAppearance(rawPatch)
+                : rawPatch;
+            if (Object.keys(patch).length === 0) return;
             await store.applyCloud(
-                appearanceFromPreferences(prefs),
+                patch,
                 initialRevision,
             );
         }
@@ -1138,7 +1245,10 @@ export function AppState({ children }: { children: ReactNode }) {
         const store = getOrCreateStore(currentUser?.id ?? null);
         const localDone = store.update(next);
         if (currentUser) {
-            const updates = appearanceToPatch(next);
+            const rawUpdates = appearanceToPatch(next);
+            const updates = deviceLocalOverrideRef.current
+                ? omitDeviceLocalPatch(rawUpdates)
+                : rawUpdates;
             if (Object.keys(updates).length === 0) return localDone;
             const owner = currentUser.id;
             const queue = sync.current;
@@ -1169,6 +1279,67 @@ export function AppState({ children }: { children: ReactNode }) {
         }
         return localDone;
     }, [getOrCreateStore, sendPendingAppearance]);
+
+    const setDeviceLocalAppearanceOverride = useCallback(
+        async (enabled: boolean): Promise<void> => {
+            const ownerId = userRef.current?.id ?? null;
+            writeDeviceLocalOverride(firstFrame, ownerId, enabled);
+            deviceLocalOverrideRef.current = enabled;
+            setDeviceLocalOverrideState(enabled);
+
+            const queue = sync.current;
+            if (queue.owner === ownerId) {
+                for (const key of DEVICE_LOCAL_PATCH_KEYS) {
+                    delete queue.pending[key];
+                    if (enabled) queue.reconciled[key] = true;
+                    else delete queue.reconciled[key];
+                }
+            }
+
+            if (enabled) {
+                if (
+                    queue.owner === ownerId &&
+                    Object.keys(queue.pending).length === 0
+                ) {
+                    setSyncFailed(false);
+                }
+                return;
+            }
+
+            if (!ownerId || !authConfirmedRef.current) return;
+            const store = getOrCreateStore(ownerId);
+            const startRevision = store.revision();
+            try {
+                const prefs = await loadPreferences({ force: true });
+                if (
+                    !prefs ||
+                    deviceLocalOverrideRef.current ||
+                    userRef.current?.id !== ownerId ||
+                    storeRef.current !== store ||
+                    !store.isAlive()
+                ) {
+                    return;
+                }
+                setSyncFailed(false);
+                const cloudPatch = appearanceFromPreferences(prefs);
+                // Preserve any unsent functional changes (engine / searchTarget).
+                if (queue.owner === ownerId) {
+                    if ("defaultEngine" in queue.pending) {
+                        delete cloudPatch.engine;
+                    }
+                    if ("searchTarget" in queue.pending) {
+                        delete cloudPatch.target;
+                    }
+                }
+                await store.applyCloud(cloudPatch, startRevision);
+            } catch (err) {
+                if (userRef.current?.id === ownerId && !isUnauthorized(err)) {
+                    setSyncFailed(true);
+                }
+            }
+        },
+        [firstFrame, getOrCreateStore, loadPreferences],
+    );
 
     const settleAppearanceSync = useCallback(
         () =>
@@ -1248,6 +1419,8 @@ export function AppState({ children }: { children: ReactNode }) {
             wallpaperTopEdgeColor: wallpaperAccent?.topEdgeColor ?? null,
             setAppearance,
             settleAppearanceSync,
+            deviceLocalAppearanceOverride,
+            setDeviceLocalAppearanceOverride,
         }),
         [
             appearance,
@@ -1257,6 +1430,8 @@ export function AppState({ children }: { children: ReactNode }) {
             wallpaperAccent,
             setAppearance,
             settleAppearanceSync,
+            deviceLocalAppearanceOverride,
+            setDeviceLocalAppearanceOverride,
         ],
     );
     const authValue = useMemo<AuthState>(

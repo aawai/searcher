@@ -208,3 +208,53 @@
         }
     }
 }
+
+/* Vivid canvas-only Risograph paper grain, dot grid, and corner registration crop marks. */
+@media (forced-colors: none) {
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
+        & .wallpaper-surface__grain {
+            mix-blend-mode: multiply;
+            background: url("/textures/xuan-paper-light.webp") 0 0 / 384px 384px repeat;
+            opacity: 0.045;
+        }
+        &::before {
+            background:
+                radial-gradient(circle, rgb(24 24 27 / 0.14) 0.9px, transparent 1.1px) 0 0 / 26px 26px;
+        }
+        &::after {
+            content: "";
+            position: absolute;
+            inset: max(6px, env(safe-area-inset-top, 6px)) max(6px, env(safe-area-inset-right, 6px)) max(6px, env(safe-area-inset-bottom, 6px)) max(6px, env(safe-area-inset-left, 6px));
+            z-index: var(--elevation-local-1);
+            pointer-events: none;
+            --crop-ink: rgb(24 24 27 / 0.28);
+            background:
+                /* Top-left crosshair */
+                linear-gradient(var(--crop-ink), var(--crop-ink)) left 4px top 0 / 1px 9px no-repeat,
+                linear-gradient(var(--crop-ink), var(--crop-ink)) left 0 top 4px / 9px 1px no-repeat,
+                /* Top-right crosshair */
+                linear-gradient(var(--crop-ink), var(--crop-ink)) right 4px top 0 / 1px 9px no-repeat,
+                linear-gradient(var(--crop-ink), var(--crop-ink)) right 0 top 4px / 9px 1px no-repeat,
+                /* Bottom-left crosshair */
+                linear-gradient(var(--crop-ink), var(--crop-ink)) left 4px bottom 0 / 1px 9px no-repeat,
+                linear-gradient(var(--crop-ink), var(--crop-ink)) left 0 bottom 4px / 9px 1px no-repeat,
+                /* Bottom-right crosshair */
+                linear-gradient(var(--crop-ink), var(--crop-ink)) right 4px bottom 0 / 1px 9px no-repeat,
+                linear-gradient(var(--crop-ink), var(--crop-ink)) right 0 bottom 4px / 9px 1px no-repeat;
+        }
+    }
+    [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
+        & .wallpaper-surface__grain {
+            mix-blend-mode: soft-light;
+            background: url("/textures/silk-grain-dark.webp") 0 0 / 384px 384px repeat;
+            opacity: 0.035;
+        }
+        &::before {
+            background:
+                radial-gradient(circle, rgb(228 228 231 / 0.12) 0.9px, transparent 1.1px) 0 0 / 26px 26px;
+        }
+        &::after {
+            --crop-ink: rgb(228 228 231 / 0.24);
+        }
+    }
+}

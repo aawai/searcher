@@ -84,6 +84,7 @@ export interface DockSessionProps {
     ) => Promise<PreferencesDto | null>;
     updatePreferencesCache?: (prefs: PreferencesDto) => void;
     loadWebApps?: (options?: { force?: boolean }) => Promise<ExtendedWebApp[]>;
+    deviceLocalOverride?: boolean;
     children: ReactNode;
 }
 
@@ -95,6 +96,7 @@ export function DockProviderSession(
         loadPreferences,
         updatePreferencesCache,
         loadWebApps,
+        deviceLocalOverride = false,
         children,
     }: DockSessionProps,
 ) {
@@ -104,6 +106,9 @@ export function DockProviderSession(
     authConfirmedRef.current = authConfirmed;
     const awaitSessionConfirmedRef = useRef(awaitSessionConfirmed);
     awaitSessionConfirmedRef.current = awaitSessionConfirmed;
+    const deviceLocalOverrideRef = useRef(deviceLocalOverride);
+    deviceLocalOverrideRef.current = deviceLocalOverride;
+    const prevDeviceLocalOverrideRef = useRef(deviceLocalOverride);
     const sessionRef = useRef(0);
     const isActive = (s: number) =>
         sessionRef.current === s && ownerRef.current === userId;
@@ -249,7 +254,9 @@ export function DockProviderSession(
             if (!isCurrent()) return;
 
             // Only apply server dock preferences if no mutations occurred while or before GET was in flight
+            // and device-local appearance/layout override is disabled.
             if (
+                !deviceLocalOverrideRef.current &&
                 mutationRevisionRef.current === startRevision &&
                 pendingMutationsRef.current === 0 &&
                 prefs?.dock
@@ -325,6 +332,15 @@ export function DockProviderSession(
         };
     }, [userId, runRefresh]);
 
+    // 5.5 When turning device-local override off, pull cloud dock and overwrite local snapshot
+    useEffect(() => {
+        const wasLocal = prevDeviceLocalOverrideRef.current;
+        prevDeviceLocalOverrideRef.current = deviceLocalOverride;
+        if (wasLocal && !deviceLocalOverride && userId) {
+            void runRefresh(true);
+        }
+    }, [deviceLocalOverride, userId, runRefresh]);
+
     // 6. Sequential preferences mutations with barrier, synchronous ref chaining and rollback
     const mutatePreferences = useCallback(
         async (
@@ -334,6 +350,17 @@ export function DockProviderSession(
                 const next = updater(latestPreferencesRef.current);
                 latestPreferencesRef.current = next;
                 setPreferences(next);
+                return;
+            }
+
+            if (deviceLocalOverrideRef.current) {
+                mutationRevisionRef.current++;
+                const next = updater(latestPreferencesRef.current);
+                latestPreferencesRef.current = next;
+                confirmedPreferencesRef.current = next;
+                setPreferences(next);
+                setError("");
+                void writeSnapshot(userId, "dock-prefs", next);
                 return;
             }
 
@@ -364,7 +391,7 @@ export function DockProviderSession(
                     if (res) {
                         updatePreferencesCache?.(res);
                     }
-                    if (res?.dock) {
+                    if (res?.dock && !deviceLocalOverrideRef.current) {
                         const normalized = normalizeDockPreferences(res.dock);
                         confirmedPreferencesRef.current = normalized;
                         if (!confirmPromise) {
@@ -375,7 +402,10 @@ export function DockProviderSession(
                             );
                         } else {
                             void confirmPromise.then((ok) => {
-                                if (ok && isActive(currentSession)) {
+                                if (
+                                    ok && isActive(currentSession) &&
+                                    !deviceLocalOverrideRef.current
+                                ) {
                                     void writeSnapshot(
                                         userId,
                                         "dock-prefs",
@@ -391,11 +421,13 @@ export function DockProviderSession(
                     }
                 } catch (err) {
                     if (!isActive(currentSession)) return;
-                    setError(errorMessage(err));
-                    if (mutationRevisionRef.current === revision) {
-                        latestPreferencesRef.current =
-                            confirmedPreferencesRef.current;
-                        setPreferences(confirmedPreferencesRef.current);
+                    if (!deviceLocalOverrideRef.current) {
+                        setError(errorMessage(err));
+                        if (mutationRevisionRef.current === revision) {
+                            latestPreferencesRef.current =
+                                confirmedPreferencesRef.current;
+                            setPreferences(confirmedPreferencesRef.current);
+                        }
                     }
                 } finally {
                     if (isActive(currentSession)) {
@@ -529,6 +561,7 @@ export function DockProvider({ children }: DockProviderProps) {
         loadPreferences,
         updatePreferencesCache,
         loadWebApps,
+        deviceLocalAppearanceOverride,
     } = useAppState();
     return (
         <DockProviderSession
@@ -538,6 +571,7 @@ export function DockProvider({ children }: DockProviderProps) {
             loadPreferences={loadPreferences}
             updatePreferencesCache={updatePreferencesCache}
             loadWebApps={loadWebApps}
+            deviceLocalOverride={deviceLocalAppearanceOverride}
         >
             {children}
         </DockProviderSession>

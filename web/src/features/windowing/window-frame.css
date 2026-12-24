@@ -402,6 +402,30 @@
             box-shadow: 0 0 0 1px var(--vivid-ink-border), var(--shadow-l2-framed);
         }
     }
+    [data-visual-style="vivid"] .window-frame {
+        & .window-frame__titlebar {
+            border-bottom: 1.5px solid var(--vivid-ink-border);
+        }
+        & .window-frame__title {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            &::before {
+                content: "";
+                display: inline-block;
+                vertical-align: -1px;
+                margin-inline-end: var(--space-1-5);
+                width: 8px;
+                height: 8px;
+                border-radius: 1px;
+                border: 1.5px solid var(--vivid-ink-border);
+                background: var(--accent);
+            }
+        }
+        &[data-active="false"] .window-frame__title::before {
+            background: transparent;
+        }
+    }
 }
 @media (forced-colors: active) {
     .window-frame {

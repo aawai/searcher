@@ -19,6 +19,7 @@ import {
     GLASS_INTENSITIES,
     TAB_ICONS,
     THEME_IDS,
+    VISUAL_STYLE_IDS,
 } from "@shared/contracts.ts";
 
 const usernameRules = AUTH_CREDENTIAL_RULES.username;
@@ -91,6 +92,7 @@ const initialPreferencesSchema = v.optional(
         accent: v.optional(v.picklist(ACCENT_PREFERENCES)),
         searchShape: v.optional(v.picklist(["rounded", "pill"])),
         glassIntensity: v.optional(v.picklist(GLASS_INTENSITIES)),
+        visualStyle: v.optional(v.picklist(VISUAL_STYLE_IDS)),
         tabIcon: v.optional(v.picklist(TAB_ICONS)),
         darkWallpaperMode: v.optional(v.picklist(DARK_WALLPAPER_MODES)),
         botanicalScene: v.optional(v.nullable(v.picklist(BOTANICAL_SPECIES))),

@@ -64,24 +64,30 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
   | **L1 强交互实心** | `--accent` + `--accent-foreground`（鲜明撞色用深邃 `--vivid-fill` / `--vivid-fill-ink`） | 主 CTA、Checkbox / Switch / Radio / Slider 激活态、主计数/拖放徽章 | 不用于标准版大面积内容面或整行背景 |
   | **L2 线性与前景信号** | `--accent` / `--ring` | 非文本控件（按钮/链接/开关/Select）键盘 `:focus-visible` 轮廓（`2px solid var(--ring)`）、输入光标 `caret-color: var(--accent)`、正文链接、拖拽线、下划线 Tab、标准版 Dock 激活图标与侧条、AI 用户消息内嵌 `2.5px` 强调色左竖条、命令面板键盘选中左竖条、AI 流式呼吸点、工具栏已开启图标 | 标准版文本输入框聚焦统一使用中性深灰边框 `--field-border-focus`（高对比回退 `--ring`） |
   | **L3 微型浅底** | `--accent-soft`、`--accent-border`、`--accent-*` 语义令牌 | 激活态紧凑切换按钮、搜索命中高亮、文字选区 `::selection`、管理台状态小 Pill、外观选择卡边框 | 严禁用于标准版整行导航/列表/消息气泡/代码块/面板背景；严禁与 `--success` / `--warning` / `--danger` 同规则混配 |
-  | **L4 品牌与编排点睛** | `--accent` / `--vivid-secondary` / 刊头编排变量 | 顶栏 `S.` 品牌点、顶栏太阳/月亮图标填色、首页刊头全套编排点睛、管理台卡片装饰图标；鲜明撞色辅墨 `--vivid-secondary` 严控 `<2%` 仅用于 `<kbd>` 键帽、刊头计数印章、代码语言角标 | 仅限既有保留白名单，不向其他窗口内容区蔓延 |
+  | **L4 品牌与编排点睛** | `--accent` / `--vivid-secondary` / 刊头编排变量 | 顶栏 `S.` 品牌点、顶栏太阳/月亮图标填色、首页刊头全套编排点睛、管理台卡片装饰图标；鲜明撞色辅墨 `--vivid-secondary` 严控 `<2%` 精准 5 处白名单：**首页待办计数章、代码块语言角标、命令面板当前高亮行 `<kbd>`、管理后台策略状态印章、设置页已激活氛围预设角标** | 仅限既有保留白名单，不向其他窗口内容区蔓延 |
 
-  **鲜明撞色 7 组孔版双色油墨表（`tokens.css`）**：
+  **鲜明撞色 7 组孔版双色油墨与暗色电光影表（`tokens.css`）**：
 
-  | 预设 | `--vivid-fill`（浅 / 暗） | `--vivid-fill-ink`（浅 / 暗） | `--vivid-secondary` | `--vivid-secondary-ink` |
-  | :--- | :--- | :--- | :--- | :--- |
-  | `blue` | `#1D4ED8` / `#1E40AF` | `#FFFFFF` | `#F97316` | `#18181B` |
-  | `teal` | `#0F766E` / `#115E59` | `#FFFFFF` | `#F97316` | `#18181B` |
-  | `violet` | `#6D28D9` / `#5B21B6` | `#FFFFFF` | `#EAB308` | `#18181B` |
-  | `orange` | `#C2410C` / `#9A3412` | `#FFFFFF` | `#2563EB` | `#FFFFFF` |
-  | `rose` | `#BE123C` / `#9F1239` | `#FFFFFF` / `#FFF1F2` | `#F59E0B` | `#18181B` |
-  | `mono` | `#18181B` / `#F4F4F5` | `#FFFFFF` / `#09090B` | `#FACC15` | `#18181B` |
-  | `wallpaper` | `--wallpaper-accent-light` | `--wallpaper-accent-foreground-light` | `#F59E0B` | `#18181B` |
+  | 预设 | `--vivid-fill`（浅 / 暗） | `--vivid-fill-ink`（浅 / 暗） | `--vivid-dark-shadow-accent` | `--vivid-secondary` | `--vivid-secondary-ink` |
+  | :--- | :--- | :--- | :--- | :--- | :--- |
+  | `blue` | `#1D4ED8` / `#3B82F6` | `#FFFFFF` / `#09090B` | `#60A5FA` | `#F97316` | `#18181B` |
+  | `teal` | `#0F766E` / `#14B8A6` | `#FFFFFF` / `#09090B` | `#2DD4BF` | `#F97316` | `#18181B` |
+  | `violet` | `#6D28D9` / `#8B5CF6` | `#FFFFFF` / `#09090B` | `#A78BFA` | `#EAB308` | `#18181B` |
+  | `orange` | `#C2410C` / `#F97316` | `#FFFFFF` / `#09090B` | `#FB923C` | `#2563EB` | `#FFFFFF` |
+  | `rose` | `#BE123C` / `#FB7185` | `#FFFFFF` / `#09090B` | `#FB7185` | `#F59E0B` | `#18181B` |
+  | `mono` | `#18181B` / `#F4F4F5` | `#FFFFFF` / `#09090B` | `#FACC15`（单墨瑞士印刷特例） | `#FACC15` | `#18181B` |
+  | `wallpaper` | `light-dark(--wallpaper-accent-light, --wallpaper-accent-dark)` | `light-dark(--wallpaper-accent-foreground-light, --wallpaper-accent-foreground-dark)` | `--wallpaper-accent-dark` | `#F59E0B` | `#18181B` |
+
+  **鲜明撞色 3 级边框/阴影阶梯、三层版式与机械触感规范**：
+  - **边框/阴影阶梯**：**L1 静态分组容器**（`--vivid-frame-l1: 1.5px solid`，无阴影，如设置页大组外框、管理台次级容器）→ **L2 交互件与独立卡片**（`--vivid-frame-l2: 2px solid` + 浅色 `#18181B` / 暗色纯黑 `#000000` 实影，彻底去灰雾）→ **L3 顶级激活与焦点层**（`--vivid-frame-l3: 2px solid` + 浅色 `--accent` / 暗色 `--vivid-dark-shadow-accent` 电光强调色实影）。
+  - **零模糊与锐角工业件**：鲜明撞色下全站遮罩、悬浮抽屉与命令面板统一 `backdrop-filter: none`；仅用户头像保持圆形，其余控件（含 `Switch`、`Swatch`、`badge`、AI 发送键/跳到底部、应用瓷片 `--radius-launcher-ratio: 0.08`、移动端 Dock `--shape-dock-radius: 4px`）统一收敛为 `2–4px` 锐角。
+  - **三层印刷版式**：展示层 `--font-vivid-display`（按需加载 `Space Grotesk Variable` Latin-only 22K，standard 模式零额外下载）、索引层 `--font-mono` + `tabular-nums`、阅读层 `--font-sans`（0% 染色污染）；无壁纸纯画布首页叠极轻既有纸纹、微点阵与四角裁切十字校准标（`+`），空态/404/鉴权页插画启用 `.ill-overprint` 孔版双墨错位套印。
+  - **机械按压与同步策略**：独立可点击硬边控件统一 `@media (hover: hover)` 微抬 `translate(-1px, -1px)` 与 `:active` 压平 `translate(2px, 2px)`（`--vivid-motion-press: 75ms`，密排控件禁止 hover 位移，`prefers-reduced-motion: reduce` 禁用位移）；`visualStyle` 接入后端 `preferences` 表云同步，并支持按设备独立启用「仅本设备生效」开关隔离外观、壁纸、刊头与 Dock 布局。
 
   | 区域 | 标准风格（默认） | 鲜明撞色（`data-visual-style="vivid"`） | 标准 + 高对比（`data-contrast="more"`） | 鲜明撞色 + 高对比（双属性叠加） |
   | :--- | :--- | :--- | :--- | :--- |
-  | **画布与材质** | 通透玻璃或实色中性灰 `#F4F4F6` / `#0B0C10` | 100% 实色孔版印刷：统一干净中性画廊纸 `#F5F5F3` / 炭黑 `#0E0F13` | 实色纯白 `#FFFFFF` / 纯黑 `#000000` | 实色纯白 `#FFFFFF` / 纯黑 `#000000` + 保留 `2–4px` 小直角与硬影 |
-  | **AI 用户消息气泡** | `#FAFAFB` / `#1D1F28` + `1px` 细边 + 内嵌 `2.5px` 强调色左竖条 | 深邃 `--vivid-fill` + `2px` 实体硬框 + 硬偏移影（暗色投射强调色硬影） | `--surface-soft` + 实体 `--border` | 7:1 `--accent-hc` + `2px` 纯黑白硬框 + 硬偏移影 |
+  | **画布与材质** | 通透玻璃或实色中性灰 `#F4F4F6` / `#0B0C10` | 100% 实色孔版印刷：统一干净中性画廊纸 `#F5F5F3` / 炭黑 `#0E0F13`（卡片 `#181A22` / 浮层 `#1E212B` + `#E4E4E7` 实框） | 实色纯白 `#FFFFFF` / 纯黑 `#000000` | 实色纯白 `#FFFFFF` / 纯黑 `#000000` + 保留 `2–4px` 小直角与硬影 |
+  | **AI 用户消息气泡** | `#FAFAFB` / `#1D1F28` + `1px` 细边 + 内嵌 `2.5px` 强调色左竖条 | 深邃/提亮 `--vivid-fill` + `2px` 实体硬框 + 硬偏移影（暗色投射电光强调色硬影） | `--surface-soft` + 实体 `--border` | 7:1 `--accent-hc` + `2px` 纯黑白硬框 + 硬偏移影 |
   | **Dock 激活态** | 中性轻灰底 + 强调色图标 + 侧边细条 | `--vivid-fill` 色块 + `1.5px` 硬框 + 硬影 + `translate(2px, 2px)` 按压位移 | `--accent-soft` + `--accent` | `--accent-hc` 色块 + 纯黑白硬框与硬影 |
   | **侧栏与列表选中态** | 纯中性底（`0.08` / `0.11`）+ 粗字与中性图标 | `--accent-soft` + `3px` 实色边条 + `--accent` 粗字图标 + `1.5px` 内框与硬影 | `--accent-soft` + `--foreground` | `--accent-soft` + `--accent-hc` + 纯黑白内框与强调色硬影 |
   | **Segmented / Tabs / 工具栏** | 中性白/深灰滑块 + 细影 | `--vivid-fill` 实心滑块 + `--vivid-fill-ink` 反白 + `1.5px` 硬框 | `--accent-hc` + `--accent-foreground` | `--accent-hc` + `--accent-foreground` + 纯黑白硬框硬影 |

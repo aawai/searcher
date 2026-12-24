@@ -329,9 +329,74 @@
         border: 1px solid CanvasText;
     }
 }
-[data-visual-style="vivid"] .admin-nav-item[aria-current="page"] {
-    margin-inline-end: 3px;
-    margin-block-end: 2px;
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] {
+        .admin-sidebar {
+            border-inline-end: 1.5px solid var(--vivid-ink-border);
+        }
+        :is(.admin-sidebar-title, .admin-panel-title) {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+            letter-spacing: -0.025em;
+        }
+        :is(.admin-kpi-value, .admin-kpi-dual-value) {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+        :is(.admin-kpi-label, .admin-brand-caption, .admin-panel-meta, .admin-activity-time) {
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+        }
+        .admin-brand-emblem {
+            border: 1.5px solid var(--vivid-ink-border);
+            border-radius: 3px;
+            box-shadow: var(--vivid-shadow-sm);
+        }
+        .admin-kpi-icon {
+            border: 1.5px solid var(--vivid-ink-border);
+            border-radius: 2px;
+        }
+        .admin-nav {
+            --indicator-shadow: var(--window-sidebar-active-shadow);
+        }
+        .admin-nav-item[aria-current="page"] {
+            margin-inline-end: 3px;
+            margin-block-end: 2px;
+            box-shadow: var(--window-sidebar-active-shadow);
+        }
+        .admin-kpi-card {
+            border: var(--vivid-frame-l2);
+            box-shadow: var(--vivid-shadow-sm);
+            background: var(--surface-solid);
+        }
+        .admin-surface {
+            border: var(--vivid-frame-l1);
+            box-shadow: none;
+            background: var(--surface-solid);
+        }
+        .admin-surface-header {
+            border-bottom: 1.5px solid var(--vivid-ink-border);
+        }
+        .admin-kpi-bar {
+            height: 6px;
+            border: 1px solid var(--vivid-ink-border);
+            border-radius: 1px;
+        }
+        .admin-pill,
+        .admin-panel-meta:not(:has(.admin-pill)) {
+            border-radius: 2px;
+            border: 1.5px solid var(--vivid-ink-border);
+            font-family: var(--font-mono);
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+        /* Secondary-ink print stamp whitelist #4: admin overview policy status stamp */
+        .admin-policy-row .admin-pill {
+            background: var(--vivid-secondary);
+            color: var(--vivid-secondary-ink);
+        }
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

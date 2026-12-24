@@ -196,6 +196,27 @@
     }
 }
 
+/* Vivid Risograph dual-ink overprint offset (overlays SVG transform via independent translate property). */
+@media (forced-colors: none) {
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .system-illustration {
+        & .ill-overprint {
+            translate: 2px 1.5px;
+            & > :is(path, rect, circle, ellipse, polygon):first-child {
+                fill: var(--vivid-secondary);
+                fill-opacity: 0.72;
+            }
+            & > :is(path, rect, circle, ellipse, polygon):not(:first-child) {
+                fill: var(--accent);
+                fill-opacity: 0.36;
+            }
+        }
+        & .ill-registration {
+            stroke: var(--vivid-ink-border);
+            stroke-opacity: 0.55;
+        }
+    }
+}
+
 /* High contrast & forced-colors: hide overprint tint and render crisp monochrome ink */
 [data-contrast="more"] .system-illustration .ill-overprint {
     display: none;

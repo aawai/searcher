@@ -633,6 +633,7 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
         accent: "wallpaper",
         searchShape: "rounded",
         glassIntensity: "clear",
+        visualStyle: "standard",
         tabIcon: "editorial",
         darkWallpaperMode: "follow",
         botanicalScene: "auto",
@@ -647,6 +648,7 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
         accent: "teal",
         shape: "pill",
         glassIntensity: "clear",
+        visualStyle: "vivid",
         tabIcon: "keycap",
         engine: "google",
         target: "new_tab",
@@ -667,6 +669,7 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
         accent: "teal",
         searchShape: "rounded",
         glassIntensity: "clear",
+        visualStyle: "vivid",
         tabIcon: "keycap",
         darkWallpaperMode: "ambient",
         botanicalScene: null,
@@ -685,6 +688,7 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
         accent: "teal",
         shape: "rounded",
         glassIntensity: "clear",
+        visualStyle: "vivid",
         tabIcon: "keycap",
         darkWallpaperMode: "ambient",
         botanicalScene: null,
@@ -1418,4 +1422,351 @@ Deno.test("M2.1 SWR auth: pre-confirm setAppearance flushes before cloud load an
             sessionConfirmGate.resolve(true);
         }
     }
+});
+
+Deno.test("Appearance: deviceLocalAppearanceOverride isolates appearance/layout locally, keeps functional prefs synced, and restores cloud when turned off", async () => {
+    const user: UserDto = {
+        id: "alice-device-override",
+        username: "alice_local",
+        displayName: "Alice Local",
+        role: "user",
+    };
+    let cloudPrefs = {
+        defaultEngine: "google" as const,
+        theme: "light" as const,
+        accent: "teal" as const,
+        searchShape: "rounded" as const,
+        glassIntensity: "clear" as const,
+        visualStyle: "standard" as const,
+        tabIcon: "editorial" as const,
+        searchTarget: "same" as const,
+        backgroundImage: null,
+        darkWallpaperMode: "follow" as const,
+        darkBackgroundImage: null,
+        botanicalScene: "auto" as const,
+        wallpaperPresentations: {},
+        showAppLabels: true,
+        showHomeDate: true,
+        showHomeTime: false,
+        showHomeContinue: true,
+        homeMastheadCollapsed: true,
+        dock: {
+            systemOrder: [
+                "home",
+                "apps",
+                "notes",
+                "ai",
+                "settings",
+                "trash",
+            ],
+            hiddenSystemIds: [],
+            appIds: [],
+        },
+    };
+    const patches: Array<Record<string, unknown>> = [];
+    const fetchMock: typeof fetch = (input, init) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+            return Promise.resolve(okEnvelopeResponse({ user }));
+        }
+        if (url === "/api/preferences" && init?.method === "PATCH") {
+            const body = JSON.parse(String(init.body ?? "{}")) as Record<
+                string,
+                unknown
+            >;
+            patches.push(body);
+            cloudPrefs = { ...cloudPrefs, ...body };
+            return Promise.resolve(okEnvelopeResponse(cloudPrefs));
+        }
+        if (url === "/api/preferences") {
+            return Promise.resolve(okEnvelopeResponse(cloudPrefs));
+        }
+        return Promise.resolve(okEnvelopeResponse({ ok: true }));
+    };
+
+    await withMockFetch(fetchMock, async () => {
+        await withMounted(async (ctx) => {
+            writeFirstFrameOwner(globalThis.localStorage, user.id);
+            writeFirstFrameUser(globalThis.localStorage, user);
+            let latest: ReturnType<typeof useAppState> | null = null;
+            const Probe = () => {
+                latest = useAppState();
+                return createElement("div", null, latest.appearance.visualStyle);
+            };
+            await act(async () => {
+                ctx.root.render(
+                    createElement(AppState, null, createElement(Probe)),
+                );
+                await flushMicrotasks(12);
+            });
+
+            // Initially synced from cloud.
+            assertEquals(latest!.deviceLocalAppearanceOverride, false);
+            assertEquals(latest!.appearance.visualStyle, "standard");
+            assertEquals(latest!.appearance.accent, "teal");
+            assertEquals(latest!.appearance.engine, "google");
+
+            // Turn on device-local override.
+            await act(async () => {
+                await latest!.setDeviceLocalAppearanceOverride(true);
+                await flushMicrotasks(6);
+            });
+            assertEquals(latest!.deviceLocalAppearanceOverride, true);
+
+            // Appearance & layout edits stay strictly local; no PATCH is emitted.
+            await act(async () => {
+                await latest!.setAppearance({
+                    visualStyle: "vivid",
+                    accent: "rose",
+                    showAppLabels: false,
+                    homeMastheadCollapsed: false,
+                });
+                await flushMicrotasks(6);
+            });
+            assertEquals(latest!.appearance.visualStyle, "vivid");
+            assertEquals(latest!.appearance.accent, "rose");
+            assertEquals(latest!.appearance.showAppLabels, false);
+            assertEquals(patches.length, 0);
+
+            // Functional edits still sync to cloud.
+            await act(async () => {
+                await latest!.setAppearance({
+                    engine: "duckduckgo",
+                    visualStyle: "vivid",
+                });
+                await flushMicrotasks(6);
+            });
+            assertEquals(patches.length, 1);
+            assertEquals(patches[0], { defaultEngine: "duckduckgo" });
+
+            // Turning off restores cloud appearance/layout and never pushes stale local values.
+            patches.length = 0;
+            await act(async () => {
+                await latest!.setDeviceLocalAppearanceOverride(false);
+                await flushMicrotasks(10);
+            });
+            assertEquals(latest!.deviceLocalAppearanceOverride, false);
+            assertEquals(patches.length, 0);
+            assertEquals(latest!.appearance.visualStyle, "standard");
+            assertEquals(latest!.appearance.accent, "teal");
+            assertEquals(latest!.appearance.showAppLabels, true);
+            assertEquals(latest!.appearance.homeMastheadCollapsed, true);
+            assertEquals(latest!.appearance.engine, "duckduckgo");
+        });
+    });
+});
+
+Deno.test("AppState: disabling deviceLocalAppearanceOverride does not clobber edits made while cloud GET is in flight", async () => {
+    if (
+        typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
+    ) {
+        setupMockIndexedDB();
+    }
+    globalThis.localStorage.clear();
+    const user: UserDto = {
+        id: "user-race-restore",
+        username: "alice_race_restore",
+        displayName: "Alice Race Restore",
+        role: "user",
+    };
+    const cloudPrefs = {
+        defaultEngine: "google" as const,
+        theme: "light" as const,
+        accent: "teal" as const,
+        searchShape: "rounded" as const,
+        glassIntensity: "clear" as const,
+        visualStyle: "standard" as const,
+        tabIcon: "editorial" as const,
+        searchTarget: "same" as const,
+        backgroundImage: null,
+        darkWallpaperMode: "follow" as const,
+        darkBackgroundImage: null,
+        botanicalScene: "auto" as const,
+        wallpaperPresentations: {},
+        showAppLabels: true,
+        showHomeDate: true,
+        showHomeTime: false,
+        showHomeContinue: true,
+        homeMastheadCollapsed: true,
+        dock: {
+            systemOrder: ["home", "apps", "notes", "ai", "settings", "trash"],
+            hiddenSystemIds: [],
+            appIds: [],
+        },
+    };
+    let getPrefsCount = 0;
+    const delayedGet = Promise.withResolvers<Response>();
+    const fetchMock: typeof fetch = (input, init) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+            return Promise.resolve(okEnvelopeResponse({ user }));
+        }
+        if (url === "/api/preferences" && init?.method === "PATCH") {
+            const body = JSON.parse(String(init.body ?? "{}")) as Record<
+                string,
+                unknown
+            >;
+            return Promise.resolve(okEnvelopeResponse({ ...cloudPrefs, ...body }));
+        }
+        if (url === "/api/preferences") {
+            getPrefsCount++;
+            if (getPrefsCount >= 2) return delayedGet.promise;
+            return Promise.resolve(okEnvelopeResponse(cloudPrefs));
+        }
+        return Promise.resolve(okEnvelopeResponse({ ok: true }));
+    };
+
+    await withMockFetch(fetchMock, async () => {
+        await withMounted(async (ctx) => {
+            writeFirstFrameOwner(globalThis.localStorage, user.id);
+            writeFirstFrameUser(globalThis.localStorage, user);
+            let latest: ReturnType<typeof useAppState> | null = null;
+            const Probe = () => {
+                latest = useAppState();
+                return createElement("div", null, latest.appearance.accent);
+            };
+            await act(async () => {
+                ctx.root.render(
+                    createElement(AppState, null, createElement(Probe)),
+                );
+                await flushMicrotasks(12);
+            });
+
+            await act(async () => {
+                await latest!.setDeviceLocalAppearanceOverride(true);
+                await flushMicrotasks(4);
+            });
+
+            // Start disabling override; GET /api/preferences stays in flight.
+            let restoreDone: Promise<void> | null = null;
+            await act(async () => {
+                restoreDone = latest!.setDeviceLocalAppearanceOverride(false);
+                await flushMicrotasks(4);
+            });
+
+            // User changes accent while cloud GET is still pending.
+            await act(async () => {
+                await latest!.setAppearance({ accent: "rose" });
+                await flushMicrotasks(4);
+            });
+            assertEquals(latest!.appearance.accent, "rose");
+
+            // Now resolve the stale cloud GET carrying accent: "teal".
+            await act(async () => {
+                delayedGet.resolve(okEnvelopeResponse(cloudPrefs));
+                await restoreDone;
+                await flushMicrotasks(8);
+            });
+            assertEquals(latest!.appearance.accent, "rose");
+        });
+    });
+});
+
+Deno.test("AppState: enabling deviceLocalAppearanceOverride prevents rejected in-flight appearance PATCH keys from resurrecting", async () => {
+    if (
+        typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
+    ) {
+        setupMockIndexedDB();
+    }
+    globalThis.localStorage.clear();
+    const user: UserDto = {
+        id: "user-race-patch",
+        username: "alice_race_patch",
+        displayName: "Alice Race Patch",
+        role: "user",
+    };
+    const cloudPrefs = {
+        defaultEngine: "bing" as const,
+        theme: "light" as const,
+        accent: "teal" as const,
+        searchShape: "rounded" as const,
+        glassIntensity: "clear" as const,
+        visualStyle: "standard" as const,
+        tabIcon: "editorial" as const,
+        searchTarget: "same" as const,
+        backgroundImage: null,
+        darkWallpaperMode: "follow" as const,
+        darkBackgroundImage: null,
+        botanicalScene: "auto" as const,
+        wallpaperPresentations: {},
+        showAppLabels: true,
+        showHomeDate: true,
+        showHomeTime: false,
+        showHomeContinue: true,
+        homeMastheadCollapsed: true,
+        dock: {
+            systemOrder: ["home", "apps", "notes", "ai", "settings", "trash"],
+            hiddenSystemIds: [],
+            appIds: [],
+        },
+    };
+    const patches: Array<Record<string, unknown>> = [];
+    const firstPatch = Promise.withResolvers<Response>();
+    const fetchMock: typeof fetch = (input, init) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+            return Promise.resolve(okEnvelopeResponse({ user }));
+        }
+        if (url === "/api/preferences" && init?.method === "PATCH") {
+            const body = JSON.parse(String(init.body ?? "{}")) as Record<
+                string,
+                unknown
+            >;
+            patches.push(body);
+            if (patches.length === 1) return firstPatch.promise;
+            return Promise.resolve(okEnvelopeResponse({ ...cloudPrefs, ...body }));
+        }
+        if (url === "/api/preferences") {
+            return Promise.resolve(okEnvelopeResponse(cloudPrefs));
+        }
+        return Promise.resolve(okEnvelopeResponse({ ok: true }));
+    };
+
+    await withMockFetch(fetchMock, async () => {
+        await withMounted(async (ctx) => {
+            writeFirstFrameOwner(globalThis.localStorage, user.id);
+            writeFirstFrameUser(globalThis.localStorage, user);
+            let latest: ReturnType<typeof useAppState> | null = null;
+            const Probe = () => {
+                latest = useAppState();
+                return createElement("div", null, latest.appearance.accent);
+            };
+            await act(async () => {
+                ctx.root.render(
+                    createElement(AppState, null, createElement(Probe)),
+                );
+                await flushMicrotasks(12);
+            });
+
+            // Start an appearance PATCH that hangs in flight.
+            let inflight: Promise<void> | null = null;
+            await act(async () => {
+                inflight = latest!.setAppearance({ accent: "rose" });
+                await flushMicrotasks(4);
+            });
+            assertEquals(patches.length, 1);
+            assertEquals(patches[0], { accent: "rose" });
+
+            // Enable device-local override while the appearance PATCH is in flight.
+            await act(async () => {
+                await latest!.setDeviceLocalAppearanceOverride(true);
+                await flushMicrotasks(4);
+            });
+
+            // Reject the in-flight PATCH; accent must NOT resurrect into pending.
+            await act(async () => {
+                firstPatch.reject(new Error("network down"));
+                await inflight!.catch(() => {});
+                await flushMicrotasks(6);
+            });
+
+            // Trigger a functional edit; PATCH must contain only defaultEngine.
+            await act(async () => {
+                await latest!.setAppearance({ engine: "google" });
+                await flushMicrotasks(6);
+            });
+            assertEquals(patches.length, 2);
+            assertEquals(patches[1], { defaultEngine: "google" });
+        });
+    });
 });

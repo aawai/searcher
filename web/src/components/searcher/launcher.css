@@ -472,7 +472,46 @@
         box-shadow: none;
     }
 }
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] {
+        .webapp-glyph {
+            corner-shape: round;
+            border-radius: var(--radius-launcher-icon);
+            transition: transform var(--vivid-motion-press) var(--ease-standard),
+                box-shadow var(--vivid-motion-press) var(--ease-standard);
+            &::after {
+                corner-shape: round;
+            }
+            &[data-fallback="true"] {
+                border: 1.5px solid var(--vivid-ink-border);
+                box-shadow: var(--icon-plate-shadow);
+                font-family: var(--font-vivid-display);
+                font-weight: 700;
+            }
+        }
+        .launcher-action-glyph {
+            border: 1.5px dashed var(--vivid-ink-border);
+            border-radius: var(--radius-launcher-icon);
+            background: var(--surface-solid);
+            box-shadow: var(--vivid-shadow-sm);
+        }
+        @media (hover: hover) {
+            .webapp-icon:hover .webapp-glyph:not(.launcher-action-glyph) {
+                transform: translate(-1px, -1px);
+                box-shadow: var(--vivid-shadow-hover-sm);
+            }
+        }
+        .webapp-icon:active .webapp-glyph:not(.launcher-action-glyph) {
+            transform: translate(2px, 2px);
+            box-shadow: none;
+        }
+    }
+}
 @media (prefers-reduced-motion: reduce) {
+    [data-visual-style="vivid"] .webapp-icon:is(:hover, :active) .webapp-glyph {
+        transform: none;
+        transition: none;
+    }
     .launcher-tile.is-folder-drop-target .launcher-folder-surface {
         transform: none;
     }

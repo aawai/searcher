@@ -82,6 +82,9 @@ const INTER_LATIN_UNICODE_RANGE =
 const INTER_LATIN_WGHT_BLOCK =
     /@font-face\s*\{[^}]*inter-latin-wght-normal\.woff2[^}]*\}/;
 
+const SPACE_GROTESK_LATIN_WGHT_BLOCK =
+    /@font-face\s*\{[^}]*space-grotesk-latin-wght-normal\.woff2[^}]*\}/;
+
 /**
  * Fontsource lists every slice as WOFF2 plus a WOFF fallback. Every browser
  * the app supports loads WOFF2, so the fallbacks would only add unused files
@@ -112,6 +115,22 @@ function woff2OnlyFontsPlugin(): Plugin {
                     .replace(
                         /\}/,
                         `  size-adjust: 97%;\n  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
+                    );
+            } else if (
+                /@fontsource-variable\/space-grotesk\/wght\.css(?:\?|$)/.test(id)
+            ) {
+                const match = next.match(SPACE_GROTESK_LATIN_WGHT_BLOCK);
+                if (!match) {
+                    throw new Error(
+                        "Expected space-grotesk-latin-wght-normal @font-face block in @fontsource-variable/space-grotesk/wght.css",
+                    );
+                }
+                next = match[0]
+                    .replace(/format\(['"]woff2-variations['"]\)/g, "format('woff2')")
+                    .replace(/unicode-range:[^;]+;/, "")
+                    .replace(
+                        /\}/,
+                        `  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
                     );
             }
             return { code: next, map: null };

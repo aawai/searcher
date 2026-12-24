@@ -817,31 +817,70 @@
 @media (forced-colors: none) {
     /* Vivid Neo-Brutalist settings chrome (orthogonal to high contrast). */
     [data-visual-style="vivid"] {
+        .window-frame[data-window-id="settings"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) .settings-layout:not([data-host-narrow="true"]) .settings-panel {
+            margin: 0;
+            border: 0;
+            border-inline-start: 1.5px solid var(--vivid-ink-border);
+            border-radius: 0;
+            box-shadow: none;
+        }
+        /* L1 static group wrapper: crisp 1.5px border, zero shadow to prevent triple-box fatigue */
         .settings-panel .settings-card.card {
-            border: 2px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-sm);
+            border: var(--vivid-frame-l1);
+            box-shadow: none;
         }
         .settings-nav-item[aria-current="page"] {
             margin-inline-end: 3px;
             margin-block-end: 2px;
         }
         .settings-shortcut-keycap {
-            background: var(--vivid-secondary);
-            color: var(--vivid-secondary-ink);
+            background: var(--surface-solid);
+            color: var(--foreground);
             border: 1.5px solid var(--vivid-ink-border);
             box-shadow: var(--shadow-kbd);
             font-weight: 700;
         }
+        .settings-preset-swatch__dot {
+            border-radius: 2px;
+            border: 1px solid var(--vivid-ink-border);
+        }
+        .settings-preset-label {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+        }
         .settings-preset-card {
-            border: 2px solid var(--vivid-ink-border);
+            position: relative;
+            border: var(--vivid-frame-l2);
             box-shadow: var(--vivid-shadow-sm);
-            transition: border-color var(--motion-fast) var(--ease-standard),
-                box-shadow var(--motion-fast) var(--ease-standard),
-                background-color var(--motion-fast) var(--ease-standard),
-                transform var(--motion-fast) var(--ease-standard);
+            transition: border-color var(--vivid-motion-press) var(--ease-standard),
+                box-shadow var(--vivid-motion-press) var(--ease-standard),
+                background-color var(--vivid-motion-press) var(--ease-standard),
+                transform var(--vivid-motion-press) var(--ease-standard);
+            @media (hover: hover) {
+                &:hover:not(:disabled) {
+                    transform: translate(-1px, -1px);
+                    box-shadow: var(--vivid-shadow-hover-sm);
+                }
+            }
             &[aria-pressed="true"] {
                 border-color: var(--vivid-ink-border);
                 box-shadow: var(--vivid-shadow-accent-sm);
+                &::after {
+                    content: "当前";
+                    position: absolute;
+                    inset-block-start: -8px;
+                    inset-inline-end: 8px;
+                    padding: 1px 5px;
+                    border-radius: 2px;
+                    border: 1.5px solid var(--vivid-ink-border);
+                    background: var(--vivid-secondary);
+                    color: var(--vivid-secondary-ink);
+                    font-family: var(--font-mono);
+                    font-size: 10px;
+                    line-height: 1.2;
+                    font-weight: 700;
+                    pointer-events: none;
+                }
             }
             &:active:not(:disabled) {
                 transform: translate(2px, 2px);
@@ -852,8 +891,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    [data-visual-style="vivid"] .settings-preset-card:active:not(:disabled) {
+    [data-visual-style="vivid"] .settings-preset-card:is(:hover, :active):not(:disabled) {
         transform: none;
+        transition: none;
     }
     .settings-layout:not([data-host-narrow="true"]) .settings-nav[data-indicator-animated="true"]::before,
     :is(.settings-nav-item, .settings-disclosure-chevron, .settings-preset-card, .wallpaper-card__menu-trigger) {

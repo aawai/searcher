@@ -1,9 +1,9 @@
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    :root:not([data-contrast="more"]):not([data-glass="off"]) .command-palette-backdrop {
+    :root:not([data-contrast="more"]):not([data-glass="off"]):not([data-visual-style="vivid"]) .command-palette-backdrop {
         -webkit-backdrop-filter: blur(4px);
         backdrop-filter: blur(4px);
     }
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .command-palette-backdrop {
+    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]):not([data-visual-style="vivid"]) .command-palette-backdrop {
         background: rgb(15 23 42 / 0.14);
         -webkit-backdrop-filter: blur(6px);
         backdrop-filter: blur(6px);
@@ -11,9 +11,12 @@
 }
 .command-palette-panel {
     width: min(calc(100vw - var(--space-6)), var(--layout-search-max));
-    max-height: min(560px, calc(100dvh - var(--space-9)));
     padding: 0;
     overflow: hidden;
+}
+.command-palette-panel .command-palette-body {
+    padding-block-end: var(--space-3);
+    scroll-padding-block-end: var(--space-3);
 }
 .command-palette-input {
     font-family: var(--font-sans);
@@ -109,16 +112,36 @@
 }
 @media (forced-colors: none) {
     [data-visual-style="vivid"] {
+        .command-palette-backdrop {
+            background: rgb(24 24 27 / 0.42);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        &[data-theme="dark"] .command-palette-backdrop {
+            background: rgb(0 0 0 / 0.68);
+        }
         .command-palette-panel {
             border: 2px solid var(--vivid-ink-border);
             box-shadow: var(--vivid-shadow-accent-lg);
         }
+        .command-palette-badge {
+            border-radius: 2px;
+            border: 1.5px solid var(--vivid-ink-border);
+            color: var(--foreground);
+            font-family: var(--font-mono);
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
         .command-palette-kbd {
-            background: var(--vivid-secondary);
-            color: var(--vivid-secondary-ink);
+            background: var(--surface-solid);
+            color: var(--foreground);
             border: 1.5px solid var(--vivid-ink-border);
             box-shadow: var(--shadow-kbd);
             font-weight: 700;
+        }
+        .command-palette-option[data-highlighted] .command-palette-kbd {
+            background: var(--vivid-secondary);
+            color: var(--vivid-secondary-ink);
         }
         .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
             border: 1.5px solid var(--vivid-ink-border);

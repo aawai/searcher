@@ -549,3 +549,171 @@ Deno.test("DockProvider: pre-confirm GET does not persist dock-prefs snapshot wh
         });
     }
 });
+
+Deno.test("DockProvider: deviceLocalOverride keeps dock changes local, skips server overwrite on refresh, and restores cloud when turned off", async () => {
+    if (
+        typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
+    ) {
+        setupMockIndexedDB();
+    }
+    const userId = "user-dock-device-local";
+    const patchBodies: string[] = [];
+    const cloudDock = {
+        ...DEFAULT_DOCK_PREFERENCES,
+        appIds: ["cloud-app"],
+    };
+    const fetchMock: typeof fetch = (input, init) => {
+        const url = String(input);
+        if (url.includes("/api/preferences") && init?.method === "PATCH") {
+            patchBodies.push(String(init.body ?? ""));
+            return Promise.resolve(okEnvelopeResponse({ dock: cloudDock }));
+        }
+        if (url.includes("/api/webapps")) {
+            return Promise.resolve(okEnvelopeResponse([]));
+        }
+        return Promise.resolve(okEnvelopeResponse({ dock: cloudDock }));
+    };
+
+    await withMockFetch(fetchMock, async () => {
+        await withMounted(async (ctx) => {
+            let latest: DockContextValue | null = null;
+            const renderWithOverride = (deviceLocalOverride: boolean) =>
+                act(async () => {
+                    ctx.root.render(
+                        <DockProviderSession
+                            userId={userId}
+                            deviceLocalOverride={deviceLocalOverride}
+                        >
+                            <Harness onDock={(d) => {
+                                latest = d;
+                            }} />
+                        </DockProviderSession>,
+                    );
+                    await flushMicrotasks(10);
+                });
+
+            await renderWithOverride(true);
+            // Server dock must not overwrite local dock while override is active.
+            assertEquals(latest!.preferences.appIds, []);
+
+            // Local pin persists to local snapshot with zero PATCH calls.
+            await act(async () => {
+                await latest!.setPinned("local-app", true);
+                await flushMicrotasks(8);
+            });
+            assertEquals(latest!.preferences.appIds, ["local-app"]);
+            assertEquals(patchBodies.length, 0);
+            assertEquals(
+                (await readSnapshot<PreferencesDto["dock"]>(
+                    userId,
+                    "dock-prefs",
+                ))?.appIds,
+                ["local-app"],
+            );
+
+            // Disabling override pulls cloud dock and restores local snapshot.
+            await renderWithOverride(false);
+            await act(async () => {
+                await flushMicrotasks(10);
+            });
+            assertEquals(latest!.preferences.appIds, ["cloud-app"]);
+            assertEquals(patchBodies.length, 0);
+            assertEquals(
+                (await readSnapshot<PreferencesDto["dock"]>(
+                    userId,
+                    "dock-prefs",
+                ))?.appIds,
+                ["cloud-app"],
+            );
+        });
+    });
+});
+
+Deno.test("DockProvider: in-flight cloud PATCH resolving after enabling deviceLocalOverride does not clobber local dock edits", async () => {
+    if (
+        typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
+    ) {
+        setupMockIndexedDB();
+    }
+    const userId = "user-dock-inflight-race";
+    const initialDock = { ...DEFAULT_DOCK_PREFERENCES, appIds: [] };
+    const staleServerDock = {
+        ...DEFAULT_DOCK_PREFERENCES,
+        appIds: ["stale-server-app"],
+    };
+    const delayedPatch = Promise.withResolvers<Response>();
+    let patchCount = 0;
+    const fetchMock: typeof fetch = (input, init) => {
+        const url = String(input);
+        if (url.includes("/api/preferences") && init?.method === "PATCH") {
+            patchCount++;
+            return delayedPatch.promise;
+        }
+        if (url.includes("/api/webapps")) {
+            return Promise.resolve(okEnvelopeResponse([]));
+        }
+        return Promise.resolve(okEnvelopeResponse({ dock: initialDock }));
+    };
+
+    await withMockFetch(fetchMock, async () => {
+        await withMounted(async (ctx) => {
+            let latest: DockContextValue | null = null;
+            const renderWithOverride = (deviceLocalOverride: boolean) =>
+                act(async () => {
+                    ctx.root.render(
+                        <DockProviderSession
+                            userId={userId}
+                            deviceLocalOverride={deviceLocalOverride}
+                        >
+                            <Harness onDock={(d) => {
+                                latest = d;
+                            }} />
+                        </DockProviderSession>,
+                    );
+                    await flushMicrotasks(10);
+                });
+
+            await renderWithOverride(false);
+
+            // Start a cloud PATCH that stays in flight.
+            let inflight: Promise<void> | null = null;
+            await act(async () => {
+                inflight = latest!.setPinned("stale-server-app", true);
+                await flushMicrotasks(4);
+            });
+            assertEquals(patchCount, 1);
+
+            // Flip deviceLocalOverride on and make a local edit before PATCH resolves.
+            await renderWithOverride(true);
+            await act(async () => {
+                await latest!.setPinned("local-override-app", true);
+                await flushMicrotasks(6);
+            });
+            assertEquals(latest!.preferences.appIds, [
+                "stale-server-app",
+                "local-override-app",
+            ]);
+            assertEquals(patchCount, 1);
+
+            // Now resolve the stale PATCH; local state & snapshot must remain intact.
+            await act(async () => {
+                delayedPatch.resolve(
+                    okEnvelopeResponse({ dock: staleServerDock }),
+                );
+                await inflight;
+                await flushMicrotasks(8);
+            });
+            assertEquals(latest!.preferences.appIds, [
+                "stale-server-app",
+                "local-override-app",
+            ]);
+            assertEquals(
+                (await readSnapshot<PreferencesDto["dock"]>(
+                    userId,
+                    "dock-prefs",
+                ))?.appIds,
+                ["stale-server-app", "local-override-app"],
+            );
+        });
+    });
+});
