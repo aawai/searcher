@@ -54,14 +54,45 @@ export const DEFAULT_ACCENT: AccentPreference = "wallpaper";
 export const DEFAULT_GUEST_ACCENT: AccentPreference = "wallpaper";
 export const DEFAULT_BOTANICAL_SCENE: BotanicalSpecies = "auto";
 
-/** 视觉风格偏好：标准极简（默认）或鲜明撞色。 */
-export const VISUAL_STYLE_IDS = ["standard", "vivid"] as const;
+/** 视觉风格偏好：四象限体系（标准通透 / 鲜明撞色 / 静谧暗房 / 复古掌机）。 */
+export const VISUAL_STYLE_IDS = [
+    "standard",
+    "vivid",
+    "nocturne",
+    "retro",
+] as const;
 export type VisualStyle = (typeof VISUAL_STYLE_IDS)[number];
 export const DEFAULT_VISUAL_STYLE: VisualStyle = "standard";
 
-export function normalizeVisualStyle(raw: unknown): VisualStyle {
-    return raw === "vivid" ? "vivid" : DEFAULT_VISUAL_STYLE;
+export function isVisualStyle(raw: unknown): raw is VisualStyle {
+    return typeof raw === "string" &&
+        (VISUAL_STYLE_IDS as readonly string[]).includes(raw);
 }
+
+export function normalizeVisualStyle(raw: unknown): VisualStyle {
+    return isVisualStyle(raw) ? raw : DEFAULT_VISUAL_STYLE;
+}
+
+/** 实色零模糊视觉风格（强制禁用 backdrop-filter 与通透玻璃开关）。 */
+export function isOpaqueVisualStyle(style: VisualStyle): boolean {
+    return style === "vivid" || style === "retro";
+}
+
+/** Phase 2 首页 WebGPU 插画可插拔后处理着装标识。 */
+export type SceneDressId =
+    | "natural"
+    | "risograph"
+    | "film-nocturne"
+    | "hd2d-pixel";
+
+export const VISUAL_STYLE_SCENE_DRESS: Readonly<
+    Record<VisualStyle, SceneDressId>
+> = {
+    standard: "natural",
+    vivid: "risograph",
+    nocturne: "film-nocturne",
+    retro: "hd2d-pixel",
+};
 
 /** 玻璃效果档位：驱动 Material 与 Floating 表面的 fill、blur、edge。 */
 export const GLASS_INTENSITIES = ["off", "soft", "regular", "clear"] as const;

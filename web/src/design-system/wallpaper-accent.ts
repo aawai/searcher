@@ -94,12 +94,14 @@ const SURFACES = {
         background: [0xf4, 0xf4, 0xf6],
         surface: [0xff, 0xff, 0xff],
         surfaceSoft: [0xec, 0xec, 0xef],
+        tintedSurface: [0xf3, 0xf1, 0xe4],
         softMix: 0.09,
     },
     dark: {
         background: [0x0b, 0x0c, 0x10],
         surface: [0x16, 0x17, 0x1d],
         surfaceSoft: [0x22, 0x23, 0x2b],
+        tintedSurface: [0x1d, 0x26, 0x49],
         softMix: 0.13,
     },
 } as const satisfies Record<
@@ -108,6 +110,7 @@ const SURFACES = {
         background: Rgb;
         surface: Rgb;
         surfaceSoft: Rgb;
+        tintedSurface: Rgb;
         softMix: number;
     }
 >;
@@ -621,7 +624,8 @@ export function accentContrast(
     theme: "light" | "dark",
     palette: AccentPalette,
 ): AccentContrast[] {
-    const { background, surface, surfaceSoft, softMix } = SURFACES[theme];
+    const { background, surface, surfaceSoft, tintedSurface, softMix } =
+        SURFACES[theme];
     const accent = rgb(palette.accent);
     const foreground = rgb(palette.foreground);
     const pairs: [string, Rgb, Rgb, number][] = [
@@ -630,6 +634,13 @@ export function accentContrast(
             "强调色文字 / 浅底",
             accent,
             mix(accent, softMix, surface),
+            TEXT_CONTRAST,
+        ],
+        ["强调色文字 / 主题表面", accent, tintedSurface, TEXT_CONTRAST],
+        [
+            "强调色文字 / 主题浅底",
+            accent,
+            mix(accent, softMix, tintedSurface),
             TEXT_CONTRAST,
         ],
         ["前景 / 强调色", foreground, accent, TEXT_CONTRAST],

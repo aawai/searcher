@@ -1,21 +1,22 @@
 import { assert, assertEquals } from "@std/assert";
 import { Window } from "happy-dom";
-import { declarationsFrom } from "../design-system/test-helpers.ts";
-import { syncThemeColor, THEME_BACKGROUND_COLORS } from "./theme-color.ts";
+import { declarationsFrom, tokensCss } from "../design-system/test-helpers.ts";
+import {
+    syncThemeColor,
+    THEME_BACKGROUND_COLORS,
+    VISUAL_STYLE_BACKGROUND_COLORS,
+} from "./theme-color.ts";
 
 const publicDir = new URL("../../public/", import.meta.url);
 const manifest = JSON.parse(
     await Deno.readTextFile(new URL("manifest.webmanifest", publicDir)),
-);
-const tokens = await Deno.readTextFile(
-    new URL("../design-system/tokens.css", import.meta.url),
 );
 const indexHtml = await Deno.readTextFile(
     new URL("../../index.html", import.meta.url),
 );
 
 function background(selector: string): string {
-    const value = declarationsFrom(tokens, selector).get("--background");
+    const value = declarationsFrom(tokensCss, selector).get("--background");
     assert(value, `${selector} --background`);
     return value.trim();
 }
@@ -106,6 +107,22 @@ Deno.test("theme-color: lookup table matches tokens.css, collapses to single med
         "high-contrast-dark": background(
             '[data-theme="dark"][data-contrast="more"]',
         ),
+    });
+    assertEquals(VISUAL_STYLE_BACKGROUND_COLORS.standard, {
+        light: background(":root"),
+        dark: background('[data-theme="dark"]'),
+    });
+    assertEquals(VISUAL_STYLE_BACKGROUND_COLORS.vivid, {
+        light: background('[data-visual-style="vivid"]'),
+        dark: background('[data-theme="dark"][data-visual-style="vivid"]'),
+    });
+    assertEquals(VISUAL_STYLE_BACKGROUND_COLORS.nocturne, {
+        light: background('[data-visual-style="nocturne"]'),
+        dark: background('[data-theme="dark"][data-visual-style="nocturne"]'),
+    });
+    assertEquals(VISUAL_STYLE_BACKGROUND_COLORS.retro, {
+        light: background('[data-visual-style="retro"]'),
+        dark: background('[data-theme="dark"][data-visual-style="retro"]'),
     });
 
     const prevDocument = globalThis.document;
@@ -210,6 +227,34 @@ Deno.test("theme-color: lookup table matches tokens.css, collapses to single med
         syncThemeColor(root);
         assertEquals(computedStyleCalls, 0);
         assertEquals(readMetas().map((m) => m.content), ["#000000"]);
+
+        // Four-quadrant visual styles map to exact page backgrounds with zero getComputedStyle calls
+        delete root.dataset.contrast;
+        for (
+            const [style, expectedLight, expectedDark] of [
+                ["vivid", "#F5F5F3", "#0E0F13"],
+                ["nocturne", "#EFECE6", "#12100F"],
+                ["retro", "#E7E5D5", "#11162B"],
+            ] as const
+        ) {
+            root.dataset.visualStyle = style;
+            syncThemeColor(root, { scheme: "light", highContrast: false });
+            assertEquals(readMetas().map((m) => m.content), [expectedLight]);
+            syncThemeColor(root, { scheme: "dark", highContrast: false });
+            assertEquals(readMetas().map((m) => m.content), [expectedDark]);
+            syncThemeColor(root, { scheme: "light", highContrast: true });
+            assertEquals(readMetas().map((m) => m.content), ["#FFFFFF"]);
+            syncThemeColor(root, { scheme: "dark", highContrast: true });
+            assertEquals(readMetas().map((m) => m.content), ["#000000"]);
+        }
+        delete root.dataset.visualStyle;
+        syncThemeColor(
+            root,
+            { scheme: "dark", highContrast: false },
+            { visualStyle: "retro" },
+        );
+        assertEquals(readMetas().map((m) => m.content), ["#11162B"]);
+        assertEquals(computedStyleCalls, 0);
     } finally {
         win.close();
         globalThis.document = prevDocument;

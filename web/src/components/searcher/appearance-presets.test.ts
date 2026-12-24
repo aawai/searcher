@@ -7,15 +7,16 @@ import {
 } from "./appearance-presets.ts";
 
 Deno.test("appearance presets are orthogonal to theme/shape/darkWallpaperMode and mutually exclusive", () => {
-    const [xuan, vivid, porcelain, solid] = APPEARANCE_PRESETS;
+    const [xuan, vivid, nocturne, retro] = APPEARANCE_PRESETS;
+    assertEquals(APPEARANCE_PRESETS.length, 4);
     assertEquals(xuan.id, "xuan-ink");
     assertEquals(xuan.label, "水墨节气");
     assertEquals(vivid.id, "vivid-contrast");
     assertEquals(vivid.label, "鲜明撞色");
-    assertEquals(porcelain.id, "cold-porcelain");
-    assertEquals(porcelain.label, "极简冷瓷");
-    assertEquals(solid.id, "pure-solid");
-    assertEquals(solid.label, "纯粹实色");
+    assertEquals(nocturne.id, "film-nocturne");
+    assertEquals(nocturne.label, "静谧暗房");
+    assertEquals(retro.id, "retro-handheld");
+    assertEquals(retro.label, "复古掌机");
 
     // Default state (theme: "system") matches xuan-ink
     assertEquals(
@@ -48,21 +49,31 @@ Deno.test("appearance presets are orthogonal to theme/shape/darkWallpaperMode an
     );
     assertEquals(
         matchAppearancePreset({
-            accent: "mono",
-            botanicalScene: null,
+            accent: "orange",
+            botanicalScene: "ginkgo",
             glassIntensity: "clear",
-            visualStyle: "standard",
+            visualStyle: "nocturne",
         }),
-        "cold-porcelain",
+        "film-nocturne",
+    );
+    // Any non-null botanical species still matches film-nocturne
+    assertEquals(
+        matchAppearancePreset({
+            accent: "orange",
+            botanicalScene: "plum",
+            glassIntensity: "clear",
+            visualStyle: "nocturne",
+        }),
+        "film-nocturne",
     );
     assertEquals(
         matchAppearancePreset({
-            accent: "wallpaper",
+            accent: "teal",
             botanicalScene: null,
-            glassIntensity: "off",
-            visualStyle: "standard",
+            glassIntensity: "clear",
+            visualStyle: "retro",
         }),
-        "pure-solid",
+        "retro-handheld",
     );
 
     // Every preset matches its own fields and no other
@@ -98,10 +109,19 @@ Deno.test("appearance presets are orthogonal to theme/shape/darkWallpaperMode an
         }),
         null,
     );
+    assertEquals(
+        matchAppearancePreset({
+            accent: "mono",
+            botanicalScene: null,
+            glassIntensity: "clear",
+            visualStyle: "standard",
+        }),
+        null,
+    );
 });
 
-Deno.test("appearance presets expose scheme-aware ink-blue swatches", () => {
-    const [xuan, vivid, porcelain, solid] = APPEARANCE_PRESETS;
+Deno.test("appearance presets expose scheme-aware quadrant swatches", () => {
+    const [xuan, vivid, nocturne, retro] = APPEARANCE_PRESETS;
     assertEquals(xuan.swatches.light.accent, "#25589B");
     assertEquals(xuan.swatches.dark.accent, "#78B1F2");
     assertEquals(vivid.swatches.light.accent, "#BE123C");
@@ -109,14 +129,18 @@ Deno.test("appearance presets expose scheme-aware ink-blue swatches", () => {
     assertEquals(vivid.swatches.dark.accent, "#FB7185");
     assertEquals(vivid.swatches.dark.secondary, "#F59E0B");
     assertEquals(vivid.subtitle, "硬边 · 双墨 · 复古印刷");
-    assertEquals(porcelain.swatches.light.accent, "#27272A");
-    assertEquals(porcelain.swatches.dark.accent, "#E4E4E7");
-    assertEquals(solid.swatches.light.accent, "#25589B");
-    assertEquals(solid.swatches.dark.accent, "#78B1F2");
+    assertEquals(nocturne.swatches.light.canvas, "#EFECE6");
+    assertEquals(nocturne.swatches.light.accent, "#A8521E");
+    assertEquals(nocturne.swatches.dark.canvas, "#12100F");
+    assertEquals(nocturne.swatches.dark.accent, "#E5985A");
+    assertEquals(retro.swatches.light.canvas, "#E7E5D5");
+    assertEquals(retro.swatches.light.accent, "#0E665E");
+    assertEquals(retro.swatches.dark.canvas, "#11162B");
+    assertEquals(retro.swatches.dark.accent, "#47D6C3");
 });
 
-Deno.test("applyAppearancePresetPatch preserves botanical species for xuan-ink and never touches theme/shape/wallpapers", () => {
-    const [xuan, vivid, porcelain, solid] = APPEARANCE_PRESETS;
+Deno.test("applyAppearancePresetPatch preserves botanical species for flora presets and never touches theme/shape/wallpapers", () => {
+    const [xuan, vivid, nocturne, retro] = APPEARANCE_PRESETS;
 
     assertEquals(
         applyAppearancePresetPatch(xuan, { botanicalScene: "plum" }),
@@ -146,21 +170,30 @@ Deno.test("applyAppearancePresetPatch preserves botanical species for xuan-ink a
         },
     );
     assertEquals(
-        applyAppearancePresetPatch(porcelain, { botanicalScene: "plum" }),
+        applyAppearancePresetPatch(nocturne, { botanicalScene: null }),
         {
-            accent: "mono",
-            botanicalScene: null,
+            accent: "orange",
+            botanicalScene: "ginkgo",
             glassIntensity: "clear",
-            visualStyle: "standard",
+            visualStyle: "nocturne",
         },
     );
     assertEquals(
-        applyAppearancePresetPatch(solid, { botanicalScene: "ginkgo" }),
+        applyAppearancePresetPatch(nocturne, { botanicalScene: "plum" }),
         {
-            accent: "wallpaper",
+            accent: "orange",
+            botanicalScene: "plum",
+            glassIntensity: "clear",
+            visualStyle: "nocturne",
+        },
+    );
+    assertEquals(
+        applyAppearancePresetPatch(retro, { botanicalScene: "ginkgo" }),
+        {
+            accent: "teal",
             botanicalScene: null,
-            glassIntensity: "off",
-            visualStyle: "standard",
+            glassIntensity: "clear",
+            visualStyle: "retro",
         },
     );
 

@@ -5,6 +5,7 @@ import {
     type AccentPreference,
     type DarkWallpaperMode,
     normalizeDarkWallpaperMode,
+    normalizeVisualStyle,
     type ThemeId,
 } from "@shared/contracts.ts";
 import type { BotanicalSpecies } from "@shared/wallpaper.ts";
@@ -77,8 +78,10 @@ const MODE_CHOICES = [
 ] as const;
 
 const VISUAL_STYLE_CHOICES = [
-    ["standard", "标准"],
-    ["vivid", "鲜明撞色"],
+    ["standard", "标准", "标准"],
+    ["vivid", "撞色", "鲜明撞色"],
+    ["nocturne", "暗房", "静谧暗房"],
+    ["retro", "掌机", "复古掌机"],
 ] as const;
 
 export default function AppearancePickerBody({
@@ -318,23 +321,26 @@ export default function AppearancePickerBody({
                             className="appearance-picker-mode appearance-picker-style"
                             value={visualStyle}
                             onValueChange={(next) => {
-                                const targetStyle: VisualStyle =
-                                    next === "vivid" ? "vivid" : "standard";
+                                const targetStyle = normalizeVisualStyle(next);
                                 if (targetStyle !== visualStyle) {
                                     onVisualStyleChange(targetStyle);
                                 }
                             }}
                             aria-label="视觉风格"
                         >
-                            {VISUAL_STYLE_CHOICES.map(([id, label]) => (
-                                <RadioGroupItem
-                                    key={id}
-                                    value={id}
-                                    data-picker-style={id}
-                                >
-                                    <span>{label}</span>
-                                </RadioGroupItem>
-                            ))}
+                            {VISUAL_STYLE_CHOICES.map(
+                                ([id, shortLabel, fullLabel]) => (
+                                    <RadioGroupItem
+                                        key={id}
+                                        value={id}
+                                        data-picker-style={id}
+                                        aria-label={fullLabel}
+                                        title={fullLabel}
+                                    >
+                                        <span>{shortLabel}</span>
+                                    </RadioGroupItem>
+                                ),
+                            )}
                         </RadioGroup>
                     </section>
                     <section className="appearance-picker-section">

@@ -133,7 +133,9 @@ export const preferences = sqliteTable("preferences", {
     ),
     check(
         "preferences_visual_style_check",
-        sql`${t.visualStyle} in ('standard','vivid')`,
+        sql`${t.visualStyle} in (${
+            sql.raw(VISUAL_STYLE_IDS.map((id) => `'${id}'`).join(","))
+        })`,
     ),
     check(
         "preferences_tab_icon_check",

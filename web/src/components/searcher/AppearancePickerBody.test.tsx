@@ -275,7 +275,7 @@ Deno.test("AppearancePickerBody hides dark wallpaper strategy without wallpaper 
     );
 });
 
-Deno.test("AppearancePickerBody supports orthogonal visual styles (standard / vivid) and independent high-contrast toggle", async () => {
+Deno.test("AppearancePickerBody supports four orthogonal visual styles and independent high-contrast toggle", async () => {
     await withSafeDispatchEvent(() =>
         withUi(async ({ document, render, actFlush }) => {
             const themes: ThemeId[] = [];
@@ -294,9 +294,21 @@ Deno.test("AppearancePickerBody supports orthogonal visual styles (standard / vi
             const styleOptions = document.body.querySelectorAll<HTMLElement>(
                 "[data-picker-style]",
             );
-            assertEquals(styleOptions.length, 2);
+            assertEquals(styleOptions.length, 4);
+            assertEquals(
+                [...styleOptions].map((el) =>
+                    el.getAttribute("data-picker-style")
+                ),
+                ["standard", "vivid", "nocturne", "retro"],
+            );
+            assertEquals(
+                [...styleOptions].map((el) => el.getAttribute("aria-label")),
+                ["标准", "鲜明撞色", "静谧暗房", "复古掌机"],
+            );
             assertEquals(styleOptions[0].getAttribute("aria-checked"), "false");
             assertEquals(styleOptions[1].getAttribute("aria-checked"), "true");
+            assertEquals(styleOptions[2].getAttribute("aria-checked"), "false");
+            assertEquals(styleOptions[3].getAttribute("aria-checked"), "false");
 
             const contrastBtn = document.body.querySelector<HTMLElement>(
                 "[data-picker-high-contrast]",
@@ -321,13 +333,19 @@ Deno.test("AppearancePickerBody supports orthogonal visual styles (standard / vi
             }, 10);
             // Switching visual style never modifies theme / high contrast
             await actFlush(() => {
+                styleOptions[2].click();
+            }, 10);
+            await actFlush(() => {
+                styleOptions[3].click();
+            }, 10);
+            await actFlush(() => {
                 styleOptions[0].click();
             }, 10);
             assertEquals(themes, [
                 "high-contrast-light",
                 "system",
             ]);
-            assertEquals(styles, ["standard"]);
+            assertEquals(styles, ["nocturne", "retro", "standard"]);
 
             // Turning high contrast on from system preserves vivid style and returns to system on toggle off
             themes.length = 0;

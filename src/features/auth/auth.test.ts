@@ -7,7 +7,7 @@ import { Routes } from "@internal/hono/routes.ts";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
 import type { UserDto } from "@shared/contracts.ts";
 import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
-import { sessions, users } from "../../db/schema.ts";
+import { preferences, sessions, users } from "../../db/schema.ts";
 import type { AppEnv } from "../../serve/env.ts";
 import {
     cookieHeader,
@@ -544,6 +544,29 @@ Deno.test("auth contract: register rejects invalid initialPreferences values", a
                 },
             });
             assertEquals(res.status, STATUS_CODE.BadRequest);
+        }
+    });
+});
+
+Deno.test("auth contract: register accepts nocturne and retro initialPreferences.visualStyle", async () => {
+    await withAuthTestApp(async ({ store, request }) => {
+        for (const [idx, visualStyle] of (["nocturne", "retro"] as const).entries()) {
+            const regRes = await request("/api/auth/register", {
+                method: "POST",
+                body: {
+                    username: `quadrant_style_${idx}`,
+                    displayName: `Quadrant ${visualStyle}`,
+                    password: TEST_PASSWORD,
+                    initialPreferences: { visualStyle },
+                },
+            });
+            const data = await expectOk<{ user: UserDto }>(regRes);
+            const [row] = await store.run((db) =>
+                db.select({ visualStyle: preferences.visualStyle })
+                    .from(preferences)
+                    .where(eq(preferences.userId, data.user.id))
+            );
+            assertEquals(row?.visualStyle, visualStyle);
         }
     });
 });

@@ -38,6 +38,8 @@
     "imports": {
         "@fontsource-variable/inter": "npm:@fontsource-variable/inter@^5.3.2",
         "@fontsource-variable/space-grotesk": "npm:@fontsource-variable/space-grotesk@^5.3.1",
+        "@fontsource-variable/newsreader": "npm:@fontsource-variable/newsreader@^5.3.1",
+        "@fontsource/silkscreen": "npm:@fontsource/silkscreen@^5.3.1",
         "@fontsource/noto-serif-sc": "npm:@fontsource/noto-serif-sc@^5.3.1",
         "@internal/": "./src/internal/",
         "icojs": "npm:icojs@0.20.1",

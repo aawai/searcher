@@ -1538,10 +1538,54 @@
             backdrop-filter: none;
         }
     }
+    [data-visual-style="retro"] {
+        .page-shell .page-header .page-title {
+            font-family: var(--font-retro-display);
+            font-weight: 700;
+            letter-spacing: 0.01em;
+        }
+        .settings-group-title {
+            font-family: var(--font-retro-display);
+            font-weight: 700;
+            letter-spacing: 0.04em;
+        }
+        .accent-swatch-color,
+        .appearance-picker-chip-dot {
+            border-radius: 0;
+            border: 1.5px solid var(--retro-ink-border);
+        }
+        [data-slot="radio-group"][data-variant="swatch"] .radio-item[data-checked]::after,
+        [data-slot="radio-group"][data-variant="swatch"] .radio-item[data-checked] .accent-swatch-color {
+            border-radius: 0;
+        }
+        .appearance-picker-contrast-btn {
+            border: 2px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: var(--retro-bevel-raised), var(--retro-shadow-sm);
+            transition: background var(--retro-motion-press) var(--retro-ease-step),
+                transform var(--retro-motion-press) var(--retro-ease-step),
+                box-shadow var(--retro-motion-press) var(--retro-ease-step);
+            &:active:not(:disabled) {
+                transform: translate(1px, 1px);
+                box-shadow: var(--retro-bevel-pressed);
+            }
+        }
+        :is(.status-banner[data-presentation="floating"], .undo-toast) {
+            border-radius: 0;
+            border: 2px solid var(--retro-ink-border);
+            box-shadow: var(--retro-frame-double), var(--retro-shadow-md);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
     [data-visual-style="vivid"] .appearance-picker-contrast-btn:is(:hover, :active) {
+        transform: none;
+        transition: none;
+    }
+    [data-visual-style="retro"] .appearance-picker-contrast-btn:is(:hover, :active) {
         transform: none;
         transition: none;
     }

@@ -44,8 +44,10 @@
     "npm:@dnd-kit/utilities@3.2.2": "3.2.2_react@19.1.1",
     "npm:@firecrawl/anydoc-wasm@0.2.5": "0.2.5",
     "npm:@fontsource-variable/inter@^5.3.2": "5.3.2",
+    "npm:@fontsource-variable/newsreader@^5.3.1": "5.3.1",
     "npm:@fontsource-variable/space-grotesk@^5.3.1": "5.3.1",
     "npm:@fontsource/noto-serif-sc@^5.3.1": "5.3.1",
+    "npm:@fontsource/silkscreen@^5.3.1": "5.3.1",
     "npm:@milkdown/core@7.22.2": "7.22.2",
     "npm:@milkdown/ctx@7.22.2": "7.22.2",
     "npm:@milkdown/plugin-history@7.22.2": "7.22.2",
@@ -867,11 +869,17 @@
     "@fontsource-variable/inter@5.3.2": {
       "integrity": "sha512-uCZvVMkXSHx/ZIfx4ahVFFH1iyI+Lm2utPI5X12NXXfoAjWBm50tC6N9clm5vBrAl0Fm0sa5Vrnr1qYGcEs67A=="
     },
+    "@fontsource-variable/newsreader@5.3.1": {
+      "integrity": "sha512-4Q0C5ZKVhL2s6H89ZGsbqdSkA7mc4mcbjw1281TLggSU5ukNrCmF4Ut+4FQmirV/uXzqJ8bw68oe6xRs+tDf3A=="
+    },
     "@fontsource-variable/space-grotesk@5.3.1": {
       "integrity": "sha512-GhwnT6YFaclGwj/9pICM7l1TIXxlV1SH4m2hc0dFkkrmonervA/Hl88sMblYVYMFxfDVLaUQ7Hr4xw8lqM4+Dg=="
     },
     "@fontsource/noto-serif-sc@5.3.1": {
       "integrity": "sha512-nIK2HyNGcUi2TGwIfrk2MItkh0O3Y5+TI8iPfPSzoNY6uyXYfQ9qqch8czk3aa1VhV4EU52uwCYCe1UDKJELpg=="
+    },
+    "@fontsource/silkscreen@5.3.1": {
+      "integrity": "sha512-NsQhXTDd00V2kmK4QdQs5SQBg6zM2aUM67yp5V2fBAiE95yYO5yR7WMJj7rC/N5tyCesZdzJBzWvcQcgvxFGXw=="
     },
     "@hono/node-server@2.1.1_hono@4.13.1": {
       "integrity": "sha512-ELuehkj5VCBdgEw9zs+ivkKwyzzUCSQuE96YmiPvn1ECBoZCczbFXJLeEGMTYjphP6gydh4pHMqEYPVMYUVgQg==",
@@ -5761,8 +5769,10 @@
       "npm:@dnd-kit/utilities@3.2.2",
       "npm:@firecrawl/anydoc-wasm@0.2.5",
       "npm:@fontsource-variable/inter@^5.3.2",
+      "npm:@fontsource-variable/newsreader@^5.3.1",
       "npm:@fontsource-variable/space-grotesk@^5.3.1",
       "npm:@fontsource/noto-serif-sc@^5.3.1",
+      "npm:@fontsource/silkscreen@^5.3.1",
       "npm:@milkdown/core@7.22.2",
       "npm:@milkdown/ctx@7.22.2",
       "npm:@milkdown/plugin-history@7.22.2",

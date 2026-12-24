@@ -409,6 +409,40 @@
             }
         }
     }
+    [data-visual-style="retro"] {
+        .dock-bar {
+            border-radius: var(--shape-dock-radius);
+            border: 2px solid var(--retro-ink-border);
+            box-shadow: var(--retro-frame-double), var(--retro-shadow-md);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        .dock-ball {
+            border-radius: 0;
+            border: 2px solid var(--retro-ink-border);
+            box-shadow: var(--retro-bevel-raised), var(--retro-shadow-md);
+        }
+        .dock-item {
+            border-radius: 0;
+            transition: transform var(--retro-motion-press) var(--retro-ease-step),
+                box-shadow var(--retro-motion-press) var(--retro-ease-step),
+                background var(--retro-motion-press) var(--retro-ease-step);
+        }
+        .dock-item[data-active="true"] {
+            border: 1.5px solid var(--retro-ink-border);
+            box-shadow: var(--retro-bevel-accent-raised), var(--retro-shadow-sm);
+            &::after {
+                opacity: 0;
+            }
+        }
+        .dock-item:active {
+            transform: translate(1px, 1px);
+            box-shadow: var(--retro-bevel-pressed);
+            & > :is(svg, .dock-glyph) {
+                transform: none;
+            }
+        }
+    }
     @media (hover: hover) {
         :root:not([data-theme="dark"]):not([data-contrast="more"]) .dock-item--system:not([data-active="true"]):hover,
         [data-theme="dark"]:not([data-contrast="more"]) .dock-item:not([data-active="true"]):hover {
@@ -526,6 +560,10 @@
 }
 @media (prefers-reduced-motion: reduce) {
     [data-visual-style="vivid"] .dock-item:is(:hover, :active) {
+        transform: none;
+        transition: none;
+    }
+    [data-visual-style="retro"] .dock-item:is(:hover, :active) {
         transform: none;
         transition: none;
     }

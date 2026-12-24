@@ -392,3 +392,52 @@ Deno.test("accent guards ignore braces and semicolons inside CSS string literals
     assertEquals(checkSemanticAccentMismatch(cssFiles), []);
     assertEquals(checkAccentOnNeutralSurface(cssFiles), []);
 });
+
+Deno.test("design-system/themes/*.css: supports undefined-token merge, raw-mix allowlist, and per-style neutral surface rules", () => {
+    const cssFiles = [
+        {
+            file: "web/src/design-system/themes/nocturne.css",
+            content: `
+                [data-visual-style="nocturne"] {
+                    --nocturne-rim: color-mix(in srgb, var(--accent) 12%, transparent);
+                    --surface-user-note: var(--accent);
+                }
+            `,
+        },
+        {
+            file: "web/src/design-system/themes/retro.css",
+            content: `
+                [data-visual-style="retro"] {
+                    --retro-rim: color-mix(in srgb, var(--accent) 16%, transparent);
+                    --surface-user-note: var(--accent);
+                    --surface-code-well: color-mix(in srgb, var(--accent) 4%, #141B36);
+                }
+            `,
+        },
+        {
+            file: "web/src/features/demo/demo.css",
+            content: `.demo { border-color: var(--nocturne-rim); }`,
+        },
+    ];
+    const mergedTokens = ":root { --accent: #1d4ed8; }\n" +
+        cssFiles[0].content + "\n" + cssFiles[1].content;
+    assertEquals(
+        checkRuleC_UndefinedCssTokens(cssFiles, mergedTokens),
+        [],
+    );
+    assertEquals(checkAccentRawMix(cssFiles), []);
+
+    const neutralViolations = checkAccentOnNeutralSurface(cssFiles);
+    assertEquals(neutralViolations.length, 2);
+    assertEquals(
+        neutralViolations.map((v) => v.file),
+        [
+            "web/src/design-system/themes/nocturne.css",
+            "web/src/design-system/themes/retro.css",
+        ],
+    );
+    assertEquals(
+        neutralViolations.map((v) => v.snippet.split(":")[0].trim()),
+        ["--surface-user-note", "--surface-code-well"],
+    );
+});

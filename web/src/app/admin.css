@@ -397,6 +397,92 @@
             color: var(--vivid-secondary-ink);
         }
     }
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+        .admin-pill,
+        .admin-panel-meta:not(:has(.admin-pill)) {
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.05em;
+        }
+    }
+    [data-visual-style="retro"] {
+        .admin-sidebar {
+            border-inline-end: 2px solid var(--retro-ink-border);
+        }
+        :is(.admin-sidebar-title, .admin-panel-title) {
+            font-family: var(--font-retro-display);
+            font-weight: 700;
+            letter-spacing: 0.01em;
+        }
+        :is(.admin-kpi-value, .admin-kpi-dual-value) {
+            font-family: var(--font-retro-display);
+            font-weight: 400;
+            font-variant-numeric: tabular-nums;
+        }
+        :is(.admin-kpi-label, .admin-brand-caption, .admin-panel-meta, .admin-activity-time) {
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+        }
+        .admin-brand-emblem {
+            border: 2px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: var(--retro-bevel-raised), var(--retro-shadow-sm);
+        }
+        .admin-kpi-icon {
+            border: 1.5px solid var(--retro-ink-border);
+            border-radius: 0;
+        }
+        .admin-nav {
+            --indicator-shadow: var(--window-sidebar-active-shadow);
+        }
+        .admin-nav-item {
+            padding-inline-start: 22px;
+        }
+        .admin-nav-item[aria-current="page"] {
+            position: relative;
+            border-radius: 0;
+            box-shadow: none;
+            &::before {
+                width: 4px;
+                height: 8px;
+                inset-block: 0;
+                margin-block: auto;
+                inset-inline-start: 8px;
+                border-radius: 0;
+                background: var(--accent);
+            }
+        }
+        .admin-nav:not([data-indicator-ready="true"]) .admin-nav-item[aria-current="page"] {
+            box-shadow: var(--window-sidebar-active-shadow);
+        }
+        .admin-kpi-card {
+            border: 2px solid var(--retro-ink-border);
+            border-radius: 0;
+            box-shadow: var(--retro-bevel-raised), var(--retro-shadow-sm);
+            background: var(--surface-solid);
+        }
+        .admin-surface {
+            border: var(--style-frame-l1);
+            border-radius: 0;
+            box-shadow: none;
+            background: var(--surface-solid);
+        }
+        .admin-surface-header {
+            border-bottom: 2px solid var(--retro-ink-border);
+        }
+        .admin-kpi-bar {
+            height: 6px;
+            border: 1.5px solid var(--retro-ink-border);
+            border-radius: 0;
+        }
+        .admin-pill,
+        .admin-panel-meta:not(:has(.admin-pill)) {
+            border-radius: 0;
+            border: 1.5px solid var(--retro-ink-border);
+            font-family: var(--font-retro-display);
+            font-weight: 400;
+            font-variant-numeric: tabular-nums;
+        }
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -409,7 +409,7 @@ Deno.test("First frame user: allowlists display fields, rejects invalid payloads
     assertEquals(readFirstFrameUser(storage), null);
 });
 
-Deno.test("First frame: applyStyleAttributes keeps data-visual-style=vivid orthogonal to high contrast", () => {
+Deno.test("First frame: applyStyleAttributes handles four styles, data-visual-opaque, and high-contrast orthogonality", () => {
     const win = new Window();
     try {
         const doc = win.document as unknown as Document;
@@ -422,6 +422,27 @@ Deno.test("First frame: applyStyleAttributes keeps data-visual-style=vivid ortho
             visualStyle: "vivid",
         });
         assertEquals(root.dataset.visualStyle, "vivid");
+        assertEquals(root.dataset.visualOpaque, "true");
+        assertEquals(root.dataset.contrast, "more");
+
+        applyStyleAttributes(root, {
+            accent: "orange",
+            shape: "rounded",
+            glassIntensity: "clear",
+            visualStyle: "nocturne",
+        });
+        assertEquals(root.dataset.visualStyle, "nocturne");
+        assertEquals(root.dataset.visualOpaque, undefined);
+        assertEquals(root.dataset.contrast, "more");
+
+        applyStyleAttributes(root, {
+            accent: "teal",
+            shape: "rounded",
+            glassIntensity: "clear",
+            visualStyle: "retro",
+        });
+        assertEquals(root.dataset.visualStyle, "retro");
+        assertEquals(root.dataset.visualOpaque, "true");
         assertEquals(root.dataset.contrast, "more");
 
         applyStyleAttributes(root, {
@@ -431,7 +452,78 @@ Deno.test("First frame: applyStyleAttributes keeps data-visual-style=vivid ortho
             visualStyle: "standard",
         });
         assertEquals(root.dataset.visualStyle, undefined);
+        assertEquals(root.dataset.visualOpaque, undefined);
     } finally {
+        win.close();
+    }
+});
+
+Deno.test("First frame: applyStoredFirstFrame writes theme-color matching nocturne and retro before paint", () => {
+    const win = new Window();
+    const prevStorage = globalThis.localStorage;
+    const prevMatchMedia = globalThis.matchMedia;
+    try {
+        const doc = win.document as unknown as Document;
+        const storage = new MemoryStorage();
+        Object.defineProperty(globalThis, "localStorage", {
+            value: storage,
+            configurable: true,
+        });
+        let prefersDark = false;
+        Object.defineProperty(globalThis, "matchMedia", {
+            value: () => ({ matches: prefersDark }),
+            configurable: true,
+        });
+        doc.head.innerHTML =
+            '<meta name="theme-color" content="#F4F4F6" media="(prefers-color-scheme: light)">' +
+            '<meta name="theme-color" content="#0B0C10" media="(prefers-color-scheme: dark)">';
+
+        writeFirstFrameOwner(storage, null);
+        writeFirstFrame(storage, null, {
+            theme: "light",
+            accent: "orange",
+            shape: "rounded",
+            glassIntensity: "clear",
+            visualStyle: "nocturne",
+            tabIcon: "editorial",
+        });
+        applyStoredFirstFrame(doc);
+        assertEquals(doc.documentElement.dataset.visualStyle, "nocturne");
+        assertEquals(doc.documentElement.dataset.visualOpaque, undefined);
+        assertEquals(
+            doc.querySelector('meta[name="theme-color"]')?.getAttribute(
+                "content",
+            ),
+            "#EFECE6",
+        );
+
+        prefersDark = true;
+        writeFirstFrame(storage, null, {
+            theme: "dark",
+            accent: "teal",
+            shape: "rounded",
+            glassIntensity: "clear",
+            visualStyle: "retro",
+            tabIcon: "editorial",
+        });
+        applyStoredFirstFrame(doc);
+        assertEquals(doc.documentElement.dataset.visualStyle, "retro");
+        assertEquals(doc.documentElement.dataset.visualOpaque, "true");
+        assertEquals(
+            doc.querySelector('meta[name="theme-color"]')?.getAttribute(
+                "content",
+            ),
+            "#11162B",
+        );
+    } finally {
+        Object.defineProperty(globalThis, "localStorage", {
+            value: prevStorage,
+            configurable: true,
+        });
+        Object.defineProperty(globalThis, "matchMedia", {
+            value: prevMatchMedia,
+            configurable: true,
+        });
         win.close();
     }
 });

@@ -104,6 +104,31 @@
     font-family: var(--font-mono);
 }
 
+[data-visual-style="nocturne"] .ask-codeblock__lang {
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    font-variant-numeric: tabular-nums;
+}
+
+[data-visual-style="retro"] .ask-codeblock {
+    border: 2px solid var(--retro-ink-border);
+    border-radius: 0;
+    box-shadow: var(--retro-bevel-sunken);
+    .ask-codeblock__header {
+        border-block-end: 2px solid var(--retro-ink-border);
+    }
+    .ask-codeblock__lang {
+        background: var(--accent);
+        color: var(--accent-foreground);
+        border: 1.5px solid var(--retro-ink-border);
+        border-radius: 0;
+        padding: 1px 6px;
+        font-family: var(--font-retro-display);
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
+    }
+}
+
 :is(.ask-codeblock__lang, [data-slot="button"].ask-codeblock__copy-btn) {
     color: var(--muted);
 }

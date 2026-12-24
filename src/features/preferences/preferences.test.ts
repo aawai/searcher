@@ -121,6 +121,15 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
             null,
         );
 
+        // All four quadrant visual styles accepted and persisted.
+        for (const visualStyle of ["nocturne", "retro", "vivid", "standard"] as const) {
+            assertEquals(
+                (await patchPrefs(ctx, first.token, { visualStyle }))
+                    .visualStyle,
+                visualStyle,
+            );
+        }
+
         // User isolation
         assertObjectMatch(await getPrefs(ctx, second.token), {
             defaultEngine: "bing",

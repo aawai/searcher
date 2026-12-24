@@ -1,7 +1,9 @@
-import type {
-    DarkWallpaperMode,
-    TabIcon,
-    ThemeId,
+import {
+    type DarkWallpaperMode,
+    isOpaqueVisualStyle,
+    normalizeVisualStyle,
+    type TabIcon,
+    type ThemeId,
 } from "@shared/contracts.ts";
 import {
     type BotanicalSpecies,
@@ -73,7 +75,6 @@ import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
 import { resolveBackdropPolarity } from "../design-system/wallpaper-accent.ts";
 import { api, ApiError } from "../lib/api.ts";
 import { ConfirmAlertDialog } from "./shared-ui.tsx";
-import { type VisualStyle } from "./appearance-first-frame.ts";
 import { type Appearance, useAppState } from "./state.tsx";
 
 const COLOR_SCHEME_CHOICES = [
@@ -85,6 +86,8 @@ const COLOR_SCHEME_CHOICES = [
 const VISUAL_STYLE_CHOICES = [
     ["standard", "标准"],
     ["vivid", "鲜明撞色"],
+    ["nocturne", "静谧暗房"],
+    ["retro", "复古掌机"],
 ] as const;
 
 const DARK_WALLPAPER_MODE_DESCRIPTIONS: Readonly<
@@ -372,7 +375,7 @@ export function AppearanceSettingsTab({
     const reducedTransparency = useReducedTransparency();
     const highContrast = isHighContrastTheme(appearance.theme);
     const glassDisabled = reducedTransparency || highContrast ||
-        appearance.visualStyle === "vivid";
+        isOpaqueVisualStyle(appearance.visualStyle);
     const returnToSystemRef = useRef(false);
     useEffect(() => {
         if (!highContrast) {
@@ -935,9 +938,7 @@ export function AppearanceSettingsTab({
                         aria-label="视觉风格"
                         value={appearance.visualStyle}
                         onValueChange={(next) => {
-                            const nextStyle: VisualStyle = next === "vivid"
-                                ? "vivid"
-                                : "standard";
+                            const nextStyle = normalizeVisualStyle(next);
                             if (nextStyle !== appearance.visualStyle) {
                                 set("visualStyle", nextStyle);
                             }
@@ -1048,6 +1049,8 @@ export function AppearanceSettingsTab({
                                 ? "高对比主题下以实色显示"
                                 : appearance.visualStyle === "vivid"
                                 ? "鲜明撞色下以实色印刷质感显示"
+                                : appearance.visualStyle === "retro"
+                                ? "复古掌机下以实色面板显示"
                                 : appearance.glassIntensity !== "off"
                                 ? "透出壁纸，文字可读性受壁纸影响"
                                 : undefined}
