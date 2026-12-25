@@ -106,11 +106,15 @@
 
 [data-visual-style="nocturne"]:not([data-contrast="more"]) .ask-codeblock {
     border: 0;
-    border-block: 1px solid var(--nocturne-outer-rule);
+    border-top: 2px solid var(--nocturne-outer-rule);
+    border-bottom: 2px solid var(--nocturne-outer-rule);
     border-radius: 0;
     box-shadow: none;
     .ask-codeblock__header {
         border-block-end: 1px solid var(--nocturne-inner-rule);
+    }
+    .hljs-comment {
+        font-style: italic;
     }
 }
 [data-visual-style="nocturne"] .ask-codeblock__lang {

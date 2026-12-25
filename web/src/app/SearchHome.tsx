@@ -1400,7 +1400,8 @@ export function DesktopHost(
         ? effectiveWallpaper.source
         : "";
     const schemeLockedWallpaperActive = (appearance.visualStyle === "retro" ||
-        appearance.visualStyle === "vivid") &&
+        appearance.visualStyle === "vivid" ||
+        appearance.visualStyle === "nocturne") &&
         !resolvedTheme.highContrast &&
         effectiveWallpaper.hasImageOverlay;
     const lockedCleanBand = schemeLockedWallpaperActive

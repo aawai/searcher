@@ -599,10 +599,10 @@
             border: 1px solid var(--nocturne-outer-rule);
             box-shadow: none;
         }
-        .top-actions :is([data-open], .topbar-link--active) {
+        .top-actions :is([data-open], .topbar-link--active):not(.user-avatar-trigger) {
             background: var(--surface-solid);
             border-radius: 2px;
-            box-shadow: inset 0 0 0 1px var(--nocturne-outer-rule);
+            box-shadow: inset 0 0 0 1px var(--nocturne-outer-rule), inset 0 -2px 0 var(--accent);
         }
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): Doto >=18px wordmark, flat 1px chrome, stepped spinner. */

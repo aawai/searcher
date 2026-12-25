@@ -337,9 +337,21 @@
             font-family: var(--font-nocturne-display);
             font-weight: 600;
         }
+        em {
+            font-family: var(--font-nocturne-display);
+            font-style: italic;
+        }
         blockquote {
             border-left: 2px solid var(--accent);
+            box-shadow: inset 3px 0 0 var(--surface-document-paper),
+                inset 4px 0 0 var(--nocturne-inner-rule);
+            padding-left: var(--space-4);
             color: var(--muted);
+            font-family: var(--font-nocturne-display);
+            font-style: italic;
+        }
+        .hljs-comment {
+            font-style: italic;
         }
     }
     [data-visual-style="retro"] :is(.markdown, .markdown-editor) {

@@ -426,7 +426,7 @@
             background: transparent;
         }
     }
-    /* Nocturne (Silver-Gelatin Album V2): double-hairline archival frame, tight grounding shadow, safelight dot. */
+    /* Nocturne (Silver-Gelatin Album V3.1): double-hairline archival frame, 45° lozenge title mark, L3-exclusive safelight rim. */
     [data-visual-style="nocturne"]:not([data-contrast="more"]) .window-frame {
         & .window-frame__titlebar {
             border-bottom: 1px solid var(--nocturne-outer-rule);
@@ -439,11 +439,12 @@
             &::before {
                 content: "";
                 display: inline-block;
-                vertical-align: 0;
+                vertical-align: 1px;
                 margin-inline-end: var(--space-1-5);
                 width: 5px;
                 height: 5px;
-                border-radius: var(--radius-pill);
+                border-radius: 0;
+                transform: rotate(45deg);
                 background: var(--accent);
                 border: 1px solid var(--accent);
             }
@@ -475,6 +476,9 @@
                 background: transparent;
                 border-color: var(--muted);
             }
+        }
+        &[data-active="false"] .window-frame__titlebar {
+            box-shadow: none;
         }
     }
     [data-visual-style="nocturne"][data-contrast="more"] .window-frame .window-frame__title {

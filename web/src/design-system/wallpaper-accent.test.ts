@@ -705,7 +705,7 @@ test("resolveStyledWallpaperAccent: adapts chroma/foreground for nocturne and re
                     );
                     assertEquals(
                         palette.foreground.toLowerCase(),
-                        scheme === "light" ? "#faf7f1" : "#110f0e",
+                        scheme === "light" ? "#faf8f4" : "#11100f",
                     );
                 }
                 if (style === "retro") {

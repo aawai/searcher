@@ -409,7 +409,7 @@
             }
         }
     }
-    /* Nocturne (Silver-Gelatin Album V2): flat double-rule bookmark bar, transparent active slot + safelight edge tick. */
+    /* Nocturne (Silver-Gelatin Album V3.1): flat double-rule bookmark bar, crisp hover tint + 2px active bookmark rule. */
     [data-visual-style="nocturne"]:not([data-contrast="more"]) {
         .dock-bar {
             background: var(--surface-solid);
@@ -432,7 +432,11 @@
         .dock-item {
             border-radius: 2px;
             transition: color var(--nocturne-motion) var(--nocturne-ease),
-                background-color var(--nocturne-motion) var(--nocturne-ease);
+                background-color var(--nocturne-motion) var(--nocturne-ease),
+                box-shadow var(--nocturne-motion) var(--nocturne-ease);
+            &:hover {
+                background: var(--surface-highlight);
+            }
             &:hover > :is(svg, .dock-glyph) {
                 transform: none;
             }
@@ -440,7 +444,7 @@
         .dock-item[data-active="true"] {
             background: transparent;
             color: var(--accent);
-            box-shadow: none;
+            box-shadow: inset 0 -2px 0 var(--accent);
         }
         .dock-item[data-active="true"]:hover {
             background: var(--surface-highlight);

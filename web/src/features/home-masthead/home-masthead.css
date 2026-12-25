@@ -701,7 +701,7 @@
             }
         }
     }
-    /* Nocturne (Silver-Gelatin Album V2): Noto Serif SC 600 editorial masthead + double hairline rules */
+    /* Nocturne (Silver-Gelatin Album V3.1): Newsreader italic plate numbers + Noto Serif SC 600 upright titles + 2px+1px rules + Folio Bookplate over image wallpapers. */
     [data-visual-style="nocturne"] {
         .home-masthead__day {
             font-family: var(--font-nocturne-display);
@@ -709,11 +709,17 @@
             letter-spacing: -0.025em;
         }
         .home-masthead__time,
-        .home-masthead__entry-no,
         .home-masthead__section-count {
             font-family: var(--font-mono);
             font-variant-numeric: tabular-nums;
             letter-spacing: 0.06em;
+        }
+        .home-masthead__entry-no {
+            font-family: var(--font-nocturne-display);
+            font-style: italic;
+            font-weight: 500;
+            letter-spacing: 0.02em;
+            font-variant-numeric: tabular-nums;
         }
         .home-masthead__entry-title {
             font-family: var(--font-nocturne-display);
@@ -726,10 +732,112 @@
             letter-spacing: 0.03em;
         }
         .home-masthead__section-head::after {
-            height: 4px;
+            height: 5px;
             background: transparent;
-            border-top: 1px solid var(--nocturne-outer-rule);
+            border-top: 2px solid var(--nocturne-outer-rule);
             border-bottom: 1px solid var(--nocturne-inner-rule);
+        }
+    }
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+        .home-masthead__entry {
+            border-radius: 2px;
+            transition: background-color var(--nocturne-motion) var(--nocturne-ease),
+                box-shadow var(--nocturne-motion) var(--nocturne-ease);
+            &:is(:hover, :focus-within) {
+                background-color: var(--surface-highlight);
+                box-shadow: inset 2px 0 0 var(--accent);
+            }
+        }
+        /* Folio Bookplate cards over silver-gelatin photo wallpapers (zero hard offset shadows). */
+        .home-masthead[data-mode="side"][data-wallpaper-image="true"] {
+            .home-masthead__column {
+                --font-masthead-day-size: 5.5rem;
+                --font-masthead-day-line-height: 4.5rem;
+                border: 1px solid var(--nocturne-outer-rule);
+                border-radius: 3px;
+                background-color: var(--surface-solid);
+                box-shadow: inset 0 2px 0 0 var(--accent),
+                    inset 0 0 0 3px var(--surface-solid),
+                    inset 0 0 0 4px var(--nocturne-inner-rule),
+                    var(--nocturne-window-shadow);
+                text-shadow: none;
+                &::before {
+                    display: none;
+                }
+                &:not(:has(.home-masthead__footer)) .home-masthead__scroll {
+                    padding: var(--space-5) var(--space-5) 18px;
+                }
+            }
+            .home-masthead__day {
+                text-shadow: none;
+            }
+            .home-masthead__scroll {
+                padding: var(--space-5) var(--space-5) var(--space-1);
+                margin: 0;
+            }
+            &[data-compact="true"] .home-masthead__scroll {
+                padding: var(--space-4) var(--space-5);
+            }
+            .home-masthead__footer {
+                margin-block-start: 0;
+                padding: var(--space-3) var(--space-5) 18px;
+            }
+        }
+        .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp {
+            margin: 0;
+            padding: 6px 12px;
+            border: 1px solid var(--nocturne-outer-rule);
+            border-radius: 3px;
+            background-color: var(--surface-solid);
+            box-shadow: inset 0 2px 0 0 var(--accent),
+                inset 0 0 0 3px var(--surface-solid),
+                inset 0 0 0 4px var(--nocturne-inner-rule),
+                var(--nocturne-window-shadow);
+            text-shadow: none;
+            &::before {
+                display: none;
+            }
+        }
+        .home-masthead[data-mode="narrow"][data-wallpaper-image="true"] {
+            &[data-collapsed="true"] :is(.home-masthead__header, .home-masthead__dek) {
+                -webkit-text-stroke: 0;
+                text-shadow: none;
+            }
+            .home-masthead__sheet[data-open="false"] {
+                -webkit-mask-image: none;
+                mask-image: none;
+                .home-masthead__scroll {
+                    padding: 0;
+                    overflow: visible;
+                }
+                .home-masthead__content > :first-child {
+                    padding: var(--space-2) var(--space-3);
+                    background-color: var(--surface-solid);
+                    border: 1px solid var(--nocturne-outer-rule);
+                    border-radius: 3px;
+                    box-shadow: inset 0 2px 0 0 var(--accent),
+                        inset 0 0 0 3px var(--surface-solid),
+                        inset 0 0 0 4px var(--nocturne-inner-rule),
+                        var(--nocturne-window-shadow);
+                }
+            }
+            .home-masthead__sheet[data-open="true"] {
+                border: 1px solid var(--nocturne-outer-rule);
+                border-radius: 3px;
+                background-color: var(--surface-solid);
+                background-image: none;
+                box-shadow: inset 0 2px 0 0 var(--accent),
+                    inset 0 0 0 3px var(--surface-solid),
+                    inset 0 0 0 4px var(--nocturne-inner-rule),
+                    var(--nocturne-window-shadow);
+                .home-masthead__content > :first-child {
+                    padding: 0;
+                    background-color: transparent;
+                    border: 0;
+                    border-radius: 0;
+                    box-shadow: none;
+                }
+            }
         }
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): Doto >=18px numerals, Fusion Pixel 12px micro-labels, exact dot-matrix dividers. */

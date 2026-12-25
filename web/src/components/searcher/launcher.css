@@ -638,19 +638,76 @@
             }
         }
     }
-    /* Nocturne (Silver-Gelatin Album V2): flat archival ink tile rims */
+    /* Nocturne (Silver-Gelatin Album V3.1): flat archival ink tile rims + 4 ex-libris contact-sheet plate marks. */
     [data-visual-style="nocturne"]:not([data-contrast="more"]) {
         .webapp-glyph {
             corner-shape: round;
             border-radius: var(--radius-launcher-icon);
             box-shadow: var(--icon-plate-edge);
+            transition: box-shadow var(--nocturne-motion) var(--nocturne-ease),
+                border-color var(--nocturne-motion) var(--nocturne-ease);
             &::after {
                 corner-shape: round;
             }
             &[data-fallback="true"] {
+                background: var(--surface-solid);
+                color: var(--foreground);
                 border: 1px solid var(--nocturne-outer-rule);
                 font-family: var(--font-nocturne-display);
                 font-weight: 600;
+                box-shadow: none;
+            }
+            &[data-fallback="true"][data-variant="default"] {
+                font-size: 22px;
+                line-height: 1;
+            }
+            &[data-fallback="true"][data-variant="default"][data-fallback-pattern="0"]::before {
+                content: "";
+                position: absolute;
+                inset: 3px;
+                border: 1px solid var(--nocturne-inner-rule);
+                border-radius: 1px;
+                pointer-events: none;
+            }
+            &[data-fallback="true"][data-variant="default"][data-fallback-pattern="1"]::before {
+                content: "";
+                position: absolute;
+                inset: 3px;
+                background:
+                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left top / 4px 1px no-repeat,
+                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left top / 1px 4px no-repeat,
+                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) right top / 4px 1px no-repeat,
+                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) right top / 1px 4px no-repeat,
+                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left bottom / 4px 1px no-repeat,
+                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left bottom / 1px 4px no-repeat,
+                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) right bottom / 4px 1px no-repeat,
+                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) right bottom / 1px 4px no-repeat;
+                pointer-events: none;
+            }
+            &[data-fallback="true"][data-variant="default"][data-fallback-pattern="2"]::before {
+                content: "";
+                position: absolute;
+                inset-inline: 0;
+                bottom: 0;
+                height: 5px;
+                border-top: 1px solid var(--nocturne-inner-rule);
+                border-bottom: 2px solid var(--nocturne-outer-rule);
+                pointer-events: none;
+            }
+            &[data-fallback="true"][data-variant="default"][data-fallback-pattern="3"]::before {
+                content: "";
+                position: absolute;
+                inset: 4px;
+                background:
+                    linear-gradient(var(--accent), var(--accent)) right top / 4px 4px no-repeat,
+                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left bottom / 4px 1px no-repeat,
+                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left bottom / 1px 4px no-repeat;
+                pointer-events: none;
+            }
+        }
+        @media (hover: hover) {
+            .webapp-icon:hover .webapp-glyph[data-fallback="true"] {
+                border-color: var(--field-border-focus);
             }
         }
         .launcher-action-glyph {

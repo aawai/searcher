@@ -13,8 +13,9 @@ import "@fontsource/noto-serif-sc/600.css";
 import "@fontsource-variable/inter/wght.css";
 // Self-hosted Space Grotesk Variable Latin for vivid display headings only (no preload; zero download in standard mode).
 import "@fontsource-variable/space-grotesk/wght.css";
-// Self-hosted Newsreader Variable Latin for nocturne display headings only (no preload; zero download outside nocturne).
+// Self-hosted Newsreader Variable Latin for nocturne display headings & true Latin italics (no preload; zero download outside nocturne).
 import "@fontsource-variable/newsreader/wght.css";
+import "@fontsource-variable/newsreader/wght-italic.css";
 // Self-hosted Doto Variable Latin (wght+ROND) for large >=18px retro display numerals/marks (no preload; zero download outside retro).
 import "@fontsource-variable/doto/full.css";
 // Self-hosted Fusion Pixel 12px Proportional SC (single on-demand woff2; zero download outside retro).

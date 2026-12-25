@@ -495,7 +495,7 @@ test("First frame: applyStoredFirstFrame writes theme-color matching nocturne an
             doc.querySelector('meta[name="theme-color"]')?.getAttribute(
                 "content",
             ),
-            "#E8E2D7",
+            "#F2EFE9",
         );
 
         prefersDark = true;

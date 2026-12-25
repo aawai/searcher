@@ -122,6 +122,28 @@
             box-shadow: var(--vivid-shadow-accent-sm);
         }
     }
+    [data-visual-style="nocturne"]:not([data-contrast="more"]) [data-slot="radio"].app-ai-candidate-card {
+        border-radius: 2px;
+        border: 1px solid var(--nocturne-outer-rule);
+        background: var(--surface-solid);
+        box-shadow: none;
+        transition: border-color var(--nocturne-motion) var(--nocturne-ease),
+            background-color var(--nocturne-motion) var(--nocturne-ease),
+            transform var(--motion-fast) var(--nocturne-ease);
+        @media (hover: hover) {
+            &:hover {
+                border-color: var(--field-border-hover);
+                background: var(--surface-l3);
+            }
+        }
+        &:active {
+            transform: translateY(0.5px);
+        }
+        &:is(.is-selected, [data-checked]) {
+            border-color: var(--accent);
+            box-shadow: inset 0 -2px 0 var(--accent);
+        }
+    }
     [data-visual-style="retro"] [data-slot="radio"].app-ai-candidate-card {
         border-radius: 0;
         border: 1px solid var(--retro-ink-border);
@@ -144,6 +166,10 @@
 }
 @media (prefers-reduced-motion: reduce) {
     [data-visual-style="vivid"] [data-slot="radio"].app-ai-candidate-card:is(:hover, :active) {
+        transform: none;
+        transition: none;
+    }
+    [data-visual-style="nocturne"] [data-slot="radio"].app-ai-candidate-card:is(:hover, :active) {
         transform: none;
         transition: none;
     }

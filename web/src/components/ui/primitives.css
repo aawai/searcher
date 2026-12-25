@@ -1723,9 +1723,12 @@
             box-shadow: none;
             transition: background-color var(--nocturne-motion) var(--nocturne-ease),
                 border-color var(--nocturne-motion) var(--nocturne-ease),
-                color var(--nocturne-motion) var(--nocturne-ease);
+                color var(--nocturne-motion) var(--nocturne-ease),
+                transform var(--motion-fast) var(--nocturne-ease);
             &:active:not(:disabled, [data-disabled]) {
                 scale: none;
+                transform: translateY(0.5px);
+                border-color: var(--field-border-focus);
             }
         }
         :is(.button--subtle, [data-slot="select-trigger"], [data-slot="native-select"]) {
@@ -1734,18 +1737,24 @@
             border-radius: 2px;
             box-shadow: none;
             transition: background-color var(--nocturne-motion) var(--nocturne-ease),
-                border-color var(--nocturne-motion) var(--nocturne-ease);
+                border-color var(--nocturne-motion) var(--nocturne-ease),
+                transform var(--motion-fast) var(--nocturne-ease);
             &:active:not(:disabled, [data-disabled]) {
                 scale: none;
+                transform: translateY(0.5px);
                 background: var(--surface-soft);
+                border-color: var(--field-border-focus);
             }
         }
         .button--danger {
             border: 1px solid var(--danger);
             border-radius: 2px;
             box-shadow: none;
+            transition: background-color var(--nocturne-motion) var(--nocturne-ease),
+                transform var(--motion-fast) var(--nocturne-ease);
             &:active:not(:disabled, [data-disabled]) {
                 scale: none;
+                transform: translateY(0.5px);
             }
         }
         :is([data-slot="checkbox"], .switch) {
@@ -2594,6 +2603,9 @@
         transform: translate(-50%, 0);
     }
     .window-popover:is([data-starting-style], [data-ending-style]) {
+        transform: none;
+    }
+    [data-visual-style="nocturne"] :is(.button--primary, .button--subtle, .button--danger, [data-slot="select-trigger"], [data-slot="native-select"]):active:not(:disabled, [data-disabled]) {
         transform: none;
     }
 }

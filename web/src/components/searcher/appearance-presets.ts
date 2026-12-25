@@ -89,17 +89,17 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
     {
         id: "film-nocturne",
         label: "银盐画册",
-        subtitle: "棉纸 · 细线 · 宋体",
+        subtitle: "相纸 · 银盐 · 装帧",
         swatches: {
             light: {
-                canvas: "#E8E2D7",
-                secondary: "#FAF7F1",
-                accent: "#964616",
+                canvas: "#F2EFE9",
+                secondary: "#FAF8F4",
+                accent: "#944314",
             },
             dark: {
-                canvas: "#110F0E",
-                secondary: "#1A1715",
-                accent: "#E5985A",
+                canvas: "#11100F",
+                secondary: "#191816",
+                accent: "#E59656",
             },
         },
         fields: {
