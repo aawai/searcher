@@ -544,6 +544,8 @@
     --wallpaper-accent-hc: light-dark(#143B70, #9EC8FA);
     --wallpaper-accent-hc-hover: light-dark(#0E2C57, #BDD9FC);
     --wallpaper-accent-hc-active: light-dark(#081D3D, #DCEBFE);
+    --wallpaper-vivid-secondary: #F59E0B;
+    --wallpaper-vivid-secondary-ink: #18181B;
 }
 
 [data-theme="dark"] {
@@ -806,8 +808,8 @@
     --vivid-fill: light-dark(var(--wallpaper-accent-light), var(--wallpaper-accent-dark));
     --vivid-fill-ink: light-dark(var(--wallpaper-accent-foreground-light), var(--wallpaper-accent-foreground-dark));
     --vivid-dark-shadow-accent: var(--wallpaper-accent-dark);
-    --vivid-secondary: #f59e0b;
-    --vivid-secondary-ink: #18181b;
+    --vivid-secondary: var(--wallpaper-vivid-secondary);
+    --vivid-secondary-ink: var(--wallpaper-vivid-secondary-ink);
 }
 
 /* High contrast themes (`data-contrast="more"`). */

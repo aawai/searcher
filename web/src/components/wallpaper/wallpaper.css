@@ -147,14 +147,14 @@
     }
 }
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    [data-theme="dark"]:not([data-contrast="more"]) .wallpaper-stage[data-wallpaper-polarity="light"] .wallpaper-stage-context-preview__search-bar {
+    [data-theme="dark"]:not([data-contrast="more"]):not([data-visual-style="vivid"]) .wallpaper-stage[data-wallpaper-polarity="light"] .wallpaper-stage-context-preview__search-bar {
         background: var(--material-obsidian-regular);
         -webkit-backdrop-filter: var(--material-obsidian-filter);
         backdrop-filter: var(--material-obsidian-filter);
         box-shadow: var(--shadow-elevation-material);
         color: var(--material-obsidian-muted);
     }
-    :root:not([data-theme="dark"]):not([data-contrast="more"]) .wallpaper-stage[data-wallpaper-polarity="dark"] .wallpaper-stage-context-preview__search-bar {
+    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-visual-style="vivid"]) .wallpaper-stage[data-wallpaper-polarity="dark"] .wallpaper-stage-context-preview__search-bar {
         background: var(--material-pearl-regular);
         -webkit-backdrop-filter: var(--material-pearl-filter);
         backdrop-filter: var(--material-pearl-filter);
@@ -214,38 +214,44 @@
     [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface {
         background: var(--background);
     }
+    [data-visual-style="vivid"] .wallpaper-stage .wallpaper-stage-context-preview .wallpaper-stage-context-preview__search-bar {
+        background: var(--surface-solid);
+        border: 1.5px solid var(--vivid-ink-border);
+        box-shadow: var(--vivid-canvas-shadow-md);
+        color: var(--muted);
+    }
     [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface:is([data-wallpaper-mode="canvas"], [data-wallpaper-mode="image"]):not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded)::after {
         content: "";
         position: absolute;
-        inset: max(5px, env(safe-area-inset-top, 5px)) max(5px, env(safe-area-inset-right, 5px)) max(5px, env(safe-area-inset-bottom, 5px)) max(5px, env(safe-area-inset-left, 5px));
+        inset: max(4px, env(safe-area-inset-top, 4px)) max(4px, env(safe-area-inset-right, 4px)) max(4px, env(safe-area-inset-bottom, 4px)) max(4px, env(safe-area-inset-left, 4px));
         z-index: var(--elevation-local-1);
         pointer-events: none;
         --crop-rule: rgb(24 24 27 / 0.30);
         background:
             /* Top-left misregistered dual-ink registration target */
-            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 5px top 0 / 1px 11px no-repeat,
-            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 0 top 5px / 11px 1px no-repeat,
-            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 7px top 1px / 1px 11px no-repeat,
-            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 2px top 6px / 11px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 4px top 0 / 1px 9px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 0 top 4px / 9px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 6px top 1px / 1px 9px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 2px top 5px / 9px 1px no-repeat,
             /* Top-right misregistered dual-ink registration target */
-            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 7px top 0 / 1px 11px no-repeat,
-            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 2px top 5px / 11px 1px no-repeat,
-            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 5px top 1px / 1px 11px no-repeat,
-            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 0 top 6px / 11px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 6px top 0 / 1px 9px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 2px top 4px / 9px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 4px top 1px / 1px 9px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 0 top 5px / 9px 1px no-repeat,
             /* Bottom-left misregistered dual-ink registration target */
-            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 5px bottom 1px / 1px 11px no-repeat,
-            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 0 bottom 6px / 11px 1px no-repeat,
-            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 7px bottom 0 / 1px 11px no-repeat,
-            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 2px bottom 5px / 11px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 4px bottom 1px / 1px 9px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 0 bottom 5px / 9px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 6px bottom 0 / 1px 9px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 2px bottom 4px / 9px 1px no-repeat,
             /* Bottom-right misregistered dual-ink registration target */
-            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 7px bottom 1px / 1px 11px no-repeat,
-            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 2px bottom 6px / 11px 1px no-repeat,
-            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 5px bottom 0 / 1px 11px no-repeat,
-            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 0 bottom 5px / 11px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 6px bottom 1px / 1px 9px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 2px bottom 5px / 9px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 4px bottom 0 / 1px 9px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 0 bottom 4px / 9px 1px no-repeat,
             /* Bottom-right 2-drum Risograph proof swatch bar (above corner target) */
-            linear-gradient(var(--vivid-swatch-primary), var(--vivid-swatch-primary)) right 1px bottom 27px / 4px 10px no-repeat,
-            linear-gradient(var(--vivid-swatch-secondary), var(--vivid-swatch-secondary)) right 2px bottom 16px / 4px 10px no-repeat,
-            linear-gradient(var(--crop-rule), var(--crop-rule)) right 0 bottom 15px / 6px 23px no-repeat;
+            linear-gradient(var(--vivid-swatch-primary), var(--vivid-swatch-primary)) right 1px bottom 25px / 4px 10px no-repeat,
+            linear-gradient(var(--vivid-swatch-secondary), var(--vivid-swatch-secondary)) right 2px bottom 14px / 4px 10px no-repeat,
+            linear-gradient(var(--crop-rule), var(--crop-rule)) right 0 bottom 13px / 6px 23px no-repeat;
     }
     [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface:is([data-wallpaper-mode="canvas"], [data-wallpaper-mode="image"]):not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded)::after {
         --crop-rule: rgb(228 228 231 / 0.28);
@@ -279,9 +285,9 @@
     }
     [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
         --vivid-matte-top: calc(var(--topbar-height) + env(safe-area-inset-top, 0px));
-        --vivid-matte-right: max(var(--space-page-inline), env(safe-area-inset-right, var(--space-page-inline)));
-        --vivid-matte-bottom: max(var(--space-page-inline), env(safe-area-inset-bottom, var(--space-page-inline)));
-        --vivid-matte-left: max(var(--space-page-inline), env(safe-area-inset-left, var(--space-page-inline)));
+        --vivid-matte-right: max(var(--space-page-inline), env(safe-area-inset-right, var(--space-page-inline)), calc(var(--dock-inset-right, 0px) + 12px));
+        --vivid-matte-bottom: max(var(--space-page-inline), env(safe-area-inset-bottom, var(--space-page-inline)), calc(var(--dock-inset-bottom, 0px) + 12px));
+        --vivid-matte-left: max(var(--space-page-inline), env(safe-area-inset-left, var(--space-page-inline)), calc(var(--dock-inset-left, 0px) + 12px));
         & .wallpaper-surface__image {
             inset: calc(var(--vivid-matte-top) + 2px) calc(var(--vivid-matte-right) + 2px) calc(var(--vivid-matte-bottom) + 2px) calc(var(--vivid-matte-left) + 2px);
             filter: contrast(1.08) saturate(1.12);
@@ -318,7 +324,7 @@
             opacity: 1;
         }
         &[data-backdrop-polarity="light"] .wallpaper-surface__image {
-            filter: brightness(0.68) contrast(1.06) saturate(1.04);
+            filter: brightness(0.60) contrast(1.05) saturate(1.04);
         }
         & .wallpaper-surface__grain {
             mix-blend-mode: soft-light;
@@ -332,12 +338,19 @@
                 rgb(8 9 12 / 0.22) 100%
             );
         }
+        &[data-backdrop-polarity="light"]::before {
+            background: radial-gradient(
+                ellipse 92% 88% at 50% 48%,
+                transparent 66%,
+                rgb(8 9 12 / 0.10) 100%
+            );
+        }
     }
     /* Scaled gallery matte preview in Settings (keeps WallpaperCompositionDialog 1:1 for focal dragging). */
     [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-stage .wallpaper-surface--embedded[data-wallpaper-mode="image"] {
         --vivid-matte-top: 10px;
         --vivid-matte-right: 7px;
-        --vivid-matte-bottom: 7px;
+        --vivid-matte-bottom: 13px;
         --vivid-matte-left: 7px;
         & .wallpaper-surface__image {
             inset: calc(var(--vivid-matte-top) + 1.5px) calc(var(--vivid-matte-right) + 1.5px) calc(var(--vivid-matte-bottom) + 1.5px) calc(var(--vivid-matte-left) + 1.5px);
@@ -368,7 +381,7 @@
             filter: brightness(0.78) contrast(1.10) saturate(1.10);
         }
         &[data-backdrop-polarity="light"] .wallpaper-surface__image {
-            filter: brightness(0.68) contrast(1.06) saturate(1.04);
+            filter: brightness(0.60) contrast(1.05) saturate(1.04);
         }
         &::before {
             box-shadow: 2px 2px 0 #282C38;
@@ -378,17 +391,29 @@
                 rgb(8 9 12 / 0.22) 100%
             );
         }
+        &[data-backdrop-polarity="light"]::before {
+            background: radial-gradient(
+                ellipse 92% 88% at 50% 48%,
+                transparent 66%,
+                rgb(8 9 12 / 0.10) 100%
+            );
+        }
     }
     [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-composition-dialog .wallpaper-surface--embedded[data-wallpaper-mode="image"] .wallpaper-surface__image {
         filter: contrast(1.08) saturate(1.12);
     }
-    [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-composition-dialog .wallpaper-surface--embedded[data-wallpaper-mode="image"] .wallpaper-surface__image {
-        filter: brightness(0.78) contrast(1.10) saturate(1.10);
+    [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-composition-dialog .wallpaper-surface--embedded[data-wallpaper-mode="image"] {
+        & .wallpaper-surface__image {
+            filter: brightness(0.78) contrast(1.10) saturate(1.10);
+        }
+        &[data-backdrop-polarity="light"] .wallpaper-surface__image {
+            filter: brightness(0.60) contrast(1.05) saturate(1.04);
+        }
     }
     @media (max-width: 767px) {
         [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
             --vivid-matte-right: max(10px, env(safe-area-inset-right, 10px));
-            --vivid-matte-bottom: max(10px, env(safe-area-inset-bottom, 10px));
+            --vivid-matte-bottom: max(10px, env(safe-area-inset-bottom, 10px), calc(var(--dock-inset-bottom, 0px) + 10px));
             --vivid-matte-left: max(10px, env(safe-area-inset-left, 10px));
             &::after {
                 display: none;

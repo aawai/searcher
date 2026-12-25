@@ -97,8 +97,8 @@
     --dock-active-shadow: var(--vivid-shadow-sm);
     --field-border-focus: var(--vivid-ink-border);
     --shadow-field-focus: 3px 3px 0 var(--accent);
-    --vivid-reg-primary: color-mix(in srgb, var(--vivid-fill) 68%, transparent);
-    --vivid-reg-secondary: color-mix(in srgb, var(--vivid-secondary) 76%, transparent);
+    --vivid-reg-primary: color-mix(in srgb, var(--vivid-fill) 54%, transparent);
+    --vivid-reg-secondary: color-mix(in srgb, var(--vivid-secondary) 60%, transparent);
     --vivid-swatch-primary: var(--vivid-fill);
     --vivid-swatch-secondary: var(--vivid-secondary);
 }
@@ -139,8 +139,8 @@
     --shadow-field-focus: 3px 3px 0 var(--vivid-dark-shadow-accent);
     --surface-user-note-shadow: var(--vivid-shadow-accent-md);
     --dock-active-bg-hover: color-mix(in srgb, var(--vivid-fill) 88%, #FFFFFF);
-    --vivid-reg-primary: color-mix(in srgb, var(--vivid-dark-shadow-accent) 72%, transparent);
-    --vivid-reg-secondary: color-mix(in srgb, var(--vivid-secondary) 74%, transparent);
+    --vivid-reg-primary: color-mix(in srgb, var(--vivid-dark-shadow-accent) 56%, transparent);
+    --vivid-reg-secondary: color-mix(in srgb, var(--vivid-secondary) 60%, transparent);
     --vivid-swatch-primary: var(--vivid-fill);
     --vivid-swatch-secondary: var(--vivid-secondary);
 }

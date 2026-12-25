@@ -49,7 +49,23 @@ export type FirstFrameWallpaperAccent = {
     hd: readonly [string, string, string];
     /** `[ambientPrimary, ambientSecondary]` (dark ambient glaze). */
     a?: readonly [string, string];
+    /** `[secondary, secondaryInk]` (vivid dual-ink complementary drum for wallpaper accent). */
+    vs?: readonly [string, string];
 };
+
+/**
+ * 为壁纸派生的主墨选择避免撞色的鲜明撞色（vivid）辅墨：
+ * 主色落在暖橙/琥珀/暖黄区间（25°–105°）时切至钴蓝，其余使用琥珀黄。
+ */
+export function vividSecondaryForSeed(
+    seed: { readonly hue: number; readonly chroma: number },
+): readonly [string, string] {
+    const hue = ((seed.hue % 360) + 360) % 360;
+    if (seed.chroma > 0 && hue >= 25 && hue <= 105) {
+        return ["#2563EB", "#FFFFFF"];
+    }
+    return ["#F59E0B", "#18181B"];
+}
 
 /**
  * 首帧外观：页面绘制前就要呈现在 `<html>` 与标签图标上的外观字段。
@@ -124,6 +140,8 @@ export function normalizeFirstFrameWallpaperAccent(
     };
     const a = hexTuple(r.a, 2);
     if (a) result.a = a as unknown as FirstFrameWallpaperAccent["a"];
+    const vs = hexTuple(r.vs, 2);
+    if (vs) result.vs = vs as unknown as FirstFrameWallpaperAccent["vs"];
     return result;
 }
 
@@ -160,6 +178,7 @@ export function compactWallpaperAccent(
             accent.darkTone.ambientPrimary,
             accent.darkTone.ambientSecondary,
         ],
+        vs: vividSecondaryForSeed(accent.seed),
     }) ?? null;
 }
 
@@ -396,6 +415,8 @@ export function applyFirstFrameWallpaperAccent(
             accent?.a?.[i],
         );
     }
+    set("--wallpaper-vivid-secondary", accent?.vs?.[0]);
+    set("--wallpaper-vivid-secondary-ink", accent?.vs?.[1]);
 }
 
 export function applyTabIcon(doc: Document, tabIcon: TabIcon): void {
