@@ -215,27 +215,30 @@
             stroke-opacity: 0.55;
         }
     }
-    /* Nocturne silver-gelatin sepia ink (light) / warm ivory (dark) with gentle accent wash. */
+    /* Nocturne V3.1 platinum etching: selenium charcoal ink (light) / ivory silver (dark) with subtle 1px seal wash. */
     [data-visual-style="nocturne"]:not([data-contrast="more"]) .system-illustration {
-        color: #3B322B;
-        & .ill-overprint > :is(path, rect, circle, ellipse, polygon) {
-            fill: var(--accent);
-            fill-opacity: 0.24;
+        color: #1C1A17;
+        & .ill-overprint {
+            translate: 1px 1px;
+            & > :is(path, rect, circle, ellipse, polygon) {
+                fill: var(--accent);
+                fill-opacity: 0.18;
+            }
         }
         & .ill-registration {
-            stroke: #6E655B;
-            stroke-opacity: 0.55;
+            stroke: var(--nocturne-outer-rule);
+            stroke-opacity: 1;
         }
     }
     [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .system-illustration {
-        color: #E5DDD1;
+        color: #EFECE6;
         & .ill-overprint > :is(path, rect, circle, ellipse, polygon) {
             fill: var(--accent);
-            fill-opacity: 0.28;
+            fill-opacity: 0.22;
         }
         & .ill-registration {
-            stroke: #8F857A;
-            stroke-opacity: 0.5;
+            stroke: var(--nocturne-outer-rule);
+            stroke-opacity: 1;
         }
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): 2-3 tone monochrome crispEdges glyphs + single signal dot (--accent). */

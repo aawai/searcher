@@ -1103,7 +1103,7 @@
             }
         }
     }
-    /* Nocturne (Silver-Gelatin Album V2): Noto Serif SC 600 headings, archival 3-rule code wells (prose stays clean sans). */
+    /* Nocturne (Silver-Gelatin Album V3.1): Noto Serif SC 600 upright headings, double-rule blockquote, 2px+1px code wells. */
     [data-visual-style="nocturne"] {
         .document-title-input,
         .document-continuous-editor .ProseMirror :is(h1, h2, h3) {
@@ -1113,11 +1113,17 @@
         }
         .document-continuous-editor .ProseMirror blockquote {
             border-left: 2px solid var(--accent);
+            box-shadow: inset 3px 0 0 var(--surface-document-paper),
+                inset 4px 0 0 var(--nocturne-inner-rule);
+            padding-left: var(--space-4);
             color: var(--muted);
+            font-family: var(--font-nocturne-display);
+            font-style: italic;
         }
         .document-continuous-editor .document-code-block {
             border: 0;
-            border-block: 1px solid var(--nocturne-outer-rule);
+            border-top: 2px solid var(--nocturne-outer-rule);
+            border-bottom: 2px solid var(--nocturne-outer-rule);
             border-radius: 0;
             box-shadow: none;
             & .document-code-block__header {
@@ -1127,6 +1133,9 @@
                 letter-spacing: 0.06em;
                 text-transform: uppercase;
                 font-variant-numeric: tabular-nums;
+            }
+            & .hljs-comment {
+                font-style: italic;
             }
         }
     }

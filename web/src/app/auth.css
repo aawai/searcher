@@ -73,7 +73,8 @@
                 var(--nocturne-window-shadow);
         }
         .auth-brand {
-            border-bottom: 1px solid var(--nocturne-outer-rule);
+            border-bottom: 2px solid var(--nocturne-outer-rule);
+            box-shadow: inset 0 -1px 0 var(--nocturne-inner-rule);
         }
         .auth-footer {
             border-top: 1px solid var(--nocturne-inner-rule);

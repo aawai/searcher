@@ -34,6 +34,7 @@ import {
 } from "./app/state.tsx";
 import { UserAvatar } from "./components/searcher/UserAvatar.tsx";
 import { WallpaperSurface } from "./components/wallpaper/WallpaperSurface.tsx";
+import { NocturneSilverFilters } from "./components/wallpaper/nocturne-silver-filter.ts";
 import { RetroHomeHud } from "./components/wallpaper/RetroHomeHud.tsx";
 import { ChromeIcon } from "./components/ui/retro-pixel-icons.tsx";
 import { resolveBackdropPolarity } from "./design-system/wallpaper-accent.ts";
@@ -581,6 +582,9 @@ function Layout() {
     const vividGalleryFrameActive = appearance.visualStyle === "vivid" &&
         !resolvedTheme.highContrast &&
         effectiveWallpaper.hasImageOverlay;
+    const nocturneAlbumFrameActive = appearance.visualStyle === "nocturne" &&
+        !resolvedTheme.highContrast &&
+        effectiveWallpaper.hasImageOverlay;
     const wallpaperPolarity = effectiveWallpaper.hasImageOverlay
         ? (retroPhotoDitherActive
             ? resolvedScheme
@@ -590,7 +594,8 @@ function Layout() {
             }))
         : undefined;
     const topBarPolarity = effectiveWallpaper.hasImageOverlay
-        ? (retroPhotoDitherActive || vividGalleryFrameActive
+        ? (retroPhotoDitherActive || vividGalleryFrameActive ||
+                nocturneAlbumFrameActive
             ? resolvedScheme
             : resolveBackdropPolarity({
                 scheme: resolvedScheme,
@@ -601,7 +606,8 @@ function Layout() {
             effectiveWallpaper.hasImageOverlay &&
             !resolvedTheme.highContrast &&
             !retroPhotoDitherActive &&
-            !vividGalleryFrameActive
+            !vividGalleryFrameActive &&
+            !nocturneAlbumFrameActive
         ? wallpaperTopEdgeColor
         : null;
     return (
@@ -611,6 +617,8 @@ function Layout() {
                 wallpaperEdgeColor={activeChromeEdgeColor}
                 visualStyle={appearance.visualStyle}
             />
+            {appearance.visualStyle === "nocturne" &&
+                !resolvedTheme.highContrast && <NocturneSilverFilters />}
             <div
                 className="app-shell"
                 data-home={hasVisibleDesktop ? "true" : undefined}

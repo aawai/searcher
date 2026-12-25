@@ -1167,6 +1167,38 @@ test("anti-regression guardrails: wallpaper fallback ink-blue vs blue swatch and
     }
 });
 
+test("nocturne silver-gelatin dual-ink --syntax-* tokens meet WCAG AA on --surface-code-well across all static accents", () => {
+    const syntaxTokens = [
+        "--syntax-keyword",
+        "--syntax-title",
+        "--syntax-string",
+        "--syntax-number",
+        "--syntax-attr",
+        "--syntax-builtin",
+        "--syntax-meta",
+        "--syntax-comment",
+        "--syntax-addition",
+        "--syntax-deletion",
+    ] as const;
+    for (const scheme of SCHEMES) {
+        for (const preset of STATIC_PRESETS) {
+            const tokens = cascadeVisualTheme("nocturne", scheme, preset);
+            const wellBg = resolveColorValue(
+                tokens,
+                "var(--surface-code-well)",
+            );
+            for (const token of syntaxTokens) {
+                const fg = resolveColorValue(tokens, `var(${token})`);
+                assertContrastAA(
+                    fg,
+                    wellBg,
+                    `nocturne/${scheme}/${preset} ${token} on --surface-code-well`,
+                );
+            }
+        }
+    }
+});
+
 test("retro industrial dual-ink --syntax-* tokens meet WCAG AA on --surface-code-well across all static accents", () => {
     const syntaxTokens = [
         "--syntax-keyword",
