@@ -71,12 +71,12 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
             light: {
                 canvas: "#F5F5F3",
                 secondary: "#F59E0B",
-                accent: "#BE123C",
+                accent: "#B5175D",
             },
             dark: {
                 canvas: "#0E0F13",
                 secondary: "#F59E0B",
-                accent: "#FB7185",
+                accent: "#F772AA",
             },
         },
         fields: {
@@ -94,7 +94,7 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
             light: {
                 canvas: "#E8E2D7",
                 secondary: "#FAF7F1",
-                accent: "#A8521E",
+                accent: "#964616",
             },
             dark: {
                 canvas: "#110F0E",

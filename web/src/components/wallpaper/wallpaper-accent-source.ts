@@ -13,7 +13,7 @@ import { hashFnv1a } from "./solar-terms.ts";
 
 /** Longest side of the downsampled image; enough for hue histogram and texture spread. */
 const SAMPLE_SIZE = 128;
-const ACCENT_CACHE_KEY = "searcher:wallpaper-accent-cache-v7";
+const ACCENT_CACHE_KEY = "searcher:wallpaper-accent-cache-v9";
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const ACCENT_CACHE_MAX = 12;
 const MEMORY_CACHE_MAX = 24;

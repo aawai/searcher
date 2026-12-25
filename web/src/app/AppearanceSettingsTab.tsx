@@ -1011,6 +1011,7 @@ export function AppearanceSettingsTab({
                     <AccentSwatches
                         value={appearance.accent}
                         hasWallpaper={activePresetWallpaperSlot !== null}
+                        visualStyle={appearance.visualStyle}
                         onValueChange={(v) => set("accent", v)}
                     />
                 </SettingsRow>

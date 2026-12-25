@@ -2,6 +2,7 @@ import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import {
     cascadeTheme,
+    cascadeVisualTheme,
     compositeRgb,
     contrast,
     declarations,
@@ -14,16 +15,20 @@ import {
 } from "./test-helpers.ts";
 import {
     type AccentPalette,
+    type AccentVisualStyle,
     classifyMastheadBackdrop,
     deriveWallpaperAccent,
     type HighContrastAccent,
     oklchToSrgb,
+    protectMuddyYellowHue,
     resolveBackdropPolarity,
     resolveMastheadBackdrop,
+    resolveStyledWallpaperAccent,
     srgbToOklch,
     wallpaperDarkTone,
     type WallpaperPixels,
 } from "./wallpaper-accent.ts";
+import { compactWallpaperAccent } from "../app/appearance-first-frame.ts";
 
 type Rgba = readonly [number, number, number, number];
 
@@ -549,101 +554,188 @@ test("srgbToOklch & oklchToSrgb: round-trips in-gamut colors and clamps out-of-g
     }
 });
 
-test("wallpaper accent satisfies WCAG AA across nocturne and retro surfaces", () => {
-    const quadrantSurfaces = {
-        nocturne: {
-            light: {
-                bg: "#EFECE6",
-                surface: "#F7F4EE",
-                soft: "#E5E0D6",
-                softMix: 9,
-            },
-            dark: {
-                bg: "#12100F",
-                surface: "#1E1B18",
-                soft: "#292521",
-                softMix: 13,
-            },
-        },
-        retro: {
-            light: {
-                bg: "#F1F2F4",
-                surface: "#FFFFFF",
-                soft: "#E6E8EC",
-                softMix: 9,
-            },
-            dark: {
-                bg: "#07080A",
-                surface: "#111318",
-                soft: "#181B22",
-                softMix: 13,
-            },
-        },
-    } as const;
-    const samples: Rgb[] = [
-        [220, 40, 40],
-        [230, 130, 30],
-        [210, 190, 30],
-        [60, 180, 60],
-        [30, 170, 150],
-        [40, 110, 220],
-        [90, 70, 210],
-        [190, 60, 170],
-        [120, 120, 120],
-        [20, 30, 50],
-        [240, 230, 200],
-    ];
-    for (const [r, g, b] of samples) {
-        const data = new Uint8ClampedArray(16 * 16 * 4);
-        for (let i = 0; i < data.length; i += 4) {
-            data[i] = r;
-            data[i + 1] = g;
-            data[i + 2] = b;
-            data[i + 3] = 255;
+test("protectMuddyYellowHue: strictly monotonic, identity outside [74, 136], and shifts yellow wallpapers toward warm amber", () => {
+    for (let h = 0; h < 359; h++) {
+        assert(
+            protectMuddyYellowHue(h + 1) > protectMuddyYellowHue(h),
+            `expected strict monotonicity at ${h}°`,
+        );
+    }
+    for (const h of [0, 30, 60, 74, 136, 180, 240, 359]) {
+        assertEquals(protectMuddyYellowHue(h), h);
+    }
+    for (
+        const [name, rgb] of [
+            ["pure yellow", [255, 255, 0]],
+            ["gold", [255, 210, 40]],
+        ] as const
+    ) {
+        const derived = deriveWallpaperAccent(solid(rgb));
+        const [r, g] = hex(derived.light.accent);
+        const sourceHex = `#${
+            rgb.map((v) => v.toString(16).padStart(2, "0")).join("")
+        }`;
+        const distance = hueDistance(
+            hueOf(derived.light.accent),
+            hueOf(sourceHex),
+        );
+        assert(
+            r > g + 10,
+            `${name} light accent ${derived.light.accent} should shift warm amber (R > G + 10)`,
+        );
+        assert(
+            distance <= 20,
+            `${name} light accent ${derived.light.accent} drifted ${
+                distance.toFixed(1)
+            }°`,
+        );
+        assertEquals(contrastFailures("light", derived.light), []);
+    }
+});
+
+const QUADRANT_SAMPLES: readonly Rgb[] = [
+    [220, 40, 40],
+    [230, 130, 30],
+    [210, 190, 30],
+    [60, 180, 60],
+    [30, 170, 150],
+    [40, 110, 220],
+    [90, 70, 210],
+    [190, 60, 170],
+    [120, 120, 120],
+    [20, 30, 50],
+    [240, 230, 200],
+];
+
+function assertPaletteMeetsLiveStyleSurfaces(
+    style: AccentVisualStyle,
+    scheme: Scheme,
+    palette: AccentPalette,
+    label: string,
+): void {
+    const tokens = cascadeVisualTheme(style, scheme, "wallpaper");
+    const accent = hex(palette.accent);
+    const fg = hex(palette.foreground);
+    const surface = hex(resolveToken(tokens, "--surface"));
+    const bg = hex(resolveToken(tokens, "--background"));
+    const soft = hex(resolveToken(tokens, "--surface-soft"));
+    const softMix = parsePercentage(resolveToken(tokens, "--accent-soft-mix"));
+    const accentSoft = mix(accent, softMix, surface);
+    assert(
+        contrast(accent, surface) >= 4.5,
+        `${label} accent on --surface`,
+    );
+    assert(
+        contrast(accent, accentSoft) >= 4.5,
+        `${label} accent on --accent-soft`,
+    );
+    for (const slot of ["accent", "hover", "active"] as const) {
+        assert(
+            contrast(fg, hex(palette[slot])) >= 4.5,
+            `${label} fg on ${slot}`,
+        );
+    }
+    assert(
+        contrast(accent, bg) >= 3,
+        `${label} ring on --background`,
+    );
+    assert(
+        contrast(accent, soft) >= 3,
+        `${label} ring on --surface-soft`,
+    );
+    if (style === "retro") {
+        for (
+            const extraToken of [
+                "--surface-titlebar",
+                "--surface-l3",
+            ] as const
+        ) {
+            const extra = hex(resolveToken(tokens, extraToken));
+            assert(
+                contrast(accent, extra) >= 4.5,
+                `${label} accent on ${extraToken}`,
+            );
         }
-        const derived = deriveWallpaperAccent({ width: 16, height: 16, data });
-        for (const [style, schemes] of Object.entries(quadrantSurfaces)) {
+    }
+}
+
+test("wallpaper accent satisfies WCAG AA across vivid, nocturne, and retro live surfaces", () => {
+    const quadrantStyles = ["vivid", "nocturne", "retro"] as const;
+    for (const [r, g, b] of QUADRANT_SAMPLES) {
+        const derived = deriveWallpaperAccent(solid([r, g, b], 16, 16));
+        for (const style of quadrantStyles) {
             for (const scheme of ["light", "dark"] as const) {
-                const palette = derived[scheme];
-                const s = schemes[scheme];
-                const accent = hex(palette.accent);
-                const fg = hex(palette.foreground);
-                const surface = hex(s.surface);
-                const bg = hex(s.bg);
-                const soft = hex(s.soft);
-                const accentSoft = mix(accent, s.softMix, surface);
-                assert(
-                    contrast(accent, surface) >= 4.5,
-                    `${style}/${scheme} RGB(${r},${g},${b}) accent on surface`,
+                assertPaletteMeetsLiveStyleSurfaces(
+                    style,
+                    scheme,
+                    derived[scheme],
+                    `${style}/${scheme} RGB(${r},${g},${b})`,
                 );
-                assert(
-                    contrast(accent, accentSoft) >= 4.5,
-                    `${style}/${scheme} RGB(${r},${g},${b}) accent on accent-soft`,
+            }
+        }
+    }
+});
+
+test("resolveStyledWallpaperAccent: adapts chroma/foreground for nocturne and retro while keeping standard/vivid vibrant and WCAG AA across live surfaces", () => {
+    const styles: readonly AccentVisualStyle[] = [
+        "standard",
+        "vivid",
+        "nocturne",
+        "retro",
+    ];
+    for (const [r, g, b] of QUADRANT_SAMPLES) {
+        const base = deriveWallpaperAccent(solid([r, g, b], 16, 16));
+        for (const style of styles) {
+            const styled = resolveStyledWallpaperAccent(base, style);
+            for (const scheme of ["light", "dark"] as const) {
+                const palette = styled[scheme];
+                assertPaletteMeetsLiveStyleSurfaces(
+                    style,
+                    scheme,
+                    palette,
+                    `${style}/${scheme} RGB(${r},${g},${b})`,
                 );
-                for (const slot of ["accent", "hover", "active"] as const) {
+                if (style === "nocturne") {
+                    const [, chroma] = srgbToOklch(...hex(palette.accent));
                     assert(
-                        contrast(fg, hex(palette[slot])) >= 4.5,
-                        `${style}/${scheme} RGB(${r},${g},${b}) fg on ${slot}`,
+                        chroma <= 0.13,
+                        `nocturne/${scheme} RGB(${r},${g},${b}) chroma ${
+                            chroma.toFixed(3)
+                        } > 0.13`,
+                    );
+                    assertEquals(
+                        palette.foreground.toLowerCase(),
+                        scheme === "light" ? "#faf7f1" : "#110f0e",
                     );
                 }
-                assert(
-                    contrast(accent, bg) >= 3,
-                    `${style}/${scheme} RGB(${r},${g},${b}) ring on bg`,
-                );
-                assert(
-                    contrast(accent, soft) >= 3,
-                    `${style}/${scheme} RGB(${r},${g},${b}) ring on soft`,
-                );
                 if (style === "retro") {
-                    const extra = scheme === "light"
-                        ? hex("#F7F8FA")
-                        : hex("#1A1D24");
-                    assert(
-                        contrast(accent, extra) >= 4.5,
-                        `${style}/${scheme} RGB(${r},${g},${b}) accent on extra surface`,
+                    assertEquals(
+                        palette.foreground.toLowerCase(),
+                        scheme === "light" ? "#ffffff" : "#07080a",
                     );
                 }
             }
         }
     }
+
+    const saturatedRed = deriveWallpaperAccent(solid([220, 40, 40], 16, 16));
+    const stdLightChroma = srgbToOklch(...hex(saturatedRed.light.accent))[1];
+    assert(
+        stdLightChroma >= 0.17,
+        `expected standard light chroma >= 0.17 for vibrant red wallpaper, got ${
+            stdLightChroma.toFixed(3)
+        }`,
+    );
+
+    const compactNocturne = compactWallpaperAccent(
+        resolveStyledWallpaperAccent(saturatedRed, "nocturne"),
+    );
+    assert(compactNocturne !== null);
+    const bytes = new TextEncoder().encode(
+        JSON.stringify(compactNocturne),
+    ).length;
+    assert(
+        bytes <= 350,
+        `expected compact nocturne wallpaper accent <= 350B, got ${bytes}B`,
+    );
 });

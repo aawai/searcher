@@ -59,8 +59,8 @@
     --border-control: #14161B;
     --window-island-border: #14161B;
     --border-table-header: #14161B;
-    --danger: #C8161E;
-    --danger-soft: rgb(200 22 30 / 0.10);
+    --danger: #8F1422;
+    --danger-soft: rgb(143 20 34 / 0.10);
 
     /* Dual-track dot-matrix typography:
      * --font-retro-dot-display (Doto Variable) strictly for >=18px numerals & brand marks.
@@ -215,8 +215,8 @@
     --border-control: #D4D8E0;
     --window-island-border: #D4D8E0;
     --border-table-header: #D4D8E0;
-    --danger: #FF525C;
-    --danger-soft: rgb(255 82 92 / 0.14);
+    --danger: #FF8589;
+    --danger-soft: rgb(255 133 137 / 0.14);
     --scrollbar-thumb: #454B5C;
     --scrollbar-thumb-hover: #F5F6F8;
     --surface-scrim: rgb(0 0 0 / 0.68);
@@ -290,8 +290,6 @@
         --masthead-textured-muted: #B6BCC9;
         --masthead-muted: #CED3DE;
         --masthead-clear-muted: #F5F6F8;
-        --accent: var(--retro-led-on-invert);
-        --masthead-accent-text: var(--retro-led-on-invert);
         --retro-ink-border: #D4D8E0;
         --retro-invert-bg: #F5F6F8;
         --retro-invert-ink: #07080A;

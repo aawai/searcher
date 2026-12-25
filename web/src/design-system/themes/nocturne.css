@@ -133,6 +133,9 @@
     --window-sidebar-active-bar: var(--accent);
     --window-sidebar-active-shadow: none;
     --window-sidebar-active-shadow-inactive: none;
+    --wallpaper-accent-foreground: light-dark(#FAF7F1, #110F0E);
+    --wallpaper-accent-foreground-light: #FAF7F1;
+    --wallpaper-accent-foreground-dark: #110F0E;
 }
 
 [data-theme="dark"][data-visual-style="nocturne"],
@@ -314,19 +317,19 @@
 }
 [data-visual-style="nocturne"][data-accent="orange"],
 [data-visual-style="nocturne"] [data-accent="orange"] {
-    --accent: light-dark(#A8521E, #E5985A);
-    --accent-hover: light-dark(#8C4216, #ECAC76);
-    --accent-active: light-dark(#723510, #F2C094);
+    --accent: light-dark(#964616, #E5985A);
+    --accent-hover: light-dark(#7C3910, #ECAC76);
+    --accent-active: light-dark(#632C0B, #F2C094);
     --accent-foreground: light-dark(#FAF7F1, #110F0E);
-    --masthead-accent-text: light-dark(#7C3A12, #F0B788);
+    --masthead-accent-text: light-dark(#70330E, #F0B788);
 }
 [data-visual-style="nocturne"][data-accent="rose"],
 [data-visual-style="nocturne"] [data-accent="rose"] {
-    --accent: light-dark(#9E2F44, #E37B8E);
-    --accent-hover: light-dark(#832537, #EA94A4);
-    --accent-active: light-dark(#6A1D2C, #F1AEB9);
+    --accent: light-dark(#962954, #E47CA6);
+    --accent-hover: light-dark(#7C2044, #EB95B8);
+    --accent-active: light-dark(#631835, #F2AEC9);
     --accent-foreground: light-dark(#FAF7F1, #110F0E);
-    --masthead-accent-text: light-dark(#762031, #F0A0AF);
+    --masthead-accent-text: light-dark(#6E1B3C, #F0A0C0);
 }
 [data-visual-style="nocturne"][data-accent="mono"],
 [data-visual-style="nocturne"] [data-accent="mono"] {

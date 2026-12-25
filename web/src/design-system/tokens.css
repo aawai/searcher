@@ -86,7 +86,7 @@
     --scrollbar-thumb: rgb(0 0 0 / 0.34);
     --scrollbar-thumb-hover: rgb(0 0 0 / 0.52);
     /* Status text holds 4.5:1 on its own tint, --surface-soft, and floating --material-thick. */
-    --danger: #a83942;
+    --danger: #b22d1f;
     --success: #1c6e4e;
     --warning: #855800;
     --success-soft: color-mix(in srgb, var(--success) 10%, var(--surface));
@@ -589,7 +589,7 @@
     --field-border-hover: rgb(255 255 255 / 0.24);
     --scrollbar-thumb: rgb(255 255 255 / 0.30);
     --scrollbar-thumb-hover: rgb(255 255 255 / 0.48);
-    --danger: #f2929c;
+    --danger: #f89384;
     --success: #87d9b2;
     --warning: #f6cc75;
     --surface-edge-top: rgb(255 255 255 / 0.09);
@@ -689,77 +689,77 @@
 /* Accent palettes: direct light-dark() tokens per preset. */
 :root,
 [data-accent="blue"] {
-    --accent: light-dark(#1d4ed8, #60a5fa);
-    --accent-hover: light-dark(#1e40af, #93c5fd);
-    --accent-active: light-dark(#172554, #bfdbfe);
-    --accent-foreground: light-dark(#ffffff, #090d16);
-    --masthead-accent-text: light-dark(#112f82, #90c0fc);
-    --accent-hc: light-dark(#0d36b2, #99c6ff);
-    --accent-hc-hover: light-dark(#021b9b, #c0dcff);
-    --accent-hc-active: light-dark(#01007c, #e7f1ff);
-    --vivid-fill: light-dark(#1d4ed8, #3b82f6);
-    --vivid-fill-ink: light-dark(#ffffff, #09090b);
+    --accent: light-dark(#1557d0, #5ca3ff);
+    --accent-hover: light-dark(#1146ab, #85bbff);
+    --accent-active: light-dark(#0d3685, #add2ff);
+    --accent-foreground: light-dark(#ffffff, #08101e);
+    --masthead-accent-text: light-dark(#0f3d96, #8abfff);
+    --accent-hc: light-dark(#0c3a9e, #9ec9ff);
+    --accent-hc-hover: light-dark(#072975, #c2deff);
+    --accent-hc-active: light-dark(#041a4f, #e6f1ff);
+    --vivid-fill: light-dark(#1d4ed8, #1f56d9);
+    --vivid-fill-ink: #ffffff;
     --vivid-dark-shadow-accent: #60a5fa;
     --vivid-secondary: #f97316;
     --vivid-secondary-ink: #18181b;
 }
 [data-accent="teal"] {
-    --accent: light-dark(#0f766e, #2dd4bf);
-    --accent-hover: light-dark(#115e59, #5eead4);
-    --accent-active: light-dark(#134e4a, #99f6e4);
-    --accent-foreground: light-dark(#ffffff, #042f2e);
-    --masthead-accent-text: light-dark(#094742, #6ce1d2);
-    --accent-hc: light-dark(#004f49, #36d9c4);
-    --accent-hc-hover: light-dark(#003a36, #56f0db);
-    --accent-hc-active: light-dark(#002724, #a7ffef);
-    --vivid-fill: light-dark(#0f766e, #14b8a6);
+    --accent: light-dark(#007572, #22d1c8);
+    --accent-hover: light-dark(#005e5b, #57dfd8);
+    --accent-active: light-dark(#004846, #8cebe6);
+    --accent-foreground: light-dark(#ffffff, #042826);
+    --masthead-accent-text: light-dark(#004947, #63e2db);
+    --accent-hc: light-dark(#004f4d, #4ee0d8);
+    --accent-hc-hover: light-dark(#003a39, #82ece6);
+    --accent-hc-active: light-dark(#002726, #b8f6f3);
+    --vivid-fill: light-dark(#0f766e, #2dd4bf);
     --vivid-fill-ink: light-dark(#ffffff, #09090b);
     --vivid-dark-shadow-accent: #2dd4bf;
     --vivid-secondary: #f97316;
     --vivid-secondary-ink: #18181b;
 }
 [data-accent="violet"] {
-    --accent: light-dark(#6d28d9, #a78bfa);
-    --accent-hover: light-dark(#5b21b6, #c4b5fd);
-    --accent-active: light-dark(#4c1d95, #ddd6fe);
-    --accent-foreground: light-dark(#ffffff, #1e1035);
-    --masthead-accent-text: light-dark(#411882, #c1aefc);
-    --accent-hc: light-dark(#5722ad, #c8baff);
-    --accent-hc-hover: light-dark(#450094, #ddd6ff);
-    --accent-hc-active: light-dark(#31006d, #f4f1ff);
-    --vivid-fill: light-dark(#6d28d9, #8b5cf6);
-    --vivid-fill-ink: light-dark(#ffffff, #09090b);
+    --accent: light-dark(#7030c8, #b08ef8);
+    --accent-hover: light-dark(#5c24ab, #c6adfa);
+    --accent-active: light-dark(#491b8a, #dcd0fc);
+    --accent-foreground: light-dark(#ffffff, #1d1035);
+    --masthead-accent-text: light-dark(#4e1d94, #c8b0fa);
+    --accent-hc: light-dark(#5722ad, #ccb9ff);
+    --accent-hc-hover: light-dark(#450094, #e0d4ff);
+    --accent-hc-active: light-dark(#31006d, #f3eeff);
+    --vivid-fill: light-dark(#6d28d9, #7535e8);
+    --vivid-fill-ink: #ffffff;
     --vivid-dark-shadow-accent: #a78bfa;
     --vivid-secondary: #eab308;
     --vivid-secondary-ink: #18181b;
 }
 [data-accent="orange"] {
-    --accent: light-dark(#c2410c, #fb923c);
-    --accent-hover: light-dark(#9a3412, #fdba74);
-    --accent-active: light-dark(#7c2d12, #fed7aa);
-    --accent-foreground: light-dark(#ffffff, #2a1205);
-    --masthead-accent-text: light-dark(#742707, #fcb377);
-    --accent-hc: light-dark(#802500, #ffb27b);
-    --accent-hc-hover: light-dark(#621a00, #ffd2b3);
-    --accent-hc-active: light-dark(#461000, #fff0e7);
-    --vivid-fill: light-dark(#c2410c, #f97316);
+    --accent: light-dark(#bd4704, #fc8838);
+    --accent-hover: light-dark(#993902, #fda668);
+    --accent-active: light-dark(#782c00, #fec49a);
+    --accent-foreground: light-dark(#ffffff, #261003);
+    --masthead-accent-text: light-dark(#732a00, #fdaa70);
+    --accent-hc: light-dark(#7d2b00, #ffb27b);
+    --accent-hc-hover: light-dark(#602000, #ffd2b3);
+    --accent-hc-active: light-dark(#441500, #fff0e7);
+    --vivid-fill: light-dark(#c2410c, #fc9842);
     --vivid-fill-ink: light-dark(#ffffff, #09090b);
     --vivid-dark-shadow-accent: #fb923c;
     --vivid-secondary: #2563eb;
     --vivid-secondary-ink: #ffffff;
 }
 [data-accent="rose"] {
-    --accent: light-dark(#be123c, #fb7185);
-    --accent-hover: light-dark(#9f1239, #fda4af);
-    --accent-active: light-dark(#881337, #fecdd3);
-    --accent-foreground: light-dark(#ffffff, #2f0510);
-    --masthead-accent-text: light-dark(#720b24, #fc9caa);
-    --accent-hc: light-dark(#900029, #ffaeb5);
-    --accent-hc-hover: light-dark(#70001e, #ffd0d4);
-    --accent-hc-active: light-dark(#510013, #fff1f2);
-    --vivid-fill: light-dark(#be123c, #fb7185);
-    --vivid-fill-ink: light-dark(#ffffff, #09090b);
-    --vivid-dark-shadow-accent: #fb7185;
+    --accent: light-dark(#b5175d, #f772aa);
+    --accent-hover: light-dark(#96114c, #fa98c1);
+    --accent-active: light-dark(#780d3d, #fcbcd7);
+    --accent-foreground: light-dark(#ffffff, #2f0518);
+    --masthead-accent-text: light-dark(#6e0c38, #fa96c0);
+    --accent-hc: light-dark(#8a0044, #ffa8ce);
+    --accent-hc-hover: light-dark(#6a0033, #ffc9e1);
+    --accent-hc-active: light-dark(#4c0024, #ffeaf3);
+    --vivid-fill: light-dark(#b5175d, #c8175a);
+    --vivid-fill-ink: #ffffff;
+    --vivid-dark-shadow-accent: #f772aa;
     --vivid-secondary: #f59e0b;
     --vivid-secondary-ink: #18181b;
 }

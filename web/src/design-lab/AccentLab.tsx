@@ -1,12 +1,20 @@
 import {
     type ChangeEvent,
     useEffect,
+    useMemo,
     useRef,
     useState,
 } from "react";
 import { Link } from "react-router-dom";
-import { type AccentPreference, ACCENTS } from "@shared/contracts.ts";
+import {
+    type AccentPreference,
+    ACCENTS,
+    isOpaqueVisualStyle,
+    normalizeVisualStyle,
+    type VisualStyle,
+} from "@shared/contracts.ts";
 import { type Appearance, useAppearance } from "../app/state.tsx";
+import { accentLabel } from "../components/searcher/accent-label.ts";
 import { PageHeader } from "../components/searcher/PageHeader.tsx";
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import { Section } from "../components/searcher/semantic.tsx";
@@ -22,6 +30,7 @@ import {
 import {
     accentContrast,
     type AccentPalette,
+    resolveStyledWallpaperAccent,
 } from "../design-system/wallpaper-accent.ts";
 import { applyResolvedTheme, resolveTheme } from "../design-system/theme.ts";
 import { ThemeChoices } from "../components/searcher/ThemeChoices.tsx";
@@ -130,7 +139,15 @@ function paint(sample: (typeof PAINTED)[number]): string {
 }
 
 function PaletteTable(
-    { theme, palette }: { theme: "light" | "dark"; palette: AccentPalette },
+    {
+        theme,
+        palette,
+        visualStyle,
+    }: {
+        theme: "light" | "dark";
+        palette: AccentPalette;
+        visualStyle: VisualStyle;
+    },
 ) {
     return (
         <table className="accent-lab-table border-collapse tabular-nums" data-testid={`accent-lab-${theme}`}>
@@ -142,7 +159,7 @@ function PaletteTable(
                 } · 强调色 ${palette.accent} · 前景 ${palette.foreground}`}
             </caption>
             <tbody>
-                {accentContrast(theme, palette).map((check) => (
+                {accentContrast(theme, palette, visualStyle).map((check) => (
                     <tr
                         key={check.label}
                         data-pass={check.ratio >= check.minimum}
@@ -167,9 +184,19 @@ export default function AccentLab() {
     const [source, setSource] = useState("");
     const [remote, setRemote] = useState("");
     const [choice, setChoice] = useState<AccentPreference>("wallpaper");
+    const [visualStyle, setVisualStyle] = useState<VisualStyle>(
+        saved.visualStyle,
+    );
     const [checked, setChecked] = useState(true);
     const fileInput = useRef<HTMLInputElement>(null);
-    const derived = useWallpaperAccent(source);
+    const rawDerived = useWallpaperAccent(source);
+    const derived = useMemo(
+        () =>
+            rawDerived
+                ? resolveStyledWallpaperAccent(rawDerived, visualStyle)
+                : null,
+        [rawDerived, visualStyle],
+    );
 
     useEffect(() => {
         const painted = PAINTED.map((sample) => ({
@@ -187,6 +214,8 @@ export default function AccentLab() {
             theme: root.dataset.theme,
             contrast: root.dataset.contrast,
             accent: root.dataset.accent,
+            visualStyle: root.dataset.visualStyle,
+            visualOpaque: root.dataset.visualOpaque,
         };
         // AppState owns the production pair on <html>; put it back on leave.
         const inline = root.style.cssText;
@@ -209,8 +238,18 @@ export default function AccentLab() {
             ),
         );
         root.dataset.accent = choice;
+        if (visualStyle !== "standard") {
+            root.dataset.visualStyle = visualStyle;
+        } else {
+            delete root.dataset.visualStyle;
+        }
+        if (isOpaqueVisualStyle(visualStyle)) {
+            root.dataset.visualOpaque = "true";
+        } else {
+            delete root.dataset.visualOpaque;
+        }
         applyWallpaperAccent(root, derived);
-    }, [theme, choice, derived]);
+    }, [theme, choice, visualStyle, derived]);
 
     const pickFile = (event: ChangeEvent<HTMLInputElement>) => {
         const file = event.currentTarget.files?.[0];
@@ -223,9 +262,9 @@ export default function AccentLab() {
     };
 
     const status = !source
-        ? "无壁纸：跟随壁纸时使用默认经典蓝"
+        ? "无壁纸：跟随壁纸时使用默认墨蓝"
         : !derived
-        ? "无法读取壁纸像素（如远程图片未开放 CORS）：使用默认经典蓝"
+        ? "无法读取壁纸像素（如远程图片未开放 CORS）：使用默认墨蓝"
         : derived.seed.chroma === 0
         ? "壁纸为中性色：派生中性强调色"
         : `色相 ${derived.seed.hue}° · 彩度 ${derived.seed.chroma}`;
@@ -324,22 +363,37 @@ export default function AccentLab() {
                                 aria-hidden="true"
                             />
                         </RadioGroupItem>
-                        {ACCENTS.map((item) => (
-                            <RadioGroupItem
-                                key={item.id}
-                                value={item.id}
-                                aria-label={item.label}
-                                title={item.label}
-                            >
-                                <span
-                                    className="design-lab-swatch-dot block w-4 h-4 rounded-[var(--radius-pill)] bg-[var(--accent)]"
-                                    data-accent={item.id}
-                                    aria-hidden="true"
-                                />
-                            </RadioGroupItem>
-                        ))}
+                        {ACCENTS.map((item) => {
+                            const label = accentLabel(item.id, visualStyle);
+                            return (
+                                <RadioGroupItem
+                                    key={item.id}
+                                    value={item.id}
+                                    aria-label={label}
+                                    title={label}
+                                >
+                                    <span
+                                        className="design-lab-swatch-dot block w-4 h-4 rounded-[var(--radius-pill)] bg-[var(--accent)]"
+                                        data-accent={item.id}
+                                        aria-hidden="true"
+                                    />
+                                </RadioGroupItem>
+                            );
+                        })}
                     </RadioGroup>
                     <ThemeChoices value={theme} onValueChange={setTheme} />
+                    <RadioGroup
+                        variant="segmented"
+                        aria-label="视觉风格"
+                        value={visualStyle}
+                        onValueChange={(next) =>
+                            setVisualStyle(normalizeVisualStyle(next))}
+                    >
+                        <RadioGroupItem value="standard">标准</RadioGroupItem>
+                        <RadioGroupItem value="vivid">撞色</RadioGroupItem>
+                        <RadioGroupItem value="nocturne">画册</RadioGroupItem>
+                        <RadioGroupItem value="retro">像素</RadioGroupItem>
+                    </RadioGroup>
                 </div>
                 <div className="design-lab-row flex flex-wrap items-center gap-3">
                     <Button variant="default">主要操作</Button>
@@ -360,8 +414,13 @@ export default function AccentLab() {
                             <PaletteTable
                                 theme="light"
                                 palette={derived.light}
+                                visualStyle={visualStyle}
                             />
-                            <PaletteTable theme="dark" palette={derived.dark} />
+                            <PaletteTable
+                                theme="dark"
+                                palette={derived.dark}
+                                visualStyle={visualStyle}
+                            />
                         </div>
                     )
                     : <p>没有可读取的壁纸像素。</p>}

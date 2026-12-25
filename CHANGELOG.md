@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- 校准全站强调色系统并实现四风格材质特化与语义区隔：
+  - **对比度与缺陷修复**：修复点阵像素（`retro`）浅色配深色壁纸下的刊头 `light-dark()` 双重反转缺陷，将银盐画册（`nocturne`）默认浅橙加深至 `#964616` 以在全表面满足 WCAG AA 4.5:1；拉开四套视觉风格中 `rose` 强调色与 `--danger` 警示色的 OKLab 区分度；校准鲜明撞色（`vivid`）深色填充的 APCA 可读性，并将 Checkbox / Radio / Slider / Switch 悬停统一至 `--vivid-fill`。
+  - **标准版精修与分层**：精修 `standard` 保纯强调色板（`blue` `#1557d0`/`#5ca3ff`、`teal` `#007572`/`#22d1c8`、`violet` `#7030c8`/`#b08ef8`、`rose` `#b5175d`/`#f772aa`、`orange` `#bd4704`/`#fc8838`），在 `vivid.css` 独立声明高饱和孔版层与高对比回退，避免象限坍缩。
+  - **壁纸四风格特化与精准标签**：新增 `resolveStyledWallpaperAccent`（`standard`/`vivid` 完整保留鲜活彩度、`nocturne` 低眩光与棉纸白/暗室黑前景、`retro` OLED 纯黑前景）与浅色黄/金壁纸暖琥珀防发泥色相保护，并将同步应用移至 `useLayoutEffect` 消除跨帧闪烁；保持基础中文名精简稳定（`松石青` / `鸢尾紫`），仅在 `vivid`（`电光紫`）与 `retro`（`信号红`）覆写。
+
 - 将「像素掌机（`retro`）」升级为 V5「点阵像素（Nothing Dot-Matrix）」当代高反差黑白点阵设计体系：
   - **高反差黑白点阵色板与信号红默认色**：浅色升级为微冷点阵纸 `#F1F2F4` × 净白屏面 `#FFFFFF` × 深炭墨 `#0B0C0E`，深色升级为 OLED 纯黑 `#07080A` × 石墨屏面 `#111318` × 净白墨 `#F5F6F8`；默认强调色切换为 Nothing 信号红 `rose`（`#C8161E` / `#FF4D58`，保留 6 组强调色与壁纸色可选）；确立「92% 纯黑白硬反色 + 5%–8% 信号色高感知热区」分工（仅搜索提交键、AI 发送键、窗口激活 LED、品牌点、Switch 信号芯、Slider 进度、`▸` 光标、流式指示与插画点睛点亮信号色）；同步更新全站命名（「点阵像素」/「像素」/「点阵 · 黑白 · 信号红」）、`theme-color` 查表与 `wallpaper-accent` 表面断言。
   - **纯平 `1px` 精密框架与防退化点阵工艺**：彻底移除 9-slice `border-image` 粗阶梯框、垂直积木厚底与三色宝石灯；L3 窗口/搜索框/Dock/命令面板/弹窗统一纯平 `1px` 锐线 + 激活顶栏 `4×4px` 单像素微点阵带 + 单枚 `6×6px` 信号 LED + 极轻 `4px` 1-bit Bayer 抖动叠影（零模糊、零 `clip-path`）；内部分隔线改用精确 `2px` 方块点阵渐变线，hover 叠 `2×2` 像素抖动底纹 + `steps(2, end)` 瞬切；首页去除浮云与新月，改用 `16×16` 稀疏 `1px` 矩阵点 + 顶/底 1-bit Bayer 抖动衰减带与无框底角遥测条（`ONLINE` / `DOT-MATRIX // DAY|NIGHT`）；Switch 内嵌 `4×4px` LED 芯、Slider 配像素刻度齿、Checkbox 使用 `crispEdges` 像素勾；深色 OLED 复用 `[data-dark-mono="true"]` 反白落入暗石墨格。

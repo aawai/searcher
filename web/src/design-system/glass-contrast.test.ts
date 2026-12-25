@@ -9,15 +9,19 @@ import {
     declarations,
     declarationsFrom,
     hex,
+    linearizeChannel,
     parsePercentage,
     resolveToken,
     type Rgb,
     type Scheme,
     type ThemeMode,
+    type VisualStyleName,
 } from "./test-helpers.ts";
 
 const semanticCss = await readFile(
     new URL("../components/searcher/semantic.css", import.meta.url), "utf8");
+const retroCss = await readFile(
+    new URL("./themes/retro.css", import.meta.url), "utf8");
 
 const SCHEMES: readonly Scheme[] = ["light", "dark"];
 const THEME_MODES: readonly ThemeMode[] = [
@@ -315,8 +319,175 @@ const VIVID_PRESETS = [
 
 const WCAG_AAA_TEXT = 7.0;
 const WCAG_GRAPHIC = 3.0;
+const APCA_INTERACTIVE_MIN = 60;
+const ROSE_DANGER_OKLAB_MIN = 0.08;
+const STATIC_PRESETS = [
+    "blue",
+    "teal",
+    "violet",
+    "orange",
+    "rose",
+    "mono",
+] as const;
+const ALL_VISUAL_STYLES: readonly VisualStyleName[] = [
+    "standard",
+    "vivid",
+    "nocturne",
+    "retro",
+];
+
+function srgbToOklab([r, g, b]: Rgb): readonly [number, number, number] {
+    const lr = linearizeChannel(r);
+    const lg = linearizeChannel(g);
+    const lb = linearizeChannel(b);
+    const l = Math.cbrt(
+        0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb,
+    );
+    const m = Math.cbrt(
+        0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb,
+    );
+    const s = Math.cbrt(
+        0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb,
+    );
+    return [
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    ];
+}
+
+function oklabDistance(a: Rgb, b: Rgb): number {
+    const [la, aa, ba] = srgbToOklab(a);
+    const [lb, ab, bb] = srgbToOklab(b);
+    return Math.hypot(la - lb, aa - ab, ba - bb);
+}
+
+/** APCA-W3 0.0.98G-4g signed lightness contrast (`Lc`). */
+function apcaLc(txtRgb: Rgb, bgRgb: Rgb): number {
+    const srgbToY = ([r, g, b]: Rgb) =>
+        0.2126729 * (r / 255) ** 2.4 +
+        0.7151522 * (g / 255) ** 2.4 +
+        0.0721750 * (b / 255) ** 2.4;
+    let yTxt = srgbToY(txtRgb);
+    let yBg = srgbToY(bgRgb);
+    if (yTxt < 0.022) yTxt += (0.022 - yTxt) ** 1.414;
+    if (yBg < 0.022) yBg += (0.022 - yBg) ** 1.414;
+    if (Math.abs(yBg - yTxt) < 0.0005) return 0;
+    if (yBg > yTxt) {
+        const sapc = (yBg ** 0.56 - yTxt ** 0.57) * 1.14;
+        return sapc < 0.1 ? 0 : (sapc - 0.027) * 100;
+    }
+    const sapc = (yBg ** 0.65 - yTxt ** 0.62) * 1.14;
+    return sapc > -0.1 ? 0 : (sapc + 0.027) * 100;
+}
+
+function accentSoftColor(tokens: Map<string, string>): Rgb {
+    const accent = resolveColorValue(tokens, "var(--accent)");
+    const surface = resolveColorValue(tokens, "var(--surface)");
+    const mixPct = parsePercentage(resolveToken(tokens, "--accent-soft-mix"));
+    return compositeRgb(accent, mixPct / 100, surface);
+}
 
 for (const scheme of SCHEMES) {
+    test(`standard ${scheme}: all 7 accents hold WCAG AA (4.5:1) across surfaces, interactive states, and masthead veil`, () => {
+        const veil: Rgb = scheme === "light" ? [176, 176, 177] : [65, 65, 66];
+        for (const preset of VIVID_PRESETS) {
+            const tokens = cascadeVisualTheme("standard", scheme, preset);
+            const accent = resolveColorValue(tokens, "var(--accent)");
+            const hover = resolveColorValue(tokens, "var(--accent-hover)");
+            const active = resolveColorValue(tokens, "var(--accent-active)");
+            const fg = resolveColorValue(tokens, "var(--accent-foreground)");
+            const masthead = resolveColorValue(
+                tokens,
+                "var(--masthead-accent-text)",
+            );
+            for (const surfaceToken of OPAQUE_SURFACES) {
+                assertContrastAA(
+                    accent,
+                    resolveColorValue(tokens, `var(${surfaceToken})`),
+                    `standard ${scheme}/${preset} --accent on ${surfaceToken}`,
+                );
+            }
+            assertContrastAA(
+                accent,
+                accentSoftColor(tokens),
+                `standard ${scheme}/${preset} --accent on --accent-soft`,
+            );
+            assertContrastAA(
+                fg,
+                accent,
+                `standard ${scheme}/${preset} --accent-foreground on --accent`,
+            );
+            assertContrastAA(
+                fg,
+                hover,
+                `standard ${scheme}/${preset} --accent-foreground on --accent-hover`,
+            );
+            assertContrastAA(
+                fg,
+                active,
+                `standard ${scheme}/${preset} --accent-foreground on --accent-active`,
+            );
+            assertContrastAA(
+                masthead,
+                veil,
+                `standard ${scheme}/${preset} --masthead-accent-text on veil`,
+            );
+        }
+    });
+
+    test(`standard ${scheme} high-contrast: all 7 accents hold AAA (7:1) on neutral surfaces and fills`, () => {
+        const hcSurfaces = [
+            "--background",
+            "--surface",
+            "--surface-soft",
+            "--surface-highlight",
+            "--surface-grouped-canvas",
+        ] as const;
+        for (const preset of VIVID_PRESETS) {
+            const tokens = cascadeVisualTheme(
+                "standard",
+                scheme,
+                preset,
+                true,
+            );
+            const accent = resolveColorValue(tokens, "var(--accent)");
+            const hover = resolveColorValue(tokens, "var(--accent-hover)");
+            const active = resolveColorValue(tokens, "var(--accent-active)");
+            const fg = resolveColorValue(tokens, "var(--accent-foreground)");
+            for (const surfaceToken of hcSurfaces) {
+                const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
+                const ratio = contrast(accent, bg);
+                assert(
+                    ratio >= WCAG_AAA_TEXT,
+                    `standard-hc ${scheme}/${preset} --accent on ${surfaceToken} ${
+                        ratio.toFixed(2)
+                    }:1 < ${WCAG_AAA_TEXT}`,
+                );
+            }
+            assertContrastAA(
+                accent,
+                accentSoftColor(tokens),
+                `standard-hc ${scheme}/${preset} --accent on --accent-soft`,
+            );
+            for (
+                const [slot, fill] of [
+                    ["--accent", accent],
+                    ["--accent-hover", hover],
+                    ["--accent-active", active],
+                ] as const
+            ) {
+                const ratio = contrast(fg, fill);
+                assert(
+                    ratio >= WCAG_AAA_TEXT,
+                    `standard-hc ${scheme}/${preset} --accent-foreground on ${slot} ${
+                        ratio.toFixed(2)
+                    }:1 < ${WCAG_AAA_TEXT}`,
+                );
+            }
+        }
+    });
+
     test(`vivid ${scheme}: --foreground, --muted, --vivid-ink-border, and dual-ink fills hold WCAG AA (4.5:1)`, () => {
         for (const preset of VIVID_PRESETS) {
             const tokens = cascadeVisualTheme("vivid", scheme, preset);
@@ -357,6 +528,40 @@ for (const scheme of SCHEMES) {
                 fill,
                 `vivid ${scheme}/${preset} --vivid-fill-ink on --vivid-fill`,
             );
+            const accent = resolveColorValue(tokens, "var(--accent)");
+            const hover = resolveColorValue(tokens, "var(--accent-hover)");
+            const active = resolveColorValue(tokens, "var(--accent-active)");
+            const accentFg = resolveColorValue(
+                tokens,
+                "var(--accent-foreground)",
+            );
+            for (const surfaceToken of OPAQUE_SURFACES) {
+                assertContrastAA(
+                    accent,
+                    resolveColorValue(tokens, `var(${surfaceToken})`),
+                    `vivid ${scheme}/${preset} --accent on ${surfaceToken}`,
+                );
+            }
+            assertContrastAA(
+                accent,
+                accentSoftColor(tokens),
+                `vivid ${scheme}/${preset} --accent on --accent-soft`,
+            );
+            assertContrastAA(
+                accentFg,
+                accent,
+                `vivid ${scheme}/${preset} --accent-foreground on --accent`,
+            );
+            assertContrastAA(
+                accentFg,
+                hover,
+                `vivid ${scheme}/${preset} --accent-foreground on --accent-hover`,
+            );
+            assertContrastAA(
+                accentFg,
+                active,
+                `vivid ${scheme}/${preset} --accent-foreground on --accent-active`,
+            );
 
             const secondary = resolveColorValue(
                 tokens,
@@ -385,34 +590,109 @@ for (const scheme of SCHEMES) {
                         shadowRatio.toFixed(2)
                     }:1 < ${WCAG_GRAPHIC}`,
                 );
+                if (preset !== "wallpaper") {
+                    const fillRatio = contrast(fill, bg);
+                    assert(
+                        fillRatio >= WCAG_GRAPHIC,
+                        `vivid dark/${preset} --vivid-fill on --background ${
+                            fillRatio.toFixed(2)
+                        }:1 < ${WCAG_GRAPHIC}`,
+                    );
+                    const lc = Math.abs(apcaLc(fillInk, fill));
+                    assert(
+                        lc >= APCA_INTERACTIVE_MIN,
+                        `vivid dark/${preset} --vivid-fill-ink on --vivid-fill APCA |Lc| ${
+                            lc.toFixed(1)
+                        } < ${APCA_INTERACTIVE_MIN}`,
+                    );
+                    const hoverFill = compositeRgb(fill, 0.88, [255, 255, 255]);
+                    assertContrastAA(
+                        fillInk,
+                        hoverFill,
+                        `vivid dark/${preset} --vivid-fill-ink on --dock-active-bg-hover`,
+                    );
+                    const hoverLc = Math.abs(apcaLc(fillInk, hoverFill));
+                    assert(
+                        hoverLc >= APCA_INTERACTIVE_MIN,
+                        `vivid dark/${preset} --vivid-fill-ink on --dock-active-bg-hover APCA |Lc| ${
+                            hoverLc.toFixed(1)
+                        } < ${APCA_INTERACTIVE_MIN}`,
+                    );
+                }
             }
         }
     });
 
-    test(`vivid ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
-        const tokens = cascadeVisualTheme("vivid", scheme, "blue", true);
-        const fg = resolveColorValue(tokens, "var(--foreground)");
-        const muted = resolveColorValue(tokens, "var(--muted)");
-        for (
-            const surfaceToken of [
-                "--background",
-                "--surface",
-                "--surface-l3",
-            ] as const
-        ) {
-            const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
-            const fgRatio = contrast(fg, bg);
-            assert(
-                fgRatio >= WCAG_AAA_TEXT,
-                `vivid-hc ${scheme} --foreground on ${surfaceToken} ${
-                    fgRatio.toFixed(2)
-                }:1 < ${WCAG_AAA_TEXT}`,
+    test(`vivid ${scheme} high-contrast: --foreground and all 7 accents hold AAA (7:1) on neutral surfaces and fills`, () => {
+        const hcSurfaces = [
+            "--background",
+            "--surface",
+            "--surface-soft",
+            "--surface-highlight",
+            "--surface-grouped-canvas",
+        ] as const;
+        for (const preset of VIVID_PRESETS) {
+            const tokens = cascadeVisualTheme("vivid", scheme, preset, true);
+            const fg = resolveColorValue(tokens, "var(--foreground)");
+            const muted = resolveColorValue(tokens, "var(--muted)");
+            const accent = resolveColorValue(tokens, "var(--accent)");
+            const hover = resolveColorValue(tokens, "var(--accent-hover)");
+            const active = resolveColorValue(tokens, "var(--accent-active)");
+            const accentFg = resolveColorValue(
+                tokens,
+                "var(--accent-foreground)",
             );
+            for (
+                const surfaceToken of [
+                    "--background",
+                    "--surface",
+                    "--surface-l3",
+                ] as const
+            ) {
+                const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
+                const fgRatio = contrast(fg, bg);
+                assert(
+                    fgRatio >= WCAG_AAA_TEXT,
+                    `vivid-hc ${scheme}/${preset} --foreground on ${surfaceToken} ${
+                        fgRatio.toFixed(2)
+                    }:1 < ${WCAG_AAA_TEXT}`,
+                );
+                assertContrastAA(
+                    muted,
+                    bg,
+                    `vivid-hc ${scheme}/${preset} --muted on ${surfaceToken}`,
+                );
+            }
+            for (const surfaceToken of hcSurfaces) {
+                const bg = resolveColorValue(tokens, `var(${surfaceToken})`);
+                const ratio = contrast(accent, bg);
+                assert(
+                    ratio >= WCAG_AAA_TEXT,
+                    `vivid-hc ${scheme}/${preset} --accent on ${surfaceToken} ${
+                        ratio.toFixed(2)
+                    }:1 < ${WCAG_AAA_TEXT}`,
+                );
+            }
             assertContrastAA(
-                muted,
-                bg,
-                `vivid-hc ${scheme} --muted on ${surfaceToken}`,
+                accent,
+                accentSoftColor(tokens),
+                `vivid-hc ${scheme}/${preset} --accent on --accent-soft`,
             );
+            for (
+                const [slot, fill] of [
+                    ["--accent", accent],
+                    ["--accent-hover", hover],
+                    ["--accent-active", active],
+                ] as const
+            ) {
+                const ratio = contrast(accentFg, fill);
+                assert(
+                    ratio >= WCAG_AAA_TEXT,
+                    `vivid-hc ${scheme}/${preset} --accent-foreground on ${slot} ${
+                        ratio.toFixed(2)
+                    }:1 < ${WCAG_AAA_TEXT}`,
+                );
+            }
         }
     });
 
@@ -442,24 +722,40 @@ for (const scheme of SCHEMES) {
                     `nocturne ${scheme}/${preset} --muted on ${surfaceToken}`,
                 );
             }
-            if (preset !== "wallpaper") {
-                const accent = resolveColorValue(tokens, "var(--accent)");
-                const accentFg = resolveColorValue(
-                    tokens,
-                    "var(--accent-foreground)",
-                );
-                const surface = resolveColorValue(tokens, "var(--surface)");
+            const accent = resolveColorValue(tokens, "var(--accent)");
+            const hover = resolveColorValue(tokens, "var(--accent-hover)");
+            const active = resolveColorValue(tokens, "var(--accent-active)");
+            const accentFg = resolveColorValue(
+                tokens,
+                "var(--accent-foreground)",
+            );
+            for (const surfaceToken of OPAQUE_SURFACES) {
                 assertContrastAA(
                     accent,
-                    surface,
-                    `nocturne ${scheme}/${preset} --accent on --surface`,
-                );
-                assertContrastAA(
-                    accentFg,
-                    accent,
-                    `nocturne ${scheme}/${preset} --accent-foreground on --accent`,
+                    resolveColorValue(tokens, `var(${surfaceToken})`),
+                    `nocturne ${scheme}/${preset} --accent on ${surfaceToken}`,
                 );
             }
+            assertContrastAA(
+                accent,
+                accentSoftColor(tokens),
+                `nocturne ${scheme}/${preset} --accent on --accent-soft`,
+            );
+            assertContrastAA(
+                accentFg,
+                accent,
+                `nocturne ${scheme}/${preset} --accent-foreground on --accent`,
+            );
+            assertContrastAA(
+                accentFg,
+                hover,
+                `nocturne ${scheme}/${preset} --accent-foreground on --accent-hover`,
+            );
+            assertContrastAA(
+                accentFg,
+                active,
+                `nocturne ${scheme}/${preset} --accent-foreground on --accent-active`,
+            );
         }
     });
 
@@ -523,23 +819,42 @@ for (const scheme of SCHEMES) {
                     `retro ${scheme}/${preset} --retro-ink-border on ${surfaceToken}`,
                 );
             }
+            const accent = resolveColorValue(tokens, "var(--accent)");
+            const hover = resolveColorValue(tokens, "var(--accent-hover)");
+            const active = resolveColorValue(tokens, "var(--accent-active)");
+            const accentFg = resolveColorValue(
+                tokens,
+                "var(--accent-foreground)",
+            );
+            const surface = resolveColorValue(tokens, "var(--surface)");
+            for (const surfaceToken of OPAQUE_SURFACES) {
+                assertContrastAA(
+                    accent,
+                    resolveColorValue(tokens, `var(${surfaceToken})`),
+                    `retro ${scheme}/${preset} --accent on ${surfaceToken}`,
+                );
+            }
+            assertContrastAA(
+                accent,
+                accentSoftColor(tokens),
+                `retro ${scheme}/${preset} --accent on --accent-soft`,
+            );
+            assertContrastAA(
+                accentFg,
+                accent,
+                `retro ${scheme}/${preset} --accent-foreground on --accent`,
+            );
+            assertContrastAA(
+                accentFg,
+                hover,
+                `retro ${scheme}/${preset} --accent-foreground on --accent-hover`,
+            );
+            assertContrastAA(
+                accentFg,
+                active,
+                `retro ${scheme}/${preset} --accent-foreground on --accent-active`,
+            );
             if (preset !== "wallpaper") {
-                const accent = resolveColorValue(tokens, "var(--accent)");
-                const accentFg = resolveColorValue(
-                    tokens,
-                    "var(--accent-foreground)",
-                );
-                const surface = resolveColorValue(tokens, "var(--surface)");
-                assertContrastAA(
-                    accent,
-                    surface,
-                    `retro ${scheme}/${preset} --accent on --surface`,
-                );
-                assertContrastAA(
-                    accentFg,
-                    accent,
-                    `retro ${scheme}/${preset} --accent-foreground on --accent`,
-                );
                 const invertBg = resolveColorValue(
                     tokens,
                     "var(--retro-invert-bg)",
@@ -553,34 +868,34 @@ for (const scheme of SCHEMES) {
                     invertBg,
                     `retro ${scheme}/${preset} --retro-led-on-invert on --retro-invert-bg`,
                 );
-                const danger = resolveColorValue(tokens, "var(--danger)");
-                assertContrastAA(
-                    danger,
-                    surface,
-                    `retro ${scheme}/${preset} --danger on --surface`,
-                );
-                const dangerInk = hex(
-                    scheme === "light" ? "#FFFFFF" : "#07080A",
-                );
-                assertContrastAA(
-                    dangerInk,
-                    danger,
-                    `retro ${scheme}/${preset} .button--danger ink on --danger`,
-                );
-                const userNoteBg = resolveColorValue(
-                    tokens,
-                    "var(--surface-user-note)",
-                );
-                const userNoteInk = resolveColorValue(
-                    tokens,
-                    "var(--surface-user-note-ink)",
-                );
-                assertContrastAA(
-                    userNoteInk,
-                    userNoteBg,
-                    `retro ${scheme}/${preset} --surface-user-note-ink on --surface-user-note`,
-                );
             }
+            const danger = resolveColorValue(tokens, "var(--danger)");
+            assertContrastAA(
+                danger,
+                surface,
+                `retro ${scheme}/${preset} --danger on --surface`,
+            );
+            const dangerInk = hex(
+                scheme === "light" ? "#FFFFFF" : "#07080A",
+            );
+            assertContrastAA(
+                dangerInk,
+                danger,
+                `retro ${scheme}/${preset} .button--danger ink on --danger`,
+            );
+            const userNoteBg = resolveColorValue(
+                tokens,
+                "var(--surface-user-note)",
+            );
+            const userNoteInk = resolveColorValue(
+                tokens,
+                "var(--surface-user-note-ink)",
+            );
+            assertContrastAA(
+                userNoteInk,
+                userNoteBg,
+                `retro ${scheme}/${preset} --surface-user-note-ink on --surface-user-note`,
+            );
         }
     });
 
@@ -660,3 +975,113 @@ for (const scheme of SCHEMES) {
         );
     });
 }
+
+test("retro light [data-ink-polarity=dark] avoids light-dark() double inversion and keeps all 6 accents readable on #07080A", () => {
+    const darkPolaritySelector =
+        ':root:not([data-theme="dark"])[data-visual-style="retro"]:not([data-glass="off"]):not([data-contrast="more"]) :is(.home-masthead__column, .home-masthead__stamp)[data-ink-polarity="dark"]';
+    const selectorIndex = retroCss.indexOf(darkPolaritySelector);
+    assert(selectorIndex >= 0, "missing retro [data-ink-polarity=dark] rule");
+    const openBrace = retroCss.indexOf("{", selectorIndex);
+    const closeBrace = retroCss.indexOf("}", openBrace);
+    assert(
+        openBrace > selectorIndex && closeBrace > openBrace,
+        "malformed retro [data-ink-polarity=dark] rule block",
+    );
+    const decls = new Map<string, string>();
+    for (
+        const match of retroCss.slice(openBrace + 1, closeBrace).matchAll(
+            /(?:^|\n)\s*((?:--)?[\w-]+)\s*:\s*([^;]+);/g,
+        )
+    ) {
+        decls.set(match[1], match[2].trim());
+    }
+    assert(
+        decls.get("color-scheme") === "dark",
+        "retro [data-ink-polarity=dark] must set color-scheme: dark",
+    );
+    assert(
+        decls.get("--accent") !== "var(--retro-led-on-invert)",
+        "retro [data-ink-polarity=dark] must not override --accent with inverted --retro-led-on-invert",
+    );
+    assert(
+        decls.get("--masthead-accent-text") !== "var(--retro-led-on-invert)",
+        "retro [data-ink-polarity=dark] must not override --masthead-accent-text with inverted --retro-led-on-invert",
+    );
+    const cushionBg = hex(decls.get("--masthead-cushion-base") ?? "#07080A");
+    for (const preset of STATIC_PRESETS) {
+        const tokens = cascadeVisualTheme("retro", "dark", preset);
+        assertContrastAA(
+            resolveColorValue(tokens, "var(--accent)"),
+            cushionBg,
+            `retro light+dark-wallpaper/${preset} --accent on ${
+                decls.get("--masthead-cushion-base")
+            }`,
+        );
+        assertContrastAA(
+            resolveColorValue(tokens, "var(--masthead-accent-text)"),
+            cushionBg,
+            `retro light+dark-wallpaper/${preset} --masthead-accent-text on ${
+                decls.get("--masthead-cushion-base")
+            }`,
+        );
+    }
+});
+
+test("all visual styles keep rose accent perceptually distinct from --danger in light and dark schemes", () => {
+    for (const style of ALL_VISUAL_STYLES) {
+        for (const scheme of SCHEMES) {
+            const tokens = cascadeVisualTheme(style, scheme, "rose");
+            const rose = resolveColorValue(tokens, "var(--accent)");
+            const danger = resolveColorValue(tokens, "var(--danger)");
+            const dist = oklabDistance(rose, danger);
+            assert(
+                dist >= ROSE_DANGER_OKLAB_MIN,
+                `${style}/${scheme} rose vs --danger OKLab distance ${
+                    dist.toFixed(3)
+                } < ${ROSE_DANGER_OKLAB_MIN}`,
+            );
+        }
+    }
+});
+
+test("anti-regression guardrails: wallpaper fallback ink-blue vs blue swatch and standard vs nocturne remain perceptually separated", () => {
+    for (
+        const [scheme, minDist] of [
+            ["light", 0.06],
+            ["dark", 0.045],
+        ] as const
+    ) {
+        const wallpaperTokens = cascadeVisualTheme(
+            "standard",
+            scheme,
+            "wallpaper",
+        );
+        const blueTokens = cascadeVisualTheme("standard", scheme, "blue");
+        const fallbackBlue = resolveColorValue(
+            wallpaperTokens,
+            "var(--accent)",
+        );
+        const presetBlue = resolveColorValue(blueTokens, "var(--accent)");
+        const dist = oklabDistance(fallbackBlue, presetBlue);
+        assert(
+            dist >= minDist,
+            `standard ${scheme} wallpaper fallback vs blue OKLab distance ${
+                dist.toFixed(3)
+            } < ${minDist}`,
+        );
+    }
+
+    for (const preset of ["blue", "violet", "rose", "orange"] as const) {
+        const stdTokens = cascadeVisualTheme("standard", "light", preset);
+        const nocTokens = cascadeVisualTheme("nocturne", "light", preset);
+        const stdAccent = resolveColorValue(stdTokens, "var(--accent)");
+        const nocAccent = resolveColorValue(nocTokens, "var(--accent)");
+        const dist = oklabDistance(stdAccent, nocAccent);
+        assert(
+            dist >= 0.06,
+            `light ${preset} standard vs nocturne OKLab distance ${
+                dist.toFixed(3)
+            } < 0.06`,
+        );
+    }
+});

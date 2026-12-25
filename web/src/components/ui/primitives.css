@@ -1557,6 +1557,7 @@
                 box-shadow var(--vivid-motion-press) var(--ease-standard);
             @media (hover: hover) {
                 &:hover:not(:disabled, [data-disabled]) {
+                    background: var(--vivid-fill);
                     transform: translate(-1px, -1px);
                     box-shadow: var(--vivid-shadow-hover-sm);
                 }
@@ -1618,6 +1619,16 @@
         .switch[data-checked] {
             background: var(--vivid-fill);
             border-color: var(--vivid-ink-border);
+            @media (hover: hover) {
+                &:not([data-disabled]):hover {
+                    background: var(--vivid-fill);
+                }
+            }
+        }
+        [data-slot="checkbox"][data-checked] {
+            border-color: var(--vivid-ink-border);
+            background: var(--vivid-fill);
+            color: var(--vivid-fill-ink);
         }
         .radio-circle {
             border-radius: 2px;
@@ -1625,6 +1636,19 @@
             &::after {
                 border-radius: 1px;
             }
+        }
+        .radio-item[data-checked] {
+            & .radio-circle {
+                border-color: var(--vivid-ink-border);
+                background: var(--vivid-fill);
+            }
+            & .radio-indicator {
+                background: var(--vivid-fill-ink);
+                border-radius: 1px;
+            }
+        }
+        .slider-range {
+            background: var(--vivid-fill);
         }
         [data-slot="badge"] {
             border-radius: 2px;

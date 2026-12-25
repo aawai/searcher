@@ -2,6 +2,7 @@ import { ImageIcon } from "lucide-react";
 import {
     ACCENT_PREFERENCES,
     type AccentPreference,
+    type VisualStyle,
 } from "@shared/contracts.ts";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group.tsx";
 import { accentLabel } from "./accent-label.ts";
@@ -11,11 +12,12 @@ export { accentLabel };
 export function accentSwatchTitle(
     id: AccentPreference,
     hasWallpaper?: boolean,
+    visualStyle: VisualStyle = "standard",
 ): string {
     if (id === "wallpaper" && hasWallpaper === false) {
         return "跟随壁纸（无壁纸时使用墨蓝）";
     }
-    return accentLabel(id);
+    return accentLabel(id, visualStyle);
 }
 
 /**
@@ -23,9 +25,10 @@ export function accentSwatchTitle(
  * in a single balanced row.
  */
 export function AccentSwatches(
-    { value, hasWallpaper, onValueChange }: {
+    { value, hasWallpaper, visualStyle = "standard", onValueChange }: {
         value: AccentPreference;
         hasWallpaper?: boolean;
+        visualStyle?: VisualStyle;
         onValueChange: (next: AccentPreference) => void;
     },
 ) {
@@ -43,8 +46,8 @@ export function AccentSwatches(
                 <RadioGroupItem
                     key={id}
                     value={id}
-                    aria-label={accentLabel(id)}
-                    title={accentSwatchTitle(id, hasWallpaper)}
+                    aria-label={accentLabel(id, visualStyle)}
+                    title={accentSwatchTitle(id, hasWallpaper, visualStyle)}
                 >
                     <span
                         className="accent-swatch-color"
