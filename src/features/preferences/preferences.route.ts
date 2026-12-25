@@ -1,4 +1,4 @@
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import { jsonFields, validator } from "@internal/validator/hono.ts";
 import type { Routes } from "@internal/hono/routes.ts";
 import * as v from "valibot";

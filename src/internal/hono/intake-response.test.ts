@@ -2,7 +2,7 @@ import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { Hono } from "hono";
 import { HTTPException as HonoHTTPException } from "hono/http-exception";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import * as v from "valibot";
 import { isValidator, query, validator } from "@internal/validator/hono.ts";
 import { failResponse, responseMiddleware } from "./middleware/response.ts";

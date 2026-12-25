@@ -1,7 +1,7 @@
 import { flushLogger, logger } from "@logger";
 import { createApp } from "./app.ts";
 import { openDatabase } from "./db/database.ts";
-import { migrateDatabase } from "./db/migrate.ts";
+import { migrateDatabase } from "./db/migrate-runner.ts";
 import { backfillDocumentMaterializedData } from "./db/m4-backfill.ts";
 import { cleanupLegacyInlineAiMessageBlobs } from "./db/ai-parts-cleanup.ts";
 import { migrateInlineBlobsToDisk } from "./db/blob-migrator.ts";

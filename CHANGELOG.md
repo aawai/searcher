@@ -5,6 +5,7 @@
 - 后端与工程工具链由 Deno 迁移至 Node.js 26 LTS + pnpm（对外 API、SQLite 数据与 59 条迁移 100% 兼容）：
   - **运行时与容器镜像**：生产镜像切换为 `node:26-alpine`（默认非 root 用户由 `deno` 变更为 `node`，保持 UID/GID `1000:1000`），后端通过 Rolldown 打包至 `dist/{main,migrate,admin}.js` 运行；容器内管理员命令更新为 `node dist/admin.js create|reset <username>`，宿主机及管理后台受保护提示命令统一更新为 `pnpm run admin:reset -- <username>`。
   - **无障碍修复**：AI 输入框禁用态发送按钮保留键盘焦点与 `aria-disabled` 语义，确保禁用态 Tooltip 可通过键盘访问且无 `@ui-sdk` 可访问性告警。
+  - **容器镜像无损瘦身**：纯 JS 后端依赖打包进 `dist/{main,migrate,admin}.js`（生产 `node_modules` 仅外置 `sharp`），前端静态预压缩跳过 `.wasm` 的 `.gz` 副本（保留 `.js`/`.css`/`.svg` 的 `.br`+`.gz` 及 `.wasm` 的 `.br`，兼顾明文 HTTP 首屏压缩），容器镜像剔除 `bundle-report.json`、`manifest.json` 与 `*.js.map`。
 
 - 将「像素掌机（`retro`）」升级为 V4+「晴空星夜 · 16-bit 精工掌机」（基于 V4 基线精修，去网格、去套框、真阶梯圆角）：
   - **晴空暖象牙 / 星夜新月双生画布**：浅色画布升级为无网格晴空渐变 `#EDF5FF` + 暖象牙主屏 `#FFFDF8`（边缘点缀 16-bit 像素浮云与金星），深色升级为星夜靛蓝 `#131B38` + `#1E2C57`（边缘点缀像素新月与星光），同步更新全站命名（「像素掌机」/「像素」/「晴空 · 星夜 · 16-bit」）、`theme-color` 查表与 `wallpaper-accent` 表面断言；`RetroHomeHud` 移除工业取景大框与四角 L 标，仅留底角双枚轻量像素状态铭牌。

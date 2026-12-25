@@ -1,5 +1,5 @@
 import type { AiStreamDonePayload } from "@shared/contracts.ts";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { jsonFields, param, validator } from "@internal/validator/hono.ts";

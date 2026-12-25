@@ -20,7 +20,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     };
 });
 import { assertEquals, assertRejects } from "@std/assert";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import { join } from "node:path";
 import { createApp } from "../../app.ts";
 import { SystemSettingsStore } from "../system/settings-store.ts";

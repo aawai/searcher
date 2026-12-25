@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import type { Env } from "hono/types";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import { logger } from "@logger";
 import type { DefaultVariables } from "./type.ts";
 import { failResponse } from "./middleware/response.ts";

@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import sharp from "sharp";
 import { SystemSettingsStore } from "../system/settings-store.ts";
 import { withTempDir, withTestApp } from "../../testing/helpers.ts";

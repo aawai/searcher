@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import * as fflate from "fflate";
 import { openDatabase } from "../../db/database.ts";
 import { users } from "../../db/schema.ts";

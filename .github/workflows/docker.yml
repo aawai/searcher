@@ -85,7 +85,7 @@ jobs:
               run: |
                   set -euo pipefail
 
-                  docker run --rm --entrypoint sh "$SMOKE_IMAGE" -c 'test "$(id -u)" != 0 && test ! -d /app/node_modules/react && test ! -d /app/node_modules/shadcn'
+                  docker run --rm --entrypoint sh "$SMOKE_IMAGE" -c 'test "$(id -u)" != 0 && test ! -d /app/node_modules/react && test ! -d /app/node_modules/shadcn && test ! -d /app/node_modules/openai && test ! -d /app/node_modules/drizzle-orm && test ! -f /app/web/dist/bundle-report.json && test ! -f /app/web/dist/manifest.json && ls /app/web/dist/assets/*.br >/dev/null && ls /app/web/dist/assets/*.js.gz >/dev/null && ! ls /app/web/dist/assets/*.wasm.gz >/dev/null 2>&1'
 
                   cleanup() {
                       docker logs searcher-smoke || true
@@ -125,7 +125,7 @@ jobs:
                   docker exec searcher-smoke sh -c 'test ! -d /app/node_modules/react'
                   docker image inspect "$SMOKE_IMAGE" --format 'Runtime image size: {{.Size}} bytes'
                   docker exec searcher-smoke node --input-type=module -e '
-                  import { readFile } from "node:fs/promises";
+                  import { readdir, readFile, stat } from "node:fs/promises";
                   const base = "http://localhost:34567";
                   const html = await readFile("/app/web/dist/index.html", "utf8");
                   const js = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
@@ -138,7 +138,35 @@ jobs:
                     if (cacheControl !== "public, max-age=31536000, immutable") {
                       throw new Error(`${path}: unexpected Cache-Control ${cacheControl}`);
                     }
+                    const brStat = await stat(`/app/web/dist${path}.br`).catch(() => null);
+                    if (brStat) {
+                      const brResponse = await fetch(new URL(path, base), {
+                        headers: { "accept-encoding": "br" },
+                      });
+                      if (brResponse.status !== 200) throw new Error(`${path} (br): expected 200, got ${brResponse.status}`);
+                      if (brResponse.headers.get("content-encoding") !== "br") {
+                        throw new Error(`${path} (br): expected Content-Encoding br, got ${brResponse.headers.get("content-encoding")}`);
+                      }
+                      if (brResponse.headers.get("vary") !== "Accept-Encoding") {
+                        throw new Error(`${path} (br): expected Vary Accept-Encoding, got ${brResponse.headers.get("vary")}`);
+                      }
+                    }
+                    const gzStat = await stat(`/app/web/dist${path}.gz`).catch(() => null);
+                    if (gzStat) {
+                      const gzResponse = await fetch(new URL(path, base), {
+                        headers: { "accept-encoding": "gzip" },
+                      });
+                      if (gzResponse.status !== 200) throw new Error(`${path} (gzip): expected 200, got ${gzResponse.status}`);
+                      if (gzResponse.headers.get("content-encoding") !== "gzip") {
+                        throw new Error(`${path} (gzip): expected Content-Encoding gzip, got ${gzResponse.headers.get("content-encoding")}`);
+                      }
+                      if (gzResponse.headers.get("vary") !== "Accept-Encoding") {
+                        throw new Error(`${path} (gzip): expected Vary Accept-Encoding, got ${gzResponse.headers.get("vary")}`);
+                      }
+                    }
                   }
+                  const hasPrecompressedAsset = (await readdir("/app/web/dist/assets")).some((name) => name.endsWith(".br"));
+                  if (!hasPrecompressedAsset) throw new Error("Expected at least one .br asset in /app/web/dist/assets");
                   const home = await fetch(`${base}/`);
                   if (home.status !== 200) throw new Error(`/ expected 200, got ${home.status}`);
                   if (home.headers.get("cache-control") !== "no-cache") {

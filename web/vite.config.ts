@@ -189,6 +189,7 @@ function woff2OnlyFontsPlugin(): Plugin {
 }
 
 const PRECOMPRESS_EXTENSIONS = new Set([".js", ".css", ".wasm", ".svg"]);
+const GZIP_PRECOMPRESS_EXTENSIONS = new Set([".js", ".css", ".svg"]);
 const PRECOMPRESS_MIN_BYTES = 1024;
 
 function walkAssetFiles(dir: string): string[] {
@@ -211,7 +212,8 @@ function walkAssetFiles(dir: string): string[] {
 }
 
 /**
- * Emits `.br` and `.gz` sidecar files strictly during `writeBundle` so Vite's
+ * Emits `.br` sidecar files (and `.gz` for `.js`/`.css`/`.svg`, skipping
+ * large `.wasm.gz` duplicates) strictly during `writeBundle` so Vite's
  * `manifest.json`, `bundle-report.json`, and `sw.js` generated in
  * `generateBundle` remain untouched.
  */
@@ -243,9 +245,11 @@ function precompressAssetsPlugin(): Plugin {
                 if (br.byteLength < raw.byteLength) {
                     writeFileSync(`${filePath}.br`, br);
                 }
-                const gz = gzipSync(raw, { level: 9 });
-                if (gz.byteLength < raw.byteLength) {
-                    writeFileSync(`${filePath}.gz`, gz);
+                if (GZIP_PRECOMPRESS_EXTENSIONS.has(ext)) {
+                    const gz = gzipSync(raw, { level: 9 });
+                    if (gz.byteLength < raw.byteLength) {
+                        writeFileSync(`${filePath}.gz`, gz);
+                    }
                 }
             }
         },
