@@ -1,4 +1,4 @@
-import { serveStatic } from "hono/deno";
+import { serveStatic } from "@hono/deno";
 import { etag } from "hono/etag";
 import type { MiddlewareHandler } from "hono";
 

@@ -5,7 +5,7 @@ import {
     createLogger,
     type Options,
 } from "@logger";
-import { getConnInfo } from "hono/deno";
+import { getConnInfo } from "@hono/deno";
 import { join } from "@std/path";
 
 const appName = Deno.env.get("APP");

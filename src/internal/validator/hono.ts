@@ -268,7 +268,9 @@ async function extractTarget(
             return Object.fromEntries(
                 Object.entries(c.req.queries()).map(([key, value]) => [
                     key,
-                    value.length === 1 ? value[0] : value,
+                    Array.isArray(value) && value.length === 1
+                        ? value[0]
+                        : value,
                 ]),
             );
         case "param":

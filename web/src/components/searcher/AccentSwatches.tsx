@@ -2,14 +2,11 @@ import { ImageIcon } from "lucide-react";
 import {
     ACCENT_PREFERENCES,
     type AccentPreference,
-    ACCENTS,
 } from "@shared/contracts.ts";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group.tsx";
+import { accentLabel } from "./accent-label.ts";
 
-export function accentLabel(id: AccentPreference): string {
-    if (id === "wallpaper") return "跟随壁纸";
-    return ACCENTS.find((accent) => accent.id === id)?.label ?? id;
-}
+export { accentLabel };
 
 export function accentSwatchTitle(
     id: AccentPreference,

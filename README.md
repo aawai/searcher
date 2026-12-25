@@ -40,7 +40,7 @@
 | 后端 | [Hono](https://hono.dev/)、[Drizzle ORM](https://orm.drizzle.team/)、SQLite |
 | 前端 | React、Vite、Tailwind CSS、`@ui-sdk/react` |
 | 编辑器 / AI | Milkdown、`@assistant-ui/react`、OpenAI 官方 SDK |
-| 测试 | `Deno.test`、Playwright 1.56.1 |
+| 测试 | `Deno.test`、Playwright 1.66.1 |
 
 ## 快速开始
 
@@ -91,7 +91,7 @@ deno task dev:lan
 | 生成 / 执行迁移 | `deno task db:generate` / `deno task db:migrate`（服务启动时也会自动迁移） |
 | 创建管理员 / 重置密码 | `deno task admin:create -- <username>` / `deno task admin:reset -- <username>` |
 | 单元与契约测试 | `deno task test` |
-| 安装 E2E 浏览器 | `deno run -A npm:playwright@1.56.1 install chromium` |
+| 安装 E2E 浏览器 | `deno run -A npm:playwright@1.66.1 install chromium` |
 | 完整 E2E | `deno task test:e2e:full`（只构建一次） |
 | 架构与代码门禁 | `deno task lint`、`deno task check:arch` |
 | UI 门禁 | `deno task check:ui` |

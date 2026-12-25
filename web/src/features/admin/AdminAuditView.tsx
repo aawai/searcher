@@ -14,9 +14,9 @@ import {
     parseAuditActionFilter,
 } from "../../app/admin-audit.ts";
 import { useLastDefined } from "../../app/shared-ui.tsx";
+import { Pagination } from "../../components/searcher/Pagination.tsx";
 import {
     ManagementTable,
-    Pagination,
     SearchField,
     StatusBanner,
     WorkspaceToolbar,

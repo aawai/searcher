@@ -6,24 +6,12 @@ import {
     useRef,
     useState,
 } from "react";
-import {
-    Pagination as UiSdkPagination,
-    PaginationItem as UiSdkPaginationItem,
-    PaginationList as UiSdkPaginationList,
-    PaginationNext as UiSdkPaginationNext,
-    PaginationPrevious as UiSdkPaginationPrevious,
-} from "@ui-sdk/react/pagination";
-import {
-    PasswordInput,
-    PasswordInputControl,
-    PasswordInputToggle,
-} from "@ui-sdk/react/password-input";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
 import { Card } from "../ui/card.tsx";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
-import { Eye, EyeOff, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { Table, TableCaption } from "../ui/table.tsx";
 import { useWindowSurface } from "../ui/window-surface.tsx";
 import { usePresence } from "../ui/presence.ts";
@@ -655,73 +643,6 @@ export function ManagementTable(
         </div>
     );
 }
-/**
- * Footer of a paged management list: the total on the start side, page
- * buttons on the end side only when there is more than one page.
- */
-export function Pagination(
-    {
-        total,
-        page,
-        pageCount,
-        busy = false,
-        onPageChange,
-        label,
-        className,
-        ...props
-    }: Omit<ComponentProps<"nav">, "children"> & {
-        /** Already worded total, e.g. "共 6 位". */
-        total: string;
-        page: number;
-        pageCount: number;
-        busy?: boolean;
-        onPageChange: (page: number) => void;
-        label: string;
-    },
-) {
-    const paged = pageCount > 1;
-    const safePageCount = Math.max(1, pageCount);
-    const renderStepButton: ComponentProps<
-        typeof UiSdkPaginationPrevious
-    >["render"] = (stepProps, state) => (
-        <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            {...stepProps}
-            disabled={busy || state.disabled}
-        />
-    );
-    return (
-        <UiSdkPagination
-            className={cn("pagination", className)}
-            aria-label={label}
-            page={Math.min(Math.max(1, page), safePageCount)}
-            pageCount={safePageCount}
-            disabled={busy}
-            onPageChange={(nextPage) => onPageChange(nextPage)}
-            {...props}
-        >
-            <span>
-                {paged ? `${total} · 第 ${page} / ${pageCount} 页` : total}
-            </span>
-            {paged && (
-                <UiSdkPaginationList className="action-group pagination-list">
-                    <UiSdkPaginationItem>
-                        <UiSdkPaginationPrevious render={renderStepButton}>
-                            上一页
-                        </UiSdkPaginationPrevious>
-                    </UiSdkPaginationItem>
-                    <UiSdkPaginationItem>
-                        <UiSdkPaginationNext render={renderStepButton}>
-                            下一页
-                        </UiSdkPaginationNext>
-                    </UiSdkPaginationItem>
-                </UiSdkPaginationList>
-            )}
-        </UiSdkPagination>
-    );
-}
 export type SearchFieldProps =
     & Omit<
         ComponentProps<typeof Input>,
@@ -796,86 +717,3 @@ export function SearchField({
         </div>
     );
 }
-
-export type SecretInputProps =
-    & Omit<ComponentProps<typeof Input>, "type">
-    & {
-        showLabel?: string;
-        hideLabel?: string;
-        defaultVisible?: boolean;
-        wrapperClassName?: string;
-        toggleClassName?: string;
-    };
-
-export function SecretInput({
-    showLabel = "显示密码",
-    hideLabel = "隐藏密码",
-    defaultVisible = false,
-    wrapperClassName,
-    toggleClassName,
-    className,
-    disabled,
-    readOnly,
-    required,
-    name,
-    form,
-    autoComplete,
-    value,
-    defaultValue,
-    ...props
-}: SecretInputProps) {
-    const [visible, setVisible] = useState(defaultVisible);
-    const stringValue = typeof value === "string" ? value : undefined;
-    const stringDefaultValue = typeof defaultValue === "string"
-        ? defaultValue
-        : undefined;
-    return (
-        <PasswordInput
-            className={cn("secret-field", wrapperClassName)}
-            visible={visible}
-            onVisibleChange={(next) => setVisible(next)}
-            disabled={disabled}
-            readOnly={readOnly}
-            required={required}
-            name={name}
-            form={form}
-            autoComplete={autoComplete}
-            value={stringValue}
-            defaultValue={stringDefaultValue}
-        >
-            <PasswordInputControl
-                data-agent-secret=""
-                className={cn("cn-input secret-field-input", className)}
-                {...props}
-            />
-            <PasswordInputToggle
-                aria-label={visible ? hideLabel : showLabel}
-                render={
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className={cn("secret-field-toggle", toggleClassName)}
-                    />
-                }
-            >
-                {(state) => {
-                    const Icon = state.visible ? EyeOff : Eye;
-                    return (
-                        <Icon
-                            size="1em"
-                            className="icon-md"
-                            aria-hidden="true"
-                        />
-                    );
-                }}
-            </PasswordInputToggle>
-        </PasswordInput>
-    );
-}
-
-export {
-    type PresetSliderStage,
-    SettingsPresetSlider,
-    type SettingsPresetSliderProps,
-} from "./SettingsPresetSlider.tsx";

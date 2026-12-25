@@ -253,6 +253,25 @@ export const SearcherComposer = memo(function SearcherComposer({
         [],
     );
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    // @assistant-ui/react 0.15.45 gates mount autoFocus via
+    // canTakeFocusOnRunStart, which skips focusing if WindowFrame landed on
+    // its titlebar while the lazy Ask chunk was still suspended.
+    useEffect(() => {
+        const el = textareaRef.current;
+        if (!el || el.disabled) return;
+        const active = document.activeElement;
+        const ownTitlebar = el.closest(".window-frame")?.querySelector(
+            ".window-frame__titlebar",
+        );
+        if (
+            !active || active === document.body ||
+            active === document.documentElement ||
+            (ownTitlebar && active === ownTitlebar)
+        ) {
+            el.focus({ preventScroll: true });
+            el.setSelectionRange(el.value.length, el.value.length);
+        }
+    }, []);
     const compactContentWidthRef = useRef<number | null>(null);
     const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const [isFocused, setIsFocused] = useState(false);

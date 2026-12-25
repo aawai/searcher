@@ -147,6 +147,7 @@ Deno.test("editor-attachment: paste routes images and PDF attachments separately
                     editor.view,
                     event as unknown as ClipboardEvent,
                     null as unknown as never,
+                    false,
                 ));
             assertEquals(handled, true);
             assertEquals(uploadedImages, ["pic.png"]);

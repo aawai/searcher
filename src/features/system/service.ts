@@ -544,7 +544,9 @@ export class SystemService {
         });
     }
 
-    async #snapshotNative(native: DatabaseSync): Promise<Uint8Array> {
+    async #snapshotNative(
+        native: DatabaseSync,
+    ): Promise<Uint8Array<ArrayBuffer>> {
         const path = await Deno.makeTempFile({
             prefix: "searcher-snapshot-",
             suffix: ".sqlite",

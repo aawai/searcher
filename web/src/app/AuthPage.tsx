@@ -1,8 +1,8 @@
 import { PageShell } from "../components/searcher/PageShell.tsx";
+import { SecretInput } from "../components/searcher/SecretInput.tsx";
 import {
     FormField,
     FormFields,
-    SecretInput,
     StatusBanner,
 } from "../components/searcher/semantic.tsx";
 import {

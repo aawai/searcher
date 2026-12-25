@@ -82,7 +82,7 @@ export interface UiSdkDomEnv {
 }
 
 export function setupUiSdkDom(options?: { url?: string }): UiSdkDomEnv {
-    const win = new Window(options?.url ? { url: options.url } : undefined);
+    const win = new Window({ url: options?.url ?? "https://localhost:3000" });
     const winRecord = win as unknown as Record<string, unknown>;
     const globalRecord = globalThis as unknown as Record<string, unknown>;
 

@@ -69,6 +69,7 @@ function pasteFiles(editor: MarkdownEditorHandle, files: File[]): unknown {
             editor.view,
             event as unknown as ClipboardEvent,
             null as unknown as never,
+            false,
         ));
 }
 
@@ -599,7 +600,7 @@ Deno.test("editor-extensions: DocumentImageView supports width, caption, resize 
     ));
 
 Deno.test("editor-extensions: codeBlockView renders header chrome, updates language, and highlights without user dirty", () =>
-    withHappyDomRoot(async ({ root }) => {
+    withHappyDomRoot(async ({ win, root }) => {
         const events: Array<{ origin: string }> = [];
         const editor = await createMarkdownEditor(
             root,
@@ -636,7 +637,9 @@ Deno.test("editor-extensions: codeBlockView renders header chrome, updates langu
 
             // Change language via dropdown
             select.value = "python";
-            select.dispatchEvent(new Event("change", { bubbles: true }));
+            select.dispatchEvent(
+                new win.Event("change", { bubbles: true }) as unknown as Event,
+            );
             assertStringIncludes(editor.getMarkdown(), "```python");
         } finally {
             await editor.destroy();

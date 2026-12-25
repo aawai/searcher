@@ -612,17 +612,22 @@ Deno.test("library windows contracts", async (t) => {
                 '.ProseMirror a[href="https://example.com/"]',
             );
             await link.waitFor();
-            await link.evaluate((el) => el.setAttribute("data-probe", ""));
+            // Store a JS reference instead of mutating attributes inside
+            // .ProseMirror (prosemirror-view 1.45 reconciles unknown attrs).
+            await link.evaluate((el) => {
+                (globalThis as { __probeLink?: Element }).__probeLink = el;
+            });
 
             await dockItem(page, "settings").click();
             await windowFrame(page, "settings").waitFor({ state: "visible" });
             await answered(page.waitForTimeout(500));
             assertEquals(
                 await answered(link.evaluate((el) => ({
-                    probe: el.hasAttribute("data-probe"),
+                    sameNode: el ===
+                        (globalThis as { __probeLink?: Element }).__probeLink,
                     tabindex: el.getAttribute("tabindex"),
                 }))),
-                { probe: true, tabindex: null },
+                { sameNode: true, tabindex: null },
             );
 
             const before = await page.evaluateHandle(() => {

@@ -129,7 +129,15 @@ export interface WindowModalContextValue {
     backdropPointerDownActiveRef: RefObject<boolean>;
     dismissible: boolean;
     closeOnOutsidePress: boolean;
-    side?: "top" | "right" | "bottom" | "left" | "start" | "end";
+    side?:
+        | "top"
+        | "right"
+        | "bottom"
+        | "left"
+        | "start"
+        | "end"
+        | "inline-start"
+        | "inline-end";
 }
 
 const WindowModalContext = createContext<WindowModalContextValue | null>(null);
@@ -146,7 +154,15 @@ export interface WindowModalRootProps {
     dismissible?: boolean;
     closeOnOutsidePress?: boolean;
     escapeLayer?: boolean;
-    side?: "top" | "right" | "bottom" | "left" | "start" | "end";
+    side?:
+        | "top"
+        | "right"
+        | "bottom"
+        | "left"
+        | "start"
+        | "end"
+        | "inline-start"
+        | "inline-end";
     children: ReactNode;
 }
 
