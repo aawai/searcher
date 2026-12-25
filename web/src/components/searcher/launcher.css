@@ -644,7 +644,8 @@
             corner-shape: round;
             border-radius: var(--radius-launcher-icon);
             box-shadow: var(--icon-plate-edge);
-            transition: box-shadow var(--nocturne-motion) var(--nocturne-ease),
+            transition:
+                box-shadow var(--nocturne-motion) var(--nocturne-ease),
                 border-color var(--nocturne-motion) var(--nocturne-ease);
             &::after {
                 corner-shape: round;
@@ -674,14 +675,46 @@
                 position: absolute;
                 inset: 3px;
                 background:
-                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left top / 4px 1px no-repeat,
-                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left top / 1px 4px no-repeat,
-                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) right top / 4px 1px no-repeat,
-                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) right top / 1px 4px no-repeat,
-                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left bottom / 4px 1px no-repeat,
-                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left bottom / 1px 4px no-repeat,
-                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) right bottom / 4px 1px no-repeat,
-                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) right bottom / 1px 4px no-repeat;
+                    linear-gradient(
+                            var(--nocturne-outer-rule),
+                            var(--nocturne-outer-rule)
+                        )
+                        left top / 4px 1px no-repeat,
+                    linear-gradient(
+                            var(--nocturne-outer-rule),
+                            var(--nocturne-outer-rule)
+                        )
+                        left top / 1px 4px no-repeat,
+                    linear-gradient(
+                            var(--nocturne-outer-rule),
+                            var(--nocturne-outer-rule)
+                        )
+                        right top / 4px 1px no-repeat,
+                    linear-gradient(
+                            var(--nocturne-outer-rule),
+                            var(--nocturne-outer-rule)
+                        )
+                        right top / 1px 4px no-repeat,
+                    linear-gradient(
+                            var(--nocturne-outer-rule),
+                            var(--nocturne-outer-rule)
+                        )
+                        left bottom / 4px 1px no-repeat,
+                    linear-gradient(
+                            var(--nocturne-outer-rule),
+                            var(--nocturne-outer-rule)
+                        )
+                        left bottom / 1px 4px no-repeat,
+                    linear-gradient(
+                            var(--nocturne-outer-rule),
+                            var(--nocturne-outer-rule)
+                        )
+                        right bottom / 4px 1px no-repeat,
+                    linear-gradient(
+                            var(--nocturne-outer-rule),
+                            var(--nocturne-outer-rule)
+                        )
+                        right bottom / 1px 4px no-repeat;
                 pointer-events: none;
             }
             &[data-fallback="true"][data-variant="default"][data-fallback-pattern="2"]::before {
@@ -699,9 +732,18 @@
                 position: absolute;
                 inset: 4px;
                 background:
-                    linear-gradient(var(--accent), var(--accent)) right top / 4px 4px no-repeat,
-                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left bottom / 4px 1px no-repeat,
-                    linear-gradient(var(--nocturne-outer-rule), var(--nocturne-outer-rule)) left bottom / 1px 4px no-repeat;
+                    linear-gradient(var(--accent), var(--accent)) right top /
+                        4px 4px no-repeat,
+                    linear-gradient(
+                            var(--nocturne-outer-rule),
+                            var(--nocturne-outer-rule)
+                        )
+                        left bottom / 4px 1px no-repeat,
+                    linear-gradient(
+                            var(--nocturne-outer-rule),
+                            var(--nocturne-outer-rule)
+                        )
+                        left bottom / 1px 4px no-repeat;
                 pointer-events: none;
             }
         }
