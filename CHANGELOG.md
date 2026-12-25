@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 将「点阵像素（`retro`）」中的 `Doto Variable` 点阵展示字体统一替换为 `Fusion Pixel 12px Proportional SC` 像素字体（刊头日期数字 `72/84/108/120px`、独立时间 `24px`、品牌标 `24px`、管理台 KPI `36px`，严格取 `12px` 整数倍），并移除未再使用的 `@fontsource-variable/doto` 依赖。
+
 - 将「银盐画册（`nocturne`）」升级为 V3.1（Steidl / MACK 钡地相纸 × 徕卡碳黑暗房摄影集）：
   - **纸墨色板与 6 组暗房强调色**：浅色由偏暗暖灰提亮至高明度钡地相纸 `#F2EFE9` / `#FAF8F4` × 硒调炭黑墨 `#161513`，深色升级为洁净碳黑暗房 `#11100F` / `#191816` × 象牙银 `#EFECE6`；保留默认 `orange`（暗房琥珀 `#944314` / `#E59656`），并将浅色 `rose` 校准为深宝石红 `#8B1A3B`（与 `--danger` 及 `standard` 均保持清晰 OKLab 区分度，全色板 AA 达标）；同步 `theme-color`、`wallpaper-accent`（含 `--surface-code-well`）与 `film-nocturne` 预设色板（「相纸 · 银盐 · 装帧」）。
   - **SVG `sRGB` 银盐影调引擎与 Passe-partout 卡纸装裱**：新增 `nocturne-silver-filter.ts`（`App.tsx` 单例按需挂载，显式 `color-interpolation-filters="sRGB"` + WebKit 安全 `sr-only` 隐藏），以三条 11 阶 Zone System 曲线（`light` / `dark` / `darkHighkey`）取代发黄 CSS `sepia` 滤镜（零 CORS、零闪变）；净纸天头对齐顶栏，四周双压痕无阴影装裱框 + 四角 `8px` L 型裁切标，节气植物内芯同步裁切与纸面拓印共生；设置页缩略图等比装帧（构图弹窗保留 1:1 拖拽）。

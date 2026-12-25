@@ -840,13 +840,14 @@
             }
         }
     }
-    /* Retro V5 (点阵像素 · Nothing Dot-Matrix): Doto >=18px numerals, Fusion Pixel 12px micro-labels, exact dot-matrix dividers. */
+    /* Retro V5 (点阵像素 · Nothing Dot-Matrix): unified Fusion Pixel 12px integer-multiple numerals and micro-labels, exact dot-matrix dividers. */
     [data-visual-style="retro"] {
         .home-masthead {
             text-rendering: auto;
         }
         .home-masthead__time,
-        .home-masthead__entry-no {
+        .home-masthead__entry-no,
+        .home-masthead__day {
             font-family: var(--font-retro-numeric);
             font-weight: 400;
             font-synthesis-weight: none;
@@ -854,16 +855,32 @@
         }
         .home-masthead__day,
         .home-masthead__time--solo {
-            font-family: var(--font-retro-dot-display);
-            font-weight: 700;
-            font-variation-settings: "ROND" 100, "wght" 700;
-            font-synthesis-weight: none;
-            font-variant-numeric: tabular-nums;
-            letter-spacing: -0.02em;
+            letter-spacing: 0;
+        }
+        .home-masthead__day {
+            --font-masthead-day-size: 108px;
+            --font-masthead-day-line-height: 96px;
+        }
+        @media (min-width: 1600px) {
+            .home-masthead__day {
+                --font-masthead-day-size: 120px;
+                --font-masthead-day-line-height: 108px;
+            }
+        }
+        .home-masthead[data-mode="narrow"] .home-masthead__day {
+            --font-masthead-day-size: 84px;
+            --font-masthead-day-line-height: 72px;
+        }
+        @media (max-width: 767px) {
+            .home-masthead .home-masthead__day,
+            .home-masthead[data-mode="narrow"] .home-masthead__day {
+                --font-masthead-day-size: 72px;
+                --font-masthead-day-line-height: 60px;
+            }
         }
         .home-masthead__time--solo {
-            font-size: 28px;
-            line-height: 1.1;
+            font-size: 24px;
+            line-height: 1.2;
         }
         .home-masthead__date-side {
             border-inline-start: 1px solid var(--border-subtle);
@@ -960,6 +977,16 @@
     }
     [data-visual-style="retro"][data-contrast="more"] .home-masthead__day {
         text-shadow: none;
+    }
+    [data-visual-style="retro"]:is([data-glass="off"], [data-contrast="more"]) .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__day {
+        --font-masthead-day-size: 84px;
+        --font-masthead-day-line-height: 72px;
+    }
+    @media (prefers-reduced-transparency: reduce) {
+        [data-visual-style="retro"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] .home-masthead__day {
+            --font-masthead-day-size: 84px;
+            --font-masthead-day-line-height: 72px;
+        }
     }
 }
 /* 4. Tasks list */

@@ -3,7 +3,7 @@
  * Dark:  OLED true black (#07080A) × graphite screen (#111318) × clean white ink (#F5F6F8) × signal red (#FF4D58).
  * Flat 1px precision rules, exact 2px square dot-matrix dividers, active titlebar 4×4 micro-dither,
  * subtle 1-bit Bayer dithered overlap separation (zero blur, zero 9-slice, zero clip-path),
- * 92% hard B/W invert + 5–8% sharp signal accents, Fusion Pixel 12px app-wide + Doto Variable (>=18px display). */
+ * 92% hard B/W invert + 5–8% sharp signal accents, unified Fusion Pixel 12px app-wide (exact 12px multiples). */
 
 [data-visual-style="retro"],
 [data-visual-style="retro"] [data-accent] {
@@ -75,10 +75,8 @@
     --danger: #8F1422;
     --danger-soft: rgb(143 20 34 / 0.10);
 
-    /* Dual-track dot-matrix typography:
-     * --font-retro-dot-display (Doto Variable) strictly for >=18px numerals & brand marks.
-     * --font-retro-display / --font-retro-numeric (Fusion Pixel 12px) for all 12px/24px UI, copy, and micro-labels. */
-    --font-retro-dot-display: "Doto Variable", "Fusion Pixel 12px Proportional SC", var(--font-mono);
+    /* Unified pixel typography:
+     * Fusion Pixel 12px Proportional SC across display, numeric, and body roles (exact 12px multiples). */
     --font-retro-display: "Fusion Pixel 12px Proportional SC", var(--font-mono), var(--font-sans);
     --font-retro-numeric: "Fusion Pixel 12px Proportional SC", var(--font-mono);
     --font-style-display: var(--font-retro-display);

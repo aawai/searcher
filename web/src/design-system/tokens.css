@@ -20,7 +20,6 @@
     /* Cross-style semantic defaults (overridden per theme in themes/*.css). */
     --font-style-display: var(--font-sans);
     --font-nocturne-display: var(--font-serif), Georgia, serif;
-    --font-retro-dot-display: var(--font-mono), var(--font-sans);
     --font-retro-display: var(--font-mono), var(--font-sans);
     --font-retro-numeric: var(--font-mono), var(--font-sans);
     --style-frame-l1: 1px solid var(--border);
