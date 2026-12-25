@@ -127,7 +127,7 @@ test("Appearance: normalizes glass tier, tab icon, theme, accent, toggles, and i
             [{ glassIntensity: "soft" }, "glassIntensity", "clear"],
             [{ glassIntensity: "regular" }, "glassIntensity", "clear"],
             [{ visualStyle: "vivid" }, "visualStyle", "vivid"],
-            [{ visualStyle: "nocturne" }, "visualStyle", "nocturne"],
+            [{ visualStyle: "pebble" }, "visualStyle", "pebble"],
             [{ visualStyle: "retro" }, "visualStyle", "retro"],
             [{ visualStyle: "neon" }, "visualStyle", "standard"],
             [{ shape: "pill" }, "shape", "rounded"],

@@ -397,10 +397,10 @@ test("accent guards ignore braces and semicolons inside CSS string literals", ()
 test("design-system/themes/*.css: supports undefined-token merge, raw-mix allowlist, and per-style neutral surface rules", () => {
     const cssFiles = [
         {
-            file: "web/src/design-system/themes/nocturne.css",
+            file: "web/src/design-system/themes/pebble.css",
             content: `
-                [data-visual-style="nocturne"] {
-                    --nocturne-rim: color-mix(in srgb, var(--accent) 12%, transparent);
+                [data-visual-style="pebble"] {
+                    --pebble-rim: color-mix(in srgb, var(--accent) 12%, transparent);
                     --surface-user-note: var(--accent);
                 }
             `,
@@ -417,7 +417,7 @@ test("design-system/themes/*.css: supports undefined-token merge, raw-mix allowl
         },
         {
             file: "web/src/features/demo/demo.css",
-            content: `.demo { border-color: var(--nocturne-rim); }`,
+            content: `.demo { border-color: var(--pebble-rim); }`,
         },
     ];
     const mergedTokens = ":root { --accent: #1d4ed8; }\n" +
@@ -429,16 +429,13 @@ test("design-system/themes/*.css: supports undefined-token merge, raw-mix allowl
     assertEquals(checkAccentRawMix(cssFiles), []);
 
     const neutralViolations = checkAccentOnNeutralSurface(cssFiles);
-    assertEquals(neutralViolations.length, 2);
+    assertEquals(neutralViolations.length, 1);
     assertEquals(
         neutralViolations.map((v) => v.file),
-        [
-            "web/src/design-system/themes/nocturne.css",
-            "web/src/design-system/themes/retro.css",
-        ],
+        ["web/src/design-system/themes/retro.css"],
     );
     assertEquals(
         neutralViolations.map((v) => v.snippet.split(":")[0].trim()),
-        ["--surface-user-note", "--surface-code-well"],
+        ["--surface-code-well"],
     );
 });

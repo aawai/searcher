@@ -84,8 +84,8 @@ const INTER_LATIN_WGHT_BLOCK =
 const SPACE_GROTESK_LATIN_WGHT_BLOCK =
     /@font-face\s*\{[^}]*space-grotesk-latin-wght-normal\.woff2[^}]*\}/;
 
-const NEWSREADER_LATIN_WGHT_BLOCK =
-    /@font-face\s*\{[^}]*newsreader-latin-wght-normal\.woff2[^}]*\}/;
+const NUNITO_LATIN_WGHT_BLOCK =
+    /@font-face\s*\{[^}]*nunito-latin-wght-normal\.woff2[^}]*\}/;
 
 /**
  * Fontsource lists every slice as WOFF2 plus a WOFF fallback. Every browser
@@ -135,12 +135,12 @@ function woff2OnlyFontsPlugin(): Plugin {
                         `  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
                     );
             } else if (
-                /@fontsource-variable\/newsreader\/wght\.css(?:\?|$)/.test(id)
+                /@fontsource-variable\/nunito\/wght\.css(?:\?|$)/.test(id)
             ) {
-                const match = next.match(NEWSREADER_LATIN_WGHT_BLOCK);
+                const match = next.match(NUNITO_LATIN_WGHT_BLOCK);
                 if (!match) {
                     throw new Error(
-                        "Expected newsreader-latin-wght-normal @font-face block in @fontsource-variable/newsreader/wght.css",
+                        "Expected nunito-latin-wght-normal @font-face block in @fontsource-variable/nunito/wght.css",
                     );
                 }
                 next = match[0]
@@ -148,7 +148,7 @@ function woff2OnlyFontsPlugin(): Plugin {
                     .replace(/unicode-range:[^;]+;/, "")
                     .replace(
                         /\}/,
-                        `  size-adjust: 103%;\n  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
+                        `  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
                     );
             }
             return { code: next, map: null };

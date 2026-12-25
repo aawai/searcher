@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- 新增「柔光鹅卵石（`pebble` · 顶栏短标「柔石」）」视觉风格并彻底替换「银盐画册（`nocturne`）」：
+  - **3D 软陶凹凸材质与暖润釉彩 6 色**：浅色采用奶油暖白软陶 `#EFECE6` / 浮凸白瓷 `#FBF9F5` / 内凹软槽 `#E5E1D8` × 暖炭墨 `#23201E`，深色采用丝绒深灰 `#17181E` / 浮凸深瓷 `#23252E` / 深凹槽 `#131419` × 柔霜白 `#F4F1EC`；默认强调色为蜜桃陶橘 `orange`（`#A43E0E` / `#FFA16B`），全 6 组强调色与暖软陶 `--syntax-*` 语法高亮均满足 WCAG AA `>= 4.63:1` 与 APCA `|Lc| >= 60.8`。
+  - **超大鹅卵石圆角、字族图标与 Q 弹动效**：面板/窗口/卡片 `20–28px`，搜索框/按钮/Tabs/Segmented/Dock 全 `999px` 胶囊；移除 `@fontsource-variable/newsreader`，改为按需加载单切片 `@fontsource-variable/nunito`（Latin 39K，仅 `pebble` 激活时下载）；全站 Lucide 图标统一切为圆端 `stroke-width: 2`；支持主次凹凸对比（首页主搜索框浮凸大胶囊、窗口内表单与代码块内凹软陶槽）与外饱内静阅读体验（文档纸面与 AI 长文保持平稳舒展），以及饱满 3D 强调色软陶 AI 用户气泡和三颗弹性弹跳思考圆珠。
+  - **定格动画粉彩壁纸与全浮岛包裹**：新增 `pebble-clay-filter.ts`（`App.tsx` 单例按需挂载，显式 `sRGB` 色彩空间 + WebKit 安全 `sr-only` 隐藏）以三条 11 阶哑光绘本曲线（`light` / `dark` / `darkHighkey`）叠加 `blur(1.5px)` 与上下同源柔雾收边融景；开启照片壁纸时，顶栏品牌/按钮群与首页刊头同步升级实色 3D 浮凸软陶浮岛 + 接地接触阴影；高对比模式保留大圆角骨架与 `Nunito` 展示字族，清零 3D 软影、滤镜与柔焦。
+  - 旧偏好值 `"nocturne"` 不做兼容迁移，读取时自动回退至 `"standard"`。
+
 - 将「点阵像素（`retro`）」中的 `Doto Variable` 点阵展示字体统一替换为 `Fusion Pixel 12px Proportional SC` 像素字体（刊头日期数字 `72/84/108/120px`、独立时间 `24px`、品牌标 `24px`、管理台 KPI `36px`，严格取 `12px` 整数倍），并移除未再使用的 `@fontsource-variable/doto` 依赖。
 
 - 将「银盐画册（`nocturne`）」升级为 V3.1（Steidl / MACK 钡地相纸 × 徕卡碳黑暗房摄影集）：

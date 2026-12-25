@@ -151,32 +151,36 @@
             box-shadow: inset 0 0 0 1.5px var(--vivid-ink-border), var(--vivid-shadow-accent-sm);
         }
     }
-    /* Nocturne (Silver-Gelatin Album V2): matte scrim, L3 double-hairline frame, safelight rim */
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+    /* Pebble (柔光鹅卵石): plush 28px clay panel, recessed search well, bouncy pill highlight */
+    [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .command-palette-backdrop {
             background: var(--surface-scrim);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
         .command-palette-panel {
-            background: var(--surface-solid);
-            border-radius: 3px;
-            border: 1px solid var(--nocturne-outer-rule);
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line),
-                inset 0 0 0 3px var(--surface-solid),
-                inset 0 0 0 4px var(--nocturne-inner-rule),
-                var(--nocturne-window-shadow);
+            background: var(--surface-l3);
+            border-radius: 28px;
+            border: 0;
+            box-shadow: var(--pebble-shadow-raised-lg);
         }
         .command-palette-kbd {
-            border-radius: 2px;
-            border-color: var(--nocturne-outer-rule);
-            box-shadow: none;
+            border-radius: 8px;
+            border: 0;
+            background: var(--surface-soft);
+            box-shadow: var(--shadow-kbd);
+            font-family: var(--font-pebble-display);
             font-variant-numeric: tabular-nums;
-            letter-spacing: 0.04em;
         }
-        .command-palette-option[data-highlighted][data-selection-source="keyboard"]::before {
-            width: 2px;
-            border-radius: 0;
+        .command-palette-option {
+            border-radius: 16px;
+        }
+        .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
+            background: var(--surface-soft);
+            box-shadow: var(--pebble-shadow-recessed);
+            &::before {
+                display: none;
+            }
         }
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px command palette, micro-dither header, hard-invert rows + signal LED cursor. */

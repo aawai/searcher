@@ -1103,39 +1103,35 @@
             }
         }
     }
-    /* Nocturne (Silver-Gelatin Album V3.1): Noto Serif SC 600 upright headings, double-rule blockquote, 2px+1px code wells. */
-    [data-visual-style="nocturne"] {
+    /* Pebble (柔光鹅卵石): rounded Nunito headings (preserved in HC), calm paper surface (外饱内静), recessed soft-clay code wells. */
+    [data-visual-style="pebble"] {
         .document-title-input,
         .document-continuous-editor .ProseMirror :is(h1, h2, h3) {
-            font-family: var(--font-nocturne-display);
-            font-weight: 600;
-            letter-spacing: -0.02em;
+            font-family: var(--font-pebble-display);
+            font-weight: 800;
+            letter-spacing: -0.015em;
         }
+    }
+    [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .document-continuous-editor .ProseMirror blockquote {
-            border-left: 2px solid var(--accent);
-            box-shadow: inset 3px 0 0 var(--surface-document-paper),
-                inset 4px 0 0 var(--nocturne-inner-rule);
-            padding-left: var(--space-4);
+            border-left: 4px solid var(--pebble-accent-tint-strong);
+            border-radius: 0 14px 14px 0;
+            padding: var(--space-2) var(--space-4);
+            background: var(--surface-soft);
             color: var(--muted);
-            font-family: var(--font-nocturne-display);
-            font-style: italic;
         }
         .document-continuous-editor .document-code-block {
             border: 0;
-            border-top: 2px solid var(--nocturne-outer-rule);
-            border-bottom: 2px solid var(--nocturne-outer-rule);
-            border-radius: 0;
-            box-shadow: none;
+            border-radius: 16px;
+            box-shadow: var(--pebble-shadow-recessed);
             & .document-code-block__header {
-                border-bottom: 1px solid var(--nocturne-inner-rule);
+                border-bottom: 1px solid var(--border-subtle);
             }
             & .document-code-block__lang-select {
-                letter-spacing: 0.06em;
-                text-transform: uppercase;
+                font-family: var(--font-pebble-display);
+                font-weight: 700;
+                border-radius: var(--radius-pill);
                 font-variant-numeric: tabular-nums;
-            }
-            & .hljs-comment {
-                font-style: italic;
             }
         }
     }

@@ -782,7 +782,7 @@ export function checkAccentOnNeutralSurface(
     const accentRefRe = /var\(\s*--accent(?:-[a-zA-Z0-9_-]+)?\s*(?:,|\))/;
     const contrastMoreRe = /\[\s*data-contrast\s*=\s*["']more["']\s*\]/;
     const accentFillStyleRe =
-        /\[\s*data-visual-style\s*=\s*["'](?:vivid|retro)["']\s*\]/;
+        /\[\s*data-visual-style\s*=\s*["'](?:vivid|retro|pebble)["']\s*\]/;
 
     for (const { file, content } of cssFiles) {
         if (!isDesignSystemTokenFile(file)) {

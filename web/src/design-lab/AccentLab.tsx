@@ -391,7 +391,7 @@ export default function AccentLab() {
                     >
                         <RadioGroupItem value="standard">标准</RadioGroupItem>
                         <RadioGroupItem value="vivid">撞色</RadioGroupItem>
-                        <RadioGroupItem value="nocturne">画册</RadioGroupItem>
+                        <RadioGroupItem value="pebble">柔石</RadioGroupItem>
                         <RadioGroupItem value="retro">像素</RadioGroupItem>
                     </RadioGroup>
                 </div>

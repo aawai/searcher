@@ -54,19 +54,18 @@
             font-family: var(--font-mono);
         }
     }
-    [data-visual-style="nocturne"] {
+    [data-visual-style="pebble"] {
         .account-identity-row {
-            border-bottom: 1px solid var(--nocturne-outer-rule);
+            border-bottom: 1px solid var(--border-subtle);
         }
         .account-card-footer {
-            border-top: 1px solid var(--nocturne-inner-rule);
+            border-top: 1px solid var(--border-subtle);
         }
         .account-identity-name {
-            font-family: var(--font-nocturne-display);
-            font-weight: 600;
+            font-family: var(--font-pebble-display);
+            font-weight: 800;
         }
         .account-identity-meta {
-            letter-spacing: 0.04em;
             font-variant-numeric: tabular-nums;
         }
     }

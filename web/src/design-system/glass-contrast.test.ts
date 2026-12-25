@@ -344,7 +344,7 @@ const STATIC_PRESETS = [
 const ALL_VISUAL_STYLES: readonly VisualStyleName[] = [
     "standard",
     "vivid",
-    "nocturne",
+    "pebble",
     "retro",
 ];
 
@@ -708,9 +708,9 @@ for (const scheme of SCHEMES) {
         }
     });
 
-    test(`nocturne ${scheme}: --foreground, --muted, and 7 film accents hold WCAG AA (4.5:1)`, () => {
+    test(`pebble ${scheme}: --foreground, --muted, and 7 warm clay accents hold WCAG AA (4.5:1) and APCA |Lc| >= 60`, () => {
         for (const preset of VIVID_PRESETS) {
-            const tokens = cascadeVisualTheme("nocturne", scheme, preset);
+            const tokens = cascadeVisualTheme("pebble", scheme, preset);
             const fg = resolveColorValue(tokens, "var(--foreground)");
             const muted = resolveColorValue(tokens, "var(--muted)");
             for (
@@ -726,12 +726,12 @@ for (const scheme of SCHEMES) {
                 assertContrastAA(
                     fg,
                     bg,
-                    `nocturne ${scheme}/${preset} --foreground on ${surfaceToken}`,
+                    `pebble ${scheme}/${preset} --foreground on ${surfaceToken}`,
                 );
                 assertContrastAA(
                     muted,
                     bg,
-                    `nocturne ${scheme}/${preset} --muted on ${surfaceToken}`,
+                    `pebble ${scheme}/${preset} --muted on ${surfaceToken}`,
                 );
             }
             const accent = resolveColorValue(tokens, "var(--accent)");
@@ -745,34 +745,43 @@ for (const scheme of SCHEMES) {
                 assertContrastAA(
                     accent,
                     resolveColorValue(tokens, `var(${surfaceToken})`),
-                    `nocturne ${scheme}/${preset} --accent on ${surfaceToken}`,
+                    `pebble ${scheme}/${preset} --accent on ${surfaceToken}`,
                 );
             }
             assertContrastAA(
                 accent,
                 accentSoftColor(tokens),
-                `nocturne ${scheme}/${preset} --accent on --accent-soft`,
+                `pebble ${scheme}/${preset} --accent on --accent-soft`,
             );
             assertContrastAA(
                 accentFg,
                 accent,
-                `nocturne ${scheme}/${preset} --accent-foreground on --accent`,
+                `pebble ${scheme}/${preset} --accent-foreground on --accent`,
             );
             assertContrastAA(
                 accentFg,
                 hover,
-                `nocturne ${scheme}/${preset} --accent-foreground on --accent-hover`,
+                `pebble ${scheme}/${preset} --accent-foreground on --accent-hover`,
             );
             assertContrastAA(
                 accentFg,
                 active,
-                `nocturne ${scheme}/${preset} --accent-foreground on --accent-active`,
+                `pebble ${scheme}/${preset} --accent-foreground on --accent-active`,
             );
+            if (preset !== "wallpaper") {
+                const lc = Math.abs(apcaLc(accentFg, accent));
+                assert(
+                    lc >= APCA_INTERACTIVE_MIN,
+                    `pebble ${scheme}/${preset} APCA |Lc| ${
+                        lc.toFixed(1)
+                    } < ${APCA_INTERACTIVE_MIN}`,
+                );
+            }
         }
     });
 
-    test(`nocturne ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
-        const tokens = cascadeVisualTheme("nocturne", scheme, "orange", true);
+    test(`pebble ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
+        const tokens = cascadeVisualTheme("pebble", scheme, "orange", true);
         const fg = resolveColorValue(tokens, "var(--foreground)");
         const muted = resolveColorValue(tokens, "var(--muted)");
         for (
@@ -787,14 +796,14 @@ for (const scheme of SCHEMES) {
             const fgRatio = contrast(fg, bg);
             assert(
                 fgRatio >= WCAG_AAA_TEXT,
-                `nocturne-hc ${scheme} --foreground on ${surfaceToken} ${
+                `pebble-hc ${scheme} --foreground on ${surfaceToken} ${
                     fgRatio.toFixed(2)
                 }:1 < ${WCAG_AAA_TEXT}`,
             );
             assertContrastAA(
                 muted,
                 bg,
-                `nocturne-hc ${scheme} --muted on ${surfaceToken}`,
+                `pebble-hc ${scheme} --muted on ${surfaceToken}`,
             );
         }
     });
@@ -1125,7 +1134,7 @@ test("all visual styles keep rose accent perceptually distinct from --danger in 
     }
 });
 
-test("anti-regression guardrails: wallpaper fallback ink-blue vs blue swatch and standard vs nocturne remain perceptually separated", () => {
+test("anti-regression guardrails: wallpaper fallback ink-blue vs blue swatch and pebble rose vs danger remain separated", () => {
     for (
         const [scheme, minDist] of [
             ["light", 0.06],
@@ -1152,22 +1161,21 @@ test("anti-regression guardrails: wallpaper fallback ink-blue vs blue swatch and
         );
     }
 
-    for (const preset of ["blue", "violet", "rose", "orange"] as const) {
-        const stdTokens = cascadeVisualTheme("standard", "light", preset);
-        const nocTokens = cascadeVisualTheme("nocturne", "light", preset);
-        const stdAccent = resolveColorValue(stdTokens, "var(--accent)");
-        const nocAccent = resolveColorValue(nocTokens, "var(--accent)");
-        const dist = oklabDistance(stdAccent, nocAccent);
+    for (const scheme of SCHEMES) {
+        const tokens = cascadeVisualTheme("pebble", scheme, "rose");
+        const rose = resolveColorValue(tokens, "var(--accent)");
+        const danger = resolveColorValue(tokens, "var(--danger)");
+        const dist = oklabDistance(rose, danger);
         assert(
-            dist >= 0.06,
-            `light ${preset} standard vs nocturne OKLab distance ${
+            dist >= ROSE_DANGER_OKLAB_MIN,
+            `pebble ${scheme} rose vs --danger OKLab distance ${
                 dist.toFixed(3)
-            } < 0.06`,
+            } < ${ROSE_DANGER_OKLAB_MIN}`,
         );
     }
 });
 
-test("nocturne silver-gelatin dual-ink --syntax-* tokens meet WCAG AA on --surface-code-well across all static accents", () => {
+test("pebble warm clay --syntax-* tokens meet WCAG AA on --surface-code-well across all static accents", () => {
     const syntaxTokens = [
         "--syntax-keyword",
         "--syntax-title",
@@ -1182,7 +1190,7 @@ test("nocturne silver-gelatin dual-ink --syntax-* tokens meet WCAG AA on --surfa
     ] as const;
     for (const scheme of SCHEMES) {
         for (const preset of STATIC_PRESETS) {
-            const tokens = cascadeVisualTheme("nocturne", scheme, preset);
+            const tokens = cascadeVisualTheme("pebble", scheme, preset);
             const wellBg = resolveColorValue(
                 tokens,
                 "var(--surface-code-well)",
@@ -1192,7 +1200,7 @@ test("nocturne silver-gelatin dual-ink --syntax-* tokens meet WCAG AA on --surfa
                 assertContrastAA(
                     fg,
                     wellBg,
-                    `nocturne/${scheme}/${preset} ${token} on --surface-code-well`,
+                    `pebble/${scheme}/${preset} ${token} on --surface-code-well`,
                 );
             }
         }

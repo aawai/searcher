@@ -87,7 +87,7 @@ const COLOR_SCHEME_CHOICES = [
 const VISUAL_STYLE_CHOICES = [
     ["standard", "标准"],
     ["vivid", "鲜明撞色"],
-    ["nocturne", "银盐画册"],
+    ["pebble", "柔光鹅卵石"],
     ["retro", "点阵像素"],
 ] as const;
 
@@ -1065,8 +1065,8 @@ export function AppearanceSettingsTab({
                                 ? "高对比主题下以实色显示"
                                 : appearance.visualStyle === "vivid"
                                 ? "鲜明撞色下以实色印刷质感显示"
-                                : appearance.visualStyle === "nocturne"
-                                ? "银盐画册下以哑光实色相纸显示"
+                                : appearance.visualStyle === "pebble"
+                                ? "柔光鹅卵石下以实色软陶立体材质显示"
                                 : appearance.visualStyle === "retro"
                                 ? "点阵像素下以实色面板显示"
                                 : appearance.glassIntensity !== "off"

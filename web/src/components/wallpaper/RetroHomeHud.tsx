@@ -41,7 +41,7 @@ export function RetroHomeHudView({
 /**
  * Lightweight real-status viewfinder HUD for the retro handheld home screen.
  * Mounted only when the home canvas is visible in non-high-contrast retro mode,
- * keeping zero DOM and dock-subscription footprint across standard, vivid, and nocturne styles.
+ * keeping zero DOM and dock-subscription footprint across standard, vivid, and pebble styles.
  */
 export function RetroHomeHud({
     scheme,

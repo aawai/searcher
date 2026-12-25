@@ -409,51 +409,67 @@
             }
         }
     }
-    /* Nocturne (Silver-Gelatin Album V3.1): flat double-rule bookmark bar, crisp hover tint + 2px active bookmark rule. */
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+    /* Pebble (柔光鹅卵石): plump 3D clay pill dock with glossy accent active pill and contact shadow on wallpapers. */
+    [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .dock-bar {
             background: var(--surface-solid);
-            border: 1px solid var(--nocturne-outer-rule);
-            border-radius: 3px;
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line),
-                inset 0 0 0 3px var(--surface-solid),
-                inset 0 0 0 4px var(--nocturne-inner-rule);
+            border: 0;
+            border-radius: var(--radius-pill);
+            box-shadow: var(--pebble-shadow-raised-lg);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
         .dock-ball {
             background: var(--surface-solid);
-            border: 1px solid var(--nocturne-outer-rule);
-            border-radius: 3px;
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line), var(--nocturne-window-shadow);
+            border: 0;
+            border-radius: var(--radius-pill);
+            box-shadow: var(--pebble-shadow-raised-lg);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
+        .app-shell[data-home][data-wallpaper-image="true"] :is(.dock-bar, .dock-ball) {
+            box-shadow: var(--pebble-island-contact-shadow);
+        }
         .dock-item {
-            border-radius: 2px;
-            transition: color var(--nocturne-motion) var(--nocturne-ease),
-                background-color var(--nocturne-motion) var(--nocturne-ease),
-                box-shadow var(--nocturne-motion) var(--nocturne-ease);
+            border-radius: var(--radius-pill);
+            transition: color var(--motion-fast) var(--ease-standard),
+                background-color var(--motion-fast) var(--ease-standard),
+                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
+                transform var(--pebble-motion-press) var(--pebble-ease-spring);
             &:hover {
-                background: var(--surface-highlight);
+                background: var(--surface-soft);
+                box-shadow: var(--pebble-shadow-recessed);
             }
             &:hover > :is(svg, .dock-glyph) {
-                transform: none;
+                transform: scale(1.06);
+            }
+            &:active {
+                transform: scale(0.94);
+            }
+            @media (prefers-reduced-motion: reduce) {
+                &:hover > :is(svg, .dock-glyph),
+                &:active {
+                    transform: none;
+                }
             }
         }
         .dock-item[data-active="true"] {
-            background: transparent;
-            color: var(--accent);
-            box-shadow: inset 0 -2px 0 var(--accent);
+            background: var(--dock-active-bg);
+            color: var(--dock-active-ink);
+            box-shadow: var(--dock-active-shadow);
+            &::after {
+                opacity: 0;
+            }
         }
         .dock-item[data-active="true"]:hover {
-            background: var(--surface-highlight);
+            background: var(--dock-active-bg-hover);
+            box-shadow: var(--dock-active-shadow);
         }
     }
-    [data-visual-style="nocturne"][data-contrast="more"] :is(.dock-bar, .dock-ball) {
+    [data-visual-style="pebble"][data-contrast="more"] :is(.dock-bar, .dock-ball) {
         background: var(--surface-solid);
-        border: 1px solid var(--border-control);
-        border-radius: 3px;
+        border: 1.5px solid var(--border-control);
+        border-radius: var(--radius-pill);
         box-shadow: none;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;

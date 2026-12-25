@@ -641,7 +641,7 @@ function rgb(value: string): Rgb {
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-export type AccentVisualStyle = "standard" | "vivid" | "nocturne" | "retro";
+export type AccentVisualStyle = "standard" | "vivid" | "pebble" | "retro";
 
 interface StyleSurfaceSpec {
     readonly background: Rgb;
@@ -709,24 +709,24 @@ const STYLE_PROFILES: Readonly<Record<AccentVisualStyle, StyleProfile>> = {
             },
         },
     },
-    nocturne: {
-        minChroma: 0.065,
-        maxChroma: 0.125,
-        lightForeground: [0xfa, 0xf8, 0xf4],
-        darkForeground: [0x11, 0x10, 0x0f],
+    pebble: {
+        minChroma: 0.085,
+        maxChroma: 0.165,
+        lightForeground: [0xff, 0xfd, 0xf9],
+        darkForeground: [0x17, 0x18, 0x1e],
         surfaces: {
             light: {
-                background: [0xf2, 0xef, 0xe9],
-                surface: [0xfa, 0xf8, 0xf4],
-                surfaceSoft: [0xe8, 0xe4, 0xdc],
-                extraSurfaces: [[0xef, 0xec, 0xe6]],
+                background: [0xef, 0xec, 0xe6],
+                surface: [0xfb, 0xf9, 0xf5],
+                surfaceSoft: [0xe5, 0xe1, 0xd8],
+                extraSurfaces: [[0xe8, 0xe4, 0xdc]],
                 softMix: 0.09,
             },
             dark: {
-                background: [0x11, 0x10, 0x0f],
-                surface: [0x19, 0x18, 0x16],
-                surfaceSoft: [0x24, 0x22, 0x1f],
-                extraSurfaces: [[0x15, 0x14, 0x12]],
+                background: [0x17, 0x18, 0x1e],
+                surface: [0x23, 0x25, 0x2e],
+                surfaceSoft: [0x13, 0x14, 0x19],
+                extraSurfaces: [[0x15, 0x17, 0x1d]],
                 softMix: 0.13,
             },
         },

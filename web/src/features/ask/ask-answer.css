@@ -104,22 +104,18 @@
     font-family: var(--font-mono);
 }
 
-[data-visual-style="nocturne"]:not([data-contrast="more"]) .ask-codeblock {
+[data-visual-style="pebble"]:not([data-contrast="more"]) .ask-codeblock {
     border: 0;
-    border-top: 2px solid var(--nocturne-outer-rule);
-    border-bottom: 2px solid var(--nocturne-outer-rule);
-    border-radius: 0;
-    box-shadow: none;
+    border-radius: 18px;
+    box-shadow: var(--pebble-shadow-recessed);
     .ask-codeblock__header {
-        border-block-end: 1px solid var(--nocturne-inner-rule);
-    }
-    .hljs-comment {
-        font-style: italic;
+        border-block-end: 1px solid var(--border-subtle);
     }
 }
-[data-visual-style="nocturne"] .ask-codeblock__lang {
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+[data-visual-style="pebble"] .ask-codeblock__lang {
+    font-family: var(--font-pebble-display);
+    font-weight: 700;
+    letter-spacing: 0.02em;
     font-variant-numeric: tabular-nums;
 }
 

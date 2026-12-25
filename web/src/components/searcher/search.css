@@ -426,51 +426,60 @@
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
     }
-    /* Nocturne (Silver-Gelatin Album V3.1): shadowless double-rule paper bar, 2px bookmark focus thread, framed suggestions. */
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .search-frame {
-        border-radius: 3px;
+    /* Pebble (柔光鹅卵石): plump convex pebble capsule search bar, glossy submit pill, raised suggestions card. */
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .search-frame {
+        border-radius: var(--radius-pill);
         background-color: var(--surface-solid);
         background-image: none;
-        border: 1px solid var(--nocturne-outer-rule);
+        border: 0;
         outline: 0;
-        box-shadow: inset 0 1px 0 var(--nocturne-safelight-line),
-            inset 0 0 0 3px var(--surface-solid),
-            inset 0 0 0 4px var(--nocturne-inner-rule);
+        box-shadow: var(--pebble-shadow-raised-lg);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
-        transition: background-color var(--nocturne-motion) var(--nocturne-ease),
-            border-color var(--nocturne-motion) var(--nocturne-ease),
-            box-shadow var(--nocturne-motion) var(--nocturne-ease);
+        transition: background-color var(--motion-fast) var(--ease-standard),
+            box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
+            transform var(--pebble-motion-press) var(--pebble-ease-spring);
         &:focus-within,
         &:has(input:focus-visible) {
             background-color: var(--surface-l3);
-            border-color: var(--field-border-focus);
             outline: 0;
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line),
-                inset 0 -2px 0 var(--accent),
-                inset 0 0 0 3px var(--surface-l3),
-                inset 0 0 0 4px var(--nocturne-outer-rule);
+            box-shadow: var(--pebble-shadow-raised-lg), 0 0 0 3px var(--pebble-accent-glow);
+        }
+        & .search-engine {
+            border-radius: var(--radius-pill);
+            background: var(--surface-soft);
+            box-shadow: var(--pebble-shadow-recessed);
         }
         & [data-slot="button"].search-submit:not(:disabled) {
-            border-radius: 2px;
+            border-radius: var(--radius-pill);
+            box-shadow: var(--pebble-shadow-accent-pill);
         }
     }
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .search-suggestions {
-        background: var(--surface-solid);
-        border: 1px solid var(--nocturne-outer-rule);
-        border-radius: 3px;
-        box-shadow: inset 0 0 0 3px var(--surface-solid),
-            inset 0 0 0 4px var(--nocturne-inner-rule),
-            var(--nocturne-window-shadow);
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .app-shell[data-home][data-wallpaper-image="true"] .search-frame {
+        box-shadow: var(--pebble-island-contact-shadow);
+        &:focus-within,
+        &:has(input:focus-visible) {
+            box-shadow: var(--pebble-island-contact-shadow), 0 0 0 3px var(--pebble-accent-glow);
+        }
+    }
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .search-suggestions {
+        background: var(--surface-l3);
+        border: 0;
+        border-radius: 24px;
+        box-shadow: var(--pebble-shadow-raised-lg);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
-        & [role="option"]:is([aria-selected="true"], [data-highlighted]) {
-            box-shadow: inset 2px 0 0 var(--accent);
+        & [role="option"] {
+            border-radius: 16px;
+            &:is([aria-selected="true"], [data-highlighted]) {
+                background: var(--surface-soft);
+                box-shadow: var(--pebble-shadow-recessed);
+            }
         }
     }
-    [data-visual-style="nocturne"][data-contrast="more"] .search-frame {
-        border: 1px solid var(--border-control);
-        border-radius: 3px;
+    [data-visual-style="pebble"][data-contrast="more"] .search-frame {
+        border: 1.5px solid var(--border-control);
+        border-radius: var(--radius-pill);
         background-color: var(--surface-solid);
         box-shadow: none;
     }

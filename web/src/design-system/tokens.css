@@ -19,21 +19,30 @@
     --surface-control-thumb-ink: var(--foreground);
     /* Cross-style semantic defaults (overridden per theme in themes/*.css). */
     --font-style-display: var(--font-sans);
-    --font-nocturne-display: var(--font-serif), Georgia, serif;
+    --font-pebble-display: var(--font-sans);
     --font-retro-display: var(--font-mono), var(--font-sans);
     --font-retro-numeric: var(--font-mono), var(--font-sans);
     --style-frame-l1: 1px solid var(--border);
     --style-frame-l2: 1px solid var(--border);
     --style-frame-l3: 1px solid var(--border-control);
     --style-motion-press: var(--motion-fast);
-    /* Nocturne (Silver-Gelatin Album) defaults (inactive outside nocturne). */
-    --nocturne-outer-rule: var(--border);
-    --nocturne-inner-rule: var(--border-subtle);
-    --nocturne-safelight-line: transparent;
-    --nocturne-safelight-rim: none;
-    --nocturne-window-shadow: none;
-    --nocturne-motion: var(--motion-base);
-    --nocturne-ease: var(--ease-standard);
+    /* Pebble (柔光鹅卵石 · Soft Clay) defaults (inactive outside pebble). */
+    --pebble-ease-spring: var(--ease-standard);
+    --pebble-motion-press: var(--motion-fast);
+    --pebble-edge: transparent;
+    --pebble-shadow-raised-sm: none;
+    --pebble-shadow-raised-md: none;
+    --pebble-shadow-raised-lg: none;
+    --pebble-shadow-pressed: none;
+    --pebble-shadow-recessed: none;
+    --pebble-shadow-accent-pill: none;
+    --pebble-island-contact-shadow: none;
+    --pebble-accent-glow: transparent;
+    --pebble-accent-glow-strong: transparent;
+    --pebble-accent-tint-soft: transparent;
+    --pebble-accent-tint-mid: transparent;
+    --pebble-accent-tint-strong: transparent;
+    --pebble-accent-stroke: var(--border);
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix) defaults (inactive outside retro). */
     --retro-ink-border: var(--border);
     --retro-dot-rule: none;

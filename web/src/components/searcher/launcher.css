@@ -638,25 +638,25 @@
             }
         }
     }
-    /* Nocturne (Silver-Gelatin Album V3.1): flat archival ink tile rims + 4 ex-libris contact-sheet plate marks. */
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+    /* Pebble (柔光鹅卵石): soft pillowy clay tile plates + 4 gentle rounded pebble motifs. */
+    [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .webapp-glyph {
             corner-shape: round;
             border-radius: var(--radius-launcher-icon);
-            box-shadow: var(--icon-plate-edge);
+            box-shadow: var(--icon-plate-edge), var(--icon-plate-shadow);
             transition:
-                box-shadow var(--nocturne-motion) var(--nocturne-ease),
-                border-color var(--nocturne-motion) var(--nocturne-ease);
+                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
+                transform var(--pebble-motion-press) var(--pebble-ease-spring);
             &::after {
                 corner-shape: round;
             }
             &[data-fallback="true"] {
                 background: var(--surface-solid);
                 color: var(--foreground);
-                border: 1px solid var(--nocturne-outer-rule);
-                font-family: var(--font-nocturne-display);
-                font-weight: 600;
-                box-shadow: none;
+                border: 0;
+                font-family: var(--font-pebble-display);
+                font-weight: 800;
+                box-shadow: var(--pebble-shadow-raised-sm);
             }
             &[data-fallback="true"][data-variant="default"] {
                 font-size: 22px;
@@ -665,98 +665,64 @@
             &[data-fallback="true"][data-variant="default"][data-fallback-pattern="0"]::before {
                 content: "";
                 position: absolute;
-                inset: 3px;
-                border: 1px solid var(--nocturne-inner-rule);
-                border-radius: 1px;
+                top: 6px;
+                right: 6px;
+                width: 8px;
+                height: 8px;
+                border-radius: 999px;
+                background: var(--pebble-accent-glow-strong);
                 pointer-events: none;
             }
             &[data-fallback="true"][data-variant="default"][data-fallback-pattern="1"]::before {
                 content: "";
                 position: absolute;
-                inset: 3px;
-                background:
-                    linear-gradient(
-                            var(--nocturne-outer-rule),
-                            var(--nocturne-outer-rule)
-                        )
-                        left top / 4px 1px no-repeat,
-                    linear-gradient(
-                            var(--nocturne-outer-rule),
-                            var(--nocturne-outer-rule)
-                        )
-                        left top / 1px 4px no-repeat,
-                    linear-gradient(
-                            var(--nocturne-outer-rule),
-                            var(--nocturne-outer-rule)
-                        )
-                        right top / 4px 1px no-repeat,
-                    linear-gradient(
-                            var(--nocturne-outer-rule),
-                            var(--nocturne-outer-rule)
-                        )
-                        right top / 1px 4px no-repeat,
-                    linear-gradient(
-                            var(--nocturne-outer-rule),
-                            var(--nocturne-outer-rule)
-                        )
-                        left bottom / 4px 1px no-repeat,
-                    linear-gradient(
-                            var(--nocturne-outer-rule),
-                            var(--nocturne-outer-rule)
-                        )
-                        left bottom / 1px 4px no-repeat,
-                    linear-gradient(
-                            var(--nocturne-outer-rule),
-                            var(--nocturne-outer-rule)
-                        )
-                        right bottom / 4px 1px no-repeat,
-                    linear-gradient(
-                            var(--nocturne-outer-rule),
-                            var(--nocturne-outer-rule)
-                        )
-                        right bottom / 1px 4px no-repeat;
+                inset: 5px;
+                border-radius: calc(var(--radius-launcher-icon) - 4px);
+                border: 2px solid var(--pebble-accent-tint-soft);
                 pointer-events: none;
             }
             &[data-fallback="true"][data-variant="default"][data-fallback-pattern="2"]::before {
                 content: "";
                 position: absolute;
-                inset-inline: 0;
-                bottom: 0;
-                height: 5px;
-                border-top: 1px solid var(--nocturne-inner-rule);
-                border-bottom: 2px solid var(--nocturne-outer-rule);
+                left: 50%;
+                bottom: 5px;
+                width: 16px;
+                height: 4px;
+                transform: translateX(-50%);
+                border-radius: 999px;
+                background: var(--pebble-accent-tint-mid);
                 pointer-events: none;
             }
             &[data-fallback="true"][data-variant="default"][data-fallback-pattern="3"]::before {
                 content: "";
                 position: absolute;
-                inset: 4px;
-                background:
-                    linear-gradient(var(--accent), var(--accent)) right top /
-                        4px 4px no-repeat,
-                    linear-gradient(
-                            var(--nocturne-outer-rule),
-                            var(--nocturne-outer-rule)
-                        )
-                        left bottom / 4px 1px no-repeat,
-                    linear-gradient(
-                            var(--nocturne-outer-rule),
-                            var(--nocturne-outer-rule)
-                        )
-                        left bottom / 1px 4px no-repeat;
+                left: 6px;
+                top: 6px;
+                width: 12px;
+                height: 6px;
+                border-radius: 999px;
+                background: var(--pebble-accent-tint-soft);
                 pointer-events: none;
             }
         }
         @media (hover: hover) {
-            .webapp-icon:hover .webapp-glyph[data-fallback="true"] {
-                border-color: var(--field-border-focus);
+            .webapp-icon:hover .webapp-glyph {
+                transform: translateY(-2px) scale(1.03);
+            }
+        }
+        .webapp-icon:active .webapp-glyph {
+            transform: translateY(1px) scale(0.95);
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .webapp-icon:is(:hover, :active) .webapp-glyph {
+                transform: none;
             }
         }
         .launcher-action-glyph {
-            border: 1px dashed var(--nocturne-outer-rule);
+            border: 0;
             border-radius: var(--radius-launcher-icon);
-            background: var(--surface-solid);
-            box-shadow: none;
+            background: var(--surface-soft);
+            box-shadow: var(--pebble-shadow-recessed);
         }
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px icon wells; dark-mono icons invert into dark graphite well. */

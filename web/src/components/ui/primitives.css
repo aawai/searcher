@@ -1695,134 +1695,171 @@
             border-color: var(--border-control);
         }
     }
-    /* Silver-Gelatin Album (nocturne V2): flat archival controls, 1px ink rules, zero shadows, serif dialogs. */
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+    /* Pebble (柔光鹅卵石): 3D convex clay buttons/popovers/dialogs + concave recessed input/slider wells + bouncy spring press. */
+    [data-visual-style="pebble"]:not([data-contrast="more"]) {
         :is([data-slot="radio-group"][data-variant="segmented"], [data-slot="tabs-list"][data-variant="default"]) {
-            border: 1px solid var(--nocturne-outer-rule);
-            border-radius: 2px;
+            border: 0;
+            border-radius: var(--radius-pill);
+            padding: 3px;
             background: var(--surface-soft);
-            box-shadow: none;
+            box-shadow: var(--pebble-shadow-recessed);
         }
         :is([data-slot="radio-group"][data-variant="segmented"], [data-slot="tabs-list"][data-variant="default"])[data-indicator-ready="true"]::before {
-            border: 1px solid var(--nocturne-outer-rule);
-            border-bottom: 2px solid var(--accent);
-            border-radius: 1px;
+            border: 0;
+            border-radius: var(--radius-pill);
             background: var(--surface-l3);
-            box-shadow: none;
+            box-shadow: var(--pebble-shadow-raised-sm);
         }
         :is([data-slot="radio-group"][data-variant="segmented"], [data-slot="tabs-list"][data-variant="default"]):not([data-indicator-ready="true"]) :is(.radio-item[data-checked], [data-slot="tabs-tab"][data-selected]) {
-            border: 1px solid var(--nocturne-outer-rule);
-            border-bottom: 2px solid var(--accent);
-            border-radius: 1px;
+            border: 0;
+            border-radius: var(--radius-pill);
             background: var(--surface-l3);
-            box-shadow: none;
+            box-shadow: var(--pebble-shadow-raised-sm);
         }
         .button--primary {
-            border: 1px solid var(--nocturne-outer-rule);
-            border-radius: 2px;
-            box-shadow: none;
-            transition: background-color var(--nocturne-motion) var(--nocturne-ease),
-                border-color var(--nocturne-motion) var(--nocturne-ease),
-                color var(--nocturne-motion) var(--nocturne-ease),
-                transform var(--motion-fast) var(--nocturne-ease);
+            border: 0;
+            border-radius: var(--radius-pill);
+            box-shadow: var(--pebble-shadow-accent-pill);
+            transition: background-color var(--motion-fast) var(--ease-standard),
+                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
+                transform var(--pebble-motion-press) var(--pebble-ease-spring);
+            @media (hover: hover) {
+                &:hover:not(:disabled, [data-disabled]) {
+                    transform: translateY(-1px);
+                }
+            }
             &:active:not(:disabled, [data-disabled]) {
                 scale: none;
-                transform: translateY(0.5px);
-                border-color: var(--field-border-focus);
+                transform: translateY(1px) scale(0.97);
+                box-shadow: var(--pebble-shadow-pressed);
             }
         }
         :is(.button--subtle, [data-slot="select-trigger"], [data-slot="native-select"]) {
             background: var(--surface-solid);
-            border: 1px solid var(--nocturne-outer-rule);
-            border-radius: 2px;
-            box-shadow: none;
-            transition: background-color var(--nocturne-motion) var(--nocturne-ease),
-                border-color var(--nocturne-motion) var(--nocturne-ease),
-                transform var(--motion-fast) var(--nocturne-ease);
+            border: 0;
+            border-radius: var(--radius-pill);
+            box-shadow: var(--pebble-shadow-raised-sm);
+            transition: background-color var(--motion-fast) var(--ease-standard),
+                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
+                transform var(--pebble-motion-press) var(--pebble-ease-spring);
+            @media (hover: hover) {
+                &:hover:not(:disabled, [data-disabled]) {
+                    background: var(--surface-l3);
+                    transform: translateY(-1px);
+                }
+            }
             &:active:not(:disabled, [data-disabled]) {
                 scale: none;
-                transform: translateY(0.5px);
+                transform: translateY(1px) scale(0.97);
                 background: var(--surface-soft);
-                border-color: var(--field-border-focus);
+                box-shadow: var(--pebble-shadow-pressed);
             }
         }
         .button--danger {
-            border: 1px solid var(--danger);
-            border-radius: 2px;
-            box-shadow: none;
-            transition: background-color var(--nocturne-motion) var(--nocturne-ease),
-                transform var(--motion-fast) var(--nocturne-ease);
+            border: 0;
+            border-radius: var(--radius-pill);
+            box-shadow: var(--pebble-shadow-accent-pill);
+            transition: background-color var(--motion-fast) var(--ease-standard),
+                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
+                transform var(--pebble-motion-press) var(--pebble-ease-spring);
             &:active:not(:disabled, [data-disabled]) {
                 scale: none;
-                transform: translateY(0.5px);
+                transform: translateY(1px) scale(0.97);
+                box-shadow: var(--pebble-shadow-pressed);
             }
         }
-        :is([data-slot="checkbox"], .switch) {
-            border: 1px solid var(--border-control);
-            box-shadow: none;
-        }
         .switch {
-            border-radius: 2px;
+            border: 0;
+            border-radius: var(--radius-pill);
+            background: var(--surface-soft);
+            box-shadow: var(--pebble-shadow-recessed);
+            &[data-checked] {
+                background: var(--accent);
+                box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.22);
+            }
             & .switch-thumb {
-                border-radius: 1px;
-                box-shadow: none;
+                border-radius: var(--radius-pill);
+                box-shadow: var(--pebble-shadow-raised-sm);
             }
         }
         [data-slot="checkbox"] {
-            border-radius: 2px;
+            border: 0;
+            border-radius: 7px;
+            background: var(--surface-soft);
+            box-shadow: var(--pebble-shadow-recessed);
+            &[data-checked] {
+                background: var(--accent);
+                box-shadow: var(--pebble-shadow-accent-pill);
+            }
         }
         .radio-circle {
-            border: 1px solid var(--border-control);
+            border: 0;
+            background: var(--surface-soft);
+            box-shadow: var(--pebble-shadow-recessed);
+            &[data-checked] {
+                background: var(--accent);
+                box-shadow: var(--pebble-shadow-accent-pill);
+            }
+        }
+        [data-slot="slider-track"],
+        .slider-track {
+            background: var(--surface-soft);
+            border-radius: var(--radius-pill);
+            box-shadow: var(--pebble-shadow-recessed);
+        }
+        [data-slot="slider-thumb"],
+        .slider-thumb {
+            border: 0;
+            box-shadow: var(--pebble-shadow-raised-sm);
         }
         [data-slot="badge"] {
-            border-radius: 2px;
-            border: 1px solid var(--nocturne-outer-rule);
-            font-family: var(--font-mono);
+            border: 0;
+            border-radius: var(--radius-pill);
+            box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.45), inset 0 -1px 2px rgb(35 32 30 / 0.08);
+            font-family: var(--font-pebble-display);
             font-variant-numeric: tabular-nums;
-            letter-spacing: 0.04em;
         }
         :is(.dialog-panel, [data-slot="alert-dialog-content"], .sheet) {
-            background: var(--surface-solid);
-            border-radius: 3px;
-            border: 1px solid var(--nocturne-outer-rule);
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line),
-                inset 0 0 0 3px var(--surface-solid),
-                inset 0 0 0 4px var(--nocturne-inner-rule),
-                var(--nocturne-window-shadow);
+            background: var(--surface-l3);
+            border-radius: 28px;
+            border: 0;
+            box-shadow: var(--pebble-shadow-raised-lg);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
         :is([data-slot="popover-content"], .menu-popup, .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel) {
-            background: var(--surface-solid);
-            border-radius: 3px;
-            border: 1px solid var(--nocturne-outer-rule);
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line), var(--nocturne-window-shadow);
+            background: var(--surface-l3);
+            border-radius: 24px;
+            border: 0;
+            box-shadow: var(--pebble-shadow-raised-lg);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
         :is([data-slot="dialog-title"], [data-slot="alert-dialog-title"], .sheet-title) {
-            font-family: var(--font-nocturne-display);
-            font-weight: 600;
+            font-family: var(--font-pebble-display);
+            font-weight: 800;
             letter-spacing: -0.015em;
         }
         .tooltip-content {
-            border-radius: 2px;
-            border: 1px solid var(--nocturne-outer-rule);
-            box-shadow: none;
-            font-family: var(--font-mono);
+            border-radius: var(--radius-pill);
+            border: 0;
+            box-shadow: var(--pebble-shadow-raised-md);
+            font-family: var(--font-pebble-display);
             font-variant-numeric: tabular-nums;
-            letter-spacing: 0.03em;
         }
+        /* Concave recessed soft-clay wells for window form inputs */
         :is(.cn-input, .cn-textarea) {
-            border: 1px solid var(--field-border);
-            border-radius: 2px;
-            box-shadow: none;
-            background: var(--surface-l3);
+            border: 0;
+            border-radius: var(--input-radius);
+            background: var(--surface-soft);
+            box-shadow: var(--pebble-shadow-recessed);
             &:focus-visible:not([aria-invalid="true"]) {
-                border-color: var(--field-border-focus);
-                box-shadow: none;
+                box-shadow: var(--shadow-field-focus);
                 outline: none;
             }
+        }
+        .cn-textarea {
+            border-radius: var(--multiline-radius);
         }
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px precision controls, hard B/W invert keycaps, LED switch core, stepped slider ticks. */
@@ -2605,7 +2642,7 @@
     .window-popover:is([data-starting-style], [data-ending-style]) {
         transform: none;
     }
-    [data-visual-style="nocturne"] :is(.button--primary, .button--subtle, .button--danger, [data-slot="select-trigger"], [data-slot="native-select"]):active:not(:disabled, [data-disabled]) {
+    [data-visual-style="pebble"] :is(.button--primary, .button--subtle, .button--danger, [data-slot="select-trigger"], [data-slot="native-select"]):is(:hover, :active):not(:disabled, [data-disabled]) {
         transform: none;
     }
 }

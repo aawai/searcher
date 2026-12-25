@@ -395,181 +395,154 @@
             }
         }
     }
-    /* Nocturne (Silver-Gelatin Album V3.1): Passe-partout baryta matte framing, 8px darkroom crop L-marks, sRGB SVG Zone System silver-gelatin development, and botanical specimen coexistence. */
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface {
+    /* Pebble (柔光鹅卵石): stop-motion pastel SVG grading, gentle blur, soft top/bottom fog framing, zero hard borders. */
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-surface {
         background: var(--background);
     }
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface:is([data-wallpaper-mode="canvas"], [data-wallpaper-mode="image"]):not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded)::after {
-        content: "";
-        position: absolute;
-        inset: max(8px, env(safe-area-inset-top, 8px)) max(8px, env(safe-area-inset-right, 8px)) max(8px, env(safe-area-inset-bottom, 8px)) max(8px, env(safe-area-inset-left, 8px));
-        z-index: var(--elevation-local-1);
-        pointer-events: none;
-        --nocturne-crop: rgb(22 21 19 / 0.28);
-        background:
-            /* Top-left 8px darkroom L-mark */
-            linear-gradient(var(--nocturne-crop), var(--nocturne-crop)) left top / 8px 1px no-repeat,
-            linear-gradient(var(--nocturne-crop), var(--nocturne-crop)) left top / 1px 8px no-repeat,
-            /* Top-right 8px darkroom L-mark */
-            linear-gradient(var(--nocturne-crop), var(--nocturne-crop)) right top / 8px 1px no-repeat,
-            linear-gradient(var(--nocturne-crop), var(--nocturne-crop)) right top / 1px 8px no-repeat,
-            /* Bottom-left 8px darkroom L-mark */
-            linear-gradient(var(--nocturne-crop), var(--nocturne-crop)) left bottom / 8px 1px no-repeat,
-            linear-gradient(var(--nocturne-crop), var(--nocturne-crop)) left bottom / 1px 8px no-repeat,
-            /* Bottom-right 8px darkroom L-mark */
-            linear-gradient(var(--nocturne-crop), var(--nocturne-crop)) right bottom / 8px 1px no-repeat,
-            linear-gradient(var(--nocturne-crop), var(--nocturne-crop)) right bottom / 1px 8px no-repeat;
-    }
-    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface:is([data-wallpaper-mode="canvas"], [data-wallpaper-mode="image"]):not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded)::after {
-        --nocturne-crop: rgb(239 236 230 / 0.24);
-    }
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
         & .wallpaper-surface__grain {
             mix-blend-mode: multiply;
             background: url("/textures/xuan-paper-light.webp") 0 0 / 384px 384px repeat;
-            opacity: 0.035;
+            opacity: 0.03;
         }
         &::before {
             content: "";
             position: absolute;
-            inset: max(14px, env(safe-area-inset-top, 14px)) max(14px, env(safe-area-inset-right, 14px)) max(14px, env(safe-area-inset-bottom, 14px)) max(14px, env(safe-area-inset-left, 14px));
-            border: 1px solid var(--nocturne-outer-rule);
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line), inset 0 0 0 3px transparent, inset 0 0 0 4px var(--nocturne-inner-rule);
-            background: none;
-            pointer-events: none;
+            inset: 0;
             z-index: var(--elevation-local-1);
+            pointer-events: none;
+            background: radial-gradient(
+                ellipse 78% 48% at 50% -6%,
+                rgb(255 253 249 / 0.72),
+                transparent 68%
+            );
         }
     }
-    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
+    [data-theme="dark"][data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
         & .wallpaper-surface__grain {
             mix-blend-mode: soft-light;
             background: url("/textures/silk-grain-dark.webp") 0 0 / 384px 384px repeat;
-            opacity: 0.045;
+            opacity: 0.04;
         }
         &::before {
-            border-color: var(--nocturne-outer-rule);
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line), inset 0 0 0 3px transparent, inset 0 0 0 4px var(--nocturne-inner-rule);
+            background: radial-gradient(
+                ellipse 78% 48% at 50% -6%,
+                rgb(255 245 232 / 0.08),
+                transparent 68%
+            );
         }
     }
-    :root:not([data-theme="dark"])[data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"][data-wallpaper-scene] .wallpaper-surface__scene {
+    :root:not([data-theme="dark"])[data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"][data-wallpaper-scene] .wallpaper-surface__scene {
         mix-blend-mode: multiply;
-        opacity: 0.86;
-    }
-    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"][data-wallpaper-scene] .wallpaper-surface__scene {
-        filter: saturate(0.78) brightness(0.9);
         opacity: 0.88;
     }
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
-        --nocturne-matte-top: calc(var(--topbar-height) + env(safe-area-inset-top, 0px));
-        --nocturne-matte-right: max(24px, env(safe-area-inset-right, 24px));
-        --nocturne-matte-bottom: max(24px, env(safe-area-inset-bottom, 24px));
-        --nocturne-matte-left: max(24px, env(safe-area-inset-left, 24px));
+    [data-theme="dark"][data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"][data-wallpaper-scene] .wallpaper-surface__scene {
+        filter: saturate(0.84) brightness(0.94);
+        opacity: 0.9;
+    }
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
         & .wallpaper-surface__image {
-            inset: calc(var(--nocturne-matte-top) + 4px) calc(var(--nocturne-matte-right) + 4px) calc(var(--nocturne-matte-bottom) + 4px) calc(var(--nocturne-matte-left) + 4px);
-            filter: url(#nocturne-silver-light);
+            filter: url(#pebble-clay-light) blur(1.5px);
+            transform: scale(1.03);
             mix-blend-mode: normal;
             opacity: 1;
         }
         & .wallpaper-surface__grain {
-            inset: calc(var(--nocturne-matte-top) + 4px) calc(var(--nocturne-matte-right) + 4px) calc(var(--nocturne-matte-bottom) + 4px) calc(var(--nocturne-matte-left) + 4px);
             mix-blend-mode: multiply;
             background: url("/textures/xuan-paper-light.webp") 0 0 / 384px 384px repeat;
-            opacity: 0.04;
-        }
-        & .wallpaper-surface__scene {
-            inset: calc(var(--nocturne-matte-top) + 4px) calc(var(--nocturne-matte-right) + 4px) calc(var(--nocturne-matte-bottom) + 4px) calc(var(--nocturne-matte-left) + 4px);
-            width: auto;
-            height: auto;
-            mix-blend-mode: multiply;
-            opacity: 0.86;
+            opacity: 0.03;
         }
         &::before {
             content: "";
             position: absolute;
-            inset: var(--nocturne-matte-top) var(--nocturne-matte-right) var(--nocturne-matte-bottom) var(--nocturne-matte-left);
-            z-index: var(--elevation-local-2);
+            inset: 0;
+            z-index: var(--elevation-local-1);
             pointer-events: none;
-            border: 1px solid var(--nocturne-outer-rule);
-            border-radius: 2px;
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line), inset 0 0 0 3px var(--background), inset 0 0 0 4px var(--nocturne-inner-rule);
-            background: transparent;
+            background: linear-gradient(
+                to bottom,
+                color-mix(in srgb, var(--background) 62%, transparent) 0%,
+                color-mix(in srgb, var(--background) 18%, transparent) 16%,
+                transparent 34%,
+                transparent 72%,
+                color-mix(in srgb, var(--background) 12%, transparent) 88%,
+                color-mix(in srgb, var(--background) 30%, transparent) 100%
+            );
         }
     }
-    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
+    [data-theme="dark"][data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
         & .wallpaper-surface__image {
-            filter: url(#nocturne-silver-dark);
+            filter: url(#pebble-clay-dark) blur(1.5px);
+            transform: scale(1.03);
             mix-blend-mode: normal;
             opacity: 1;
         }
         &[data-backdrop-polarity="light"] .wallpaper-surface__image {
-            filter: url(#nocturne-silver-dark-highkey);
+            filter: url(#pebble-clay-dark-highkey) blur(1.5px);
         }
         & .wallpaper-surface__grain {
             mix-blend-mode: soft-light;
             background: url("/textures/silk-grain-dark.webp") 0 0 / 384px 384px repeat;
-            opacity: 0.05;
-        }
-        & .wallpaper-surface__scene {
-            filter: saturate(0.78) brightness(0.9);
-            mix-blend-mode: normal;
-            opacity: 0.88;
+            opacity: 0.04;
         }
     }
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface--derived[data-wallpaper-mode="image"] .wallpaper-surface__image {
-        filter: url(#nocturne-silver-light);
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-surface--derived[data-wallpaper-mode="image"] .wallpaper-surface__image {
+        filter: url(#pebble-clay-light) blur(1.5px);
+        transform: scale(1.03);
         mix-blend-mode: normal;
         opacity: 1;
     }
-    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface--derived[data-wallpaper-mode="image"] .wallpaper-surface__image {
-        filter: url(#nocturne-silver-dark);
-    }
-    /* Scaled Passe-partout preview in Settings (keeps WallpaperCompositionDialog 1:1 for focal dragging). */
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-stage .wallpaper-surface--embedded[data-wallpaper-mode="image"] {
-        --nocturne-matte-top: 10px;
-        --nocturne-matte-right: 7px;
-        --nocturne-matte-bottom: 7px;
-        --nocturne-matte-left: 7px;
+    [data-theme="dark"][data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-surface--derived[data-wallpaper-mode="image"] {
         & .wallpaper-surface__image {
-            inset: calc(var(--nocturne-matte-top) + 2px) calc(var(--nocturne-matte-right) + 2px) calc(var(--nocturne-matte-bottom) + 2px) calc(var(--nocturne-matte-left) + 2px);
-            filter: url(#nocturne-silver-light);
+            filter: url(#pebble-clay-dark) blur(1.5px);
+        }
+        &[data-backdrop-polarity="light"] .wallpaper-surface__image {
+            filter: url(#pebble-clay-dark-highkey) blur(1.5px);
+        }
+    }
+    /* WYSIWYG clay pastel preview in Settings (keeps composition dialog sharp for focal dragging). */
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-stage .wallpaper-surface--embedded[data-wallpaper-mode="image"] {
+        & .wallpaper-surface__image {
+            filter: url(#pebble-clay-light) blur(1px);
+            transform: scale(1.03);
             mix-blend-mode: normal;
             opacity: 1;
         }
         &::before {
             content: "";
             position: absolute;
-            inset: var(--nocturne-matte-top) var(--nocturne-matte-right) var(--nocturne-matte-bottom) var(--nocturne-matte-left);
-            z-index: var(--elevation-local-2);
+            inset: 0;
+            z-index: var(--elevation-local-1);
             pointer-events: none;
-            border: 1px solid var(--nocturne-outer-rule);
-            border-radius: 1px;
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line), inset 0 0 0 2px var(--background), inset 0 0 0 3px var(--nocturne-inner-rule);
-            background: transparent;
+            background: linear-gradient(
+                to bottom,
+                color-mix(in srgb, var(--background) 56%, transparent) 0%,
+                transparent 28%,
+                transparent 74%,
+                color-mix(in srgb, var(--background) 30%, transparent) 100%
+            );
         }
     }
-    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-stage:not([data-theme="light"]) .wallpaper-surface--embedded[data-wallpaper-mode="image"],
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-stage[data-theme="dark"] .wallpaper-surface--embedded[data-wallpaper-mode="image"] {
+    [data-theme="dark"][data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-stage:not([data-theme="light"]) .wallpaper-surface--embedded[data-wallpaper-mode="image"],
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-stage[data-theme="dark"] .wallpaper-surface--embedded[data-wallpaper-mode="image"] {
         & .wallpaper-surface__image {
-            filter: url(#nocturne-silver-dark);
+            filter: url(#pebble-clay-dark) blur(1px);
         }
         &[data-backdrop-polarity="light"] .wallpaper-surface__image {
-            filter: url(#nocturne-silver-dark-highkey);
+            filter: url(#pebble-clay-dark-highkey) blur(1px);
         }
     }
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-composition-dialog .wallpaper-surface--embedded[data-wallpaper-mode="image"] .wallpaper-surface__image {
-        filter: url(#nocturne-silver-light);
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-composition-dialog .wallpaper-surface--embedded[data-wallpaper-mode="image"] .wallpaper-surface__image {
+        filter: url(#pebble-clay-light);
+        transform: none;
     }
-    [data-theme="dark"][data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-composition-dialog .wallpaper-surface--embedded[data-wallpaper-mode="image"] .wallpaper-surface__image {
-        filter: url(#nocturne-silver-dark);
-    }
-    @media (max-width: 767px) {
-        [data-visual-style="nocturne"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
-            --nocturne-matte-right: max(10px, env(safe-area-inset-right, 10px));
-            --nocturne-matte-bottom: max(10px, env(safe-area-inset-bottom, 10px));
-            --nocturne-matte-left: max(10px, env(safe-area-inset-left, 10px));
-            &::after {
-                display: none;
-            }
+    [data-theme="dark"][data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-composition-dialog .wallpaper-surface--embedded[data-wallpaper-mode="image"] {
+        & .wallpaper-surface__image {
+            filter: url(#pebble-clay-dark);
+            transform: none;
+        }
+        &[data-backdrop-polarity="light"] .wallpaper-surface__image {
+            filter: url(#pebble-clay-dark-highkey);
+            transform: none;
         }
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): sparse 1px matrix dots + subtle top/bottom 1-bit Bayer fade bands. */
