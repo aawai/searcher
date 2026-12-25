@@ -1,8 +1,9 @@
-#!/usr/bin/env -S deno run -A
+#!/usr/bin/env -S node
+import { type ChildProcess, spawn } from "node:child_process";
 import { parseRunOptions } from "./e2e/options.ts";
 
 export const VERIFY_USAGE =
-    "Usage: deno task verify [-- [--e2e <suite[,suite2,...]>] [--timeout <ms> | --no-timeout] [--base <git-ref>] [--no-bundle]]";
+    "Usage: pnpm run verify [-- [--e2e <suite[,suite2,...]>] [--timeout <ms> | --no-timeout] [--base <git-ref>] [--no-bundle]]";
 
 export interface VerifyOptions {
     e2eSuites: string[];
@@ -120,6 +121,7 @@ export function parseVerifyOptions(args: readonly string[]): VerifyOptions {
 
 interface TaskSpec {
     label: string;
+    cmd: string;
     args: string[];
 }
 
@@ -131,35 +133,40 @@ interface TaskResult {
 }
 
 async function runWave1(tasks: readonly TaskSpec[]): Promise<TaskResult[]> {
-    const children = new Set<Deno.ChildProcess>();
-    const killAll = (signal: "SIGINT" | "SIGTERM") => () => {
+    const children = new Set<ChildProcess>();
+    const killAll = (signal: NodeJS.Signals) => () => {
         for (const child of children) {
             try {
                 child.kill(signal);
-            } catch (error) {
-                if (!(error instanceof Deno.errors.NotFound)) throw error;
+            } catch {
+                // Child process may have already exited.
             }
         }
     };
     const onSigint = killAll("SIGINT");
     const onSigterm = killAll("SIGTERM");
-    Deno.addSignalListener("SIGINT", onSigint);
-    Deno.addSignalListener("SIGTERM", onSigterm);
+    process.on("SIGINT", onSigint);
+    process.on("SIGTERM", onSigterm);
 
-    const decoder = new TextDecoder();
     try {
         return await Promise.all(tasks.map(async (task) => {
             const start = performance.now();
-            const child = new Deno.Command(Deno.execPath(), {
-                args: task.args,
-                stdout: "piped",
-                stderr: "piped",
-            }).spawn();
+            const child = spawn(task.cmd, task.args, {
+                stdio: ["ignore", "pipe", "pipe"],
+            });
             children.add(child);
+            const chunks: Buffer[] = [];
+            child.stdout?.on("data", (d: Buffer) => chunks.push(d));
+            child.stderr?.on("data", (d: Buffer) => chunks.push(d));
             try {
-                const { code, stdout, stderr } = await child.output();
+                const code = await new Promise<number>((resolve, reject) => {
+                    child.once("error", reject);
+                    child.once("close", (exitCode, signal) => {
+                        resolve(exitCode ?? (signal ? 1 : 0));
+                    });
+                });
                 const seconds = (performance.now() - start) / 1000;
-                const output = `${decoder.decode(stdout)}${decoder.decode(stderr)}`;
+                const output = Buffer.concat(chunks).toString("utf8");
                 console.log(
                     `[${code === 0 ? "PASS" : "FAIL"}] ${task.label} (${
                         seconds.toFixed(1)
@@ -171,25 +178,28 @@ async function runWave1(tasks: readonly TaskSpec[]): Promise<TaskResult[]> {
             }
         }));
     } finally {
-        Deno.removeSignalListener("SIGINT", onSigint);
-        Deno.removeSignalListener("SIGTERM", onSigterm);
+        process.off("SIGINT", onSigint);
+        process.off("SIGTERM", onSigterm);
     }
 }
 
 if (import.meta.main) {
-    const options = parseVerifyOptions(Deno.args);
+    const options = parseVerifyOptions(process.argv.slice(2));
     const totalStart = performance.now();
 
     const wave1: TaskSpec[] = [
-        { label: "lint", args: ["task", "lint"] },
-        { label: "check:arch", args: ["task", "check:arch"] },
-        { label: "check:ui", args: ["task", "check:ui"] },
-        { label: "check:agents", args: ["task", "check:agents"] },
-        { label: "check:e2e", args: ["task", "check:e2e"] },
+        { label: "typecheck", cmd: "pnpm", args: ["run", "typecheck"] },
+        { label: "lint", cmd: "pnpm", args: ["run", "lint"] },
+        { label: "check:arch", cmd: process.execPath, args: ["scripts/check-arch.ts"] },
+        { label: "check:ui", cmd: process.execPath, args: ["scripts/check-ui.ts"] },
+        { label: "check:agents", cmd: process.execPath, args: ["scripts/check-agents.ts"] },
+        { label: "check:e2e", cmd: process.execPath, args: ["scripts/e2e/run.ts", "check"] },
         ...(options.noBundle
             ? []
-            : [{ label: "check:bundle", args: ["task", "check:bundle"] }]),
-        { label: "test", args: ["task", "test"] },
+            : [{ label: "check:bundle", cmd: "pnpm", args: ["run", "check:bundle"] }]),
+        { label: "test:web", cmd: "pnpm", args: ["run", "test:web"] },
+        { label: "test:scripts", cmd: "pnpm", args: ["run", "test:scripts"] },
+        { label: "test:backend", cmd: "pnpm", args: ["run", "test:backend"] },
     ];
 
     console.log(`=== Wave 1: running ${wave1.length} checks in parallel ===`);
@@ -205,7 +215,7 @@ if (import.meta.main) {
                 wave1Seconds.toFixed(1)
             }s`,
         );
-        Deno.exit(1);
+        process.exit(1);
     }
     console.log(`=== Wave 1 passed in ${wave1Seconds.toFixed(1)}s ===`);
 
@@ -215,8 +225,6 @@ if (import.meta.main) {
         );
         for (const suite of options.e2eSuites) {
             const e2eArgs = [
-                "run",
-                "-A",
                 "scripts/e2e/run.ts",
                 suite,
                 "--parallel",
@@ -229,19 +237,19 @@ if (import.meta.main) {
                     : []),
             ];
             const start = performance.now();
-            const child = new Deno.Command(Deno.execPath(), {
-                args: e2eArgs,
-                stdin: "inherit",
-                stdout: "inherit",
-                stderr: "inherit",
-            }).spawn();
-            const status = await child.status;
+            const child = spawn(process.execPath, e2eArgs, { stdio: "inherit" });
+            const code = await new Promise<number>((resolve, reject) => {
+                child.once("error", reject);
+                child.once("close", (exitCode, signal) => {
+                    resolve(exitCode ?? (signal ? 1 : 0));
+                });
+            });
             const seconds = (performance.now() - start) / 1000;
-            if (status.code !== 0) {
+            if (code !== 0) {
                 console.error(
                     `FAILED in Wave 2 (${suite}) after ${seconds.toFixed(1)}s`,
                 );
-                Deno.exit(status.code);
+                process.exit(code);
             }
             console.log(`[PASS] e2e:${suite} (${seconds.toFixed(1)}s)`);
         }

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type {
     AskMessageDto,
@@ -65,7 +66,7 @@ function conversation(
     };
 }
 
-Deno.test("orderSources puts personal notes before web sources and deduplicates first-win", () => {
+test("orderSources puts personal notes before web sources and deduplicates first-win", () => {
     assertEquals(
         orderSources([
             web("https://a.example"),
@@ -91,7 +92,7 @@ Deno.test("orderSources puts personal notes before web sources and deduplicates 
     );
 });
 
-Deno.test("deriveInlineAnswer maps pending, streaming, terminal, interrupted, and error states", () => {
+test("deriveInlineAnswer maps pending, streaming, terminal, interrupted, and error states", () => {
     assertEquals(
         deriveInlineAnswer({
             question: "我的计划",
@@ -172,7 +173,7 @@ Deno.test("deriveInlineAnswer maps pending, streaming, terminal, interrupted, an
     ]);
 });
 
-Deno.test("canExpandInlineAnswer allows expanding as soon as conversationId arrives, including mid-stream", () => {
+test("canExpandInlineAnswer allows expanding as soon as conversationId arrives, including mid-stream", () => {
     const preMeta = deriveInlineAnswer({
         question: "q",
         conversation: null,
@@ -224,7 +225,7 @@ Deno.test("canExpandInlineAnswer allows expanding as soon as conversationId arri
     );
 });
 
-Deno.test("canCopyInlineAnswer and canSaveInlineAnswerToNote enable whenever non-empty answer text exists", () => {
+test("canCopyInlineAnswer and canSaveInlineAnswerToNote enable whenever non-empty answer text exists", () => {
     assertEquals(canCopyInlineAnswer({ answer: "" }), false);
     assertEquals(canCopyInlineAnswer({ answer: "   \n " }), false);
     assertEquals(canCopyInlineAnswer({ answer: "第一段回答" }), true);
@@ -232,7 +233,7 @@ Deno.test("canCopyInlineAnswer and canSaveInlineAnswerToNote enable whenever non
     assertEquals(canSaveInlineAnswerToNote({ answer: "第一段回答" }), true);
 });
 
-Deno.test("inline answer live handoff bus delivers active streaming snapshot, updates, and completion", () => {
+test("inline answer live handoff bus delivers active streaming snapshot, updates, and completion", () => {
     const convId = "c-live-handoff";
     const received: InlineAnswerLiveEvent[] = [];
     const streamingSnap = {

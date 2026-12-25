@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { BrowserContextOptions, Locator, Page } from "playwright";
 import { settleAnimations } from "./helpers/browser.ts";
@@ -54,11 +56,11 @@ async function openUser(
     return { context, page, [Symbol.asyncDispose]: () => context.close() };
 }
 
-Deno.test("library windows contracts", async (t) => {
+test("library windows contracts", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
 
-    await t.step(
+    await runE2eStep(
         "应用窗口首次出现在任务栏图标旁，再次点击图标切换最小化与恢复",
         async () => {
             await using s = await openUser(harness, "lw_step_1", "/");
@@ -129,7 +131,7 @@ Deno.test("library windows contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "移动过的应用窗口点击图标仍切换显示，重开时记住位置",
         async () => {
             await using s = await openUser(harness, "lw_step_2", "/");
@@ -186,7 +188,7 @@ Deno.test("library windows contracts", async (t) => {
         },
     );
 
-    await t.step("笔记窗口最小化保留编辑内容，Escape 直接最小化", async () => {
+    await runE2eStep("笔记窗口最小化保留编辑内容，Escape 直接最小化", async () => {
         await using s = await openUser(harness, "lw_step_3", "/");
         const { page } = s;
         const icon = dockItem(page, "notes");
@@ -241,7 +243,7 @@ Deno.test("library windows contracts", async (t) => {
         assertEquals(await icon.getAttribute("data-window-status"), null);
     });
 
-    await t.step(
+    await runE2eStep(
         "全屏笔记覆盖视口，左上角保留侧栏抽屉开关，Escape 先关抽屉再退全屏",
         async () => {
             await using s = await openUser(
@@ -334,7 +336,7 @@ Deno.test("library windows contracts", async (t) => {
         },
     );
 
-    await t.step("大纲在窗口调整时保留展开状态，覆盖层不阻止编辑", async () => {
+    await runE2eStep("大纲在窗口调整时保留展开状态，覆盖层不阻止编辑", async () => {
         await using s = await openUser(harness, "lw_step_5", "/?view=notes", {
             viewport: { width: 1600, height: 900 },
         });
@@ -414,7 +416,7 @@ Deno.test("library windows contracts", async (t) => {
         assertEquals(await editor.textContent(), "覆盖层打开时仍可编辑");
     });
 
-    await t.step(
+    await runE2eStep(
         "窄窗口大纲右侧抽屉选择标题、关闭并与笔记侧栏互斥",
         async () => {
             await using s = await openUser(
@@ -557,7 +559,7 @@ Deno.test("library windows contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "窄屏应用与笔记窗口为单活动窗口，任务栏入口可切回另一窗口",
         async () => {
             await using s = await openUser(harness, "lw_step_7", "/", {
@@ -584,7 +586,7 @@ Deno.test("library windows contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "后台笔记窗口含链接时页面保持可交互，Tab 跳过后台窗口",
         async () => {
             await using s = await openUser(harness, "lw_step_8", "/");

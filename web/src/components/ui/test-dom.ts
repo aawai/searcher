@@ -67,6 +67,9 @@ const DOM_GLOBALS = [
     "IntersectionObserver",
     "CSS",
     "CSSStyleSheet",
+    "localStorage",
+    "sessionStorage",
+    "ProgressEvent",
 ] as const;
 
 class StubResizeObserver {
@@ -122,11 +125,23 @@ export function setupUiSdkDom(options?: { url?: string }): UiSdkDomEnv {
     }
 
     const originals = new Map<string, PropertyDescriptor | undefined>();
-    const keysToInstall = [...DOM_GLOBALS, "ResizeObserver"] as const;
+    const keysToInstall = [
+        ...DOM_GLOBALS,
+        "ResizeObserver",
+        "addEventListener",
+        "removeEventListener",
+        "dispatchEvent",
+    ] as const;
     for (const key of keysToInstall) {
         originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+        const rawValue = key === "window"
+            ? win.self
+            : key === "addEventListener" || key === "removeEventListener" ||
+                    key === "dispatchEvent"
+            ? (win[key] as (...args: unknown[]) => unknown).bind(win)
+            : winRecord[key];
         Object.defineProperty(globalThis, key, {
-            value: key === "window" ? win.self : winRecord[key],
+            value: rawValue,
             configurable: true,
             writable: true,
         });

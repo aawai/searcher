@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { PreferencesDto } from "@shared/contracts.ts";
 import { type TestAppContext, withTestApp } from "../../testing/helpers.ts";
@@ -15,7 +16,7 @@ const patchPrefs = (
     body,
 });
 
-Deno.test("Preferences: persisted user generation defaults full lifecycle, precedence and validation", async () => {
+test("Preferences: persisted user generation defaults full lifecycle, precedence and validation", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("gen_defaults_user");
 
@@ -105,7 +106,7 @@ Deno.test("Preferences: persisted user generation defaults full lifecycle, prece
     });
 });
 
-Deno.test("Preferences: user generation defaults applied in chatStream when request params omitted", async () => {
+test("Preferences: user generation defaults applied in chatStream when request params omitted", async () => {
     await withTestApp(async (ctx) => {
         let captured: Record<string, unknown> = {};
         const mockFetch: typeof fetch = (input, init) => {
@@ -217,7 +218,7 @@ Deno.test("Preferences: user generation defaults applied in chatStream when requ
     });
 });
 
-Deno.test("Preferences: iconGeneration defaults, partial merge, clear and validation", async () => {
+test("Preferences: iconGeneration defaults, partial merge, clear and validation", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("icon_prefs_user");
         await patchPrefs(ctx, token, {
@@ -295,7 +296,7 @@ Deno.test("Preferences: iconGeneration defaults, partial merge, clear and valida
     });
 });
 
-Deno.test("aiGenerationDefaults.tools persists, merges, validates, and clears without clobbering models", async () => {
+test("aiGenerationDefaults.tools persists, merges, validates, and clears without clobbering models", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("tools_prefs_user");
 

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { useState } from "react";
 import { flush } from "../../testing/react.ts";
@@ -9,7 +10,7 @@ import {
     withUi,
 } from "./test-helpers.ts";
 
-Deno.test("Phase 3 menus: DropdownMenu click/Enter onClick bridge, closeOnClick=false, radio, and highlight", () =>
+test("Phase 3 menus: DropdownMenu click/Enter onClick bridge, closeOnClick=false, radio, and highlight", () =>
     withUi(
         async (
             { document, host, render, actFlush, keyDown, query, mustQuery },
@@ -113,7 +114,7 @@ Deno.test("Phase 3 menus: DropdownMenu click/Enter onClick bridge, closeOnClick=
         },
     ));
 
-Deno.test("Phase 3 menus: ContextMenu right-click, data-slot=context-menu-content, and touch guard", () =>
+test("Phase 3 menus: ContextMenu right-click, data-slot=context-menu-content, and touch guard", () =>
     withUi(
         async ({ host, render, actFlush, keyDown, query, mustQuery }, ui) => {
             const log: string[] = [];
@@ -167,7 +168,7 @@ Deno.test("Phase 3 menus: ContextMenu right-click, data-slot=context-menu-conten
         },
     ));
 
-Deno.test("Phase 3 menus: DocumentModeSwitch hover open keeps editor focus and restores focus cleanly", () =>
+test("Phase 3 menus: DocumentModeSwitch hover open keeps editor focus and restores focus cleanly", () =>
     withUi(
         async (
             { document, host, render, actFlush, keyDown, query, mustQuery },
@@ -279,7 +280,7 @@ Deno.test("Phase 3 menus: DocumentModeSwitch hover open keeps editor focus and r
         },
     ));
 
-Deno.test("Phase 3 menus: DocumentModeSwitch falls back to vertical top menu when compact", () =>
+test("Phase 3 menus: DocumentModeSwitch falls back to vertical top menu when compact", () =>
     withUi(
         async ({ document, host, render, actFlush, mustQuery }, ui) => {
             const { DocumentModeSwitch } = await import(
@@ -316,7 +317,7 @@ Deno.test("Phase 3 menus: DocumentModeSwitch falls back to vertical top menu whe
         },
     ));
 
-Deno.test("Phase 3 menus: nested ContextMenu opens only innermost menu on right-click and touch long-press", () =>
+test("Phase 3 menus: nested ContextMenu opens only innermost menu on right-click and touch long-press", () =>
     withUi(
         async (
             { document, host, render, actFlush, keyDown, mustQuery },

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
     resolveResponsesEndpoint,
@@ -23,7 +24,7 @@ function sseResponse(events: string[]): Response {
     );
 }
 
-Deno.test("Native Web Search: endpoint resolvers support CLIProxyAPI and official base URLs", () => {
+test("Native Web Search: endpoint resolvers support CLIProxyAPI and official base URLs", () => {
     assertEquals(
         resolveResponsesEndpoint("http://127.0.0.1:8317/v1"),
         "http://127.0.0.1:8317/v1/responses",
@@ -45,7 +46,7 @@ Deno.test("Native Web Search: endpoint resolvers support CLIProxyAPI and officia
     );
 });
 
-Deno.test("Native Web Search: streamOpenAIResponses parses tokens, web_search_call, url_citation, and function_call", async () => {
+test("Native Web Search: streamOpenAIResponses parses tokens, web_search_call, url_citation, and function_call", async () => {
     let capturedBody = "";
     const fakeFetch: typeof fetch = (_input, init) => {
         capturedBody = String(init?.body ?? "");
@@ -140,7 +141,7 @@ Deno.test("Native Web Search: streamOpenAIResponses parses tokens, web_search_ca
     assertEquals(done?.outputTokens, 6);
 });
 
-Deno.test("Native Web Search: streamGeminiSearch parses groundingChunks and usageMetadata", async () => {
+test("Native Web Search: streamGeminiSearch parses groundingChunks and usageMetadata", async () => {
     let capturedUrl = "";
     let capturedBody = "";
     const fakeFetch: typeof fetch = (input, init) => {
@@ -204,7 +205,7 @@ Deno.test("Native Web Search: streamGeminiSearch parses groundingChunks and usag
     assertEquals(done?.outputTokens, 10);
 });
 
-Deno.test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back to external when Gemini conflicts with local tools", async () => {
+test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back to external when Gemini conflicts with local tools", async () => {
     const calledUrls: string[] = [];
     const fakeFetch: typeof fetch = (input) => {
         const url = String(input);

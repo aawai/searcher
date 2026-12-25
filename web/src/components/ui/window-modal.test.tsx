@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { withUi } from "./test-helpers.ts";
@@ -64,7 +65,7 @@ function TestWindow({
     );
 }
 
-Deno.test("window-modal: Dialog portals inside owning window overlayHost and locks only that window", () =>
+test("window-modal: Dialog portals inside owning window overlayHost and locks only that window", () =>
     withUi(async ({ document, host, render, actFlush, keyDown, mustQuery }, ui) => {
         const Harness = () => {
             const [open, setOpen] = useState(true);
@@ -122,7 +123,7 @@ Deno.test("window-modal: Dialog portals inside owning window overlayHost and loc
         assertEquals(notesContent.inert, false);
     }));
 
-Deno.test("window-modal: AlertDialog ignores backdrop click and focuses cancel button first", () =>
+test("window-modal: AlertDialog ignores backdrop click and focuses cancel button first", () =>
     withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const Harness = () => {
             const [open, setOpen] = useState(true);
@@ -173,7 +174,7 @@ Deno.test("window-modal: AlertDialog ignores backdrop click and focuses cancel b
         assertEquals(overlay.querySelector('[role="alertdialog"]'), null);
     }));
 
-Deno.test("window-modal: nested modals mark inner data-nested and pop one layer per Escape", () =>
+test("window-modal: nested modals mark inner data-nested and pop one layer per Escape", () =>
     withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const Harness = () => {
             const [outer, setOuter] = useState(true);
@@ -222,7 +223,7 @@ Deno.test("window-modal: nested modals mark inner data-nested and pop one layer 
         assertEquals(host.querySelector(".outer-dialog"), null);
     }));
 
-Deno.test("window-modal: background window ignores Escape and first backdrop click", () =>
+test("window-modal: background window ignores Escape and first backdrop click", () =>
     withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const Harness = () => {
             const [active, setActive] = useState(false);
@@ -278,7 +279,7 @@ Deno.test("window-modal: background window ignores Escape and first backdrop cli
         assertEquals(host.querySelector(".bg-dialog"), null);
     }));
 
-Deno.test("window-modal: presence.ref is bound so exit animation holds mount until finished", () =>
+test("window-modal: presence.ref is bound so exit animation holds mount until finished", () =>
     withUi(async ({ env, host, render, actFlush, mustQuery }, ui) => {
         let finishAnimation: (() => void) | null = null;
         const proto = env.win.Element.prototype as unknown as {
@@ -346,7 +347,7 @@ Deno.test("window-modal: presence.ref is bound so exit animation holds mount unt
         }
     }));
 
-Deno.test("window-modal: Sheet forwards dismissible=false and escapeLayer=false in window mode", () =>
+test("window-modal: Sheet forwards dismissible=false and escapeLayer=false in window mode", () =>
     withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const Harness = () => {
             const [open, setOpen] = useState(true);

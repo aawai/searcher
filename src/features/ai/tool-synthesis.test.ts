@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { eq } from "drizzle-orm";
 import { aiMessages } from "../../db/ai-schema.ts";
@@ -177,7 +178,7 @@ async function runToolChatScenario(options: {
     });
 }
 
-Deno.test("tool-synthesis: stripRawToolMarkup removes DeepSeek DSML blocks and preserves normal text", () => {
+test("tool-synthesis: stripRawToolMarkup removes DeepSeek DSML blocks and preserves normal text", () => {
     const leaked = `\n\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="fetch_webpage">\n<｜｜DSML｜｜ parameter name="url" string="true">https://example.com</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>`;
     assertEquals(containsRawToolMarkup(leaked), true);
     assertEquals(stripRawToolMarkup(leaked), "");
@@ -193,7 +194,7 @@ Deno.test("tool-synthesis: stripRawToolMarkup removes DeepSeek DSML blocks and p
     assertEquals(stripRawToolMarkup(normal), normal);
 });
 
-Deno.test("tool-synthesis: RawToolMarkupStreamGuard suppresses split DSML tokens without blocking normal < text", () => {
+test("tool-synthesis: RawToolMarkupStreamGuard suppresses split DSML tokens without blocking normal < text", () => {
     const guard1 = new RawToolMarkupStreamGuard();
     const out1 = [
         guard1.push("你好 "),
@@ -216,7 +217,7 @@ Deno.test("tool-synthesis: RawToolMarkupStreamGuard suppresses split DSML tokens
     assertEquals(out2, "前缀");
 });
 
-Deno.test("tool-synthesis: buildFinalSynthesisMessages omits tool roles and bounds evidence", () => {
+test("tool-synthesis: buildFinalSynthesisMessages omits tool roles and bounds evidence", () => {
     const messages = buildFinalSynthesisMessages(
         [
             { role: "system", content: "You are helpful." },
@@ -246,7 +247,7 @@ Deno.test("tool-synthesis: buildFinalSynthesisMessages omits tool roles and boun
     assertStringIncludes(String(last.content), "[已截断]");
 });
 
-Deno.test("AiChatStreamOrchestrator: forced final round uses plain synthesis messages and recovers from leaked DSML", async () => {
+test("AiChatStreamOrchestrator: forced final round uses plain synthesis messages and recovers from leaked DSML", async () => {
     const result = await runToolChatScenario({
         providerName: "DeepSeekProxy",
         baseUrl: "http://127.0.0.1:8317/v1",
@@ -291,7 +292,7 @@ Deno.test("AiChatStreamOrchestrator: forced final round uses plain synthesis mes
     );
 });
 
-Deno.test("AiChatStreamOrchestrator: tool-round opening text still runs forced synthesis after 5 tool rounds", async () => {
+test("AiChatStreamOrchestrator: tool-round opening text still runs forced synthesis after 5 tool rounds", async () => {
     const openingText = "我会系统调研现有市场产品，从几个维度并行搜索。";
     const conclusionText = "## 调研结论\n已有部分相似产品。";
 
@@ -342,7 +343,7 @@ Deno.test("AiChatStreamOrchestrator: tool-round opening text still runs forced s
     assertEquals(result.saved?.content, expectedContent);
 });
 
-Deno.test("AiChatStreamOrchestrator: tool-round opening text with single trailing newline recovers from pure DSML leak", async () => {
+test("AiChatStreamOrchestrator: tool-round opening text with single trailing newline recovers from pure DSML leak", async () => {
     const openingText = "我先查一下资料。\n";
     const conclusionText = "## 最终答案\n已查到结果。";
 
@@ -382,7 +383,7 @@ Deno.test("AiChatStreamOrchestrator: tool-round opening text with single trailin
     assertEquals(result.doneEvent?.status, "complete");
 });
 
-Deno.test("AiChatStreamOrchestrator: avoids extra blank lines for leading whitespace before DSML and split newline tokens", async () => {
+test("AiChatStreamOrchestrator: avoids extra blank lines for leading whitespace before DSML and split newline tokens", async () => {
     const result = await runToolChatScenario({
         providerName: "DeepSeekProxy",
         baseUrl: "http://127.0.0.1:8317/v1",
@@ -421,7 +422,7 @@ Deno.test("AiChatStreamOrchestrator: avoids extra blank lines for leading whites
     assertEquals(result.doneEvent?.status, "complete");
 });
 
-Deno.test("AiChatStreamOrchestrator: emits error and marks failed without overwriting content when forced synthesis returns empty", async () => {
+test("AiChatStreamOrchestrator: emits error and marks failed without overwriting content when forced synthesis returns empty", async () => {
     const openingText = "我先查一下相关产品。";
 
     const withOpening = await runToolChatScenario({

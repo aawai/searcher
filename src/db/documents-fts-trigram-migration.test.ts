@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { DatabaseStore } from "./database.ts";
 import {
@@ -41,7 +42,7 @@ function withSeededPreTrigram(
     );
 }
 
-Deno.test("trigram migration rebuilds the index from live documents so CJK substrings match", async () => {
+test("trigram migration rebuilds the index from live documents so CJK substrings match", async () => {
     await withSeededPreTrigram(async (store, applyTrigram) => {
         // Before: unicode61 treats the CJK run as one token.
         assertEquals(await matchIds(store, "来源是"), []);
@@ -52,7 +53,7 @@ Deno.test("trigram migration rebuilds the index from live documents so CJK subst
     });
 });
 
-Deno.test("trigram index stays in sync with edits, soft delete and restore", async () => {
+test("trigram index stays in sync with edits, soft delete and restore", async () => {
     await withSeededPreTrigram(async (store, applyTrigram) => {
         await applyTrigram();
         await withNative(store, (native) =>
@@ -79,7 +80,7 @@ Deno.test("trigram index stays in sync with edits, soft delete and restore", asy
     });
 });
 
-Deno.test("rollback SQL restores the unicode61 index without touching documents", async () => {
+test("rollback SQL restores the unicode61 index without touching documents", async () => {
     await withSeededPreTrigram(async (store, applyTrigram) => {
         await applyTrigram();
         const rollback = await readRollbackSql("0026_documents_fts_trigram");

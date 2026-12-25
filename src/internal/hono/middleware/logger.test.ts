@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { Hono } from "hono";
 import type { ConsoleOptions } from "@logger";
@@ -25,7 +26,7 @@ function createLoggedApp() {
     return { app, records };
 }
 
-Deno.test("logger 在无 Deno 连接信息的 app.request 下仍成功执行下游且不伪造 IP", async () => {
+test("logger 在无 Deno 连接信息的 app.request 下仍成功执行下游且不伪造 IP", async () => {
     const { app, records } = createLoggedApp();
     app.get("/ping", (c) => c.text("pong"));
 
@@ -37,7 +38,7 @@ Deno.test("logger 在无 Deno 连接信息的 app.request 下仍成功执行下�
     assertEquals(records[0].msg.includes("127.0.0.1"), false);
 });
 
-Deno.test("logger 记录元数据且不暴露 query/body/headers/token/password", async () => {
+test("logger 记录元数据且不暴露 query/body/headers/token/password", async () => {
     const { app, records } = createLoggedApp();
     app.post("/login", (c) => c.text("authenticated", 201));
 
@@ -59,10 +60,10 @@ Deno.test("logger 记录元数据且不暴露 query/body/headers/token/password"
             },
         ),
         {
-            remoteAddr: {
-                hostname: "192.168.1.100",
-                port: 8080,
-                transport: "tcp",
+            incoming: {
+                socket: {
+                    remoteAddress: "192.168.1.100",
+                },
             },
         },
     );
@@ -95,7 +96,7 @@ Deno.test("logger 记录元数据且不暴露 query/body/headers/token/password"
     }
 });
 
-Deno.test("logger 优先使用直接连接地址且不信任代理头", async () => {
+test("logger 优先使用直接连接地址且不信任代理头", async () => {
     const { app, records } = createLoggedApp();
     app.get("/test-ip", (c) => c.text("ok"));
 
@@ -107,10 +108,10 @@ Deno.test("logger 优先使用直接连接地址且不信任代理头", async ()
             },
         }),
         {
-            remoteAddr: {
-                hostname: "172.16.0.5",
-                port: 54321,
-                transport: "tcp",
+            incoming: {
+                socket: {
+                    remoteAddress: "172.16.0.5",
+                },
             },
         },
     );
@@ -120,7 +121,7 @@ Deno.test("logger 优先使用直接连接地址且不信任代理头", async ()
     assertEquals(records[0].obj.ip, "172.16.0.5");
 });
 
-Deno.test("logger 规范化 options 不修改已冻结调用方对象", async () => {
+test("logger 规范化 options 不修改已冻结调用方对象", async () => {
     const callerOptions: ConsoleOptions = Object.freeze({
         output: "console",
         consolePrettyOptions: Object.freeze({ colorize: false }),
@@ -135,7 +136,7 @@ Deno.test("logger 规范化 options 不修改已冻结调用方对象", async ()
     assertEquals(callerOptions, snapshot);
 });
 
-Deno.test("logger 不主动读取或解析 request body，保持 body 未读契约", async () => {
+test("logger 不主动读取或解析 request body，保持 body 未读契约", async () => {
     const app = new Hono();
     let rawBodyUsedBeforeHandler = false;
     let bodyReadByHandler = false;
@@ -155,7 +156,7 @@ Deno.test("logger 不主动读取或解析 request body，保持 body 未读契�
             headers: { "content-type": "application/json" },
             body: payload,
         }),
-        { remoteAddr: { hostname: "127.0.0.1", port: 1234, transport: "tcp" } },
+        { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
     );
 
     assertEquals(res.status, 200);
@@ -164,10 +165,10 @@ Deno.test("logger 不主动读取或解析 request body，保持 body 未读契�
     assertEquals(bodyReadByHandler, true);
 });
 
-Deno.test("logger 在生产环境跳过成功的 /assets/*、/icons/*、/textures/* 访问日志，保留错误、API 和非生产日志", async () => {
-    const previousEnv = Deno.env.get("NODE_ENV");
+test("logger 在生产环境跳过成功的 /assets/*、/icons/*、/textures/* 访问日志，保留错误、API 和非生产日志", async () => {
+    const previousEnv = process.env["NODE_ENV"];
     try {
-        Deno.env.set("NODE_ENV", "production");
+        (process.env["NODE_ENV"] = "production");
         const { app, records } = createLoggedApp();
         app.get("/assets/app.js", (c) => c.text("ok", 200));
         app.get("/assets/missing.js", (c) => c.text("missing", 404));
@@ -197,7 +198,7 @@ Deno.test("logger 在生产环境跳过成功的 /assets/*、/icons/*、/texture
             ],
         );
 
-        Deno.env.set("NODE_ENV", "development");
+        (process.env["NODE_ENV"] = "development");
         await (await app.request("http://localhost/assets/app.js")).text();
         await (await app.request("http://localhost/icons/icon.svg")).text();
         await (await app.request("http://localhost/textures/paper.webp"))
@@ -212,9 +213,9 @@ Deno.test("logger 在生产环境跳过成功的 /assets/*、/icons/*、/texture
         );
     } finally {
         if (previousEnv === undefined) {
-            Deno.env.delete("NODE_ENV");
+            (delete process.env["NODE_ENV"]);
         } else {
-            Deno.env.set("NODE_ENV", previousEnv);
+            (process.env["NODE_ENV"] = previousEnv);
         }
     }
 });

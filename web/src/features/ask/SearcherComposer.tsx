@@ -606,6 +606,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                         : undefined}
                     variant="default"
                     size="icon"
+                    focusableWhenDisabled
                     disabled={hasPendingAttachments
                         ? true
                         : mentionedNotes.length > 0

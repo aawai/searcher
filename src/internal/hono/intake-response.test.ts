@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { Hono } from "hono";
 import { HTTPException as HonoHTTPException } from "hono/http-exception";
 import { STATUS_CODE } from "@std/http";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import { isValidator, query, validator } from "@internal/validator/hono.ts";
 import { failResponse, responseMiddleware } from "./middleware/response.ts";
 import { errorResponse, notFoundResponse } from "./error.ts";
@@ -13,7 +14,7 @@ import {
 } from "./request-intake.ts";
 import type { DefaultVariables } from "./type.ts";
 
-Deno.test("responseMiddleware c.success 与 c.fail 返回准确 typed JSON 结构", async () => {
+test("responseMiddleware c.success 与 c.fail 返回准确 typed JSON 结构", async () => {
     const app = new Hono<DefaultVariables>();
     app.use(responseMiddleware);
     app.get("/success-default", (c) => c.success());
@@ -49,7 +50,7 @@ Deno.test("responseMiddleware c.success 与 c.fail 返回准确 typed JSON 结�
     });
 });
 
-Deno.test("failResponse 统一构建 4xx/5xx typed envelope", async () => {
+test("failResponse 统一构建 4xx/5xx typed envelope", async () => {
     const app = new Hono<DefaultVariables>();
     app.get("/direct-fail-no-data", (c) => failResponse(c, 403, "Forbidden"));
     app.get(
@@ -75,7 +76,7 @@ Deno.test("failResponse 统一构建 4xx/5xx typed envelope", async () => {
     });
 });
 
-Deno.test("errorResponse 对未知错误不泄露内部信息", async () => {
+test("errorResponse 对未知错误不泄露内部信息", async () => {
     const app = new Hono<DefaultVariables>();
     app.onError(errorResponse);
     app.get("/unknown-error", () => {
@@ -91,7 +92,7 @@ Deno.test("errorResponse 对未知错误不泄露内部信息", async () => {
     });
 });
 
-Deno.test("c.fail 在 runtime 拒绝非法非 4xx/5xx 状态码（覆盖 204/205/100/200/600/NaN）", async () => {
+test("c.fail 在 runtime 拒绝非法非 4xx/5xx 状态码（覆盖 204/205/100/200/600/NaN）", async () => {
     const app = new Hono<DefaultVariables>();
     app.use(responseMiddleware);
     app.onError((err, c) =>
@@ -112,7 +113,7 @@ Deno.test("c.fail 在 runtime 拒绝非法非 4xx/5xx 状态码（覆盖 204/205
     }
 });
 
-Deno.test("errorResponse 对 HonoHTTPException 保留挑战头等语义响应头并过滤旧表示头与 content headers", async () => {
+test("errorResponse 对 HonoHTTPException 保留挑战头等语义响应头并过滤旧表示头与 content headers", async () => {
     const app = new Hono<DefaultVariables>();
     app.onError(errorResponse);
     app.get("/auth-challenge", () => {
@@ -158,7 +159,7 @@ Deno.test("errorResponse 对 HonoHTTPException 保留挑战头等语义响应头
     });
 });
 
-Deno.test("notFoundResponse 提供标准的 404 envelope 响应", async () => {
+test("notFoundResponse 提供标准的 404 envelope 响应", async () => {
     const app = new Hono<DefaultVariables>();
     app.notFound(notFoundResponse);
 
@@ -171,14 +172,14 @@ Deno.test("notFoundResponse 提供标准的 404 envelope 响应", async () => {
     });
 });
 
-Deno.test("validator 品牌与编译期类型保护", () => {
+test("validator 品牌与编译期类型保护", () => {
     assertEquals(isValidator(validator({ name: query(v.string()) })), true);
     const unbranded = () =>
         Promise.resolve({ success: true as const, data: { name: "alice" } });
     assertEquals(isValidator(unbranded), false);
 });
 
-Deno.test("createRequestIntake 与 Handler/HandlerData 支持自定义 Env 和类型保护", async () => {
+test("createRequestIntake 与 Handler/HandlerData 支持自定义 Env 和类型保护", async () => {
     interface CustomEnv {
         Variables: { tenantId: string };
     }

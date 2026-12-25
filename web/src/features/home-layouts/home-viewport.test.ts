@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { homeViewport } from "./home-viewport.ts";
 
-Deno.test("home viewport: free rect keeps the page margin from chrome and viewport edges", () => {
+test("home viewport: free rect keeps the page margin from chrome and viewport edges", () => {
     assertEquals(homeViewport(1440, 900, 56, 32), {
         viewportWidth: 1440,
         chromeBottom: 56,
@@ -9,7 +10,7 @@ Deno.test("home viewport: free rect keeps the page margin from chrome and viewpo
     });
 });
 
-Deno.test("home viewport: margins and chrome never produce negative sizes", () => {
+test("home viewport: margins and chrome never produce negative sizes", () => {
     assertEquals(homeViewport(40, 60, 900, 32), {
         viewportWidth: 40,
         chromeBottom: 60,
@@ -22,7 +23,7 @@ Deno.test("home viewport: margins and chrome never produce negative sizes", () =
     });
 });
 
-Deno.test("home viewport: non-finite inputs fall back to zero", () => {
+test("home viewport: non-finite inputs fall back to zero", () => {
     assertEquals(homeViewport(1440, 900, NaN, NaN), {
         viewportWidth: 1440,
         chromeBottom: 0,

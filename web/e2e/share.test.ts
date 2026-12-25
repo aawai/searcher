@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Page } from "playwright";
 import { documents } from "../../src/db/schema.ts";
@@ -34,14 +36,14 @@ async function storedNoteCount(app: ProductionAppInstance): Promise<number> {
 const shareUrl = (origin: string, fields: Record<string, string>) =>
     `${origin}/share?${new URLSearchParams(fields)}`;
 
-Deno.test("share target records the shared page as a note #238", async (t) => {
+test("share target records the shared page as a note #238", async () => {
     await using harness = await openE2eHarness();
     const user = await harness.app.seedAskFixtureUser({
         username: "share_target",
         password: "Share-target-pass-238!",
     });
 
-    await t.step("signed in: the note appears with 撤销", async () => {
+    await runE2eStep("signed in: the note appears with 撤销", async () => {
         await harness.withPage({}, async (page) => {
             await loginAndVisit(page, harness.origin, "/", user);
             await page.goto(shareUrl(harness.origin, {
@@ -84,7 +86,7 @@ Deno.test("share target records the shared page as a note #238", async (t) => {
         });
     });
 
-    await t.step(
+    await runE2eStep(
         "guest: nothing reaches the server until sign-in, then it is recorded",
         async () => {
             const before = await storedNoteCount(harness.app);

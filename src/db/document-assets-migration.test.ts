@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import {
     applyMigrations,
@@ -8,7 +9,7 @@ import {
 
 const TAG = "0052_cheerful_scarlet_spider";
 
-Deno.test("document_assets migration preserves legacy sqlite image rows, defaults kind to image, and allows nullable data for fs files", async () => {
+test("document_assets migration preserves legacy sqlite image rows, defaults kind to image, and allows nullable data for fs files", async () => {
     await withMigrationStore(TAG, async ({ store, target }) => {
         await seedRawUsers(store, ["u1"]);
         await withNative(store, (native) => {
@@ -96,7 +97,7 @@ Deno.test("document_assets migration preserves legacy sqlite image rows, default
 
 const DROP_DATA_TAG = "0053_yellow_captain_flint";
 
-Deno.test("document_assets 0053 migration drops data column, deletes legacy sqlite rows, preserves fs rows, and enforces fs: CHECK", async () => {
+test("document_assets 0053 migration drops data column, deletes legacy sqlite rows, preserves fs rows, and enforces fs: CHECK", async () => {
     await withMigrationStore(DROP_DATA_TAG, async ({ store, target }) => {
         await seedRawUsers(store, ["u1"]);
         await withNative(store, (native) => {

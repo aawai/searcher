@@ -71,7 +71,7 @@ export function isValidHttpUrl(rawUrl: string | undefined): rawUrl is string {
 }
 
 export function isWebSearchEnabled(): boolean {
-    return isValidHttpUrl(Deno.env.get("SEARXNG_URL"));
+    return isValidHttpUrl(process.env.SEARXNG_URL);
 }
 
 export function getAiCapabilities(
@@ -582,7 +582,7 @@ export async function executeToolCall(
 
         if (canonicalName === "webSearch") {
             const hasExecutor = typeof ctx.webSearchExecutor === "function";
-            const searxngBase = ctx.searxngUrl ?? Deno.env.get("SEARXNG_URL");
+            const searxngBase = ctx.searxngUrl ?? process.env.SEARXNG_URL;
             if (!hasExecutor && !isValidHttpUrl(searxngBase)) {
                 return toolError(
                     "webSearch",

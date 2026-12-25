@@ -1,14 +1,29 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { assertEquals, assertStringIncludes } from "@std/assert";
-import { join } from "@std/path";
+import { test } from "vitest";
 
-Deno.test("双输出遵循 logger 级别，支持运行时调整与自定义级别", async () => {
-    const directory = await Deno.makeTempDir();
+const execFileAsync = promisify(execFile);
+
+test("双输出遵循 logger 级别，支持运行时调整与自定义级别", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "searcher-logger-"));
     const moduleUrl = new URL("./logger.ts", import.meta.url).href;
+    const aliasHook = new URL(
+        "../../../scripts/node-aliases.ts",
+        import.meta.url,
+    ).href;
     try {
         // 子进程隔离模块的应用 logger、轮转计时器及文件句柄。
-        const result = await new Deno.Command(Deno.execPath(), {
-            args: [
-                "eval",
+        const { stdout, stderr } = await execFileAsync(
+            process.execPath,
+            [
+                "--import",
+                aliasHook,
+                "--input-type=module",
+                "-e",
                 `
                 import { createLogger, flushLogger } from ${
                     JSON.stringify(moduleUrl)
@@ -27,26 +42,24 @@ Deno.test("双输出遵循 logger 级别，支持运行时调整与自定义级�
                 logger.verbose("verbose-record");
                 logger.trace("trace-record");
                 await flushLogger();
-                Deno.exit(0);
+                process.exit(0);
                 `,
             ],
-            stdout: "piped",
-            stderr: "piped",
-        }).output();
-        assertEquals(result.code, 0, new TextDecoder().decode(result.stderr));
-        const records = (await Deno.readTextFile(join(directory, "levels.log")))
-            .trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+        );
+        const records = (
+            await readFile(join(directory, "levels.log"), "utf8")
+        ).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
         assertEquals(records.map((record) => record.msg), [
             "debug-record",
             "verbose-record",
             "trace-record",
         ]);
-        const consoleOutput = new TextDecoder().decode(result.stdout);
         for (const record of records) {
-            assertStringIncludes(consoleOutput, record.msg);
+            assertStringIncludes(stdout, record.msg);
         }
-        assertEquals(consoleOutput.includes("filtered"), false);
+        assertEquals(stdout.includes("filtered"), false);
+        assertEquals(stderr.includes("Error"), false);
     } finally {
-        await Deno.remove(directory, { recursive: true });
+        await rm(directory, { recursive: true, force: true });
     }
 });

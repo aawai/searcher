@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     initialLibraryState,
@@ -5,7 +6,7 @@ import {
     shouldConfirmLibraryAction,
 } from "./library-state.ts";
 
-Deno.test("opening a note opens the library on a documents root stack and leave closes it", () => {
+test("opening a note opens the library on a documents root stack and leave closes it", () => {
     const opened = libraryReducer(initialLibraryState, {
         type: "select",
         selection: { kind: "notes" },
@@ -16,7 +17,7 @@ Deno.test("opening a note opens the library on a documents root stack and leave 
     assertEquals(libraryReducer(opened, { type: "leave" }).open, false);
 });
 
-Deno.test("closing a dirty note requires confirmation, clean and filter actions do not", () => {
+test("closing a dirty note requires confirmation, clean and filter actions do not", () => {
     assertEquals(shouldConfirmLibraryAction(true, { type: "leave" }), true);
     assertEquals(shouldConfirmLibraryAction(false, { type: "leave" }), false);
     assertEquals(
@@ -42,7 +43,7 @@ Deno.test("closing a dirty note requires confirmation, clean and filter actions 
     );
 });
 
-Deno.test("logout clears selection, route, search and scopes", () => {
+test("logout clears selection, route, search and scopes", () => {
     const open = libraryReducer(initialLibraryState, {
         type: "select",
         selection: { kind: "notes" },
@@ -58,7 +59,7 @@ Deno.test("logout clears selection, route, search and scopes", () => {
     );
 });
 
-Deno.test("new note creation replaces its route without adding to navigation history", () => {
+test("new note creation replaces its route without adding to navigation history", () => {
     const route = {
         view: "documents/new" as const,
         target: { notebookId: "notebook", isHomeFixed: false },

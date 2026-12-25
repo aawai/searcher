@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { HomeNoteItem } from "../home-layouts/home-notes.ts";
 import { homeViewport } from "../home-layouts/home-viewport.ts";
@@ -68,7 +70,7 @@ function place(
     });
 }
 
-Deno.test("mastheadPlacement: side insets, focal preference, dock fallback, and defaultSearchRect", () => {
+test("mastheadPlacement: side insets, focal preference, dock fallback, and defaultSearchRect", () => {
     const expectSide = (
         w: number,
         h: number,
@@ -189,7 +191,7 @@ Deno.test("mastheadPlacement: side insets, focal preference, dock fallback, and 
     expectSide(1920, 1080, null, 0.5, { side: "left", x: maxInsetX });
 });
 
-Deno.test("mastheadPlacement: narrow fallback boundaries, mobile defaultSearchRect, and column width scaling", () => {
+test("mastheadPlacement: narrow fallback boundaries, mobile defaultSearchRect, and column width scaling", () => {
     assertEquals(place(1358, 900, { x: 359, y: 314, width: 640, height: 56 }), {
         mode: "narrow",
         peek: { x: 32, y: 88, width: 1358 - 64, height: 314 - 8 - 88 },
@@ -231,7 +233,7 @@ Deno.test("mastheadPlacement: narrow fallback boundaries, mobile defaultSearchRe
     );
 });
 
-Deno.test("mastheadPeekMetrics, date parts, and side collapse storage", () => {
+test("mastheadPeekMetrics, date parts, and side collapse storage", () => {
     const expectPeek = (
         avail: number,
         block: number | null,
@@ -308,7 +310,7 @@ Deno.test("mastheadPeekMetrics, date parts, and side collapse storage", () => {
     writeMastheadSideCollapsed(broken, "u-1", true);
 });
 
-Deno.test("buildMastheadStamp formats date/time/tasks combinations and never yields an empty stamp", () => {
+test("buildMastheadStamp formats date/time/tasks combinations and never yields an empty stamp", () => {
     const dateParts = mastheadDateParts(new Date(2026, 10, 25, 11, 14));
     const expectStamp = (
         opts: Omit<Parameters<typeof buildMastheadStamp>[0], "dateParts">,
@@ -404,7 +406,7 @@ Deno.test("buildMastheadStamp formats date/time/tasks combinations and never yie
     );
 });
 
-Deno.test("summarizeMastheadEntry handles code, tasks-only, prose, and untitled notes", () => {
+test("summarizeMastheadEntry handles code, tasks-only, prose, and untitled notes", () => {
     const check = (
         title: string | null,
         displayTitle: string,
@@ -521,7 +523,7 @@ Deno.test("summarizeMastheadEntry handles code, tasks-only, prose, and untitled 
     );
 });
 
-Deno.test("aggregateMastheadTasks aligns ordinals with setTaskChecked", () => {
+test("aggregateMastheadTasks aligns ordinals with setTaskChecked", () => {
     const noteA = noteFixture({
         id: "n-a",
         displayTitle: "本周",
@@ -589,7 +591,7 @@ Deno.test("aggregateMastheadTasks aligns ordinals with setTaskChecked", () => {
     ]);
 });
 
-Deno.test("formatRelativeNoteTime, resolveMastheadSwipe, and appendTaskToMarkdown", () => {
+test("formatRelativeNoteTime, resolveMastheadSwipe, and appendTaskToMarkdown", () => {
     const now = new Date(2026, 10, 3, 14, 0, 0);
     assertEquals(formatRelativeNoteTime(now.getTime() - 20_000, now), "刚刚");
     assertEquals(
@@ -648,10 +650,9 @@ Deno.test("formatRelativeNoteTime, resolveMastheadSwipe, and appendTaskToMarkdow
     );
 });
 
-Deno.test("masthead layout constants and frameless ambient cushion tokens mirror design tokens", async () => {
-    const css = await Deno.readTextFile(
-        new URL("../../design-system/tokens.css", import.meta.url),
-    );
+test("masthead layout constants and frameless ambient cushion tokens mirror design tokens", async () => {
+    const css = await readFile(
+        new URL("../../design-system/tokens.css", import.meta.url), "utf8");
     const vw = Math.round(MASTHEAD_VW_RATIO * 100);
     assertEquals(MASTHEAD_DEFAULT_SEARCH_HEIGHT, 50);
     assertEquals(MASTHEAD_PEEK_FADE_MAX, 16);
@@ -720,10 +721,9 @@ Deno.test("masthead layout constants and frameless ambient cushion tokens mirror
     }
 });
 
-Deno.test("home masthead css: day numeral reserves bottom glyph room without negative block-end margin", async () => {
-    const css = await Deno.readTextFile(
-        new URL("./home-masthead.css", import.meta.url),
-    );
+test("home masthead css: day numeral reserves bottom glyph room without negative block-end margin", async () => {
+    const css = await readFile(
+        new URL("./home-masthead.css", import.meta.url), "utf8");
     assertEquals(
         /\.home-masthead__day\s*\{[^}]*padding-block-end:\s*0\.14em;/.test(css),
         true,
@@ -731,7 +731,7 @@ Deno.test("home masthead css: day numeral reserves bottom glyph room without neg
     assertEquals(css.includes("margin-block-end: -0.12em;"), false);
 });
 
-Deno.test("partitionMastheadTasks and groupMastheadTasks split historical completed tasks and group by source note", () => {
+test("partitionMastheadTasks and groupMastheadTasks split historical completed tasks and group by source note", () => {
     const noteA = noteFixture({
         id: "n-a",
         displayTitle: "文档甲",

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { act, useRef } from "react";
 import { assertEquals } from "@std/assert";
 import { createRoot } from "react-dom/client";
@@ -23,7 +24,7 @@ function mockRect(el: Element, rect: { left: number; top: number; width: number;
     });
 }
 
-Deno.test("measureIndicator computes inner box coordinates including scroll and border offsets", () => {
+test("measureIndicator computes inner box coordinates including scroll and border offsets", () => {
     const container = {
         scrollLeft: 12,
         scrollTop: 4,
@@ -48,7 +49,7 @@ Deno.test("measureIndicator computes inner box coordinates including scroll and 
     assertEquals(measureIndicator(missing, "[data-checked]"), null);
 });
 
-Deno.test("measureIndicator tracks aria-pressed items inside a scrolled vertical container", () => {
+test("measureIndicator tracks aria-pressed items inside a scrolled vertical container", () => {
     const container = {
         scrollLeft: 0,
         scrollTop: 80,
@@ -76,7 +77,7 @@ Deno.test("measureIndicator tracks aria-pressed items inside a scrolled vertical
     });
 });
 
-Deno.test("measureIndicator compensates for ancestor Origin Morph scale and rejects near-zero scale", () => {
+test("measureIndicator compensates for ancestor Origin Morph scale and rejects near-zero scale", () => {
     const scale = 0.22;
     const container = {
         offsetWidth: 207,
@@ -134,7 +135,7 @@ Deno.test("measureIndicator compensates for ancestor Origin Morph scale and reje
     assertEquals(measureIndicator(collapsed, '[aria-current="page"]'), null);
 });
 
-Deno.test("useSlidingIndicator re-measures when ancestor .window-frame clears data-origin-motion", async () => {
+test("useSlidingIndicator re-measures when ancestor .window-frame clears data-origin-motion", async () => {
     await withHappyDomRoot(async ({ root: host }) => {
         const root = createRoot(host);
         let frameEl: HTMLDivElement | null = null;
@@ -254,7 +255,7 @@ Deno.test("useSlidingIndicator re-measures when ancestor .window-frame clears da
     });
 });
 
-Deno.test("useSlidingIndicator snaps ready state on mount and clears attributes when disabled or missing", async () => {
+test("useSlidingIndicator snaps ready state on mount and clears attributes when disabled or missing", async () => {
     await withHappyDomRoot(({ root: host }) => {
         const root = createRoot(host);
         let containerEl: HTMLDivElement | null = null;

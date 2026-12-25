@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertNotEquals } from "@std/assert";
 import { STATUS_CODE } from "@std/http";
 import { eq } from "drizzle-orm";
@@ -10,7 +11,7 @@ import {
 } from "../../testing/helpers.ts";
 import { withAuthTestApp } from "../auth/test-app.ts";
 
-Deno.test("users admin contract: role-based access control and user management", async () => {
+test("users admin contract: role-based access control and user management", async () => {
     await withAuthTestApp(
         async ({ request, ok, registerUser, createAdmin }) => {
             const normal = await registerUser("normal_user");
@@ -60,7 +61,7 @@ Deno.test("users admin contract: role-based access control and user management",
     );
 });
 
-Deno.test("admin spec §15/§16: create, reset password forcing change, two-stage soft delete, and audit logging", async () => {
+test("admin spec §15/§16: create, reset password forcing change, two-stage soft delete, and audit logging", async () => {
     await withAuthTestApp(
         async ({ store, settings, request, ok, createAdmin }) => {
             const admin = await createAdmin("super_admin", "Super Admin");
@@ -198,7 +199,7 @@ Deno.test("admin spec §15/§16: create, reset password forcing change, two-stag
     );
 });
 
-Deno.test("users admin search: LIKE wildcards in the keyword match literally", async () => {
+test("users admin search: LIKE wildcards in the keyword match literally", async () => {
     await withAuthTestApp(async ({ ok, registerUser, createAdmin }) => {
         await registerUser("review_admin");
         await registerUser("reviewxadmin");
@@ -216,7 +217,7 @@ Deno.test("users admin search: LIKE wildcards in the keyword match literally", a
     });
 });
 
-Deno.test("admin user list paginates and filters before counting", async () => {
+test("admin user list paginates and filters before counting", async () => {
     await withAuthTestApp(async ({ store, auth, ok }) => {
         const now = Date.now();
         const adminId = crypto.randomUUID();

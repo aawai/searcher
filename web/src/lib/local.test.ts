@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import { deleteLocal, getLocal, listLocalKeys, setLocal } from "./local.ts";
 
@@ -88,7 +89,7 @@ function setupOutOfOrderMockIDB() {
     (globalThis as unknown as { indexedDB: unknown }).indexedDB = mockIDB;
 }
 
-Deno.test("web/local: fails fast when IndexedDB is unavailable and does not silently succeed", async () => {
+test("web/local: fails fast when IndexedDB is unavailable and does not silently succeed", async () => {
     const env = globalThis as Record<string, unknown>;
     const originalIDB = env.indexedDB;
     delete env.indexedDB;
@@ -107,7 +108,7 @@ Deno.test("web/local: fails fast when IndexedDB is unavailable and does not sile
     }
 });
 
-Deno.test("web/local: preserves FIFO queue ordering across sequential writes, gets, and deletes", async () => {
+test("web/local: preserves FIFO queue ordering across sequential writes, gets, and deletes", async () => {
     setupOutOfOrderMockIDB();
     const key = "draft:test-user:note-1";
 
@@ -131,7 +132,7 @@ Deno.test("web/local: preserves FIFO queue ordering across sequential writes, ge
     assertEquals(await getLocal(key), undefined);
 });
 
-Deno.test("web/local: handles rapid write/delete races and prefix listing", async () => {
+test("web/local: handles rapid write/delete races and prefix listing", async () => {
     setupOutOfOrderMockIDB();
     const key = "draft:test-user:race-check";
 

@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type {
     BrowserContext,
@@ -124,20 +126,20 @@ async function patchDockPrefs(
     assert(res.ok(), await res.text());
 }
 
-Deno.test("workspace dock layout and touch contracts", async (t) => {
+test("workspace dock layout and touch contracts", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
 
-    await t.step(
+    await runE2eStep(
         "workspace dock: desktop four edges, collapsible floating ball with refresh recovery, Mod+. shortcut, and mobile bottom isolation",
-        async (t) => {
+        async () => {
             await using s = await openAuthenticatedPage(harness, {
                 username: "dock_layout_user",
                 contextOptions: DESKTOP_1280,
             });
             const { page } = s;
 
-            await t.step("desktop four edges placement switching", async () => {
+            await runE2eStep("desktop four edges placement switching", async () => {
                 for (
                     const edge of [
                         "top",
@@ -151,7 +153,7 @@ Deno.test("workspace dock layout and touch contracts", async (t) => {
                 }
             });
 
-            await t.step(
+            await runE2eStep(
                 "floating ball persists across page reload",
                 async () => {
                     await collapseDockViaMenu(page);
@@ -228,7 +230,7 @@ Deno.test("workspace dock layout and touch contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "Mod+. expands and focuses dock without opening any panels",
                 async () => {
                     await collapseDockViaMenu(page);
@@ -253,7 +255,7 @@ Deno.test("workspace dock layout and touch contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "mobile viewport locks dock to bottom without overwriting desktop layout",
                 async () => {
                     await setDockEdgeViaManagement(page, "left");
@@ -267,7 +269,7 @@ Deno.test("workspace dock layout and touch contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "workspace dock: four saved edges survive the 767/768 boundary with reachable overflow and matching insets",
         async () => {
             await using s = await openAuthenticatedPage(harness, {
@@ -441,7 +443,7 @@ Deno.test("workspace dock layout and touch contracts", async (t) => {
     );
 
     // 2.1.1 (#370 B5): the collapsed ball's drag has a keyboard path and position menu.
-    await t.step(
+    await runE2eStep(
         "workspace dock: desktop floating ball keyboard movement and position menu persistence",
         async () => {
             await using s = await openAuthenticatedPage(harness, {
@@ -560,7 +562,7 @@ Deno.test("workspace dock layout and touch contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "workspace dock: mobile floating ball tap isolation and touch long-press position menu",
         async () => {
             await using s = await openAuthenticatedPage(harness, {
@@ -606,7 +608,7 @@ Deno.test("workspace dock layout and touch contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "workspace dock: touch drag, long-press actions, and overflow management",
         async () => {
             let app1!: { id: string; name: string };

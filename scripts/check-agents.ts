@@ -1,20 +1,21 @@
-#!/usr/bin/env -S deno run -A
-// Fails when AGENTS.md names paths, tasks, env variables, a Deno version or
+#!/usr/bin/env -S node
+// Fails when AGENTS.md names paths, scripts, env variables, a Node version or
 // anchors that the repository no longer has, so drift surfaces in the same PR.
 
-import { parse as parseJsonc } from "@std/jsonc";
-import { expandGlob } from "@std/fs/expand-glob";
-import { join } from "@std/path/join";
+import { execFile } from "node:child_process";
+import { glob, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import {
     checkGuide,
     checkLinks,
-    extractEnvNamesFromDenoTasks,
     extractEnvNamesFromDockerfile,
     extractEnvNamesFromDotEnv,
+    extractEnvNamesFromScripts,
     extractEnvNamesFromSource,
     isActiveDocPath,
     parseMarkdown,
-    pinnedDenoVersions,
+    pinnedNodeVersions,
     type Problem,
     type RepoFacts,
     resolveRelative,
@@ -22,9 +23,12 @@ import {
 
 const GUIDE = "AGENTS.md";
 
+const execFileAsync = promisify(execFile);
+
 async function listFiles(root: string, patterns: string[]): Promise<string[]> {
-    const output = await new Deno.Command("git", {
-        args: [
+    const { stdout } = await execFileAsync(
+        "git",
+        [
             "ls-files",
             "--cached",
             "--others",
@@ -32,49 +36,47 @@ async function listFiles(root: string, patterns: string[]): Promise<string[]> {
             "--",
             ...patterns,
         ],
-        cwd: root,
-        stdout: "piped",
-    }).output();
-    if (!output.success) throw new Error("git ls-files failed");
-    return new TextDecoder().decode(output.stdout).split("\n").filter(Boolean);
+        { cwd: root, maxBuffer: 16 * 1024 * 1024 },
+    );
+    return stdout.split("\n").filter(Boolean);
 }
 
 async function readOrNull(path: string): Promise<string | null> {
     try {
-        return await Deno.readTextFile(path);
+        return await readFile(path, "utf8");
     } catch (error) {
-        if (error instanceof Deno.errors.NotFound) return null;
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
         throw error;
     }
 }
 
 async function exists(root: string, pattern: string): Promise<boolean> {
     if (pattern.includes("*")) {
-        for await (const _ of expandGlob(pattern, { root })) return true;
+        for await (const _ of glob(pattern, { cwd: root })) return true;
         return false;
     }
     try {
-        await Deno.stat(join(root, pattern));
+        await stat(join(root, pattern));
         return true;
     } catch (error) {
-        if (error instanceof Deno.errors.NotFound) return false;
-        if (error instanceof Deno.errors.NotADirectory) return false;
+        const code = (error as NodeJS.ErrnoException)?.code;
+        if (code === "ENOENT" || code === "ENOTDIR") return false;
         throw error;
     }
 }
 
 async function loadFacts(root: string): Promise<RepoFacts> {
-    const config = parseJsonc(
-        await Deno.readTextFile(join(root, "deno.jsonc")),
-    );
+    const config = JSON.parse(
+        await readFile(join(root, "package.json"), "utf8"),
+    ) as unknown;
     const tasks = new Set<string>();
     const envNames = new Set<string>();
     if (config && typeof config === "object" && !Array.isArray(config)) {
-        const declared = config.tasks;
+        const declared = (config as Record<string, unknown>).scripts;
         if (declared && typeof declared === "object" && !Array.isArray(declared)) {
             Object.keys(declared).forEach((task) => tasks.add(task));
             for (
-                const name of extractEnvNamesFromDenoTasks(
+                const name of extractEnvNamesFromScripts(
                     declared as Record<string, unknown>,
                 )
             ) {
@@ -100,7 +102,7 @@ async function loadFacts(root: string): Promise<RepoFacts> {
         }
     }
 
-    const pinnedDeno = [];
+    const pinnedNode = [];
     for (
         const file of await listFiles(root, [
             "Dockerfile*",
@@ -108,7 +110,7 @@ async function loadFacts(root: string): Promise<RepoFacts> {
         ])
     ) {
         const text = await readOrNull(join(root, file)) ?? "";
-        pinnedDeno.push(...pinnedDenoVersions(file, text));
+        pinnedNode.push(...pinnedNodeVersions(file, text));
         if (file.startsWith("Dockerfile")) {
             for (const name of extractEnvNamesFromDockerfile(text)) {
                 envNames.add(name);
@@ -120,7 +122,7 @@ async function loadFacts(root: string): Promise<RepoFacts> {
         exists: (pattern) => exists(root, pattern),
         tasks,
         envNames,
-        pinnedDeno,
+        pinnedNode,
         anchorsOf: async (path) => {
             const text = await readOrNull(join(root, path));
             return text === null ? null : parseMarkdown(text).anchors;
@@ -171,9 +173,9 @@ async function checkInboundLinks(
 }
 
 if (import.meta.main) {
-    const root = Deno.cwd();
+    const root = process.cwd();
     const facts = await loadFacts(root);
-    const guide = await Deno.readTextFile(join(root, GUIDE));
+    const guide = await readFile(join(root, GUIDE), "utf8");
     const mdFiles = await listFiles(root, ["*.md"]);
     const problems = [
         ...await checkGuide(GUIDE, guide, facts),
@@ -187,7 +189,7 @@ if (import.meta.main) {
         console.error(
             `\n${problems.length} stale reference(s). Update ${GUIDE} (see “AGENTS.md 自身维护”) or the referencing file.`,
         );
-        Deno.exit(1);
+        process.exit(1);
     }
     console.log(`${GUIDE} and active doc references match the repository.`);
 }

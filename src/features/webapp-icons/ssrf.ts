@@ -1,3 +1,5 @@
+import { resolve4, resolve6 } from "node:dns/promises";
+
 /**
  * SSRF and IP validation utility.
  * Protects against internal network scanning and local services via URL fetch.
@@ -120,13 +122,10 @@ export async function validateUrlForSafeFetch(
     }
 
     // Check both address families before fetching; a failed lookup is not an allow decision.
-    if (
-        options?.allowDnsLookup !== false &&
-        typeof Deno !== "undefined" && typeof Deno.resolveDns === "function"
-    ) {
+    if (options?.allowDnsLookup !== false) {
         const [ipv4, ipv6] = await Promise.all([
-            Deno.resolveDns(hostname, "A").catch(() => [] as string[]),
-            Deno.resolveDns(hostname, "AAAA").catch(() => [] as string[]),
+            resolve4(hostname).catch(() => [] as string[]),
+            resolve6(hostname).catch(() => [] as string[]),
         ]);
         const addresses = [...ipv4, ...ipv6];
         if (addresses.length === 0 || addresses.some(isPrivateOrRestrictedIp)) {

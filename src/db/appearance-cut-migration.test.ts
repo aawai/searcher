@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     applyMigrations,
@@ -6,7 +7,7 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
-Deno.test("appearance cut migration drops removed preference columns and keeps row data", async () => {
+test("appearance cut migration drops removed preference columns and keeps row data", async () => {
     await withMigrationStore(21, async ({ store, target }) => {
         await seedRawUsers(store, ["legacy"]);
         await withNative(store, (native) => {

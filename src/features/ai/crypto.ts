@@ -5,9 +5,9 @@ const vaultCache = new Map<string, CryptoVault>();
 
 export function resolveEncryptionKey(explicitKey?: string): string {
     const key = explicitKey ??
-        Deno.env.get("ENCRYPTION_KEY") ??
-        Deno.env.get("APP_KEY") ??
-        Deno.env.get("APP_SECRET");
+        process.env.ENCRYPTION_KEY ??
+        process.env.APP_KEY ??
+        process.env.APP_SECRET;
     if (!key || key.trim().length === 0) {
         throw new Error("服务器未配置加密密钥，请联系管理员处理");
     }

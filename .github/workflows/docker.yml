@@ -7,13 +7,14 @@ on:
         paths:
             - Dockerfile
             - .dockerignore
-            - deno.jsonc
-            - deno.runtime.jsonc
-            - deno.lock
+            - package.json
+            - pnpm-lock.yaml
+            - pnpm-workspace.yaml
+            - .npmrc
             - "src/**"
             - "web/**"
             - "drizzle/**"
-            - scripts/runtime-lock.ts
+            - scripts/build-server.ts
             - ".github/workflows/docker.yml"
     push:
         branches:
@@ -84,7 +85,7 @@ jobs:
               run: |
                   set -euo pipefail
 
-                  docker run --rm --entrypoint sh "$SMOKE_IMAGE" -c 'test "$(id -u)" != 0 && test ! -e /app/node_modules && test ! -d /deno-dir/npm/registry.npmjs.org/shadcn'
+                  docker run --rm --entrypoint sh "$SMOKE_IMAGE" -c 'test "$(id -u)" != 0 && test ! -d /app/node_modules/react && test ! -d /app/node_modules/shadcn'
 
                   cleanup() {
                       docker logs searcher-smoke || true
@@ -101,7 +102,7 @@ jobs:
 
                   ready=false
                   for _ in $(seq 1 30); do
-                      if docker exec searcher-smoke deno eval 'const response = await fetch("http://localhost:34567/"); if (!response.ok) Deno.exit(1);'; then
+                      if docker exec searcher-smoke node -e 'fetch("http://localhost:34567/").then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))'; then
                           ready=true
                           break
                       fi
@@ -115,18 +116,18 @@ jobs:
 
                   printf 'SmokeAdminPassword123!\nSmokeAdminPassword123!\n' | \
                       docker exec -i searcher-smoke \
-                          deno run -A --cached-only --node-modules-dir=none \
-                          src/commands/admin.ts create smoke_admin
+                          node dist/admin.js create smoke_admin
 
                   printf 'SmokeResetPassword456!\nSmokeResetPassword456!\n' | \
                       docker exec -i searcher-smoke \
-                          deno run -A --cached-only src/commands/admin.ts reset smoke_admin
+                          node dist/admin.js reset smoke_admin
 
-                  docker exec searcher-smoke sh -c 'test ! -e /app/node_modules'
+                  docker exec searcher-smoke sh -c 'test ! -d /app/node_modules/react'
                   docker image inspect "$SMOKE_IMAGE" --format 'Runtime image size: {{.Size}} bytes'
-                  docker exec searcher-smoke deno eval --allow-read=/app/web/dist/index.html --allow-net=localhost:34567 '
+                  docker exec searcher-smoke node --input-type=module -e '
+                  import { readFile } from "node:fs/promises";
                   const base = "http://localhost:34567";
-                  const html = await Deno.readTextFile("/app/web/dist/index.html");
+                  const html = await readFile("/app/web/dist/index.html", "utf8");
                   const js = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
                   const css = html.match(/href="(\/assets\/[^"]+\.css)"/)?.[1];
                   if (!js || !css) throw new Error("Could not find JS and CSS asset paths in index.html");

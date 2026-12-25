@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import { api, ApiError, json, sessionConfirmGate } from "./api.ts";
 import { okEnvelopeResponse, withMockFetch } from "../testing/helpers.ts";
 
-Deno.test("SessionConfirmGate: resolves immediately by default and gates non-GET /api/* mutations while held", async () => {
+test("SessionConfirmGate: resolves immediately by default and gates non-GET /api/* mutations while held", async () => {
     const calls: string[] = [];
     const fetchMock: typeof fetch = (input, init) => {
         calls.push(`${init?.method ?? "GET"} ${String(input)}`);
@@ -46,7 +47,7 @@ Deno.test("SessionConfirmGate: resolves immediately by default and gates non-GET
     });
 });
 
-Deno.test("SessionConfirmGate: resolve(false) rejects queued mutations with 401 without calling fetch and respects AbortSignal", async () => {
+test("SessionConfirmGate: resolve(false) rejects queued mutations with 401 without calling fetch and respects AbortSignal", async () => {
     const calls: string[] = [];
     const fetchMock: typeof fetch = (input, init) => {
         calls.push(`${init?.method ?? "GET"} ${String(input)}`);

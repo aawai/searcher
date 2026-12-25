@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { withMounted } from "../../testing/react.ts";
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
@@ -38,7 +39,7 @@ const TURNS: readonly ConversationMapTurn[] = [
     },
 ];
 
-Deno.test("ConversationMapRail (Scheme A): clicking closed active tick pins open without flash, and clicking inactive tick jumps silently", async () => {
+test("ConversationMapRail (Scheme A): clicking closed active tick pins open without flash, and clicking inactive tick jumps silently", async () => {
     await withMounted(async (ctx) => {
         const selected: string[] = [];
 
@@ -133,7 +134,7 @@ Deno.test("ConversationMapRail (Scheme A): clicking closed active tick pins open
     });
 });
 
-Deno.test("ConversationMapRail: keyboard focus opens popover, hover uses intent delay, and conversationId switch resets open state", async () => {
+test("ConversationMapRail: keyboard focus opens popover, hover uses intent delay, and conversationId switch resets open state", async () => {
     await withMounted(async (ctx) => {
         await ctx.render(
             <EscapeLayerProvider>

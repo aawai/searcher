@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import {
     assert,
     assertEquals,
@@ -73,7 +74,7 @@ function pasteFiles(editor: MarkdownEditorHandle, files: File[]): unknown {
         ));
 }
 
-Deno.test("editor-extensions: resolveDocumentImageSrc resolves internal assets safely", () => {
+test("editor-extensions: resolveDocumentImageSrc resolves internal assets safely", () => {
     const docId = "doc-123";
     const cases: ReadonlyArray<[string, string]> = [
         [
@@ -105,7 +106,7 @@ Deno.test("editor-extensions: resolveDocumentImageSrc resolves internal assets s
     }
 });
 
-Deno.test("editor-extensions: pagebreak parses exact <!-- pagebreak --> and serializes back", () => {
+test("editor-extensions: pagebreak parses exact <!-- pagebreak --> and serializes back", () => {
     const input = "第一页正文。\n\n<!-- pagebreak -->\n\n第二页正文。";
     return withExtensionEditor(
         input,
@@ -126,7 +127,7 @@ Deno.test("editor-extensions: pagebreak parses exact <!-- pagebreak --> and seri
     );
 });
 
-Deno.test("editor-extensions: pagebreak negative variants remain raw comments", () =>
+test("editor-extensions: pagebreak negative variants remain raw comments", () =>
     withHappyDomRoot(async ({ root }) => {
         const options = makeOptions({ documentId: "doc-pb-2" });
         const variants = [
@@ -154,14 +155,14 @@ Deno.test("editor-extensions: pagebreak negative variants remain raw comments", 
         }
     }));
 
-Deno.test("editor-extensions: insertDocumentPageBreak inserts node and moves caret", () =>
+test("editor-extensions: insertDocumentPageBreak inserts node and moves caret", () =>
     withExtensionEditor("初始内容", { documentId: "doc-pb-3" }, (editor) => {
         insertDocumentPageBreak(editor);
         assertStringIncludes(editor.getMarkdown(), EXACT_PAGEBREAK);
         assertEquals(editor.view.state.doc.lastChild?.type.name, "paragraph");
     }));
 
-Deno.test("editor-extensions: image NodeView renders authenticated asset URL while preserving canonical schema src", () => {
+test("editor-extensions: image NodeView renders authenticated asset URL while preserving canonical schema src", () => {
     const docId = "doc-img-test";
     const input =
         "![示意图](asset://test-asset-789 '图例标题')\n\n![外部图](https://example.com/logo.png)";
@@ -195,7 +196,7 @@ Deno.test("editor-extensions: image NodeView renders authenticated asset URL whi
     });
 });
 
-Deno.test("editor-extensions: non-image paste is NOT intercepted", () =>
+test("editor-extensions: non-image paste is NOT intercepted", () =>
     withExtensionEditor("普通文本", { documentId: "doc-paste-1" }, (editor) => {
         assertFalse(
             pasteFiles(editor, []),
@@ -203,7 +204,7 @@ Deno.test("editor-extensions: non-image paste is NOT intercepted", () =>
         );
     }));
 
-Deno.test("editor-extensions: invalid MIME and oversized images are rejected with onError", () => {
+test("editor-extensions: invalid MIME and oversized images are rejected with onError", () => {
     let lastError = "";
     return withExtensionEditor(
         "文档内容",
@@ -233,7 +234,7 @@ Deno.test("editor-extensions: invalid MIME and oversized images are rejected wit
     );
 });
 
-Deno.test("editor-extensions: valid image paste uploads and maps bookmark across typing", () => {
+test("editor-extensions: valid image paste uploads and maps bookmark across typing", () => {
     const uploadedFileBox: { current: File | null } = { current: null };
     const { promise: uploadPromise, resolve: resolveUpload } = Promise
         .withResolvers<string>();
@@ -274,7 +275,7 @@ Deno.test("editor-extensions: valid image paste uploads and maps bookmark across
     );
 });
 
-Deno.test("editor-extensions: destroyed editor during upload handles safely without error", () =>
+test("editor-extensions: destroyed editor during upload handles safely without error", () =>
     withHappyDomRoot(async ({ root }) => {
         const { promise: uploadPromise, resolve: resolveUpload } = Promise
             .withResolvers<string>();
@@ -298,7 +299,7 @@ Deno.test("editor-extensions: destroyed editor during upload handles safely with
         assert(true);
     }));
 
-Deno.test("editor-extensions: task checkbox updates canonical Markdown and undo restores completion", () =>
+test("editor-extensions: task checkbox updates canonical Markdown and undo restores completion", () =>
     withExtensionEditor(
         "- [ ] 待办",
         {
@@ -321,7 +322,7 @@ Deno.test("editor-extensions: task checkbox updates canonical Markdown and undo 
         },
     ));
 
-Deno.test("editor-extensions: programmatic uploadAndInsertDocumentImage works cleanly", () =>
+test("editor-extensions: programmatic uploadAndInsertDocumentImage works cleanly", () =>
     withExtensionEditor(
         "开头正文",
         {
@@ -345,7 +346,7 @@ Deno.test("editor-extensions: programmatic uploadAndInsertDocumentImage works cl
         },
     ));
 
-Deno.test("replaceSelectionWithMarkdown: inline replacement preserves paragraph and Mod+Z undoes in one step", () =>
+test("replaceSelectionWithMarkdown: inline replacement preserves paragraph and Mod+Z undoes in one step", () =>
     withExtensionEditor(
         "前文 原始文本 后文",
         {},
@@ -383,7 +384,7 @@ Deno.test("replaceSelectionWithMarkdown: inline replacement preserves paragraph 
         },
     ));
 
-Deno.test("replaceSelectionWithMarkdown: multi-block replacement builds block nodes and undoes in one step", () =>
+test("replaceSelectionWithMarkdown: multi-block replacement builds block nodes and undoes in one step", () =>
     withExtensionEditor(
         "第一段内容\n\n第二段内容",
         {},
@@ -416,7 +417,7 @@ Deno.test("replaceSelectionWithMarkdown: multi-block replacement builds block no
         },
     ));
 
-Deno.test("replaceSelectionWithMarkdown: handles unclosed fenced code block and parser error fallback with single-step undo", () =>
+test("replaceSelectionWithMarkdown: handles unclosed fenced code block and parser error fallback with single-step undo", () =>
     withExtensionEditor(
         "需要替换的代码段",
         {},
@@ -462,7 +463,7 @@ Deno.test("replaceSelectionWithMarkdown: handles unclosed fenced code block and 
         },
     ));
 
-Deno.test("insertMarkdownAtPosition, insertMarkdownAfterBlock, and appendMarkdownToEnd support single-step Mod+Z undo", () =>
+test("insertMarkdownAtPosition, insertMarkdownAfterBlock, and appendMarkdownToEnd support single-step Mod+Z undo", () =>
     withExtensionEditor(
         "第一段内容\n\n第二段内容",
         {},
@@ -510,7 +511,7 @@ Deno.test("insertMarkdownAtPosition, insertMarkdownAfterBlock, and appendMarkdow
         },
     ));
 
-Deno.test("insertMarkdownAfterBlock: safely inserts after top-level code_block and bullet_list without corrupting schema", () =>
+test("insertMarkdownAfterBlock: safely inserts after top-level code_block and bullet_list without corrupting schema", () =>
     withExtensionEditor(
         "```ts\nconst x = 1;\n```\n\n- 列表一\n- 列表二",
         {},
@@ -528,7 +529,7 @@ Deno.test("insertMarkdownAfterBlock: safely inserts after top-level code_block a
         },
     ));
 
-Deno.test("aiSelectionHighlightPlugin: sets, renders, clears on doc change, and does not pollute undo history", () =>
+test("aiSelectionHighlightPlugin: sets, renders, clears on doc change, and does not pollute undo history", () =>
     withExtensionEditor(
         "这是一段将被高亮的测试文本",
         {},
@@ -558,7 +559,7 @@ Deno.test("aiSelectionHighlightPlugin: sets, renders, clears on doc change, and 
         },
     ));
 
-Deno.test("editor-extensions: DocumentImageView supports width, caption, resize handle, and updateImageNodeAttrs", () =>
+test("editor-extensions: DocumentImageView supports width, caption, resize handle, and updateImageNodeAttrs", () =>
     withExtensionEditor(
         '<img src="asset://photo-1" alt="架构图" title="系统总览" width="360">',
         { documentId: "doc-img-width" },
@@ -599,7 +600,7 @@ Deno.test("editor-extensions: DocumentImageView supports width, caption, resize 
         },
     ));
 
-Deno.test("editor-extensions: codeBlockView renders header chrome, updates language, and highlights without user dirty", () =>
+test("editor-extensions: codeBlockView renders header chrome, updates language, and highlights without user dirty", () =>
     withHappyDomRoot(async ({ win, root }) => {
         const events: Array<{ origin: string }> = [];
         const editor = await createMarkdownEditor(
@@ -646,7 +647,7 @@ Deno.test("editor-extensions: codeBlockView renders header chrome, updates langu
         }
     }));
 
-Deno.test("editor-extensions: placeholderPlugin decorates empty doc and prepareDocumentPrint strips editor chrome", () =>
+test("editor-extensions: placeholderPlugin decorates empty doc and prepareDocumentPrint strips editor chrome", () =>
     withExtensionEditor(
         "",
         { documentId: "doc-empty-print" },
@@ -691,7 +692,7 @@ Deno.test("editor-extensions: placeholderPlugin decorates empty doc and prepareD
         },
     ));
 
-Deno.test("prepareDocumentPrint strips table resize handles, selectedCell classes, and converts col widths to %", () =>
+test("prepareDocumentPrint strips table resize handles, selectedCell classes, and converts col widths to %", () =>
     withHappyDomRoot(async ({ document }) => {
         const container = document.createElement("div");
         container.className = "ProseMirror";

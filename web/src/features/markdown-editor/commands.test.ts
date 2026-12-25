@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import {
     assert,
     assertEquals,
@@ -106,7 +107,7 @@ function assertInlineMarkToggle(
     });
 }
 
-Deno.test("commands - bold toggle on selection and undo/redo", () =>
+test("commands - bold toggle on selection and undo/redo", () =>
     assertInlineMarkToggle(
         "The quick brown fox",
         "quick",
@@ -115,7 +116,7 @@ Deno.test("commands - bold toggle on selection and undo/redo", () =>
         true,
     ));
 
-Deno.test("commands - italic toggle on selection and undo/redo", () =>
+test("commands - italic toggle on selection and undo/redo", () =>
     assertInlineMarkToggle(
         "Emphasis on this word",
         "Emphasis",
@@ -123,7 +124,7 @@ Deno.test("commands - italic toggle on selection and undo/redo", () =>
         "*Emphasis*",
     ));
 
-Deno.test("commands - strike toggle on selection and undo/redo", () =>
+test("commands - strike toggle on selection and undo/redo", () =>
     assertInlineMarkToggle(
         "Delete this line",
         "Delete",
@@ -131,7 +132,7 @@ Deno.test("commands - strike toggle on selection and undo/redo", () =>
         "~~Delete~~",
     ));
 
-Deno.test("commands - inlineCode toggle on selection and undo/redo", () =>
+test("commands - inlineCode toggle on selection and undo/redo", () =>
     assertInlineMarkToggle(
         "Execute const a = 1",
         "const a = 1",
@@ -139,7 +140,7 @@ Deno.test("commands - inlineCode toggle on selection and undo/redo", () =>
         "`const a = 1`",
     ));
 
-Deno.test("commands - heading levels 1/2/3 and toggle back to paragraph", () =>
+test("commands - heading levels 1/2/3 and toggle back to paragraph", () =>
     withEditor("First section header", (handle) => {
         selectText(handle, "section");
         for (
@@ -164,7 +165,7 @@ Deno.test("commands - heading levels 1/2/3 and toggle back to paragraph", () =>
         assertStringIncludes(handle.getMarkdown(), "### First section header");
     }));
 
-Deno.test("commands - blockquote toggle and lift", () =>
+test("commands - blockquote toggle and lift", () =>
     withEditor("This is a notable quote", (handle) => {
         selectText(handle, "notable");
 
@@ -179,7 +180,7 @@ Deno.test("commands - blockquote toggle and lift", () =>
         assertStringIncludes(handle.getMarkdown(), "> This is a notable quote");
     }));
 
-Deno.test("commands - list matrix: bulletList -> taskList -> orderedList -> lift", () =>
+test("commands - list matrix: bulletList -> taskList -> orderedList -> lift", () =>
     withEditor("Item alpha", (handle) => {
         selectText(handle, "alpha");
 
@@ -202,7 +203,7 @@ Deno.test("commands - list matrix: bulletList -> taskList -> orderedList -> lift
         assertStringIncludes(handle.getMarkdown(), "1. Item alpha");
     }));
 
-Deno.test("commands - task list toggle off when already a task list", () =>
+test("commands - task list toggle off when already a task list", () =>
     withEditor("- [ ] Existing task item", (handle) => {
         selectText(handle, "Existing");
 
@@ -214,7 +215,7 @@ Deno.test("commands - task list toggle off when already a task list", () =>
         assertStringIncludes(handle.getMarkdown(), "- [ ] Existing task item");
     }));
 
-Deno.test("commands - link command with typed object arguments and remove link", () =>
+test("commands - link command with typed object arguments and remove link", () =>
     withEditor("Visit our documentation website today", (handle) => {
         selectText(handle, "documentation");
 
@@ -236,7 +237,7 @@ Deno.test("commands - link command with typed object arguments and remove link",
         assertStringIncludes(handle.getMarkdown(), "https://docs.searcher.dev");
     }));
 
-Deno.test("commands - link command with href object and collapsed cursor", () =>
+test("commands - link command with href object and collapsed cursor", () =>
     withEditor("See details: ", (handle) => {
         const endPos = handle.view.state.doc.content.size - 1;
         setSelection(handle.view, endPos, endPos);
@@ -245,7 +246,7 @@ Deno.test("commands - link command with href object and collapsed cursor", () =>
         assertStringIncludes(handle.getMarkdown(), "https://searcher.dev");
     }));
 
-Deno.test("commands - cursor updates and removes the whole link across inline marks", () =>
+test("commands - cursor updates and removes the whole link across inline marks", () =>
     withEditor(
         '[hello **bold** tail](https://example.com "A") [other](https://example.com "B")',
         (handle) => {
@@ -292,7 +293,7 @@ Deno.test("commands - cursor updates and removes the whole link across inline ma
         },
     ));
 
-Deno.test("commands - codeBlock with language and toggle to paragraph", () =>
+test("commands - codeBlock with language and toggle to paragraph", () =>
     withEditor("console.log('hello')", (handle) => {
         selectText(handle, "console.log");
 
@@ -307,7 +308,7 @@ Deno.test("commands - codeBlock with language and toggle to paragraph", () =>
         assertStringIncludes(handle.getMarkdown(), "```typescript");
     }));
 
-Deno.test("commands - horizontalRule insertion and undo/redo", () =>
+test("commands - horizontalRule insertion and undo/redo", () =>
     withEditor("Section 1\n\nSection 2", (handle) => {
         const { to } = findTextRange(handle.view.state.doc, "Section 1");
         setSelection(handle.view, to, to);
@@ -324,7 +325,7 @@ Deno.test("commands - horizontalRule insertion and undo/redo", () =>
         assertFalse(undoneMd.includes("---") || undoneMd.includes("***"));
     }));
 
-Deno.test("commands - table insertion with custom dimensions and undo", () =>
+test("commands - table insertion with custom dimensions and undo", () =>
     withEditor("Start content", (handle) => {
         const endPos = handle.view.state.doc.content.size - 1;
         setSelection(handle.view, endPos, endPos);
@@ -336,7 +337,7 @@ Deno.test("commands - table insertion with custom dimensions and undo", () =>
         assertFalse(handle.getMarkdown().includes("|"));
     }));
 
-Deno.test("commands - IME composition safety prevents command execution", () =>
+test("commands - IME composition safety prevents command execution", () =>
     withEditor("Pinyin input testing", (handle) => {
         selectText(handle, "Pinyin");
 
@@ -355,7 +356,7 @@ Deno.test("commands - IME composition safety prevents command execution", () =>
         assertStringIncludes(handle.getMarkdown(), "**Pinyin**");
     }));
 
-Deno.test("commands - multi-instance isolation across concurrent editors", () =>
+test("commands - multi-instance isolation across concurrent editors", () =>
     withHappyDomRoot(async ({ document }) => {
         const rootA = document.createElement("div");
         const rootB = document.createElement("div");
@@ -380,7 +381,7 @@ Deno.test("commands - multi-instance isolation across concurrent editors", () =>
         }
     }));
 
-Deno.test("commands - table editing commands (rows, cols, align, deleteTable)", () =>
+test("commands - table editing commands (rows, cols, align, deleteTable)", () =>
     withEditor("| A | B |\n| - | - |\n| 1 | 2 |", (handle) => {
         // Place caret inside first body cell ("1")
         let targetPos = 0;
@@ -426,7 +427,7 @@ Deno.test("commands - table editing commands (rows, cols, align, deleteTable)", 
         assertEquals(getActiveTableInfo(handle.view.state), null);
     }));
 
-Deno.test("commands - link info, range update, and unlink", () =>
+test("commands - link info, range update, and unlink", () =>
     withEditor("访问 [示例](https://example.com) 页面", (handle) => {
         let linkPos = 0;
         handle.view.state.doc.descendants((node, pos) => {
@@ -462,7 +463,7 @@ Deno.test("commands - link info, range update, and unlink", () =>
         assertFalse(handle.getMarkdown().includes("updated.example.org"));
     }));
 
-Deno.test("block-ops - move, duplicate, insert near, and delete top-level blocks", () =>
+test("block-ops - move, duplicate, insert near, and delete top-level blocks", () =>
     withEditor("第一段\n\n第二段\n\n第三段", (handle) => {
         assert(moveTopLevelBlock(handle.view, 0, 2));
         assertEquals(handle.view.state.doc.child(0).textContent, "第二段");
@@ -480,7 +481,7 @@ Deno.test("block-ops - move, duplicate, insert near, and delete top-level blocks
         assertEquals(handle.view.state.doc.childCount, 4);
     }));
 
-Deno.test("commands - textColor and textBackground preserve opposite channel, clear cleanly, and undo", () =>
+test("commands - textColor and textBackground preserve opposite channel, clear cleanly, and undo", () =>
     withEditor("高亮测试文本", (handle) => {
         setSelection(handle.view, 1, 5);
 
@@ -531,7 +532,7 @@ Deno.test("commands - textColor and textBackground preserve opposite channel, cl
         );
     }));
 
-Deno.test("rich-table - fresh 3x3 table supports header deleteRow, deleteCol, addRowBefore, and 1-row/1-col guards", () =>
+test("rich-table - fresh 3x3 table supports header deleteRow, deleteCol, addRowBefore, and 1-row/1-col guards", () =>
     withEditor("intro", (handle) => {
         setSelection(handle.view, 1, 1);
         assert(handle.executeCommand("table", { rows: 3, cols: 3 }));
@@ -583,7 +584,7 @@ Deno.test("rich-table - fresh 3x3 table supports header deleteRow, deleteCol, ad
         assertFalse(handle.executeTableCommand("deleteCol"));
     }));
 
-Deno.test("rich-table - isCellSelection distinguishes TextSelection in cell from multi-cell selection", () =>
+test("rich-table - isCellSelection distinguishes TextSelection in cell from multi-cell selection", () =>
     withEditor("| A | B |\n| - | - |\n| hello | world |", (handle) => {
         const range = findTextRange(handle.view.state.doc, "hello");
         // Collapsed cursor inside cell
@@ -623,7 +624,7 @@ Deno.test("rich-table - isCellSelection distinguishes TextSelection in cell from
         assertEquals(info?.canMergeCells, true);
     }));
 
-Deno.test("rich-table - mergeCells, splitCell, conditional GFM/HTML round-trip, headers, col widths, and clearSelectedCells", () =>
+test("rich-table - mergeCells, splitCell, conditional GFM/HTML round-trip, headers, col widths, and clearSelectedCells", () =>
     withEditor("| A | B |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |", (handle) => {
         const findCellPos = (text: string): number => {
             let cellPos = -1;
@@ -750,7 +751,7 @@ Deno.test("rich-table - mergeCells, splitCell, conditional GFM/HTML round-trip, 
         assertFalse(handle.getMarkdown().includes("| 3 |"));
     }));
 
-Deno.test("rich-table - parses whitelisted HTML table with rowspan, colspan, colgroup widths, inline marks, and asset:// image losslessly", () => {
+test("rich-table - parses whitelisted HTML table with rowspan, colspan, colgroup widths, inline marks, and asset:// image losslessly", () => {
     const htmlTable = [
         "<table>",
         '<colgroup><col style="width: 180px" /><col /><col style="width: 240px" /></colgroup>',

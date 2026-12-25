@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
 import {
@@ -17,7 +18,7 @@ function extractRangeInputs(html: string): string[] {
     return html.match(/<input[^>]*type="range"[^>]*>/g) ?? [];
 }
 
-Deno.test("SettingsPresetSlider: renders range input with semantic snap points and aria-valuetext", () => {
+test("SettingsPresetSlider: renders range input with semantic snap points and aria-valuetext", () => {
     const html = ReactDOMServer.renderToString(
         <SettingsPresetSlider
             stages={TEST_STAGES}
@@ -39,7 +40,7 @@ Deno.test("SettingsPresetSlider: renders range input with semantic snap points a
         false,
     );
 });
-Deno.test("SettingsPresetSlider: stages without detail format aria-valuetext with label only", () => {
+test("SettingsPresetSlider: stages without detail format aria-valuetext with label only", () => {
     const motionStages: readonly PresetSliderStage<string>[] = [
         { id: "subtle", label: "轻微" },
         { id: "soft", label: "柔和" },
@@ -59,7 +60,7 @@ Deno.test("SettingsPresetSlider: stages without detail format aria-valuetext wit
     assertEquals(inputs[0].includes('aria-valuetext="标准"'), true);
 });
 
-Deno.test("SettingsPresetSlider: disabled prop disables root, input, and marks", () => {
+test("SettingsPresetSlider: disabled prop disables root, input, and marks", () => {
     const html = ReactDOMServer.renderToString(
         <SettingsPresetSlider
             stages={TEST_STAGES}

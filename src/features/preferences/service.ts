@@ -493,10 +493,16 @@ function mergeWallpaperState(
 }
 
 export class PreferencesService {
+    private readonly store: DatabaseStore;
+    private readonly settingsStore?: SystemSettingsStore;
+
     constructor(
-        private readonly store: DatabaseStore,
-        private readonly settingsStore?: SystemSettingsStore,
-    ) {}
+        store: DatabaseStore,
+        settingsStore?: SystemSettingsStore,
+    ) {
+        this.store = store;
+        this.settingsStore = settingsStore;
+    }
 
     async getDefaults(): Promise<PreferencesDto> {
         if (!this.settingsStore) return { ...defaults };

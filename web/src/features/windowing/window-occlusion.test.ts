@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     applyDesktopOcclusion,
@@ -9,7 +10,7 @@ import type { Rect } from "./window-geometry.ts";
 const MASTHEAD: Rect = { x: 32, y: 76, width: 320, height: 640 };
 const HERO: Rect = { x: 430, y: 270, width: 580, height: 50 };
 
-Deno.test("rectsOverlap requires positive-area intersection", () => {
+test("rectsOverlap requires positive-area intersection", () => {
     assertEquals(rectsOverlap(MASTHEAD, HERO), false);
     assertEquals(
         rectsOverlap(
@@ -34,7 +35,7 @@ Deno.test("rectsOverlap requires positive-area intersection", () => {
     );
 });
 
-Deno.test("computeDesktopOcclusion detects centered overlap, right-docked clearance, and empty windows", () => {
+test("computeDesktopOcclusion detects centered overlap, right-docked clearance, and empty windows", () => {
     // No visible windows
     assertEquals(computeDesktopOcclusion([], MASTHEAD, HERO), {
         mastheadOccluded: false,
@@ -69,7 +70,7 @@ Deno.test("computeDesktopOcclusion detects centered overlap, right-docked cleara
     });
 });
 
-Deno.test("applyDesktopOcclusion mutates dataset keys only when state changes", () => {
+test("applyDesktopOcclusion mutates dataset keys only when state changes", () => {
     let writes = 0;
     let deletes = 0;
     const raw: { mastheadOccluded?: string; heroOccluded?: string } = {};

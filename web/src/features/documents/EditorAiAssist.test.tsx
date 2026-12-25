@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import {
     assert,
     assertEquals,
@@ -37,7 +38,7 @@ function makeModel(overrides?: Partial<AiModelDto>): AiModelDto {
     } as AiModelDto;
 }
 
-Deno.test("EditorAiAssist helpers: pickDefaultAiModel and buildEditorAiPrompt", () => {
+test("EditorAiAssist helpers: pickDefaultAiModel and buildEditorAiPrompt", () => {
     assertEquals(pickDefaultAiModel([]), null);
     assertEquals(
         pickDefaultAiModel([
@@ -68,7 +69,7 @@ Deno.test("EditorAiAssist helpers: pickDefaultAiModel and buildEditorAiPrompt", 
     assertStringIncludes(promptFromNote, "[内容已截断，仅包含前 30 字符]");
 });
 
-Deno.test("EditorAiAssistTrigger: hides when no models exist and renders when usable model exists", () =>
+test("EditorAiAssistTrigger: hides when no models exist and renders when usable model exists", () =>
     withMounted(async ({ host, render, actFlush, query, mustQuery }) => {
         await render(
             <EditorAiAssistTrigger
@@ -99,7 +100,7 @@ Deno.test("EditorAiAssistTrigger: hides when no models exist and renders when us
         assertEquals(clicked, true);
     }));
 
-Deno.test("EditorAiAssistPanel: streams temporary chat, never silently overwrites, and applies explicit user action", () => {
+test("EditorAiAssistPanel: streams temporary chat, never silently overwrites, and applies explicit user action", () => {
     const calls: Array<{ url: string; method: string; body?: string }> = [];
     const fetchFn: StreamFetchFn = (input, init) => {
         const url = String(input);
@@ -206,7 +207,7 @@ Deno.test("EditorAiAssistPanel: streams temporary chat, never silently overwrite
     });
 });
 
-Deno.test("EditorAiAssistPanel: registers and releases overlay Escape layer", () =>
+test("EditorAiAssistPanel: registers and releases overlay Escape layer", () =>
     withMounted(async ({ host, render, query }) => {
         const Probe = ({ open }: { open: boolean }) => {
             const active = useEscapeLayerActive("overlay");
@@ -247,7 +248,7 @@ Deno.test("EditorAiAssistPanel: registers and releases overlay Escape layer", ()
         assertEquals(readActive(), "false");
     }));
 
-Deno.test("EditorAiAssistPanel: auto-focuses custom input on open, closes on outside press when idle, and guards while streaming", () => {
+test("EditorAiAssistPanel: auto-focuses custom input on open, closes on outside press when idle, and guards while streaming", () => {
     const streamHold = Promise.withResolvers<Response>();
     const fetchFn: StreamFetchFn = (input, init) => {
         if (String(input) === "/api/ai/chat/stream") {
@@ -340,7 +341,7 @@ Deno.test("EditorAiAssistPanel: auto-focuses custom input on open, closes on out
     });
 });
 
-Deno.test("EditorAiAssistPanel: default fetchFn does not self-abort on re-render and streams to completion", () => {
+test("EditorAiAssistPanel: default fetchFn does not self-abort on re-render and streams to completion", () => {
     const calls: Array<{ url: string; method: string; aborted?: boolean }> = [];
     const originalFetch = globalThis.fetch;
 
@@ -449,7 +450,7 @@ Deno.test("EditorAiAssistPanel: default fetchFn does not self-abort on re-render
     });
 });
 
-Deno.test("EditorAiAssistPanel: parses CRLF SSE blocks and flushes trailing block without blank line", () => {
+test("EditorAiAssistPanel: parses CRLF SSE blocks and flushes trailing block without blank line", () => {
     const encoder = new TextEncoder();
     const fetchFn: StreamFetchFn = (input) => {
         if (String(input) === "/api/ai/chat/stream") {
@@ -511,7 +512,7 @@ Deno.test("EditorAiAssistPanel: parses CRLF SSE blocks and flushes trailing bloc
     });
 });
 
-Deno.test("EditorAiAssistPanel: external open=false aborts active stream, releases temp conversation, and resets preview", () => {
+test("EditorAiAssistPanel: external open=false aborts active stream, releases temp conversation, and resets preview", () => {
     const calls: Array<{ url: string; method: string }> = [];
     let streamAborted = false;
     const encoder = new TextEncoder();
@@ -611,7 +612,7 @@ Deno.test("EditorAiAssistPanel: external open=false aborts active stream, releas
     });
 });
 
-Deno.test("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerateMessageId, Diff view, and stale target fallback", () => {
+test("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerateMessageId, Diff view, and stale target fallback", () => {
     const streamPayloads: Record<string, unknown>[] = [];
     const replies = [
         "润色后的第一版文本",
@@ -760,7 +761,7 @@ Deno.test("EditorAiAssistPanel: supports multi-turn refinement, retry with regen
     });
 });
 
-Deno.test("EditorAiAssistPanel: structured title candidates, tags/wikilinks chips, and Ask handoff", () => {
+test("EditorAiAssistPanel: structured title candidates, tags/wikilinks chips, and Ask handoff", () => {
     let mode: "title" | "tags-links" = "title";
     const fetchFn: StreamFetchFn = (input) => {
         if (String(input) === "/api/ai/chat/stream") {
@@ -862,7 +863,7 @@ Deno.test("EditorAiAssistPanel: structured title candidates, tags/wikilinks chip
     });
 });
 
-Deno.test("EditorAiAssistPanel: transitions cleanly from empty models to loaded models without hook-order error", async () => {
+test("EditorAiAssistPanel: transitions cleanly from empty models to loaded models without hook-order error", async () => {
     await withMounted(async ({ render, host }) => {
         const renderWithModels = (models: AiModelDto[]) => (
             <EscapeLayerProvider>

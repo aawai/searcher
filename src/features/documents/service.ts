@@ -300,12 +300,19 @@ function parseSearchTerms(raw: string): SearchTerms {
 
 export class DocumentsService {
     readonly events = new DocumentsEvents();
+    private readonly store: DatabaseStore;
+    private readonly now: () => number;
+    private readonly assetStore?: DocumentAssetStore;
 
     constructor(
-        private readonly store: DatabaseStore,
-        private readonly now: () => number = Date.now,
-        private readonly assetStore?: DocumentAssetStore,
-    ) {}
+        store: DatabaseStore,
+        now: () => number = Date.now,
+        assetStore?: DocumentAssetStore,
+    ) {
+        this.store = store;
+        this.now = now;
+        this.assetStore = assetStore;
+    }
 
     #tx<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
         return this.store.run((db) => db.transaction(fn));

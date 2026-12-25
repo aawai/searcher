@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import { withTempDir } from "../../testing/helpers.ts";
 import {
@@ -12,7 +13,7 @@ import {
     withNative,
 } from "../../db/migration-test-helpers.ts";
 
-Deno.test("parseDocumentAssetFsFilename strictly rejects traversal and invalid refs", () => {
+test("parseDocumentAssetFsFilename strictly rejects traversal and invalid refs", () => {
     assertEquals(
         parseDocumentAssetFsFilename("fs:abc-123_DEF.bin"),
         "abc-123_DEF.bin",
@@ -24,7 +25,7 @@ Deno.test("parseDocumentAssetFsFilename strictly rejects traversal and invalid r
     assertEquals(parseDocumentAssetFsFilename("fs:.bin"), null);
 });
 
-Deno.test("DocumentAssetStore: disk write, readBytes, openStream, remove round-trip", async () => {
+test("DocumentAssetStore: disk write, readBytes, openStream, remove round-trip", async () => {
     await withTempDir("searcher-doc-assets-", async (dir) => {
         const store = new DocumentAssetStore(dir);
         const payload = new TextEncoder().encode("hello pdf bytes");
@@ -52,7 +53,7 @@ Deno.test("DocumentAssetStore: disk write, readBytes, openStream, remove round-t
     });
 });
 
-Deno.test("DocumentAssetStore: memory mode round-trip without filesystem access", async () => {
+test("DocumentAssetStore: memory mode round-trip without filesystem access", async () => {
     const store = new DocumentAssetStore(":memory:");
     const payload = new Uint8Array([1, 2, 3, 4, 5]);
     const ref = await store.write("mem_1", payload);
@@ -76,7 +77,7 @@ Deno.test("DocumentAssetStore: memory mode round-trip without filesystem access"
     assertEquals(await store.readBytes(ref), null);
 });
 
-Deno.test("backfillLegacySqliteDocumentAssets migrates legacy SQLite BLOB rows to disk before 0053 drops data column", async () => {
+test("backfillLegacySqliteDocumentAssets migrates legacy SQLite BLOB rows to disk before 0053 drops data column", async () => {
     await withTempDir("searcher-doc-backfill-", async (dir) => {
         const assetStore = new DocumentAssetStore(dir);
         await withMigrationStore(

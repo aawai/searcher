@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertNotEquals } from "@std/assert";
 import { createElement } from "react";
 import { withMounted } from "../../testing/react.ts";
@@ -71,7 +72,7 @@ function makeSnapshot(
     });
 }
 
-Deno.test("useAskStream: parseSseBlock parses valid SSE events and handles invalid blocks", () => {
+test("useAskStream: parseSseBlock parses valid SSE events and handles invalid blocks", () => {
     const expectOk = (block: string, event: string, data: unknown) =>
         assertEquals(parseSseBlock(block), { ok: true, event, data });
 
@@ -117,7 +118,7 @@ Deno.test("useAskStream: parseSseBlock parses valid SSE events and handles inval
     });
 });
 
-Deno.test("useAskStream: applySseEvent updates accumulator correctly", () => {
+test("useAskStream: applySseEvent updates accumulator correctly", () => {
     const acc: StreamAccumulator = {
         meta: null,
         liveText: "",
@@ -208,7 +209,7 @@ Deno.test("useAskStream: applySseEvent updates accumulator correctly", () => {
     }
 });
 
-Deno.test("useAskStream: createOptimisticStreamSnapshot builds new, aborted, and failed snapshots", () => {
+test("useAskStream: createOptimisticStreamSnapshot builds new, aborted, and failed snapshots", () => {
     const fresh = makeSnapshot({
         meta: {
             conversationId: "conv-new",
@@ -319,7 +320,7 @@ Deno.test("useAskStream: createOptimisticStreamSnapshot builds new, aborted, and
     );
 });
 
-Deno.test("useAskStream: createOptimisticStreamSnapshot handles editMessageId and regenerateMessageId branching", () => {
+test("useAskStream: createOptimisticStreamSnapshot handles editMessageId and regenerateMessageId branching", () => {
     const existingEdit = makeConversation(
         [
             makeAiMessage({
@@ -416,7 +417,7 @@ Deno.test("useAskStream: createOptimisticStreamSnapshot handles editMessageId an
     );
 });
 
-Deno.test("useAskStream: shouldApplyCanonicalConversation guards aborted/failed snapshots while backend persists", () => {
+test("useAskStream: shouldApplyCanonicalConversation guards aborted/failed snapshots while backend persists", () => {
     const userMsg = makeAiMessage({
         id: "u-1",
         role: "user",
@@ -455,7 +456,7 @@ Deno.test("useAskStream: shouldApplyCanonicalConversation guards aborted/failed 
     check(false, [asst("failed")], true, true);
 });
 
-Deno.test("useAskStream: failure reasons remove controls, stay bounded, and survive later turns", () => {
+test("useAskStream: failure reasons remove controls, stay bounded, and survive later turns", () => {
     assertEquals(
         sanitizeFailureReason("  provider\u0000 error\ntry again  "),
         "provider error try again",
@@ -532,7 +533,7 @@ Deno.test("useAskStream: failure reasons remove controls, stay bounded, and surv
     });
 });
 
-Deno.test("useAskStream: M4.4 done payload populates terminal complete status and usage without abort misreporting", () => {
+test("useAskStream: M4.4 done payload populates terminal complete status and usage without abort misreporting", () => {
     const acc: StreamAccumulator = {
         meta: null,
         liveText: "",
@@ -631,7 +632,7 @@ Deno.test("useAskStream: M4.4 done payload populates terminal complete status an
     });
 });
 
-Deno.test("useAskStream: tool-result durationMs and done timing propagate to optimistic metrics part", () => {
+test("useAskStream: tool-result durationMs and done timing propagate to optimistic metrics part", () => {
     const acc: StreamAccumulator = {
         meta: null,
         liveText: "",
@@ -701,7 +702,7 @@ Deno.test("useAskStream: tool-result durationMs and done timing propagate to opt
     });
 });
 
-Deno.test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancels on control frames, and degrades synchronously when hidden or without rAF", () => {
+test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancels on control frames, and degrades synchronously when hidden or without rAF", () => {
     // 1. Visible browser with rAF: coalesces multiple read batches into 1 animation frame
     let flushes = 0;
     let nextId = 1;
@@ -781,7 +782,7 @@ Deno.test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancel
     assertEquals(noRafBatcher.hasPending(), false);
 });
 
-Deno.test("useAskStream: reset() immediately releases abortRef without mutating external generationEpochRef", async () => {
+test("useAskStream: reset() immediately releases abortRef without mutating external generationEpochRef", async () => {
     const originalFetch = globalThis.fetch;
     const firstFetchGate = Promise.withResolvers<Response>();
     let fetchCalls = 0;

@@ -1,10 +1,11 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { HOME_GRID } from "./home-grid.ts";
 
-Deno.test("home grid CSS and placement metrics share the same source values", async () => {
-    const css = await Deno.readTextFile(
-        new URL("./tokens.css", import.meta.url),
-    );
+test("home grid CSS and placement metrics share the same source values", async () => {
+    const css = await readFile(
+        new URL("./tokens.css", import.meta.url), "utf8");
     for (const [tier, metrics] of Object.entries(HOME_GRID)) {
         if (typeof metrics === "number") continue;
         const suffix = tier.replace(

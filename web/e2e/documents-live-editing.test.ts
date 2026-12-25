@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { openNoteRows } from "./helpers/library.ts";
 import {
@@ -6,7 +8,7 @@ import {
     openE2eHarness,
 } from "./helpers/production-app.ts";
 
-Deno.test("Documents rich editing: IME, shortcuts and silent cloud replacement", async (t) => {
+test("Documents rich editing: IME, shortcuts and silent cloud replacement", async () => {
     await using harness = await openE2eHarness();
     const credentials = await harness.app.seedAskFixtureUser({
         username: "doc_live_user",
@@ -42,7 +44,7 @@ Deno.test("Documents rich editing: IME, shortcuts and silent cloud replacement",
         '[role="dialog"][data-dialog="conflict"]',
     );
 
-    await t.step(
+    await runE2eStep(
         "IME does not save or format partial composition; final text autosaves",
         async () => {
             await live.fill("中文输入");
@@ -62,7 +64,7 @@ Deno.test("Documents rich editing: IME, shortcuts and silent cloud replacement",
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "selection, undo/redo and Ctrl+S manual save keep the user's edits",
         async () => {
             await live.fill("中文链接");
@@ -89,7 +91,7 @@ Deno.test("Documents rich editing: IME, shortcuts and silent cloud replacement",
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "clean editor adopts a cloud replacement silently; dirty editor keeps user edits",
         async () => {
             const remoteUpdate = async (body: string) => {

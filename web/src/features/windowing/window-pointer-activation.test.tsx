@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { withMounted } from "../../testing/react.ts";
 import { useWindowPointerActivation } from "./window-pointer-activation.ts";
 
-Deno.test("useWindowPointerActivation: activates background frame on portaled body/toolbar and preserves dismiss guard", () =>
+test("useWindowPointerActivation: activates background frame on portaled body/toolbar and preserves dismiss guard", () =>
     withMounted(async ({ host, render, actFlush, mustQuery }) => {
         let activateCount = 0;
         let reactCaptureCount = 0;

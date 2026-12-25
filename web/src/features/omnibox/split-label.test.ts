@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { splitSuggestionLabel } from "./split-label.ts";
 
-Deno.test("suggestion label highlights every actual match, preserving the visible text", () => {
+test("suggestion label highlights every actual match, preserving the visible text", () => {
     assertEquals(splitSuggestionLabel("rust rustdesk", "rust"), [
         { text: "rust", kind: "match" },
         { text: " ", kind: "completion" },

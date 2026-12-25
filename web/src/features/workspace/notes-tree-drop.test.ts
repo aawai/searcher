@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type {
     DocumentNotebookDto,
@@ -136,7 +137,7 @@ const validNb = (
     ...anchor,
 });
 
-Deno.test("note drops follow the target note's scope and position", () => {
+test("note drops follow the target note's scope and position", () => {
     const validCases: ReadonlyArray<
         [TreeEntry, TreeEntry, TreeDropZone, unknown]
     > = [
@@ -177,7 +178,7 @@ Deno.test("note drops follow the target note's scope and position", () => {
     }
 });
 
-Deno.test("notebook edge drops preserve the target parent and sibling anchor", () => {
+test("notebook edge drops preserve the target parent and sibling anchor", () => {
     const validCases: ReadonlyArray<
         [TreeEntry, TreeEntry, TreeDropZone, unknown]
     > = [
@@ -207,7 +208,7 @@ Deno.test("notebook edge drops preserve the target parent and sibling anchor", (
     assertEquals(drop(root, child, "before").valid, false);
 });
 
-Deno.test("only childless notebooks can enter a root, at the end", () => {
+test("only childless notebooks can enter a root, at the end", () => {
     assertEquals(drop(empty, root, "inside"), validNb("empty", "root"));
     assertEquals(drop(child, other, "inside"), validNb("child", "other"));
     assertEquals(drop(root, other, "inside"), {
@@ -221,7 +222,7 @@ Deno.test("only childless notebooks can enter a root, at the end", () => {
     assertEquals(drop(root, child, "inside").valid, false);
 });
 
-Deno.test("only the upper edge of the first root note appends a root notebook", () => {
+test("only the upper edge of the first root note appends a root notebook", () => {
     assertEquals(drop(child, rootNote, "before"), validNb("child", null));
     assertEquals(drop(root, rootNote, "before"), validNb("root", null));
     for (
@@ -238,7 +239,7 @@ Deno.test("only the upper edge of the first root note appends a root notebook", 
     }
 });
 
-Deno.test("missing, self and non-draggable rows are rejected with a reason", () => {
+test("missing, self and non-draggable rows are rejected with a reason", () => {
     for (
         const result of [
             drop(root, null, "before"),

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { DEFAULT_WALLPAPER_PRESENTATION } from "@shared/wallpaper-presentation.ts";
 import {
@@ -15,7 +16,7 @@ const makeHistory = (count: number): WallpaperHistoryRecord[] =>
         url: `/api/wallpaper/${i + 1}`,
     }));
 
-Deno.test("buildWallpaperHistoryItems: handles empty, <=5, >5, and unrecorded current wallpaper", () => {
+test("buildWallpaperHistoryItems: handles empty, <=5, >5, and unrecorded current wallpaper", () => {
     assertEquals(buildWallpaperHistoryItems("", []), []);
 
     const three = makeHistory(3);
@@ -37,7 +38,7 @@ Deno.test("buildWallpaperHistoryItems: handles empty, <=5, >5, and unrecorded cu
     );
 });
 
-Deno.test("buildWallpaperSelectionPatch: merges focal composition with fallback", () => {
+test("buildWallpaperSelectionPatch: merges focal composition with fallback", () => {
     const u1 = "/api/wallpaper/00000000-0000-4000-8000-000000000001";
     const u2 = "/api/wallpaper/00000000-0000-4000-8000-000000000002";
     const u3 = "https://example.com/bg-3.jpg";
@@ -68,7 +69,7 @@ Deno.test("buildWallpaperSelectionPatch: merges focal composition with fallback"
     }
 });
 
-Deno.test("DARK_WALLPAPER_MODE_CHOICES: exposes 4 orthogonal modes led by follow (跟随)", () => {
+test("DARK_WALLPAPER_MODE_CHOICES: exposes 4 orthogonal modes led by follow (跟随)", () => {
     assertEquals(DARK_WALLPAPER_MODE_CHOICES, [
         ["follow", "跟随浅色", "跟随"],
         ["ambient", "氛围流光", "流光"],
@@ -77,7 +78,7 @@ Deno.test("DARK_WALLPAPER_MODE_CHOICES: exposes 4 orthogonal modes led by follow
     ]);
 });
 
-Deno.test("resolveEffectiveWallpaper: resolves light/dark slots across all 4 darkWallpaperMode options", () => {
+test("resolveEffectiveWallpaper: resolves light/dark slots across all 4 darkWallpaperMode options", () => {
     const L = "https://example.com/light.jpg";
     const D = "https://example.com/dark.jpg";
     type Input = Parameters<typeof resolveEffectiveWallpaper>[0];
@@ -147,7 +148,7 @@ Deno.test("resolveEffectiveWallpaper: resolves light/dark slots across all 4 dar
     }
 });
 
-Deno.test("buildDarkWallpaperSelectionPatch: sets darkWallpaper while protecting active light data URL", () => {
+test("buildDarkWallpaperSelectionPatch: sets darkWallpaper while protecting active light data URL", () => {
     const lightData = "data:image/png;base64,bGlnaHQ=";
     const darkUrl = "/api/wallpaper/00000000-0000-4000-8000-000000000009";
     const patch = buildDarkWallpaperSelectionPatch(

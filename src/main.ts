@@ -7,7 +7,12 @@ import { cleanupLegacyInlineAiMessageBlobs } from "./db/ai-parts-cleanup.ts";
 import { migrateInlineBlobsToDisk } from "./db/blob-migrator.ts";
 import { AuthService } from "./features/auth/service.ts";
 import { AiService } from "./features/ai/service.ts";
-import { dirname, join } from "@std/path";
+import { stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+    type RunningHttpServer,
+    startHttpServer,
+} from "./internal/fs/runtime.ts";
 import { WebAppIconService } from "./features/webapp-icons/service.ts";
 import {
     backfillLegacySqliteDocumentAssets,
@@ -88,21 +93,21 @@ export function parseAppOrigin(
 }
 
 function appOrigin(): string {
-    return parseAppOrigin(Deno.env.get("APP_ORIGIN"), Deno.env.get("NODE_ENV"));
+    return parseAppOrigin(process.env.APP_ORIGIN, process.env.NODE_ENV);
 }
 
 if (import.meta.main) {
     const origin = appOrigin();
-    const port = Number(Deno.env.get("PORT") ?? "34567");
+    const port = Number(process.env.PORT ?? "34567");
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
         throw new Error("Invalid PORT");
     }
-    if (Deno.env.get("NODE_ENV") === "production") {
-        await Deno.stat(new URL("../web/dist/index.html", import.meta.url));
+    if (process.env.NODE_ENV === "production") {
+        await stat(new URL("../web/dist/index.html", import.meta.url));
     }
-    const dbPath = Deno.env.get("DATABASE_PATH") ?? "./data/searcher.sqlite";
+    const dbPath = process.env.DATABASE_PATH ?? "./data/searcher.sqlite";
     const store = openDatabase(dbPath);
-    let server: Deno.HttpServer | undefined;
+    let server: RunningHttpServer | undefined;
     let ai: AiService | undefined;
     try {
         const documentAssets = new DocumentAssetStore(
@@ -176,7 +181,7 @@ if (import.meta.main) {
             avatarAssets,
             aiBlobs,
         });
-        server = Deno.serve({ port }, app.fetch);
+        server = await startHttpServer(app.fetch, { port });
         logger.info({ port }, "Searcher started");
     } catch (error) {
         await ai?.stopTemporaryCleanup();
@@ -188,17 +193,17 @@ if (import.meta.main) {
     const shutdown = () => {
         stopping ??= (async () => {
             try {
-                await server.shutdown();
+                await server?.shutdown();
                 await ai?.stopTemporaryCleanup();
                 await store.close();
                 await flushLogger();
-                Deno.exit(0);
+                process.exit(0);
             } catch (error) {
                 console.error("Searcher shutdown failed", error);
-                Deno.exit(1);
+                process.exit(1);
             }
         })();
     };
-    Deno.addSignalListener("SIGINT", shutdown);
-    Deno.addSignalListener("SIGTERM", shutdown);
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
 }

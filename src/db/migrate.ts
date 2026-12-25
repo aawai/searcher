@@ -12,7 +12,7 @@ export async function migrateDatabase(store: DatabaseStore): Promise<void> {
 
 if (import.meta.main) {
     const store = openDatabase(
-        Deno.env.get("DATABASE_PATH") ?? "./data/searcher.sqlite",
+        process.env.DATABASE_PATH ?? "./data/searcher.sqlite",
     );
     try {
         await migrateDatabase(store);

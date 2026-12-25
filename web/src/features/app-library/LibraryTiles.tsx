@@ -46,12 +46,12 @@ import type { LibraryActions } from "./library-actions.ts";
 const LazyFolderNameDialog = lazy(() =>
     import("./FolderNameDialog.tsx").then((m) => ({
         default: m.FolderNameDialog,
-    }))
+    })),
 );
 const LazyFolderDeleteDialog = lazy(() =>
     import("./FolderNameDialog.tsx").then((m) => ({
         default: m.FolderDeleteDialog,
-    }))
+    })),
 );
 
 /** What tiles can do; shared by the home grid and every popup. */
@@ -60,10 +60,7 @@ export interface LibraryTileActions extends AppMenuActions {
     onOpenFolder: (group: LauncherGroup) => void;
     onRenameFolder: (group: LauncherGroup) => void;
     onDeleteFolder: (group: LauncherGroup) => void;
-    onFolderSizeChange: (
-        group: LauncherGroup,
-        size: "small" | "large",
-    ) => void;
+    onFolderSizeChange: (group: LauncherGroup, size: "small" | "large") => void;
 }
 
 type SimpleMenuItem = ComponentType<{
@@ -249,7 +246,8 @@ export function AppTile({
                 <WebAppIcon
                     app={app}
                     onOpen={() =>
-                        managing ? actions.onEdit(app) : actions.onOpen(app)}
+                        managing ? actions.onEdit(app) : actions.onOpen(app)
+                    }
                     dragAttributes={dragAttributes}
                     dragListeners={dragListeners}
                     movable={managing && Boolean(dragListeners)}
@@ -306,9 +304,8 @@ export function FolderManageMenuItems({
 }) {
     const large = group.folderSize === "large";
     const SizeIcon = large ? Minimize2 : Maximize2;
-    const Separator = Item === ContextMenuItem
-        ? ContextMenuSeparator
-        : DropdownMenuSeparator;
+    const Separator =
+        Item === ContextMenuItem ? ContextMenuSeparator : DropdownMenuSeparator;
     return (
         <>
             <Item onClick={() => onRename(group)}>
@@ -386,11 +383,13 @@ export function FolderTile({
                     <button
                         type="button"
                         className="launcher-folder-background absolute inset-0 size-full border-0 bg-transparent rounded-[inherit]"
-                        aria-label={isFolderDropTarget
-                            ? `${preview.folderLabel}；松开以移入此文件夹`
-                            : managing
-                            ? `${preview.folderLabel}；拖动或按方向键排序`
-                            : preview.folderLabel}
+                        aria-label={
+                            isFolderDropTarget
+                                ? `${preview.folderLabel}；松开以移入此文件夹`
+                                : managing
+                                  ? `${preview.folderLabel}；拖动或按方向键排序`
+                                  : preview.folderLabel
+                        }
                         {...dragAttributes}
                         {...dragListeners}
                     />
@@ -410,9 +409,9 @@ export function FolderTile({
                                 : ""
                         }${
                             !large
-                                ? (shape === "empty"
+                                ? shape === "empty"
                                     ? " grid-cols-1 grid-rows-1 place-items-center"
-                                    : " grid-cols-[repeat(2,14px)] grid-rows-[repeat(2,14px)] gap-[var(--space-1)]")
+                                    : " grid-cols-[repeat(2,14px)] grid-rows-[repeat(2,14px)] gap-[var(--space-1)]"
                                 : ""
                         }`}
                     >
@@ -427,48 +426,52 @@ export function FolderTile({
                                 aria-hidden="true"
                             />
                         )}
-                        {large && preview.clickable.map((app) => (
-                            <button
-                                key={app.id}
-                                type="button"
-                                className="launcher-folder-mini relative grid place-items-center size-full min-w-0 min-h-0 border-0 p-0 bg-transparent text-[var(--foreground)] pointer-events-auto"
-                                title={managing
-                                    ? `编辑 ${app.name}`
-                                    : `打开 ${app.name}`}
-                                aria-label={managing
-                                    ? `编辑 ${app.name}`
-                                    : `打开 ${app.name}`}
-                                onPointerDown={(event) => {
-                                    touchPress.current =
-                                        event.pointerType === "touch";
-                                }}
-                                onClick={(event) => {
-                                    // Keyboard activation has detail 0.
-                                    if (
-                                        event.detail !== 0 && touchPress.current
-                                    ) {
-                                        return;
+                        {large &&
+                            preview.clickable.map((app) => (
+                                <button
+                                    key={app.id}
+                                    type="button"
+                                    className="launcher-folder-mini relative grid place-items-center size-full min-w-0 min-h-0 border-0 p-0 bg-transparent text-[var(--foreground)] pointer-events-auto"
+                                    title={
+                                        managing
+                                            ? `编辑 ${app.name}`
+                                            : `打开 ${app.name}`
                                     }
-                                    event.stopPropagation();
-                                    if (managing) actions.onEdit(app);
-                                    else actions.onOpen(app);
-                                }}
-                            >
-                                <MiniGlyph app={app} />
-                            </button>
-                        ))}
-                        {!large && preview.miniPreview.map((app) => (
-                            <span
-                                key={app.id}
-                                className="launcher-folder-mini relative grid place-items-center size-full min-w-0 min-h-0 pointer-events-none"
-                                aria-hidden="true"
-                            >
-                                <MiniGlyph
-                                    app={app}
-                                    variant="micro"
-                                />
-                            </span>
-                        ))}
+                                    aria-label={
+                                        managing
+                                            ? `编辑 ${app.name}`
+                                            : `打开 ${app.name}`
+                                    }
+                                    onPointerDown={(event) => {
+                                        touchPress.current =
+                                            event.pointerType === "touch";
+                                    }}
+                                    onClick={(event) => {
+                                        // Keyboard activation has detail 0.
+                                        if (
+                                            event.detail !== 0 &&
+                                            touchPress.current
+                                        ) {
+                                            return;
+                                        }
+                                        event.stopPropagation();
+                                        if (managing) actions.onEdit(app);
+                                        else actions.onOpen(app);
+                                    }}
+                                >
+                                    <MiniGlyph app={app} />
+                                </button>
+                            ))}
+                        {!large &&
+                            preview.miniPreview.map((app) => (
+                                <span
+                                    key={app.id}
+                                    className="launcher-folder-mini relative grid place-items-center size-full min-w-0 min-h-0 pointer-events-none"
+                                    aria-hidden="true"
+                                >
+                                    <MiniGlyph app={app} variant="micro" />
+                                </span>
+                            ))}
                         {preview.remainderLabel && (
                             <button
                                 type="button"

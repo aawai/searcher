@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import {
     assertEquals,
     assertRejects,
@@ -74,7 +75,7 @@ function buildMinimalPdfBytes(streamBody: string, withFont: boolean): Uint8Array
     return enc(pdf);
 }
 
-Deno.test("document-parser: classifies Office/PDF/EPUB/RTF as parseable while keeping CSV/code/images separate", () => {
+test("document-parser: classifies Office/PDF/EPUB/RTF as parseable while keeping CSV/code/images separate", () => {
     for (
         const [name, type] of [
             ["report.pdf", "application/pdf"],
@@ -100,7 +101,7 @@ Deno.test("document-parser: classifies Office/PDF/EPUB/RTF as parseable while ke
     }
 });
 
-Deno.test("document-parser: parses Chinese DOCX, XLSX, and text PDF via @firecrawl/anydoc-wasm and localizes errors", async () => {
+test("document-parser: parses Chinese DOCX, XLSX, and text PDF via @firecrawl/anydoc-wasm and localizes errors", async () => {
     const docxMd = await parseDocumentBytesToMarkdown(
         buildSampleDocxBytes(),
         "review.docx",
@@ -162,7 +163,7 @@ Deno.test("document-parser: parses Chinese DOCX, XLSX, and text PDF via @firecra
     );
 });
 
-Deno.test("document-parser: shouldIdlePreloadDocumentParser skips saveData and 2g connections", () => {
+test("document-parser: shouldIdlePreloadDocumentParser skips saveData and 2g connections", () => {
     assertEquals(shouldIdlePreloadDocumentParser({ saveData: true }), false);
     assertEquals(
         shouldIdlePreloadDocumentParser({ effectiveType: "slow-2g" }),
@@ -182,7 +183,7 @@ Deno.test("document-parser: shouldIdlePreloadDocumentParser skips saveData and 2
     assertEquals(shouldIdlePreloadDocumentParser(null), true);
 });
 
-Deno.test("document-parser: parses Excel 2003 XML SpreadsheetML and HTML-table .xls without invoking anydoc-wasm", async () => {
+test("document-parser: parses Excel 2003 XML SpreadsheetML and HTML-table .xls without invoking anydoc-wasm", async () => {
     const spreadsheetMl = enc(
         `\uFEFF<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">` +
             `<Worksheet ss:Name="运单明细"><Table>` +
@@ -225,7 +226,7 @@ Deno.test("document-parser: parses Excel 2003 XML SpreadsheetML and HTML-table .
     );
 });
 
-Deno.test("document-parser: legacy Office parser enforces bounds, handles invalid entities, > in formulas, nested tables, and spaced closing tags", async () => {
+test("document-parser: legacy Office parser enforces bounds, handles invalid entities, > in formulas, nested tables, and spaced closing tags", async () => {
     // Huge ss:Index / ss:MergeAcross must not OOM; out-of-range entity must not throw RangeError
     const adversarial = enc(
         `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">` +

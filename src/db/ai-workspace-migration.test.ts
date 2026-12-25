@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     applyMigrations,
@@ -6,7 +7,7 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
-Deno.test("AI workspace upgrade preserves Provider data and reconstructs legacy variants", async () => {
+test("AI workspace upgrade preserves Provider data and reconstructs legacy variants", async () => {
     await withMigrationStore(13, async ({ store, rest }) => {
         await seedRawUsers(store, ["owner"]);
         await withNative(store, (native) => {

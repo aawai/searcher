@@ -40,7 +40,7 @@ self.addEventListener("activate", (event) => {
 
 ## Docker 运行用户与目录权限
 
-镜像默认以 `deno` 用户（UID/GID `1000:1000`）运行，启动时不修改挂载目录权限。Docker 新建 named volume 继承镜像内 `/app/data` 的属主；bind mount 使用宿主目录权限。
+镜像默认以 `node` 用户（UID/GID `1000:1000`）运行，启动时不修改挂载目录权限。Docker 新建 named volume 继承镜像内 `/app/data` 的属主；bind mount 使用宿主目录权限。
 
 也可通过 `--user=<UID>:<GID>`（Unraid Extra Parameters）使用宿主机非 root 用户（例如 `--user=99:100`），并将数据目录属主调整为相同 UID/GID；`docker exec` 沿用该运行用户。镜像不支持 `PUID` / `PGID` 环境变量；不要用 `chmod 777` 或恢复 root 运行绕过权限问题。
 
@@ -48,7 +48,7 @@ self.addEventListener("activate", (event) => {
 
 仓库保持 Private。GHCR 首次创建 package 时默认 Private；首次成功发布后，若需 Unraid 匿名 pull，可在 GitHub 的 `searcher` package 设置中将 **Change visibility** 改为 **Public**。GitHub 不允许 Public package 改回 Private，该操作不可逆，请确认镜像可公开分发后再执行。
 
-**镜像包含运行所需的后端源码与前端构建产物；package 设为 Public 后任何人均可匿名提取，Private 仓库不意味着镜像内源码保密。**
+**镜像包含运行所需的后端构建产物与前端构建产物；package 设为 Public 后任何人均可匿名提取，Private 仓库不意味着镜像内产物保密。**
 
 ## 备份与恢复
 

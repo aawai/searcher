@@ -1,24 +1,30 @@
-#!/usr/bin/env -S deno run -A
+#!/usr/bin/env -S node
 
-import { parseArgs } from "@std/cli/parse-args";
-import { resolve } from "@std/path/resolve";
+import { parseArgs } from "node:util";
+import { resolve } from "node:path";
 import { formatArchReport, scanArchitecture } from "./arch-guard/guard.ts";
 
 export async function runCheck(args: string[]): Promise<number> {
-    const flags = parseArgs(args, {
-        boolean: ["json", "help"],
-        string: ["root"],
-        alias: { h: "help" },
+    const { values: flags } = parseArgs({
+        args,
+        options: {
+            json: { type: "boolean", default: false },
+            help: { type: "boolean", short: "h", default: false },
+            root: { type: "string" },
+        },
+        strict: false,
     });
 
     if (flags.help) {
         console.log(
-            "Usage: deno task check:arch [--root <dir>] [--json]",
+            "Usage: pnpm run check:arch -- [--root <dir>] [--json]",
         );
         return 0;
     }
 
-    const rootDir = resolve(flags.root ?? Deno.cwd());
+    const rootDir = resolve(
+        typeof flags.root === "string" ? flags.root : process.cwd(),
+    );
     const result = await scanArchitecture(rootDir);
     if (flags.json) {
         console.log(JSON.stringify(result, null, 2));
@@ -29,5 +35,5 @@ export async function runCheck(args: string[]): Promise<number> {
 }
 
 if (import.meta.main) {
-    Deno.exit(await runCheck(Deno.args));
+    process.exit(await runCheck(process.argv.slice(2)));
 }

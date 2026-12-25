@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
 import {
     runSharedElementTransition,
@@ -50,7 +51,7 @@ function fakeEnv(supported: boolean) {
     return { env, classes, log, finish: () => finish() };
 }
 
-Deno.test("shared element: without the API the update is applied at once, no names, no root class", async () => {
+test("shared element: without the API the update is applied at once, no names, no root class", async () => {
     const { env, classes } = fakeEnv(false);
     const source = element();
     const target = element();
@@ -69,7 +70,7 @@ Deno.test("shared element: without the API the update is applied at once, no nam
     assertEquals(classes.size, 0);
 });
 
-Deno.test("shared element: exactly one element holds the name at the snapshot, then everything is cleaned up", async () => {
+test("shared element: exactly one element holds the name at the snapshot, then everything is cleaned up", async () => {
     const { env, classes, finish, log } = fakeEnv(true);
     const source = element();
     const target = element();
@@ -96,7 +97,7 @@ Deno.test("shared element: exactly one element holds the name at the snapshot, t
     assertEquals(classes.size, 0);
 });
 
-Deno.test("shared element: every transition gets its own unique name", async () => {
+test("shared element: every transition gets its own unique name", async () => {
     const names: string[] = [];
     for (let index = 0; index < 2; index++) {
         const { env, finish } = fakeEnv(true);
@@ -116,7 +117,7 @@ Deno.test("shared element: every transition gets its own unique name", async () 
     assertNotEquals(names[0], names[1]);
 });
 
-Deno.test("shared element: the same element can be source and target (in-place state change)", async () => {
+test("shared element: the same element can be source and target (in-place state change)", async () => {
     const { env, finish } = fakeEnv(true);
     const object = element();
     const seen: string[] = [];
@@ -134,7 +135,7 @@ Deno.test("shared element: the same element can be source and target (in-place s
     assertEquals(object.style.viewTransitionName, "");
 });
 
-Deno.test("shared element: a failed update still cleans up and rejects", async () => {
+test("shared element: a failed update still cleans up and rejects", async () => {
     const { env, classes } = fakeEnv(true);
     const source = element();
     let failure: unknown;
@@ -154,7 +155,7 @@ Deno.test("shared element: a failed update still cleans up and rejects", async (
     assertEquals(classes.size, 0);
 });
 
-Deno.test("shared element: explicit name hands off ask-handoff-body when target mounts", async () => {
+test("shared element: explicit name hands off ask-handoff-body when target mounts", async () => {
     const { env, classes, finish } = fakeEnv(true);
     const source = element();
     const target = element();
@@ -181,7 +182,7 @@ Deno.test("shared element: explicit name hands off ask-handoff-body when target 
     assertEquals(classes.size, 0);
 });
 
-Deno.test("shared element: missing target with guardrail falls back to pure fade and cleans up", async () => {
+test("shared element: missing target with guardrail falls back to pure fade and cleans up", async () => {
     const { env, classes, finish } = fakeEnv(true);
     const source = element();
     let settledCheckPassed = false;

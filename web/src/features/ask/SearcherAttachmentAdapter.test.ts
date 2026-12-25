@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import * as fflate from "fflate";
 import { SearcherAttachmentAdapter } from "./SearcherAttachmentAdapter.ts";
@@ -5,7 +6,7 @@ import { SearcherAttachmentAdapter } from "./SearcherAttachmentAdapter.ts";
 const textFile = (content: string, name: string) =>
     new File([content], name, { type: "text/plain" });
 
-Deno.test("SearcherAttachmentAdapter: prevents count leak if processFileToAttachment fails and preserves 4-file limit", async () => {
+test("SearcherAttachmentAdapter: prevents count leak if processFileToAttachment fails and preserves 4-file limit", async () => {
     const adapter = new SearcherAttachmentAdapter();
     const origReadAsArrayBuffer = FileReader.prototype.readAsArrayBuffer;
     FileReader.prototype.readAsArrayBuffer = function () {
@@ -48,7 +49,7 @@ Deno.test("SearcherAttachmentAdapter: prevents count leak if processFileToAttach
     }
 });
 
-Deno.test("SearcherAttachmentAdapter: remove, reset, accept filter, and onError callback", async () => {
+test("SearcherAttachmentAdapter: remove, reset, accept filter, and onError callback", async () => {
     const adapter = new SearcherAttachmentAdapter();
     const att1 = await adapter.add({ file: textFile("one", "one.txt") });
     const att2 = await adapter.add({ file: textFile("two", "two.txt") });

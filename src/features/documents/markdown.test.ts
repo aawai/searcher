@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     analyzeDocumentTasks,
@@ -10,7 +11,7 @@ import {
     insertTaskIntoMarkdown,
 } from "./markdown.ts";
 
-Deno.test("countOpenTasks 统计嵌套及有序列表待办并忽略已勾选与代码块", () => {
+test("countOpenTasks 统计嵌套及有序列表待办并忽略已勾选与代码块", () => {
     for (
         const [md, expected] of [
             ["", 0],
@@ -24,7 +25,7 @@ Deno.test("countOpenTasks 统计嵌套及有序列表待办并忽略已勾选与
     }
 });
 
-Deno.test("analyzeDocumentTasks, extractPrimaryCommand, and insertTaskIntoMarkdown", () => {
+test("analyzeDocumentTasks, extractPrimaryCommand, and insertTaskIntoMarkdown", () => {
     assertEquals(
         analyzeDocumentTasks("- [ ] A\n- [x] B\n\n```\n- [ ] C\n```"),
         { open: 1, total: 2 },
@@ -63,7 +64,7 @@ Deno.test("analyzeDocumentTasks, extractPrimaryCommand, and insertTaskIntoMarkdo
     assertEquals(insertTaskIntoMarkdown("正文", "  \n "), null);
 });
 
-Deno.test("documentDisplayTitle preserves explicit title precedence and first-block fallback boundary", () => {
+test("documentDisplayTitle preserves explicit title precedence and first-block fallback boundary", () => {
     for (
         const [title, body, expected] of [
             [" Explicit ", "# Heading", "Explicit"],
@@ -82,7 +83,7 @@ Deno.test("documentDisplayTitle preserves explicit title precedence and first-bl
     }
 });
 
-Deno.test("documentPlainText - extracts headers, formatting, lists, tables, code and strips HTML", () => {
+test("documentPlainText - extracts headers, formatting, lists, tables, code and strips HTML", () => {
     const cases: [string, string][] = [
         [
             "# Title\n## Subtitle\n\nThis is **bold**, *italic*, ~~strikethrough~~, and [a link](https://example.com).\n",
@@ -102,7 +103,7 @@ Deno.test("documentPlainText - extracts headers, formatting, lists, tables, code
     }
 });
 
-Deno.test("documentSnippet - normalizes whitespace, respects maxLength, and handles empty input", () => {
+test("documentSnippet - normalizes whitespace, respects maxLength, and handles empty input", () => {
     const md =
         "# Document Heading\n\nFirst paragraph with lots of words that describe something very interesting.\n\nSecond paragraph with more details.\n";
     const snippet = documentSnippet(md, 50);
@@ -113,7 +114,7 @@ Deno.test("documentSnippet - normalizes whitespace, respects maxLength, and hand
     assertEquals(documentSnippet("   \n\n  "), "");
 });
 
-Deno.test("documentSnippet - guarantees no raw HTML syntax or comment pagebreak", () => {
+test("documentSnippet - guarantees no raw HTML syntax or comment pagebreak", () => {
     const md = [
         "# Document with Breaks and Markup",
         "First paragraph content before the page break.",
@@ -154,7 +155,7 @@ Deno.test("documentSnippet - guarantees no raw HTML syntax or comment pagebreak"
     for (const s of absent) assertEquals(snippet.includes(s), false);
 });
 
-Deno.test("documentPlainText and documentSnippet - preserve image reference alt text and exclude definition syntax", () => {
+test("documentPlainText and documentSnippet - preserve image reference alt text and exclude definition syntax", () => {
     const md = [
         "# Documentation",
         "![System Architecture][arch-diag]\n![Database Schema][db-diag]",
@@ -171,7 +172,7 @@ Deno.test("documentPlainText and documentSnippet - preserve image reference alt 
     }
 });
 
-Deno.test("documentAssetReferences - extracts direct/ref/case-insensitive/nested images and attachment links while ignoring code/text", () => {
+test("documentAssetReferences - extracts direct/ref/case-insensitive/nested images and attachment links while ignoring code/text", () => {
     const cases: [string, string[]][] = [
         [
             [
@@ -222,7 +223,7 @@ Deno.test("documentAssetReferences - extracts direct/ref/case-insensitive/nested
     }
 });
 
-Deno.test("documentPlainText and documentSnippet - separate adjacent rich HTML table cells cleanly", () => {
+test("documentPlainText and documentSnippet - separate adjacent rich HTML table cells cleanly", () => {
     const htmlTable = [
         "<table>",
         '<tbody><tr><th colspan="2">Summary</th></tr>',

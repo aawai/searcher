@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     analyzeNoteBody,
@@ -6,7 +7,7 @@ import {
 } from "./note-summary.ts";
 import { noteListSnippet } from "./note-list-snippet.ts";
 
-Deno.test("Notes readable summaries preserve link text, code and lists but not HTML or URLs", () => {
+test("Notes readable summaries preserve link text, code and lists but not HTML or URLs", () => {
     assertEquals(
         analyzeNoteBody(
             "# 标题\n\n**粗体** 与 [文字](https://hidden.example)\n\n- 项目\n- `code`\n\n<script>alert(1)</script>\n\n![图片](https://image.example)",
@@ -16,7 +17,7 @@ Deno.test("Notes readable summaries preserve link text, code and lists but not H
     assertEquals(analyzeNoteBody("<script>danger()</script>"), "");
 });
 
-Deno.test("Notes source-only queries remain visible and Unicode snippets keep whole code points", () => {
+test("Notes source-only queries remain visible and Unicode snippets keep whole code points", () => {
     const body = "[显示文字](https://hidden.example)";
     assertEquals(
         noteSearchPreview(body, analyzeNoteBody(body), "hidden").sourceOnly,
@@ -36,7 +37,7 @@ Deno.test("Notes source-only queries remain visible and Unicode snippets keep wh
     ]);
 });
 
-Deno.test("untitled notes do not repeat the derived title in the list snippet", () => {
+test("untitled notes do not repeat the derived title in the list snippet", () => {
     const cases: ReadonlyArray<
         [string | null, string, string, string]
     > = [

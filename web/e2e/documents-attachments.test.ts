@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { Buffer } from "node:buffer";
 import { assert, assertEquals } from "@std/assert";
 import { openNoteRows } from "./helpers/library.ts";
@@ -11,7 +13,7 @@ const PDF_BYTES = Buffer.from(
     "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n",
 );
 
-Deno.test("Documents attachments: upload, inline card, panel, delete guard, AlertDialog, and theme/viewport layout", async (t) => {
+test("Documents attachments: upload, inline card, panel, delete guard, AlertDialog, and theme/viewport layout", async () => {
     await using harness = await openE2eHarness();
     const credentials = await harness.app.seedAskFixtureUser({
         username: "doc_attach_user",
@@ -41,7 +43,7 @@ Deno.test("Documents attachments: upload, inline card, panel, delete guard, Aler
     const panel = page.locator('[data-notes-attachments-panel="true"]');
     await panel.waitFor();
 
-    await t.step(
+    await runE2eStep(
         "upload PDF shows inline card and panel entry, blocks deleting referenced file",
         async () => {
             const fileInput = panel.locator('input[type="file"]');
@@ -113,7 +115,7 @@ Deno.test("Documents attachments: upload, inline card, panel, delete guard, Aler
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "remove card from body enables delete via AlertDialog and persists in source mode",
         async () => {
             const card = page.locator('[data-notes-attachment-card="true"]');
@@ -189,7 +191,7 @@ Deno.test("Documents attachments: upload, inline card, panel, delete guard, Aler
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "long text preview dialog has a single inner scrollbar and fixed header",
         async () => {
             const longYaml = Buffer.from(
@@ -243,7 +245,7 @@ Deno.test("Documents attachments: upload, inline card, panel, delete guard, Aler
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "wide unresized table expands to content up to default max-width and keeps manual resize unbounded",
         async () => {
             const tableBody = [

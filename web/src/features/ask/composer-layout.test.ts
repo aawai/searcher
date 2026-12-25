@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     type ComposerExpandSignals,
@@ -24,7 +25,7 @@ function baseSignals(
     };
 }
 
-Deno.test("shouldExpandComposer: stays compact in adaptive mode for empty, short single-line, or persistent tool toggles", () => {
+test("shouldExpandComposer: stays compact in adaptive mode for empty, short single-line, or persistent tool toggles", () => {
     assertEquals(shouldExpandComposer(baseSignals()), false);
     assertEquals(
         shouldExpandComposer(baseSignals({ text: "单行短提问" })),
@@ -36,14 +37,14 @@ Deno.test("shouldExpandComposer: stays compact in adaptive mode for empty, short
     );
 });
 
-Deno.test("shouldExpandComposer: always expands in full mode (empty thread welcome)", () => {
+test("shouldExpandComposer: always expands in full mode (empty thread welcome)", () => {
     assertEquals(
         shouldExpandComposer(baseSignals({ layoutMode: "full" })),
         true,
     );
 });
 
-Deno.test("shouldExpandComposer: expands on newline, visual wrap, chips, drag, error, or sticky session", () => {
+test("shouldExpandComposer: expands on newline, visual wrap, chips, drag, error, or sticky session", () => {
     assertEquals(
         shouldExpandComposer(baseSignals({ text: "第一行\n第二行" })),
         true,
@@ -74,7 +75,7 @@ Deno.test("shouldExpandComposer: expands on newline, visual wrap, chips, drag, e
     );
 });
 
-Deno.test("detectMultilineByHeight: applies hysteresis to avoid oscillation near wrap boundary", () => {
+test("detectMultilineByHeight: applies hysteresis to avoid oscillation near wrap boundary", () => {
     // Starts single-line: +10px needed to expand
     assertEquals(
         detectMultilineByHeight({
@@ -111,7 +112,7 @@ Deno.test("detectMultilineByHeight: applies hysteresis to avoid oscillation near
     );
 });
 
-Deno.test("detectMultilineByHeight: accounts for expanded min-height so 1-line text is not misclassified as wrapped", () => {
+test("detectMultilineByHeight: accounts for expanded min-height so 1-line text is not misclassified as wrapped", () => {
     // Expanded textarea: font-size 15px * 1.55 = 23.25px, paddingY = 12px => singleLineHeight = 35.25px, min-height = 48px
     assertEquals(
         detectMultilineByHeight({
@@ -146,7 +147,7 @@ Deno.test("detectMultilineByHeight: accounts for expanded min-height so 1-line t
     );
 });
 
-Deno.test("hasStructuralExpandSignal: identifies width-independent expand triggers", () => {
+test("hasStructuralExpandSignal: identifies width-independent expand triggers", () => {
     assertEquals(hasStructuralExpandSignal(baseSignals()), false);
     assertEquals(
         hasStructuralExpandSignal(baseSignals({ text: "单行短句" })),
@@ -174,7 +175,7 @@ Deno.test("hasStructuralExpandSignal: identifies width-independent expand trigge
     );
 });
 
-Deno.test("resolveNextWrapSticky: clears immediately on empty text and never latches on non-text signals", () => {
+test("resolveNextWrapSticky: clears immediately on empty text and never latches on non-text signals", () => {
     // Empty text always clears sticky even while focused
     assertEquals(
         resolveNextWrapSticky({

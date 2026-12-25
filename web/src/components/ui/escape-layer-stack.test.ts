@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { Window } from "happy-dom";
 import { EscapeLayerStack } from "./escape-layer-stack.tsx";
@@ -11,7 +12,7 @@ function escapeEvent(): KeyboardEvent {
     }) as unknown as KeyboardEvent;
 }
 
-Deno.test("Escape dispatch uses the newest layer at the highest priority", () => {
+test("Escape dispatch uses the newest layer at the highest priority", () => {
     const stack = new EscapeLayerStack();
     const handled: string[] = [];
     stack.register("host", () => handled.push("host"));
@@ -28,7 +29,7 @@ Deno.test("Escape dispatch uses the newest layer at the highest priority", () =>
     assert(event.defaultPrevented);
 });
 
-Deno.test("an overlay snapshot prevents Escape falling through after it closes", () => {
+test("an overlay snapshot prevents Escape falling through after it closes", () => {
     const stack = new EscapeLayerStack();
     const handled: string[] = [];
     stack.register("host", () => handled.push("host"));
@@ -45,7 +46,7 @@ Deno.test("an overlay snapshot prevents Escape falling through after it closes",
     assertEquals(stack.hasLayer("overlay"), false);
 });
 
-Deno.test("each Escape snapshot dispatches at most one layer and respects prevention", () => {
+test("each Escape snapshot dispatches at most one layer and respects prevention", () => {
     const stack = new EscapeLayerStack();
     let topCount = 0;
     let hostCount = 0;
@@ -65,7 +66,7 @@ Deno.test("each Escape snapshot dispatches at most one layer and respects preven
     assertEquals(hostCount, 0);
 });
 
-Deno.test("Escape layer subscriptions observe active overlay changes", () => {
+test("Escape layer subscriptions observe active overlay changes", () => {
     const stack = new EscapeLayerStack();
     const snapshots: boolean[] = [];
     const unsubscribe = stack.subscribe(() =>
@@ -79,7 +80,7 @@ Deno.test("Escape layer subscriptions observe active overlay changes", () => {
     unsubscribe();
 });
 
-Deno.test("tooltip Escape layer takes top priority without activating modal overlay state", () => {
+test("tooltip Escape layer takes top priority without activating modal overlay state", () => {
     const stack = new EscapeLayerStack();
     const handled: string[] = [];
     stack.register("host", () => handled.push("host"));

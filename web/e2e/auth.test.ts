@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import {
     assert,
     assertEquals,
@@ -153,7 +155,7 @@ async function assertSwitchLink(
     );
 }
 
-Deno.test("auth registration exposes accessible credential rules and invalid states", async () => {
+test("auth registration exposes accessible credential rules and invalid states", async () => {
     await using fx = await openAuthFixture();
     const { origin, page } = fx;
     await visit(page, origin, "/register");
@@ -216,7 +218,7 @@ Deno.test("auth registration exposes accessible credential rules and invalid sta
     }
 });
 
-Deno.test("registration status 503 is not open and can recover after retry", async () => {
+test("registration status 503 is not open and can recover after retry", async () => {
     await using fx = await openAuthFixture();
     const { origin, page } = fx;
     let availability: Availability = "unavailable";
@@ -273,7 +275,7 @@ Deno.test("registration status 503 is not open and can recover after retry", asy
     assertEquals(registrationPosts, 1);
 });
 
-Deno.test("login keeps the form in place and gates only the register link", async () => {
+test("login keeps the form in place and gates only the register link", async () => {
     await using fx = await openAuthFixture();
     const { origin, page } = fx;
     let availability: "unavailable" | "closed" = "closed";
@@ -323,7 +325,7 @@ Deno.test("login keeps the form in place and gates only the register link", asyn
     await assertSteady("unknown registration", pendingTop);
 });
 
-Deno.test("login reports empty fields in their rows without submitting", async () => {
+test("login reports empty fields in their rows without submitting", async () => {
     await using fx = await openAuthFixture();
     const { origin, page } = fx;
     let loginPosts = 0;
@@ -360,7 +362,7 @@ Deno.test("login reports empty fields in their rows without submitting", async (
     assertEquals(loginPosts, 0);
 });
 
-Deno.test("login accepts an email longer than the username limit", async () => {
+test("login accepts an email longer than the username limit", async () => {
     await using fx = await openAuthFixture();
     const { origin, page } = fx;
     const email = `${"longidentifier".repeat(3)}@example.com`;
@@ -389,7 +391,7 @@ Deno.test("login accepts an email longer than the username limit", async () => {
     await page.waitForURL(`${origin}/`);
 });
 
-Deno.test("login invalid credentials point to the administrator reset", async () => {
+test("login invalid credentials point to the administrator reset", async () => {
     await using fx = await openAuthFixture();
     const { origin, page } = fx;
     await visit(page, origin, "/login");
@@ -408,11 +410,11 @@ Deno.test("login invalid credentials point to the administrator reset", async ()
     );
 });
 
-Deno.test("auth surfaces keep responsive geometry and accent switch links in both themes", async (t) => {
+test("auth surfaces keep responsive geometry and accent switch links in both themes", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
 
-    await t.step("auth surfaces retain responsive geometry", async () => {
+    await runE2eStep("auth surfaces retain responsive geometry", async () => {
         await harness.withPage({}, async (target) => {
             for (const colorScheme of layoutThemes()) {
                 await target.emulateMedia({
@@ -435,7 +437,7 @@ Deno.test("auth surfaces keep responsive geometry and accent switch links in bot
         });
     });
 
-    await t.step(
+    await runE2eStep(
         "auth switch links use the accent color and underline on hover",
         async () => {
             await harness.withPage({}, async (target) => {

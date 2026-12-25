@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     captureHomeOrderWrites,
@@ -12,7 +13,7 @@ import {
 
 const BODY = "首页顺序决定刊头置顶笔记顺序，不按创建时间排列。";
 
-Deno.test("masthead entries follow homeSortOrder, reorder via menu and drag with PATCH /api/documents/home-order, and persist across reload", async () => {
+test("masthead entries follow homeSortOrder, reorder via menu and drag with PATCH /api/documents/home-order, and persist across reload", async () => {
     await using fixture = await openHomeNotesFixture({
         viewport: { width: 1440, height: 900 },
     });

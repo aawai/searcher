@@ -6,7 +6,8 @@ import type {
     Options as RotateOptions,
     RotatingFileStream,
 } from "rotating-file-stream";
-import { fromFileUrl, join } from "@std/path";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export interface ConsoleOptions extends LoggerOptions {
     output: "console";
@@ -70,7 +71,7 @@ export function createLogger(options: Options = { output: "console" }): Logger {
     if (options.output !== "console") {
         const rotate = { ...options.rotate };
         if (rotate.path?.startsWith("file:")) {
-            rotate.path = fromFileUrl(rotate.path);
+            rotate.path = fileURLToPath(rotate.path);
         }
         const { rotate: rotateCount, ...standardRotate } = rotate;
         const stream = rotateCount !== undefined
@@ -92,13 +93,13 @@ export function createLogger(options: Options = { output: "console" }): Logger {
     return instance;
 }
 
-const appName = Deno.env.get("APP");
+const appName = process.env.APP;
 export const logger = createLogger({
     output: "consoleAndfile",
     filename: "common.log",
     rotate: {
         path: join(
-            Deno.cwd(),
+            process.cwd(),
             appName ? `data/logs/${appName}` : "data/logs",
         ),
         interval: "1d",

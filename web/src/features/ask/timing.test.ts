@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     computeTokensPerSecond,
@@ -7,7 +8,7 @@ import {
     formatTimingSummary,
 } from "./timing.ts";
 
-Deno.test("timing: formatDurationMs and formatLiveElapsedMs format sub-second, seconds, and minutes cleanly", () => {
+test("timing: formatDurationMs and formatLiveElapsedMs format sub-second, seconds, and minutes cleanly", () => {
     assertEquals(formatDurationMs(0), "1ms");
     assertEquals(formatDurationMs(420), "420ms");
     assertEquals(formatDurationMs(1000), "1.0s");
@@ -19,7 +20,7 @@ Deno.test("timing: formatDurationMs and formatLiveElapsedMs format sub-second, s
     assertEquals(formatLiveElapsedMs(65_000), "1m 5s");
 });
 
-Deno.test("timing: extractMessageMetrics, formatTimingSummary, and computeTokensPerSecond", () => {
+test("timing: extractMessageMetrics, formatTimingSummary, and computeTokensPerSecond", () => {
     const metrics = extractMessageMetrics([
         { type: "text", text: "Hello" },
         {

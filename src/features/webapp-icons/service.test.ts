@@ -1,9 +1,31 @@
+import { makeTempDir } from "@internal/fs/runtime.ts";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { test, vi } from "vitest";
+
+const fsStubs = vi.hoisted(() => ({
+    onRead: null as null | ((path: string) => void),
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:fs/promises")>();
+    return {
+        ...actual,
+        readFile: (
+            path: Parameters<typeof actual.readFile>[0],
+            options?: Parameters<typeof actual.readFile>[1],
+        ) => {
+            fsStubs.onRead?.(String(path));
+            return options === undefined
+                ? actual.readFile(path)
+                : actual.readFile(path, options);
+        },
+    };
+});
 import { assertEquals } from "@std/assert";
 import { WebAppIconService } from "./service.ts";
 import sharp from "sharp";
 
-Deno.test("WebAppIconService saves icon with v3 presentation metadata and auto-upgrades legacy records", async () => {
-    const tempDir = await Deno.makeTempDir({ prefix: "icon-test-" });
+test("WebAppIconService saves icon with v3 presentation metadata and auto-upgrades legacy records", async () => {
+    const tempDir = await makeTempDir({ prefix: "icon-test-" });
     try {
         const service = new WebAppIconService(tempDir);
         const pngBytes = await sharp({
@@ -33,7 +55,7 @@ Deno.test("WebAppIconService saves icon with v3 presentation metadata and auto-u
 
         // Legacy v1 PNG asset auto-upgrades to v3 160x160 WebP on read
         const legacyId = "legacy-v1-icon";
-        await Deno.writeFile(`${tempDir}/${legacyId}.png`, pngBytes);
+        await writeFile(`${tempDir}/${legacyId}.png`, pngBytes);
 
         // Legacy v2 white-framed rounded card auto-upgrades to v3 via getPresentations()
         const v2Id = "legacy-v2-card";
@@ -50,10 +72,10 @@ Deno.test("WebAppIconService saves icon with v3 presentation metadata and auto-u
         const v2Bytes = await sharp(v2Rgba, {
             raw: { width: 160, height: 160, channels: 4 },
         }).webp().toBuffer();
-        await Deno.writeFile(`${tempDir}/${v2Id}.webp`, v2Bytes);
+        await writeFile(`${tempDir}/${v2Id}.webp`, v2Bytes);
 
         const manifestRaw = JSON.parse(
-            await Deno.readTextFile(`${tempDir}/manifest.json`),
+            await readFile(`${tempDir}/manifest.json`, "utf8"),
         );
         manifestRaw.push(
             {
@@ -77,10 +99,7 @@ Deno.test("WebAppIconService saves icon with v3 presentation metadata and auto-u
                 presentationVersion: 2,
             },
         );
-        await Deno.writeTextFile(
-            `${tempDir}/manifest.json`,
-            JSON.stringify(manifestRaw),
-        );
+        await writeFile(`${tempDir}/manifest.json`, JSON.stringify(manifestRaw), "utf8");
         service.invalidateCache();
 
         const upgraded = await service.getIcon(legacyId);
@@ -101,13 +120,10 @@ Deno.test("WebAppIconService saves icon with v3 presentation metadata and auto-u
         assertEquals(presentations.get(record1.id)?.mode, "fullbleed");
 
         // Dangling IDs are skipped via warm manifest cache without re-reading disk.
-        const origReadTextFile = Deno.readTextFile;
         let manifestReads = 0;
-        Deno.readTextFile =
-            ((path: string | URL, opts?: Deno.ReadFileOptions) => {
-                if (String(path).endsWith("manifest.json")) manifestReads++;
-                return origReadTextFile(path, opts);
-            }) as typeof Deno.readTextFile;
+        fsStubs.onRead = (path) => {
+            if (path.endsWith("manifest.json")) manifestReads++;
+        };
         try {
             const warm = await service.getPresentations([
                 record1.id,
@@ -117,9 +133,9 @@ Deno.test("WebAppIconService saves icon with v3 presentation metadata and auto-u
             assertEquals(warm.has("dangling-non-existent-id"), false);
             assertEquals(manifestReads, 0);
         } finally {
-            Deno.readTextFile = origReadTextFile;
+            fsStubs.onRead = null;
         }
     } finally {
-        await Deno.remove(tempDir, { recursive: true }).catch(() => {});
+        await rm(tempDir, { recursive: true, force: true }).catch(() => {});
     }
 });

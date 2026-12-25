@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { ComponentProps } from "react";
 import ReactDOMServer from "react-dom/server";
@@ -31,7 +32,7 @@ function renderNoModels(opts: {
     );
 }
 
-Deno.test("AskNoModelsWorkspace: renders a single page h1 and an h2 empty state for signed-in users without models", () => {
+test("AskNoModelsWorkspace: renders a single page h1 and an h2 empty state for signed-in users without models", () => {
     const html = renderNoModels({ isAdmin: false });
     const h1Matches = html.match(/<h1\b[^>]*>.*?<\/h1>/g) ?? [];
     assertEquals(h1Matches, ['<h1 class="sr-only">AI</h1>']);
@@ -47,7 +48,7 @@ Deno.test("AskNoModelsWorkspace: renders a single page h1 and an h2 empty state 
     assertEquals(html.includes(`href="${routes.settings("ai")}"`), true);
 });
 
-Deno.test("AskNoModelsWorkspace: renders admin hint and collapsed sidebar toggle without duplicating h1", () => {
+test("AskNoModelsWorkspace: renders admin hint and collapsed sidebar toggle without duplicating h1", () => {
     const html = renderNoModels({
         isAdmin: true,
         desktopSidebarCollapsed: true,
@@ -61,7 +62,7 @@ Deno.test("AskNoModelsWorkspace: renders admin hint and collapsed sidebar toggle
     assertEquals(html.includes('aria-label="展开历史侧栏"'), true);
 });
 
-Deno.test("AskNoModelsWorkspace: falls back to inline header when mergeIntoTitlebar is requested without a DOM toolbar mount", () => {
+test("AskNoModelsWorkspace: falls back to inline header when mergeIntoTitlebar is requested without a DOM toolbar mount", () => {
     const html = ReactDOMServer.renderToString(
         <TooltipProvider>
             <AskNoModelsWorkspace
@@ -79,7 +80,7 @@ Deno.test("AskNoModelsWorkspace: falls back to inline header when mergeIntoTitle
     assertEquals(html.includes("ask-header--in-titlebar"), false);
 });
 
-Deno.test("AskNoModelsWorkspace: omits drawer toggle when hosted in window titlebar leading slot", () => {
+test("AskNoModelsWorkspace: omits drawer toggle when hosted in window titlebar leading slot", () => {
     const html = ReactDOMServer.renderToString(
         <TooltipProvider>
             <AskNoModelsWorkspace

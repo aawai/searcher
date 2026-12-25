@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { makeDocumentDto, withFakeTimers } from "../../testing/helpers.ts";
 import { DocumentSelfEchoRegistry } from "../documents/document-self-echo.ts";
@@ -9,7 +10,7 @@ import {
     SidebarSseCoalescer,
 } from "./documents-sidebar-sync.ts";
 
-Deno.test("SidebarSseCoalescer: ignores self-echoes and debounces external updates by 500ms", async () => {
+test("SidebarSseCoalescer: ignores self-echoes and debounces external updates by 500ms", async () => {
     await withFakeTimers(async (time) => {
         const selfEcho = new DocumentSelfEchoRegistry();
         selfEcho.record("u1", "doc-1", 3);
@@ -106,7 +107,7 @@ Deno.test("SidebarSseCoalescer: ignores self-echoes and debounces external updat
     });
 });
 
-Deno.test("patchDocumentInPages and patchDocumentInList update rows in place and detect notebook moves", () => {
+test("patchDocumentInPages and patchDocumentInList update rows in place and detect notebook moves", () => {
     const initial = makeDocumentDto({
         id: "doc-1",
         title: "Old",

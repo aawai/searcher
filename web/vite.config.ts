@@ -1,6 +1,5 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import deno from "@deno/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -269,7 +268,6 @@ export default defineConfig({
         exclude: ["@firecrawl/anydoc-wasm"],
     },
     plugins: [
-        deno(),
         react(),
         tailwindcss(),
         bundleReportPlugin(),
@@ -293,18 +291,34 @@ export default defineConfig({
                             debugName: "core-and-lazy-vendors",
                             priority: 30,
                             name(id) {
-                                if (!id.includes("/node_modules/")) return null;
-                                const m = id.match(
-                                    /\/node_modules\/(?:\.deno\/)?([^\/]+)/,
+                                const lastNm = id.lastIndexOf("/node_modules/");
+                                if (lastNm === -1) return null;
+                                const rest = id.slice(
+                                    lastNm + "/node_modules/".length,
                                 );
-                                if (!m) return null;
-                                let pkg = m[1];
-                                if (pkg.startsWith("@") && pkg.includes("+")) {
-                                    pkg = pkg.replace("+", "/");
-                                }
-                                const atIdx = pkg.indexOf("@", 1);
-                                if (atIdx !== -1) {
-                                    pkg = pkg.slice(0, atIdx);
+                                let pkg: string;
+                                if (rest.startsWith(".deno/")) {
+                                    const denoRest = rest.slice(".deno/".length);
+                                    const slashIdx = denoRest.indexOf("/");
+                                    pkg = slashIdx === -1
+                                        ? denoRest
+                                        : denoRest.slice(0, slashIdx);
+                                    if (
+                                        pkg.startsWith("@") &&
+                                        pkg.includes("+")
+                                    ) {
+                                        pkg = pkg.replace("+", "/");
+                                    }
+                                    const atIdx = pkg.indexOf("@", 1);
+                                    if (atIdx !== -1) {
+                                        pkg = pkg.slice(0, atIdx);
+                                    }
+                                } else {
+                                    const parts = rest.split("/");
+                                    pkg = parts[0].startsWith("@") &&
+                                            parts.length >= 2
+                                        ? `${parts[0]}/${parts[1]}`
+                                        : parts[0];
                                 }
 
                                 if (

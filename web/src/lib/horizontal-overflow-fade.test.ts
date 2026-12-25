@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     bindHorizontalOverflowFade,
     computeHorizontalOverflow,
 } from "./horizontal-overflow-fade.ts";
 
-Deno.test("computeHorizontalOverflow respects 2px rounding tolerance on both edges", () => {
+test("computeHorizontalOverflow respects 2px rounding tolerance on both edges", () => {
     assertEquals(computeHorizontalOverflow(0, 300, 300), {
         left: false,
         right: false,
@@ -27,7 +28,7 @@ Deno.test("computeHorizontalOverflow respects 2px rounding tolerance on both edg
     });
 });
 
-Deno.test("bindHorizontalOverflowFade updates dataset on scroll and clears on cleanup", () => {
+test("bindHorizontalOverflowFade updates dataset on scroll and clears on cleanup", () => {
     const wrap = { dataset: {} as DOMStringMap } as HTMLElement;
     const listeners = new Map<string, EventListener>();
     let scrollLeft = 0;

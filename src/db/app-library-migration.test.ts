@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     applyMigrations,
@@ -6,7 +7,7 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
-Deno.test("app library migration puts pinned root apps first, keeps the rest in order, and loses no rows", async () => {
+test("app library migration puts pinned root apps first, keeps the rest in order, and loses no rows", async () => {
     await withMigrationStore(
         "0025_app_library_home",
         async ({ store, target }) => {

@@ -10,7 +10,7 @@ import type { Context } from "hono";
 import type { Routes } from "@internal/hono/routes.ts";
 import { failResponse } from "@internal/hono/middleware/response.ts";
 import { json, validator } from "@internal/validator/hono.ts";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import {
     WEBAPP_ICON_UPLOAD_MAX_BYTES,

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { EditorView } from "@milkdown/prose/view";
 import { act, type ReactNode } from "react";
@@ -267,7 +268,7 @@ function withEditorDom<T>(
     });
 }
 
-Deno.test("EditorBlockHandle: paginated-mode drag & drop onto .ProseMirror reorders without inserting block index", () =>
+test("EditorBlockHandle: paginated-mode drag & drop onto .ProseMirror reorders without inserting block index", () =>
     withEditorDom(async ({ win, document, host, render, actFlush }) => {
         const fixture = await setupPaginatedEditor(
             document,
@@ -346,7 +347,7 @@ Deno.test("EditorBlockHandle: paginated-mode drag & drop onto .ProseMirror reord
         }
     }));
 
-Deno.test("EditorBlockHandle: no-op drag dropped back on original block inside .ProseMirror does not mutate doc", () =>
+test("EditorBlockHandle: no-op drag dropped back on original block inside .ProseMirror does not mutate doc", () =>
     withEditorDom(async ({ win, document, host, render, actFlush }) => {
         const fixture = await setupPaginatedEditor(
             document,
@@ -411,7 +412,7 @@ Deno.test("EditorBlockHandle: no-op drag dropped back on original block inside .
         }
     }));
 
-Deno.test("EditorBlockHandle: external text drop onto .ProseMirror still inserts when not dragging handle", () =>
+test("EditorBlockHandle: external text drop onto .ProseMirror still inserts when not dragging handle", () =>
     withEditorDom(async ({ win, document, host, render, actFlush }) => {
         const fixture = await setupPaginatedEditor(
             document,
@@ -449,7 +450,7 @@ Deno.test("EditorBlockHandle: external text drop onto .ProseMirror still inserts
         }
     }));
 
-Deno.test("EditorBlockHandle: mid-drag unmount cleans up capture-phase document listeners", () =>
+test("EditorBlockHandle: mid-drag unmount cleans up capture-phase document listeners", () =>
     withEditorDom(async ({ win, document, host, render, actFlush }) => {
         const fixture = await setupPaginatedEditor(
             document,

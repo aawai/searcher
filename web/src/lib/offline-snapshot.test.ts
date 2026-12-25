@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     clearAllSnapshots,
@@ -23,7 +24,7 @@ async function withMockIdb(
     }
 }
 
-Deno.test("offline-snapshot: reads/writes snapshots, isolates accounts, and ignores empty userId/key", async () => {
+test("offline-snapshot: reads/writes snapshots, isolates accounts, and ignores empty userId/key", async () => {
     await withMockIdb(async () => {
         await writeSnapshot("user-1", KEYS.HOME_NOTES, [
             { id: "n1", title: "Note 1" },
@@ -84,7 +85,7 @@ Deno.test("offline-snapshot: reads/writes snapshots, isolates accounts, and igno
     });
 });
 
-Deno.test("offline-snapshot: enforces 20-entry per-user LRU cap on recent-doc snapshots and refreshes recency on read", async () => {
+test("offline-snapshot: enforces 20-entry per-user LRU cap on recent-doc snapshots and refreshes recency on read", async () => {
     await withMockIdb(async () => {
         await writeSnapshot("user-b", KEYS.recentDoc("b-doc-0"), {
             id: "b-doc-0",
@@ -127,7 +128,7 @@ Deno.test("offline-snapshot: enforces 20-entry per-user LRU cap on recent-doc sn
     });
 });
 
-Deno.test("offline-snapshot: cancels in-flight queued writes when clearUserSnapshots or clearAllSnapshots is called", async () => {
+test("offline-snapshot: cancels in-flight queued writes when clearUserSnapshots or clearAllSnapshots is called", async () => {
     await withMockIdb(async () => {
         await Promise.all([
             writeSnapshot("user-race", KEYS.HOME_NOTES, ["stale-data"]),
@@ -143,7 +144,7 @@ Deno.test("offline-snapshot: cancels in-flight queued writes when clearUserSnaps
     });
 });
 
-Deno.test("offline-snapshot: silently degrades when IndexedDB is unavailable, throws, or hits quota", async () => {
+test("offline-snapshot: silently degrades when IndexedDB is unavailable, throws, or hits quota", async () => {
     await withMockIdb(async () => {
         const env = globalThis as Record<string, unknown>;
         const assertDegradesSilently = async () => {

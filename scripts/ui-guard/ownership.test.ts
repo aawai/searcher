@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     checkAccentOnNeutralSurface,
@@ -10,7 +11,7 @@ import {
     checkTouchHitVisualBloat,
 } from "./ownership.ts";
 
-Deno.test("undefined-css-token: detects undefined vars and allows tokens.css, local, and runtime vars", () => {
+test("undefined-css-token: detects undefined vars and allows tokens.css, local, and runtime vars", () => {
     const tokensCss = `:root { --surface: #fff; --space-2: 8px; }`;
     const cssFiles = [
         {
@@ -65,7 +66,7 @@ Deno.test("undefined-css-token: detects undefined vars and allows tokens.css, lo
     );
 });
 
-Deno.test("native-destructive-confirm: blocks confirm(), alert(), prompt() (and window/globalThis variants) in non-test files", () => {
+test("native-destructive-confirm: blocks confirm(), alert(), prompt() (and window/globalThis variants) in non-test files", () => {
     const code = `
         export function onDelete(helper: { alert: () => void; prompt: () => void }) {
             helper.alert();
@@ -114,7 +115,7 @@ Deno.test("native-destructive-confirm: blocks confirm(), alert(), prompt() (and 
     assertEquals(testViolations.length, 0);
 });
 
-Deno.test("native-form-control: blocks native checkbox/radio/range outside components/ui and NoteMarkdown", () => {
+test("native-form-control: blocks native checkbox/radio/range outside components/ui and NoteMarkdown", () => {
     const code = `
         export function Form() {
             return (
@@ -151,7 +152,7 @@ Deno.test("native-form-control: blocks native checkbox/radio/range outside compo
     );
 });
 
-Deno.test("touch-hit-visual-bloat: blocks box-model use of --touch-hit-size / --control-touch-target outside whitelist", () => {
+test("touch-hit-visual-bloat: blocks box-model use of --touch-hit-size / --control-touch-target outside whitelist", () => {
     const cssFiles = [
         {
             file: "web/src/features/demo/demo.css",
@@ -208,7 +209,7 @@ Deno.test("touch-hit-visual-bloat: blocks box-model use of --touch-hit-size / --
     );
 });
 
-Deno.test("touch-font-on-non-input: blocks --font-input-touch-size on non-text-input triggers", () => {
+test("touch-font-on-non-input: blocks --font-input-touch-size on non-text-input triggers", () => {
     const cssFiles = [
         {
             file: "web/src/components/ui/primitives.css",
@@ -242,7 +243,7 @@ Deno.test("touch-font-on-non-input: blocks --font-input-touch-size on non-text-i
     );
 });
 
-Deno.test("accent-on-neutral-surface: enforces global and standard neutral surfaces with vivid/high-contrast exemptions", () => {
+test("accent-on-neutral-surface: enforces global and standard neutral surfaces with vivid/high-contrast exemptions", () => {
     const cssFiles = [
         {
             file: "web/src/design-system/tokens.css",
@@ -288,7 +289,7 @@ Deno.test("accent-on-neutral-surface: enforces global and standard neutral surfa
     );
 });
 
-Deno.test("accent-raw-mix: catches multi-line color-mix with --accent/--ring and allows tokens.css, home-masthead.css, design-lab, and ink mixes", () => {
+test("accent-raw-mix: catches multi-line color-mix with --accent/--ring and allows tokens.css, home-masthead.css, design-lab, and ink mixes", () => {
     const cssFiles = [
         {
             file: "web/src/design-system/tokens.css",
@@ -330,7 +331,7 @@ Deno.test("accent-raw-mix: catches multi-line color-mix with --accent/--ring and
     assertEquals(violations[1].line, 11);
 });
 
-Deno.test("semantic-accent-mismatch: flags same-rule mixing of --accent-soft and status tokens without nested false positives", () => {
+test("semantic-accent-mismatch: flags same-rule mixing of --accent-soft and status tokens without nested false positives", () => {
     const cssFiles = [
         {
             file: "web/src/features/demo/demo.css",
@@ -359,7 +360,7 @@ Deno.test("semantic-accent-mismatch: flags same-rule mixing of --accent-soft and
     assertEquals(violations[0].message.includes(".bad-badge"), true);
 });
 
-Deno.test("accent guards ignore braces and semicolons inside CSS string literals", () => {
+test("accent guards ignore braces and semicolons inside CSS string literals", () => {
     const cssFiles = [
         {
             file: "web/src/features/demo/strings.css",
@@ -393,7 +394,7 @@ Deno.test("accent guards ignore braces and semicolons inside CSS string literals
     assertEquals(checkAccentOnNeutralSurface(cssFiles), []);
 });
 
-Deno.test("design-system/themes/*.css: supports undefined-token merge, raw-mix allowlist, and per-style neutral surface rules", () => {
+test("design-system/themes/*.css: supports undefined-token merge, raw-mix allowlist, and per-style neutral surface rules", () => {
     const cssFiles = [
         {
             file: "web/src/design-system/themes/nocturne.css",

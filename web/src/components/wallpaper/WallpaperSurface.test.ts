@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertMatch, assertNotMatch } from "@std/assert";
 import { type ComponentProps, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -15,7 +16,7 @@ function assertSurface(
     for (const re of notMatches) assertNotMatch(html, re);
 }
 
-Deno.test("WallpaperSurface: formatWallpaperCss escapes URLs and rejects unsupported sources", () => {
+test("WallpaperSurface: formatWallpaperCss escapes URLs and rejects unsupported sources", () => {
     const valid: readonly string[] = [
         UPLOADED,
         "https://images.unsplash.com/photo-test",
@@ -42,7 +43,7 @@ Deno.test("WallpaperSurface: formatWallpaperCss escapes URLs and rejects unsuppo
     }
 });
 
-Deno.test("WallpaperSurface: substrate classifies image and rejected sources", () => {
+test("WallpaperSurface: substrate classifies image and rejected sources", () => {
     assertSurface(
         { source: UPLOADED },
         [/data-substrate="image"/],

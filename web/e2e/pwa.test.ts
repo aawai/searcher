@@ -1,5 +1,7 @@
+import { cp, readFile, rm, writeFile } from "node:fs/promises";
+import { makeTempDir } from "../../src/internal/fs/runtime.ts";
+import { test } from "vitest";
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
-import { copy } from "@std/fs/copy";
 import type { BrowserContext, Page } from "playwright";
 import { chromium, DEFAULT_LAUNCH_OPTIONS } from "./helpers/browser.ts";
 import { startProductionApp } from "./helpers/production-app.ts";
@@ -11,11 +13,11 @@ type Build = { version: string; shellAssets: string[] };
 /** A writable copy of the production build, so a test can "deploy" over it. */
 async function openInstalledApp() {
     const cleanup = new AsyncDisposableStack();
-    const buildDir = await Deno.makeTempDir({ prefix: "searcher_pwa_build_" });
-    cleanup.defer(() => Deno.remove(buildDir, { recursive: true }));
-    const profile = await Deno.makeTempDir({ prefix: "searcher_pwa_profile_" });
-    cleanup.defer(() => Deno.remove(profile, { recursive: true }));
-    await copy(dist, buildDir, { overwrite: true });
+    const buildDir = await makeTempDir({ prefix: "searcher_pwa_build_" });
+    cleanup.defer(() => rm(buildDir, { recursive: true, force: true }));
+    const profile = await makeTempDir({ prefix: "searcher_pwa_profile_" });
+    cleanup.defer(() => rm(profile, { recursive: true, force: true }));
+    await cp(dist, buildDir, { recursive: true, force: true });
     const app = await startProductionApp({ frontendPath: buildDir });
     cleanup.defer(() => app.close());
     // A persistent profile: installability is never offered in incognito.
@@ -76,25 +78,16 @@ async function refreshViaBanner(page: Page, expectedHref: string) {
 async function deploy(buildDir: string, from: Build, version: string) {
     const css = from.shellAssets.find((path) => path.endsWith(".css"))!;
     const next = css.replace(/-[A-Za-z0-9_-]{8,}\.css$/, `-${version}.css`);
-    await Deno.writeTextFile(
-        buildDir + next,
-        await Deno.readTextFile(buildDir + css) + `\n/* ${version} */\n`,
-    );
-    const html = await Deno.readTextFile(`${buildDir}/index.html`);
-    await Deno.writeTextFile(
-        `${buildDir}/index.html`,
-        html.replaceAll(css, next),
-    );
-    const worker = await Deno.readTextFile(`${buildDir}/sw.js`);
+    await writeFile(buildDir + next, await readFile(buildDir + css, "utf8") + `\n/* ${version} */\n`, "utf8");
+    const html = await readFile(`${buildDir}/index.html`, "utf8");
+    await writeFile(`${buildDir}/index.html`, html.replaceAll(css, next), "utf8");
+    const worker = await readFile(`${buildDir}/sw.js`, "utf8");
     assert(worker.includes(from.version) && worker.includes(css));
-    await Deno.writeTextFile(
-        `${buildDir}/sw.js`,
-        worker.replaceAll(from.version, version).replaceAll(css, next),
-    );
+    await writeFile(`${buildDir}/sw.js`, worker.replaceAll(from.version, version).replaceAll(css, next), "utf8");
     return next;
 }
 
-Deno.test("pwa: installs without errors and opens the cached shell offline", async () => {
+test("pwa: installs without errors and opens the cached shell offline", async () => {
     await using fx = await openInstalledApp();
     const { origin, context } = fx;
     const errors: string[] = [];
@@ -180,7 +173,7 @@ Deno.test("pwa: installs without errors and opens the cached shell offline", asy
     assertEquals(errors, []);
 });
 
-Deno.test("pwa: a deploy reaches new loads at once and prompts pages left open", async () => {
+test("pwa: a deploy reaches new loads at once and prompts pages left open", async () => {
     await using fx = await openInstalledApp();
     const { origin, context, buildDir } = fx;
     const open = await openControlled(context, origin + "/");

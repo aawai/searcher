@@ -1,3 +1,19 @@
+import { mkdir } from "node:fs/promises";
+import { test, vi } from "vitest";
+
+const fsStubs = vi.hoisted(() => ({
+    rename: null as null | ((oldPath: string, newPath: string) => Promise<void>),
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:fs/promises")>();
+    return {
+        ...actual,
+        rename: (oldPath: string, newPath: string) =>
+            fsStubs.rename
+                ? fsStubs.rename(String(oldPath), String(newPath))
+                : actual.rename(oldPath, newPath),
+    };
+});
 import {
     assertEquals,
     assertInstanceOf,
@@ -14,7 +30,7 @@ import {
     withTestStore,
 } from "../testing/helpers.ts";
 
-Deno.test("database: openDatabase with :memory: and migrateDatabase is idempotent", async () => {
+test("database: openDatabase with :memory: and migrateDatabase is idempotent", async () => {
     await withTestStore(async (store) => {
         const countBefore = await store.run((db) =>
             db.select().from(users).all()
@@ -29,7 +45,7 @@ Deno.test("database: openDatabase with :memory: and migrateDatabase is idempoten
     });
 });
 
-Deno.test("database: run queue executes in FIFO order with promise coordination", async () => {
+test("database: run queue executes in FIFO order with promise coordination", async () => {
     await withTestStore(async (store) => {
         const log: number[] = [];
         const gate1 = Promise.withResolvers<void>();
@@ -59,7 +75,7 @@ Deno.test("database: run queue executes in FIFO order with promise coordination"
     });
 });
 
-Deno.test("database: transaction rollback preserves consistency and next FIFO operations succeed", async () => {
+test("database: transaction rollback preserves consistency and next FIFO operations succeed", async () => {
     await withTestStore(async (store) => {
         const now = Date.now();
         const id1 = await insertTestUser(store, {
@@ -112,7 +128,7 @@ Deno.test("database: transaction rollback preserves consistency and next FIFO op
     });
 });
 
-Deno.test("database: nested store.run on the same store rejects immediately instead of deadlocking", async () => {
+test("database: nested store.run on the same store rejects immediately instead of deadlocking", async () => {
     await withTestStore(async (store) => {
         await assertRejects(
             () =>
@@ -129,7 +145,7 @@ Deno.test("database: nested store.run on the same store rejects immediately inst
     });
 });
 
-Deno.test("database: nesting two distinct DatabaseStore instances is allowed", async () => {
+test("database: nesting two distinct DatabaseStore instances is allowed", async () => {
     await withTestStore(async (storeA) => {
         await withTestStore(async (storeB) => {
             const counts = await storeA.run(async (dbA) => {
@@ -144,7 +160,7 @@ Deno.test("database: nesting two distinct DatabaseStore instances is allowed", a
     });
 });
 
-Deno.test("database: drizzle get() is rejected at runtime", async () => {
+test("database: drizzle get() is rejected at runtime", async () => {
     await withTestStore(async (store) => {
         const err = await assertRejects(
             () =>
@@ -162,7 +178,7 @@ Deno.test("database: drizzle get() is rejected at runtime", async () => {
     });
 });
 
-Deno.test("database: nativeTransaction rolls back on throw and keeps FIFO queue healthy", async () => {
+test("database: nativeTransaction rolls back on throw and keeps FIFO queue healthy", async () => {
     await withTestStore(async (store) => {
         const now = Date.now();
         await assertRejects(
@@ -189,13 +205,15 @@ Deno.test("database: nativeTransaction rolls back on throw and keeps FIFO queue 
     });
 });
 
-Deno.test("database: #replace marks store closed with AggregateError when rollback reopen fails", async () => {
+test("database: #replace marks store closed with AggregateError when rollback reopen fails", async () => {
     await withTempDir("searcher_test_replace_fail_", async (dir) => {
         const dbPath = `${dir}/searcher.sqlite`;
         const store = openDatabase(dbPath);
         await migrateDatabase(store);
-        const origRename = Deno.rename;
-        Deno.rename = async (oldPath, newPath) => {
+        const { rename: origRename } = await vi.importActual<
+            typeof import("node:fs/promises")
+        >("node:fs/promises");
+        fsStubs.rename = async (oldPath, newPath) => {
             if (
                 String(newPath) === dbPath &&
                 String(oldPath).includes(".restore-")
@@ -206,7 +224,7 @@ Deno.test("database: #replace marks store closed with AggregateError when rollba
                 String(newPath) === dbPath &&
                 String(oldPath).includes(".before-restore-")
             ) {
-                await Deno.mkdir(dbPath);
+                await mkdir(dbPath);
                 throw new Error("simulated rollback rename failure");
             }
             return await origRename(oldPath, newPath);
@@ -226,12 +244,12 @@ Deno.test("database: #replace marks store closed with AggregateError when rollba
                 "Database is closed",
             );
         } finally {
-            Deno.rename = origRename;
+            fsStubs.rename = null;
         }
     });
 });
 
-Deno.test("database: file-backed store.read() runs concurrently, bypasses write FIFO, and is read-only", async () => {
+test("database: file-backed store.read() runs concurrently, bypasses write FIFO, and is read-only", async () => {
     await withTempDir("searcher_test_read_pool_", async (dir) => {
         const store = openDatabase(`${dir}/searcher.sqlite`);
         try {
@@ -339,7 +357,7 @@ Deno.test("database: file-backed store.read() runs concurrently, bypasses write 
     });
 });
 
-Deno.test("database: store.read() inside store.run() sees uncommitted writes and nested read() reuses slot", async () => {
+test("database: store.read() inside store.run() sees uncommitted writes and nested read() reuses slot", async () => {
     await withTempDir("searcher_test_read_passthrough_", async (dir) => {
         const store = openDatabase(`${dir}/searcher.sqlite`);
         try {
@@ -387,7 +405,7 @@ Deno.test("database: store.read() inside store.run() sees uncommitted writes and
     });
 });
 
-Deno.test("database: exclusiveNative and #replace drain active readers, block new readers, and reopen cleanly", async () => {
+test("database: exclusiveNative and #replace drain active readers, block new readers, and reopen cleanly", async () => {
     await withTempDir("searcher_test_read_drain_", async (dir) => {
         const store = openDatabase(`${dir}/searcher.sqlite`);
         try {
@@ -481,7 +499,7 @@ Deno.test("database: exclusiveNative and #replace drain active readers, block ne
     });
 });
 
-Deno.test("database: close() drains active readers and rejects queued/subsequent readers", async () => {
+test("database: close() drains active readers and rejects queued/subsequent readers", async () => {
     await withTempDir("searcher_test_read_close_", async (dir) => {
         const store = openDatabase(`${dir}/searcher.sqlite`);
         await migrateDatabase(store);

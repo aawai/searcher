@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { openE2eHarness } from "./helpers/production-app.ts";
 
-Deno.test("guests see no AI entry on home; a conversation link signs in and returns to it #196 #237", async () => {
+test("guests see no AI entry on home; a conversation link signs in and returns to it #196 #237", async () => {
     await using harness = await openE2eHarness();
     const credentials = await harness.app.seedAskFixtureUser({
         username: "guest_ai_entry",

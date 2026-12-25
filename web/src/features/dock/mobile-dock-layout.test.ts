@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { computeMobileSystemGroupWidth } from "./mobile-dock-layout.ts";
 
-Deno.test("computeMobileSystemGroupWidth: returns null when system and apps fit without overflow", () => {
+test("computeMobileSystemGroupWidth: returns null when system and apps fit without overflow", () => {
     assertEquals(
         computeMobileSystemGroupWidth({
             availableWidth: 291,
@@ -14,7 +15,7 @@ Deno.test("computeMobileSystemGroupWidth: returns null when system and apps fit 
     );
 });
 
-Deno.test("computeMobileSystemGroupWidth: snaps system group to whole slots on 393px mobile overflow", () => {
+test("computeMobileSystemGroupWidth: snaps system group to whole slots on 393px mobile overflow", () => {
     // 393px viewport -> bar max 377px -> available 291px; 44px touch targets + 4px gap
     // 6 system (284px) + 5 apps (236px): proportional 159px snaps down to 3 full slots (140px)
     assertEquals(
@@ -62,7 +63,7 @@ Deno.test("computeMobileSystemGroupWidth: snaps system group to whole slots on 3
     );
 });
 
-Deno.test("computeMobileSystemGroupWidth: expands system slots when apps do not need remaining space", () => {
+test("computeMobileSystemGroupWidth: expands system slots when apps do not need remaining space", () => {
     // 6 system (284px) + 1 app (44px) -> 291 - 44 = 247px -> 5 full slots (236px)
     assertEquals(
         computeMobileSystemGroupWidth({
@@ -76,7 +77,7 @@ Deno.test("computeMobileSystemGroupWidth: expands system slots when apps do not 
     );
 });
 
-Deno.test("computeMobileSystemGroupWidth: guarantees at least min(systemCount, 3) slots when space permits", () => {
+test("computeMobileSystemGroupWidth: guarantees at least min(systemCount, 3) slots when space permits", () => {
     // 390px without persistent more button (availableWidth 349px): 5 system + 6 apps -> 3 slots (140px)
     assertEquals(
         computeMobileSystemGroupWidth({
@@ -134,7 +135,7 @@ Deno.test("computeMobileSystemGroupWidth: guarantees at least min(systemCount, 3
     );
 });
 
-Deno.test("computeMobileSystemGroupWidth: handles zero apps, narrow 320px, and extreme tight viewports", () => {
+test("computeMobileSystemGroupWidth: handles zero apps, narrow 320px, and extreme tight viewports", () => {
     assertEquals(
         computeMobileSystemGroupWidth({
             availableWidth: 200,

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { SetStateAction } from "react";
 import type { ExtendedWebApp, WebAppGroup } from "./library-types.ts";
@@ -80,7 +81,7 @@ function harness(
     return { state, actions, persisted, requests, errors, deleted };
 }
 
-Deno.test("moveApp, reorderRoot, and reorderFolder preserve order and atomic payloads", async () => {
+test("moveApp, reorderRoot, and reorderFolder preserve order and atomic payloads", async () => {
     const into = harness(
         [app("a", null, 0), app("b", "dev", 4), app("c", "dev", 5)],
         [group("dev", 1)],
@@ -90,10 +91,12 @@ Deno.test("moveApp, reorderRoot, and reorderFolder preserve order and atomic pay
         [into.state.apps[0].groupId, into.state.apps[0].sortOrder],
         ["dev", 6],
     );
-    assertEquals(into.persisted, [{
-        path: "/api/webapps/a",
-        body: { groupId: "dev", sortOrder: 6 },
-    }]);
+    assertEquals(into.persisted, [
+        {
+            path: "/api/webapps/a",
+            body: { groupId: "dev", sortOrder: 6 },
+        },
+    ]);
 
     const outOf = harness(
         [app("a", null, 0), app("b", "dev", 0)],
@@ -111,13 +114,18 @@ Deno.test("moveApp, reorderRoot, and reorderFolder preserve order and atomic pay
     );
     const tiles = launcherTiles(rootH.state.apps, rootH.state.groups);
     await rootH.actions.reorderRoot([tiles[2], tiles[0], tiles[1]]);
-    assertEquals(rootH.persisted, [{
-        path: "/api/webapps/reorder",
-        body: {
-            items: [{ id: "a", sortOrder: 1 }, { id: "b", sortOrder: 2 }],
-            groups: [{ id: "dev", sortOrder: 0 }],
+    assertEquals(rootH.persisted, [
+        {
+            path: "/api/webapps/reorder",
+            body: {
+                items: [
+                    { id: "a", sortOrder: 1 },
+                    { id: "b", sortOrder: 2 },
+                ],
+                groups: [{ id: "dev", sortOrder: 0 }],
+            },
         },
-    }]);
+    ]);
     assertEquals(rootH.state.groups[0].sortOrder, 0);
 
     const folderH = harness(
@@ -126,12 +134,18 @@ Deno.test("moveApp, reorderRoot, and reorderFolder preserve order and atomic pay
     );
     await folderH.actions.reorderFolder(["y", "x"]);
     assertEquals(folderH.persisted[0].body, {
-        items: [{ id: "y", sortOrder: 0 }, { id: "x", sortOrder: 1 }],
+        items: [
+            { id: "y", sortOrder: 0 },
+            { id: "x", sortOrder: 1 },
+        ],
     });
-    assertEquals(folderH.state.apps.map((i) => i.sortOrder), [1, 0]);
+    assertEquals(
+        folderH.state.apps.map((i) => i.sortOrder),
+        [1, 0],
+    );
 });
 
-Deno.test("folder create, delete, rename, resize, and pin mutations apply optimistically and roll back on failure", async () => {
+test("folder create, delete, rename, resize, and pin mutations apply optimistically and roll back on failure", async () => {
     const delOk = harness(
         [app("a", null, 0), app("m2", "dev", 9), app("m1", "dev", 2)],
         [group("dev", 1)],
@@ -151,7 +165,10 @@ Deno.test("folder create, delete, rename, resize, and pin mutations apply optimi
 
     const delBad = harness([app("m1", "dev", 0)], [group("dev", 0)], true);
     await delBad.actions.deleteGroup(delBad.state.groups[0]);
-    assertEquals(delBad.state.groups.map((i) => i.id), ["dev"]);
+    assertEquals(
+        delBad.state.groups.map((i) => i.id),
+        ["dev"],
+    );
     assertEquals(delBad.state.apps[0].groupId, "dev");
     assertEquals(delBad.errors.length, 1);
 
@@ -185,7 +202,10 @@ Deno.test("folder create, delete, rename, resize, and pin mutations apply optimi
         sortOrder: 5,
         appIds: [],
     });
-    assertEquals(addFolder.state.groups.map((i) => i.id), ["g", "new"]);
+    assertEquals(
+        addFolder.state.groups.map((i) => i.id),
+        ["g", "new"],
+    );
 
     const memberFolder = harness([app("a", null, 0), app("b", null, 1)], []);
     await memberFolder.actions.createGroup("新建文件夹", {
@@ -198,6 +218,9 @@ Deno.test("folder create, delete, rename, resize, and pin mutations apply optimi
     });
     assertEquals(
         memberFolder.state.apps.map((i) => [i.id, i.groupId, i.sortOrder]),
-        [["a", "new", 1], ["b", "new", 0]],
+        [
+            ["a", "new", 1],
+            ["b", "new", 0],
+        ],
     );
 });

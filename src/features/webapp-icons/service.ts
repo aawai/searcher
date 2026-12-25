@@ -6,7 +6,9 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { dirname, join } from "@std/path";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { isNotFoundError } from "@internal/fs/runtime.ts";
 import { bufferToHex } from "@internal/tool/encoding.ts";
 import { ManifestCorruptionError } from "../wallpaper/service.ts";
 import {
@@ -52,7 +54,7 @@ export class WebAppIconService {
         if (storageDir) {
             this.#storageDir = storageDir;
         } else {
-            const dbPath = Deno.env.get("DATABASE_PATH") ??
+            const dbPath = process.env.DATABASE_PATH ??
                 "./data/searcher.sqlite";
             if (dbPath === ":memory:") {
                 this.#storageDir = "./data/icons";
@@ -91,13 +93,13 @@ export class WebAppIconService {
     }
 
     async #readManifest(): Promise<Map<string, IconRecord>> {
-        await Deno.mkdir(this.#storageDir, { recursive: true });
+        await mkdir(this.#storageDir, { recursive: true });
 
         let content: string;
         try {
-            content = await Deno.readTextFile(this.#manifestPath);
+            content = await readFile(this.#manifestPath, "utf8");
         } catch (e) {
-            if (e instanceof Deno.errors.NotFound) {
+            if (isNotFoundError(e)) {
                 await this.#atomicWriteManifest([]);
                 return new Map<string, IconRecord>();
             }
@@ -134,13 +136,13 @@ export class WebAppIconService {
         const tmpPath = `${this.#manifestPath}.${crypto.randomUUID()}.tmp`;
         const payload = JSON.stringify(records, null, 2);
         try {
-            await Deno.writeTextFile(tmpPath, payload);
-            await Deno.rename(tmpPath, this.#manifestPath);
+            await writeFile(tmpPath, payload, "utf8");
+            await rename(tmpPath, this.#manifestPath);
             this.#manifestCache = new Map(
                 records.map((r) => [r.id, { ...r }]),
             );
         } catch (err) {
-            await Deno.remove(tmpPath).catch(() => {});
+            await rm(tmpPath, { force: true }).catch(() => {});
             throw err;
         }
     }
@@ -210,7 +212,7 @@ export class WebAppIconService {
             const fullPath = join(this.#storageDir, fileName);
 
             // Write image file
-            await Deno.writeFile(fullPath, finalBytes);
+            await writeFile(fullPath, finalBytes);
 
             const record: IconRecord = {
                 id,
@@ -238,7 +240,12 @@ export class WebAppIconService {
         record: IconRecord,
     ): Promise<{ bytes: Uint8Array; mutated: boolean }> {
         const fullPath = join(this.#storageDir, record.relativePath);
-        const rawBytes: Uint8Array = await Deno.readFile(fullPath);
+        const rawBuf = await readFile(fullPath);
+        const rawBytes: Uint8Array = new Uint8Array(
+            rawBuf.buffer,
+            rawBuf.byteOffset,
+            rawBuf.byteLength,
+        );
         if (
             record.presentationVersion === CURRENT_PRESENTATION_VERSION &&
             record.presentation
@@ -248,7 +255,7 @@ export class WebAppIconService {
         const normalized = await normalizeIcon(rawBytes, record.contentType);
         const nextRelativePath = `${record.id}.webp`;
         const nextFullPath = join(this.#storageDir, nextRelativePath);
-        await Deno.writeFile(nextFullPath, normalized.bytes);
+        await writeFile(nextFullPath, normalized.bytes);
         const oldRelativePath = record.relativePath;
         record.relativePath = nextRelativePath;
         record.contentType = "image/webp";
@@ -257,9 +264,8 @@ export class WebAppIconService {
         record.presentationVersion = CURRENT_PRESENTATION_VERSION;
         record.presentation = normalized.meta;
         if (oldRelativePath !== nextRelativePath) {
-            await Deno.remove(join(this.#storageDir, oldRelativePath)).catch(
-                () => {},
-            );
+            await rm(join(this.#storageDir, oldRelativePath), { force: true })
+                .catch(() => {});
         }
         return { bytes: normalized.bytes, mutated: true };
     }
@@ -279,7 +285,12 @@ export class WebAppIconService {
         ) {
             const fullPath = join(this.#storageDir, cached.relativePath);
             try {
-                const bytes = await Deno.readFile(fullPath);
+                const buf = await readFile(fullPath);
+                const bytes = new Uint8Array(
+                    buf.buffer,
+                    buf.byteOffset,
+                    buf.byteLength,
+                );
                 return { record: { ...cached }, bytes };
             } catch {
                 return null;

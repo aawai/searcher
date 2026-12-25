@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     createDocumentEventSubscriptions,
@@ -42,7 +43,7 @@ function createSubHarness(
     return { sources, subscriptions };
 }
 
-Deno.test("documents/document-event-subscriptions: one source routes updates by document id", () => {
+test("documents/document-event-subscriptions: one source routes updates by document id", () => {
     const { sources, subscriptions } = createSubHarness();
     const first: number[] = [];
     const second: number[] = [];
@@ -62,7 +63,7 @@ Deno.test("documents/document-event-subscriptions: one source routes updates by 
     subscriptions.dispose();
 });
 
-Deno.test("documents/document-event-subscriptions: only the final unsubscribe closes the source", () => {
+test("documents/document-event-subscriptions: only the final unsubscribe closes the source", () => {
     const { sources, subscriptions } = createSubHarness();
     const received: number[] = [];
     const unsub1 = subscriptions.subscribe("doc-1", (v) => received.push(v));
@@ -86,7 +87,7 @@ Deno.test("documents/document-event-subscriptions: only the final unsubscribe cl
     subscriptions.dispose();
 });
 
-Deno.test("documents/document-event-subscriptions: ignores malformed and invalid updates", () => {
+test("documents/document-event-subscriptions: ignores malformed and invalid updates", () => {
     const { sources, subscriptions } = createSubHarness();
     const received: number[] = [];
     subscriptions.subscribe("doc-1", (v) => received.push(v));
@@ -113,7 +114,7 @@ Deno.test("documents/document-event-subscriptions: ignores malformed and invalid
     subscriptions.dispose();
 });
 
-Deno.test("documents/document-event-subscriptions: logout disposal and account switch isolate old events", () => {
+test("documents/document-event-subscriptions: logout disposal and account switch isolate old events", () => {
     const prev = createSubHarness();
     const prevVersions: number[] = [];
     prev.subscriptions.subscribe("same-note-id", (v) => prevVersions.push(v));
@@ -134,7 +135,7 @@ Deno.test("documents/document-event-subscriptions: logout disposal and account s
     next.subscriptions.dispose();
 });
 
-Deno.test("documents/document-event-subscriptions: scheduleConnect defers EventSource and cancels on early unsubscribe or dispose", () => {
+test("documents/document-event-subscriptions: scheduleConnect defers EventSource and cancels on early unsubscribe or dispose", () => {
     let pendingConnect: (() => void) | null = null;
     let cancelCount = 0;
     const { sources, subscriptions } = createSubHarness({

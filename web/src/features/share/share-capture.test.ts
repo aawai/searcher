@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { DOCUMENT_TITLE_MAX_LENGTH } from "@shared/documents.ts";
 import {
@@ -13,7 +14,7 @@ import {
 const share = (params: Record<string, string>) =>
     sharedNote(new URLSearchParams(params));
 
-Deno.test("sharedNote formats title, URL, text, quotes, tags, and rejects empty captures", () => {
+test("sharedNote formats title, URL, text, quotes, tags, and rejects empty captures", () => {
     const expectShare = (
         params: Record<string, string>,
         expected: ReturnType<typeof sharedNote>,
@@ -77,7 +78,7 @@ Deno.test("sharedNote formats title, URL, text, quotes, tags, and rejects empty 
     expectShare({ tags: ",,," }, null);
 });
 
-Deno.test("sharedNote enforces title, quote, and tag truncation limits safely across surrogate pairs", () => {
+test("sharedNote enforces title, quote, and tag truncation limits safely across surrogate pairs", () => {
     assertEquals(
         share({ title: "x".repeat(DOCUMENT_TITLE_MAX_LENGTH + 5) })?.title
             ?.length,
@@ -121,7 +122,7 @@ Deno.test("sharedNote enforces title, quote, and tag truncation limits safely ac
     );
 });
 
-Deno.test("stashSharedNote/takeSharedNote and isSharedNote validation", () => {
+test("stashSharedNote/takeSharedNote and isSharedNote validation", () => {
     const note = { title: "T", body: "https://example.com" };
     stashSharedNote(note);
     assertEquals(takeSharedNote(), note);

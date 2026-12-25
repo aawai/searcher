@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import {
     assert,
     assertEquals,
@@ -252,7 +253,7 @@ function createHarness(opts: SessionHarnessOptions = {}) {
     };
 }
 
-Deno.test("Session initialization and snapshot immutability contract", () => {
+test("Session initialization and snapshot immutability contract", () => {
     const { session } = createHarness();
     const snap1 = session.getSnapshot();
 
@@ -274,7 +275,7 @@ Deno.test("Session initialization and snapshot immutability contract", () => {
     assertEquals(notifyCount, 1);
 });
 
-Deno.test("load() GET body once and deduplicates concurrent calls", async () => {
+test("load() GET body once and deduplicates concurrent calls", async () => {
     let getCallCount = 0;
     const { session } = createHarness({
         onGet: (path, doc) => {
@@ -300,7 +301,7 @@ Deno.test("load() GET body once and deduplicates concurrent calls", async () => 
     assertEquals(snapshot.error, null);
 });
 
-Deno.test("load() handles error and allows retry", async () => {
+test("load() handles error and allows retry", async () => {
     let failFirst = true;
     const { session } = createHarness({
         onGet: (_path, doc) => {
@@ -325,7 +326,7 @@ Deno.test("load() handles error and allows retry", async () => {
     assertEquals(snapOk.document?.id, "doc-1");
 });
 
-Deno.test("Draft isolation: keys include userId and documentId", () => {
+test("Draft isolation: keys include userId and documentId", () => {
     const drafts = new MemoryDraftStorage();
     const sessionA = createHarness({ userId: "user-A", drafts }).session;
     const sessionB = createHarness({ userId: "user-B", drafts }).session;
@@ -340,7 +341,7 @@ Deno.test("Draft isolation: keys include userId and documentId", () => {
     assertEquals(draftB.title, "User B edit");
 });
 
-Deno.test("Draft validation rejects missing identity or corrupt versions/timestamps", async () => {
+test("Draft validation rejects missing identity or corrupt versions/timestamps", async () => {
     const base = makeDraft();
     const { userId: _u, ...noUser } = base;
     const { documentId: _d, ...noDoc } = base;
@@ -370,7 +371,7 @@ Deno.test("Draft validation rejects missing identity or corrupt versions/timesta
     }
 });
 
-Deno.test("Equal draft clears on load; stale/newer draft offers recover", async () => {
+test("Equal draft clears on load; stale/newer draft offers recover", async () => {
     const drafts = new MemoryDraftStorage();
     const doc = { version: 5, title: "Server Title", body: "Server Body" };
 
@@ -419,7 +420,7 @@ Deno.test("Equal draft clears on load; stale/newer draft offers recover", async 
     assertEquals(drafts.hasKey(), false);
 });
 
-Deno.test("Stale draft apply enters conflict without autosave PATCH to protect server body", () =>
+test("Stale draft apply enters conflict without autosave PATCH to protect server body", () =>
     withFakeTimers(async (time) => {
         const drafts = new MemoryDraftStorage();
         drafts.setDirect(
@@ -455,7 +456,7 @@ Deno.test("Stale draft apply enters conflict without autosave PATCH to protect s
         assertEquals(session.getSnapshot().saveStatus, "saved");
     }));
 
-Deno.test("Equal/newer draft apply marks dirty and schedules autosave", () =>
+test("Equal/newer draft apply marks dirty and schedules autosave", () =>
     withFakeTimers(async (time) => {
         const drafts = new MemoryDraftStorage();
         drafts.setDirect(
@@ -481,7 +482,7 @@ Deno.test("Equal/newer draft apply marks dirty and schedules autosave", () =>
         assertEquals(session.getSnapshot().saveStatus, "saved");
     }));
 
-Deno.test("Edits during conflict preserve conflict saveStatus and do not schedule autosave", () =>
+test("Edits during conflict preserve conflict saveStatus and do not schedule autosave", () =>
     withFakeTimers(async (time) => {
         const { session, drafts, patches } = createHarness({
             doc: { version: 2 },
@@ -506,7 +507,7 @@ Deno.test("Edits during conflict preserve conflict saveStatus and do not schedul
         );
     }));
 
-Deno.test("Autosave 1500ms debounce and blur flush", () =>
+test("Autosave 1500ms debounce and blur flush", () =>
     withFakeTimers(async (time) => {
         const { session, drafts, patches } = createHarness();
         await session.load();
@@ -536,7 +537,7 @@ Deno.test("Autosave 1500ms debounce and blur flush", () =>
         assertEquals(patches[1].body, "Edit 3");
     }));
 
-Deno.test("IME composition holds autosave until composition finishes", () =>
+test("IME composition holds autosave until composition finishes", () =>
     withFakeTimers(async (time) => {
         const { session, patches } = createHarness();
         await session.load();
@@ -555,7 +556,7 @@ Deno.test("IME composition holds autosave until composition finishes", () =>
         assertEquals(session.getSnapshot().saveStatus, "saved");
     }));
 
-Deno.test("Manual save creates version even when unchanged; autosave unchanged is no-op", async () => {
+test("Manual save creates version even when unchanged; autosave unchanged is no-op", async () => {
     const { session, patches } = createHarness();
     await session.load();
     assertEquals(session.getSnapshot().saveStatus, "saved");
@@ -569,7 +570,7 @@ Deno.test("Manual save creates version even when unchanged; autosave unchanged i
     assertEquals(session.getSnapshot().document?.version, 2);
 });
 
-Deno.test("Consumer data-loss guard: save() never returns true on conflict or error", async () => {
+test("Consumer data-loss guard: save() never returns true on conflict or error", async () => {
     let networkFail = true;
     const { session } = createHarness({
         onPatch: () =>
@@ -590,7 +591,7 @@ Deno.test("Consumer data-loss guard: save() never returns true on conflict or er
     assertEquals(session.getSnapshot().saveStatus, "saved");
 });
 
-Deno.test("In-flight edits during save are not lost and automatically debounced", () =>
+test("In-flight edits during save are not lost and automatically debounced", () =>
     withFakeTimers(async (time) => {
         let pending = Promise.withResolvers<DocumentDto>();
         const { session, patches } = createHarness({
@@ -628,7 +629,7 @@ Deno.test("In-flight edits during save are not lost and automatically debounced"
         assertEquals(session.getSnapshot().saveStatus, "saved");
     }));
 
-Deno.test("Conflict 409 preserves local draft in storage and sets conflict state", async () => {
+test("Conflict 409 preserves local draft in storage and sets conflict state", async () => {
     const serverConflictDoc = makeDocumentDto({
         version: 5,
         title: "Server Updated Title",
@@ -657,7 +658,7 @@ Deno.test("Conflict 409 preserves local draft in storage and sets conflict state
     assertEquals(await session.save("autosave"), false);
 });
 
-Deno.test("Conflict resolution: 'server' choice", async () => {
+test("Conflict resolution: 'server' choice", async () => {
     const { session, drafts } = createHarness({
         doc: { version: 2 },
         conflictDoc: makeDocumentDto({
@@ -682,7 +683,7 @@ Deno.test("Conflict resolution: 'server' choice", async () => {
     assertEquals(drafts.hasKey(), false);
 });
 
-Deno.test("Conflict resolution: 'local' choice with origin conflict_resolution", async () => {
+test("Conflict resolution: 'local' choice with origin conflict_resolution", async () => {
     const { session, drafts, patches } = createHarness({
         doc: { version: 2 },
         conflictDoc: makeDocumentDto({
@@ -713,7 +714,7 @@ Deno.test("Conflict resolution: 'local' choice with origin conflict_resolution",
     assertEquals(drafts.hasKey(), false);
 });
 
-Deno.test("Failed local conflict resolution preserves draft and can be retried", async () => {
+test("Failed local conflict resolution preserves draft and can be retried", async () => {
     let failResolution = true;
     const { session, drafts } = createHarness({
         conflictDoc: makeDocumentDto({
@@ -754,7 +755,7 @@ Deno.test("Failed local conflict resolution preserves draft and can be retried",
     assertEquals(drafts.hasKey(), false);
 });
 
-Deno.test("Failed save-as-new conflict resolution preserves draft for retry", async () => {
+test("Failed save-as-new conflict resolution preserves draft for retry", async () => {
     let failCreate = true;
     const { session, drafts } = createHarness({
         conflictDoc: makeDocumentDto({
@@ -794,7 +795,7 @@ Deno.test("Failed save-as-new conflict resolution preserves draft for retry", as
     assertEquals(drafts.hasKey(), false);
 });
 
-Deno.test("In-flight edits during resolveConflict local are preserved as dirty without data loss", () =>
+test("In-flight edits during resolveConflict local are preserved as dirty without data loss", () =>
     withFakeTimers(async () => {
         const pending = Promise.withResolvers<DocumentDto>();
         const { session, drafts } = createHarness({
@@ -844,7 +845,7 @@ Deno.test("In-flight edits during resolveConflict local are preserved as dirty w
         assertEquals(savedDraft?.version, 6);
     }));
 
-Deno.test("Conflict resolution: 'new' choice performs POST and resets session", async () => {
+test("Conflict resolution: 'new' choice performs POST and resets session", async () => {
     const { session, drafts, posts } = createHarness({
         doc: { version: 2 },
         conflictDoc: makeDocumentDto({
@@ -870,7 +871,7 @@ Deno.test("Conflict resolution: 'new' choice performs POST and resets session", 
     assertEquals(drafts.hasKey(), false);
 });
 
-Deno.test("listVersions() returns sorted newest first", async () => {
+test("listVersions() returns sorted newest first", async () => {
     const mkVer = (
         v: number,
         reason: "manual" | "snapshot",
@@ -896,7 +897,7 @@ Deno.test("listVersions() returns sorted newest first", async () => {
     assertEquals(result.map((v) => v.version), [3, 2, 1]);
 });
 
-Deno.test("restoreVersion() dirty guard: aborts restore if current edits fail to save", async () => {
+test("restoreVersion() dirty guard: aborts restore if current edits fail to save", async () => {
     const { session } = createHarness({
         onPatch: () =>
             Promise.reject(
@@ -917,7 +918,7 @@ Deno.test("restoreVersion() dirty guard: aborts restore if current edits fail to
     assertEquals(session.getSnapshot().saveStatus, "error");
 });
 
-Deno.test("restoreVersion() POST version current, handles 409 and updates editor", async () => {
+test("restoreVersion() POST version current, handles 409 and updates editor", async () => {
     let simulateConflict = false;
     const serverConflictDoc = makeDocumentDto({
         version: 8,
@@ -966,7 +967,7 @@ Deno.test("restoreVersion() POST version current, handles 409 and updates editor
     assertEquals(drafts.hasKey(), false);
 });
 
-Deno.test("destroy() clears listeners immediately, flushes or safely persists to draft", async () => {
+test("destroy() clears listeners immediately, flushes or safely persists to draft", async () => {
     // Case 1: Destroy when dirty and network succeeds -> flushes, listeners NOT called
     const h1 = createHarness();
     await h1.session.load();
@@ -1010,7 +1011,7 @@ Deno.test("destroy() clears listeners immediately, flushes or safely persists to
     assertEquals(preserved?.version, 3);
 });
 
-Deno.test("Untitled documents load with an empty title and clearing the title saves null", async () => {
+test("Untitled documents load with an empty title and clearing the title saves null", async () => {
     const { session, patches } = createHarness({
         doc: { title: null, displayTitle: "Initial body" },
     });
@@ -1024,7 +1025,7 @@ Deno.test("Untitled documents load with an empty title and clearing the title sa
     assertEquals(patches[0].title, null);
 });
 
-Deno.test("updatePresentation patches home pinning against the current version", async () => {
+test("updatePresentation patches home pinning against the current version", async () => {
     const { session, patches } = createHarness({ doc: { version: 3 } });
     await session.load();
 
@@ -1034,7 +1035,7 @@ Deno.test("updatePresentation patches home pinning against the current version",
     assertEquals(session.getSnapshot().document?.version, 4);
 });
 
-Deno.test("Realtime update refreshes a clean session and turns unsaved edits into a conflict", async () => {
+test("Realtime update refreshes a clean session and turns unsaved edits into a conflict", async () => {
     const mockEvents = createMockEvents();
     const { session, setDoc } = createHarness({
         doc: { version: 1, body: "first" },
@@ -1095,7 +1096,7 @@ function createNewSession(opts: NewSessionHarnessOptions) {
     return { session, drafts, created, calls };
 }
 
-Deno.test("New session never creates or stores a draft without non-whitespace input", () =>
+test("New session never creates or stores a draft without non-whitespace input", () =>
     withFakeTimers(async (time) => {
         const { session, drafts, created, calls } = createNewSession({
             request: () => Promise.reject(new Error("Unexpected request")),
@@ -1112,7 +1113,7 @@ Deno.test("New session never creates or stores a draft without non-whitespace in
         assertEquals(drafts.writes, 0);
     }));
 
-Deno.test("New session waits for composition and debounce before creating with its target", () =>
+test("New session waits for composition and debounce before creating with its target", () =>
     withFakeTimers(async (time) => {
         const target = { notebookId: "notebook-1", isHomeFixed: true };
         const { session, created, calls } = createNewSession({
@@ -1140,7 +1141,7 @@ Deno.test("New session waits for composition and debounce before creating with i
         await session.destroy();
     }));
 
-Deno.test("New session queues edits during its only POST and PATCHes the returned version", () =>
+test("New session queues edits during its only POST and PATCHes the returned version", () =>
     withFakeTimers(async (time) => {
         const post = Promise.withResolvers<DocumentDto>();
         const { session, created, calls } = createNewSession({
@@ -1178,7 +1179,7 @@ Deno.test("New session queues edits during its only POST and PATCHes the returne
         await session.destroy();
     }));
 
-Deno.test("Failed new document creation keeps content, blocks a safe leave and retries", async () => {
+test("Failed new document creation keeps content, blocks a safe leave and retries", async () => {
     let attempts = 0;
     const { session, drafts, created } = createNewSession({
         request: (_path, init) => {
@@ -1207,7 +1208,7 @@ Deno.test("Failed new document creation keeps content, blocks a safe leave and r
     await session.destroy();
 });
 
-Deno.test("New session ignores its own creation event and remains the same session", async () => {
+test("New session ignores its own creation event and remains the same session", async () => {
     const mockEvents = createMockEvents();
     const { session, calls } = createNewSession({
         events: mockEvents.events,
@@ -1230,7 +1231,7 @@ Deno.test("New session ignores its own creation event and remains the same sessi
     await session.destroy();
 });
 
-Deno.test("Leaving a new session flushes pending content before debounce", () =>
+test("Leaving a new session flushes pending content before debounce", () =>
     withFakeTimers(async (time) => {
         const { session, calls } = createNewSession({
             request: () => makeDocumentDto({ body: "Pending" }),
@@ -1251,7 +1252,7 @@ Deno.test("Leaving a new session flushes pending content before debounce", () =>
         );
     }));
 
-Deno.test("toggleTask updates editor draft, preserves unsaved edits, coalesces autosave, and queues in-flight changes", () =>
+test("toggleTask updates editor draft, preserves unsaved edits, coalesces autosave, and queues in-flight changes", () =>
     withFakeTimers(async (time) => {
         let inFlight: PromiseWithResolvers<DocumentDto> | null = null;
         const updatedDocs: DocumentDto[] = [];
@@ -1321,7 +1322,7 @@ Deno.test("toggleTask updates editor draft, preserves unsaved edits, coalesces a
         assertEquals(session.getSnapshot().saveStatus, "saved");
     }));
 
-Deno.test("toggleTask handles task position shifts in the editor draft and refuses stale or ambiguous rows", async () => {
+test("toggleTask handles task position shifts in the editor draft and refuses stale or ambiguous rows", async () => {
     const initialBody = "- [ ] 买牛奶\n- [ ] 买面包";
     const updatedDocs: DocumentDto[] = [];
     const { session } = createHarness({
@@ -1353,7 +1354,7 @@ Deno.test("toggleTask handles task position shifts in the editor draft and refus
     assertEquals(session.toggleTask(0, true), false);
 });
 
-Deno.test("load() awaits in-flight taskSaver PATCH via takePendingTasks, adopts unsent toggles on the settled version, and flushes even if destroyed mid-load", () =>
+test("load() awaits in-flight taskSaver PATCH via takePendingTasks, adopts unsent toggles on the settled version, and flushes even if destroyed mid-load", () =>
     withFakeTimers(async (time) => {
         const drafts = new MemoryDraftStorage();
         const inFlightSaverPatch = Promise.withResolvers<void>();
@@ -1419,7 +1420,7 @@ Deno.test("load() awaits in-flight taskSaver PATCH via takePendingTasks, adopts 
         assertEquals(h2.patches[0].body, "- [ ] a\n- [x] b\n- [x] c");
     }));
 
-Deno.test("load() retains pending tasks across GET failure for retry and restores them if destroyed before load succeeds", async () => {
+test("load() retains pending tasks across GET failure for retry and restores them if destroyed before load succeeds", async () => {
     const drafts = new MemoryDraftStorage();
     const restored: {
         documentId: string;
@@ -1468,7 +1469,7 @@ Deno.test("load() retains pending tasks across GET failure for retry and restore
     }]);
 });
 
-Deno.test("pending and live task toggles while an unrecovered local draft is offered preserve the draft and never overwrite it via autosave", () =>
+test("pending and live task toggles while an unrecovered local draft is offered preserve the draft and never overwrite it via autosave", () =>
     withFakeTimers(async (time) => {
         const drafts = new MemoryDraftStorage();
         drafts.setDirect(
@@ -1527,7 +1528,7 @@ Deno.test("pending and live task toggles while an unrecovered local draft is off
         assertEquals(patches[0].body, expectedDraftBody);
     }));
 
-Deno.test("load() rolls back atomically and reports a task conflict when handed-off toggles do not match the server body", async () => {
+test("load() rolls back atomically and reports a task conflict when handed-off toggles do not match the server body", async () => {
     const conflicts: DocumentDto[] = [];
     const serverDoc = makeDocumentDto({
         version: 2,
@@ -1553,7 +1554,7 @@ Deno.test("load() rolls back atomically and reports a task conflict when handed-
     assertEquals(drafts.hasKey(), false);
 });
 
-Deno.test("createDocumentSession defers event subscription until load() so discarded StrictMode instances do not leak", async () => {
+test("createDocumentSession defers event subscription until load() so discarded StrictMode instances do not leak", async () => {
     const serverDoc = makeDocumentDto({ version: 1, body: "initial" });
     const mockEvents = createMockEvents();
 
@@ -1581,7 +1582,7 @@ Deno.test("createDocumentSession defers event subscription until load() so disca
     assertEquals(mockEvents.counts().unsubscribes, 1);
 });
 
-Deno.test("executeSave 409 notifies subscribers immediately with conflict state", async () => {
+test("executeSave 409 notifies subscribers immediately with conflict state", async () => {
     const serverConflictDoc = makeDocumentDto({
         version: 3,
         title: "Remote",
@@ -1608,7 +1609,7 @@ Deno.test("executeSave 409 notifies subscribers immediately with conflict state"
     assertEquals(observed.at(-1), { status: "conflict", conflictVersion: 3 });
 });
 
-Deno.test("in-flight edit during resolveConflict('new') keeps conflict state and persists draft instead of stuck dirty+conflict", async () => {
+test("in-flight edit during resolveConflict('new') keeps conflict state and persists draft instead of stuck dirty+conflict", async () => {
     const pendingPost = Promise.withResolvers<DocumentDto>();
     const serverConflictDoc = makeDocumentDto({
         version: 4,
@@ -1639,7 +1640,7 @@ Deno.test("in-flight edit during resolveConflict('new') keeps conflict state and
     assertEquals(drafts.getDraft()?.body, "Typed while creating new doc");
 });
 
-Deno.test("refreshRemote resolving during an in-flight save waits for save to settle before writing conflict", async () => {
+test("refreshRemote resolving during an in-flight save waits for save to settle before writing conflict", async () => {
     const mockEvents = createMockEvents();
     const getGate = Promise.withResolvers<DocumentDto>();
     const patchGate = Promise.withResolvers<DocumentDto>();
@@ -1679,7 +1680,7 @@ Deno.test("refreshRemote resolving during an in-flight save waits for save to se
     assertEquals(session.getSnapshot().conflict, null);
 });
 
-Deno.test("restoreVersion on dirty document uses post-save version and blocks concurrent autosave", async () => {
+test("restoreVersion on dirty document uses post-save version and blocks concurrent autosave", async () => {
     const restoreGate = Promise.withResolvers<DocumentDto>();
     const { session, posts, patches } = createHarness({
         doc: { version: 1, body: "v1" },
@@ -1707,7 +1708,7 @@ Deno.test("restoreVersion on dirty document uses post-save version and blocks co
     assertEquals(session.getSnapshot().document?.version, 3);
 });
 
-Deno.test("updatePresentation serializes with save and does not clear existing conflict on 500", async () => {
+test("updatePresentation serializes with save and does not clear existing conflict on 500", async () => {
     const presGate = Promise.withResolvers<DocumentDto>();
     const patchCalls: PatchPayload[] = [];
     let failPresentation = false;
@@ -1801,7 +1802,7 @@ Deno.test("updatePresentation serializes with save and does not clear existing c
     assertEquals(errSession.getSnapshot().saveStatus, "error");
 });
 
-Deno.test("trash() clears dirty state, autosave timer, and draft so destroy() sends no 404 PATCH", async () => {
+test("trash() clears dirty state, autosave timer, and draft so destroy() sends no 404 PATCH", async () => {
     const calls: string[] = [];
     const drafts = new MemoryDraftStorage();
     drafts.setDirect(DRAFT_KEY, makeDraft({ title: "dirty", body: "local" }));
@@ -1852,7 +1853,7 @@ Deno.test("trash() clears dirty state, autosave timer, and draft so destroy() se
     });
 });
 
-Deno.test("LRU cache hit renders immediately, checks version in background, and records self-echoes", async () => {
+test("LRU cache hit renders immediately, checks version in background, and records self-echoes", async () => {
     const cache = new DocumentLruCache(20);
     const selfEcho = new DocumentSelfEchoRegistry();
     const cachedDoc = makeDocumentDto({

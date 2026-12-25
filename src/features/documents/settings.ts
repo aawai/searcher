@@ -45,10 +45,16 @@ export function validateSettingsInput(
 }
 
 export class DocumentSettingsService {
+    private readonly store: DatabaseStore;
+    private readonly now: () => number;
+
     constructor(
-        private readonly store: DatabaseStore,
-        private readonly now: () => number = Date.now,
-    ) {}
+        store: DatabaseStore,
+        now: () => number = Date.now,
+    ) {
+        this.store = store;
+        this.now = now;
+    }
 
     #toDto(row: DocumentSettingsDto): DocumentSettingsDto {
         return {

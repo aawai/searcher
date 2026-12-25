@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { copyTextToClipboard } from "./clipboard.ts";
 
-Deno.test("copyTextToClipboard uses navigator.clipboard when available", async () => {
+test("copyTextToClipboard uses navigator.clipboard when available", async () => {
     const written: string[] = [];
     const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", {
@@ -25,7 +26,7 @@ Deno.test("copyTextToClipboard uses navigator.clipboard when available", async (
     }
 });
 
-Deno.test("copyTextToClipboard degrades cleanly when clipboard is unavailable or rejects", async () => {
+test("copyTextToClipboard degrades cleanly when clipboard is unavailable or rejects", async () => {
     const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", {
         configurable: true,

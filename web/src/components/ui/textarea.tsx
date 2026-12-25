@@ -8,7 +8,7 @@ type TextareaProps =
         "placeholder" | "className"
     >
     & {
-        placeholder: string;
+        placeholder?: string;
         className?: string;
     };
 

@@ -7,7 +7,7 @@ import {
     validator,
 } from "@internal/validator/hono.ts";
 import type { Routes } from "@internal/hono/routes.ts";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { WebAppIconService } from "../webapp-icons/service.ts";
 import {

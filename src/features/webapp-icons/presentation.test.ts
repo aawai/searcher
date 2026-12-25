@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import sharp from "sharp";
 import { normalizeIcon } from "./presentation.ts";
@@ -16,7 +17,7 @@ function assertColorNear(
     }
 }
 
-Deno.test("icon presentation v3: solid full-bleed square stays fullbleed with opaque corners", async () => {
+test("icon presentation v3: solid full-bleed square stays fullbleed with opaque corners", async () => {
     const rgba = new Uint8Array(64 * 64 * 4);
     for (let i = 0; i < 64 * 64; i++) {
         rgba.set([220, 30, 40, 255], i * 4);
@@ -42,7 +43,7 @@ Deno.test("icon presentation v3: solid full-bleed square stays fullbleed with op
     assertEquals(data[3] >= 250, true);
 });
 
-Deno.test("icon presentation v3: rounded-corner solid card becomes fullbleed with no white box", async () => {
+test("icon presentation v3: rounded-corner solid card becomes fullbleed with no white box", async () => {
     const size = 128;
     const radius = 24;
     const rgba = new Uint8Array(size * size * 4);
@@ -72,7 +73,7 @@ Deno.test("icon presentation v3: rounded-corner solid card becomes fullbleed wit
     assertEquals(data[3] >= 250, true);
 });
 
-Deno.test("icon presentation v3: legacy v2 white-framed rounded card self-heals to fullbleed", async () => {
+test("icon presentation v3: legacy v2 white-framed rounded card self-heals to fullbleed", async () => {
     const canvas = 160;
     const inner = 96;
     const offset = 32;
@@ -110,7 +111,7 @@ Deno.test("icon presentation v3: legacy v2 white-framed rounded card self-heals 
     assertColorNear([...data.subarray(edgeIdx, edgeIdx + 3)], [18, 22, 30]);
 });
 
-Deno.test("icon presentation v3: preserves alpha for glyphs and applies optical scaling", async () => {
+test("icon presentation v3: preserves alpha for glyphs and applies optical scaling", async () => {
     const size = 128;
     // 1. Heavy solid circle
     const circle = new Uint8Array(size * size * 4);
@@ -179,7 +180,7 @@ Deno.test("icon presentation v3: preserves alpha for glyphs and applies optical 
     );
 });
 
-Deno.test("icon presentation v3: BFS white strip keeps enclosed interior white intact", async () => {
+test("icon presentation v3: BFS white strip keeps enclosed interior white intact", async () => {
     const size = 120;
     const rgba = new Uint8Array(size * size * 4);
     for (let y = 0; y < size; y++) {
@@ -212,7 +213,7 @@ Deno.test("icon presentation v3: BFS white strip keeps enclosed interior white i
     assertColorNear([...data.subarray(center, center + 3)], [255, 255, 255]);
 });
 
-Deno.test("icon presentation v3: warm beige full-bleed square is not misclassified as white matte", async () => {
+test("icon presentation v3: warm beige full-bleed square is not misclassified as white matte", async () => {
     const size = 96;
     const rgba = new Uint8Array(size * size * 4);
     for (let y = 0; y < size; y++) {
@@ -236,7 +237,7 @@ Deno.test("icon presentation v3: warm beige full-bleed square is not misclassifi
     assertColorNear([...data.subarray(0, 3)], [234, 227, 210]);
 });
 
-Deno.test("icon presentation v3: marks small raster as lowRes while SVG stays crisp", async () => {
+test("icon presentation v3: marks small raster as lowRes while SVG stays crisp", async () => {
     const smallPng = await sharp({
         create: {
             width: 16,
@@ -255,7 +256,7 @@ Deno.test("icon presentation v3: marks small raster as lowRes while SVG stays cr
     assertEquals(svgOut.meta.lowRes, undefined);
 });
 
-Deno.test("icon presentation v3: forceFullBleed fills canvas even with alpha corners", async () => {
+test("icon presentation v3: forceFullBleed fills canvas even with alpha corners", async () => {
     const rounded = new Uint8Array(32 * 32 * 4);
     for (let y = 0; y < 32; y++) {
         for (let x = 0; x < 32; x++) {

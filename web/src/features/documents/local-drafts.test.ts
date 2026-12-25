@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { setupMockIndexedDB } from "../../lib/test-mock-idb.ts";
 import { deleteLocal, getLocal, setLocal } from "../../lib/local.ts";
@@ -13,7 +14,7 @@ function documentDraft(userId: string, version = 2) {
     return { userId, title: "标题", body: "正文", version, updatedAt: 1 };
 }
 
-Deno.test("documents/local-drafts: upgrade cleanup removes old sticky drafts without reading them or touching document drafts", async () => {
+test("documents/local-drafts: upgrade cleanup removes old sticky drafts without reading them or touching document drafts", async () => {
     const originalIndexedDB =
         (globalThis as unknown as { indexedDB?: unknown }).indexedDB;
     const { clearMockIndexedDBGets, readMockIndexedDBGets } =
@@ -40,7 +41,7 @@ Deno.test("documents/local-drafts: upgrade cleanup removes old sticky drafts wit
     }
 });
 
-Deno.test("documents/local-drafts: logout discovery only counts the current account's valid document drafts", async () => {
+test("documents/local-drafts: logout discovery only counts the current account's valid document drafts", async () => {
     const originalIndexedDB =
         (globalThis as unknown as { indexedDB?: unknown }).indexedDB;
     setupMockIndexedDB();

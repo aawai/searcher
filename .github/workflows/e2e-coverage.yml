@@ -29,11 +29,13 @@ jobs:
                     - supplemental
         steps:
             - uses: actions/checkout@v4
-            - uses: denoland/setup-deno@v2
+            - uses: pnpm/action-setup@v4
+            - uses: actions/setup-node@v4
               with:
-                  deno-version: v2.9.7
+                  node-version: "26"
+                  cache: pnpm
             - name: Install dependencies
-              run: deno install
+              run: pnpm install --frozen-lockfile
             - name: Install Chromium
               timeout-minutes: 12
               uses: ./.github/actions/install-chromium
@@ -42,14 +44,14 @@ jobs:
                   E2E_REPORT_DIR: artifacts/e2e/${{ matrix.suite }}
                   # Multi-file shards run in parallel; single-file pagination shards and short suites run serially.
                   E2E_SCHEDULE: ${{ (matrix.suite == 'documents-a' || matrix.suite == 'documents-b' || matrix.suite == 'workspace-a' || matrix.suite == 'workspace-b') && '--parallel' || '--serial' }}
-                  DENO_JOBS: "2"
+                  E2E_JOBS: "2"
               run: |
                   mkdir -p "$E2E_REPORT_DIR"
                   set -o pipefail
-                  { deno --version; uname -a; lscpu; free -m; } \
+                  { node --version; pnpm --version; uname -a; lscpu; free -m; } \
                     | tee "$E2E_REPORT_DIR/environment.txt"
                   /usr/bin/time -v -o "$E2E_REPORT_DIR/resources.txt" \
-                    deno run -A scripts/e2e/run.ts ${{ matrix.suite }} "$E2E_SCHEDULE" \
+                    node scripts/e2e/run.ts ${{ matrix.suite }} "$E2E_SCHEDULE" \
                     2>&1 | tee "$E2E_REPORT_DIR/stdout.log"
             - name: Upload ${{ matrix.suite }} E2E reports
               if: always()

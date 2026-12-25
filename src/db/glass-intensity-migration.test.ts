@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     applyMigrations,
@@ -6,7 +7,7 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
-Deno.test("glass intensity migration maps legacy search_opacity to tiers and drops the column", async () => {
+test("glass intensity migration maps legacy search_opacity to tiers and drops the column", async () => {
     await withMigrationStore(
         (m) => m.statements.some((s) => s.includes("glass_intensity")),
         async ({ store, rest }) => {

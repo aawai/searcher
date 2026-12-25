@@ -16,19 +16,26 @@ concurrency:
 
 jobs:
     check-agents:
-        name: AGENTS.md paths, tasks, env, Deno version and anchors
+        name: AGENTS.md paths, scripts, env, Node version and anchors
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
               uses: actions/checkout@v4
 
-            - name: Setup Deno
-              uses: denoland/setup-deno@v2
-              with:
-                  deno-version: v2.9.7
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
 
-            - name: Verify AGENTS.md references (deno task check:agents)
-              run: deno task check:agents
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: "26"
+                  cache: pnpm
+
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Verify AGENTS.md references (pnpm run check:agents)
+              run: pnpm run check:agents
 
             - name: Run AGENTS guard test suite
-              run: deno test -A scripts/agents-guard/
+              run: pnpm exec vitest run --project scripts scripts/agents-guard/

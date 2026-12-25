@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type {
     BrowserContextOptions,
@@ -145,7 +146,7 @@ async function openDndFixture(options: BrowserContextOptions = DESKTOP) {
     };
 }
 
-Deno.test("笔记本树拖拽：笔记排序、跨笔记本移动、取消与失败回滚", async () => {
+test("笔记本树拖拽：笔记排序、跨笔记本移动、取消与失败回滚", async () => {
     await using fx = await openDndFixture();
     const { page, ui } = fx;
     const ids = await seed(page);
@@ -228,7 +229,7 @@ Deno.test("笔记本树拖拽：笔记排序、跨笔记本移动、取消与失
     await page.unroute(`**${docPosPath}`);
 });
 
-Deno.test("笔记本树拖拽：笔记本层级、非法落点与键盘移动", async () => {
+test("笔记本树拖拽：笔记本层级、非法落点与键盘移动", async () => {
     await using fx = await openDndFixture();
     const { page, ui } = fx;
     const ids = await seed(page);
@@ -292,7 +293,7 @@ Deno.test("笔记本树拖拽：笔记本层级、非法落点与键盘移动", 
     await waitForOrder(page, "甲一", "甲二");
 });
 
-Deno.test("笔记本树拖拽：触屏长按后移动笔记", async () => {
+test("笔记本树拖拽：触屏长按后移动笔记", async () => {
     await using fx = await openDndFixture({
         viewport: { width: 390, height: 844 },
         hasTouch: true,
@@ -324,7 +325,7 @@ Deno.test("笔记本树拖拽：触屏长按后移动笔记", async () => {
     assertEquals(await page.getByRole("menu").count(), 0);
 });
 
-Deno.test("笔记本树拖拽：触屏快速滑动节点滚动侧栏而不拖拽", async () => {
+test("笔记本树拖拽：触屏快速滑动节点滚动侧栏而不拖拽", async () => {
     await using fx = await openDndFixture({
         viewport: { width: 390, height: 600 },
         hasTouch: true,
@@ -371,7 +372,7 @@ Deno.test("笔记本树拖拽：触屏快速滑动节点滚动侧栏而不拖拽
     assertEquals(await page.getByRole("menu").count(), 0);
 });
 
-Deno.test("笔记本树拖拽：同级重排、跨父级插入及编辑中移动", async () => {
+test("笔记本树拖拽：同级重排、跨父级插入及编辑中移动", async () => {
     await using fx = await openDndFixture();
     const { page, ui } = fx;
     const ids = await seed(page);

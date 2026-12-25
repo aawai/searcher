@@ -1,6 +1,14 @@
+import { readdir, rm, stat } from "node:fs/promises";
 import http from "node:http";
-import { fromFileUrl, join } from "@std/path";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
+import {
+    isNotFoundError,
+    makeTempDir,
+    type RunningHttpServer,
+    startHttpServer,
+} from "../../src/internal/fs/runtime.ts";
 import { createApp } from "../../src/app.ts";
 import { openDatabase } from "../../src/db/database.ts";
 import { migrateDatabase } from "../../src/db/migrate.ts";
@@ -372,10 +380,10 @@ function buildDocumentBody(index: number, revision = 0): string {
     ).join("\n");
 }
 
-function startMockOpenAiServer(): {
+async function startMockOpenAiServer(): Promise<{
     origin: string;
     close: () => Promise<void>;
-} {
+}> {
     const encoder = new TextEncoder();
     const frame = (value: unknown) =>
         encoder.encode(
@@ -396,8 +404,7 @@ function startMockOpenAiServer(): {
         ...(usage ? { usage } : {}),
     });
 
-    const server = Deno.serve(
-        { hostname: "127.0.0.1", port: 0, onListen() {} },
+    const server = await startHttpServer(
         async (request) => {
             const url = new URL(request.url);
             if (url.pathname === "/v1/models") {
@@ -451,10 +458,11 @@ function startMockOpenAiServer(): {
                 headers: { "content-type": "text/event-stream" },
             });
         },
+        { hostname: "127.0.0.1", port: 0 },
     );
 
     return {
-        origin: `http://127.0.0.1:${(server.addr as Deno.NetAddr).port}`,
+        origin: `http://127.0.0.1:${server.port}`,
         close: () => server.shutdown(),
     };
 }
@@ -502,21 +510,21 @@ async function resolveStaticAssetPaths(frontendPath: string): Promise<{
     let wasm: { filename: string; rawBytes: number } | undefined;
 
     try {
-        for await (const entry of Deno.readDir(assetsDir)) {
-            if (!entry.isFile) continue;
+        for (const entry of await readdir(assetsDir, { withFileTypes: true })) {
+            if (!entry.isFile()) continue;
             if (!css && /^web-.*\.css$/.test(entry.name)) {
-                const stat = await Deno.stat(join(assetsDir, entry.name));
-                css = { filename: entry.name, rawBytes: stat.size };
+                const info = await stat(join(assetsDir, entry.name));
+                css = { filename: entry.name, rawBytes: info.size };
             } else if (!wasm && /^anydoc_wasm_bg-.*\.wasm$/.test(entry.name)) {
-                const stat = await Deno.stat(join(assetsDir, entry.name));
-                wasm = { filename: entry.name, rawBytes: stat.size };
+                const info = await stat(join(assetsDir, entry.name));
+                wasm = { filename: entry.name, rawBytes: info.size };
             }
             if (css && wasm) break;
         }
     } catch (error) {
-        if (error instanceof Deno.errors.NotFound) {
+        if (isNotFoundError(error)) {
             throw new Error(
-                `Missing ${assetsDir} — run \`deno task build\` first.`,
+                `Missing ${assetsDir} — run \`pnpm run build\` first.`,
             );
         }
         throw error;
@@ -524,12 +532,12 @@ async function resolveStaticAssetPaths(frontendPath: string): Promise<{
 
     if (!css) {
         throw new Error(
-            `Could not find web-*.css in ${assetsDir} — run \`deno task build\` first.`,
+            `Could not find web-*.css in ${assetsDir} — run \`pnpm run build\` first.`,
         );
     }
     if (!wasm) {
         throw new Error(
-            `Could not find anydoc_wasm_bg-*.wasm in ${assetsDir} — run \`deno task build\` first.`,
+            `Could not find anydoc_wasm_bg-*.wasm in ${assetsDir} — run \`pnpm run build\` first.`,
         );
     }
     return { css, wasm };
@@ -537,31 +545,31 @@ async function resolveStaticAssetPaths(frontendPath: string): Promise<{
 
 async function statSizeOrZero(path: string): Promise<number> {
     try {
-        const stat = await Deno.stat(path);
-        return stat.size;
+        const info = await stat(path);
+        return info.size;
     } catch (error) {
-        if (error instanceof Deno.errors.NotFound) return 0;
+        if (isNotFoundError(error)) return 0;
         throw error;
     }
 }
 
 export async function runBackendBench(): Promise<BackendBenchResult> {
-    const frontendPath = fromFileUrl(
+    const frontendPath = fileURLToPath(
         new URL("../../web/dist", import.meta.url),
     );
     const assetPaths = await resolveStaticAssetPaths(frontendPath);
 
-    const prevNodeEnv = Deno.env.get("NODE_ENV");
+    const prevNodeEnv = process.env.NODE_ENV;
     // Suppress pino-pretty stdout noise so `--json` remains strictly valid JSON.
-    Deno.env.set("NODE_ENV", "test");
+    process.env.NODE_ENV = "test";
 
-    const tempDir = await Deno.makeTempDir({
+    const tempDir = await makeTempDir({
         prefix: "searcher_backend_bench_",
     });
     const dbPath = join(tempDir, "searcher.sqlite");
     const store = openDatabase(dbPath);
-    const mockAi = startMockOpenAiServer();
-    let appServer: Deno.HttpServer<Deno.NetAddr> | undefined;
+    const mockAi = await startMockOpenAiServer();
+    let appServer: RunningHttpServer | undefined;
 
     try {
         await migrateDatabase(store);
@@ -588,11 +596,11 @@ export async function runBackendBench(): Promise<BackendBenchResult> {
 
         let appHandler: ((request: Request) => Response | Promise<Response>) =
             () => new Response("Starting", { status: 503 });
-        appServer = Deno.serve(
-            { hostname: "127.0.0.1", port: 0, onListen() {} },
+        appServer = await startHttpServer(
             (request) => appHandler(request),
+            { hostname: "127.0.0.1", port: 0 },
         );
-        const origin = `http://127.0.0.1:${appServer.addr.port}`;
+        const origin = `http://127.0.0.1:${appServer.port}`;
         const auth = new AuthService({ store, origin });
         await auth.getDummyHash();
 
@@ -1266,11 +1274,11 @@ export async function runBackendBench(): Promise<BackendBenchResult> {
         }
         await mockAi.close().catch(() => {});
         await store.close().catch(() => {});
-        await Deno.remove(tempDir, { recursive: true }).catch(() => {});
+        await rm(tempDir, { recursive: true, force: true }).catch(() => {});
         if (prevNodeEnv === undefined) {
-            Deno.env.delete("NODE_ENV");
+            delete process.env.NODE_ENV;
         } else {
-            Deno.env.set("NODE_ENV", prevNodeEnv);
+            process.env.NODE_ENV = prevNodeEnv;
         }
     }
 }

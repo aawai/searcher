@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { DocumentAssetDto } from "@shared/documents.ts";
 import { makeDocumentDto } from "../../testing/helpers.ts";
@@ -19,7 +20,7 @@ function makeAsset(documentId: string, assetId: string): DocumentAssetDto {
     };
 }
 
-Deno.test("DocumentLruCache: enforces 20-doc capacity and promotes on read", () => {
+test("DocumentLruCache: enforces 20-doc capacity and promotes on read", () => {
     const cache = new DocumentLruCache(DOCUMENT_LRU_MAX_ENTRIES);
     for (let i = 1; i <= DOCUMENT_LRU_MAX_ENTRIES; i++) {
         cache.setDocument("u1", makeDocumentDto({ id: `doc-${i}`, title: `T${i}` }));
@@ -36,7 +37,7 @@ Deno.test("DocumentLruCache: enforces 20-doc capacity and promotes on read", () 
     assertEquals(cache.getDocument("u1", "doc-21")?.title, "T21");
 });
 
-Deno.test("DocumentLruCache: caches attachments alongside documents and clears on account switch", () => {
+test("DocumentLruCache: caches attachments alongside documents and clears on account switch", () => {
     const cache = new DocumentLruCache(20);
     const asset1 = makeAsset("doc-1", "a1");
     const asset2 = makeAsset("doc-1", "a2");

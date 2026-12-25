@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import { act, createElement } from "react";
 import type { UserDto } from "@shared/contracts.ts";
@@ -67,7 +68,7 @@ const comp = <X, Y>(focalX: X, focalY: Y) => ({
     composition: { focalX, focalY },
 });
 
-Deno.test("AppState: handleAuthCheckResult handles anonymous, 401, 503, network error, and recovery", () => {
+test("AppState: handleAuthCheckResult handles anonymous, 401, 503, network error, and recovery", () => {
     const alice: UserDto = {
         id: "u1",
         username: "alice",
@@ -116,7 +117,7 @@ Deno.test("AppState: handleAuthCheckResult handles anonymous, 401, 503, network 
     check(null, true, { type: "success", user: bob }, bob, false);
 });
 
-Deno.test("Appearance: normalizes glass tier, tab icon, theme, accent, toggles, and ignores legacy icon size", () => {
+test("Appearance: normalizes glass tier, tab icon, theme, accent, toggles, and ignores legacy icon size", () => {
     for (
         const [raw, field, expected] of [
             [{ glassIntensity: "clear" }, "glassIntensity", "clear"],
@@ -201,7 +202,7 @@ Deno.test("Appearance: normalizes glass tier, tab icon, theme, accent, toggles, 
     );
 });
 
-Deno.test("Appearance: wallpaper presentations, dual light/dark data assets, oversized and malformed inputs", () => {
+test("Appearance: wallpaper presentations, dual light/dark data assets, oversized and malformed inputs", () => {
     const first = "https://example.com/left.png";
     const second = "https://example.com/right.png";
     const remote = normalizeAppearance({
@@ -293,7 +294,7 @@ Deno.test("Appearance: wallpaper presentations, dual light/dark data assets, ove
     ]);
 });
 
-Deno.test("Appearance sync: a failed patch remains queued for an explicit retry", async () => {
+test("Appearance sync: a failed patch remains queued for an explicit retry", async () => {
     const queue: AppearanceSyncQueue = {
         owner: "user-a",
         tail: Promise.resolve(),
@@ -333,7 +334,7 @@ Deno.test("Appearance sync: a failed patch remains queued for an explicit retry"
     assertEquals(succeeded, true);
 });
 
-Deno.test("Appearance store: anonymous local upload waits for IndexedDB commit and survives reload without redundant writes", async () => {
+test("Appearance store: anonymous local upload waits for IndexedDB commit and survives reload without redundant writes", async () => {
     const remoteWallpaper = "https://example.com/wallpaper.jpg";
     const uploadedPng = "data:image/png;base64,aGVsbG8=";
     const db = new Map<string, Appearance>([[
@@ -411,7 +412,7 @@ Deno.test("Appearance store: anonymous local upload waits for IndexedDB commit a
     );
 });
 
-Deno.test("Appearance store: early update during slow hydration merges and failed local commit rejects", async () => {
+test("Appearance store: early update during slow hydration merges and failed local commit rejects", async () => {
     const remoteWallpaper = "https://example.com/wallpaper.jpg";
     const uploadedPng = "data:image/png;base64,aGVsbG8=";
     const readGate = Promise.withResolvers<unknown>();
@@ -495,7 +496,7 @@ Deno.test("Appearance store: early update during slow hydration merges and faile
     }
 });
 
-Deno.test("Appearance store: stale owner isolation, delayed cloud revision guard, and empty cache seed preservation", async () => {
+test("Appearance store: stale owner isolation, delayed cloud revision guard, and empty cache seed preservation", async () => {
     const read = Promise.withResolvers<unknown>();
     const writes = new Map<string, Appearance>();
     const oldChanges: Appearance[] = [];
@@ -565,7 +566,7 @@ Deno.test("Appearance store: stale owner isolation, delayed cloud revision guard
     assertEquals(seedChanges.map((next) => next.theme), ["high-contrast-dark"]);
 });
 
-Deno.test("Appearance: anonymous guests default to wallpaper accent and auto botanical scene while preserving explicit overrides", async () => {
+test("Appearance: anonymous guests default to wallpaper accent and auto botanical scene while preserving explicit overrides", async () => {
     const guestNorm = (raw: unknown) =>
         normalizeAppearance(raw, { guest: true });
     const guestDefaults = guestNorm({});
@@ -627,7 +628,7 @@ Deno.test("Appearance: anonymous guests default to wallpaper accent and auto bot
     assertEquals(rehydrated.current().botanicalScene, null);
 });
 
-Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields including guest defaults and botanical off while excluding wallpapers", () => {
+test("Appearance: extractGuestRegistrationPreferences carries scalar fields including guest defaults and botanical off while excluding wallpapers", () => {
     const guestDefault = normalizeAppearance({}, { guest: true });
     assertEquals(extractGuestRegistrationPreferences(guestDefault), {
         defaultEngine: "bing",
@@ -701,7 +702,7 @@ Deno.test("Appearance: extractGuestRegistrationPreferences carries scalar fields
     });
 });
 
-Deno.test("M5.1 parallel hydrate: prefetches predicted owner in parallel with auth and hits without duplicate IDB read", async () => {
+test("M5.1 parallel hydrate: prefetches predicted owner in parallel with auth and hits without duplicate IDB read", async () => {
     const aliceWallpaper = "https://example.com/alice-private.png";
     const readCalls: string[] = [];
     const idbGate = Promise.withResolvers<unknown>();
@@ -766,7 +767,7 @@ Deno.test("M5.1 parallel hydrate: prefetches predicted owner in parallel with au
     assertEquals(readCalls, ["appearance:user-alice", "appearance:user-alice"]);
 });
 
-Deno.test("M5.1 parallel hydrate: discards prefetched private data when auth userId mismatches or falls back to anonymous", async () => {
+test("M5.1 parallel hydrate: discards prefetched private data when auth userId mismatches or falls back to anonymous", async () => {
     for (
         const confirmedOwner of ["user-bob", null] as const
     ) {
@@ -839,7 +840,7 @@ Deno.test("M5.1 parallel hydrate: discards prefetched private data when auth use
     assertEquals(fallbackResult, { theme: "dark" });
 });
 
-Deno.test("M2.1 SWR auth: optimistic cached user renders at 0ms, gates mutations & appearance PATCH until confirmed, and gates /admin", async () => {
+test("M2.1 SWR auth: optimistic cached user renders at 0ms, gates mutations & appearance PATCH until confirmed, and gates /admin", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {
@@ -994,8 +995,7 @@ Deno.test("M2.1 SWR auth: optimistic cached user renders at 0ms, gates mutations
     }
 });
 
-Deno.test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears snapshots & cached user, and falls back", async () => {
-    const NativeEvent = globalThis.Event;
+test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears snapshots & cached user, and falls back", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {
@@ -1027,8 +1027,6 @@ Deno.test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, cl
         try {
             await withMockFetch(fetchMock, async () => {
                 await withMounted(async (ctx) => {
-                    const domEvent = globalThis.Event;
-                    globalThis.Event = NativeEvent;
                     try {
                         await writeSnapshot(
                             "alice",
@@ -1133,7 +1131,6 @@ Deno.test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, cl
                             );
                         }
                     } finally {
-                        globalThis.Event = domEvent;
                     }
                 });
             });
@@ -1143,8 +1140,7 @@ Deno.test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, cl
     }
 });
 
-Deno.test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until retryConnection confirms or rejects", async () => {
-    const NativeEvent = globalThis.Event;
+test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until retryConnection confirms or rejects", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {
@@ -1200,8 +1196,6 @@ Deno.test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held un
         try {
             await withMockFetch(fetchMock, async () => {
                 await withMounted(async (ctx) => {
-                    const domEvent = globalThis.Event;
-                    globalThis.Event = NativeEvent;
                     try {
                         writeFirstFrameOwner(
                             globalThis.localStorage,
@@ -1275,7 +1269,6 @@ Deno.test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held un
                             );
                         }
                     } finally {
-                        globalThis.Event = domEvent;
                     }
                 });
             });
@@ -1285,7 +1278,7 @@ Deno.test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held un
     }
 });
 
-Deno.test("M2.1 SWR auth: pre-confirm setAppearance flushes before cloud load and is not overwritten by stale GET", async () => {
+test("M2.1 SWR auth: pre-confirm setAppearance flushes before cloud load and is not overwritten by stale GET", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {
@@ -1426,7 +1419,7 @@ Deno.test("M2.1 SWR auth: pre-confirm setAppearance flushes before cloud load an
     }
 });
 
-Deno.test("Appearance: deviceLocalAppearanceOverride isolates appearance/layout locally, keeps functional prefs synced, and restores cloud when turned off", async () => {
+test("Appearance: deviceLocalAppearanceOverride isolates appearance/layout locally, keeps functional prefs synced, and restores cloud when turned off", async () => {
     const user: UserDto = {
         id: "alice-device-override",
         username: "alice_local",
@@ -1558,7 +1551,7 @@ Deno.test("Appearance: deviceLocalAppearanceOverride isolates appearance/layout 
     });
 });
 
-Deno.test("AppState: disabling deviceLocalAppearanceOverride does not clobber edits made while cloud GET is in flight", async () => {
+test("AppState: disabling deviceLocalAppearanceOverride does not clobber edits made while cloud GET is in flight", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {
@@ -1664,7 +1657,7 @@ Deno.test("AppState: disabling deviceLocalAppearanceOverride does not clobber ed
     });
 });
 
-Deno.test("AppState: enabling deviceLocalAppearanceOverride prevents rejected in-flight appearance PATCH keys from resurrecting", async () => {
+test("AppState: enabling deviceLocalAppearanceOverride prevents rejected in-flight appearance PATCH keys from resurrecting", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {

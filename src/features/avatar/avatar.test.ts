@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { test } from "vitest";
 import {
     assert,
     assertEquals,
@@ -6,7 +8,7 @@ import {
 } from "@std/assert";
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
-import { join } from "@std/path";
+import { join } from "node:path";
 import type { UserDto } from "@shared/contracts.ts";
 import { createApp } from "../../app.ts";
 import { type DatabaseStore, openDatabase } from "../../db/database.ts";
@@ -46,10 +48,7 @@ interface AvatarUploadData {
 
 function withAvatarApp<T>(fn: (ctx: TestAppContext) => Promise<T>): Promise<T> {
     return withTempDir("avatar_test_", async (tempDir) => {
-        await Deno.writeTextFile(
-            `${tempDir}/index.html`,
-            "<!doctype html><html><body>ok</body></html>",
-        );
+        await writeFile(`${tempDir}/index.html`, "<!doctype html><html><body>ok</body></html>", "utf8");
         return await withTestApp(fn, { appOptions: { frontendPath: tempDir } });
     });
 }
@@ -102,7 +101,7 @@ async function sampleCenterPixel(bytes: Uint8Array) {
     };
 }
 
-Deno.test("Avatar: upload preserves original, crops selected region to 256x256 WebP, recrops, and removes", async () => {
+test("Avatar: upload preserves original, crops selected region to 256x256 WebP, recrops, and removes", async () => {
     await withAvatarApp(async (ctx) => {
         const { token } = await ctx.registerUser("avataruser1");
         const pngBytes = await makeTwoTonePng();
@@ -188,7 +187,7 @@ Deno.test("Avatar: upload preserves original, crops selected region to 256x256 W
     });
 });
 
-Deno.test("Avatar: EXIF orientation is normalized and cross-user/invalid requests are rejected", async () => {
+test("Avatar: EXIF orientation is normalized and cross-user/invalid requests are rejected", async () => {
     await withAvatarApp(async (ctx) => {
         const userA = await ctx.registerUser("avatar_owner");
         const userB = await ctx.registerUser("avatar_other");
@@ -266,10 +265,7 @@ async function withDiskAvatarApp<T>(
     return await withTempDir(prefix, async (tempDir) => {
         const dbPath = join(tempDir, "test.sqlite");
         const avatarDir = join(tempDir, "avatars");
-        await Deno.writeTextFile(
-            join(tempDir, "index.html"),
-            "<!doctype html><html><body>ok</body></html>",
-        );
+        await writeFile(join(tempDir, "index.html"), "<!doctype html><html><body>ok</body></html>", "utf8");
         const avatarAssets = new AvatarAssetStore(avatarDir);
         const store = openDatabase(dbPath);
         await migrateDatabase(store);
@@ -344,7 +340,7 @@ async function withDiskAvatarApp<T>(
     });
 }
 
-Deno.test("Avatar: disk offload stores raw bytes with null inline columns, supports 304 without disk read, cleans up files, and rolls back on DB failure", async () => {
+test("Avatar: disk offload stores raw bytes with null inline columns, supports 304 without disk read, cleans up files, and rolls back on DB failure", async () => {
     await withDiskAvatarApp("avatar_disk_", async (ctx) => {
         const { store, avatarDir, avatarAssets } = ctx;
         let diskReads = 0;
@@ -386,7 +382,7 @@ Deno.test("Avatar: disk offload stores raw bytes with null inline columns, suppo
         assert(row1.displaySha256 && row1.displaySha256.length > 0);
         assertEquals(
             new Uint8Array(
-                await Deno.readFile(join(avatarDir, `${firstId}-orig.bin`)),
+                await readFile(join(avatarDir, `${firstId}-orig.bin`)).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
             ),
             pngBytes,
         );
@@ -487,7 +483,7 @@ Deno.test("Avatar: disk offload stores raw bytes with null inline columns, suppo
     });
 });
 
-Deno.test("Avatar: legacy inline BLOB fallback serves 200/304 and migrates to disk on recrop", async () => {
+test("Avatar: legacy inline BLOB fallback serves 200/304 and migrates to disk on recrop", async () => {
     await withDiskAvatarApp("avatar_legacy_", async (ctx) => {
         const { store, avatarAssets } = ctx;
         const pngBytes = await makeTwoTonePng();

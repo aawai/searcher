@@ -10,7 +10,7 @@ import {
     queryFields,
     validator,
 } from "@internal/validator/hono.ts";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import {
     DOCUMENT_ATTACHMENT_MAX_BYTES,

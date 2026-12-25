@@ -25,10 +25,7 @@ import {
 } from "../../components/ui/tooltip.tsx";
 
 // Exception (Bundler-only asset):
-// CSS module import is bundled by Vite for browsers but not supported in Deno test runner.
-if (typeof Deno === "undefined") {
-    void import("./note-mention-picker.css");
-}
+void import("./note-mention-picker.css");
 
 /** Maximum number of notes that can be referenced in a single message. */
 export const MAX_MENTIONED_NOTES = 3;

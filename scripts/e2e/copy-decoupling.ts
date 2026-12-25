@@ -1,4 +1,18 @@
-import { walk } from "@std/fs/walk";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+async function walkTsFiles(dir: string): Promise<string[]> {
+    const out: string[] = [];
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const fullPath = join(dir, entry.name);
+        if (entry.isDirectory()) {
+            out.push(...await walkTsFiles(fullPath));
+        } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+            out.push(fullPath);
+        }
+    }
+    return out;
+}
 
 export interface CopyViolation {
     file: string;
@@ -308,11 +322,10 @@ export async function findE2eCopyViolations(
     root = "web/e2e",
 ): Promise<CopyViolation[]> {
     const violations: CopyViolation[] = [];
-    for await (const entry of walk(root, { includeDirs: false })) {
-        if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
-        const rel = normalizePath(entry.path);
+    for (const filePath of await walkTsFiles(root)) {
+        const rel = normalizePath(filePath);
         if (shouldSkipPath(rel, root)) continue;
-        const source = await Deno.readTextFile(entry.path);
+        const source = await readFile(filePath, "utf8");
         violations.push(...scanE2eCopySource(rel, source));
     }
     return violations.sort((a, b) =>

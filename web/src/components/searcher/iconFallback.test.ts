@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { oklchToSrgb } from "../../design-system/wallpaper-accent.ts";
 import { ICON_FALLBACK_HUES, iconFallback } from "./iconFallback.ts";
@@ -35,7 +36,7 @@ function parseOklch(value: string): readonly [number, number, number] {
     return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
-Deno.test("iconFallback emits domain-stable CSS custom properties without inline color/background overrides", () => {
+test("iconFallback emits domain-stable CSS custom properties without inline color/background overrides", () => {
     const a = iconFallback("https://Example.com/one");
     assertEquals(a, iconFallback("https://example.com/two"));
     assertEquals("background" in a, false);
@@ -71,7 +72,7 @@ Deno.test("iconFallback emits domain-stable CSS custom properties without inline
     assert(ICON_FALLBACK_HUES.includes(lightBg[2]));
 });
 
-Deno.test("all curated Morandi fallback hues maintain WCAG AA >= 4.5:1 in both themes", () => {
+test("all curated Morandi fallback hues maintain WCAG AA >= 4.5:1 in both themes", () => {
     for (const hue of ICON_FALLBACK_HUES) {
         const lightBg = oklchToSrgb(0.945, 0.030, hue);
         const lightFg = oklchToSrgb(0.36, 0.085, hue);

@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { HomeContinueDto } from "@shared/contracts.ts";
 import { documents } from "../../db/schema.ts";
 import { aiConversations, aiMessages } from "../../db/ai-schema.ts";
 import { withTestApp } from "../../testing/helpers.ts";
 
-Deno.test("首页继续：鉴权、隔离、最近编辑和未完成对话", async () => {
+test("首页继续：鉴权、隔离、最近编辑和未完成对话", async () => {
     await withTestApp(async ({ store, request, ok, registerUser }) => {
         assertEquals((await request("/api/home/continue")).status, 401);
         const owner = await registerUser("home_owner");

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import {
     cascadeTheme,
@@ -230,14 +231,14 @@ const FIXTURES: readonly [string, WallpaperPixels][] = [
 ];
 
 for (const [name, pixels] of FIXTURES) {
-    Deno.test(`wallpaper accent ${name}: light and dark palettes hold primary text 4.5:1 and focus ring 3:1`, () => {
+    test(`wallpaper accent ${name}: light and dark palettes hold primary text 4.5:1 and focus ring 3:1`, () => {
         const derived = deriveWallpaperAccent(pixels);
         assertEquals([
             ...contrastFailures("light", derived.light),
             ...contrastFailures("dark", derived.dark),
         ], []);
     });
-    Deno.test(`wallpaper accent ${name}: high contrast pair holds accent text 7:1 on high contrast surfaces`, () => {
+    test(`wallpaper accent ${name}: high contrast pair holds accent text 7:1 on high contrast surfaces`, () => {
         const { highContrast } = deriveWallpaperAccent(pixels);
         assertEquals([
             ...highContrastFailures("light", highContrast.light),
@@ -246,14 +247,14 @@ for (const [name, pixels] of FIXTURES) {
     });
 }
 
-Deno.test("wallpaper accent: the same wallpaper always yields the same palette", () => {
+test("wallpaper accent: the same wallpaper always yields the same palette", () => {
     assertEquals(
         deriveWallpaperAccent(landscape()),
         deriveWallpaperAccent(landscape()),
     );
 });
 
-Deno.test("wallpaper accent: the palette keeps the wallpaper's dominant hue", () => {
+test("wallpaper accent: the palette keeps the wallpaper's dominant hue", () => {
     for (
         const rgb of [
             [200, 40, 40],
@@ -373,7 +374,7 @@ const HUE_CASES: ReadonlyArray<
 ];
 
 for (const [name, buildPixels, expectedHex] of HUE_CASES) {
-    Deno.test(`wallpaper accent: ${name}`, () => {
+    test(`wallpaper accent: ${name}`, () => {
         const derived = deriveWallpaperAccent(buildPixels());
         assert(
             hueDistance(hueOf(derived.light.accent), hueOf(expectedHex)) <= 20,
@@ -381,7 +382,7 @@ for (const [name, buildPixels, expectedHex] of HUE_CASES) {
     });
 }
 
-Deno.test("wallpaper accent: black, white and grey wallpapers yield a neutral accent", () => {
+test("wallpaper accent: black, white and grey wallpapers yield a neutral accent", () => {
     for (const rgb of [[0, 0, 0], [255, 255, 255], [128, 128, 128]] as const) {
         const derived = deriveWallpaperAccent(solid(rgb));
         for (const theme of ["light", "dark"] as const) {
@@ -390,12 +391,12 @@ Deno.test("wallpaper accent: black, white and grey wallpapers yield a neutral ac
     }
 });
 
-Deno.test("wallpaper darkTone: records perceptual lightness and ambient glow pair", () => {
+test("wallpaper darkTone: records perceptual lightness and ambient glow pair", () => {
     assert(wallpaperDarkTone(solid([250, 250, 250])).lightness > 0.9);
     assert(wallpaperDarkTone(solid([18, 20, 24])).lightness < 0.25);
 });
 
-Deno.test("wallpaper darkTone: fully transparent images fall back to balanced defaults and remain deterministic", () => {
+test("wallpaper darkTone: fully transparent images fall back to balanced defaults and remain deterministic", () => {
     const empty = { width: 4, height: 4, data: new Uint8ClampedArray(64) };
     assertEquals(wallpaperDarkTone(empty), {
         lightness: 0.5,
@@ -408,14 +409,14 @@ Deno.test("wallpaper darkTone: fully transparent images fall back to balanced de
     );
 });
 
-Deno.test("wallpaper darkTone: dual-color wallpaper extracts distinct ambientPrimary and ambientSecondary hues", () => {
+test("wallpaper darkTone: dual-color wallpaper extracts distinct ambientPrimary and ambientSecondary hues", () => {
     const tone = wallpaperDarkTone(split([225, 58, 82], [42, 112, 228], 12, 8));
     assert(/^#[0-9a-f]{6}$/.test(tone.ambientPrimary));
     assert(/^#[0-9a-f]{6}$/.test(tone.ambientSecondary));
     assert(tone.ambientPrimary !== tone.ambientSecondary);
 });
 
-Deno.test("wallpaper accent: pale white-backdrop illustration with ~2.5% pastel rose blush extracts rose hue instead of neutral grey", () => {
+test("wallpaper accent: pale white-backdrop illustration with ~2.5% pastel rose blush extracts rose hue instead of neutral grey", () => {
     // ~2.5% centered subtle rose blush ([245, 212, 216], OKLCH C ≈ 0.032)
     const pixels = makePixels(
         40,
@@ -438,7 +439,7 @@ Deno.test("wallpaper accent: pale white-backdrop illustration with ~2.5% pastel 
     );
 });
 
-Deno.test("topBand: samples top 16% lightness independently from the bottom of the frame", () => {
+test("topBand: samples top 16% lightness independently from the bottom of the frame", () => {
     const pixels = makePixels(10, 20, (_x, y) => {
         const v = y < 4 ? 248 : 16;
         return [v, v, v, 255];
@@ -448,7 +449,7 @@ Deno.test("topBand: samples top 16% lightness independently from the bottom of t
     assertEquals(derived.topBand.spread, 0);
 });
 
-Deno.test("topEdgeColor: samples top 8% OKLab mean, falls back to opaque frame, and returns null when fully transparent", () => {
+test("topEdgeColor: samples top 8% OKLab mean, falls back to opaque frame, and returns null when fully transparent", () => {
     // Solid colour matches closely.
     const solid = makePixels(10, 20, () => [58, 95, 140, 255]);
     assertEquals(deriveWallpaperAccent(solid).topEdgeColor, "#3a5f8c");
@@ -473,7 +474,7 @@ Deno.test("topEdgeColor: samples top 8% OKLab mean, falls back to opaque frame, 
     assertEquals(deriveWallpaperAccent(empty).topEdgeColor, null);
 });
 
-Deno.test("resolveBackdropPolarity: switches ink polarity across light/dark schemes with hysteresis deadband", () => {
+test("resolveBackdropPolarity: switches ink polarity across light/dark schemes with hysteresis deadband", () => {
     const cases: ReadonlyArray<readonly [Scheme, number | null, Scheme]> = [
         ["dark", null, "dark"],
         ["light", null, "light"],
@@ -487,7 +488,7 @@ Deno.test("resolveBackdropPolarity: switches ink polarity across light/dark sche
     }
 });
 
-Deno.test("resolveMastheadBackdrop & classifyMastheadBackdrop: classifies polarity and clean/textured/contrast tiers", () => {
+test("resolveMastheadBackdrop & classifyMastheadBackdrop: classifies polarity and clean/textured/contrast tiers", () => {
     const resolveCases: ReadonlyArray<
         readonly [Scheme, [number, number] | null, Scheme, string]
     > = [
@@ -529,7 +530,7 @@ Deno.test("resolveMastheadBackdrop & classifyMastheadBackdrop: classifies polari
     }
 });
 
-Deno.test("srgbToOklch & oklchToSrgb: round-trips in-gamut colors and clamps out-of-gamut chroma", () => {
+test("srgbToOklch & oklchToSrgb: round-trips in-gamut colors and clamps out-of-gamut chroma", () => {
     const samples: Rgb[] = [
         [29, 29, 31],
         [190, 18, 60],
@@ -548,7 +549,7 @@ Deno.test("srgbToOklch & oklchToSrgb: round-trips in-gamut colors and clamps out
     }
 });
 
-Deno.test("wallpaper accent satisfies WCAG AA across nocturne and retro surfaces", () => {
+test("wallpaper accent satisfies WCAG AA across nocturne and retro surfaces", () => {
     const quadrantSurfaces = {
         nocturne: {
             light: {

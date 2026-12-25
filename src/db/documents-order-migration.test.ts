@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { migrateDatabase } from "./migrate.ts";
 import {
@@ -6,7 +7,7 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
-Deno.test("document order migration backfills each user and notebook including trash and can be rolled back", async () => {
+test("document order migration backfills each user and notebook including trash and can be rolled back", async () => {
     await withMigrationStore(
         36,
         async ({ store }) => {

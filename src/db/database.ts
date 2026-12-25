@@ -1,7 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { mkdirSync } from "node:fs";
+import { rename, rm, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { dirname } from "@std/path";
 import { drizzle } from "drizzle-orm/sqlite-proxy";
+import { isNotFoundError } from "../internal/fs/runtime.ts";
 import * as schema from "./schema.ts";
 
 export type SearchDatabase = ReturnType<typeof createDrizzle>;
@@ -79,11 +82,15 @@ export class DatabaseStore {
     #drainDepth = 0;
     #drainWaiters: Array<() => void> = [];
     #readerWaiters: Array<() => void> = [];
+    private native: DatabaseSync;
+    private readonly path: string;
 
     constructor(
-        private native: DatabaseSync,
-        private readonly path = ":memory:",
+        native: DatabaseSync,
+        path = ":memory:",
     ) {
+        this.native = native;
+        this.path = path;
         this.#db = createDrizzle(native, this.#statementCache);
     }
 
@@ -298,7 +305,7 @@ export class DatabaseStore {
             }
             const staged = `${this.path}.restore-${crypto.randomUUID()}`;
             const previous = `${this.path}.before-restore-${crypto.randomUUID()}`;
-            await Deno.writeFile(staged, bytes, { createNew: true });
+            await writeFile(staged, bytes, { flag: "wx" });
             this.#statementCache.clear();
             this.native.close();
             let moved = false;
@@ -306,15 +313,11 @@ export class DatabaseStore {
             try {
                 // close() checkpoints WAL; never attach stale sidecars to the restored file.
                 for (const suffix of ["-wal", "-shm"]) {
-                    await Deno.remove(this.path + suffix).catch((error) => {
-                        if (!(error instanceof Deno.errors.NotFound)) {
-                            throw error;
-                        }
-                    });
+                    await rm(this.path + suffix, { force: true });
                 }
-                await Deno.rename(this.path, previous);
+                await rename(this.path, previous);
                 moved = true;
-                await Deno.rename(staged, this.path);
+                await rename(staged, this.path);
                 this.native = new DatabaseSync(this.path);
                 reopened = true;
                 this.native.exec(WAL_INIT_PRAGMAS);
@@ -328,13 +331,9 @@ export class DatabaseStore {
                 let reopenedDb: DatabaseSync | undefined;
                 try {
                     for (const suffix of ["-wal", "-shm"]) {
-                        await Deno.remove(this.path + suffix).catch((cause) => {
-                            if (!(cause instanceof Deno.errors.NotFound)) {
-                                throw cause;
-                            }
-                        });
+                        await rm(this.path + suffix, { force: true });
                     }
-                    if (moved) await Deno.rename(previous, this.path);
+                    if (moved) await rename(previous, this.path);
                     reopenedDb = new DatabaseSync(this.path);
                     reopenedDb.exec(WAL_INIT_PRAGMAS);
                     this.native = reopenedDb;
@@ -358,11 +357,11 @@ export class DatabaseStore {
                 }
                 throw error;
             } finally {
-                await Deno.remove(staged).catch((error) => {
-                    if (!(error instanceof Deno.errors.NotFound)) throw error;
+                await rm(staged).catch((error) => {
+                    if (!isNotFoundError(error)) throw error;
                 });
             }
-            await Deno.remove(previous).catch((error) => {
+            await rm(previous).catch((error) => {
                 console.error(
                     `Restored SQLite, but could not remove ${previous}`,
                     error,
@@ -429,7 +428,7 @@ export class DatabaseStore {
 }
 
 export function openDatabase(path: string): DatabaseStore {
-    if (path !== ":memory:") Deno.mkdirSync(dirname(path), { recursive: true });
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     const native = new DatabaseSync(path);
     try {
         native.exec(WAL_INIT_PRAGMAS);

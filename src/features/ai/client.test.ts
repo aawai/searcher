@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { jsonResponse } from "../../testing/helpers.ts";
 import {
@@ -28,7 +29,7 @@ function collectClientEvents(fetchFn: typeof fetch, baseUrl = BASE_URL) {
     );
 }
 
-Deno.test("AI Client: SSE errors and malformed chunks terminate with error after partial output", async () => {
+test("AI Client: SSE errors and malformed chunks terminate with error after partial output", async () => {
     for (
         const payload of [
             'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n' +
@@ -43,7 +44,7 @@ Deno.test("AI Client: SSE errors and malformed chunks terminate with error after
     }
 });
 
-Deno.test("AI Client: fragmented UTF-8, CRLF, and unexpected JSON chunks are handled safely", async () => {
+test("AI Client: fragmented UTF-8, CRLF, and unexpected JSON chunks are handled safely", async () => {
     const bytes = new TextEncoder().encode(
         ": heartbeat\r\n\r\n" +
             'data: {"choices":[{"delta":{"role":"assistant"}}]}\r\n\r\n' +
@@ -72,7 +73,7 @@ Deno.test("AI Client: fragmented UTF-8, CRLF, and unexpected JSON chunks are han
     ]);
 });
 
-Deno.test("AI Client: models and chat never retry provider HTTP failures", async () => {
+test("AI Client: models and chat never retry provider HTTP failures", async () => {
     for (const status of [401, 429, 503]) {
         const urls: string[] = [];
         const fetchFn: typeof fetch = (input) => {
@@ -107,7 +108,7 @@ Deno.test("AI Client: models and chat never retry provider HTTP failures", async
     }
 });
 
-Deno.test("AI Client: invalid models responses remain Searcher errors", async () => {
+test("AI Client: invalid models responses remain Searcher errors", async () => {
     for (const body of ["{not json}", "{}", '{"data":null}', '{"data":[]}']) {
         const fetchFn: typeof fetch = () =>
             Promise.resolve(
@@ -127,7 +128,7 @@ Deno.test("AI Client: invalid models responses remain Searcher errors", async ()
     }
 });
 
-Deno.test("AI Client: endpoint policy rejects credentials, query, hash and restricted hosts", () => {
+test("AI Client: endpoint policy rejects credentials, query, hash and restricted hosts", () => {
     for (
         const url of [
             "https://user:password@example.com/v1",

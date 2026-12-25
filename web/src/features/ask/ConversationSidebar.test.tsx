@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
 import { TooltipProvider } from "../../components/ui/tooltip.tsx";
@@ -23,7 +25,7 @@ function makeConversation(
     };
 }
 
-Deno.test("ConversationSidebar: renders both context-menu row trigger and accessible dropdown trigger", () => {
+test("ConversationSidebar: renders both context-menu row trigger and accessible dropdown trigger", () => {
     const html = ReactDOMServer.renderToString(
         <TooltipProvider>
             <ConversationSidebar
@@ -46,7 +48,7 @@ Deno.test("ConversationSidebar: renders both context-menu row trigger and access
     assertStringIncludes(html, "select-none");
 });
 
-Deno.test("ConversationSidebar: renders streaming pulse indicator for active background stream", () => {
+test("ConversationSidebar: renders streaming pulse indicator for active background stream", () => {
     const html = ReactDOMServer.renderToString(
         <TooltipProvider>
             <ConversationSidebar
@@ -71,10 +73,9 @@ Deno.test("ConversationSidebar: renders streaming pulse indicator for active bac
     assertStringIncludes(html, 'aria-label="正在生成"');
 });
 
-Deno.test("ConversationSidebar: coarse pointer hides permanent row menu button", async () => {
-    const css = await Deno.readTextFile(
-        new URL("./ask-workspace.css", import.meta.url),
-    );
+test("ConversationSidebar: coarse pointer hides permanent row menu button", async () => {
+    const css = await readFile(
+        new URL("./ask-workspace.css", import.meta.url), "utf8");
     const coarseBlock = /@media \(pointer: coarse\) \{([\s\S]*?)\n\}/.exec(css);
     assertEquals(Boolean(coarseBlock), true);
     const menuRule =
@@ -84,7 +85,7 @@ Deno.test("ConversationSidebar: coarse pointer hides permanent row menu button",
     assertStringIncludes(menuRule?.[1] ?? "", "opacity: 0;");
 });
 
-Deno.test("ConversationSidebar: filters out temporary conversations from history list", () => {
+test("ConversationSidebar: filters out temporary conversations from history list", () => {
     const temp: AiConversationDto = {
         ...makeConversation("c-temp", "临时会话"),
         historyEnabled: false,
@@ -108,17 +109,16 @@ Deno.test("ConversationSidebar: filters out temporary conversations from history
     assertStringIncludes(html, "暂无对话");
 });
 
-Deno.test("ConversationSidebar: .ask-sidebar__item-text fills row width so hover mask never clips short titles", async () => {
-    const css = await Deno.readTextFile(
-        new URL("./ask-workspace.css", import.meta.url),
-    );
+test("ConversationSidebar: .ask-sidebar__item-text fills row width so hover mask never clips short titles", async () => {
+    const css = await readFile(
+        new URL("./ask-workspace.css", import.meta.url), "utf8");
     const match = /\.ask-sidebar__item-text\s*\{([^}]*)\}/.exec(css);
     assertEquals(Boolean(match), true);
     assertStringIncludes(match?.[1] ?? "", "flex: 1;");
     assertStringIncludes(match?.[1] ?? "", "width: 100%;");
 });
 
-Deno.test("ConversationSidebar: supports Arrow/Home/End focus nav, F2 rename with Escape focus restore, and Escape clearing search", async () => {
+test("ConversationSidebar: supports Arrow/Home/End focus nav, F2 rename with Escape focus restore, and Escape clearing search", async () => {
     const now = Date.now();
     const history = [
         makeConversation("c-1", "Alpha", now),

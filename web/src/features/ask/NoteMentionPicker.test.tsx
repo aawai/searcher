@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import type { DocumentPageDto } from "@shared/documents.ts";
 import { makeDocumentDto } from "../../testing/helpers.ts";
@@ -20,7 +21,7 @@ function makeSummary(id: string, title: string, snippet = "") {
     return summary;
 }
 
-Deno.test("NoteMentionPicker: renders trigger button, loads recent notes, toggles and searches", async () => {
+test("NoteMentionPicker: renders trigger button, loads recent notes, toggles and searches", async () => {
     await withMounted(async (ctx) => {
         const { NoteMentionPicker } = await import("./NoteMentionPicker.tsx");
         const { EscapeLayerProvider } = await import(
@@ -91,7 +92,7 @@ Deno.test("NoteMentionPicker: renders trigger button, loads recent notes, toggle
     });
 });
 
-Deno.test("NoteMentionPicker helpers: truncate, format structured context, and fetch capped bodies", async () => {
+test("NoteMentionPicker helpers: truncate, format structured context, and fetch capped bodies", async () => {
     const {
         fetchMentionedNoteBodies,
         formatMentionedNotesMessage,

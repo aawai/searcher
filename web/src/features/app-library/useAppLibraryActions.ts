@@ -32,8 +32,10 @@ export interface AppLibraryController {
 }
 
 function needsWebsiteIcon(app: ExtendedWebApp): boolean {
-    return app.iconSource === "default" ||
-        (!app.iconAssetId && (!app.iconSource || app.iconSource === "website"));
+    return (
+        app.iconSource === "default" ||
+        (!app.iconAssetId && (!app.iconSource || app.iconSource === "website"))
+    );
 }
 
 /** Fetches website icons for apps that still show the generic glyph. */
@@ -66,8 +68,9 @@ function useIconBackfill(
         let failed = 0;
         try {
             while (state.mounted) {
-                const candidate = state.apps.find((app) =>
-                    !state.attempted.has(app.id) && needsWebsiteIcon(app)
+                const candidate = state.apps.find(
+                    (app) =>
+                        !state.attempted.has(app.id) && needsWebsiteIcon(app),
                 );
                 if (!candidate) break;
                 state.attempted.add(candidate.id);
@@ -83,22 +86,23 @@ function useIconBackfill(
                     setApps((current) =>
                         current.map((app) =>
                             app.id === updated.id &&
-                                app.url === candidate.url &&
-                                app.iconAssetId === candidate.iconAssetId &&
-                                app.iconSource === candidate.iconSource
+                            app.url === candidate.url &&
+                            app.iconAssetId === candidate.iconAssetId &&
+                            app.iconSource === candidate.iconSource
                                 ? {
-                                    ...app,
-                                    iconAssetId: updated.iconAssetId,
-                                    iconSource: updated.iconSource,
-                                    iconPresentation: updated.iconPresentation,
-                                    iconUrl: updated.iconAssetId
-                                        ? buildWebAppIconUrl(
-                                            updated.iconAssetId,
-                                        )
-                                        : null,
-                                }
-                                : app
-                        )
+                                      ...app,
+                                      iconAssetId: updated.iconAssetId,
+                                      iconSource: updated.iconSource,
+                                      iconPresentation:
+                                          updated.iconPresentation,
+                                      iconUrl: updated.iconAssetId
+                                          ? buildWebAppIconUrl(
+                                                updated.iconAssetId,
+                                            )
+                                          : null,
+                                  }
+                                : app,
+                        ),
                     );
                     completed++;
                 } catch {
@@ -118,14 +122,17 @@ function useIconBackfill(
                     failed > 0
                         ? `已补全 ${completed} 个，失败 ${failed} 个`
                         : completed > 0
-                        ? `已补全 ${completed} 个图标`
-                        : "",
+                          ? `已补全 ${completed} 个图标`
+                          : "",
                 );
                 if (
-                    state.apps.some((app) =>
-                        !state.attempted.has(app.id) && needsWebsiteIcon(app)
+                    state.apps.some(
+                        (app) =>
+                            !state.attempted.has(app.id) &&
+                            needsWebsiteIcon(app),
                     )
-                ) void run();
+                )
+                    void run();
             }
         }
     }, [setApps]);
@@ -181,18 +188,21 @@ export function useAppLibraryActions({
     const [actionError, setActionError] = useState("");
     const latest = useRef({ apps, groups, persist, onFolderDeleted });
     latest.current = { apps, groups, persist, onFolderDeleted };
-    const actions = useMemo(() =>
-        createLibraryActions({
-            getApps: () => latest.current.apps,
-            getGroups: () => latest.current.groups,
-            setApps,
-            setGroups,
-            persist: (path, init) => latest.current.persist(path, init),
-            request: api,
-            clearError: () => setActionError(""),
-            reportError: (cause) => setActionError(errorMessage(cause)),
-            onFolderDeleted: (id) => latest.current.onFolderDeleted?.(id),
-        }), [setApps, setGroups]);
+    const actions = useMemo(
+        () =>
+            createLibraryActions({
+                getApps: () => latest.current.apps,
+                getGroups: () => latest.current.groups,
+                setApps,
+                setGroups,
+                persist: (path, init) => latest.current.persist(path, init),
+                request: api,
+                clearError: () => setActionError(""),
+                reportError: (cause) => setActionError(errorMessage(cause)),
+                onFolderDeleted: (id) => latest.current.onFolderDeleted?.(id),
+            }),
+        [setApps, setGroups],
+    );
     const icons = useIconBackfill(apps, status, setApps);
     return {
         actions,

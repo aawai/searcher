@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     pickDefaultModelId,
@@ -5,7 +6,7 @@ import {
     splitHighlightSegments,
 } from "./ask-ui-helpers.ts";
 
-Deno.test("ask-ui-helpers: splitHighlightSegments, shouldUseVisualViewportHeight, and pickDefaultModelId", () => {
+test("ask-ui-helpers: splitHighlightSegments, shouldUseVisualViewportHeight, and pickDefaultModelId", () => {
     assertEquals(splitHighlightSegments("Hello World", "   "), [
         { text: "Hello World", match: false },
     ]);

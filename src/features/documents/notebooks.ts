@@ -26,10 +26,16 @@ function notebookWhere(userId: string, id: string) {
 }
 
 export class DocumentNotebooksService {
+    private readonly store: DatabaseStore;
+    private readonly now: () => number;
+
     constructor(
-        private readonly store: DatabaseStore,
-        private readonly now: () => number = Date.now,
-    ) {}
+        store: DatabaseStore,
+        now: () => number = Date.now,
+    ) {
+        this.store = store;
+        this.now = now;
+    }
 
     #tx<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
         return this.store.run((db) => db.transaction(fn));

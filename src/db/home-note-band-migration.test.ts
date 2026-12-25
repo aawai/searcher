@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     applyMigrations,
@@ -6,7 +7,7 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
-Deno.test("band migration maps legacy flat columns to band-relative cells", async () => {
+test("band migration maps legacy flat columns to band-relative cells", async () => {
     await withMigrationStore(
         "0031_foamy_archangel",
         async ({ store, target }) => {

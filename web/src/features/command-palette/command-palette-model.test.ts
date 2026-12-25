@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { DocumentSummaryDto } from "@shared/documents.ts";
 import type { PersonalSearchAppDto } from "@shared/personal-search.ts";
@@ -84,7 +85,7 @@ const buildGroups = (
     ...overrides,
 });
 
-Deno.test("evaluateArithmetic: evaluates valid expressions and rejects invalid or unsafe input", () => {
+test("evaluateArithmetic: evaluates valid expressions and rejects invalid or unsafe input", () => {
     const valid: Array<[string, string]> = [
         ["1 + 2", "3"],
         ["2 + 3 * 4", "14"],
@@ -135,7 +136,7 @@ Deno.test("evaluateArithmetic: evaluates valid expressions and rejects invalid o
     }
 });
 
-Deno.test("buildCommandPaletteGroups: guest isolation, signed-in ordering, calculator, text and slash queries", () => {
+test("buildCommandPaletteGroups: guest isolation, signed-in ordering, calculator, text and slash queries", () => {
     const allPersonal = {
         documents: SAMPLE_DOCS,
         apps: SAMPLE_APPS,
@@ -282,7 +283,7 @@ Deno.test("buildCommandPaletteGroups: guest isolation, signed-in ordering, calcu
     );
 });
 
-Deno.test("keyboard navigation helpers cycle cleanly and recover selection on list updates", () => {
+test("keyboard navigation helpers cycle cleanly and recover selection on list updates", () => {
     const items = flattenPaletteGroups(buildGroups({ signedIn: false }));
     const firstId = paletteItemId(items[0]);
     const secondId = paletteItemId(items[1]);

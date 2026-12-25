@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     describeHomeMasthead,
@@ -6,7 +7,7 @@ import {
     resolveHomeMastheadMode,
 } from "./home-masthead-presets.ts";
 
-Deno.test("home-masthead-presets: lossless round-trip across all three semantic tiers", () => {
+test("home-masthead-presets: lossless round-trip across all three semantic tiers", () => {
     for (const preset of ["minimal", "standard", "full"] as const) {
         const fields = HOME_MASTHEAD_PRESETS[preset];
         assertEquals(resolveHomeMastheadMode(fields, true), preset);

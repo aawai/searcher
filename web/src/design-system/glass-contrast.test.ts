@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assert } from "@std/assert";
 import {
     cascadeTheme,
@@ -14,9 +16,8 @@ import {
     type ThemeMode,
 } from "./test-helpers.ts";
 
-const semanticCss = await Deno.readTextFile(
-    new URL("../components/searcher/semantic.css", import.meta.url),
-);
+const semanticCss = await readFile(
+    new URL("../components/searcher/semantic.css", import.meta.url), "utf8");
 
 const SCHEMES: readonly Scheme[] = ["light", "dark"];
 const THEME_MODES: readonly ThemeMode[] = [
@@ -69,7 +70,7 @@ function assertContrastAA(fg: Rgb, bg: Rgb, label: string): void {
 }
 
 for (const scheme of SCHEMES) {
-    Deno.test(`base ${scheme}: --foreground and --muted hold WCAG AA (4.5:1) on opaque surfaces`, () => {
+    test(`base ${scheme}: --foreground and --muted hold WCAG AA (4.5:1) on opaque surfaces`, () => {
         const tokens = cascadeTheme({
             label: scheme,
             scheme,
@@ -90,7 +91,7 @@ for (const scheme of SCHEMES) {
     });
 }
 
-Deno.test("glass tiers form a monotonic, clearly separated progression with translucent clear material and readable floating", () => {
+test("glass tiers form a monotonic, clearly separated progression with translucent clear material and readable floating", () => {
     const lightSheenPeak = parsePercentage(
         resolveToken(declarations(":root"), "--glass-sheen-peak"),
     ) / 100;
@@ -203,7 +204,7 @@ Deno.test("glass tiers form a monotonic, clearly separated progression with tran
 });
 
 for (const scheme of SCHEMES) {
-    Deno.test(`vibrancy sidebar ${scheme}: --material-vibrancy holds WCAG AA (4.5:1) across all glass tiers`, () => {
+    test(`vibrancy sidebar ${scheme}: --material-vibrancy holds WCAG AA (4.5:1) across all glass tiers`, () => {
         const tokens = cascadeTheme({
             label: scheme,
             scheme,
@@ -241,7 +242,7 @@ for (const scheme of SCHEMES) {
 }
 
 for (const mode of THEME_MODES) {
-    Deno.test(`StatusBanner ${mode.label}: all tones hold WCAG AA (4.5:1) on inline, opaque, and floating surfaces`, () => {
+    test(`StatusBanner ${mode.label}: all tones hold WCAG AA (4.5:1) on inline, opaque, and floating surfaces`, () => {
         const tokens = cascadeTheme(mode);
         const baseBgExpr = declarationsFrom(semanticCss, ".status-banner").get(
             "background",
@@ -316,7 +317,7 @@ const WCAG_AAA_TEXT = 7.0;
 const WCAG_GRAPHIC = 3.0;
 
 for (const scheme of SCHEMES) {
-    Deno.test(`vivid ${scheme}: --foreground, --muted, --vivid-ink-border, and dual-ink fills hold WCAG AA (4.5:1)`, () => {
+    test(`vivid ${scheme}: --foreground, --muted, --vivid-ink-border, and dual-ink fills hold WCAG AA (4.5:1)`, () => {
         for (const preset of VIVID_PRESETS) {
             const tokens = cascadeVisualTheme("vivid", scheme, preset);
             const fg = resolveColorValue(tokens, "var(--foreground)");
@@ -388,7 +389,7 @@ for (const scheme of SCHEMES) {
         }
     });
 
-    Deno.test(`vivid ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
+    test(`vivid ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
         const tokens = cascadeVisualTheme("vivid", scheme, "blue", true);
         const fg = resolveColorValue(tokens, "var(--foreground)");
         const muted = resolveColorValue(tokens, "var(--muted)");
@@ -415,7 +416,7 @@ for (const scheme of SCHEMES) {
         }
     });
 
-    Deno.test(`nocturne ${scheme}: --foreground, --muted, and 7 film accents hold WCAG AA (4.5:1)`, () => {
+    test(`nocturne ${scheme}: --foreground, --muted, and 7 film accents hold WCAG AA (4.5:1)`, () => {
         for (const preset of VIVID_PRESETS) {
             const tokens = cascadeVisualTheme("nocturne", scheme, preset);
             const fg = resolveColorValue(tokens, "var(--foreground)");
@@ -462,7 +463,7 @@ for (const scheme of SCHEMES) {
         }
     });
 
-    Deno.test(`nocturne ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
+    test(`nocturne ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
         const tokens = cascadeVisualTheme("nocturne", scheme, "orange", true);
         const fg = resolveColorValue(tokens, "var(--foreground)");
         const muted = resolveColorValue(tokens, "var(--muted)");
@@ -490,7 +491,7 @@ for (const scheme of SCHEMES) {
         }
     });
 
-    Deno.test(`retro ${scheme}: --foreground, --muted, --retro-ink-border, and 7 handheld accents hold WCAG AA (4.5:1)`, () => {
+    test(`retro ${scheme}: --foreground, --muted, --retro-ink-border, and 7 handheld accents hold WCAG AA (4.5:1)`, () => {
         for (const preset of VIVID_PRESETS) {
             const tokens = cascadeVisualTheme("retro", scheme, preset);
             const fg = resolveColorValue(tokens, "var(--foreground)");
@@ -583,7 +584,7 @@ for (const scheme of SCHEMES) {
         }
     });
 
-    Deno.test(`retro ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
+    test(`retro ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
         const tokens = cascadeVisualTheme("retro", scheme, "teal", true);
         const fg = resolveColorValue(tokens, "var(--foreground)");
         const muted = resolveColorValue(tokens, "var(--muted)");

@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Locator, Page } from "playwright";
 import { mockWebSearch, SUGGESTIONS_ROUTE } from "./helpers/fake-ai.ts";
@@ -97,7 +99,7 @@ async function documentTotals(page: Page, origin: string) {
     };
 }
 
-Deno.test("unified input keyboard, groups, capture, commands and availability #237", async (t) => {
+test("unified input keyboard, groups, capture, commands and availability #237", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
     const withModel = await harness.app.seedAskFixtureUser({
@@ -113,7 +115,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
             await mockWebSearch(guestContext, { requests: guestSuggestions });
             guest.on("request", (req) => guestRequests.push(req.url()));
 
-            await t.step("guests see only 网页 and 命令", async () => {
+            await runE2eStep("guests see only 网页 and 命令", async () => {
                 const search = await openAndQuery(
                     guest,
                     origin,
@@ -144,7 +146,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 );
             });
 
-            await t.step(
+            await runE2eStep(
                 "suggestions follow the interface language, default zh-CN",
                 async () => {
                     guestSuggestions.length = 0;
@@ -177,7 +179,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "guest Shift+Enter neither captures nor submits",
                 async () => {
                     const search = await openAndQuery(
@@ -204,7 +206,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
         },
     );
 
-    await t.step("coarse pointer options stay compact and comfortable", async () => {
+    await runE2eStep("coarse pointer options stay compact and comfortable", async () => {
         await harness.withPage(
             { hasTouch: true, viewport: { width: 390, height: 844 } },
             async (mobile, touch) => {
@@ -240,7 +242,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
             });
             const search = page.locator("#search-query");
 
-            await t.step(
+            await runE2eStep(
                 "signed-in groups: AI, 我的, 应用, 网页 with a polite count",
                 async () => {
                     await openAndQuery(page, origin, "灵感", /灵感网页/);
@@ -273,7 +275,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "Enter without a selection is always a default-engine search",
                 async () => {
                     for (const text of ["github", "/settings", "灵感"]) {
@@ -284,7 +286,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "Enter with a selection executes that item",
                 async () => {
                     await openAndQuery(page, origin, "灵感", /灵感网页/);
@@ -301,7 +303,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "Only a keyboard highlight draws the focus ring",
                 async () => {
                     await openAndQuery(page, origin, "灵感", /灵感网页/);
@@ -329,7 +331,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "Alt+Enter and the 问 AI row open the inline answer with the input",
                 async () => {
                     // Streaming itself is covered by inline-ai-answer; here only the hand-over.
@@ -376,7 +378,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 },
             );
 
-            await t.step("Mod+Enter submits in a new tab", async () => {
+            await runE2eStep("Mod+Enter submits in a new tab", async () => {
                 await openAndQuery(page, origin, "新标签页");
                 const popup = page.waitForEvent("popup");
                 await search.press("Control+Enter");
@@ -386,7 +388,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 await opened.close();
             });
 
-            await t.step("Tab keeps native focus movement", async () => {
+            await runE2eStep("Tab keeps native focus movement", async () => {
                 await openAndQuery(page, origin, "灵感", /灵感网页/);
                 await search.press("Tab");
                 assert(
@@ -394,7 +396,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 );
             });
 
-            await t.step(
+            await runE2eStep(
                 "Shift+Enter captures an unpinned note with 撤销 and 固定到首页",
                 async () => {
                     await openHome(page, origin);
@@ -439,7 +441,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 },
             );
 
-            await t.step("/ lists commands and executes them", async () => {
+            await runE2eStep("/ lists commands and executes them", async () => {
                 await openAndQuery(page, origin, "/");
                 assertEquals(await groupIds(page), ["commands"]);
                 const texts = await page.getByRole("option").allTextContents();
@@ -483,7 +485,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 }
             });
 
-            await t.step(
+            await runE2eStep(
                 "engine prefixes keep their explicit meaning",
                 async () => {
                     await openHome(page, origin);
@@ -500,7 +502,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 },
             );
 
-            await t.step("IME composition suppresses every key", async () => {
+            await runE2eStep("IME composition suppresses every key", async () => {
                 await openAndQuery(page, origin, "/");
                 const before = await documentTotals(page, origin);
                 const results = await search.evaluate((el) => {
@@ -577,7 +579,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 );
             });
 
-            await t.step(
+            await runE2eStep(
                 "Escape dismisses suggestions; notes leave home interactive and return focus",
                 async () => {
                     await openAndQuery(page, origin, "灵感", /灵感网页/);
@@ -604,7 +606,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "401 from personal search removes personal groups",
                 async () => {
                     await openHome(page, origin);
@@ -649,7 +651,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "no usable model hides the AI row and Alt+Enter is inert",
         async () => {
             await harness.withPage(
@@ -694,7 +696,7 @@ Deno.test("unified input keyboard, groups, capture, commands and availability #2
     );
 });
 
-Deno.test("focusing an empty search never opens suggestions", async () => {
+test("focusing an empty search never opens suggestions", async () => {
     await using harness = await openE2eHarness();
     const credentials = await harness.app.seedAskFixtureUser({
         username: "omnibox_focus",
@@ -740,7 +742,7 @@ Deno.test("focusing an empty search never opens suggestions", async () => {
     });
 });
 
-Deno.test("suggestions stay within short/landscape viewport and clear the dock", async () => {
+test("suggestions stay within short/landscape viewport and clear the dock", async () => {
     await using harness = await openE2eHarness();
     const credentials = await harness.app.seedAskFixtureUser({
         username: "omnibox_viewport",

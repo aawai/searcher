@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertNotStrictEquals } from "@std/assert";
 import type { AiModelDto } from "@shared/ai/types.ts";
 import { sortProviderModels } from "./ai-settings-models.ts";
@@ -29,7 +30,7 @@ function makeModel(
     };
 }
 
-Deno.test("sortProviderModels (user): places active default, then enabled, then disabled in original relative order", () => {
+test("sortProviderModels (user): places active default, then enabled, then disabled in original relative order", () => {
     const input: AiModelDto[] = [
         makeModel("disabled-a", { enabled: false, visibleToUsers: false }),
         makeModel("enabled-1"),
@@ -55,7 +56,7 @@ Deno.test("sortProviderModels (user): places active default, then enabled, then 
     assertEquals(input[0].id, "disabled-a");
 });
 
-Deno.test("sortProviderModels (system): ranks active default, usable, admin-enabled hidden, then disabled", () => {
+test("sortProviderModels (system): ranks active default, usable, admin-enabled hidden, then disabled", () => {
     const input: AiModelDto[] = [
         makeModel("sys-disabled-1", {
             enabled: false,

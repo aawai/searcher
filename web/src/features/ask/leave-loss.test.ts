@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     type AskLoss,
@@ -13,7 +14,7 @@ const NOTHING: AskLoss = {
     attachments: false,
 };
 
-Deno.test("switching keeps text drafts of history conversations but not attachments", () => {
+test("switching keeps text drafts of history conversations but not attachments", () => {
     assertEquals(
         needsConfirmation({ ...NOTHING, draft: true }, "switch"),
         false,
@@ -32,7 +33,7 @@ Deno.test("switching keeps text drafts of history conversations but not attachme
     );
 });
 
-Deno.test("closing and signing out lose every unsent draft", () => {
+test("closing and signing out lose every unsent draft", () => {
     for (const leave of ["close", "logout"] as const) {
         assertEquals(needsConfirmation(NOTHING, leave), false);
         assertEquals(
@@ -42,14 +43,14 @@ Deno.test("closing and signing out lose every unsent draft", () => {
     }
 });
 
-Deno.test("leaving the page warns for streams and unsent input only", () => {
+test("leaving the page warns for streams and unsent input only", () => {
     assertEquals(warnsOnUnload({ ...NOTHING, temporary: true }), false);
     assertEquals(warnsOnUnload({ ...NOTHING, streaming: true }), true);
     assertEquals(warnsOnUnload({ ...NOTHING, draft: true }), true);
     assertEquals(warnsOnUnload({ ...NOTHING, attachments: true }), true);
 });
 
-Deno.test("consequences distinguish kept history content from deleted temporary content", () => {
+test("consequences distinguish kept history content from deleted temporary content", () => {
     assertEquals(
         lossDescriptions({ ...NOTHING, streaming: true }, "close"),
         [

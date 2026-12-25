@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { AUDIT_ACTIONS } from "@shared/contracts.ts";
 import {
@@ -8,14 +9,14 @@ import {
     parseAuditActionFilter,
 } from "./admin-audit.ts";
 
-Deno.test("audit actions: the filter offers every recorded action exactly once", () => {
+test("audit actions: the filter offers every recorded action exactly once", () => {
     const offered = AUDIT_ACTION_GROUPS.flatMap((g) =>
         g.actions.map((a) => a.value)
     );
     assertEquals([...offered].sort(), [...AUDIT_ACTIONS].sort());
 });
 
-Deno.test("audit actions: unknown stored actions are not shown as their raw key", () => {
+test("audit actions: unknown stored actions are not shown as their raw key", () => {
     assertEquals(describeAuditAction("admin.backup.restore"), {
         label: "还原备份",
         danger: true,
@@ -28,7 +29,7 @@ Deno.test("audit actions: unknown stored actions are not shown as their raw key"
     assertEquals(parseAuditActionFilter("admin.legacy.thing"), "");
 });
 
-Deno.test("audit targets: system targets are named, users by handle with their id", () => {
+test("audit targets: system targets are named, users by handle with their id", () => {
     assertEquals(describeAuditTarget("system", "backup", null), {
         label: "备份",
         id: null,
@@ -42,7 +43,7 @@ Deno.test("audit targets: system targets are named, users by handle with their i
     );
 });
 
-Deno.test("audit metadata: localized values, columns already shown are omitted", () => {
+test("audit metadata: localized values, columns already shown are omitted", () => {
     assertEquals(
         describeAuditMetadata({
             username: "alice",

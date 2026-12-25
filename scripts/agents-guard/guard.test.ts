@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     checkGuide,
     checkLinks,
-    extractEnvNamesFromDenoTasks,
     extractEnvNamesFromDockerfile,
     extractEnvNamesFromDotEnv,
+    extractEnvNamesFromScripts,
     extractEnvNamesFromSource,
     isActiveDocPath,
     parseMarkdown,
@@ -30,7 +31,7 @@ function facts(overrides: Partial<RepoFacts> = {}): RepoFacts {
         },
         tasks: new Set(["dev", "test", "test:workspace"]),
         envNames: new Set(["APP_ORIGIN", "NODE_ENV"]),
-        pinnedDeno: [{ source: "Dockerfile", version: "2.9.7" }],
+        pinnedNode: [{ source: "Dockerfile", version: "26" }],
         anchorsOf: (path) =>
             Promise.resolve(
                 path === "docs/testing.md" ? ["测试", "准备"] : null,
@@ -44,7 +45,7 @@ const messages = async (markdown: string, overrides?: Partial<RepoFacts>) =>
         `${p.line}: ${p.message}`
     );
 
-Deno.test("stale repository paths are reported; braces, globs and non-paths are resolved or skipped", async () => {
+test("stale repository paths are reported; braces, globs and non-paths are resolved or skipped", async () => {
     assertEquals(
         await messages(
             [
@@ -61,22 +62,22 @@ Deno.test("stale repository paths are reported; braces, globs and non-paths are 
     );
 });
 
-Deno.test("deno task references must exist; a trailing * needs one matching task", async () => {
+test("pnpm run references must exist; a trailing * needs one matching script", async () => {
     assertEquals(
         await messages(
-            "`deno task dev` / `deno task test:*` / `deno task bench`\n\n```bash\ndeno task gone -- x\n```\n",
+            "`pnpm run dev` / `pnpm run test:*` / `pnpm run bench`\n\n```bash\npnpm run gone -- x\n```\n",
         ),
         [
-            "1: deno task not defined in deno.jsonc: bench",
-            "3: deno task not defined in deno.jsonc: gone",
+            "1: pnpm script not defined in package.json: bench",
+            "3: pnpm script not defined in package.json: gone",
         ],
     );
 });
 
-Deno.test("environment names from spans and assignments must be used by the repo", async () => {
+test("environment names from spans and assignments must be used by the repo", async () => {
     assertEquals(
         await messages(
-            "`APP_ORIGIN`、`NODE_ENV=production OLD_SECRET=x deno task dev`、`LEGACY_PORT`、`PORT`",
+            "`APP_ORIGIN`、`NODE_ENV=production OLD_SECRET=x pnpm run dev`、`LEGACY_PORT`、`PORT`",
         ),
         [
             "1: environment variable not used by the repo: OLD_SECRET",
@@ -85,14 +86,15 @@ Deno.test("environment names from spans and assignments must be used by the repo
     );
 });
 
-Deno.test("stated minimum Deno version must equal every pinned version", async () => {
-    assertEquals(await messages("使用 Deno 2.9.7+。"), []);
-    assertEquals(await messages("使用 Deno 2.9.6+。"), [
-        "1: Deno 2.9.6+ disagrees with Dockerfile (2.9.7)",
+test("stated minimum Node version must equal every pinned version", async () => {
+    assertEquals(await messages("使用 Node 26+。"), []);
+    assertEquals(await messages("使用 Node.js 26.11.1+。"), []);
+    assertEquals(await messages("使用 Node 24+。"), [
+        "1: Node 24+ disagrees with Dockerfile (26)",
     ]);
 });
 
-Deno.test("heading anchors follow GitHub slugs, including CJK, full-width punctuation and duplicates", () => {
+test("heading anchors follow GitHub slugs, including CJK, full-width punctuation and duplicates", () => {
     assertEquals(
         parseMarkdown(
             "# 仓库指南\n## Affected：保守的局部选择\n## `AGENTS.md` 自身维护\n## 示例\n## 示例\n```md\n# not a heading\n```\n",
@@ -107,7 +109,7 @@ Deno.test("heading anchors follow GitHub slugs, including CJK, full-width punctu
     );
 });
 
-Deno.test("links to missing files or anchors are reported; external and valid links pass", async () => {
+test("links to missing files or anchors are reported; external and valid links pass", async () => {
     assertEquals(
         await messages(
             [
@@ -137,7 +139,7 @@ Deno.test("links to missing files or anchors are reported; external and valid li
     );
 });
 
-Deno.test("isActiveDocPath includes active docs and excludes plans, audits and changelog", () => {
+test("isActiveDocPath includes active docs and excludes plans, audits and changelog", () => {
     assertEquals(isActiveDocPath("README.md"), true);
     assertEquals(isActiveDocPath("scripts/e2e/README.md"), true);
     assertEquals(isActiveDocPath("docs/frontend.md"), true);
@@ -147,7 +149,7 @@ Deno.test("isActiveDocPath includes active docs and excludes plans, audits and c
     assertEquals(isActiveDocPath("CHANGELOG.md"), false);
 });
 
-Deno.test("checkLinks catches broken anchor between active docs", async () => {
+test("checkLinks catches broken anchor between active docs", async () => {
     const links = parseMarkdown(
         "[底线](design/VISUAL_LANGUAGE.md#一底线)",
     ).links;
@@ -173,7 +175,7 @@ Deno.test("checkLinks catches broken anchor between active docs", async () => {
     );
 });
 
-Deno.test("env extraction recognizes Deno.env / process.env, .env.example, Dockerfile ENV, and deno.jsonc tasks while ignoring business constants", () => {
+test("env extraction recognizes Deno.env / process.env, .env.example, Dockerfile ENV, and package.json scripts while ignoring business constants", () => {
     const source = `
         const AUDIT_ACTION = "USER_LOGIN_SUCCESS";
         const MODE = "OPENAI_COMPATIBLE";
@@ -199,7 +201,7 @@ Deno.test("env extraction recognizes Deno.env / process.env, .env.example, Docke
     );
 
     const dockerfile = `
-        FROM denoland/deno:alpine-2.9.7 AS runtime
+        FROM node:26-alpine AS runtime
         ENV NODE_ENV=production \\
             PORT=34567 \\
             DATABASE_PATH=/app/data/searcher.sqlite
@@ -211,13 +213,13 @@ Deno.test("env extraction recognizes Deno.env / process.env, .env.example, Docke
         ["DATABASE_PATH", "LEGACY_FLAG", "NODE_ENV", "PORT"],
     );
 
-    const denoTasks = {
-        "dev:api": "ENCRYPTION_KEY=abc NODE_ENV=development deno run -A src/main.ts",
-        "build": { command: "CI=true deno run -A npm:vite build" },
-        "test": "deno test -A src",
+    const scripts = {
+        "dev:api": "ENCRYPTION_KEY=abc NODE_ENV=development node src/main.ts",
+        "build": { command: "CI=true vite build" },
+        "test": "vitest run",
     };
     assertEquals(
-        extractEnvNamesFromDenoTasks(denoTasks).sort(),
+        extractEnvNamesFromScripts(scripts).sort(),
         ["CI", "ENCRYPTION_KEY", "NODE_ENV"],
     );
 });

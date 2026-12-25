@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     APPEARANCE_PRESETS,
@@ -6,7 +7,7 @@ import {
     resolveActiveCustomWallpaperSlot,
 } from "./appearance-presets.ts";
 
-Deno.test("appearance presets are orthogonal to theme/shape/darkWallpaperMode and mutually exclusive", () => {
+test("appearance presets are orthogonal to theme/shape/darkWallpaperMode and mutually exclusive", () => {
     const [xuan, vivid, nocturne, retro] = APPEARANCE_PRESETS;
     assertEquals(APPEARANCE_PRESETS.length, 4);
     assertEquals(xuan.id, "xuan-ink");
@@ -120,7 +121,7 @@ Deno.test("appearance presets are orthogonal to theme/shape/darkWallpaperMode an
     );
 });
 
-Deno.test("appearance presets expose scheme-aware quadrant swatches", () => {
+test("appearance presets expose scheme-aware quadrant swatches", () => {
     const [xuan, vivid, nocturne, retro] = APPEARANCE_PRESETS;
     assertEquals(xuan.swatches.light.accent, "#25589B");
     assertEquals(xuan.swatches.dark.accent, "#78B1F2");
@@ -145,7 +146,7 @@ Deno.test("appearance presets expose scheme-aware quadrant swatches", () => {
     assertEquals(retro.swatches.dark.accent, "#4CE8D2");
 });
 
-Deno.test("applyAppearancePresetPatch preserves botanical species for flora presets and never touches theme/shape/wallpapers", () => {
+test("applyAppearancePresetPatch preserves botanical species for flora presets and never touches theme/shape/wallpapers", () => {
     const [xuan, vivid, nocturne, retro] = APPEARANCE_PRESETS;
 
     assertEquals(
@@ -217,7 +218,7 @@ Deno.test("applyAppearancePresetPatch preserves botanical species for flora pres
     }
 });
 
-Deno.test("resolveActiveCustomWallpaperSlot tracks rendered slot across themes and dark modes", () => {
+test("resolveActiveCustomWallpaperSlot tracks rendered slot across themes and dark modes", () => {
     assertEquals(
         resolveActiveCustomWallpaperSlot({
             scheme: "light",

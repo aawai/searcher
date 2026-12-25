@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import type { PreferencesDto } from "@shared/contracts.ts";
 import { SystemSettingsStore } from "../system/settings-store.ts";
@@ -8,7 +9,7 @@ import {
     withTestApp,
 } from "../../testing/helpers.ts";
 
-Deno.test("settings-enforcement: registration gating & custom default engine/theme/target", async () => {
+test("settings-enforcement: registration gating & custom default engine/theme/target", async () => {
     const settings = new SystemSettingsStore(":memory:");
     await withTestApp(async (ctx) => {
         const checkRegStatus = async (expected: boolean) => {

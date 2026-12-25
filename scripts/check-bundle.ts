@@ -81,7 +81,7 @@ function loadManifest(
     throw new Error(
         `Vite manifest not found at ${
             candidates.join(" or ")
-        }. Did you run 'deno task build'?`,
+        }. Did you run 'pnpm run build'?`,
     );
 }
 
@@ -105,7 +105,7 @@ function getFileMetric(distDir: string, relativeFile: string): FileMetric {
     return { path: relativeFile, rawBytes, gzipBytes };
 }
 
-export function checkBundle(rootDir = Deno.cwd()): {
+export function checkBundle(rootDir = process.cwd()): {
     success: boolean;
     errors: string[];
 } {
@@ -451,7 +451,7 @@ export function checkBundle(rootDir = Deno.cwd()): {
         for (const module of chunk.modules) {
             if (!module.renderedLength) continue;
             const framework = module.id.match(
-                /\.deno\/((?:@milkdown\+|prosemirror-)[^/@]+)@([^/]+)/,
+                /(?:\.pnpm|\.deno)\/((?:@milkdown\+|prosemirror-)[^/@]+)@([^/_]+)/,
             );
             if (framework) {
                 const versions = frameworkVersions.get(framework[1]) ??
@@ -658,6 +658,6 @@ export function checkBundle(rootDir = Deno.cwd()): {
 if (import.meta.main) {
     const result = checkBundle();
     if (!result.success) {
-        Deno.exit(1);
+        process.exit(1);
     }
 }

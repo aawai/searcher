@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { withMounted } from "../../testing/react.ts";
 
@@ -23,7 +24,7 @@ async function loadSelectors() {
     };
 }
 
-Deno.test("ConflictDialog: side-by-side panels, collapsed manual merge by default, and primary copy CTA", () =>
+test("ConflictDialog: side-by-side panels, collapsed manual merge by default, and primary copy CTA", () =>
     withMounted(async ({ document, render, actFlush, mustQuery }) => {
         const { ConflictDialog, EscapeLayerProvider, Textarea } =
             await loadSelectors();
@@ -97,7 +98,7 @@ Deno.test("ConflictDialog: side-by-side panels, collapsed manual merge by defaul
         );
     }));
 
-Deno.test("ModelSelector: marks the selected model with radio menuitem state when opened", () =>
+test("ModelSelector: marks the selected model with radio menuitem state when opened", () =>
     withMounted(async ({ document, render, actFlush, mustQuery }) => {
         const { EscapeLayerProvider, ModelSelector } = await loadSelectors();
 
@@ -133,7 +134,7 @@ Deno.test("ModelSelector: marks the selected model with radio menuitem state whe
         assertEquals(radioItems[1].getAttribute("aria-checked"), "true");
     }));
 
-Deno.test("EngineSelector: differentiates reachability failure beyond color and exposes tooltip metadata", () =>
+test("EngineSelector: differentiates reachability failure beyond color and exposes tooltip metadata", () =>
     withMounted(async ({ render, actFlush, mustQuery }) => {
         const { EngineSelector, EscapeLayerProvider } = await loadSelectors();
 
@@ -169,7 +170,7 @@ Deno.test("EngineSelector: differentiates reachability failure beyond color and 
         assertEquals(failedIndicator.querySelector("svg") !== null, true);
     }));
 
-Deno.test("BotanicalSceneChoices: renders 6 specimen SVG tiles, reflects selection, and notifies hover preview", () =>
+test("BotanicalSceneChoices: renders 6 specimen SVG tiles, reflects selection, and notifies hover preview", () =>
     withMounted(async ({ document, render, actFlush, mustQuery }) => {
         const { BotanicalSceneChoices } = await loadSelectors();
         const selectedCalls: string[] = [];

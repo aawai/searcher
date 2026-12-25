@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { formatMentionedNotesMessage } from "./NoteMentionPicker.tsx";
 import {
@@ -5,7 +6,7 @@ import {
     parseReferencedNotesMessage,
 } from "./referenced-notes.ts";
 
-Deno.test("referenced-notes: parses protocol header, preserves Markdown --- dividers, and round-trips losslessly", () => {
+test("referenced-notes: parses protocol header, preserves Markdown --- dividers, and round-trips losslessly", () => {
     const original = formatMentionedNotesMessage(
         [
             {
@@ -64,7 +65,7 @@ Deno.test("referenced-notes: parses protocol header, preserves Markdown --- divi
     assertEquals(buildReferencedNotesMessage([], "  纯文本追问  "), "纯文本追问");
 });
 
-Deno.test("referenced-notes: never strips ordinary messages that mention <referenced_notes>", () => {
+test("referenced-notes: never strips ordinary messages that mention <referenced_notes>", () => {
     const samples = [
         "普通问题，没有任何引用",
         "请问 <referenced_notes>\n[引用笔记 1] 示例\n正文\n</referenced_notes> 是什么协议？",
@@ -82,7 +83,7 @@ Deno.test("referenced-notes: never strips ordinary messages that mention <refere
     }
 });
 
-Deno.test("referenced-notes: handles note-only payload without trailing question", () => {
+test("referenced-notes: handles note-only payload without trailing question", () => {
     const onlyNotes = formatMentionedNotesMessage(
         [{ id: "n1", title: "会议纪要", body: "要点一", truncated: false }],
         "",

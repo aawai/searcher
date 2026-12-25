@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import { errors, type Locator, type Page } from "playwright";
 import {
@@ -18,7 +20,7 @@ const isFocused = (locator: Locator) =>
 const titleInput = (scope: Page | Locator) =>
     scope.locator('[data-notes-field="title"]');
 
-Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", async () => {
+test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", async () => {
     await using harness = await openE2eHarness();
     const user = await harness.app.seedAskFixtureUser();
     const { page } = await harness.newPage({
@@ -133,7 +135,7 @@ Deno.test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", asy
     );
 });
 
-Deno.test("Documents focus boundaries, IME composition and leave flush contracts", async (t) => {
+test("Documents focus boundaries, IME composition and leave flush contracts", async () => {
     await using harness = await openE2eHarness();
     const credentials = await harness.app.seedAskFixtureUser({
         username: "doc_focus_user",
@@ -185,7 +187,7 @@ Deno.test("Documents focus boundaries, IME composition and leave flush contracts
         }
     });
 
-    await t.step(
+    await runE2eStep(
         "clean focus navigation within editor never triggers PATCH",
         async () => {
             const countBefore = writes.length;
@@ -202,7 +204,7 @@ Deno.test("Documents focus boundaries, IME composition and leave flush contracts
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "leaving editor with dirty title flushes exactly once via PATCH",
         async () => {
             const countBefore = writes.length;
@@ -219,7 +221,7 @@ Deno.test("Documents focus boundaries, IME composition and leave flush contracts
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "IME composition on title blocks autosave until committed",
         async () => {
             const countBefore = writes.length;

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { withMounted } from "../../testing/react.ts";
@@ -52,7 +53,7 @@ function mockRect(
     });
 }
 
-Deno.test("EditorTableToolbar: wide host shows alignment buttons directly on the toolbar", () =>
+test("EditorTableToolbar: wide host shows alignment buttons directly on the toolbar", () =>
     withMounted(async ({ host, render }) => {
         const portalHost = document.createElement("div");
         const clipEl = document.createElement("div");
@@ -80,7 +81,7 @@ Deno.test("EditorTableToolbar: wide host shows alignment buttons directly on the
         assert(toolbar.querySelector('button[aria-label="右对齐"]'));
     }));
 
-Deno.test("EditorTableToolbar: narrow host folds alignment into overflow menu, keeps merge visible, and stays below clipRect.top", () =>
+test("EditorTableToolbar: narrow host folds alignment into overflow menu, keeps merge visible, and stays below clipRect.top", () =>
     withMounted(async ({ host, render, actFlush }) => {
         const portalHost = document.createElement("div");
         const clipEl = document.createElement("div");
@@ -163,7 +164,7 @@ Deno.test("EditorTableToolbar: narrow host folds alignment into overflow menu, k
         assertEquals(commands, ["alignRight"]);
     }));
 
-Deno.test("EditorTableToolbar: prevents focus loss only for primary mouse pointerdown, not touch scrolling", () =>
+test("EditorTableToolbar: prevents focus loss only for primary mouse pointerdown, not touch scrolling", () =>
     withMounted(async ({ host, render }) => {
         const portalHost = document.createElement("div");
         mockRect(portalHost, { top: 0, left: 0, width: 800, height: 600 });

@@ -26,7 +26,7 @@ export interface RectBox {
  * Playwright's 30s default; waits that pass their own `timeout` keep it.
  */
 function triageTimeout(): number | null {
-    const value = Deno.env.get("E2E_TIMEOUT_MS");
+    const value = process.env.E2E_TIMEOUT_MS;
     if (value === undefined) return null;
     const ms = Number(value);
     if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(ms)) {

@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import {
     openNoteRows,
@@ -41,7 +44,7 @@ async function openTrackedPage(harness: E2eHarness) {
     };
 }
 
-Deno.test("production browser network isolation: editor runtime lazy boundary contracts", async (t) => {
+test("production browser network isolation: editor runtime lazy boundary contracts", async () => {
     const manifest = await readProductionManifest();
     const entryKey = Object.keys(manifest).find((k) => manifest[k].isEntry);
     assert(entryKey, "Manifest must contain an application entry chunk.");
@@ -53,7 +56,7 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
     assert(editorVendorChunk, "Manifest must contain editor-vendor chunk.");
 
     const report = JSON.parse(
-        await Deno.readTextFile("web/dist/bundle-report.json"),
+        await readFile("web/dist/bundle-report.json", "utf8"),
     ) as Record<string, { modules: Array<{ id: string }> }>;
     const sharedRuntimeChunk = Object.entries(report).find(([, chunk]) =>
         chunk.modules.some((m) =>
@@ -88,7 +91,7 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
     });
     const { origin } = harness;
 
-    await t.step(
+    await runE2eStep(
         "Scenario 1: Anonymous Home visit never requests editor-vendor or runtime",
         async () => {
             await using tracked = await openTrackedPage(harness);
@@ -108,7 +111,7 @@ Deno.test("production browser network isolation: editor runtime lazy boundary co
     );
 
     // Document summaries may load vendor code, but do not instantiate the runtime.
-    await t.step(
+    await runE2eStep(
         "Scenario 2: Home stays vendor-cold; Documents root stays runtime-cold; Live loads on demand and Source does not reload",
         async () => {
             await using tracked = await openTrackedPage(harness);

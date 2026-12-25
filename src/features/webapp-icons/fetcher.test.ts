@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import {
     extractCandidateIconsFromHtml,
@@ -5,7 +6,7 @@ import {
     fetchWithSafeLimit,
 } from "./fetcher.ts";
 
-Deno.test("extractCandidateIconsFromHtml respects priority: apple-touch-icon -> manifest -> link rel=icon -> favicon.ico", () => {
+test("extractCandidateIconsFromHtml respects priority: apple-touch-icon -> manifest -> link rel=icon -> favicon.ico", () => {
     const html = `
         <!DOCTYPE html>
         <html>
@@ -36,7 +37,7 @@ Deno.test("extractCandidateIconsFromHtml respects priority: apple-touch-icon -> 
     );
 });
 
-Deno.test("apple touch icon chooses 180px before smaller HTML candidates", () => {
+test("apple touch icon chooses 180px before smaller HTML candidates", () => {
     const icons = extractCandidateIconsFromHtml(
         '<link rel="apple-touch-icon" sizes="57x57" href="/small.png"><link rel="apple-touch-icon" sizes="180x180" href="/large.png">',
         "https://example.com",
@@ -44,7 +45,7 @@ Deno.test("apple touch icon chooses 180px before smaller HTML candidates", () =>
     assertEquals(icons[0].url, "https://example.com/large.png");
 });
 
-Deno.test("website quick add derives a readable title from remote HTML without markup", () => {
+test("website quick add derives a readable title from remote HTML without markup", () => {
     assertEquals(
         extractSiteNameFromHtml(
             "<head><title>  Example &amp; Docs  </title></head>",
@@ -58,7 +59,7 @@ Deno.test("website quick add derives a readable title from remote HTML without m
     assertEquals(extractSiteNameFromHtml("<body>No title</body>"), null);
 });
 
-Deno.test("icon fetch rejects redirects when maxRedirects=0 and stops oversized streams before buffering the response", async () => {
+test("icon fetch rejects redirects when maxRedirects=0 and stops oversized streams before buffering the response", async () => {
     let redirect: RequestRedirect | undefined;
     let cancelled = false;
     let reads = 0;
@@ -94,7 +95,7 @@ Deno.test("icon fetch rejects redirects when maxRedirects=0 and stops oversized 
     assertEquals(reads >= 2, true);
 });
 
-Deno.test("icon fetch follows safe redirects, blocks SSRF targets, and enforces maxRedirects", async () => {
+test("icon fetch follows safe redirects, blocks SSRF targets, and enforces maxRedirects", async () => {
     const safeFetch = ((input: string | URL | Request) => {
         const url = String(input);
         if (url === "https://example.com/start") {
@@ -161,7 +162,7 @@ Deno.test("icon fetch follows safe redirects, blocks SSRF targets, and enforces 
     );
 });
 
-Deno.test("link rel=icon prefers SVG and larger dimensions over 16px icons", () => {
+test("link rel=icon prefers SVG and larger dimensions over 16px icons", () => {
     const html = `
         <link rel="icon" sizes="16x16" href="/tiny.png">
         <link rel="icon" sizes="192x192" href="/large.png">

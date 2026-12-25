@@ -39,7 +39,7 @@ const noteFixtures = [
 
 /** Seeds only the three named visual-fixture accounts; never grants admin access. */
 export async function seedMockUsers(dbPath?: string, passwordInput?: string) {
-    const password = passwordInput || Deno.env.get("MOCK_USER_PASSWORD");
+    const password = passwordInput || process.env.MOCK_USER_PASSWORD;
     if (!password) {
         throw new Error(
             "MOCK_USER_PASSWORD environment variable or passwordInput parameter is required",
@@ -48,7 +48,7 @@ export async function seedMockUsers(dbPath?: string, passwordInput?: string) {
     const vault = new CryptoVault({ passwordIterations: 600_000 });
     const passwordHash = await vault.passwords.hash(password);
     const store = openDatabase(
-        dbPath || Deno.env.get("DATABASE_PATH") || "./data/searcher.sqlite",
+        dbPath || process.env.DATABASE_PATH || "./data/searcher.sqlite",
     );
     try {
         await migrateDatabase(store);

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
 import { STATUS_CODE } from "@std/http";
 import { eq, sql } from "drizzle-orm";
@@ -36,7 +37,7 @@ import {
 } from "./service.ts";
 import { withAuthTestApp } from "./test-app.ts";
 
-Deno.test("auth security: multiple configured origins accept same-site requests with protocol-appropriate cookies", async () => {
+test("auth security: multiple configured origins accept same-site requests with protocol-appropriate cookies", async () => {
     const httpsOrigin = "https://search.example.com";
     await withAuthTestApp(
         async ({ app }) => {
@@ -124,7 +125,7 @@ Deno.test("auth security: multiple configured origins accept same-site requests 
     );
 });
 
-Deno.test("auth contract: register, me, logout lifecycle with session cookie", async () => {
+test("auth contract: register, me, logout lifecycle with session cookie", async () => {
     await withAuthTestApp(async ({ request, ok, registerUser }) => {
         const alice = await registerUser("alice_contract", {
             displayName: "Alice Contract",
@@ -153,7 +154,7 @@ Deno.test("auth contract: register, me, logout lifecycle with session cookie", a
     });
 });
 
-Deno.test("auth contract: registration enforces password length boundaries", async () => {
+test("auth contract: registration enforces password length boundaries", async () => {
     await withAuthTestApp(async ({ request }) => {
         for (
             const [length, expected] of [
@@ -180,7 +181,7 @@ Deno.test("auth contract: registration enforces password length boundaries", asy
     });
 });
 
-Deno.test("auth contract: unauthenticated requests to protected endpoints return 401 envelope", async () => {
+test("auth contract: unauthenticated requests to protected endpoints return 401 envelope", async () => {
     await withAuthTestApp(async ({ request }) => {
         const body = await expectEnvelope<never>(
             await request("/api/auth/me"),
@@ -191,7 +192,7 @@ Deno.test("auth contract: unauthenticated requests to protected endpoints return
     });
 });
 
-Deno.test("auth contract: account password change increments authVersion and revokes old sessions", async () => {
+test("auth contract: account password change increments authVersion and revokes old sessions", async () => {
     await withAuthTestApp(async ({ request, registerUser }) => {
         const bob = await registerUser("bob_contract", {
             displayName: "Bob Contract",
@@ -231,7 +232,7 @@ Deno.test("auth contract: account password change increments authVersion and rev
     });
 });
 
-Deno.test("auth security: Origin and Content-Type checks on mutating endpoints", async () => {
+test("auth security: Origin and Content-Type checks on mutating endpoints", async () => {
     await withAuthTestApp(async ({ request }) => {
         const payload = {
             username: "evil_csrf",
@@ -265,7 +266,7 @@ Deno.test("auth security: Origin and Content-Type checks on mutating endpoints",
     });
 });
 
-Deno.test("auth security: login returns 429 after 10 attempts on one account without affecting others", async () => {
+test("auth security: login returns 429 after 10 attempts on one account without affecting others", async () => {
     await withAuthTestApp(async ({ request }) => {
         const login = (username: string) =>
             request("/api/auth/login", {
@@ -289,7 +290,7 @@ Deno.test("auth security: login returns 429 after 10 attempts on one account wit
     });
 });
 
-Deno.test("auth security: optimistic authVersion check prevents stale password overwrite", async () => {
+test("auth security: optimistic authVersion check prevents stale password overwrite", async () => {
     await withAuthTestApp(async ({ store, auth, request, registerUser }) => {
         const carol = await registerUser("carol_race", {
             displayName: "Carol Race",
@@ -320,7 +321,7 @@ Deno.test("auth security: optimistic authVersion check prevents stale password o
     });
 });
 
-Deno.test("auth spec §14: register/login with optional unique email, login by username or email", async () => {
+test("auth spec §14: register/login with optional unique email, login by username or email", async () => {
     await withAuthTestApp(async ({ request, ok, registerUser }) => {
         await registerUser("david_spec14", {
             email: "david@example.com",
@@ -372,7 +373,7 @@ Deno.test("auth spec §14: register/login with optional unique email, login by u
     });
 });
 
-Deno.test("auth spec §14: remember-me session duration (7 vs 30 days) and device listing/revocation", async () => {
+test("auth spec §14: remember-me session duration (7 vs 30 days) and device listing/revocation", async () => {
     await withAuthTestApp(async ({ request, ok, registerUser }) => {
         await registerUser("eve_devices", { displayName: "Eve Devices" });
 
@@ -436,7 +437,7 @@ Deno.test("auth spec §14: remember-me session duration (7 vs 30 days) and devic
     });
 });
 
-Deno.test("Auth Session Probe: returns 200 with null for guests and user when signed in", async () => {
+test("Auth Session Probe: returns 200 with null for guests and user when signed in", async () => {
     await withAuthTestApp(async ({ request, registerUser }) => {
         const guest = await expectEnvelope<{ user: UserDto | null }>(
             await request("/api/auth/session"),
@@ -464,7 +465,7 @@ Deno.test("Auth Session Probe: returns 200 with null for guests and user when si
     });
 });
 
-Deno.test("auth contract: PATCH /api/account preserves omitted email, clears email with null or empty string, and rejects invalid email", async () => {
+test("auth contract: PATCH /api/account preserves omitted email, clears email with null or empty string, and rejects invalid email", async () => {
     await withAuthTestApp(async ({ request, ok, registerUser }) => {
         const { token } = await registerUser("email_clear_user", {
             email: "initial@example.com",
@@ -523,7 +524,7 @@ Deno.test("auth contract: PATCH /api/account preserves omitted email, clears ema
     });
 });
 
-Deno.test("auth contract: register rejects invalid initialPreferences values", async () => {
+test("auth contract: register rejects invalid initialPreferences values", async () => {
     await withAuthTestApp(async ({ request }) => {
         for (
             const initialPreferences of [
@@ -548,7 +549,7 @@ Deno.test("auth contract: register rejects invalid initialPreferences values", a
     });
 });
 
-Deno.test("auth contract: register accepts nocturne and retro initialPreferences.visualStyle", async () => {
+test("auth contract: register accepts nocturne and retro initialPreferences.visualStyle", async () => {
     await withAuthTestApp(async ({ store, request }) => {
         for (const [idx, visualStyle] of (["nocturne", "retro"] as const).entries()) {
             const regRes = await request("/api/auth/register", {
@@ -571,7 +572,7 @@ Deno.test("auth contract: register accepts nocturne and retro initialPreferences
     });
 });
 
-Deno.test("auth security: concurrent password change or disable during login returns uniform 400 with no cookie or session", async () => {
+test("auth security: concurrent password change or disable during login returns uniform 400 with no cookie or session", async () => {
     await withAuthTestApp(async ({ store, auth, request, registerUser }) => {
         const reg = await registerUser("login_race_user");
         const origVerify = auth.verifyPassword.bind(auth);
@@ -616,7 +617,7 @@ Deno.test("auth security: concurrent password change or disable during login ret
     });
 });
 
-Deno.test("auth security: listUserSessions excludes sessions with stale authVersion", async () => {
+test("auth security: listUserSessions excludes sessions with stale authVersion", async () => {
     await withAuthTestApp(async ({ store, auth, registerUser }) => {
         const reg = await registerUser("stale_session_list");
         // Insert a stale authVersion=1 session, then bump user.authVersion to 2 and insert a fresh session.
@@ -666,7 +667,7 @@ function spyStoreRead(store: DatabaseStore) {
     return state;
 }
 
-Deno.test("auth session cache: slim SELECT, 10s TTL hit/expiry, shallow copy isolation, and expiresAt cap", async () => {
+test("auth session cache: slim SELECT, 10s TTL hit/expiry, shallow copy isolation, and expiresAt cap", async () => {
     const store = await createTestStore();
     try {
         let clock = 1_000_000;
@@ -749,7 +750,7 @@ Deno.test("auth session cache: slim SELECT, 10s TTL hit/expiry, shallow copy iso
     }
 });
 
-Deno.test("auth session cache: cache hit throttles async lastActiveAt updates cleanly", async () => {
+test("auth session cache: cache hit throttles async lastActiveAt updates cleanly", async () => {
     const store = await createTestStore();
     try {
         let clock = 0;
@@ -822,7 +823,7 @@ Deno.test("auth session cache: cache hit throttles async lastActiveAt updates cl
     }
 });
 
-Deno.test("auth session cache: bounded LRU evicts least-recently-used entry at SESSION_CACHE_MAX_ENTRIES", async () => {
+test("auth session cache: bounded LRU evicts least-recently-used entry at SESSION_CACHE_MAX_ENTRIES", async () => {
     const store = await createTestStore();
     try {
         const clock = 10_000;
@@ -888,7 +889,7 @@ Deno.test("auth session cache: bounded LRU evicts least-recently-used entry at S
     }
 });
 
-Deno.test("auth session cache: revocation methods, clear/role invalidation, and in-flight epoch guard", async () => {
+test("auth session cache: revocation methods, clear/role invalidation, and in-flight epoch guard", async () => {
     const store = await createTestStore();
     try {
         const clock = 50_000;
@@ -1012,7 +1013,7 @@ Deno.test("auth session cache: revocation methods, clear/role invalidation, and 
     }
 });
 
-Deno.test("auth session cache: HTTP mutations invalidate cached sessions immediately (profile, avatar, password, admin actions)", async () => {
+test("auth session cache: HTTP mutations invalidate cached sessions immediately (profile, avatar, password, admin actions)", async () => {
     const store = await createTestStore();
     try {
         // Freeze clock so cache never expires via TTL during this test.

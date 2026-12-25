@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
 import { withMounted } from "../../testing/react.ts";
@@ -9,7 +10,7 @@ import {
 import { BotanicalIllustration } from "./botanical.tsx";
 import { RetroPixelIllustration } from "./retro-pixel.tsx";
 
-Deno.test("BotanicalIllustration: renders all 8 scenarios and legacy alias in botanical etching style without AppState", () => {
+test("BotanicalIllustration: renders all 8 scenarios and legacy alias in botanical etching style without AppState", () => {
     for (const name of [...ILLUSTRATION_NAMES, "auth-or-error"] as const) {
         const html = ReactDOMServer.renderToString(
             <BotanicalIllustration
@@ -32,7 +33,7 @@ Deno.test("BotanicalIllustration: renders all 8 scenarios and legacy alias in bo
     }
 });
 
-Deno.test("BotanicalIllustration: includes interactive hooks for not-found, no-results, and empty-documents", () => {
+test("BotanicalIllustration: includes interactive hooks for not-found, no-results, and empty-documents", () => {
     const notFoundHtml = ReactDOMServer.renderToString(
         <BotanicalIllustration name="not-found" />,
     );
@@ -50,7 +51,7 @@ Deno.test("BotanicalIllustration: includes interactive hooks for not-found, no-r
     assertEquals(docsHtml.includes("ill-literati-seal"), true);
 });
 
-Deno.test("Illustration: renders zero-CLS botanical placeholder while lazy chunk loads", () => {
+test("Illustration: renders zero-CLS botanical placeholder while lazy chunk loads", () => {
     const html = ReactDOMServer.renderToString(
         <Illustration name="empty-documents" />,
     );
@@ -62,7 +63,7 @@ Deno.test("Illustration: renders zero-CLS botanical placeholder while lazy chunk
     assertEquals(html.includes("system-illustration"), true);
 });
 
-Deno.test("Illustration: isIllustrationName validates 8 standard names and legacy alias", () => {
+test("Illustration: isIllustrationName validates 8 standard names and legacy alias", () => {
     for (const name of ILLUSTRATION_NAMES) {
         assertEquals(isIllustrationName(name), true);
     }
@@ -70,7 +71,7 @@ Deno.test("Illustration: isIllustrationName validates 8 standard names and legac
     assertEquals(isIllustrationName("unknown-scene"), false);
 });
 
-Deno.test("RetroPixelIllustration: renders all 8 scenarios and legacy alias with crispEdges pixel geometry", () => {
+test("RetroPixelIllustration: renders all 8 scenarios and legacy alias with crispEdges pixel geometry", () => {
     for (const name of [...ILLUSTRATION_NAMES, "auth-or-error"] as const) {
         const html = ReactDOMServer.renderToString(
             <RetroPixelIllustration
@@ -90,7 +91,7 @@ Deno.test("RetroPixelIllustration: renders all 8 scenarios and legacy alias with
     }
 });
 
-Deno.test("Illustration: switches between botanical and retro-pixel when data-visual-style toggles", async () => {
+test("Illustration: switches between botanical and retro-pixel when data-visual-style toggles", async () => {
     await withMounted(async ({ document, host, render, actFlush }) => {
         const waitForStyle = async (
             expected: "botanical" | "retro-pixel",

@@ -1,8 +1,16 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { assertEquals, assertRejects } from "@std/assert";
+import { test } from "vitest";
+
+const execFileAsync = promisify(execFile);
 import { collectAffectedPaths } from "./affected.ts";
 import { expandExecutionShards, selectAffected, suiteFiles } from "./suites.ts";
 
-Deno.test("affected: empty paths select no tests", () => {
+test("affected: empty paths select no tests", () => {
     assertEquals(selectAffected([]), {
         paths: [],
         suites: [],
@@ -11,7 +19,7 @@ Deno.test("affected: empty paths select no tests", () => {
     });
 });
 
-Deno.test("affected: changelog alone skips E2E, mixed changes retain their selection", () => {
+test("affected: changelog alone skips E2E, mixed changes retain their selection", () => {
     const only = selectAffected(["CHANGELOG.md"]);
     assertEquals(only.suites, []);
     assertEquals(only.files, []);
@@ -23,7 +31,7 @@ Deno.test("affected: changelog alone skips E2E, mixed changes retain their selec
     );
 });
 
-Deno.test("affected: documentation paths skip E2E without hiding other changes", () => {
+test("affected: documentation paths skip E2E without hiding other changes", () => {
     const docs = [
         "README.md",
         "AGENTS.md",
@@ -61,7 +69,7 @@ Deno.test("affected: documentation paths skip E2E without hiding other changes",
     }
 });
 
-Deno.test("affected: reports every unknown or shared path despite exempt documentation", () => {
+test("affected: reports every unknown or shared path despite exempt documentation", () => {
     const selection = selectAffected([
         "CHANGELOG.md",
         "web/src/features/library/Library.tsx",
@@ -77,13 +85,13 @@ Deno.test("affected: reports every unknown or shared path despite exempt documen
     );
 });
 
-Deno.test("affected: unknown and shared paths override narrow matches", () => {
+test("affected: unknown and shared paths override narrow matches", () => {
     for (
         const shared of [
             "unknown.txt",
             "web/src/components/Button.tsx",
             "web/src/design-system/themes/vivid.css",
-            "deno.jsonc",
+            "package.json",
             "web/e2e/helpers/library.ts",
         ]
     ) {
@@ -96,7 +104,7 @@ Deno.test("affected: unknown and shared paths override narrow matches", () => {
     }
 });
 
-Deno.test("affected: library includes documents and other known consumers without duplicate files", () => {
+test("affected: library includes documents and other known consumers without duplicate files", () => {
     const paths = [
         "web/src/features/library/model.ts",
         "web/src/features/documents/view.tsx",
@@ -108,7 +116,7 @@ Deno.test("affected: library includes documents and other known consumers withou
     assertEquals(selection, selectAffected([...paths, paths[0]].reverse()));
 });
 
-Deno.test("affected: explicit changed E2E files select containing suites", () => {
+test("affected: explicit changed E2E files select containing suites", () => {
     const selection = selectAffected([
         "web/e2e/documents-focus.test.ts",
         "web/e2e/auth.test.ts",
@@ -121,7 +129,7 @@ Deno.test("affected: explicit changed E2E files select containing suites", () =>
     assertEquals(selectAffected(["web/e2e/new-test.test.ts"]).suites, ["full"]);
 });
 
-Deno.test("affected: document partitions still select the complete documents domain", () => {
+test("affected: document partitions still select the complete documents domain", () => {
     for (const suite of ["documents-a", "documents-b"] as const) {
         const selection = selectAffected(suiteFiles(suite));
         assertEquals(selection.suites, ["documents"]);
@@ -129,21 +137,13 @@ Deno.test("affected: document partitions still select the complete documents dom
     }
 });
 
-Deno.test("affected: git intake includes committed, staged, unstaged, renamed, deleted and nonignored untracked paths", async () => {
-    const cwd = await Deno.makeTempDir({ prefix: "e2e-affected-" });
+test("affected: git intake includes committed, staged, unstaged, renamed, deleted and nonignored untracked paths", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "e2e-affected-"));
     async function git(...args: string[]): Promise<void> {
-        const result = await new Deno.Command("git", {
-            cwd,
-            args,
-            stdout: "piped",
-            stderr: "piped",
-        }).output();
-        if (!result.success) {
-            throw new Error(new TextDecoder().decode(result.stderr));
-        }
+        await execFileAsync("git", args, { cwd });
     }
     const write = (name: string, content: string) =>
-        Deno.writeTextFile(`${cwd}/${name}`, content);
+        writeFile(`${cwd}/${name}`, content, "utf8");
     try {
         await git("init", "--quiet");
         await git("config", "user.email", "fixture@example.invalid");
@@ -170,7 +170,7 @@ Deno.test("affected: git intake includes committed, staged, unstaged, renamed, d
         await git("add", ".");
         await git("commit", "--quiet", "-m", "branch change");
         await git("mv", "old\tname.txt", "new\nname.txt");
-        await Deno.remove(`${cwd}/deleted.txt`);
+        await rm(`${cwd}/deleted.txt`);
         await write("staged.txt", "staged change");
         await git("add", "staged.txt");
         await write("unstaged.txt", "unstaged change");
@@ -196,11 +196,11 @@ Deno.test("affected: git intake includes committed, staged, unstaged, renamed, d
             "--base <git-ref>",
         );
     } finally {
-        await Deno.remove(cwd, { recursive: true });
+        await rm(cwd, { recursive: true, force: true });
     }
 });
 
-Deno.test("expandExecutionShards: expands workspace, documents, full and deduplicates", () => {
+test("expandExecutionShards: expands workspace, documents, full and deduplicates", () => {
     assertEquals(expandExecutionShards([]), []);
     assertEquals(expandExecutionShards(["routing"]), ["routing"]);
     assertEquals(expandExecutionShards(["workspace", "documents", "routing"]), [

@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import { Hono } from "hono";
 import { HTTPException as HonoHTTPException } from "hono/http-exception";
 import type { Context, MiddlewareHandler } from "hono";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import { BadRequest } from "@internal/http/error.ts";
 import { query, validator } from "@internal/validator/mod.ts";
 import { Routes } from "./routes.ts";
@@ -42,7 +43,7 @@ async function assertAll404(app: Hono<DefaultVariables>, paths: string[]) {
     }
 }
 
-Deno.test("Routes 按访问策略挂载认证中间件", async () => {
+test("Routes 按访问策略挂载认证中间件", async () => {
     const { app, routes } = createRoutesApp();
     const auth: MiddlewareHandler<DefaultVariables> = async (c, next) => {
         c.header("x-authenticated", "yes");
@@ -63,7 +64,7 @@ Deno.test("Routes 按访问策略挂载认证中间件", async () => {
     assertEquals(await priv.text(), "private");
 });
 
-Deno.test("Routes 挂载后禁止继续注册", () => {
+test("Routes 挂载后禁止继续注册", () => {
     const { app, routes } = createRoutesApp();
     routes.get("/private", (c) => c.text("private"));
     routes.mount(app, [noopAuth]);
@@ -74,7 +75,7 @@ Deno.test("Routes 挂载后禁止继续注册", () => {
     );
 });
 
-Deno.test("Routes 在挂载时拒绝重复的 method 和 path", () => {
+test("Routes 在挂载时拒绝重复的 method 和 path", () => {
     const { app, routes } = createRoutesApp();
     routes.public.get("/duplicate", (c) => c.text("first"));
     routes.public.get("/duplicate", (c) => c.text("second"));
@@ -85,7 +86,7 @@ Deno.test("Routes 在挂载时拒绝重复的 method 和 path", () => {
     );
 });
 
-Deno.test("Routes 重复路由校验失败时不挂载任何路由", async () => {
+test("Routes 重复路由校验失败时不挂载任何路由", async () => {
     const { app, routes } = createRoutesApp();
     routes.public.get("/a", (c) => c.text("before"));
     routes.public.get("/b", (c) => c.text("first"));
@@ -95,7 +96,7 @@ Deno.test("Routes 重复路由校验失败时不挂载任何路由", async () =>
     await assertAll404(app, ["/a", "/b", "/c"]);
 });
 
-Deno.test("Routes 挂载后禁止重复 mount", () => {
+test("Routes 挂载后禁止重复 mount", () => {
     const { app, routes } = createRoutesApp();
     routes.get("/private", (c) => c.text("private"));
     routes.mount(app, [noopAuth]);
@@ -106,7 +107,7 @@ Deno.test("Routes 挂载后禁止重复 mount", () => {
     );
 });
 
-Deno.test("Routes 挂载 protected 路由时缺失 authMiddleware 抛错", () => {
+test("Routes 挂载 protected 路由时缺失 authMiddleware 抛错", () => {
     const { app, routes } = createRoutesApp();
     routes.get("/private", (c) => c.text("private"));
     assertThrows(
@@ -116,7 +117,7 @@ Deno.test("Routes 挂载 protected 路由时缺失 authMiddleware 抛错", () =>
     );
 });
 
-Deno.test("Routes 在挂载时拒绝同 path 下 ALL 与具体 Method 冲突", () => {
+test("Routes 在挂载时拒绝同 path 下 ALL 与具体 Method 冲突", () => {
     const { app, routes } = createRoutesApp();
     routes.public.all("/resource", (c) => c.text("all"));
     routes.public.get("/resource", (c) => c.text("get"));
@@ -127,7 +128,7 @@ Deno.test("Routes 在挂载时拒绝同 path 下 ALL 与具体 Method 冲突", (
     );
 });
 
-Deno.test("Routes 冲突路由校验失败时不挂载任何路由", async () => {
+test("Routes 冲突路由校验失败时不挂载任何路由", async () => {
     const { app, routes } = createRoutesApp();
     routes.public.get("/a", (c) => c.text("before"));
     routes.public.all("/b", (c) => c.text("all"));
@@ -141,7 +142,7 @@ Deno.test("Routes 冲突路由校验失败时不挂载任何路由", async () =>
     await assertAll404(app, ["/a", "/b", "/c"]);
 });
 
-Deno.test("Routes 注册时自动包装普通 handler，并交给全局 errorResponse", async () => {
+test("Routes 注册时自动包装普通 handler，并交给全局 errorResponse", async () => {
     const { app, routes } = createRoutesApp(true);
     routes.public.get("/error", () => {
         throw new BadRequest("invalid parameter");
@@ -166,7 +167,7 @@ Deno.test("Routes 注册时自动包装普通 handler，并交给全局 errorRes
     });
 });
 
-Deno.test("Routes 将 Hono 与普通异常交给全局 error handler", async () => {
+test("Routes 将 Hono 与普通异常交给全局 error handler", async () => {
     const { app, routes } = createRoutesApp(true);
     routes.public.get("/forbidden", () => {
         throw new HonoHTTPException(403, { message: "forbidden" });
@@ -193,7 +194,7 @@ Deno.test("Routes 将 Hono 与普通异常交给全局 error handler", async () 
     });
 });
 
-Deno.test("Routes 将 Handler 异常交给应用级 error handler", async () => {
+test("Routes 将 Handler 异常交给应用级 error handler", async () => {
     const { app, routes } = createRoutesApp();
     app.onError((_error, c) => c.text("handled globally", 500));
     routes.public.get("/global-error", () => {
@@ -206,7 +207,7 @@ Deno.test("Routes 将 Handler 异常交给应用级 error handler", async () => 
     assertEquals(await res.text(), "handled globally");
 });
 
-Deno.test("Routes 支持前置路由中间件与 Validator 及普通 Handler 组合", async () => {
+test("Routes 支持前置路由中间件与 Validator 及普通 Handler 组合", async () => {
     const { app, routes } = createRoutesApp();
     app.use(responseMiddleware);
     const customMw: MiddlewareHandler<DefaultVariables> = async (c, next) => {
@@ -234,7 +235,7 @@ Deno.test("Routes 支持前置路由中间件与 Validator 及普通 Handler 组
     });
 });
 
-Deno.test("Routes 在挂载前拒绝 public /users/:id 与 protected /users/admin 跨 access 重叠", () => {
+test("Routes 在挂载前拒绝 public /users/:id 与 protected /users/admin 跨 access 重叠", () => {
     const { app, routes } = createRoutesApp();
     routes.public.get("/users/:id", (c) => c.text("public user"));
     routes.get("/users/admin", (c) => c.text("protected admin"));
@@ -245,7 +246,7 @@ Deno.test("Routes 在挂载前拒绝 public /users/:id 与 protected /users/admi
     );
 });
 
-Deno.test("Routes 跨 access 重叠校验失败时原子拒绝挂载（无部分挂载）", async () => {
+test("Routes 跨 access 重叠校验失败时原子拒绝挂载（无部分挂载）", async () => {
     const { app, routes } = createRoutesApp();
     routes.public.get("/a", (c) => c.text("public a"));
     routes.public.get("/users/:id", (c) => c.text("public user"));
@@ -259,7 +260,7 @@ Deno.test("Routes 跨 access 重叠校验失败时原子拒绝挂载（无部分
     await assertAll404(app, ["/a", "/users/123", "/users/admin", "/z"]);
 });
 
-Deno.test("Routes 允许合法的非相交跨 access 路由共存并成功挂载", async () => {
+test("Routes 允许合法的非相交跨 access 路由共存并成功挂载", async () => {
     const { app, routes } = createRoutesApp();
     routes.public.get("/users", (c) => c.text("public users list"));
     routes.get("/orders/:id", (c) => c.text("protected order"));
@@ -275,7 +276,7 @@ Deno.test("Routes 允许合法的非相交跨 access 路由共存并成功挂载
     await assertText(app, "/resource", "create resource", { method: "POST" });
 });
 
-Deno.test("Routes 按照特异度排序：普通 static 优于 param 优于 wildcard", async () => {
+test("Routes 按照特异度排序：普通 static 优于 param 优于 wildcard", async () => {
     const { app, routes } = createRoutesApp();
     // 故意以颠倒的顺序注册：wildcard -> param -> static
     routes.public.get("/api/*", (c) => c.text("wildcard"));
@@ -290,7 +291,7 @@ Deno.test("Routes 按照特异度排序：普通 static 优于 param 优于 wild
     await assertText(app, "/api/other", "wildcard");
 });
 
-Deno.test("Routes 挂载前拒绝同 access 无法可靠定序的复杂歧义路由", () => {
+test("Routes 挂载前拒绝同 access 无法可靠定序的复杂歧义路由", () => {
     for (
         const [first, second, message] of [
             [
@@ -317,7 +318,7 @@ Deno.test("Routes 挂载前拒绝同 access 无法可靠定序的复杂歧义路
     }
 });
 
-Deno.test("Routes 歧义路由拒绝时原子保证零挂载", async () => {
+test("Routes 歧义路由拒绝时原子保证零挂载", async () => {
     const { app, routes } = createRoutesApp();
     routes.public.get("/health", (c) => c.text("ok"));
     routes.public.get("/users/:id", (c) => c.text("id"));

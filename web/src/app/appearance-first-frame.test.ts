@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { Window } from "happy-dom";
 import { deriveWallpaperAccent } from "../design-system/wallpaper-accent.ts";
@@ -55,7 +56,7 @@ const DEFAULT_GUEST_FRAME = {
     tabIcon: "editorial",
 };
 
-Deno.test("First frame: each owner paints its own snapshot and the last confirmed owner is chosen", () => {
+test("First frame: each owner paints its own snapshot and the last confirmed owner is chosen", () => {
     const storage = new MemoryStorage();
     writeFirstFrame(
         storage,
@@ -105,7 +106,7 @@ Deno.test("First frame: each owner paints its own snapshot and the last confirme
     assertEquals(readFirstFrameOwner(storage), null);
 });
 
-Deno.test("First frame: corrupt, missing or unwritable storage falls back to the default appearance", () => {
+test("First frame: corrupt, missing or unwritable storage falls back to the default appearance", () => {
     const storage = new MemoryStorage();
     storage.items.set("first-frame:owner", "{");
     storage.items.set(
@@ -122,7 +123,7 @@ Deno.test("First frame: corrupt, missing or unwritable storage falls back to the
     assertEquals(readFirstFrameOwner(storage), null);
 });
 
-Deno.test("First frame: compact wallpaper accent persists per owner (<350B), survives unrelated updates, and clears cleanly", () => {
+test("First frame: compact wallpaper accent persists per owner (<350B), survives unrelated updates, and clears cleanly", () => {
     const storage = new MemoryStorage();
     const pixels = {
         width: 4,
@@ -176,7 +177,7 @@ Deno.test("First frame: compact wallpaper accent persists per owner (<350B), sur
     assertEquals(readFirstFrame(storage, "user-a").wallpaperAccent, undefined);
 });
 
-Deno.test("First frame: applyStoredFirstFrame paints --wallpaper-accent* synchronously before first frame and ignores legacy/invalid caches", () => {
+test("First frame: applyStoredFirstFrame paints --wallpaper-accent* synchronously before first frame and ignores legacy/invalid caches", () => {
     const storage = new MemoryStorage();
     const sample: FirstFrameWallpaperAccent = {
         l: ["#a61c46", "#8c1539", "#720e2c", "#ffffff", "#660d28"],
@@ -305,7 +306,7 @@ Deno.test("First frame: applyStoredFirstFrame paints --wallpaper-accent* synchro
     }
 });
 
-Deno.test("First frame user: allowlists display fields, rejects invalid payloads, and clears with owner reset", () => {
+test("First frame user: allowlists display fields, rejects invalid payloads, and clears with owner reset", () => {
     const storage = new MemoryStorage();
     const polluted = {
         id: "user-1",
@@ -409,7 +410,7 @@ Deno.test("First frame user: allowlists display fields, rejects invalid payloads
     assertEquals(readFirstFrameUser(storage), null);
 });
 
-Deno.test("First frame: applyStyleAttributes handles four styles, data-visual-opaque, and high-contrast orthogonality", () => {
+test("First frame: applyStyleAttributes handles four styles, data-visual-opaque, and high-contrast orthogonality", () => {
     const win = new Window();
     try {
         const doc = win.document as unknown as Document;
@@ -458,7 +459,7 @@ Deno.test("First frame: applyStyleAttributes handles four styles, data-visual-op
     }
 });
 
-Deno.test("First frame: applyStoredFirstFrame writes theme-color matching nocturne and retro before paint", () => {
+test("First frame: applyStoredFirstFrame writes theme-color matching nocturne and retro before paint", () => {
     const win = new Window();
     const prevStorage = globalThis.localStorage;
     const prevMatchMedia = globalThis.matchMedia;

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { act, useState } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
@@ -8,7 +9,7 @@ import {
     useNavigationGuard,
 } from "./navigation-guards.tsx";
 
-Deno.test("navigation guards preserve the original destination until every owner approves", async () => {
+test("navigation guards preserve the original destination until every owner approves", async () => {
     await withMounted(async (ctx) => {
         let additionalGuard = false;
         function Owner({ name }: { name: string }) {

@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { withTestApp } from "../../testing/helpers.ts";
 import { SystemSettingsStore } from "../system/settings-store.ts";
 import { WebAppIconService } from "../webapp-icons/service.ts";
 import type { WebAppDto } from "./service.ts";
 
-Deno.test("webapp icon backfill preserves manual edits and never blocks creation", async () => {
+test("webapp icon backfill preserves manual edits and never blocks creation", async () => {
     let finishFetch: (() => void) | undefined;
     let fetchStarted: (() => void) | undefined;
     let failFetch = false;

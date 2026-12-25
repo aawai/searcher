@@ -75,22 +75,24 @@ function SortableTile({
         transition: getSortableTransition(),
     });
     const isFolderDropTarget = Boolean(
-        tile.type === "folder" && isOver && activeDragId &&
-            !activeDragId.startsWith("folder:"),
+        tile.type === "folder" &&
+        isOver &&
+        activeDragId &&
+        !activeDragId.startsWith("folder:"),
     );
     const dragListeners = managing
         ? {
-            ...listeners,
-            onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
-                const step = ARROW_STEPS[event.key];
-                if (!isDragging && step) {
-                    event.preventDefault();
-                    onMoveByKey?.(tile.id, step);
-                    return;
-                }
-                listeners?.onKeyDown?.(event);
-            },
-        }
+              ...listeners,
+              onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
+                  const step = ARROW_STEPS[event.key];
+                  if (!isDragging && step) {
+                      event.preventDefault();
+                      onMoveByKey?.(tile.id, step);
+                      return;
+                  }
+                  listeners?.onKeyDown?.(event);
+              },
+          }
         : undefined;
     const className = `launcher-tile relative min-w-0 min-h-0 size-full${
         managing ? " is-managing" : ""
@@ -104,39 +106,39 @@ function SortableTile({
     const tileRender = (
         <div ref={setNodeRef} data-tile-id={tile.id} style={motionStyle} />
     );
-    return tile.type === "app"
-        ? (
-            <AppTile
-                app={tile.app}
-                groups={groups}
-                managing={managing}
-                actions={actions}
-                reorder={onMoveByKey
+    return tile.type === "app" ? (
+        <AppTile
+            app={tile.app}
+            groups={groups}
+            managing={managing}
+            actions={actions}
+            reorder={
+                onMoveByKey
                     ? {
-                        canMoveUp: index > 0,
-                        canMoveDown: index < count - 1,
-                        move: (direction) => onMoveByKey(tile.id, direction),
-                    }
-                    : undefined}
-                dragAttributes={managing ? attributes : undefined}
-                dragListeners={dragListeners}
-                isDragging={isDragging}
-                tileRender={tileRender}
-                tileClassName={className}
-            />
-        )
-        : (
-            <FolderTile
-                tile={tile}
-                managing={managing}
-                actions={actions}
-                dragAttributes={managing ? attributes : undefined}
-                dragListeners={dragListeners}
-                isFolderDropTarget={isFolderDropTarget}
-                tileRender={tileRender}
-                tileClassName={className}
-            />
-        );
+                          canMoveUp: index > 0,
+                          canMoveDown: index < count - 1,
+                          move: (direction) => onMoveByKey(tile.id, direction),
+                      }
+                    : undefined
+            }
+            dragAttributes={managing ? attributes : undefined}
+            dragListeners={dragListeners}
+            isDragging={isDragging}
+            tileRender={tileRender}
+            tileClassName={className}
+        />
+    ) : (
+        <FolderTile
+            tile={tile}
+            managing={managing}
+            actions={actions}
+            dragAttributes={managing ? attributes : undefined}
+            dragListeners={dragListeners}
+            isFolderDropTarget={isFolderDropTarget}
+            tileRender={tileRender}
+            tileClassName={className}
+        />
+    );
 }
 
 const ARROW_STEPS: Record<string, -1 | 1> = {
@@ -171,8 +173,12 @@ function droppedOnCenter(
     if (!translated) return false;
     const x = translated.left + translated.width / 2;
     const y = translated.top + translated.height / 2;
-    return x >= target.left && x <= target.right &&
-        y >= target.top && y <= target.bottom;
+    return (
+        x >= target.left &&
+        x <= target.right &&
+        y >= target.top &&
+        y <= target.bottom
+    );
 }
 
 function LauncherDndShell({
@@ -210,15 +216,18 @@ function LauncherDndShell({
         const fromTile = tiles.find((tile) => tile.id === from.id);
         const overTile = tiles.find((tile) => tile.id === over.id);
         if (
-            fromTile?.type === "app" && overTile?.type === "folder" &&
+            fromTile?.type === "app" &&
+            overTile?.type === "folder" &&
             onDropOnFolder
         ) {
             onDropOnFolder(fromTile.app, overTile.group.id);
             return;
         }
         if (
-            fromTile?.type === "app" && overTile?.type === "app" &&
-            onDropOnApp && droppedOnCenter(event, over.rect)
+            fromTile?.type === "app" &&
+            overTile?.type === "app" &&
+            onDropOnApp &&
+            droppedOnCenter(event, over.rect)
         ) {
             onDropOnApp(fromTile.app, overTile.app);
             return;
@@ -250,37 +259,33 @@ function LauncherDndShell({
                             : "z-[var(--elevation-drag)]"
                     }`}
                 >
-                    {active && managing
-                        ? (
-                            <div
-                                className={`launcher-overlay launcher-overlay--${overlayVariant}${
-                                    active.type === "folder" &&
-                                        active.group.folderSize === "large"
-                                        ? " launcher-overlay--large"
-                                        : ""
-                                }`}
-                                data-labels={actions.showAppLabels
-                                    ? undefined
-                                    : "hidden"}
-                            >
-                                {active.type === "app"
-                                    ? (
-                                        <WebAppIcon
-                                            app={active.app}
-                                            onOpen={actions.onOpen}
-                                            showLabel={actions.showAppLabels}
-                                        />
-                                    )
-                                    : (
-                                        <FolderTile
-                                            tile={active}
-                                            managing={false}
-                                            actions={actions}
-                                        />
-                                    )}
-                            </div>
-                        )
-                        : null}
+                    {active && managing ? (
+                        <div
+                            className={`launcher-overlay launcher-overlay--${overlayVariant}${
+                                active.type === "folder" &&
+                                active.group.folderSize === "large"
+                                    ? " launcher-overlay--large"
+                                    : ""
+                            }`}
+                            data-labels={
+                                actions.showAppLabels ? undefined : "hidden"
+                            }
+                        >
+                            {active.type === "app" ? (
+                                <WebAppIcon
+                                    app={active.app}
+                                    onOpen={actions.onOpen}
+                                    showLabel={actions.showAppLabels}
+                                />
+                            ) : (
+                                <FolderTile
+                                    tile={active}
+                                    managing={false}
+                                    actions={actions}
+                                />
+                            )}
+                        </div>
+                    ) : null}
                 </DragOverlay>,
                 document.body,
             )}

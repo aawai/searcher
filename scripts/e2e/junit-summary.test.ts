@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { summarizeJunit, triageAdvice } from "./junit-summary.ts";
 
@@ -7,7 +8,7 @@ const failed = (name: string, time: number) =>
 const passed = (name: string, time: number) =>
     `<testcase name="${name}" classname="./a.test.ts" time="${time}"></testcase>`;
 
-Deno.test("only failed cases that lasted a full timeout count as timeout-like", () => {
+test("only failed cases that lasted a full timeout count as timeout-like", () => {
     const xml = `<testsuites>${passed("ok", 31)}${failed("quick", 0.3)}` +
         `${failed("waited", 30.02)}${failed("waited-too", 31.5)}</testsuites>`;
     const summary = summarizeJunit(xml, null);
@@ -17,7 +18,7 @@ Deno.test("only failed cases that lasted a full timeout count as timeout-like", 
     assertEquals(summarizeJunit(failed("t", 5.1), 5000).timeoutLike, 1);
 });
 
-Deno.test("advice appears only for untimed runs with many timeout-like failures", () => {
+test("advice appears only for untimed runs with many timeout-like failures", () => {
     const many = {
         failed: 9,
         timeoutLike: 7,

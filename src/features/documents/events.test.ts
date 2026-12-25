@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { DocumentUpdatedEvent } from "../../shared/documents.ts";
 import { DocumentsEvents, MAX_SSE_PER_USER } from "./events.ts";
@@ -10,7 +11,7 @@ function makeEvent(documentId: string, version = 1): DocumentUpdatedEvent {
     };
 }
 
-Deno.test("DocumentsEvents: removes failing listener on emit and clears empty bucket", () => {
+test("DocumentsEvents: removes failing listener on emit and clears empty bucket", () => {
     const events = new DocumentsEvents();
     const received: string[] = [];
     let failCalls = 0;
@@ -49,7 +50,7 @@ Deno.test("DocumentsEvents: removes failing listener on emit and clears empty bu
     assertEquals(soloCalls, 1);
 });
 
-Deno.test("DocumentsEvents: evicts oldest listener when per-user limit is exceeded", () => {
+test("DocumentsEvents: evicts oldest listener when per-user limit is exceeded", () => {
     assertEquals(MAX_SSE_PER_USER, 10);
     const events = new DocumentsEvents(3);
     const evicted: number[] = [];

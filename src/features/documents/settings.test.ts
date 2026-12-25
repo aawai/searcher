@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertObjectMatch, assertRejects } from "@std/assert";
 import { eq } from "drizzle-orm";
 import { documents, documentSettings } from "../../db/schema.ts";
@@ -23,7 +24,7 @@ function uniformSettings(
 
 const BASE = uniformSettings(20);
 
-Deno.test("settings: owner active 404 guard (missing, foreign user, soft deleted)", async () => {
+test("settings: owner active 404 guard (missing, foreign user, soft deleted)", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1", "user-2"]);
     await insertTestDoc(ctx.store, { id: "doc-active", userId: "user-1" });
@@ -54,7 +55,7 @@ Deno.test("settings: owner active 404 guard (missing, foreign user, soft deleted
     }
 });
 
-Deno.test("settings: lazy insertion of defaults on get and persistent update upsert", async () => {
+test("settings: lazy insertion of defaults on get and persistent update upsert", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, { id: "doc-1", userId: "user-1" });
@@ -86,7 +87,7 @@ Deno.test("settings: lazy insertion of defaults on get and persistent update ups
     assertEquals(await service.get("user-1", "doc-1"), updated);
 });
 
-Deno.test("settings: update upserts if row does not exist prior to update", async () => {
+test("settings: update upserts if row does not exist prior to update", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, { id: "doc-new", userId: "user-1" });
@@ -106,7 +107,7 @@ Deno.test("settings: update upserts if row does not exist prior to update", asyn
     assertEquals((await service.get("user-1", "doc-new")).paperSize, "letter");
 });
 
-Deno.test("settings: strict input validation (paperSize, orientation, margin 5..50 boundaries)", async () => {
+test("settings: strict input validation (paperSize, orientation, margin 5..50 boundaries)", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, { id: "doc-val", userId: "user-1" });
@@ -146,7 +147,7 @@ Deno.test("settings: strict input validation (paperSize, orientation, margin 5..
     assertEquals(upper.marginTopMm, 50);
 });
 
-Deno.test("settings: permanent document deletion cascades to documentSettings", async () => {
+test("settings: permanent document deletion cascades to documentSettings", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, { id: "doc-cascade", userId: "user-1" });

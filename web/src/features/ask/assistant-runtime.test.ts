@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals, assertNotStrictEquals, assertStrictEquals } from "@std/assert";
 import { MessageConversionCache } from "./assistant-runtime.tsx";
 import { convertAiMessageToThreadMessageLike } from "./assistant-message-adapter.ts";
 import { makeAiMessage } from "./test-helpers.ts";
 import type { AskMessageDto } from "./types.ts";
 
-Deno.test("MessageConversionCache reuses completed messages during streaming and prunes removed entries", () => {
+test("MessageConversionCache reuses completed messages during streaming and prunes removed entries", () => {
     let convertCalls = 0;
     const cache = new MessageConversionCache((msg) => {
         convertCalls += 1;

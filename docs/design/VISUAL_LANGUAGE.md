@@ -32,7 +32,7 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
   - **独立/稀疏控件**（顶栏图标、搜索提交/引擎键、窗口标题栏键、AI 历史/发送/重试键等）：视觉 `30–36px` + 四向 `::after` 隐形热区 `>= 44×44px`（WCAG 2.5.5 AAA）。
   - **横向密排控件组**（Segmented、Tabs、Swatch、编辑器格式工具栏、消息操作栏）：水平视觉 `32–36px`（高于 WCAG 2.5.8 AA `24px`，`inset-inline: 0` 避免抢点）+ 纵向 `::after` 隐形热区 `>= 44px`（滚动容器需留足 `padding-block` 防止裁切）。
   - **不可挂 `::after` 的原生输入与紧贴竖排行**：单行 `<input>` 统一 `min-height: 36px`；竖排 `.menu-item` 统一 `40px`；文档树行 `38px`。
-- **防回潮守卫**：业务 CSS 的 `@media (pointer: coarse)` 仅处理交互可见性差异（如取消 hover 隐藏），不散写常规控件高度；`deno task check:ui` 会自动拦截 `touch-hit-visual-bloat` 与 `touch-font-on-non-input` 违规。
+- **防回潮守卫**：业务 CSS 的 `@media (pointer: coarse)` 仅处理交互可见性差异（如取消 hover 隐藏），不散写常规控件高度；`pnpm run check:ui` 会自动拦截 `touch-hit-visual-bloat` 与 `touch-font-on-non-input` 违规。
 - **字号策略**：`[data-slot="select-trigger"]` 等 `<button>` 类控件全平台保持 `14px`；仅在 `@supports (-webkit-touch-callout: none)` 内对原生文本输入保留 `16px`（`--font-input-touch-size`）防止 iOS Safari 聚焦自动缩放。
 
 ## 三、默认设计参考（非强制）
@@ -107,4 +107,4 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
   | **代码块与阅读面** | 纯中性（0% 混色） | 纯中性底 + `2px` 硬框 + 辅墨语言角标 | 纯中性暖井 + 上下三线框；`Noto Serif SC 600` 标题、无衬线正文 | 纯中性冷井 + `2px` 内凹框；全站统一 `12/24px` 整数倍 `Fusion Pixel SC`（正文 `1.9` 行高），代码块等宽 | 实色高对比中性 + 实体边框 |
 - **组件复用建议**：常规交互控件优先复用 `web/src/components/ui/`（ui-sdk primitives）与 `web/src/components/searcher/`（语义组件），避免重复实现基础弹窗、菜单、开关或表单逻辑。
 - **响应式断点**：`web/src/design-system/breakpoints.ts` 提供默认的窄/小/中/宽四档断点常量（`640` / `768` / `1024`）及指针能力媒体查询。
-- **代码卫生门禁**：`deno task check:ui` 执行防 bug、强调色边界与移动端密度卫生检查（`undefined-css-token`、`native-destructive-confirm`、`native-form-control`、`touch-hit-visual-bloat`、`touch-font-on-non-input`、`accent-on-neutral-surface`、`accent-raw-mix`、`semantic-accent-mismatch`）。
+- **代码卫生门禁**：`pnpm run check:ui` 执行防 bug、强调色边界与移动端密度卫生检查（`undefined-css-token`、`native-destructive-confirm`、`native-form-control`、`touch-hit-visual-bloat`、`touch-font-on-non-input`、`accent-on-neutral-surface`、`accent-raw-mix`、`semantic-accent-mismatch`）。

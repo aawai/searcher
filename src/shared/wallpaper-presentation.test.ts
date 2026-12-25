@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     DEFAULT_WALLPAPER_PRESENTATION,
@@ -11,7 +12,7 @@ import {
     wallpaperPresentation,
 } from "./wallpaper-presentation.ts";
 
-Deno.test("wallpaper-presentation: normalizeWallpaperPresentation handles valid and fallback inputs", () => {
+test("wallpaper-presentation: normalizeWallpaperPresentation handles valid and fallback inputs", () => {
     const valid: WallpaperPresentation = {
         composition: { focalX: 0.2, focalY: 0.8 },
     };
@@ -41,7 +42,7 @@ Deno.test("wallpaper-presentation: normalizeWallpaperPresentation handles valid 
     );
 });
 
-Deno.test("wallpaper-presentation: migrateLegacyWallpaperPresentation keeps composition and drops mask/readability", () => {
+test("wallpaper-presentation: migrateLegacyWallpaperPresentation keeps composition and drops mask/readability", () => {
     assertEquals(
         migrateLegacyWallpaperPresentation({ wallpaperMask: 0.42 }),
         DEFAULT_WALLPAPER_PRESENTATION,
@@ -55,7 +56,7 @@ Deno.test("wallpaper-presentation: migrateLegacyWallpaperPresentation keeps comp
     );
 });
 
-Deno.test("wallpaper-presentation: migration idempotence", () => {
+test("wallpaper-presentation: migration idempotence", () => {
     const migrated = migrateLegacyWallpaperPresentation({
         composition: { focalX: 0.4, focalY: 0.6 },
     });
@@ -64,7 +65,7 @@ Deno.test("wallpaper-presentation: migration idempotence", () => {
     assertEquals(normalizeWallpaperPresentation(normalized), normalized);
 });
 
-Deno.test("wallpaper-presentation: wallpaperPresentation lookup and defaults", () => {
+test("wallpaper-presentation: wallpaperPresentation lookup and defaults", () => {
     const records: Record<string, WallpaperPresentation> = {
         "https://images.example.com/photo.jpg": {
             composition: { focalX: 0.1, focalY: 0.9 },
@@ -92,7 +93,7 @@ Deno.test("wallpaper-presentation: wallpaperPresentation lookup and defaults", (
     }
 });
 
-Deno.test("wallpaper-presentation: normalizeWallpaperPresentations migration and retention", () => {
+test("wallpaper-presentation: normalizeWallpaperPresentations migration and retention", () => {
     const newRecords = {
         "https://images.example.com/a.jpg": {
             composition: { focalX: 0.3, focalY: 0.7 },
@@ -167,7 +168,7 @@ Deno.test("wallpaper-presentation: normalizeWallpaperPresentations migration and
     );
 });
 
-Deno.test("wallpaper-presentation: touchWallpaperPresentation and purgeWallpaperPresentation", () => {
+test("wallpaper-presentation: touchWallpaperPresentation and purgeWallpaperPresentation", () => {
     const records: Record<string, WallpaperPresentation> = {
         "https://example.com/a.jpg": { ...DEFAULT_WALLPAPER_PRESENTATION },
         "https://example.com/b.jpg": { ...DEFAULT_WALLPAPER_PRESENTATION },

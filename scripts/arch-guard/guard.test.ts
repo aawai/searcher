@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     checkCssCascadeImportOrder,
@@ -11,7 +12,7 @@ import {
     checkNoUnsanitizedMarkdownOrInnerHtml,
 } from "./guard.ts";
 
-Deno.test("no-drizzle-get: flags db/tx .get() chains and ignores Hono c.get() and Map.get()", () => {
+test("no-drizzle-get: flags db/tx .get() chains and ignores Hono c.get() and Map.get()", () => {
     const bad = `
         async function load(db: Db, tx: Tx, c: Context, m: Map<string, number>) {
             const u = c.get("user");
@@ -27,7 +28,7 @@ Deno.test("no-drizzle-get: flags db/tx .get() chains and ignores Hono c.get() an
     assertEquals(violations.every((v) => v.rule === "no-drizzle-get"), true);
 });
 
-Deno.test("no-unsafe-in-store-run: flags nested store.run, fetch, and password hashing inside run()", () => {
+test("no-unsafe-in-store-run: flags nested store.run, fetch, and password hashing inside run()", () => {
     const bad = `
         async function work(store: DatabaseStore) {
             await store.run(async (db) => {
@@ -50,7 +51,7 @@ Deno.test("no-unsafe-in-store-run: flags nested store.run, fetch, and password h
     );
 });
 
-Deno.test("no-module-mutable-let: flags top-level let and allows function-local let and top-level const", () => {
+test("no-module-mutable-let: flags top-level let and allows function-local let and top-level const", () => {
     const bad = `
         const OK = 1;
         let badGlobal = 0;
@@ -71,7 +72,7 @@ Deno.test("no-module-mutable-let: flags top-level let and allows function-local 
     );
 });
 
-Deno.test("feature-route-registration: verifies export and registration in src/app.ts", () => {
+test("feature-route-registration: verifies export and registration in src/app.ts", () => {
     const routes = [
         {
             file: "src/features/a/a.route.ts",
@@ -101,7 +102,7 @@ Deno.test("feature-route-registration: verifies export and registration in src/a
     assertEquals(violations[1].file, "src/features/c/c.route.ts");
 });
 
-Deno.test("no-raw-c-json-in-routes: flags c.json() and allows c.success() / c.fail()", () => {
+test("no-raw-c-json-in-routes: flags c.json() and allows c.success() / c.fail()", () => {
     const code = `
         export function registerDemoRoutes(routes: Routes) {
             routes.get("/api/ok", (c) => c.success({ ok: true }));
@@ -117,7 +118,7 @@ Deno.test("no-raw-c-json-in-routes: flags c.json() and allows c.success() / c.fa
     assertEquals(violations[0].rule, "no-raw-c-json-in-routes");
 });
 
-Deno.test("no-unsanitized-markdown-or-innerhtml: flags dangerouslySetInnerHTML and unsanitized react-markdown", () => {
+test("no-unsanitized-markdown-or-innerhtml: flags dangerouslySetInnerHTML and unsanitized react-markdown", () => {
     const badMd = `
         import ReactMarkdown from "react-markdown";
         export function View() {
@@ -146,7 +147,7 @@ Deno.test("no-unsanitized-markdown-or-innerhtml: flags dangerouslySetInnerHTML a
     );
 });
 
-Deno.test("no-hardcoded-matchmedia-px: flags numeric px matchMedia outside breakpoints.ts", () => {
+test("no-hardcoded-matchmedia-px: flags numeric px matchMedia outside breakpoints.ts", () => {
     const bad = `
         export function isNarrow() {
             return window.matchMedia("(max-width: 767px)").matches;
@@ -176,7 +177,7 @@ Deno.test("no-hardcoded-matchmedia-px: flags numeric px matchMedia outside break
     );
 });
 
-Deno.test("css-cascade-import-order: enforces home-layouts -> global -> launcher order", () => {
+test("css-cascade-import-order: enforces home-layouts -> global -> launcher order", () => {
     const good = `
         import "./features/home-layouts/home-layouts.css";
         import "./styles/global.css";
@@ -195,7 +196,7 @@ Deno.test("css-cascade-import-order: enforces home-layouts -> global -> launcher
     assertEquals(checkCssCascadeImportOrder("web/src/main.tsx", bad).length, 1);
 });
 
-Deno.test("no-frontend-import-backend-src: blocks backend src/*, @internal/*, @logger in both app and test files; allows @shared/*", () => {
+test("no-frontend-import-backend-src: blocks backend src/*, @internal/*, @logger in both app and test files; allows @shared/*", () => {
     const bad = `
         import type { AiModelDto } from "../../../../src/features/ai/types.ts";
         import { openDatabase } from "../../../../src/db/database.ts";

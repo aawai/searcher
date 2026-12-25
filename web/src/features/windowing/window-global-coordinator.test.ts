@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { withMounted } from "../../testing/react.ts";
 import { WindowGlobalCoordinator } from "./window-global-coordinator.ts";
@@ -57,7 +58,7 @@ class FakeResizeObserver {
     }
 }
 
-Deno.test("WindowGlobalCoordinator: lazy attach, shared singletons, filtering, coalescing, and full disconnect", () =>
+test("WindowGlobalCoordinator: lazy attach, shared singletons, filtering, coalescing, and full disconnect", () =>
     withMounted(async ({ document }) => {
         const origMO = globalThis.MutationObserver;
         const origRO = globalThis.ResizeObserver;

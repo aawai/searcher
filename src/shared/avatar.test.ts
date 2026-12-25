@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import {
     computePixelCropRect,
@@ -5,7 +6,7 @@ import {
     normalizeAvatarCrop,
 } from "./avatar.ts";
 
-Deno.test("defaultAvatarCrop centers largest square for landscape, portrait, and square", () => {
+test("defaultAvatarCrop centers largest square for landscape, portrait, and square", () => {
     const landscape = defaultAvatarCrop(800, 400);
     assertEquals(landscape, { x: 0.25, y: 0, size: 1 });
 
@@ -16,7 +17,7 @@ Deno.test("defaultAvatarCrop centers largest square for landscape, portrait, and
     assertEquals(square, { x: 0, y: 0, size: 1 });
 });
 
-Deno.test("normalizeAvatarCrop clamps out-of-bounds crop and falls back on invalid inputs", () => {
+test("normalizeAvatarCrop clamps out-of-bounds crop and falls back on invalid inputs", () => {
     assertEquals(normalizeAvatarCrop(null, 800, 400), {
         x: 0.25,
         y: 0,
@@ -36,7 +37,7 @@ Deno.test("normalizeAvatarCrop clamps out-of-bounds crop and falls back on inval
     assertEquals(tiny.size, 1 / 100);
 });
 
-Deno.test("computePixelCropRect always stays within image bounds", () => {
+test("computePixelCropRect always stays within image bounds", () => {
     const rect1 = computePixelCropRect({ x: 0.25, y: 0, size: 1 }, 800, 400);
     assertEquals(rect1, { left: 200, top: 0, width: 400, height: 400 });
 

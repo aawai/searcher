@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals, assertExists, assertRejects } from "@std/assert";
 import { createPortal } from "react-dom";
 import { withMounted } from "../../testing/react.ts";
@@ -9,10 +11,9 @@ import {
 } from "./dock-dnd-loader.ts";
 import type { WorkspaceDockDndPrimitives } from "./WorkspaceDockDnd.tsx";
 
-Deno.test("WorkspaceDock source has zero static @dnd-kit or drag-motion/drag-accessibility imports", async () => {
-    const source = await Deno.readTextFile(
-        new URL("./WorkspaceDock.tsx", import.meta.url),
-    );
+test("WorkspaceDock source has zero static @dnd-kit or drag-motion/drag-accessibility imports", async () => {
+    const source = await readFile(
+        new URL("./WorkspaceDock.tsx", import.meta.url), "utf8");
     const forbidden = [
         "@dnd-kit/core",
         "@dnd-kit/sortable",
@@ -48,14 +49,14 @@ Deno.test("WorkspaceDock source has zero static @dnd-kit or drag-motion/drag-acc
     }
 });
 
-Deno.test("moveArrayItem reorders immutably forward and backward", () => {
+test("moveArrayItem reorders immutably forward and backward", () => {
     const items = ["a", "b", "c", "d"] as const;
     assertEquals(moveArrayItem(items, 0, 2), ["b", "c", "a", "d"]);
     assertEquals(moveArrayItem(items, 3, 1), ["a", "d", "b", "c"]);
     assertEquals(items, ["a", "b", "c", "d"]);
 });
 
-Deno.test("LazyChunkLoader deduplicates in-flight loads, caches success, and clears rejected promise for retry", async () => {
+test("LazyChunkLoader deduplicates in-flight loads, caches success, and clears rejected promise for retry", async () => {
     let calls = 0;
     const first = Promise.withResolvers<WorkspaceDockDndPrimitives>();
     const fakePrimitives = {} as WorkspaceDockDndPrimitives;
@@ -85,7 +86,7 @@ Deno.test("LazyChunkLoader deduplicates in-flight loads, caches success, and cle
     assertEquals(cached, fakePrimitives);
 });
 
-Deno.test("captureDockFocusTarget and findDockFocusable preserve focus across dock nav remounts", () =>
+test("captureDockFocusTarget and findDockFocusable preserve focus across dock nav remounts", () =>
     withMounted((ctx) => {
         const buildNav = () => {
             const nav = ctx.document.createElement("nav");
@@ -131,7 +132,7 @@ Deno.test("captureDockFocusTarget and findDockFocusable preserve focus across do
         assertEquals(findDockFocusable(remountedNav, errTarget), errBtn);
     }));
 
-Deno.test("WorkspaceDockDnd renders sortable dock items with preserved DOM attributes and accessibility", () =>
+test("WorkspaceDockDnd renders sortable dock items with preserved DOM attributes and accessibility", () =>
     withMounted(async (ctx) => {
         const { dockDndPrimitives } = await import("./WorkspaceDockDnd.tsx");
         const { DndWrapper, SortableGroup, SortableItem } = dockDndPrimitives;
@@ -201,7 +202,7 @@ Deno.test("WorkspaceDockDnd renders sortable dock items with preserved DOM attri
         assertEquals(endedDetail, null);
     }));
 
-Deno.test("WorkspaceDockDnd works cleanly when portalled into a persistent group container", () =>
+test("WorkspaceDockDnd works cleanly when portalled into a persistent group container", () =>
     withMounted(async (ctx) => {
         const { dockDndPrimitives } = await import("./WorkspaceDockDnd.tsx");
         const { DndWrapper, SortableGroup, SortableItem } = dockDndPrimitives;
@@ -258,10 +259,9 @@ Deno.test("WorkspaceDockDnd works cleanly when portalled into a persistent group
         }
     }));
 
-Deno.test("WorkspaceDock uses createPortal so nav and group containers stay mounted across DnD upgrade", async () => {
-    const source = await Deno.readTextFile(
-        new URL("./WorkspaceDock.tsx", import.meta.url),
-    );
+test("WorkspaceDock uses createPortal so nav and group containers stay mounted across DnD upgrade", async () => {
+    const source = await readFile(
+        new URL("./WorkspaceDock.tsx", import.meta.url), "utf8");
     assertEquals(source.includes("createPortal("), true);
     assertEquals(source.includes("itemHoldTimerRef"), true);
 });

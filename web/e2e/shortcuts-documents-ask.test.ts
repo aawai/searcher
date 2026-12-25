@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { Page } from "playwright";
 import { visitAsk } from "./helpers/ask.ts";
@@ -97,7 +99,7 @@ const FORMAT_SHORTCUTS = [
     },
 ] as const;
 
-Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
+test("production shortcuts for Documents and Ask (#103)", async () => {
     await using harness = await openE2eHarness();
     const user = await harness.app.seedAskFixtureUser({
         username: "shortcuts_tester",
@@ -109,7 +111,7 @@ Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
     });
     await loginAndVisit(page, harness.origin, "/", user);
 
-    await t.step(
+    await runE2eStep(
         "documents Control+K link shortcut does not steal focus to global search",
         async () => {
             await openShortcutDocument(
@@ -134,7 +136,7 @@ Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
     );
 
     for (const spec of FORMAT_SHORTCUTS) {
-        await t.step(spec.step, async () => {
+        await runE2eStep(spec.step, async () => {
             await openShortcutDocument(
                 page,
                 harness.origin,
@@ -149,7 +151,7 @@ Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
         });
     }
 
-    await t.step(
+    await runE2eStep(
         "documents Control+S saves an edited document",
         async () => {
             await openShortcutDocument(
@@ -166,7 +168,7 @@ Deno.test("production shortcuts for Documents and Ask (#103)", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Ask F opens inline conversation search from composer and non-Ask does not register",
         async () => {
             await page.goto(harness.origin);

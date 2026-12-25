@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
 import { routes, settingsTab } from "../../app/routes.ts";
@@ -9,7 +10,7 @@ import {
 import { ShortcutsSettings } from "./ShortcutsSettings.tsx";
 import { BookmarkletSection } from "../share/BookmarkletSection.tsx";
 
-Deno.test("routes: settings tab routes and resolution contract", () => {
+test("routes: settings tab routes and resolution contract", () => {
     assertEquals(routes.settings("general"), "/settings/general");
     assertEquals(settingsTab("/settings"), "general");
     assertEquals(settingsTab("/settings/general"), "general");
@@ -20,7 +21,7 @@ Deno.test("routes: settings tab routes and resolution contract", () => {
     assertEquals(settingsTab("/settings/unknown"), null);
 });
 
-Deno.test("ShortcutsSettings: renders catalog, keeps / for focus-search and Mod+K for command-palette, formats macOS keycaps & sr-only, and BookmarkletSection works standalone", () => {
+test("ShortcutsSettings: renders catalog, keeps / for focus-search and Mod+K for command-palette, formats macOS keycaps & sr-only, and BookmarkletSection works standalone", () => {
     const otherHtml = ReactDOMServer.renderToString(
         <ShortcutsSettings platform="other" />,
     );

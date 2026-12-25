@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     emitQuickCaptureFeedback,
     QUICK_CAPTURE_EVENT,
 } from "./quick-capture-feedback.ts";
 
-Deno.test("quick-capture feedback dispatches custom event for Dock notes catch", () => {
+test("quick-capture feedback dispatches custom event for Dock notes catch", () => {
     let count = 0;
     const onCapture = () => {
         count += 1;

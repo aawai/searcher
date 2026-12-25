@@ -48,8 +48,8 @@ export class CryptoVault {
 
     #resolveMasterKey(): string {
         const key = this.#options.masterKey ??
-            Deno.env.get("APP_KEY") ??
-            Deno.env.get("APP_SECRET");
+            process.env.APP_KEY ??
+            process.env.APP_SECRET;
 
         if (!key || key.trim().length === 0) {
             throw new Error(

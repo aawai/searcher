@@ -3,6 +3,19 @@ import { remark } from "remark";
 import remarkGfm from "remark-gfm";
 import { TextSelection } from "@milkdown/prose/state";
 import type { MilkdownPlugin } from "@milkdown/ctx";
+import { test } from "vitest";
+
+async function runStep(
+    name: string,
+    fn: () => Promise<void> | void,
+): Promise<void> {
+    try {
+        await fn();
+    } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        throw new Error(`[step: ${name}] ${msg}`, { cause: error });
+    }
+}
 
 import { withFakeTimers, withHappyDomRoot } from "../../testing/helpers.ts";
 import type {
@@ -124,7 +137,7 @@ function withPaginationEditor<T>(
     }, { url: "https://localhost:3000", raf: true });
 }
 
-Deno.test("trailing PageBreak normalization yields an editable blank page without synthetic bytes", () => {
+test("trailing PageBreak normalization yields an editable blank page without synthetic bytes", () => {
     const events: MarkdownEditorEvent[] = [];
     return withPaginationEditor(
         "正文内容结束。\n\n<!-- pagebreak -->",
@@ -168,7 +181,7 @@ Deno.test("trailing PageBreak normalization yields an editable blank page withou
     );
 });
 
-Deno.test("start, consecutive, and end PageBreaks round-trip to an equal AST", async (t) => {
+test("start, consecutive, and end PageBreaks round-trip to an equal AST", async () => {
     const fixtures = [
         {
             name: "start-pagebreak",
@@ -186,7 +199,7 @@ Deno.test("start, consecutive, and end PageBreaks round-trip to an equal AST", a
     ];
 
     for (const fixture of fixtures) {
-        await t.step(
+        await runStep(
             fixture.name,
             () =>
                 withPaginationEditor(fixture.input, ({ editor }) => {
@@ -202,7 +215,7 @@ Deno.test("start, consecutive, and end PageBreaks round-trip to an equal AST", a
     }
 });
 
-Deno.test("setMode toggles page chrome without replacing the editor document", () => {
+test("setMode toggles page chrome without replacing the editor document", () => {
     const waiter = createSnapshotWaiter();
     return withPaginationEditor(
         "段落 1\n\n<!-- pagebreak -->\n\n段落 2",
@@ -243,7 +256,7 @@ Deno.test("setMode toggles page chrome without replacing the editor document", (
     );
 });
 
-Deno.test("paperMetrics maps A4 and Letter in both orientations to physical CSS pixels", () => {
+test("paperMetrics maps A4 and Letter in both orientations to physical CSS pixels", () => {
     const gap = 32;
     const margins = {
         marginTopMm: 20,
@@ -265,7 +278,7 @@ Deno.test("paperMetrics maps A4 and Letter in both orientations to physical CSS 
     }
 });
 
-Deno.test("paperMetrics keeps content area positive at 5mm and 50mm margins", () => {
+test("paperMetrics keeps content area positive at 5mm and 50mm margins", () => {
     for (const mm of [5, 50]) {
         const metrics = paperMetrics({
             paperSize: "a4",
@@ -280,7 +293,7 @@ Deno.test("paperMetrics keeps content area positive at 5mm and 50mm margins", ()
     }
 });
 
-Deno.test("insertPageBreak writes a pagebreak marker and destroy removes the sheets", () =>
+test("insertPageBreak writes a pagebreak marker and destroy removes the sheets", () =>
     withPaginationEditor(
         "第一部分内容",
         async ({ editor, viewport, insertPageBreak, destroy }) => {
@@ -292,7 +305,7 @@ Deno.test("insertPageBreak writes a pagebreak marker and destroy removes the she
         },
     ));
 
-Deno.test("computeTableRowGroups counts colspan width, merges rowspan groups, and keeps header row with first data group", () =>
+test("computeTableRowGroups counts colspan width, merges rowspan groups, and keeps header row with first data group", () =>
     withPaginationEditor(
         [
             "<table>",
@@ -317,7 +330,7 @@ Deno.test("computeTableRowGroups counts colspan width, merges rowspan groups, an
         },
     ));
 
-Deno.test("applyTableColumnWidthLayout restores pixel total width when switching back to continuous mode", () => {
+test("applyTableColumnWidthLayout restores pixel total width when switching back to continuous mode", () => {
     const waiter = createSnapshotWaiter();
     return withPaginationEditor(
         [
@@ -349,7 +362,7 @@ Deno.test("applyTableColumnWidthLayout restores pixel total width when switching
     );
 });
 
-Deno.test("applyTableColumnWidthLayout distinguishes partial colwidth and clears mode when reset", () => {
+test("applyTableColumnWidthLayout distinguishes partial colwidth and clears mode when reset", () => {
     const waiter = createSnapshotWaiter();
     return withPaginationEditor(
         [
@@ -399,7 +412,7 @@ Deno.test("applyTableColumnWidthLayout distinguishes partial colwidth and clears
     );
 });
 
-Deno.test("continuous mode short-circuits attach, typing, and setPaper with zero layout measurements or timers", () =>
+test("continuous mode short-circuits attach, typing, and setPaper with zero layout measurements or timers", () =>
     withHappyDomRoot(async ({ document }) => {
         const viewport = document.createElement("div");
         const root = document.createElement("div");
@@ -475,7 +488,7 @@ Deno.test("continuous mode short-circuits attach, typing, and setPaper with zero
         await editor.destroy();
     }, { url: "https://localhost:3000", raf: true }));
 
-Deno.test("page mode debounces typing reflow by 120ms and keeps setMode/setPaper/flush immediate", () =>
+test("page mode debounces typing reflow by 120ms and keeps setMode/setPaper/flush immediate", () =>
     withHappyDomRoot(async ({ document }) => {
         const viewport = document.createElement("div");
         const root = document.createElement("div");

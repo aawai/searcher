@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { AiModelDto } from "@shared/ai/types.ts";
 import { hasUsableModel, usableModels } from "./useAiModels.ts";
@@ -11,7 +12,7 @@ const model = (patch: Partial<AiModelDto>) => ({
     ...patch,
 } as AiModelDto);
 
-Deno.test("AI entry points need an enabled, visible, text-capable model from an enabled provider", () => {
+test("AI entry points need an enabled, visible, text-capable model from an enabled provider", () => {
     assertEquals(hasUsableModel([]), false);
     assertEquals(hasUsableModel([model({ enabled: false })]), false);
     assertEquals(hasUsableModel([model({ visibleToUsers: false })]), false);
@@ -28,7 +29,7 @@ Deno.test("AI entry points need an enabled, visible, text-capable model from an 
     );
 });
 
-Deno.test("only usable models can be asked", () => {
+test("only usable models can be asked", () => {
     const usable = model({ id: "ok" });
     assertEquals(
         usableModels([

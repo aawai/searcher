@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     applyMigrations,
@@ -8,7 +9,7 @@ import {
 
 const TAG = "0049_windy_archangel";
 
-Deno.test("home apps removal migration drops legacy columns while preserving existing rows", async () => {
+test("home apps removal migration drops legacy columns while preserving existing rows", async () => {
     await withMigrationStore(TAG, async ({ store, target }) => {
         await seedRawUsers(store, ["u1"]);
         await withNative(store, (native) => {

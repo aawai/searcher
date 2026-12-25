@@ -1,3 +1,5 @@
+import { readdir, readFile } from "node:fs/promises";
+
 export type Rgb = readonly [number, number, number];
 export type Scheme = "light" | "dark";
 export type VisualStyleName = "standard" | "vivid" | "nocturne" | "retro";
@@ -8,15 +10,17 @@ export interface ThemeMode {
 }
 
 async function loadDesignSystemCss(): Promise<string> {
-    const base = await Deno.readTextFile(
+    const base = await readFile(
         new URL("./tokens.css", import.meta.url),
+        "utf8",
     );
     const themeNames: string[] = [];
     try {
-        for await (
-            const entry of Deno.readDir(new URL("./themes/", import.meta.url))
-        ) {
-            if (entry.isFile && entry.name.endsWith(".css")) {
+        const entries = await readdir(new URL("./themes/", import.meta.url), {
+            withFileTypes: true,
+        });
+        for (const entry of entries) {
+            if (entry.isFile() && entry.name.endsWith(".css")) {
                 themeNames.push(entry.name);
             }
         }
@@ -27,8 +31,9 @@ async function loadDesignSystemCss(): Promise<string> {
     const parts = [base];
     for (const name of themeNames) {
         parts.push(
-            await Deno.readTextFile(
+            await readFile(
                 new URL(`./themes/${name}`, import.meta.url),
+                "utf8",
             ),
         );
     }

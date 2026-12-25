@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertExists, assertStringIncludes } from "@std/assert";
 import type { DocumentSummaryDto } from "@shared/documents.ts";
 import { ApiError } from "../../lib/api.ts";
@@ -65,7 +66,7 @@ async function clickButton(
     });
 }
 
-Deno.test("save-to-note helpers: title suggestion, markdown sources, append separator, and 409 error", () => {
+test("save-to-note helpers: title suggestion, markdown sources, append separator, and 409 error", () => {
     assertEquals(
         deriveSuggestedNoteTitle("# Heading\nBody", "  什么是   SQLite WAL？ "),
         "什么是 SQLite WAL？",
@@ -104,7 +105,7 @@ Deno.test("save-to-note helpers: title suggestion, markdown sources, append sepa
     );
 });
 
-Deno.test("SaveToNoteDialog: creates a new note with sources, registers escape layer, and opens saved note", async () => {
+test("SaveToNoteDialog: creates a new note with sources, registers escape layer, and opens saved note", async () => {
     const createdDoc = makeDocumentDto({
         id: "doc-new-1",
         title: "自定义标题",
@@ -189,7 +190,7 @@ Deno.test("SaveToNoteDialog: creates a new note with sources, registers escape l
         }));
 });
 
-Deno.test("SaveToNoteDialog: appends to an existing recent note with separator and handles 409 conflict", async () => {
+test("SaveToNoteDialog: appends to an existing recent note with separator and handles 409 conflict", async () => {
     let shouldConflict = true;
     const latestDoc = makeDocumentDto({
         id: "doc-recent-1",

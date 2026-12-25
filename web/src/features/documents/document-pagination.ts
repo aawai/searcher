@@ -17,9 +17,7 @@ import {
     type UpdateDocumentSettingsInput,
 } from "./paper.ts";
 
-if (typeof Deno === "undefined") {
-    void import("./document-pagination.css");
-}
+void import("./document-pagination.css");
 
 export const PAGE_TYPING_DEBOUNCE_MS = 120;
 

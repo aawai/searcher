@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { TextSelection } from "@milkdown/prose/state";
 import { withHappyDomRoot } from "../../testing/helpers.ts";
@@ -25,7 +26,7 @@ function makeBinding(
     };
 }
 
-Deno.test("MilkdownEnginePool: reuses engine across doc switches, resets undo history, and isolates users", () =>
+test("MilkdownEnginePool: reuses engine across doc switches, resets undo history, and isolates users", () =>
     withHappyDomRoot(async ({ document }) => {
         const pool = new MilkdownEnginePool({ maxIdle: 1 });
         const viewportA = document.createElement("div");

@@ -5,6 +5,6 @@ export default defineConfig({
     schema: ["./src/db/schema.ts", "./src/db/ai-schema.ts"],
     out: "./drizzle",
     dbCredentials: {
-        url: Deno.env.get("DATABASE_PATH") ?? "./data/searcher.sqlite",
+        url: process.env.DATABASE_PATH ?? "./data/searcher.sqlite",
     },
 });

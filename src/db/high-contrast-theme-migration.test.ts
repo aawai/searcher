@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import { PreferencesService } from "../features/preferences/service.ts";
 import type { DatabaseStore } from "./database.ts";
@@ -23,7 +24,7 @@ async function seedLegacy(store: DatabaseStore) {
     });
 }
 
-Deno.test("high-contrast theme migration keeps legacy themes and accepts both high-contrast themes", async () => {
+test("high-contrast theme migration keeps legacy themes and accepts both high-contrast themes", async () => {
     await withMigrationStore(TAG, async ({ store, rest }) => {
         await seedLegacy(store);
         await applyMigrations(store, rest);
@@ -54,7 +55,7 @@ Deno.test("high-contrast theme migration keeps legacy themes and accepts both hi
     });
 });
 
-Deno.test("high-contrast rollback SQL maps both themes to their base scheme for the previous version", async () => {
+test("high-contrast rollback SQL maps both themes to their base scheme for the previous version", async () => {
     await withMigrationStore(TAG, async ({ store, target }) => {
         await seedLegacy(store);
         await applyMigrations(store, [target]);

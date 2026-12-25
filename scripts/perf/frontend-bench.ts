@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import type { Browser, BrowserContext, CDPSession, Page } from "playwright";
 import { aiModels } from "../../src/db/ai-schema.ts";
+import { startHttpServer } from "../../src/internal/fs/runtime.ts";
 import {
     launchBrowser,
     settlePresentation,
@@ -242,7 +243,7 @@ function measureInitialBundle(rootDir: string): InitialBundleMetric {
     const indexPath = resolve(distDir, "index.html");
     if (!existsSync(indexPath)) {
         throw new Error(
-            `Missing ${indexPath}. Please run 'deno task build' before running the frontend benchmark.`,
+            `Missing ${indexPath}. Please run 'pnpm run build' before running the frontend benchmark.`,
         );
     }
     const html = readFileSync(indexPath, "utf-8");
@@ -326,11 +327,11 @@ interface StreamingFakeAiServer extends AsyncDisposable {
     close(): Promise<void>;
 }
 
-function startStreamingFakeAiServer(
+async function startStreamingFakeAiServer(
     markdown: string,
     targetChunkCount: number,
     intervalMs: number,
-): StreamingFakeAiServer {
+): Promise<StreamingFakeAiServer> {
     const modelId = "bench-stream-model";
     const chunks = splitIntoChunks(markdown, targetChunkCount);
     const encoder = new TextEncoder();
@@ -354,8 +355,7 @@ function startStreamingFakeAiServer(
         choices: [{ index: 0, delta, finish_reason: finish }],
     });
 
-    const server = Deno.serve(
-        { hostname: "127.0.0.1", port: 0, onListen() {} },
+    const server = await startHttpServer(
         async (request) => {
             const url = new URL(request.url);
             if (url.pathname === "/v1/models") {
@@ -435,11 +435,12 @@ function startStreamingFakeAiServer(
                 headers: { "content-type": "text/event-stream" },
             });
         },
+        { hostname: "127.0.0.1", port: 0 },
     );
 
     const close = () => server.shutdown();
     return {
-        origin: `http://127.0.0.1:${(server.addr as Deno.NetAddr).port}`,
+        origin: `http://127.0.0.1:${server.port}`,
         modelId,
         chunkCount: chunks.length,
         waitForLastStreamDone: () => lastStreamDone,
@@ -1137,13 +1138,13 @@ async function measureWindowDrag30Frames(
 
 /** Runs all Phase 0 frontend Playwright performance benchmarks against the built app. */
 export async function runFrontendBench(): Promise<FrontendBenchResult> {
-    const initialBundle = measureInitialBundle(Deno.cwd());
+    const initialBundle = measureInitialBundle(process.cwd());
 
     using _nodeEnv = scopedEnv("NODE_ENV", "test");
     using _encryptionKey = scopedEnv("ENCRYPTION_KEY", BENCH_ENCRYPTION_KEY, {
         keepExisting: true,
     });
-    const fakeAi = startStreamingFakeAiServer(
+    const fakeAi = await startStreamingFakeAiServer(
         STREAM_MARKDOWN_SOURCE,
         STREAM_CHUNK_COUNT,
         STREAM_CHUNK_INTERVAL_MS,

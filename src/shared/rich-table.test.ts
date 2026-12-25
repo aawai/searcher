@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertNotEquals } from "@std/assert";
 import {
     collectRichTableAssetIds,
@@ -10,7 +11,7 @@ import {
     serializeRichTableHtml,
 } from "./rich-table.ts";
 
-Deno.test("rich-table: needsRichTableHtml stays false for standard GFM tables and true for spans/widths/header changes", () => {
+test("rich-table: needsRichTableHtml stays false for standard GFM tables and true for spans/widths/header changes", () => {
     const plain: RichTableAst = {
         colWidths: [],
         rows: [
@@ -93,7 +94,7 @@ Deno.test("rich-table: needsRichTableHtml stays false for standard GFM tables an
     );
 });
 
-Deno.test("rich-table: round-trips spans, colgroup widths, scope, inline formatting, and asset:// images", () => {
+test("rich-table: round-trips spans, colgroup widths, scope, inline formatting, and asset:// images", () => {
     const ast: RichTableAst = {
         colWidths: [180, null, 240],
         rows: [
@@ -225,7 +226,7 @@ Deno.test("rich-table: round-trips spans, colgroup widths, scope, inline formatt
     ]);
 });
 
-Deno.test("rich-table: strips XSS payloads and clamps unsafe widths/spans", () => {
+test("rich-table: strips XSS payloads and clamps unsafe widths/spans", () => {
     const evil = `
 <table>
 <colgroup><col style="width: 12px" /><col style="width: 9999px" /></colgroup>
@@ -267,7 +268,7 @@ Deno.test("rich-table: strips XSS payloads and clamps unsafe widths/spans", () =
     assertEquals(serialized.includes("color: #ff0000"), true);
 });
 
-Deno.test("rich-table: rejects non-table HTML and normalizes column widths", () => {
+test("rich-table: rejects non-table HTML and normalizes column widths", () => {
     assertEquals(parseSafeRichTableHtml("<div>hello</div>"), null);
     assertEquals(
         parseSafeRichTableHtml(

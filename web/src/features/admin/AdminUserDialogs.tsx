@@ -80,7 +80,7 @@ function AdminProtectedNotice({
                     <>
                         <p>{otherText}</p>
                         <code className="admin-cli-snippet block px-3 py-2 rounded-[var(--radius-sm)] text-[var(--foreground)] overflow-x-auto select-all">
-                            deno task admin:reset -- {username}
+                            pnpm run admin:reset -- {username}
                         </code>
                     </>
                 )}

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import {
     createHomeNote,
@@ -9,7 +10,7 @@ import {
 import { closeLibrary, libraryPanel, libraryView } from "./helpers/library.ts";
 import { apiRequest } from "./helpers/production-app.ts";
 
-Deno.test("home-masthead-document: entries render excerpts, copy code, unpin, open library and never load editor-vendor on home", async () => {
+test("home-masthead-document: entries render excerpts, copy code, unpin, open library and never load editor-vendor on home", async () => {
     await using fixture = await openHomeNotesFixture({
         viewport: { width: 1440, height: 900 },
     });
@@ -89,7 +90,7 @@ Deno.test("home-masthead-document: entries render excerpts, copy code, unpin, op
     await closeLibrary(page);
 });
 
-Deno.test("an untitled note shows its first line as title without repeating it in the summary and opens by click or Enter", async () => {
+test("an untitled note shows its first line as title without repeating it in the summary and opens by click or Enter", async () => {
     await using fixture = await openHomeNotesFixture({
         viewport: { width: 1440, height: 900 },
     });

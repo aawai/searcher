@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import { isPrivateOrRestrictedIp, validateUrlForSafeFetch } from "./ssrf.ts";
 
-Deno.test("isPrivateOrRestrictedIp identifies IPv4 private/loopback/link-local/special", () => {
+test("isPrivateOrRestrictedIp identifies IPv4 private/loopback/link-local/special", () => {
     for (
         const ip of [
             "127.0.0.1",
@@ -23,7 +24,7 @@ Deno.test("isPrivateOrRestrictedIp identifies IPv4 private/loopback/link-local/s
     }
 });
 
-Deno.test("isPrivateOrRestrictedIp identifies IPv6 loopback/link-local/unique-local", () => {
+test("isPrivateOrRestrictedIp identifies IPv6 loopback/link-local/unique-local", () => {
     for (
         const ip of ["::1", "::", "fe80::1", "fc00::1", "fd12:3456:789a::1"]
     ) {
@@ -32,7 +33,7 @@ Deno.test("isPrivateOrRestrictedIp identifies IPv6 loopback/link-local/unique-lo
     assertEquals(isPrivateOrRestrictedIp("2606:4700:4700::1111"), false);
 });
 
-Deno.test("validateUrlForSafeFetch rejects non-http/https, localhost, credentials", async () => {
+test("validateUrlForSafeFetch rejects non-http/https, localhost, credentials", async () => {
     for (
         const [url, expectedMessage] of [
             ["ftp://example.com", "仅支持 HTTP / HTTPS"],

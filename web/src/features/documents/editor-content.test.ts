@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     analyzeDocumentMarkdown,
@@ -6,7 +7,7 @@ import {
     extractDocumentOutline,
 } from "./editor-content.ts";
 
-Deno.test("editor-content: formatting preserves word boundaries while blocks separate words", () => {
+test("editor-content: formatting preserves word boundaries while blocks separate words", () => {
     const cases: ReadonlyArray<[string, number]> = [
         ["hello**world**", 1],
         ["hello\n\nworld", 2],
@@ -17,7 +18,7 @@ Deno.test("editor-content: formatting preserves word boundaries while blocks sep
     }
 });
 
-Deno.test("editor-content: empty and whitespace-only content", () => {
+test("editor-content: empty and whitespace-only content", () => {
     for (const md of ["", "   \n\n  \t  "]) {
         assertEquals(analyzeDocumentMarkdown(md), {
             wordCount: 0,
@@ -27,7 +28,7 @@ Deno.test("editor-content: empty and whitespace-only content", () => {
     }
 });
 
-Deno.test("editor-content: outline extracts H1-H6 with sequential indices and formatting stripped", () => {
+test("editor-content: outline extracts H1-H6 with sequential indices and formatting stripped", () => {
     const markdown = [
         "# First Heading",
         "Some introductory text.",
@@ -49,7 +50,7 @@ Deno.test("editor-content: outline extracts H1-H6 with sequential indices and fo
     ]);
 });
 
-Deno.test("editor-content: empty or whitespace-only headings fallback to 未命名标题", () => {
+test("editor-content: empty or whitespace-only headings fallback to 未命名标题", () => {
     const markdown = [
         "# ",
         "Paragraph 1",
@@ -70,7 +71,7 @@ Deno.test("editor-content: empty or whitespace-only headings fallback to 未命�
     );
 });
 
-Deno.test("editor-content: word count excludes Markdown syntax, comments, and images", () => {
+test("editor-content: word count excludes Markdown syntax, comments, and images", () => {
     assertEquals(
         analyzeDocumentMarkdown(
             "**_~~`#`~~_** <!-- pagebreak --> ![Alt image](asset://test-id)",
@@ -85,7 +86,7 @@ Deno.test("editor-content: word count excludes Markdown syntax, comments, and im
     );
 });
 
-Deno.test("editor-content: word count handles CJK characters, English words, and mixed text deterministically", () => {
+test("editor-content: word count handles CJK characters, English words, and mixed text deterministically", () => {
     const cases: ReadonlyArray<[string, number]> = [
         [
             "Hello, world! It's 100% fine. Don't worry, user-friendly 42 apples.",
@@ -102,7 +103,7 @@ Deno.test("editor-content: word count handles CJK characters, English words, and
     }
 });
 
-Deno.test("editor-content: reading minutes boundary values", () => {
+test("editor-content: reading minutes boundary values", () => {
     const cases: ReadonlyArray<[number, number]> = [
         [0, 0],
         [1, 1],
@@ -117,7 +118,7 @@ Deno.test("editor-content: reading minutes boundary values", () => {
     }
 });
 
-Deno.test("editor-content: full document analysis with tables and code blocks", () => {
+test("editor-content: full document analysis with tables and code blocks", () => {
     const doc = `
 # 系统设计文档
 
@@ -150,7 +151,7 @@ function run() {
     assertEquals(result.readingMinutes >= 1, true);
 });
 
-Deno.test("editor-content: handles blockquotes, setext, code fences, escapes, underscores, links, and CJK scripts", () => {
+test("editor-content: handles blockquotes, setext, code fences, escapes, underscores, links, and CJK scripts", () => {
     const markdown = [
         "> # Quoted Heading",
         ">",
@@ -214,7 +215,7 @@ Deno.test("editor-content: handles blockquotes, setext, code fences, escapes, un
     );
 });
 
-Deno.test("editor-content: long document (100k+ chars) deterministic analysis and performance", () => {
+test("editor-content: long document (100k+ chars) deterministic analysis and performance", () => {
     const section = [
         "# 章节标题 **加粗** 与 `code`",
         "",
@@ -267,7 +268,7 @@ Deno.test("editor-content: long document (100k+ chars) deterministic analysis an
     );
 });
 
-Deno.test("editor-content: counts adjacent words inside HTML table cells separately", () => {
+test("editor-content: counts adjacent words inside HTML table cells separately", () => {
     const htmlTable =
         "<table><tbody><tr><td>Hello</td><td>World</td></tr><tr><td>Alpha<br />Beta</td><td>Gamma</td></tr></tbody></table>";
     assertEquals(analyzeDocumentMarkdown(htmlTable).wordCount, 5);

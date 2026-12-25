@@ -14,3 +14,7 @@ coverage
 **/*.test.ts
 **/*.test.tsx
 **/*.bench.ts
+dist
+poc
+artifacts
+.agents

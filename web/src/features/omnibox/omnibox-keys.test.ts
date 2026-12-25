@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { decideOmniboxKey, type OmniboxKeyInput } from "./omnibox-keys.ts";
 
@@ -17,7 +18,7 @@ const base: OmniboxKeyInput = {
 const press = (patch: Partial<OmniboxKeyInput>) =>
     decideOmniboxKey({ ...base, ...patch });
 
-Deno.test("decideOmniboxKey: submit, AI, capture, navigation, Escape, and IME composition", () => {
+test("decideOmniboxKey: submit, AI, capture, navigation, Escape, and IME composition", () => {
     const cases: Array<
         [Partial<OmniboxKeyInput>, ReturnType<typeof decideOmniboxKey>]
     > = [

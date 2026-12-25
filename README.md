@@ -3,9 +3,9 @@
 [![Docker Image](https://github.com/aawai/searcher/actions/workflows/docker.yml/badge.svg)](https://github.com/aawai/searcher/actions/workflows/docker.yml)
 [![UI Guard](https://github.com/aawai/searcher/actions/workflows/ui-guard.yml/badge.svg)](https://github.com/aawai/searcher/actions/workflows/ui-guard.yml)
 [![Workspace acceptance](https://github.com/aawai/searcher/actions/workflows/workspace-acceptance.yml/badge.svg)](https://github.com/aawai/searcher/actions/workflows/workspace-acceptance.yml)
-![Deno](https://img.shields.io/badge/Deno-2.9.7%2B-000000?logo=deno)
+![Node.js](https://img.shields.io/badge/Node.js-26%2B-339933?logo=nodedotjs&logoColor=white)
 
-单进程、同源部署的搜索主页，基于 Deno + Hono、React + Vite、Drizzle + SQLite。
+单进程、同源部署的搜索主页，基于 Node.js 26 + Hono、React + Vite、Drizzle + SQLite。
 
 - 访客可使用搜索与外观设置；匿名外观偏好只保存在当前设备，不上传服务器。
 - 登录后可管理应用、笔记（可固定到首页刊头）、AI 问答、壁纸和跨设备偏好。
@@ -15,7 +15,7 @@
 
 1. **Search First**：搜索框始终是首页第一视觉焦点。
 2. **Personal, not Dashboard**：应用与笔记围绕搜索存在，管理操作下沉至工作区。
-3. **Local-first Deployment**：核心功能只依赖 Deno + SQLite + 本地文件系统；AI Provider 与 SearXNG 为可选外部服务。
+3. **Local-first Deployment**：核心功能只依赖 Node.js 26 + SQLite + 本地文件系统；AI Provider 与 SearXNG 为可选外部服务。
 4. **Explicit AI**：AI 是显式进入的问答模式，不自动介入普通搜索；工具检索须由用户逐项启用。
 5. **No Silent Data Loss**：草稿、冲突、同步失败、会话失效和版本恢复都不能静默导致数据丢失。
 
@@ -36,21 +36,21 @@
 
 | 层 | 技术 |
 | --- | --- |
-| Runtime | [Deno](https://deno.com/) 2.9.7+ |
-| 后端 | [Hono](https://hono.dev/)、[Drizzle ORM](https://orm.drizzle.team/)、SQLite |
+| Runtime | [Node.js](https://nodejs.org/) 26+（pnpm 12+） |
+| 后端 | [Hono](https://hono.dev/)、[Drizzle ORM](https://orm.drizzle.team/)、`node:sqlite` |
 | 前端 | React、Vite、Tailwind CSS、`@ui-sdk/react` |
 | 编辑器 / AI | Milkdown、`@assistant-ui/react`、OpenAI 官方 SDK |
-| 测试 | `Deno.test`、Playwright 1.66.1 |
+| 测试 | Vitest 5、Playwright 1.66.1 |
 
 ## 快速开始
 
-要求 Deno 2.9.7+，在仓库根目录执行：
+要求 Node.js 26+ 与 pnpm，在仓库根目录执行：
 
 ```sh
-deno install
-APP_ORIGIN=http://localhost:5173 deno task dev:api
+pnpm install
+APP_ORIGIN=http://localhost:5173 pnpm run dev:api
 # 另开终端
-deno task dev
+pnpm run dev
 ```
 
 打开 `http://localhost:5173`；Vite 将 `/api` 代理到 `127.0.0.1:34567`。
@@ -59,12 +59,12 @@ deno task dev
 局域网内其他设备调试时，可直接使用自动探测本机私网 IPv4 的局域网开发命令：
 
 ```sh
-deno task dev:api:lan
+pnpm run dev:api:lan
 # 另开终端
-deno task dev:lan
+pnpm run dev:lan
 ```
 
-或手动在 `APP_ORIGIN` 中列出实际访问的精确 origin（如 `APP_ORIGIN=http://localhost:5173,http://192.168.1.20:5173 deno task dev:api`）。注意局域网 HTTP 属于浏览器非安全上下文，`navigator.clipboard` 等仅限安全上下文的接口不可用。
+或手动在 `APP_ORIGIN` 中列出实际访问的精确 origin（如 `APP_ORIGIN=http://localhost:5173,http://192.168.1.20:5173 pnpm run dev:api`）。注意局域网 HTTP 属于浏览器非安全上下文，`navigator.clipboard` 等仅限安全上下文的接口不可用。
 
 ## 配置
 
@@ -83,27 +83,27 @@ deno task dev:lan
 
 | 用途 | 命令 |
 | --- | --- |
-| 安装依赖 | `deno install` |
-| 开发 API / 前端 | `APP_ORIGIN=http://localhost:5173 deno task dev:api` / `deno task dev` |
-| 局域网开发 API / 前端 | `deno task dev:api:lan` / `deno task dev:lan` |
-| 构建前端 | `deno task build` |
-| 生产启动 | `NODE_ENV=production APP_ORIGIN=https://example.com deno task start` |
-| 生成 / 执行迁移 | `deno task db:generate` / `deno task db:migrate`（服务启动时也会自动迁移） |
-| 创建管理员 / 重置密码 | `deno task admin:create -- <username>` / `deno task admin:reset -- <username>` |
-| 单元与契约测试 | `deno task test` |
-| 安装 E2E 浏览器 | `deno run -A npm:playwright@1.66.1 install chromium` |
-| 完整 E2E | `deno task test:e2e:full`（只构建一次） |
-| 架构与代码门禁 | `deno task lint`、`deno task check:arch` |
-| UI 门禁 | `deno task check:ui` |
-| Bundle 预算 | `deno task check:bundle` |
+| 安装依赖 | `pnpm install` |
+| 开发 API / 前端 | `APP_ORIGIN=http://localhost:5173 pnpm run dev:api` / `pnpm run dev` |
+| 局域网开发 API / 前端 | `pnpm run dev:api:lan` / `pnpm run dev:lan` |
+| 构建前后端 | `pnpm run build` |
+| 生产启动 | `NODE_ENV=production APP_ORIGIN=https://example.com pnpm run start` |
+| 生成 / 执行迁移 | `pnpm run db:generate` / `pnpm run db:migrate`（服务启动时也会自动迁移） |
+| 创建管理员 / 重置密码 | `pnpm run admin:create -- <username>` / `pnpm run admin:reset -- <username>` |
+| 单元与契约测试 | `pnpm run test` |
+| 安装 E2E 浏览器 | `pnpm exec playwright install chromium` |
+| 完整 E2E | `pnpm run test:e2e:full`（只构建一次） |
+| 架构与代码门禁 | `pnpm run lint`、`pnpm run check:arch` |
+| UI 门禁 | `pnpm run check:ui` |
+| Bundle 预算 | `pnpm run check:bundle` |
 
 专项 E2E（`test:routing`、`test:workspace`、`test:documents`、`test:wallpaper` 等）的清单与路径映射见 `scripts/e2e/suites.ts`。
 
 ## 部署
 
 ```sh
-deno task build
-NODE_ENV=production APP_ORIGIN=https://example.com deno task start
+pnpm run build
+NODE_ENV=production APP_ORIGIN=https://example.com pnpm run start
 ```
 
 - 仅支持单进程与持久本地磁盘。同一服务提供 API 与前端，反向代理将页面请求全部交给 Searcher，不维护前端 URL 白名单。
@@ -113,8 +113,8 @@ NODE_ENV=production APP_ORIGIN=https://example.com deno task start
 ### 管理员
 
 ```sh
-deno task admin:create -- <username>
-deno task admin:reset -- <username>   # 重置密码并撤销该用户已有会话
+pnpm run admin:create -- <username>
+pnpm run admin:reset -- <username>   # 重置密码并撤销该用户已有会话
 ```
 
 注册、修改密码及管理员设置密码均要求 8–128 个字符。密码只在真实终端隐藏输入并确认，不要写入命令行。
@@ -160,8 +160,8 @@ chmod -R u+rwX /mnt/user/appdata/searcher
 容器内没有开发 tasks，管理员命令直接调用 CLI 入口：
 
 ```sh
-docker exec -it searcher deno run -A --cached-only src/commands/admin.ts create <username>
-docker exec -it searcher deno run -A --cached-only src/commands/admin.ts reset <username>
+docker exec -it searcher node dist/admin.js create <username>
+docker exec -it searcher node dist/admin.js reset <username>
 ```
 
 ### 备份
@@ -185,9 +185,9 @@ docker exec -it searcher deno run -A --cached-only src/commands/admin.ts reset <
 │   └── vite.config.ts       # 构建与开发代理
 ├── drizzle/                 # 已提交的 SQL 迁移
 ├── docs/                    # 运维指南与 UI 基础可用性底线
-├── scripts/                 # E2E、架构/UI 门禁、bundle 检查与运行时依赖脚本
+├── scripts/                 # 服务端构建、E2E、架构/UI 门禁与 bundle 检查脚本
 ├── Dockerfile
-└── deno.jsonc               # 依赖与 task 的唯一事实来源
+└── package.json             # 依赖与 scripts 的唯一事实来源
 ```
 
 ## 开发文档
@@ -202,8 +202,8 @@ docker exec -it searcher deno run -A --cached-only src/commands/admin.ts reset <
 ## 贡献
 
 1. 从 `main` 创建分支，按 [AGENTS.md](AGENTS.md) 的工程约定实现改动。
-2. 提交前至少运行与改动相关的测试及自动化门禁（`deno task lint`、`deno task check:arch`、`deno task check:ui`、`deno task check:agents`）。
-3. 修改 schema 后执行 `deno task db:generate` 并提交迁移。
+2. 提交前至少运行与改动相关的测试及自动化门禁（`pnpm run lint`、`pnpm run check:arch`、`pnpm run check:ui`、`pnpm run check:agents`）。
+3. 修改 schema 后执行 `pnpm run db:generate` 并提交迁移。
 4. 用户可观察的行为变化记录在 [CHANGELOG.md](CHANGELOG.md) 的 `## [Unreleased]` 下。
 5. 不提交 `data/`、`.env*`（`.env.example` 除外）、`node_modules/` 与 `web/dist/`。
 

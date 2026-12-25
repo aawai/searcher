@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { evaluateArithmetic } from "./calculator.ts";
 
-Deno.test("evaluateArithmetic computes valid arithmetic and formats precision cleanly", () => {
+test("evaluateArithmetic computes valid arithmetic and formats precision cleanly", () => {
     const cases: Array<[string, string, number]> = [
         ["128*32", "4096", 4096],
         ["1 + 2", "3", 3],
@@ -19,7 +20,7 @@ Deno.test("evaluateArithmetic computes valid arithmetic and formats precision cl
     }
 });
 
-Deno.test("evaluateArithmetic rejects plain numbers, unsafe strings and malformed syntax", () => {
+test("evaluateArithmetic rejects plain numbers, unsafe strings and malformed syntax", () => {
     for (
         const input of [
             "",

@@ -1,3 +1,8 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
 export interface AffectedChanges {
     base: string;
     mergeBase: string;
@@ -7,32 +12,30 @@ export interface AffectedChanges {
 /** Git arguments never pass through a shell; all path records are NUL-delimited. */
 export async function collectAffectedPaths(
     base = "origin/main",
-    cwd = Deno.cwd(),
+    cwd = process.cwd(),
 ): Promise<AffectedChanges> {
     async function git(args: string[]): Promise<string> {
-        let output: Deno.CommandOutput;
         try {
-            output = await new Deno.Command("git", {
-                args,
+            const { stdout } = await execFileAsync("git", args, {
                 cwd,
-                stdout: "piped",
-                stderr: "piped",
-            }).output();
-        } catch (error) {
-            throw new Error(
-                `Cannot run git for affected selection. Install git and run inside the repository: ${error}`,
-            );
-        }
-        if (!output.success) {
+                maxBuffer: 16 * 1024 * 1024,
+            });
+            return stdout;
+        } catch (err) {
+            const e = err as { code?: string; stderr?: string };
+            if (e?.code === "ENOENT") {
+                throw new Error(
+                    `Cannot run git for affected selection. Install git and run inside the repository: ${String(err)}`,
+                );
+            }
             throw new Error(
                 `Affected selection failed (git ${args[0]}, base ${
                     JSON.stringify(base)
                 }). ` +
                     `Check the ref and repository; fetch origin/main or pass --base <git-ref>.\n` +
-                    new TextDecoder().decode(output.stderr).trim(),
+                    (e?.stderr ?? String(err)).trim(),
             );
         }
-        return new TextDecoder().decode(output.stdout);
     }
     // Resolve separately so a ref cannot be interpreted as an option or revision expression.
     const resolvedBase = (await git([

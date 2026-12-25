@@ -1,4 +1,5 @@
 import type { BrowserContext, Page } from "playwright";
+import { startHttpServer } from "../../../src/internal/fs/runtime.ts";
 
 export interface FakeAiChatBody {
     messages: { role: string; content?: unknown }[];
@@ -37,9 +38,9 @@ export interface FakeAiProvider extends AsyncDisposable {
  * OpenAI-compatible SSE provider (and optional SearXNG `/search` mock) that
  * streams `firstWords` immediately and holds `lastWords` until `release()`.
  */
-export function startFakeAiProvider(
+export async function startFakeAiProvider(
     options: FakeAiProviderOptions = {},
-): FakeAiProvider {
+): Promise<FakeAiProvider> {
     const firstWords = options.firstWords ?? "你好，";
     const lastWords = options.lastWords ?? "世界。";
     const modelId = options.modelId ?? "fake-model";
@@ -130,8 +131,7 @@ export function startFakeAiProvider(
         });
     }
 
-    const server = Deno.serve(
-        { hostname: "127.0.0.1", port: 0, onListen() {} },
+    const server = await startHttpServer(
         async (request) => {
             const url = new URL(request.url);
             if (url.pathname === "/v1/models") {
@@ -179,11 +179,12 @@ export function startFakeAiProvider(
                 { headers: { "content-type": "text/event-stream" } },
             );
         },
+        { hostname: "127.0.0.1", port: 0 },
     );
 
     const close = () => server.shutdown();
     return {
-        origin: `http://127.0.0.1:${(server.addr as Deno.NetAddr).port}`,
+        origin: `http://127.0.0.1:${server.port}`,
         chatBodies,
         abortCount: () => aborts,
         hold(): () => void {
@@ -247,14 +248,14 @@ export function scopedEnv(
     value: string,
     options: { keepExisting?: boolean } = {},
 ): Disposable {
-    const previous = Deno.env.get(envKey);
+    const previous = process.env[envKey];
     if (!options.keepExisting || previous === undefined) {
-        Deno.env.set(envKey, value);
+        process.env[envKey] = value;
     }
     return {
         [Symbol.dispose]() {
-            if (previous === undefined) Deno.env.delete(envKey);
-            else Deno.env.set(envKey, previous);
+            if (previous === undefined) delete process.env[envKey];
+            else process.env[envKey] = previous;
         },
     };
 }

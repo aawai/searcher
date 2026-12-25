@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { STATUS_CODE } from "@std/http";
 import sharp from "sharp";
@@ -14,7 +15,7 @@ function makeIconForm(bytes: Uint8Array, name = "test.png"): FormData {
     return form;
 }
 
-Deno.test("WebAppIcons routes: upload, fetch, and serve", async () => {
+test("WebAppIcons routes: upload, fetch, and serve", async () => {
     await withTempDir("searcher-icon-route-test-", (tempDir) =>
         withTestApp(
             async ({ request, ok, registerUser }) => {

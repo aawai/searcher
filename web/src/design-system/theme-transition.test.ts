@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import {
     CROSSFADE_DURATION_MS,
@@ -41,7 +42,7 @@ function createRootMock() {
     return { root: root as unknown as HTMLElement, rootClass, attrs };
 }
 
-Deno.test("resolveThemeIrisDuration: clamps dynamic iris duration to 300–400ms by travel radius", () => {
+test("resolveThemeIrisDuration: clamps dynamic iris duration to 300–400ms by travel radius", () => {
     assertEquals(resolveThemeIrisDuration(0), IRIS_DURATION_MIN_MS);
     assertEquals(resolveThemeIrisDuration(500), IRIS_DURATION_MIN_MS);
     const compact = resolveThemeIrisDuration(900);
@@ -52,7 +53,7 @@ Deno.test("resolveThemeIrisDuration: clamps dynamic iris duration to 300–400ms
     assertEquals(resolveThemeIrisDuration(4200), IRIS_DURATION_MAX_MS);
 });
 
-Deno.test("resolveThemeTransitionKind: uses iris for all origin clicks (desktop & mobile) and crossfade when originless", () => {
+test("resolveThemeTransitionKind: uses iris for all origin clicks (desktop & mobile) and crossfade when originless", () => {
     const origin = {
         getBoundingClientRect: () => ({
             left: 100,
@@ -100,7 +101,7 @@ Deno.test("resolveThemeTransitionKind: uses iris for all origin clicks (desktop 
     );
 });
 
-Deno.test("runThemeIrisTransition: unsupported freezes one frame; reduced motion switches directly", async () => {
+test("runThemeIrisTransition: unsupported freezes one frame; reduced motion switches directly", async () => {
     const calls: string[] = [];
     const { root, rootClass, attrs } = createRootMock();
     let releaseFrame: (() => void) | undefined;
@@ -154,7 +155,7 @@ Deno.test("runThemeIrisTransition: unsupported freezes one frame; reduced motion
     assertEquals(attrs.has(THEME_SWITCHING_ATTR), false);
 });
 
-Deno.test("runThemeIrisTransition: originless crossfade animates opacity and keeps data-theme-switching until finished", async () => {
+test("runThemeIrisTransition: originless crossfade animates opacity and keeps data-theme-switching until finished", async () => {
     const { root, rootClass, attrs } = createRootMock();
     const animations: Array<{
         keyframes: Keyframe[];
@@ -206,7 +207,7 @@ Deno.test("runThemeIrisTransition: originless crossfade animates opacity and kee
     assertEquals(endCount, 1);
 });
 
-Deno.test("runThemeIrisTransition: keeps data-theme-switching through iris sweep, handles abort cleanly, and scales duration", async () => {
+test("runThemeIrisTransition: keeps data-theme-switching through iris sweep, handles abort cleanly, and scales duration", async () => {
     const { root, rootClass, attrs } = createRootMock();
     const order: string[] = [];
     let endCount = 0;
@@ -299,7 +300,7 @@ Deno.test("runThemeIrisTransition: keeps data-theme-switching through iris sweep
     ]);
 });
 
-Deno.test("runThemeIrisTransition: staggers data-theme-switching teardown via afterFrame and invalidates stale callbacks", async () => {
+test("runThemeIrisTransition: staggers data-theme-switching teardown via afterFrame and invalidates stale callbacks", async () => {
     const { root, rootClass, attrs } = createRootMock();
     const pendingReleases: Array<() => void> = [];
     let endCount = 0;
