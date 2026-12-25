@@ -35,18 +35,30 @@ function triageTimeout(): number | null {
     return ms;
 }
 
-/** Applies the triage timeout to every context and page the browser opens. */
-function withTimeout(browser: Browser, ms: number): Browser {
+/**
+ * Configures every context and page opened from a launched browser: blocks
+ * service workers by default so Chromium 161 `clients.claim()` cannot bypass
+ * `page.route()` mocks in non-PWA tests (callers may still pass
+ * `serviceWorkers: "allow"`, and `launchPersistentContext` keeps real SWs for
+ * `pwa.test.ts`), and applies the triage timeout when set.
+ */
+function configureBrowser(browser: Browser, ms: number | null): Browser {
     const newContext = browser.newContext.bind(browser);
     const newPage = browser.newPage.bind(browser);
     browser.newContext = async (options) => {
-        const context = await newContext(options);
-        context.setDefaultTimeout(ms);
+        const context = await newContext({
+            serviceWorkers: "block",
+            ...options,
+        });
+        if (ms !== null) context.setDefaultTimeout(ms);
         return context;
     };
     browser.newPage = async (options) => {
-        const page = await newPage(options);
-        page.context().setDefaultTimeout(ms);
+        const page = await newPage({
+            serviceWorkers: "block",
+            ...options,
+        });
+        if (ms !== null) page.context().setDefaultTimeout(ms);
         return page;
     };
     return browser;
@@ -57,7 +69,7 @@ export const chromium = {
     async launch(options?: LaunchOptions): Promise<Browser> {
         const ms = triageTimeout();
         const browser = await playwrightChromium.launch(options);
-        return ms === null ? browser : withTimeout(browser, ms);
+        return configureBrowser(browser, ms);
     },
     async launchPersistentContext(
         userDataDir: string,
