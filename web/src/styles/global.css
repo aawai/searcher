@@ -511,10 +511,7 @@
     .route-loading-fallback {
         animation: page-crossfade-in 1ms linear 150ms both;
     }
-    .animate-spin,
-    [data-visual-style="retro"] .animate-spin {
-        animation: none;
-    }
+    /* .animate-spin is essential loading motion and stays rotating; opt-out spinners use motion-safe:animate-spin. */
     ::view-transition-old(root),
     ::view-transition-new(root),
     :root.shared-element-transition::view-transition-group(*),
@@ -565,7 +562,9 @@
             letter-spacing: 0.02em;
         }
         :is(.animate-spin, .motion-safe\:animate-spin) {
-            animation-timing-function: steps(8, end);
+            @media (prefers-reduced-motion: no-preference) {
+                animation-timing-function: steps(8, end);
+            }
         }
         .wordmark-small {
             font-family: var(--font-retro-dot-display);
