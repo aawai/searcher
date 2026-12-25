@@ -540,6 +540,20 @@
             font-weight: 700;
             letter-spacing: -0.04em;
         }
+        .home-masthead__weekday {
+            font-family: var(--font-mono);
+            font-weight: 700;
+            letter-spacing: 0.05em;
+        }
+        .home-masthead__month {
+            font-family: var(--font-sans);
+            font-weight: 700;
+            letter-spacing: -0.01em;
+        }
+        .home-masthead .home-masthead__code-band {
+            background: var(--surface-code-well);
+            border: 1px solid var(--border-subtle);
+        }
         .home-masthead__time,
         .home-masthead__entry-no {
             font-family: var(--font-mono);
@@ -590,6 +604,101 @@
             color: var(--foreground);
             font-family: var(--font-mono);
             font-weight: 700;
+        }
+    }
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]) .home-masthead__day,
+    [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .home-masthead:not([data-wallpaper-image="true"]) .home-masthead__day,
+    :root[data-visual-style="vivid"]:not([data-contrast="more"]) .home-masthead[data-mode="side"][data-backdrop-tone="clean"] .home-masthead__column[data-ink-polarity="dark"] .home-masthead__day {
+        background: none;
+        -webkit-background-clip: border-box;
+        background-clip: border-box;
+        color: var(--masthead-display-ink);
+        text-shadow: none;
+    }
+    /* Vivid Gallery Exhibition Plaques over image wallpapers (pure canvas stays frameless). */
+    [data-visual-style="vivid"]:not([data-contrast="more"]) {
+        .home-masthead[data-mode="side"][data-wallpaper-image="true"] {
+            .home-masthead__column {
+                --font-masthead-day-size: 5.5rem;
+                --font-masthead-day-line-height: 4.5rem;
+                padding-block-start: 3px;
+                border: var(--vivid-frame-l2);
+                border-radius: var(--radius);
+                background-color: var(--surface-solid);
+                box-shadow: inset 0 3px 0 0 var(--vivid-fill), var(--vivid-canvas-shadow-md);
+                text-shadow: none;
+                &::before {
+                    display: none;
+                }
+                &:not(:has(.home-masthead__footer)) .home-masthead__scroll {
+                    padding: var(--space-5) var(--space-5) 18px;
+                }
+            }
+            .home-masthead__day {
+                text-shadow: none;
+            }
+            .home-masthead__scroll {
+                padding: var(--space-5) var(--space-5) var(--space-1);
+                margin: 0;
+            }
+            &[data-compact="true"] .home-masthead__scroll {
+                padding: var(--space-4) var(--space-5);
+            }
+            .home-masthead__footer {
+                margin-block-start: 0;
+                padding: var(--space-3) var(--space-5) 18px;
+            }
+            .home-masthead__entry:is(:hover, :focus-within) {
+                background-color: var(--surface-hover);
+            }
+        }
+        .home-masthead[data-wallpaper-image="true"] .home-masthead__stamp {
+            margin: 0;
+            padding: 6px 12px;
+            border: var(--vivid-frame-l2);
+            border-radius: var(--radius);
+            background-color: var(--surface-solid);
+            box-shadow: inset 0 3px 0 0 var(--vivid-fill), var(--vivid-shadow-sm);
+            text-shadow: none;
+            &::before {
+                display: none;
+            }
+        }
+        .home-masthead[data-mode="narrow"] .home-masthead__sheet[data-open="true"] {
+            border: var(--vivid-frame-l2);
+            border-radius: var(--radius);
+            background-color: var(--surface-solid);
+            background-image: none;
+            box-shadow: inset 0 3px 0 0 var(--vivid-fill), var(--vivid-shadow-md);
+            .home-masthead__content > :first-child {
+                padding: 0;
+                background-color: transparent;
+                border: 0;
+                border-radius: 0;
+                box-shadow: none;
+            }
+        }
+        .home-masthead[data-mode="narrow"][data-wallpaper-image="true"] {
+            &[data-collapsed="true"] :is(.home-masthead__header, .home-masthead__dek) {
+                -webkit-text-stroke: 0;
+                text-shadow: none;
+            }
+            .home-masthead__sheet[data-open="false"] {
+                -webkit-mask-image: none;
+                mask-image: none;
+                clip-path: inset(0 -4px max(0px, calc(100% - var(--masthead-peek-height) - 4px)) 0 round 0);
+                .home-masthead__scroll {
+                    padding: 0 3px 3px 0;
+                    overflow: visible;
+                }
+                .home-masthead__content > :first-child {
+                    padding: var(--space-2) var(--space-3);
+                    background-color: var(--surface-solid);
+                    border: var(--vivid-frame-l2);
+                    border-radius: var(--radius);
+                    box-shadow: inset 0 3px 0 0 var(--vivid-fill), var(--vivid-shadow-sm);
+                }
+            }
         }
     }
     /* Nocturne (Silver-Gelatin Album V2): Noto Serif SC 600 editorial masthead + double hairline rules */

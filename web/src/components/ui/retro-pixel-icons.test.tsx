@@ -346,3 +346,40 @@ test("ChromeIcon forwards data-* attributes to both Lucide fallback and retro pi
         assertEquals(retroSvg.getAttribute("data-expanded"), "true");
     });
 });
+
+test("ChromeIcon preserves Lucide default fill=none unless fill is explicitly provided", async () => {
+    await withUi(async ({ document, host, render }) => {
+        delete document.documentElement.dataset.visualStyle;
+
+        await render(
+            <ChromeIcon name="search" fallback={Search} size="1em" />,
+        );
+        const searchSvg = host.querySelector("svg.lucide");
+        assertExists(searchSvg);
+        assertEquals(searchSvg.getAttribute("fill"), "none");
+
+        await render(
+            <ChromeIcon
+                name="star"
+                fallback={Star}
+                size="1em"
+                fill={undefined}
+            />,
+        );
+        const undefinedFillSvg = host.querySelector("svg.lucide");
+        assertExists(undefinedFillSvg);
+        assertEquals(undefinedFillSvg.getAttribute("fill"), "none");
+
+        await render(
+            <ChromeIcon
+                name="star"
+                fallback={Star}
+                size="1em"
+                fill="currentColor"
+            />,
+        );
+        const currentColorSvg = host.querySelector("svg.lucide");
+        assertExists(currentColorSvg);
+        assertEquals(currentColorSvg.getAttribute("fill"), "currentColor");
+    });
+});

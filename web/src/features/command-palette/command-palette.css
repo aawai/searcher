@@ -143,11 +143,12 @@
             background: var(--vivid-secondary);
             color: var(--vivid-secondary-ink);
         }
-        .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
-            border: 1.5px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-accent-sm);
+        .command-palette-option {
             margin-inline-end: 3px;
             margin-block-end: 2px;
+        }
+        .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
+            box-shadow: inset 0 0 0 1.5px var(--vivid-ink-border), var(--vivid-shadow-accent-sm);
         }
     }
     /* Nocturne (Silver-Gelatin Album V2): matte scrim, L3 double-hairline frame, safelight rim */

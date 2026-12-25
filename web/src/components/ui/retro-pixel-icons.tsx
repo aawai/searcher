@@ -262,8 +262,8 @@ export function ChromeIcon({
             {...rest}
             size={size}
             className={className}
-            fill={fill}
-            strokeWidth={strokeWidth}
+            {...(fill !== undefined ? { fill } : {})}
+            {...(strokeWidth !== undefined ? { strokeWidth } : {})}
             aria-hidden={ariaHidden}
         />
     );

@@ -565,6 +565,8 @@
                 corner-shape: round;
             }
             &[data-fallback="true"] {
+                background: var(--surface-solid);
+                color: var(--foreground);
                 border: 1.5px solid var(--vivid-ink-border);
                 box-shadow: var(--icon-plate-shadow);
                 font-family: var(--font-vivid-display);
@@ -586,6 +588,54 @@
         .webapp-icon:active .webapp-glyph:not(.launcher-action-glyph) {
             transform: translate(2px, 2px);
             box-shadow: none;
+        }
+    }
+    [data-visual-style="vivid"]:not([data-contrast="more"]) {
+        .webapp-glyph[data-fallback="true"][data-variant="default"] {
+            &[data-fallback-pattern="0"]::before {
+                content: "";
+                position: absolute;
+                top: 4px;
+                right: 4px;
+                width: 5px;
+                height: 5px;
+                background: var(--vivid-fill);
+                pointer-events: none;
+            }
+            &[data-fallback-pattern="1"]::before {
+                content: "";
+                position: absolute;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                height: 3.5px;
+                background: var(--vivid-fill);
+                pointer-events: none;
+            }
+            &[data-fallback-pattern="2"]::before {
+                content: "";
+                position: absolute;
+                left: 0;
+                right: 0;
+                top: 0;
+                height: 2.5px;
+                background: var(--vivid-ink-border);
+                pointer-events: none;
+            }
+            &[data-fallback-pattern="3"]::before {
+                content: "";
+                position: absolute;
+                inset: 4px;
+                background:
+                    linear-gradient(
+                            var(--vivid-ink-border),
+                            var(--vivid-ink-border)
+                        )
+                        left top / 3px 3px no-repeat,
+                    linear-gradient(var(--vivid-fill), var(--vivid-fill)) right
+                        bottom / 3px 3px no-repeat;
+                pointer-events: none;
+            }
         }
     }
     /* Nocturne (Silver-Gelatin Album V2): flat archival ink tile rims */

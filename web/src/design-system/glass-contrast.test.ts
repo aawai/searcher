@@ -32,6 +32,8 @@ const documentsWorkspaceCss = await readFile(
 );
 const retroCss = await readFile(
     new URL("./themes/retro.css", import.meta.url), "utf8");
+const vividCss = await readFile(
+    new URL("./themes/vivid.css", import.meta.url), "utf8");
 
 const SCHEMES: readonly Scheme[] = ["light", "dark"];
 const THEME_MODES: readonly ThemeMode[] = [
@@ -1035,6 +1037,75 @@ test("retro light [data-ink-polarity=dark] avoids light-dark() double inversion 
             }`,
         );
     }
+});
+
+test("vivid light [data-ink-polarity=dark] keeps all 6 accents and neutrals readable on #0E0F13", () => {
+    const darkPolaritySelector =
+        ':root:not([data-theme="dark"])[data-visual-style="vivid"]:not([data-glass="off"]):not([data-contrast="more"]) :is(.home-masthead__column, .home-masthead__stamp)[data-ink-polarity="dark"]';
+    const selectorIndex = vividCss.indexOf(darkPolaritySelector);
+    assert(selectorIndex >= 0, "missing vivid [data-ink-polarity=dark] rule");
+    const openBrace = vividCss.indexOf("{", selectorIndex);
+    const closeBrace = vividCss.indexOf("}", openBrace);
+    assert(
+        openBrace > selectorIndex && closeBrace > openBrace,
+        "malformed vivid [data-ink-polarity=dark] rule block",
+    );
+    const decls = new Map<string, string>();
+    for (
+        const match of vividCss.slice(openBrace + 1, closeBrace).matchAll(
+            /(?:^|\n)\s*((?:--)?[\w-]+)\s*:\s*([^;]+);/g,
+        )
+    ) {
+        decls.set(match[1], match[2].trim());
+    }
+    assert(
+        decls.get("color-scheme") === "dark",
+        "vivid [data-ink-polarity=dark] must set color-scheme: dark",
+    );
+    const cushionBg = hex(decls.get("--masthead-cushion-base") ?? "#0E0F13");
+    assertContrastAA(
+        hex(decls.get("--foreground") ?? "#F4F4F5"),
+        cushionBg,
+        "vivid light+dark-wallpaper --foreground on #0E0F13",
+    );
+    assertContrastAA(
+        hex(decls.get("--muted") ?? "#D4D4D8"),
+        cushionBg,
+        "vivid light+dark-wallpaper --muted on #0E0F13",
+    );
+    for (const preset of STATIC_PRESETS) {
+        const tokens = cascadeVisualTheme("vivid", "dark", preset);
+        assertContrastAA(
+            resolveColorValue(tokens, "var(--accent)"),
+            cushionBg,
+            `vivid light+dark-wallpaper/${preset} --accent on #0E0F13`,
+        );
+        assertContrastAA(
+            resolveColorValue(tokens, "var(--masthead-accent-text)"),
+            cushionBg,
+            `vivid light+dark-wallpaper/${preset} --masthead-accent-text on #0E0F13`,
+        );
+    }
+
+    // Dark canvas stationary block shadow (#282C38) stays neutral and perceptually distinct from #0E0F13.
+    const darkTokens = cascadeVisualTheme("vivid", "dark", "rose");
+    const canvasShadowMatch = (darkTokens.get("--vivid-canvas-shadow-md") ?? "")
+        .match(/#([0-9a-fA-F]{6})/);
+    assert(canvasShadowMatch, "missing dark --vivid-canvas-shadow-md hex");
+    const shadowRgb = hex(`#${canvasShadowMatch![1]}`);
+    const bgRgb = resolveColorValue(darkTokens, "var(--background)");
+    const spread = Math.max(shadowRgb[0], shadowRgb[1], shadowRgb[2]) -
+        Math.min(shadowRgb[0], shadowRgb[1], shadowRgb[2]);
+    assert(
+        spread <= 20,
+        `dark --vivid-canvas-shadow-md should stay neutral graphite (spread=${spread})`,
+    );
+    assert(
+        contrast(shadowRgb, bgRgb) >= 1.25,
+        `dark --vivid-canvas-shadow-md contrast ${
+            contrast(shadowRgb, bgRgb).toFixed(2)
+        }:1 < 1.25:1`,
+    );
 });
 
 test("all visual styles keep rose accent perceptually distinct from --danger in light and dark schemes", () => {

@@ -382,7 +382,7 @@
     [data-visual-style="vivid"] {
         .dock-bar {
             border: 2px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-md);
+            box-shadow: var(--vivid-canvas-shadow-md);
         }
         .dock-item {
             transition: transform var(--vivid-motion-press) var(--ease-standard),

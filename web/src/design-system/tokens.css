@@ -55,6 +55,7 @@
     --vivid-ink-border: var(--border);
     --vivid-shadow-sm: none;
     --vivid-shadow-md: none;
+    --vivid-canvas-shadow-md: none;
     --vivid-shadow-lg: none;
     --vivid-shadow-hover-sm: none;
     --vivid-shadow-hover-md: none;
@@ -66,6 +67,10 @@
     --vivid-frame-l2: none;
     --vivid-frame-l3: none;
     --vivid-motion-press: var(--motion-fast);
+    --vivid-reg-primary: transparent;
+    --vivid-reg-secondary: transparent;
+    --vivid-swatch-primary: transparent;
+    --vivid-swatch-secondary: transparent;
     /* Switch thumb is always pure white for crisp macOS-grade readability. */
     --switch-thumb: #FFFFFF;
     --muted: #63636A;

@@ -209,52 +209,190 @@
     }
 }
 
-/* Vivid canvas-only Risograph paper grain, dot grid, and corner registration crop marks. */
+/* Vivid Gallery Matte Framing (画廊装帧): dot-free gallery print paper, misregistered dual-ink registration crop targets, 2-drum edge swatch bar, zero-destruction copperplate print grading, and botanical multiply coexistence. */
 @media (forced-colors: none) {
-    [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface {
+        background: var(--background);
+    }
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface:is([data-wallpaper-mode="canvas"], [data-wallpaper-mode="image"]):not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded)::after {
+        content: "";
+        position: absolute;
+        inset: max(5px, env(safe-area-inset-top, 5px)) max(5px, env(safe-area-inset-right, 5px)) max(5px, env(safe-area-inset-bottom, 5px)) max(5px, env(safe-area-inset-left, 5px));
+        z-index: var(--elevation-local-1);
+        pointer-events: none;
+        --crop-rule: rgb(24 24 27 / 0.30);
+        background:
+            /* Top-left misregistered dual-ink registration target */
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 5px top 0 / 1px 11px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 0 top 5px / 11px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 7px top 1px / 1px 11px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 2px top 6px / 11px 1px no-repeat,
+            /* Top-right misregistered dual-ink registration target */
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 7px top 0 / 1px 11px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 2px top 5px / 11px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 5px top 1px / 1px 11px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 0 top 6px / 11px 1px no-repeat,
+            /* Bottom-left misregistered dual-ink registration target */
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 5px bottom 1px / 1px 11px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) left 0 bottom 6px / 11px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 7px bottom 0 / 1px 11px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) left 2px bottom 5px / 11px 1px no-repeat,
+            /* Bottom-right misregistered dual-ink registration target */
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 7px bottom 1px / 1px 11px no-repeat,
+            linear-gradient(var(--vivid-reg-primary), var(--vivid-reg-primary)) right 2px bottom 6px / 11px 1px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 5px bottom 0 / 1px 11px no-repeat,
+            linear-gradient(var(--vivid-reg-secondary), var(--vivid-reg-secondary)) right 0 bottom 5px / 11px 1px no-repeat,
+            /* Bottom-right 2-drum Risograph proof swatch bar (above corner target) */
+            linear-gradient(var(--vivid-swatch-primary), var(--vivid-swatch-primary)) right 1px bottom 27px / 4px 10px no-repeat,
+            linear-gradient(var(--vivid-swatch-secondary), var(--vivid-swatch-secondary)) right 2px bottom 16px / 4px 10px no-repeat,
+            linear-gradient(var(--crop-rule), var(--crop-rule)) right 0 bottom 15px / 6px 23px no-repeat;
+    }
+    [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface:is([data-wallpaper-mode="canvas"], [data-wallpaper-mode="image"]):not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded)::after {
+        --crop-rule: rgb(228 228 231 / 0.28);
+    }
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not(.wallpaper-surface--derived) {
         & .wallpaper-surface__grain {
             mix-blend-mode: multiply;
             background: url("/textures/xuan-paper-light.webp") 0 0 / 384px 384px repeat;
-            opacity: 0.045;
+            opacity: 0.05;
         }
         &::before {
-            background:
-                radial-gradient(circle, rgb(24 24 27 / 0.14) 0.9px, transparent 1.1px) 0 0 / 26px 26px;
-        }
-        &::after {
-            content: "";
-            position: absolute;
-            inset: max(6px, env(safe-area-inset-top, 6px)) max(6px, env(safe-area-inset-right, 6px)) max(6px, env(safe-area-inset-bottom, 6px)) max(6px, env(safe-area-inset-left, 6px));
-            z-index: var(--elevation-local-1);
-            pointer-events: none;
-            --crop-ink: rgb(24 24 27 / 0.28);
-            background:
-                /* Top-left crosshair */
-                linear-gradient(var(--crop-ink), var(--crop-ink)) left 4px top 0 / 1px 9px no-repeat,
-                linear-gradient(var(--crop-ink), var(--crop-ink)) left 0 top 4px / 9px 1px no-repeat,
-                /* Top-right crosshair */
-                linear-gradient(var(--crop-ink), var(--crop-ink)) right 4px top 0 / 1px 9px no-repeat,
-                linear-gradient(var(--crop-ink), var(--crop-ink)) right 0 top 4px / 9px 1px no-repeat,
-                /* Bottom-left crosshair */
-                linear-gradient(var(--crop-ink), var(--crop-ink)) left 4px bottom 0 / 1px 9px no-repeat,
-                linear-gradient(var(--crop-ink), var(--crop-ink)) left 0 bottom 4px / 9px 1px no-repeat,
-                /* Bottom-right crosshair */
-                linear-gradient(var(--crop-ink), var(--crop-ink)) right 4px bottom 0 / 1px 9px no-repeat,
-                linear-gradient(var(--crop-ink), var(--crop-ink)) right 0 bottom 4px / 9px 1px no-repeat;
+            background: none;
         }
     }
-    [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
+    :root:not([data-theme="dark"])[data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"][data-wallpaper-scene]:not(.wallpaper-surface--derived)::before {
+        background: none;
+    }
+    :root:not([data-theme="dark"])[data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"] .wallpaper-surface__scene {
+        mix-blend-mode: multiply;
+        opacity: 0.88;
+    }
+    [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not(.wallpaper-surface--derived) {
         & .wallpaper-surface__grain {
             mix-blend-mode: soft-light;
             background: url("/textures/silk-grain-dark.webp") 0 0 / 384px 384px repeat;
-            opacity: 0.035;
+            opacity: 0.04;
         }
         &::before {
-            background:
-                radial-gradient(circle, rgb(228 228 231 / 0.12) 0.9px, transparent 1.1px) 0 0 / 26px 26px;
+            background: none;
         }
-        &::after {
-            --crop-ink: rgb(228 228 231 / 0.24);
+    }
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
+        --vivid-matte-top: calc(var(--topbar-height) + env(safe-area-inset-top, 0px));
+        --vivid-matte-right: max(var(--space-page-inline), env(safe-area-inset-right, var(--space-page-inline)));
+        --vivid-matte-bottom: max(var(--space-page-inline), env(safe-area-inset-bottom, var(--space-page-inline)));
+        --vivid-matte-left: max(var(--space-page-inline), env(safe-area-inset-left, var(--space-page-inline)));
+        & .wallpaper-surface__image {
+            inset: calc(var(--vivid-matte-top) + 2px) calc(var(--vivid-matte-right) + 2px) calc(var(--vivid-matte-bottom) + 2px) calc(var(--vivid-matte-left) + 2px);
+            filter: contrast(1.08) saturate(1.12);
+            mix-blend-mode: normal;
+            opacity: 1;
+        }
+        & .wallpaper-surface__grain {
+            inset: calc(var(--vivid-matte-top) + 2px) calc(var(--vivid-matte-right) + 2px) calc(var(--vivid-matte-bottom) + 2px) calc(var(--vivid-matte-left) + 2px);
+            mix-blend-mode: multiply;
+            background: url("/textures/xuan-paper-light.webp") 0 0 / 384px 384px repeat;
+            opacity: 0.055;
+        }
+        & .wallpaper-surface__scene {
+            inset: calc(var(--vivid-matte-top) + 2px) calc(var(--vivid-matte-right) + 2px) calc(var(--vivid-matte-bottom) + 2px) calc(var(--vivid-matte-left) + 2px);
+            width: auto;
+            height: auto;
+        }
+        &::before {
+            content: "";
+            position: absolute;
+            inset: var(--vivid-matte-top) var(--vivid-matte-right) var(--vivid-matte-bottom) var(--vivid-matte-left);
+            z-index: var(--elevation-local-2);
+            pointer-events: none;
+            border: 2px solid var(--vivid-ink-border);
+            border-radius: 2px;
+            box-shadow: var(--vivid-canvas-shadow-md);
+            background: transparent;
+        }
+    }
+    [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
+        & .wallpaper-surface__image {
+            filter: brightness(0.78) contrast(1.10) saturate(1.10);
+            mix-blend-mode: normal;
+            opacity: 1;
+        }
+        &[data-backdrop-polarity="light"] .wallpaper-surface__image {
+            filter: brightness(0.68) contrast(1.06) saturate(1.04);
+        }
+        & .wallpaper-surface__grain {
+            mix-blend-mode: soft-light;
+            background: url("/textures/silk-grain-dark.webp") 0 0 / 384px 384px repeat;
+            opacity: 0.045;
+        }
+        &::before {
+            background: radial-gradient(
+                ellipse 84% 78% at 50% 46%,
+                transparent 56%,
+                rgb(8 9 12 / 0.22) 100%
+            );
+        }
+    }
+    /* Scaled gallery matte preview in Settings (keeps WallpaperCompositionDialog 1:1 for focal dragging). */
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-stage .wallpaper-surface--embedded[data-wallpaper-mode="image"] {
+        --vivid-matte-top: 10px;
+        --vivid-matte-right: 7px;
+        --vivid-matte-bottom: 7px;
+        --vivid-matte-left: 7px;
+        & .wallpaper-surface__image {
+            inset: calc(var(--vivid-matte-top) + 1.5px) calc(var(--vivid-matte-right) + 1.5px) calc(var(--vivid-matte-bottom) + 1.5px) calc(var(--vivid-matte-left) + 1.5px);
+            filter: contrast(1.08) saturate(1.12);
+            mix-blend-mode: normal;
+            opacity: 1;
+        }
+        & .wallpaper-surface__scene {
+            inset: calc(var(--vivid-matte-top) + 1.5px) calc(var(--vivid-matte-right) + 1.5px) calc(var(--vivid-matte-bottom) + 1.5px) calc(var(--vivid-matte-left) + 1.5px);
+            width: auto;
+            height: auto;
+        }
+        &::before {
+            content: "";
+            position: absolute;
+            inset: var(--vivid-matte-top) var(--vivid-matte-right) var(--vivid-matte-bottom) var(--vivid-matte-left);
+            z-index: var(--elevation-local-2);
+            pointer-events: none;
+            border: 1.5px solid var(--vivid-ink-border);
+            border-radius: 2px;
+            box-shadow: 2px 2px 0 var(--vivid-ink-border);
+            background: transparent;
+        }
+    }
+    [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-stage:not([data-theme="light"]) .wallpaper-surface--embedded[data-wallpaper-mode="image"],
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-stage[data-theme="dark"] .wallpaper-surface--embedded[data-wallpaper-mode="image"] {
+        & .wallpaper-surface__image {
+            filter: brightness(0.78) contrast(1.10) saturate(1.10);
+        }
+        &[data-backdrop-polarity="light"] .wallpaper-surface__image {
+            filter: brightness(0.68) contrast(1.06) saturate(1.04);
+        }
+        &::before {
+            box-shadow: 2px 2px 0 #282C38;
+            background: radial-gradient(
+                ellipse 84% 78% at 50% 46%,
+                transparent 56%,
+                rgb(8 9 12 / 0.22) 100%
+            );
+        }
+    }
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-composition-dialog .wallpaper-surface--embedded[data-wallpaper-mode="image"] .wallpaper-surface__image {
+        filter: contrast(1.08) saturate(1.12);
+    }
+    [data-theme="dark"][data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-composition-dialog .wallpaper-surface--embedded[data-wallpaper-mode="image"] .wallpaper-surface__image {
+        filter: brightness(0.78) contrast(1.10) saturate(1.10);
+    }
+    @media (max-width: 767px) {
+        [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"]:not(.wallpaper-surface--derived):not(.wallpaper-surface--embedded) {
+            --vivid-matte-right: max(10px, env(safe-area-inset-right, 10px));
+            --vivid-matte-bottom: max(10px, env(safe-area-inset-bottom, 10px));
+            --vivid-matte-left: max(10px, env(safe-area-inset-left, 10px));
+            &::after {
+                display: none;
+            }
         }
     }
     /* Nocturne (Silver-Gelatin Album V2): warm archival print border on canvas + physical silver-gelatin photo development. */
