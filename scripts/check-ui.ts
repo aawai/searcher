@@ -1,15 +1,15 @@
-#!/usr/bin/env -S deno run -A
+#!/usr/bin/env -S node
 
-import { parseArgs } from "@std/cli/parse-args";
-import { resolve } from "@std/path/resolve";
+import { parseArgs } from "node:util";
+import { resolve } from "node:path";
 import { formatOwnershipReport, scanOwnership } from "./ui-guard/ownership.ts";
 
 const HELP_TEXT = `
 Searcher UI Guard - Lightweight UI Hygiene Check
 
 Usage:
-  deno task check:ui [options]
-  deno run -A scripts/check-ui.ts [options]
+  pnpm run check:ui -- [options]
+  node scripts/check-ui.ts [options]
 
 Options:
   --target, -t <path>     Target directory to scan (default: web/src)
@@ -19,13 +19,15 @@ Options:
 `;
 
 export async function runCheck(args: string[]): Promise<number> {
-    const flags = parseArgs(args, {
-        boolean: ["json", "help"],
-        string: ["target", "base-dir"],
-        alias: {
-            h: "help",
-            t: "target",
+    const { values: flags } = parseArgs({
+        args,
+        options: {
+            json: { type: "boolean", default: false },
+            help: { type: "boolean", short: "h", default: false },
+            target: { type: "string", short: "t" },
+            "base-dir": { type: "string" },
         },
+        strict: false,
     });
 
     if (flags.help) {
@@ -33,9 +35,13 @@ export async function runCheck(args: string[]): Promise<number> {
         return 0;
     }
 
-    const cwd = Deno.cwd();
-    const targetPath = resolve(flags.target ?? "web/src");
-    const baseDir = resolve(flags["base-dir"] ?? cwd);
+    const cwd = process.cwd();
+    const targetPath = resolve(
+        typeof flags.target === "string" ? flags.target : "web/src",
+    );
+    const baseDir = resolve(
+        typeof flags["base-dir"] === "string" ? flags["base-dir"] : cwd,
+    );
 
     const result = await scanOwnership(targetPath, baseDir);
 
@@ -49,6 +55,6 @@ export async function runCheck(args: string[]): Promise<number> {
 }
 
 if (import.meta.main) {
-    const exitCode = await runCheck(Deno.args);
-    Deno.exit(exitCode);
+    const exitCode = await runCheck(process.argv.slice(2));
+    process.exit(exitCode);
 }

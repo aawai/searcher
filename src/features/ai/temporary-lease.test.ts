@@ -1,5 +1,6 @@
+import { test } from "vitest";
 import { assertEquals, assertMatch, assertRejects } from "@std/assert";
-import { join } from "@std/path";
+import { join } from "node:path";
 import { Hono, type MiddlewareHandler } from "hono";
 import { Routes } from "@internal/hono/routes.ts";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
@@ -143,7 +144,7 @@ async function assertGone(service: AiService) {
     assertEquals(err.statusCode, 404);
 }
 
-Deno.test("temporary lease: multi-owner lifecycle, late acquire release, missing warning, and saving", async () => {
+test("temporary lease: multi-owner lifecycle, late acquire release, missing warning, and saving", async () => {
     await withLeaseFixture(async (fx) => {
         const first = fx.owner();
         const second = fx.owner();
@@ -204,7 +205,7 @@ Deno.test("temporary lease: multi-owner lifecycle, late acquire release, missing
     });
 });
 
-Deno.test("offline lease renewal warns and preserves the session after reconnection", async () => {
+test("offline lease renewal warns and preserves the session after reconnection", async () => {
     let now = Date.now();
     await withLeaseFixture(async (fx) => {
         const origSet = globalThis.setTimeout;
@@ -246,7 +247,7 @@ Deno.test("offline lease renewal warns and preserves the session after reconnect
     }, () => now);
 });
 
-Deno.test("shared ActiveStreamTracker protects an actively streaming temporary conversation from expiry and purges after completion", async () => {
+test("shared ActiveStreamTracker protects an actively streaming temporary conversation from expiry and purges after completion", async () => {
     let now = 1_700_000_000_000;
     const store = openDatabase(":memory:");
     await migrateDatabase(store);
@@ -375,7 +376,7 @@ Deno.test("shared ActiveStreamTracker protects an actively streaming temporary c
     }
 });
 
-Deno.test("temporary lease: forget during retry timer does not leak forgotten epochs, and switching conversations keeps per-epoch tracking", async () => {
+test("temporary lease: forget during retry timer does not leak forgotten epochs, and switching conversations keeps per-epoch tracking", async () => {
     await withLeaseFixture(async (fx) => {
         const origSet = globalThis.setTimeout;
         const origClear = globalThis.clearTimeout;
@@ -458,7 +459,7 @@ Deno.test("temporary lease: forget during retry timer does not leak forgotten ep
     }
 });
 
-Deno.test("temporary lease: acquire(id, initial) adopts initial while only pending, and releases duplicate initial when already confirmed", async () => {
+test("temporary lease: acquire(id, initial) adopts initial while only pending, and releases duplicate initial when already confirmed", async () => {
     await withLeaseFixture(async (fx) => {
         const acquired = Promise.withResolvers<void>();
         const resume = Promise.withResolvers<void>();
@@ -510,7 +511,7 @@ Deno.test("temporary lease: acquire(id, initial) adopts initial while only pendi
     });
 });
 
-Deno.test("streamChat: early gen.return() without abort marks interrupted, does not yield done, and releases ActiveStreamTracker", async () => {
+test("streamChat: early gen.return() without abort marks interrupted, does not yield done, and releases ActiveStreamTracker", async () => {
     const now = 1_700_000_000_000;
     const store = openDatabase(":memory:");
     await migrateDatabase(store);
@@ -629,7 +630,7 @@ Deno.test("streamChat: early gen.return() without abort marks interrupted, does 
     }
 });
 
-Deno.test("streamChat: failure before meta cleans up newly created orphan conversation", async () => {
+test("streamChat: failure before meta cleans up newly created orphan conversation", async () => {
     const now = 1_700_000_000_000;
     const store = openDatabase(":memory:");
     await migrateDatabase(store);
@@ -710,7 +711,7 @@ Deno.test("streamChat: failure before meta cleans up newly created orphan conver
     }
 });
 
-Deno.test("temporary lease & pre-meta failure: zero orphan disk blobs after finishStream, expiry purge, and failed stream cleanup", async () => {
+test("temporary lease & pre-meta failure: zero orphan disk blobs after finishStream, expiry purge, and failed stream cleanup", async () => {
     await withTempDir("ai_blob_orphans_", async (tempDir) => {
         let now = 1_700_000_000_000;
         const blobStore = new AiBlobStore(join(tempDir, "ai-blobs"));

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { ReactElement } from "react";
 import ReactDOMServer from "react-dom/server";
@@ -29,7 +30,7 @@ function assertHtml(
     }
 }
 
-Deno.test("SearchField: renders clear button only when non-empty and enabled", () => {
+test("SearchField: renders clear button only when non-empty and enabled", () => {
     assertHtml(
         <SearchField
             value=""
@@ -63,7 +64,7 @@ Deno.test("SearchField: renders clear button only when non-empty and enabled", (
     );
 });
 
-Deno.test("SecretInput: toggles password input type and accessible pressed label", () => {
+test("SecretInput: toggles password input type and accessible pressed label", () => {
     assertHtml(
         <SecretInput placeholder="输入密码" aria-label="密码" />,
         ['type="password"', 'aria-pressed="false"', 'aria-label="显示密码"'],
@@ -80,7 +81,7 @@ Deno.test("SecretInput: toggles password input type and accessible pressed label
     );
 });
 
-Deno.test("UI variants: Button ghost-danger, Switch sm, and DialogFooter bordered", () => {
+test("UI variants: Button ghost-danger, Switch sm, and DialogFooter bordered", () => {
     assertHtml(<Button variant="ghost-danger">删除</Button>, [
         "button--ghost-danger",
     ]);
@@ -90,7 +91,7 @@ Deno.test("UI variants: Button ghost-danger, Switch sm, and DialogFooter bordere
     ]);
 });
 
-Deno.test("FormField: renders label, trailing accessory, hint and alert error with messageId", () => {
+test("FormField: renders label, trailing accessory, hint and alert error with messageId", () => {
     assertHtml(
         <FormField
             label="用户名"
@@ -126,7 +127,7 @@ Deno.test("FormField: renders label, trailing accessory, hint and alert error wi
     );
 });
 
-Deno.test("EmptyState: renders illustration for default/compact and hides it for inline", () => {
+test("EmptyState: renders illustration for default/compact and hides it for inline", () => {
     assertHtml(
         <EmptyState illustration="empty-documents" title="暂无文档" />,
         [
@@ -173,7 +174,7 @@ Deno.test("EmptyState: renders illustration for default/compact and hides it for
     );
 });
 
-Deno.test("ThemeCelestialIcon: renders dual-tone hidden svg for all theme ids", () => {
+test("ThemeCelestialIcon: renders dual-tone hidden svg for all theme ids", () => {
     for (const theme of THEME_IDS) {
         assertHtml(<ThemeCelestialIcon theme={theme} />, [
             'class="theme-celestial-icon"',
@@ -183,7 +184,7 @@ Deno.test("ThemeCelestialIcon: renders dual-tone hidden svg for all theme ids", 
     }
 });
 
-Deno.test("ThemeToggle: renders resolved light/dark icon when theme is system", () => {
+test("ThemeToggle: renders resolved light/dark icon when theme is system", () => {
     const originalMatchMedia = globalThis.matchMedia;
     const systemPath = "M14.95 5.05A7 7 0 0 1 5.05 14.95Z";
     const moonPath = "M11.6 3.1a6.9 6.9 0 1 0 5.3 11.32 5.65 5.65 0 0 1-5.3-11.32Z";

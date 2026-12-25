@@ -116,10 +116,16 @@ async function unpinWebAppFromDock(
 }
 
 export class BookmarksService {
+    private readonly store: DatabaseStore;
+    private readonly now: () => number;
+
     constructor(
-        private readonly store: DatabaseStore,
-        private readonly now: () => number = () => Date.now(),
-    ) {}
+        store: DatabaseStore,
+        now: () => number = () => Date.now(),
+    ) {
+        this.store = store;
+        this.now = now;
+    }
 
     private toWebAppDto(row: typeof webapps.$inferSelect): WebAppDto {
         return {

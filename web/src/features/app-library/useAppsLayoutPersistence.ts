@@ -13,9 +13,10 @@ export function useAppsLayoutPersistence(
     setApps: Dispatch<SetStateAction<ExtendedWebApp[]>>,
     setGroups: Dispatch<SetStateAction<WebAppGroup[]>>,
 ) {
-    const scope = useMemo(() => ({ active: true, pending: 0, version: 0 }), [
-        userId,
-    ]);
+    const scope = useMemo(
+        () => ({ active: true, pending: 0, version: 0 }),
+        [userId],
+    );
     const [error, setError] = useState("");
     useEffect(() => {
         scope.active = true;
@@ -24,38 +25,42 @@ export function useAppsLayoutPersistence(
             scope.active = false;
         };
     }, [scope]);
-    const persist = useCallback(async (path: string, init: RequestInit) => {
-        if (!scope.active || !userId) return;
-        scope.pending++;
-        scope.version++;
-        setError("");
-        try {
-            await api(path, init);
-        } catch (cause) {
-            if (scope.active) setError(errorMessage(cause));
-        } finally {
-            scope.pending--;
-            if (scope.active && scope.pending === 0) {
-                const version = scope.version;
-                try {
-                    const [apps, groups] = await Promise.all([
-                        api<ExtendedWebApp[]>("/api/webapps"),
-                        api<WebAppGroup[]>("/api/webapp-groups"),
-                    ]);
-                    if (
-                        scope.active && scope.pending === 0 &&
-                        scope.version === version
-                    ) {
-                        setApps(apps);
-                        setGroups(groups);
-                    }
-                } catch (cause) {
-                    if (scope.active && scope.version === version) {
-                        setError(errorMessage(cause));
+    const persist = useCallback(
+        async (path: string, init: RequestInit) => {
+            if (!scope.active || !userId) return;
+            scope.pending++;
+            scope.version++;
+            setError("");
+            try {
+                await api(path, init);
+            } catch (cause) {
+                if (scope.active) setError(errorMessage(cause));
+            } finally {
+                scope.pending--;
+                if (scope.active && scope.pending === 0) {
+                    const version = scope.version;
+                    try {
+                        const [apps, groups] = await Promise.all([
+                            api<ExtendedWebApp[]>("/api/webapps"),
+                            api<WebAppGroup[]>("/api/webapp-groups"),
+                        ]);
+                        if (
+                            scope.active &&
+                            scope.pending === 0 &&
+                            scope.version === version
+                        ) {
+                            setApps(apps);
+                            setGroups(groups);
+                        }
+                    } catch (cause) {
+                        if (scope.active && scope.version === version) {
+                            setError(errorMessage(cause));
+                        }
                     }
                 }
             }
-        }
-    }, [scope, userId, setApps, setGroups]);
+        },
+        [scope, userId, setApps, setGroups],
+    );
     return { persist, error, dismissError: () => setError("") };
 }

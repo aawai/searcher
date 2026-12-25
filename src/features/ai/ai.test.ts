@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertExists, assertRejects } from "@std/assert";
 import { and, eq } from "drizzle-orm";
 import {
@@ -58,7 +59,7 @@ function echoMockFetch(
     });
 }
 
-Deno.test("AI Crypto: encryptApiKey & decryptApiKey works with mask", async () => {
+test("AI Crypto: encryptApiKey & decryptApiKey works with mask", async () => {
     const rawKey = "sk-test-secret-1234567890";
     const cipher = await encryptApiKey(rawKey, TEST_KEY);
     assertEquals(typeof cipher, "string");
@@ -78,7 +79,7 @@ Deno.test("AI Crypto: encryptApiKey & decryptApiKey works with mask", async () =
     assertEquals(getCryptoVault("vault-cache-key-0") === first, false);
 });
 
-Deno.test("AI Service: Provider creation requires /models discovery & sets default model", async () => {
+test("AI Service: Provider creation requires /models discovery & sets default model", async () => {
     await withAiService(
         {
             mock: { models: ["mock-model-1", "mock-model-2"] },
@@ -118,7 +119,7 @@ Deno.test("AI Service: Provider creation requires /models discovery & sets defau
     );
 });
 
-Deno.test("AI Service: Streaming chat sends prior conversation history upstream", async () => {
+test("AI Service: Streaming chat sends prior conversation history upstream", async () => {
     const upstreamMessages: Array<Array<{ role: string; content: string }>> =
         [];
     await withAiService(
@@ -171,7 +172,7 @@ Deno.test("AI Service: Streaming chat sends prior conversation history upstream"
     );
 });
 
-Deno.test("AI Provider update and refresh leave database available during model discovery", async () => {
+test("AI Provider update and refresh leave database available during model discovery", async () => {
     let discovered = [{ id: "first" }];
     let blockDiscovery = false;
     let discoveryStarted = Promise.withResolvers<void>();
@@ -246,7 +247,7 @@ Deno.test("AI Provider update and refresh leave database available during model 
     );
 });
 
-Deno.test("AI Service: History disabled (spec 7.4) maintains current context but excluded from history list", async () => {
+test("AI Service: History disabled (spec 7.4) maintains current context but excluded from history list", async () => {
     await withAiService(
         { fetchFn: echoMockFetch("model-history-off") },
         async ({ service, providerId }) => {
@@ -282,7 +283,7 @@ Deno.test("AI Service: History disabled (spec 7.4) maintains current context but
     );
 });
 
-Deno.test("AI Service: Partial token Abort persists interrupted content", async () => {
+test("AI Service: Partial token Abort persists interrupted content", async () => {
     await withAiService(
         {
             mock: {
@@ -342,7 +343,7 @@ Deno.test("AI Service: Partial token Abort persists interrupted content", async 
     );
 });
 
-Deno.test("AI Service: 4xx and 5xx responses preserve failed status and error", async () => {
+test("AI Service: 4xx and 5xx responses preserve failed status and error", async () => {
     let returnStatus = 500;
     let errorMessage = "";
     await withAiService(
@@ -395,7 +396,7 @@ Deno.test("AI Service: 4xx and 5xx responses preserve failed status and error", 
     );
 });
 
-Deno.test("AI Service: No silent provider failover when selected provider fails", async () => {
+test("AI Service: No silent provider failover when selected provider fails", async () => {
     let providerACalls = 0;
     let providerBCalls = 0;
     const mockFetch: typeof fetch = (input) => {
@@ -471,7 +472,7 @@ Deno.test("AI Service: No silent provider failover when selected provider fails"
     );
 });
 
-Deno.test("AI Service: Target unavailable rejects without silent failover", async () => {
+test("AI Service: Target unavailable rejects without silent failover", async () => {
     let systemChatCalls = 0;
     await withAiService(
         {
@@ -572,7 +573,7 @@ Deno.test("AI Service: Target unavailable rejects without silent failover", asyn
     );
 });
 
-Deno.test("temporary leases isolate holders, survive service restart and cascade attachments", async () => {
+test("temporary leases isolate holders, survive service restart and cascade attachments", async () => {
     await withAiTestStore(async (store) => {
         const clock = createTestClock(1_000_000);
         await store.run(async (db) => {
@@ -654,7 +655,7 @@ Deno.test("temporary leases isolate holders, survive service restart and cascade
     });
 });
 
-Deno.test("temporary cleanup respects old data, updates, and list has no cleanup side effect", async () => {
+test("temporary cleanup respects old data, updates, and list has no cleanup side effect", async () => {
     await withAiTestStore(async (store) => {
         const clock = createTestClock(4_000_000);
         await store.run((db) =>
@@ -687,7 +688,7 @@ Deno.test("temporary cleanup respects old data, updates, and list has no cleanup
     });
 });
 
-Deno.test("legacy temporary conversation remains available after continued activity without lease renewal", async () => {
+test("legacy temporary conversation remains available after continued activity without lease renewal", async () => {
     const clock = createTestClock(1_000_000);
     await withAiService(
         {
@@ -731,7 +732,7 @@ Deno.test("legacy temporary conversation remains available after continued activ
     );
 });
 
-Deno.test("temporary release and expiry wait for every stream, including return at meta", async () => {
+test("temporary release and expiry wait for every stream, including return at meta", async () => {
     const clock = createTestClock(1_000_000);
     await withAiService(
         { now: clock.now, mock: { models: ["lease-model"], chatText: "ok" } },
@@ -777,7 +778,7 @@ Deno.test("temporary release and expiry wait for every stream, including return 
     );
 });
 
-Deno.test("switching history mode invalidates old leases without deleting the conversation", async () => {
+test("switching history mode invalidates old leases without deleting the conversation", async () => {
     await withAiTestStore(async (store) => {
         await store.run((db) =>
             db.insert(aiConversations).values({
@@ -811,7 +812,7 @@ Deno.test("switching history mode invalidates old leases without deleting the co
     });
 });
 
-Deno.test("failure or abort before meta leaves an unclaimed lease that expires after restart", async () => {
+test("failure or abort before meta leaves an unclaimed lease that expires after restart", async () => {
     for (const mode of ["db-failure", "abort"] as const) {
         const clock = createTestClock(1_000_000);
         await withAiService(
@@ -861,7 +862,7 @@ Deno.test("failure or abort before meta leaves an unclaimed lease that expires a
     }
 });
 
-Deno.test("temporary cleanup retries after a database failure", async () => {
+test("temporary cleanup retries after a database failure", async () => {
     await withAiTestStore(async (store) => {
         const origSet = globalThis.setInterval;
         const origClear = globalThis.clearInterval;
@@ -912,7 +913,7 @@ Deno.test("temporary cleanup retries after a database failure", async () => {
     });
 });
 
-Deno.test("pending releases survive restart, while a new holder or history conversion cancels them", async () => {
+test("pending releases survive restart, while a new holder or history conversion cancels them", async () => {
     const clock = createTestClock(1_000_000);
     await withAiService(
         { now: clock.now, mock: { models: ["lease-model"], chatText: "ok" } },
@@ -1032,7 +1033,7 @@ Deno.test("pending releases survive restart, while a new holder or history conve
     );
 });
 
-Deno.test("AI Service: personal owner retains disabled models, visibility stays synced, and default invariants hold", async () => {
+test("AI Service: personal owner retains disabled models, visibility stays synced, and default invariants hold", async () => {
     await withAiService(
         { mock: { models: ["m1", "m2"], chatText: "ok" }, withProvider: false },
         async ({ service }) => {
@@ -1154,7 +1155,7 @@ Deno.test("AI Service: personal owner retains disabled models, visibility stays 
     );
 });
 
-Deno.test("AI Service: updateProvider toggles enabled and blocks enabling imported provider with empty API key", async () => {
+test("AI Service: updateProvider toggles enabled and blocks enabling imported provider with empty API key", async () => {
     await withAiService(
         { mock: { models: ["imported-model"] }, withProvider: false },
         async ({ store, service }) => {
@@ -1209,7 +1210,7 @@ Deno.test("AI Service: updateProvider toggles enabled and blocks enabling import
     );
 });
 
-Deno.test("AI Service: admin can switch provider scope between user and system while non-admin is rejected", async () => {
+test("AI Service: admin can switch provider scope between user and system while non-admin is rejected", async () => {
     await withAiService(
         { mock: { models: ["m-alpha", "m-beta"] }, withProvider: false },
         async ({ service }) => {

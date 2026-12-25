@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { useRef, useState } from "react";
 import { hoverMouse, withUi } from "./test-helpers.ts";
 
-Deno.test("Phase 2 overlays: Tooltip Escape layer and recent-escape suppression", () =>
+test("Phase 2 overlays: Tooltip Escape layer and recent-escape suppression", () =>
     withUi(
         async (
             { document, host, render, actFlush, keyDown, query, mustQuery },
@@ -81,7 +82,68 @@ Deno.test("Phase 2 overlays: Tooltip Escape layer and recent-escape suppression"
         },
     ));
 
-Deno.test("Phase 2 overlays: Popover triple-nested trigger, data-open, and Escape order", () =>
+test("Phase 2 overlays: uncontrolled Tooltip toggling disabled keeps working without switching to controlled", () =>
+    withUi(
+        async ({ document, host, render, actFlush, mustQuery }, ui) => {
+            let setBlocked: ((next: boolean) => void) | null = null;
+            const Harness = () => {
+                const [blocked, _setBlocked] = useState(false);
+                setBlocked = _setBlocked;
+                return (
+                    <ui.EscapeLayerProvider>
+                        <ui.TooltipProvider delay={0}>
+                            <ui.Tooltip disabled={blocked} delay={0}>
+                                <ui.TooltipTrigger
+                                    render={
+                                        <ui.Button
+                                            variant="ghost"
+                                            className="toggle-disabled-tip"
+                                        />
+                                    }
+                                >
+                                    Menu
+                                </ui.TooltipTrigger>
+                                <ui.TooltipContent>
+                                    Window menu
+                                </ui.TooltipContent>
+                            </ui.Tooltip>
+                        </ui.TooltipProvider>
+                    </ui.EscapeLayerProvider>
+                );
+            };
+
+            await render(<Harness />);
+            const trigger = mustQuery<HTMLButtonElement>(
+                ".toggle-disabled-tip",
+                host,
+            );
+            const openCount = () =>
+                document.querySelectorAll(
+                    '[data-slot="tooltip-content"][data-open]',
+                ).length;
+
+            await actFlush(() => {
+                hoverMouse(trigger);
+            }, 10);
+            assertEquals(openCount(), 1);
+
+            await actFlush(() => setBlocked?.(true), 10);
+            assertEquals(openCount(), 0);
+            await actFlush(() => {
+                trigger.blur();
+                hoverMouse(trigger);
+            }, 10);
+            assertEquals(openCount(), 0);
+
+            await actFlush(() => setBlocked?.(false), 10);
+            await actFlush(() => {
+                hoverMouse(trigger);
+            }, 10);
+            assertEquals(openCount(), 1);
+        },
+    ));
+
+test("Phase 2 overlays: Popover triple-nested trigger, data-open, and Escape order", () =>
     withUi(
         async (
             { document, host, render, actFlush, keyDown, query, mustQuery },
@@ -158,7 +220,7 @@ Deno.test("Phase 2 overlays: Popover triple-nested trigger, data-open, and Escap
         },
     ));
 
-Deno.test("Phase 2 overlays: Dialog variants, DialogPortal/DialogPopup compat, and initialFocus/finalFocus", () =>
+test("Phase 2 overlays: Dialog variants, DialogPortal/DialogPopup compat, and initialFocus/finalFocus", () =>
     withUi(
         async ({ document, host, render, actFlush, query, mustQuery }, ui) => {
             let setOpenA: ((open: boolean) => void) | null = null;
@@ -271,7 +333,7 @@ Deno.test("Phase 2 overlays: Dialog variants, DialogPortal/DialogPopup compat, a
         },
     ));
 
-Deno.test("Phase 2 overlays: AlertDialog action data-slot, async confirm, cancel, and finalFocus", () =>
+test("Phase 2 overlays: AlertDialog action data-slot, async confirm, cancel, and finalFocus", () =>
     withUi(
         async ({ document, host, render, actFlush, query, mustQuery }, ui) => {
             let setOpen: ((open: boolean) => void) | null = null;
@@ -377,7 +439,7 @@ Deno.test("Phase 2 overlays: AlertDialog action data-slot, async confirm, cancel
         },
     ));
 
-Deno.test("Phase 2 overlays: Sheet (Drawer) opens, respects EscapeLayer, and unmounts cleanly", () =>
+test("Phase 2 overlays: Sheet (Drawer) opens, respects EscapeLayer, and unmounts cleanly", () =>
     withUi(
         async (
             { document, render, actFlush, keyDown, query, mustQuery },
@@ -439,7 +501,7 @@ Deno.test("Phase 2 overlays: Sheet (Drawer) opens, respects EscapeLayer, and unm
         },
     ));
 
-Deno.test("Overlays portal content to document.body by default to isolate from ancestor selectors", () =>
+test("Overlays portal content to document.body by default to isolate from ancestor selectors", () =>
     withUi(async ({ document, host, render, mustQuery }, ui) => {
         await render(
             <ui.EscapeLayerProvider>

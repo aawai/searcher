@@ -1,9 +1,10 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { useState } from "react";
 import { withUi } from "../../components/ui/test-helpers.ts";
 import type { Direction, WindowPreset } from "./window-geometry.ts";
 
-Deno.test("WindowFrameMenu: top-level keeps 4 layout presets and nests all 9 WCAG move/resize operations in submenu", () =>
+test("WindowFrameMenu: top-level keeps 4 layout presets and nests all 9 WCAG move/resize operations in submenu", () =>
     withUi(
         async (
             { document, host, render, actFlush, keyDown, mustQuery },

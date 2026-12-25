@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import { parseVerifyOptions } from "./verify.ts";
 
-Deno.test("parseVerifyOptions: default runs Wave 1 only with bundle", () => {
+test("parseVerifyOptions: default runs Wave 1 only with bundle", () => {
     assertEquals(parseVerifyOptions([]), {
         e2eSuites: [],
         timeoutMs: null,
@@ -14,7 +15,7 @@ Deno.test("parseVerifyOptions: default runs Wave 1 only with bundle", () => {
     });
 });
 
-Deno.test("parseVerifyOptions: parses --e2e, default timeout, --no-timeout, --base, and leading --", () => {
+test("parseVerifyOptions: parses --e2e, default timeout, --no-timeout, --base, and leading --", () => {
     assertEquals(parseVerifyOptions(["--e2e", "layout"]), {
         e2eSuites: ["layout"],
         timeoutMs: 5000,
@@ -51,7 +52,7 @@ Deno.test("parseVerifyOptions: parses --e2e, default timeout, --no-timeout, --ba
     );
 });
 
-Deno.test("parseVerifyOptions: rejects invalid or conflicting options", () => {
+test("parseVerifyOptions: rejects invalid or conflicting options", () => {
     for (
         const args of [
             ["--unknown"],

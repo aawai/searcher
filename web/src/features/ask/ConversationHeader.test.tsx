@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
 import { TooltipProvider } from "../../components/ui/tooltip.tsx";
@@ -32,7 +33,7 @@ const sampleMessages: AiMessageDto[] = [
     },
 ];
 
-Deno.test("ConversationHeader: renders accessible heading and new-conversation triggers for existing chats", () => {
+test("ConversationHeader: renders accessible heading and new-conversation triggers for existing chats", () => {
     const html = ReactDOMServer.renderToString(
         <TooltipProvider>
             <ConversationHeader
@@ -58,7 +59,7 @@ Deno.test("ConversationHeader: renders accessible heading and new-conversation t
     assertStringIncludes(html, "本周深圳天气");
 });
 
-Deno.test("ConversationHeader: omits new-conversation trigger on blank new chat", () => {
+test("ConversationHeader: omits new-conversation trigger on blank new chat", () => {
     const html = ReactDOMServer.renderToString(
         <TooltipProvider>
             <ConversationHeader
@@ -79,7 +80,7 @@ Deno.test("ConversationHeader: omits new-conversation trigger on blank new chat"
     assertStringIncludes(html, '<h1 class="sr-only">新对话</h1>');
 });
 
-Deno.test("ConversationHeader: exposes data-search-open and renders inline search when active", () => {
+test("ConversationHeader: exposes data-search-open and renders inline search when active", () => {
     const html = ReactDOMServer.renderToString(
         <TooltipProvider>
             <ConversationHeader
@@ -102,7 +103,7 @@ Deno.test("ConversationHeader: exposes data-search-open and renders inline searc
     assertStringIncludes(html, 'aria-label="搜索当前对话消息"');
 });
 
-Deno.test("ConversationHeader: hides duplicate drawer toggle when hosted in window titlebar leading slot", () => {
+test("ConversationHeader: hides duplicate drawer toggle when hosted in window titlebar leading slot", () => {
     const html = ReactDOMServer.renderToString(
         <TooltipProvider>
             <ConversationHeader

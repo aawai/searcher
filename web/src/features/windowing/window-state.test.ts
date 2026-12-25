@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { Location } from "react-router-dom";
 import {
@@ -27,7 +28,7 @@ const summary = (state: WindowState) => ({
     windows: state.windows.map((w) => [w.id, w.status]),
 });
 
-Deno.test("windowForLocation maps each address to at most one window", () => {
+test("windowForLocation maps each address to at most one window", () => {
     for (
         const [path, id] of [
             ["/?view=apps", "apps"],
@@ -46,7 +47,7 @@ Deno.test("windowForLocation maps each address to at most one window", () => {
     }
 });
 
-Deno.test("window stacking, desktop minimize, AI window address retention, MRU order, and independent pages", () => {
+test("window stacking, desktop minimize, AI window address retention, MRU order, and independent pages", () => {
     assertEquals(summary(open(open(EMPTY, "/?view=apps"), "/?view=notes")), {
         active: "notes",
         windows: [["apps", "visible"], ["notes", "visible"]],
@@ -101,7 +102,7 @@ Deno.test("window stacking, desktop minimize, AI window address retention, MRU o
     assertEquals(mru.windows[1].location.pathname, "/settings/appearance");
 });
 
-Deno.test("pending minimize/close and closing window location retention", () => {
+test("pending minimize/close and closing window location retention", () => {
     const state = open(open(EMPTY, "/trash"), "/?view=notes");
     const reached = (
         kind: PendingWindowAction["kind"],
@@ -153,7 +154,7 @@ Deno.test("pending minimize/close and closing window location retention", () => 
     );
 });
 
-Deno.test("guest windowForLocation and stateForLocation only expose settings without minimizing", () => {
+test("guest windowForLocation and stateForLocation only expose settings without minimizing", () => {
     for (
         const [path, id] of [
             ["/settings", "settings"],

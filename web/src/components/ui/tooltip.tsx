@@ -1,5 +1,6 @@
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
 import {
+    createTooltipController,
     Tooltip as TooltipPrimitive,
     TooltipContent as TooltipContentPrimitive,
     TooltipTrigger,
@@ -31,9 +32,12 @@ export function Tooltip({
     delay = 400,
     disabled,
     container,
+    controller,
     ...props
 }: TooltipProps) {
     const stack = useOptionalEscapeLayerStack();
+    const [internalController] = useState(() => createTooltipController());
+    const activeController = controller ?? internalController;
     const handleOpenChange = useEscapeLayerForOpenState(
         open,
         defaultOpen,
@@ -41,13 +45,19 @@ export function Tooltip({
         "tooltip",
         !disabled,
     );
+    useEffect(() => {
+        if (disabled) {
+            activeController.close();
+        }
+    }, [disabled, activeController]);
     return (
         <TooltipPrimitive
             {...props}
+            controller={activeController}
             container={container ?? defaultPortalContainer()}
             delay={delay}
             disabled={disabled}
-            open={disabled ? false : open}
+            open={open === undefined ? undefined : disabled ? false : open}
             defaultOpen={defaultOpen}
             onOpenChange={(nextOpen, details) => {
                 // Focus restored by an Escape-dismissed overlay must not

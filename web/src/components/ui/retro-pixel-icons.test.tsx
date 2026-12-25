@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import { Check, Folder, Plus, Search, Send } from "lucide-react";
 import { ThemeCelestialIcon } from "../searcher/ThemeCelestialIcon.tsx";
 import { ChromeIcon } from "./retro-pixel-icons.tsx";
 import { withUi } from "./test-helpers.ts";
 
-Deno.test("ChromeIcon switches between Lucide fallback and crispEdges pixel SVG across independent documents", async () => {
+test("ChromeIcon switches between Lucide fallback and crispEdges pixel SVG across independent documents", async () => {
     for (let session = 0; session < 2; session++) {
         await withUi(async ({ document, host, render, actFlush }) => {
             delete document.documentElement.dataset.visualStyle;
@@ -57,7 +58,7 @@ Deno.test("ChromeIcon switches between Lucide fallback and crispEdges pixel SVG 
     }
 });
 
-Deno.test("ThemeCelestialIcon renders 16x16 pixel glyph in retro and 20x20 vector glyph in standard", async () => {
+test("ThemeCelestialIcon renders 16x16 pixel glyph in retro and 20x20 vector glyph in standard", async () => {
     await withUi(async ({ document, host, render, actFlush }) => {
         delete document.documentElement.dataset.visualStyle;
         await render(<ThemeCelestialIcon theme="light" />);
@@ -76,7 +77,7 @@ Deno.test("ThemeCelestialIcon renders 16x16 pixel glyph in retro and 20x20 vecto
     });
 });
 
-Deno.test("ChromeIcon supports plus, check, send, and folder pixel glyphs in retro mode", async () => {
+test("ChromeIcon supports plus, check, send, and folder pixel glyphs in retro mode", async () => {
     await withUi(async ({ document, host, render }) => {
         document.documentElement.dataset.visualStyle = "retro";
         for (
@@ -98,7 +99,7 @@ Deno.test("ChromeIcon supports plus, check, send, and folder pixel glyphs in ret
     });
 });
 
-Deno.test("RetroHomeHudView reflects dock edge, online status, and day/night labels without corner brackets", async () => {
+test("RetroHomeHudView reflects dock edge, online status, and day/night labels without corner brackets", async () => {
     await withUi(async ({ host, render }) => {
         const { RetroHomeHudView } = await import(
             "../wallpaper/RetroHomeHud.tsx"

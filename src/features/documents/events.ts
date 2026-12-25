@@ -11,7 +11,11 @@ export class DocumentsEvents {
         Map<Listener, EvictCallback | undefined>
     >();
 
-    constructor(private readonly maxPerUser = MAX_SSE_PER_USER) {}
+    private readonly maxPerUser: number;
+
+    constructor(maxPerUser = MAX_SSE_PER_USER) {
+        this.maxPerUser = maxPerUser;
+    }
 
     on(
         userId: string,

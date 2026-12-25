@@ -1,4 +1,5 @@
-import { parseArgs } from "@std/cli/parse-args";
+import { readSync } from "node:fs";
+import { parseArgs } from "node:util";
 import { eq } from "drizzle-orm";
 import { openDatabase } from "../db/database.ts";
 import { preferences, sessions, users } from "../db/schema.ts";
@@ -17,18 +18,23 @@ const usernamePattern = new RegExp(AUTH_USERNAME_PATTERN);
 const passwordLengthMessage =
     `密码长度须为 ${passwordRules.minLength}–${passwordRules.maxLength} 个字符`;
 
+function readStdinSync(buf: Uint8Array): number | null {
+    try {
+        const n = readSync(0, buf, 0, buf.length, null);
+        return n === 0 ? null : n;
+    } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "EAGAIN") return 0;
+        throw err;
+    }
+}
+
 function createHiddenInputReader(): (prompt: string) => string {
     let pipedRemainder = "";
     return function readHiddenInput(prompt: string): string {
         const encoder = new TextEncoder();
-        Deno.stdout.writeSync(encoder.encode(prompt));
+        process.stdout.write(encoder.encode(prompt));
 
-        let isTerminal = false;
-        try {
-            isTerminal = Deno.stdin.isTerminal();
-        } catch {
-            isTerminal = false;
-        }
+        const isTerminal = Boolean(process.stdin.isTTY);
 
         if (!isTerminal) {
             // Non-interactive / piped input (e.g. CI, scripts, pipe): read single byte or buffered chunks until newline or EOF
@@ -44,8 +50,8 @@ function createHiddenInputReader(): (prompt: string) => string {
                     return line;
                 }
 
-                const n = Deno.stdin.readSync(buf);
-                if (n === null || n === 0) {
+                const n = readStdinSync(buf);
+                if (n === null) {
                     let line = pipedRemainder;
                     pipedRemainder = "";
                     if (line.endsWith("\r")) {
@@ -53,6 +59,7 @@ function createHiddenInputReader(): (prompt: string) => string {
                     }
                     return line;
                 }
+                if (n === 0) continue;
                 pipedRemainder += decoder.decode(buf.subarray(0, n), {
                     stream: true,
                 });
@@ -61,7 +68,7 @@ function createHiddenInputReader(): (prompt: string) => string {
 
         let rawEnabled = false;
         try {
-            Deno.stdin.setRaw(true);
+            process.stdin.setRawMode?.(true);
             rawEnabled = true;
         } catch {
             rawEnabled = false;
@@ -72,8 +79,9 @@ function createHiddenInputReader(): (prompt: string) => string {
 
         try {
             outer: while (true) {
-                const n = Deno.stdin.readSync(buf);
-                if (n === null || n === 0) break;
+                const n = readStdinSync(buf);
+                if (n === null) break;
+                if (n === 0) continue;
                 const decoded = decoder.decode(buf.subarray(0, n), {
                     stream: true,
                 });
@@ -82,8 +90,8 @@ function createHiddenInputReader(): (prompt: string) => string {
                     if (char === "\r" || char === "\n") {
                         break outer;
                     } else if (char === "\u0003") { // Ctrl+C
-                        Deno.stdout.writeSync(encoder.encode("\n"));
-                        Deno.exit(130);
+                        process.stdout.write(encoder.encode("\n"));
+                        process.exit(130);
                     } else if (char === "\u0004") { // Ctrl+D (EOF)
                         break outer;
                     } else if (char === "\u007f" || char === "\b") { // Backspace
@@ -98,12 +106,12 @@ function createHiddenInputReader(): (prompt: string) => string {
         } finally {
             if (rawEnabled) {
                 try {
-                    Deno.stdin.setRaw(false);
+                    process.stdin.setRawMode?.(false);
                 } catch {
                     // Ignore
                 }
             }
-            Deno.stdout.writeSync(encoder.encode("\n"));
+            process.stdout.write(encoder.encode("\n"));
         }
 
         return result;
@@ -188,7 +196,7 @@ async function handleCreateAdmin(
             console.error(
                 `错误：用户 '${username}' 已存在，无法重复创建或直接设为管理员`,
             );
-            Deno.exit(1);
+            process.exit(1);
         }
 
         const readHiddenInput = createHiddenInputReader();
@@ -200,7 +208,7 @@ async function handleCreateAdmin(
         const pass2 = readHiddenInput("请再次输入管理员密码确认：");
         if (pass1 !== pass2) {
             console.error("错误：两次输入的密码不一致");
-            Deno.exit(1);
+            process.exit(1);
         }
 
         const authService = new AuthService({ store, origin });
@@ -238,7 +246,7 @@ async function handleResetAdmin(
 
         if (!target) {
             console.error(`错误：用户 '${username}' 不存在`);
-            Deno.exit(1);
+            process.exit(1);
         }
 
         const readHiddenInput = createHiddenInputReader();
@@ -250,7 +258,7 @@ async function handleResetAdmin(
         const pass2 = readHiddenInput("请再次输入新密码确认：");
         if (pass1 !== pass2) {
             console.error("错误：两次输入的密码不一致");
-            Deno.exit(1);
+            process.exit(1);
         }
 
         const authService = new AuthService({ store, origin });
@@ -295,25 +303,32 @@ async function handleResetAdmin(
 }
 
 async function main() {
-    const args = parseArgs(Deno.args, {
-        string: ["db", "origin"],
-        default: {
-            db: Deno.env.get("DATABASE_PATH") ?? "./data/searcher.sqlite",
-            origin: Deno.env.get("APP_ORIGIN") ?? "http://localhost:34567",
+    const { values: args, positionals } = parseArgs({
+        args: process.argv.slice(2),
+        allowPositionals: true,
+        options: {
+            db: {
+                type: "string",
+                default: process.env.DATABASE_PATH ?? "./data/searcher.sqlite",
+            },
+            origin: {
+                type: "string",
+                default: process.env.APP_ORIGIN ?? "http://localhost:34567",
+            },
         },
     });
 
-    const command = args._[0]?.toString();
-    const targetUsername = args._[1]?.toString();
+    const command = positionals[0];
+    const targetUsername = positionals[1];
 
     if (
         !command || !targetUsername ||
         (command !== "create" && command !== "reset")
     ) {
         console.error("用法:");
-        console.error("  deno task admin:create -- <username>");
-        console.error("  deno task admin:reset -- <username>");
-        Deno.exit(1);
+        console.error("  pnpm run admin:create -- <username>");
+        console.error("  pnpm run admin:reset -- <username>");
+        process.exit(1);
     }
 
     try {
@@ -326,7 +341,7 @@ async function main() {
         console.error(
             `执行失败: ${err instanceof Error ? err.message : String(err)}`,
         );
-        Deno.exit(1);
+        process.exit(1);
     }
 }
 

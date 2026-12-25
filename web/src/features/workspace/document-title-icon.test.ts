@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { splitLeadingEmoji } from "./document-title-icon.ts";
 
-Deno.test("splitLeadingEmoji: keeps plain text, numbers, and punctuation intact", () => {
+test("splitLeadingEmoji: keeps plain text, numbers, and punctuation intact", () => {
     assertEquals(splitLeadingEmoji("工作日记"), {
         emoji: null,
         text: "工作日记",
@@ -22,7 +23,7 @@ Deno.test("splitLeadingEmoji: keeps plain text, numbers, and punctuation intact"
     assertEquals(splitLeadingEmoji(""), { emoji: null, text: "" });
 });
 
-Deno.test("splitLeadingEmoji: extracts single, ZWJ, variation-selector, and flag emoji with remaining text", () => {
+test("splitLeadingEmoji: extracts single, ZWJ, variation-selector, and flag emoji with remaining text", () => {
     assertEquals(splitLeadingEmoji("🎉 UI Refactor"), {
         emoji: "🎉",
         text: "UI Refactor",
@@ -38,7 +39,7 @@ Deno.test("splitLeadingEmoji: extracts single, ZWJ, variation-selector, and flag
     });
 });
 
-Deno.test("splitLeadingEmoji: does not split emoji-only titles", () => {
+test("splitLeadingEmoji: does not split emoji-only titles", () => {
     assertEquals(splitLeadingEmoji("🎉"), { emoji: null, text: "🎉" });
     assertEquals(splitLeadingEmoji("☀️   "), { emoji: null, text: "☀️   " });
 });

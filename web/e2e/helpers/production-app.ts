@@ -1,4 +1,6 @@
+import { rm } from "node:fs/promises";
 import { assert } from "@std/assert";
+import { makeTempDir, startHttpServer } from "../../../src/internal/fs/runtime.ts";
 import type {
     Browser,
     BrowserContext,
@@ -94,17 +96,17 @@ export function computeWorkbenchWidth(viewportWidth: number): number {
 export async function startProductionApp(
     options: ProductionAppOptions = {},
 ): Promise<ProductionAppInstance> {
-    const tempDir = await Deno.makeTempDir({
+    const tempDir = await makeTempDir({
         prefix: options.tempPrefix ?? "searcher_prod_app_",
     });
     const store = openDatabase(":memory:");
     await migrateDatabase(store);
 
-    const server = Deno.serve(
-        { hostname: "127.0.0.1", port: 0, onListen() {} },
+    const server = await startHttpServer(
         (request) => app.fetch(request),
+        { hostname: "127.0.0.1", port: 0 },
     );
-    const origin = `http://127.0.0.1:${(server.addr as Deno.NetAddr).port}`;
+    const origin = `http://127.0.0.1:${server.port}`;
     const auth = new AuthService({ store, origin });
     // A fixture is ready only once AuthService's background initialization ends.
     // Otherwise an immediately closed fixture leaves PBKDF2 ops in flight.
@@ -130,7 +132,7 @@ export async function startProductionApp(
     const close = async () => {
         await server.shutdown();
         await store.close();
-        await Deno.remove(tempDir, { recursive: true }).catch(() => {});
+        await rm(tempDir, { recursive: true, force: true }).catch(() => {});
     };
 
     return {

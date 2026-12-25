@@ -8,6 +8,19 @@ import { TextSelection } from "@milkdown/prose/state";
 import { remark } from "remark";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
+import { test } from "vitest";
+
+async function runStep(
+    name: string,
+    fn: () => Promise<void> | void,
+): Promise<void> {
+    try {
+        await fn();
+    } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        throw new Error(`[step: ${name}] ${msg}`, { cause: error });
+    }
+}
 
 import { withHappyDomRoot } from "../../testing/helpers.ts";
 import { markdownFixtures } from "./fixtures/markdown-fixtures.ts";
@@ -60,7 +73,7 @@ function insertAtEnd(
     editor.view.dispatch(tr);
 }
 
-Deno.test("Notes-compatible foundation preserves soft/hard breaks and supported Markdown", (t) =>
+test("Notes-compatible foundation preserves soft/hard breaks and supported Markdown", () =>
     withHappyDomRoot(async ({ root }) => {
         const processor = remark().use(remarkGfm).use(remarkBreaks);
         const fixtures = [
@@ -73,7 +86,7 @@ Deno.test("Notes-compatible foundation preserves soft/hard breaks and supported 
             },
         ];
         for (const fixture of fixtures) {
-            await t.step(fixture.name, async () => {
+            await runStep(fixture.name, async () => {
                 const events: MarkdownEditorEvent[] = [];
                 const editor = await createMarkdownEditor(
                     root,
@@ -112,7 +125,7 @@ Deno.test("Notes-compatible foundation preserves soft/hard breaks and supported 
         }
     }));
 
-Deno.test("Phase 1: Event origins, no user dirty on init, and replace appended origin preserved", () =>
+test("Phase 1: Event origins, no user dirty on init, and replace appended origin preserved", () =>
     withHappyDomRoot(async ({ root }) => {
         const events: MarkdownEditorEvent[] = [];
         const editor = await createMarkdownEditor(
@@ -159,7 +172,7 @@ Deno.test("Phase 1: Event origins, no user dirty on init, and replace appended o
         }
     }));
 
-Deno.test("Phase 1: Undo and Redo operations", () =>
+test("Phase 1: Undo and Redo operations", () =>
     withHappyDomRoot(async ({ root }) => {
         const editor = await createMarkdownEditor(root, "初始版本内容");
         try {
@@ -176,7 +189,7 @@ Deno.test("Phase 1: Undo and Redo operations", () =>
         }
     }));
 
-Deno.test("Phase 1: Multi-instance independence", () =>
+test("Phase 1: Multi-instance independence", () =>
     withHappyDomRoot(async ({ document }) => {
         const rootA = document.createElement("div");
         const rootB = document.createElement("div");
@@ -225,10 +238,10 @@ Deno.test("Phase 1: Multi-instance independence", () =>
         }
     }));
 
-Deno.test("Phase 2: Semantic roundtrip across shared fixtures via AST equality", (t) =>
+test("Phase 2: Semantic roundtrip across shared fixtures via AST equality", () =>
     withHappyDomRoot(async ({ root }) => {
         for (const fixture of markdownFixtures) {
-            await t.step(
+            await runStep(
                 `roundtrip: ${fixture.name} (${fixture.category})`,
                 async () => {
                     const editor = await createMarkdownEditor(
@@ -256,7 +269,7 @@ Deno.test("Phase 2: Semantic roundtrip across shared fixtures via AST equality",
         }
     }));
 
-Deno.test("Code block exit: double Enter, Shift+Enter, ArrowDown, ArrowUp, Mod+Enter, and click below", () =>
+test("Code block exit: double Enter, Shift+Enter, ArrowDown, ArrowUp, Mod+Enter, and click below", () =>
     withHappyDomRoot(async ({ root }) => {
         const dispatchKey = (
             view: MarkdownEditorHandle["view"],
@@ -362,7 +375,7 @@ Deno.test("Code block exit: double Enter, Shift+Enter, ArrowDown, ArrowUp, Mod+E
         });
     }));
 
-Deno.test("Table exit: click below/above, ArrowDown on last row, ArrowUp on first row, Mod+Enter, and activateEditorTrailingLine", () =>
+test("Table exit: click below/above, ArrowDown on last row, ArrowUp on first row, Mod+Enter, and activateEditorTrailingLine", () =>
     withHappyDomRoot(async ({ root }) => {
         const tableMd = "| A | B |\n| - | - |\n| 1 | 2 |";
 
@@ -585,7 +598,7 @@ Deno.test("Table exit: click below/above, ArrowDown on last row, ArrowUp on firs
         }
     }));
 
-Deno.test("Spellcheck: disabled on code blocks and inline code, preserved on paragraphs and root", () =>
+test("Spellcheck: disabled on code blocks and inline code, preserved on paragraphs and root", () =>
     withHappyDomRoot(async ({ root }) => {
         const md = "普通文本 `deno task dev:api`\n\n```sh\ndeno task check:ui\n```";
 
@@ -625,7 +638,7 @@ Deno.test("Spellcheck: disabled on code blocks and inline code, preserved on par
         }
     }));
 
-Deno.test("Resizable image schema: unresized stays standard Markdown; resized round-trips via safe HTML width", () =>
+test("Resizable image schema: unresized stays standard Markdown; resized round-trips via safe HTML width", () =>
     withHappyDomRoot(async ({ root }) => {
         const input =
             '![普通图](asset://img-1)\n\n<img src="asset://img-2" alt="缩放图" title="说明" width="420">';
@@ -656,7 +669,7 @@ Deno.test("Resizable image schema: unresized stays standard Markdown; resized ro
         }
     }));
 
-Deno.test("Code highlight loader: parses hljs HTML and highlights TypeScript without DOM", () => {
+test("Code highlight loader: parses hljs HTML and highlights TypeScript without DOM", () => {
     const manual = parseHljsHtmlToSpans(
         '<span class="hljs-keyword">const</span> x = <span class="hljs-string">&quot;a&lt;b&quot;</span>;',
     );
@@ -669,7 +682,7 @@ Deno.test("Code highlight loader: parses hljs HTML and highlights TypeScript wit
     assert(tsSpans.some((s) => s.className.includes("hljs-number")));
 });
 
-Deno.test("Slash menu: detects /query at line start or after space, ignores URLs and code blocks", () =>
+test("Slash menu: detects /query at line start or after space, ignores URLs and code blocks", () =>
     withHappyDomRoot(async ({ root }) => {
         const editor = await createMarkdownEditor(root, "/code");
         try {
@@ -709,7 +722,7 @@ Deno.test("Slash menu: detects /query at line start or after space, ignores URLs
         }
     }));
 
-Deno.test("TextStyle mark: round-trips whitelisted color, background-color, nested bold, and custom hex", () =>
+test("TextStyle mark: round-trips whitelisted color, background-color, nested bold, and custom hex", () =>
     withHappyDomRoot(async ({ root }) => {
         const input =
             '<span style="color: #dc2626">红字</span> 与 <span style="background-color: #fef08a">黄底</span> 以及 <span style="color: #336699; background-color: #dbeafe">**加粗复合**</span>';

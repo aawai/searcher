@@ -13,7 +13,7 @@ import {
 const LazyAppFormModalBody = lazy(() =>
     import("./AppFormModalBody.tsx").then((m) => ({
         default: m.AppFormModalBody,
-    }))
+    })),
 );
 
 /** What the home add/edit dialog is showing; null while it is closed. */
@@ -59,9 +59,7 @@ export function AppFormDialog({
                     <DialogTitle className="app-form-dialog-title flex-none pt-[var(--space-4)] px-[var(--space-5)] pb-[var(--space-2)]">
                         {target.mode === "create" ? "添加应用" : "编辑应用"}
                     </DialogTitle>
-                    <Suspense
-                        fallback={<LoadingState>加载中…</LoadingState>}
-                    >
+                    <Suspense fallback={<LoadingState>加载中…</LoadingState>}>
                         <LazyAppFormModalBody
                             sessionOptions={sessionOptions}
                             navigationRef={navigationRef}

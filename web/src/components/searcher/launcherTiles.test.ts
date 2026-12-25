@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     type LauncherApp,
@@ -15,7 +16,7 @@ const makeApp = (
     ...extra,
 });
 
-Deno.test("grouped apps form one folder with every current member in app order", () => {
+test("grouped apps form one folder with every current member in app order", () => {
     const apps = [
         makeApp("first", { groupId: "work" }),
         makeApp("solo", { groupId: null }),
@@ -34,7 +35,7 @@ Deno.test("grouped apps form one folder with every current member in app order",
     );
 });
 
-Deno.test("empty folders participate in root mixed layout and explicit sortOrder", () => {
+test("empty folders participate in root mixed layout and explicit sortOrder", () => {
     const groups: LauncherGroup[] = [
         { id: "empty-tools", name: "Tools", sortOrder: 0 },
         { id: "empty-social", name: "Social", sortOrder: 2 },

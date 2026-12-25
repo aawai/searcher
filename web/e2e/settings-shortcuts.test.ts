@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import type { Page } from "playwright";
 import { assertNoHorizontalOverflow } from "./helpers/browser.ts";
@@ -41,7 +43,7 @@ const PLATFORM_CASES = [
     },
 ] as const;
 
-Deno.test("production settings shortcuts contracts", async (t) => {
+test("production settings shortcuts contracts", async () => {
     await using harness = await openE2eHarness({
         app: { tempPrefix: "searcher_shortcuts_test_" },
     });
@@ -53,7 +55,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
         await target.locator("main").waitFor();
     }
 
-    await t.step(
+    await runE2eStep(
         "guest direct access, active tab state, and refresh persistence",
         async () => {
             await visit("/settings/shortcuts");
@@ -98,7 +100,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "settings 404 for unknown shortcut routes and recovery",
         async () => {
             for (
@@ -118,7 +120,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "macOS and other platform keycaps and screen reader accessibility",
         async () => {
             for (const spec of PLATFORM_CASES) {
@@ -165,7 +167,7 @@ Deno.test("production settings shortcuts contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "responsive geometry across 390 / 768 / 1440 widths and light/dark themes without horizontal overflow",
         async () => {
             await visit("/settings/shortcuts");

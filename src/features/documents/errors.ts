@@ -13,9 +13,12 @@ export class DocumentValidationError extends Error {
     }
 }
 export class DocumentConflictError extends Error {
-    constructor(public readonly currentDocument: DocumentDto) {
+    public readonly currentDocument: DocumentDto;
+
+    constructor(currentDocument: DocumentDto) {
         super("文档版本冲突");
         this.name = "DocumentConflictError";
+        this.currentDocument = currentDocument;
     }
 }
 export class DocumentHomeOrderConflictError extends Error {

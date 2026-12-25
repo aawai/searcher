@@ -1,3 +1,5 @@
+import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
     TEST_ORIGIN,
@@ -20,12 +22,9 @@ function withSpaApp<T>(
 ): Promise<T> {
     return withTempDir(options?.prefix ?? "searcher_app_test_", async (dir) => {
         if (options?.html !== null) {
-            await Deno.writeTextFile(
-                `${dir}/index.html`,
-                options?.html ?? HTML_CONTENT,
-            );
-            await Deno.mkdir(`${dir}/assets`, { recursive: true });
-            await Deno.writeTextFile(`${dir}/assets/bundle.js`, JS_CONTENT);
+            await writeFile(`${dir}/index.html`, options?.html ?? HTML_CONTENT, "utf8");
+            await mkdir(`${dir}/assets`, { recursive: true });
+            await writeFile(`${dir}/assets/bundle.js`, JS_CONTENT, "utf8");
         }
         return await withTestApp(
             (ctx) => fn({ ...ctx, tempDir: dir }),
@@ -54,7 +53,7 @@ async function assertStatic404(app: TestAppContext["app"], path: string) {
     assertEquals(await postRes.text(), "Not Found", path);
 }
 
-Deno.test("SPA route integration: unknown and React-routed regular pages return SPA shell", async () => {
+test("SPA route integration: unknown and React-routed regular pages return SPA shell", async () => {
     await withSpaApp(async ({ app }) => {
         for (
             const path of [
@@ -78,7 +77,7 @@ Deno.test("SPA route integration: unknown and React-routed regular pages return 
     });
 });
 
-Deno.test("SPA route integration: HEAD requests on critical pages return empty body with headers", async () => {
+test("SPA route integration: HEAD requests on critical pages return empty body with headers", async () => {
     await withSpaApp(async ({ app }) => {
         for (
             const page of [
@@ -101,7 +100,7 @@ Deno.test("SPA route integration: HEAD requests on critical pages return empty b
     });
 });
 
-Deno.test("SPA route boundary: unknown /api or /api/* returns JSON 404", async () => {
+test("SPA route boundary: unknown /api or /api/* returns JSON 404", async () => {
     await withSpaApp(async ({ app, request }) => {
         for (
             const path of [
@@ -140,7 +139,7 @@ Deno.test("SPA route boundary: unknown /api or /api/* returns JSON 404", async (
     });
 });
 
-Deno.test("SPA route boundary: /assets and /assets/* return static 404 not shell", async () => {
+test("SPA route boundary: /assets and /assets/* return static 404 not shell", async () => {
     await withSpaApp(async ({ app }) => {
         for (
             const path of [
@@ -156,7 +155,7 @@ Deno.test("SPA route boundary: /assets and /assets/* return static 404 not shell
     });
 });
 
-Deno.test("SPA route boundary: non-GET/HEAD methods do not fall back to SPA shell", async () => {
+test("SPA route boundary: non-GET/HEAD methods do not fall back to SPA shell", async () => {
     await withSpaApp(async ({ app }) => {
         for (
             const [method, path] of [
@@ -180,10 +179,10 @@ Deno.test("SPA route boundary: non-GET/HEAD methods do not fall back to SPA shel
     });
 });
 
-Deno.test("PWA files: manifest, service worker and icons are served before the SPA fallback", async () => {
+test("PWA files: manifest, service worker and icons are served before the SPA fallback", async () => {
     await withSpaApp(async ({ app, tempDir }) => {
-        await Deno.mkdir(`${tempDir}/icons`);
-        await Deno.mkdir(`${tempDir}/textures`);
+        await mkdir(`${tempDir}/icons`);
+        await mkdir(`${tempDir}/textures`);
         for (
             const { path, body, mime } of [
                 {
@@ -208,7 +207,7 @@ Deno.test("PWA files: manifest, service worker and icons are served before the S
                 },
             ]
         ) {
-            await Deno.writeTextFile(`${tempDir}${path}`, body);
+            await writeFile(`${tempDir}${path}`, body, "utf8");
             const get = await app.request(path);
             assertEquals(get.status, 200, path);
             assertStringIncludes(get.headers.get("content-type") ?? "", mime);
@@ -223,7 +222,7 @@ Deno.test("PWA files: manifest, service worker and icons are served before the S
     });
 });
 
-Deno.test("PWA files: missing manifest, service worker or icon return static 404 not shell", async () => {
+test("PWA files: missing manifest, service worker or icon return static 404 not shell", async () => {
     await withSpaApp(async ({ app }) => {
         for (
             const path of [
@@ -242,7 +241,7 @@ Deno.test("PWA files: missing manifest, service worker or icon return static 404
     });
 });
 
-Deno.test("Static cache: hashed build assets preserve content, MIME and GET/HEAD headers", async () => {
+test("Static cache: hashed build assets preserve content, MIME and GET/HEAD headers", async () => {
     await withSpaApp(async ({ app, tempDir }) => {
         for (
             const { name, body, mime } of [
@@ -268,7 +267,7 @@ Deno.test("Static cache: hashed build assets preserve content, MIME and GET/HEAD
                 },
             ]
         ) {
-            await Deno.writeTextFile(`${tempDir}/assets/${name}`, body);
+            await writeFile(`${tempDir}/assets/${name}`, body, "utf8");
             const path = `/assets/${name}?version=ignored`;
             const get = await app.request(path);
             assertEquals(get.status, 200);
@@ -294,7 +293,7 @@ Deno.test("Static cache: hashed build assets preserve content, MIME and GET/HEAD
     });
 });
 
-Deno.test("Static cache: unversioned and unsupported files require revalidation", async () => {
+test("Static cache: unversioned and unsupported files require revalidation", async () => {
     await withSpaApp(async ({ app, tempDir }) => {
         const bundle = await app.request("/assets/bundle.js");
         assertEquals(bundle.status, 200);
@@ -314,7 +313,7 @@ Deno.test("Static cache: unversioned and unsupported files require revalidation"
         );
         assertEquals(await bundleHead.text(), "");
 
-        await Deno.mkdir(`${tempDir}/assets/nested-AbCd1234.js`);
+        await mkdir(`${tempDir}/assets/nested-AbCd1234.js`);
         for (
             const path of [
                 "bundle.js?name=index-AbCd1234.js",
@@ -327,10 +326,7 @@ Deno.test("Static cache: unversioned and unsupported files require revalidation"
                 "nested-AbCd1234.js/bundle.js",
             ]
         ) {
-            await Deno.writeTextFile(
-                `${tempDir}/assets/${path.split("?")[0]}`,
-                "unversioned",
-            );
+            await writeFile(`${tempDir}/assets/${path.split("?")[0]}`, "unversioned", "utf8");
             const get = await app.request(`/assets/${path}`);
             assertEquals(get.status, 200, path);
             assertEquals(get.headers.get("cache-control"), "no-cache", path);
@@ -346,7 +342,7 @@ Deno.test("Static cache: unversioned and unsupported files require revalidation"
     });
 });
 
-Deno.test("Static cache: protected API retains authentication and no-store", async () => {
+test("Static cache: protected API retains authentication and no-store", async () => {
     await withSpaApp(async ({ app }) => {
         const res = await app.request("/api/webapps");
         assertEquals(res.status, 401);
@@ -361,7 +357,7 @@ Deno.test("Static cache: protected API retains authentication and no-store", asy
     });
 });
 
-Deno.test("Security headers: global headers, CSP inline script hash, and HSTS on HTTPS", async () => {
+test("Security headers: global headers, CSP inline script hash, and HSTS on HTTPS", async () => {
     const inlineScript = "console.log('first-frame');";
     const digest = await crypto.subtle.digest(
         "SHA-256",
@@ -428,7 +424,7 @@ Deno.test("Security headers: global headers, CSP inline script hash, and HSTS on
     );
 });
 
-Deno.test("Security headers: missing index.html in dev mode does not crash API requests", async () => {
+test("Security headers: missing index.html in dev mode does not crash API requests", async () => {
     await withSpaApp(
         async ({ app }) => {
             const res = await app.request(`${TEST_ORIGIN}/api/auth/register`);
@@ -441,7 +437,7 @@ Deno.test("Security headers: missing index.html in dev mode does not crash API r
     );
 });
 
-Deno.test("Static precompression: /assets/* negotiates .br/.gz/raw with Vary and skips re-compression", async () => {
+test("Static precompression: /assets/* negotiates .br/.gz/raw with Vary and skips re-compression", async () => {
     await withSpaApp(async ({ app, tempDir }) => {
         const rawJs = "export const message = 'searcher';"
             .repeat(60);
@@ -472,9 +468,9 @@ Deno.test("Static precompression: /assets/* negotiates .br/.gz/raw with Vary and
 
         for (const item of cases) {
             const base = `${tempDir}/assets/${item.name}`;
-            await Deno.writeFile(base, item.raw);
-            await Deno.writeFile(`${base}.br`, brBytes);
-            await Deno.writeFile(`${base}.gz`, gzBytes);
+            await writeFile(base, item.raw);
+            await writeFile(`${base}.br`, brBytes);
+            await writeFile(`${base}.gz`, gzBytes);
             const path = `/assets/${item.name}`;
 
             const brRes = await app.request(path, {
@@ -605,8 +601,8 @@ Deno.test("Static precompression: /assets/* negotiates .br/.gz/raw with Vary and
         // Only .br sidecar exists: gzip request falls back to raw without dynamic compression.
         const brOnlyPath = `${tempDir}/assets/br-only-AbCd1234.js`;
         const brOnlyRaw = new TextEncoder().encode(rawJs);
-        await Deno.writeFile(brOnlyPath, brOnlyRaw);
-        await Deno.writeFile(`${brOnlyPath}.br`, brBytes);
+        await writeFile(brOnlyPath, brOnlyRaw);
+        await writeFile(`${brOnlyPath}.br`, brBytes);
         const brOnlyFallback = await app.request(
             "/assets/br-only-AbCd1234.js",
             { headers: { "accept-encoding": "gzip" } },
@@ -621,16 +617,16 @@ Deno.test("Static precompression: /assets/* negotiates .br/.gz/raw with Vary and
     });
 });
 
-Deno.test("Static security: path traversal and escaping symlinks return static 404", async () => {
+test("Static security: path traversal and escaping symlinks return static 404", async () => {
     await withSpaApp(async ({ app, tempDir }) => {
-        await Deno.mkdir(`${tempDir}/icons`, { recursive: true });
-        await Deno.mkdir(`${tempDir}/textures`, { recursive: true });
-        await Deno.writeTextFile(`${tempDir}/secret.txt`, "secret");
-        await Deno.symlink(
+        await mkdir(`${tempDir}/icons`, { recursive: true });
+        await mkdir(`${tempDir}/textures`, { recursive: true });
+        await writeFile(`${tempDir}/secret.txt`, "secret", "utf8");
+        await symlink(
             `${tempDir}/secret.txt`,
             `${tempDir}/assets/escape-AbCd1234.js`,
         );
-        await Deno.symlink(
+        await symlink(
             `${tempDir}/secret.txt`,
             `${tempDir}/icons/escape.svg`,
         );
@@ -657,10 +653,10 @@ Deno.test("Static security: path traversal and escaping symlinks return static 4
     });
 });
 
-Deno.test("PWA files: ETag and 304 Not Modified negotiation for unversioned static files", async () => {
+test("PWA files: ETag and 304 Not Modified negotiation for unversioned static files", async () => {
     await withSpaApp(async ({ app, tempDir }) => {
-        await Deno.mkdir(`${tempDir}/icons`, { recursive: true });
-        await Deno.mkdir(`${tempDir}/textures`, { recursive: true });
+        await mkdir(`${tempDir}/icons`, { recursive: true });
+        await mkdir(`${tempDir}/textures`, { recursive: true });
         const entries = [
             { path: "/manifest.webmanifest", body: '{"name":"Searcher"}' },
             {
@@ -672,7 +668,7 @@ Deno.test("PWA files: ETag and 304 Not Modified negotiation for unversioned stat
         ];
 
         for (const entry of entries) {
-            await Deno.writeTextFile(`${tempDir}${entry.path}`, entry.body);
+            await writeFile(`${tempDir}${entry.path}`, entry.body, "utf8");
 
             const first = await app.request(entry.path);
             assertEquals(first.status, 200, entry.path);
@@ -725,7 +721,7 @@ Deno.test("PWA files: ETag and 304 Not Modified negotiation for unversioned stat
         const prevEtag = prevRes.headers.get("etag") ?? "";
         await prevRes.text();
         const updatedSw = "self.addEventListener('fetch', () => { return; });";
-        await Deno.writeTextFile(swFile, updatedSw);
+        await writeFile(swFile, updatedSw, "utf8");
         const refreshed = await app.request("/sw.js", {
             headers: { "if-none-match": prevEtag },
         });

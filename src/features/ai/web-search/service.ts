@@ -132,7 +132,7 @@ export class AiWebSearchService {
             return await this.#rowToDto(row);
         }
 
-        const envSearxng = Deno.env.get("SEARXNG_URL");
+        const envSearxng = process.env.SEARXNG_URL;
         if (isValidEnvHttpUrl(envSearxng)) {
             return {
                 source: "env",
@@ -352,7 +352,7 @@ export class AiWebSearchService {
             };
         }
 
-        const envSearxng = Deno.env.get("SEARXNG_URL");
+        const envSearxng = process.env.SEARXNG_URL;
         if (isValidEnvHttpUrl(envSearxng)) {
             return {
                 source: "env",
@@ -383,7 +383,7 @@ export class AiWebSearchService {
             };
         }
 
-        const envSearxng = Deno.env.get("SEARXNG_URL");
+        const envSearxng = process.env.SEARXNG_URL;
         if (isValidEnvHttpUrl(envSearxng)) {
             return {
                 externalConfigured: true,

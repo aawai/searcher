@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import { eq } from "drizzle-orm";
 import { aiBlobs, aiConversations, aiMessages } from "./ai-schema.ts";
@@ -7,7 +8,7 @@ import { insertTestUser, withTestStore } from "../testing/helpers.ts";
 const SAMPLE_IMAGE_DATA_URL =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-Deno.test("cleanupLegacyInlineAiMessageBlobs strips only backed image data and preserves orphans and text attachments", async () => {
+test("cleanupLegacyInlineAiMessageBlobs strips only backed image data and preserves orphans and text attachments", async () => {
     await withTestStore(async (store) => {
         await insertTestUser(store, { id: "u1", username: "cleanup_user" });
         await store.run(async (db) => {
@@ -185,7 +186,7 @@ Deno.test("cleanupLegacyInlineAiMessageBlobs strips only backed image data and p
     });
 });
 
-Deno.test("cleanupLegacyInlineAiMessageBlobs paginates past >100 orphan rows without looping", async () => {
+test("cleanupLegacyInlineAiMessageBlobs paginates past >100 orphan rows without looping", async () => {
     await withTestStore(async (store) => {
         await insertTestUser(store, { id: "u1", username: "pager_user" });
         await store.run(async (db) => {
@@ -294,7 +295,7 @@ Deno.test("cleanupLegacyInlineAiMessageBlobs paginates past >100 orphan rows wit
     });
 });
 
-Deno.test("cleanupLegacyInlineAiMessageBlobs matches uppercase DATA:IMAGE/ data URLs", async () => {
+test("cleanupLegacyInlineAiMessageBlobs matches uppercase DATA:IMAGE/ data URLs", async () => {
     await withTestStore(async (store) => {
         const uppercaseDataUrl = SAMPLE_IMAGE_DATA_URL.replace(
             "data:image/",

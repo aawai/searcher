@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     getActiveBranchMessages,
@@ -22,7 +23,7 @@ const msg = (
     createdAt,
 });
 
-Deno.test("tree-utils: getActiveBranchMessages handles legacy linear lists and branched trees", () => {
+test("tree-utils: getActiveBranchMessages handles legacy linear lists and branched trees", () => {
     const linear = [
         msg("m1", null, "user", 100),
         msg("m2", null, "assistant", 200),
@@ -56,7 +57,7 @@ Deno.test("tree-utils: getActiveBranchMessages handles legacy linear lists and b
     ]);
 });
 
-Deno.test("tree-utils: resolveLeafForSibling navigates down subtree to latest leaf", () => {
+test("tree-utils: resolveLeafForSibling navigates down subtree to latest leaf", () => {
     const messages = [
         msg("u1", null, "user", 100),
         msg("a1", "u1", "assistant", 200),

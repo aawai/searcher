@@ -31,10 +31,12 @@ export function nextAppSortOrder(
     if (groupId) {
         return maxOrder(others.filter((app) => app.groupId === groupId)) + 1;
     }
-    return Math.max(
-        maxOrder(others.filter((app) => !app.groupId)),
-        maxOrder(groups),
-    ) + 1;
+    return (
+        Math.max(
+            maxOrder(others.filter((app) => !app.groupId)),
+            maxOrder(groups),
+        ) + 1
+    );
 }
 
 /** A new folder goes to the end of the mixed root order. */

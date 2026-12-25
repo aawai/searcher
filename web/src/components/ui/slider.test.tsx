@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
 import { Slider } from "./slider.tsx";
@@ -5,7 +6,7 @@ import { Slider } from "./slider.tsx";
 const extractRangeInputs = (html: string): string[] =>
     html.match(/<input[^>]*type="range"[^>]*>/g) ?? [];
 
-Deno.test("Slider: scalar value renders exactly 1 thumb with accessible label", () => {
+test("Slider: scalar value renders exactly 1 thumb with accessible label", () => {
     const html = ReactDOMServer.renderToString(
         <Slider
             min={0}
@@ -21,7 +22,7 @@ Deno.test("Slider: scalar value renders exactly 1 thumb with accessible label", 
     assertEquals(inputs[0].includes('value="0.5"'), true);
 });
 
-Deno.test("Slider: scalar defaultValue renders exactly 1 thumb", () => {
+test("Slider: scalar defaultValue renders exactly 1 thumb", () => {
     const html = ReactDOMServer.renderToString(
         <Slider min={0} max={100} defaultValue={50} aria-label="音量" />,
     );

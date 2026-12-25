@@ -1,4 +1,4 @@
-import { dirname, join } from "@std/path";
+import { dirname, join } from "node:path";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
 import { documentAssets, documents } from "../../db/schema.ts";
@@ -224,12 +224,16 @@ function toDto(
 
 export class DocumentAssetsService {
     readonly #assetStore: DocumentAssetStore;
+    private readonly store: DatabaseStore;
+    private readonly now: () => number;
 
     constructor(
-        private readonly store: DatabaseStore,
-        private readonly now: () => number = Date.now,
+        store: DatabaseStore,
+        now: () => number = Date.now,
         assetStore?: DocumentAssetStore,
     ) {
+        this.store = store;
+        this.now = now;
         this.#assetStore = assetStore ?? defaultAssetStoreFor(store);
     }
 

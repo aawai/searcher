@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { PersonalSearchDto } from "@shared/personal-search.ts";
 import { makeDocumentDto } from "../../testing/helpers.ts";
@@ -64,7 +65,7 @@ const groupIds = (
     data({ aiAvailable: context.aiAvailable, ...patch }),
 ).map((g) => g.id);
 
-Deno.test("query resolution: empty, prefixes, commands and plain text", () => {
+test("query resolution: empty, prefixes, commands and plain text", () => {
     assertEquals(resolve("   "), { kind: "idle" });
     assertEquals(resolve("rust"), {
         kind: "search",
@@ -89,7 +90,7 @@ Deno.test("query resolution: empty, prefixes, commands and plain text", () => {
     );
 });
 
-Deno.test("groups ordering, access isolation, folders/apps ordering, web dedupe, and engine prefix", () => {
+test("groups ordering, access isolation, folders/apps ordering, web dedupe, and engine prefix", () => {
     const webOnline = [{ text: "灵感网页" }];
     assertEquals(
         groupIds("灵感", { history: ["灵感历史"], online: webOnline }),
@@ -188,7 +189,7 @@ Deno.test("groups ordering, access isolation, folders/apps ordering, web dedupe,
     );
 });
 
-Deno.test("defaultSubmitAction: default-engine search, explicit prefixes, and /ai availability", () => {
+test("defaultSubmitAction: default-engine search, explicit prefixes, and /ai availability", () => {
     for (
         const raw of [
             "github",
@@ -230,7 +231,7 @@ Deno.test("defaultSubmitAction: default-engine search, explicit prefixes, and /a
     });
 });
 
-Deno.test("selected item actions and unique omniboxItemKey", () => {
+test("selected item actions and unique omniboxItemKey", () => {
     const search = resolve("灵感");
     const items = flattenOmniboxGroups(
         buildOmniboxGroups(
@@ -294,7 +295,7 @@ Deno.test("selected item actions and unique omniboxItemKey", () => {
     assertEquals([new Set(keys).size, keys[0]], [keys.length, "folder:f"]);
 });
 
-Deno.test("omnibox calculator: evaluates arithmetic first for guests and signed-in users, skips webOnly and non-arithmetic", () => {
+test("omnibox calculator: evaluates arithmetic first for guests and signed-in users, skips webOnly and non-arithmetic", () => {
     const calcQuery = resolve("128*32");
     const groups = buildOmniboxGroups(
         calcQuery,
@@ -380,7 +381,7 @@ Deno.test("omnibox calculator: evaluates arithmetic first for guests and signed-
     );
 });
 
-Deno.test("resolveOmniboxCaptureAction: shown only for signed-in non-empty non-command queries", () => {
+test("resolveOmniboxCaptureAction: shown only for signed-in non-empty non-command queries", () => {
     assertEquals(
         resolveOmniboxCaptureAction(resolve("买牛奶"), {
             signedIn: true,

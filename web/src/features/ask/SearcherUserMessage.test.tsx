@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { ThreadPrimitive } from "@assistant-ui/react";
 import { withMounted } from "../../testing/react.ts";
@@ -62,7 +63,7 @@ function renderUserThread(
     );
 }
 
-Deno.test("SearcherUserMessage: M3.5 renders collapsible referenced note chips and preserves or removes notes on edit-resend", async () => {
+test("SearcherUserMessage: M3.5 renders collapsible referenced note chips and preserves or removes notes on edit-resend", async () => {
     const original = formatMentionedNotesMessage(
         [
             {
@@ -214,7 +215,7 @@ Deno.test("SearcherUserMessage: M3.5 renders collapsible referenced note chips a
     });
 });
 
-Deno.test("SearcherUserMessage: M3.3 folds tall prompts over 240px and auto-expands on edit", async () => {
+test("SearcherUserMessage: M3.3 folds tall prompts over 240px and auto-expands on edit", async () => {
     await withMounted(async (ctx) => {
         const originalResizeObserver = globalThis.ResizeObserver;
         const callbacks: Array<() => void> = [];
@@ -293,7 +294,7 @@ Deno.test("SearcherUserMessage: M3.3 folds tall prompts over 240px and auto-expa
     });
 });
 
-Deno.test("SearcherUserMessage: image attachments open ImagePreviewDialog with multi-image navigation and Escape close", async () => {
+test("SearcherUserMessage: image attachments open ImagePreviewDialog with multi-image navigation and Escape close", async () => {
     await withMounted(async (ctx) => {
         const userMsg = makeAiMessage({
             id: "u-img",

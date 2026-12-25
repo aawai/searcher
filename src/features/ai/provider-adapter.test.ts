@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import { jsonResponse } from "../../testing/helpers.ts";
 import { OpenAIClientError } from "./client.ts";
@@ -47,7 +48,7 @@ function makeEndpointFetch(
     };
 }
 
-Deno.test("ProviderAdapter: redactSensitiveData and resolveOriginEndpoint", () => {
+test("ProviderAdapter: redactSensitiveData and resolveOriginEndpoint", () => {
     const redacted = redactSensitiveData(
         "Request failed with key sk-secret-123456789 and Bearer sk-another-token-abc",
         "sk-secret-123456789",
@@ -79,7 +80,7 @@ Deno.test("ProviderAdapter: redactSensitiveData and resolveOriginEndpoint", () =
     }
 });
 
-Deno.test("ProviderAdapter: normalizeRawModels honors explicit capability denials before name inference", () => {
+test("ProviderAdapter: normalizeRawModels honors explicit capability denials before name inference", () => {
     const models = normalizeRawModels({
         data: [
             {
@@ -133,7 +134,7 @@ Deno.test("ProviderAdapter: normalizeRawModels honors explicit capability denial
     );
 });
 
-Deno.test("ProviderAdapter: hasCLIProxyDiscriminator distinguishes cliproxy from generic capabilities", () => {
+test("ProviderAdapter: hasCLIProxyDiscriminator distinguishes cliproxy from generic capabilities", () => {
     assertEquals(
         hasCLIProxyDiscriminator("https://cliproxy.example.com/v1"),
         true,
@@ -157,7 +158,7 @@ Deno.test("ProviderAdapter: hasCLIProxyDiscriminator distinguishes cliproxy from
     );
 });
 
-Deno.test("ProviderAdapter: adapters deny credential-bearing redirects on /models and /user/models", async () => {
+test("ProviderAdapter: adapters deny credential-bearing redirects on /models and /user/models", async () => {
     const openAiErr = await assertRejects(
         () =>
             new OpenAICompatibleAdapter().discoverModels(
@@ -199,7 +200,7 @@ Deno.test("ProviderAdapter: adapters deny credential-bearing redirects on /model
     assertEquals(models.map((m) => m.id), ["model-1"]);
 });
 
-Deno.test("ProviderAdapter: Auto mode is /models-first and enriches cliproxy URLs via /user/models", async () => {
+test("ProviderAdapter: Auto mode is /models-first and enriches cliproxy URLs via /user/models", async () => {
     const genericUrls: string[] = [];
     const genericModels = await discoverProviderModels(
         "https://api.generic-provider.com/v1",
@@ -259,7 +260,7 @@ Deno.test("ProviderAdapter: Auto mode is /models-first and enriches cliproxy URL
     assertEquals(enriched[0].reasoningCapability.levels, ["low", "high"]);
 });
 
-Deno.test("ProviderAdapter: CLIProxyAPIHomeAdapter preserves standard models and merges /user/models", async () => {
+test("ProviderAdapter: CLIProxyAPIHomeAdapter preserves standard models and merges /user/models", async () => {
     const preserved = await new CLIProxyAPIHomeAdapter().discoverModels(
         "https://proxy.example.com/v1",
         "proxy-key",

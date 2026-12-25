@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import type { Locator, Page, Request, Route } from "playwright";
 import type {
@@ -125,7 +127,7 @@ async function assertResponsiveLibraryLayout(
     }
 }
 
-Deno.test("production documents library workspace contracts", async (t) => {
+test("production documents library workspace contracts", async () => {
     await using harness = await openE2eHarness({
         app: { tempPrefix: "searcher_docs_e2e_" },
     });
@@ -210,7 +212,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
         await settlePresentation(page);
     }
 
-    await t.step(
+    await runE2eStep(
         "Library: empty state, body search and no-result recovery",
         async () => {
             await openNoteRows(page);
@@ -265,7 +267,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Library: all / recent / home / favorite scopes and title search",
         async () => {
             const existing = await apiRequest<DocumentPageDto>(
@@ -361,7 +363,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Library: row actions (favorite, rename) never enter the editor; title opens it",
         async () => {
             const doc = await createDocument({
@@ -415,7 +417,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Library: create a note, move to trash, restore from Trash",
         async () => {
             await reopenDocuments();
@@ -502,7 +504,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
         },
     );
 
-    await t.step("Library: API failure keeps a retry path", async () => {
+    await runE2eStep("Library: API failure keeps a retry path", async () => {
         const isList = (url: URL) => url.pathname === "/api/documents";
         await page.route(
             isList,
@@ -528,7 +530,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
         }
     });
 
-    await t.step(
+    await runE2eStep(
         "Library: long titles and many rows never overflow at desktop (1440) and mobile (390)",
         async () => {
             await Promise.all([
@@ -566,7 +568,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Library: pinned notes stay on the unchanged home beside the library",
         async () => {
             const title = "Geometry Home Paper";
@@ -599,7 +601,7 @@ Deno.test("production documents library workspace contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Two-tier sidebar: pinned inbox, tasks overview and snippets grid",
         async () => {
             await createDocument({

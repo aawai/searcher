@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     applyMigrations,
@@ -8,7 +9,7 @@ import {
 
 const TAG = "0054_tranquil_the_fury";
 
-Deno.test("migration 0054 preserves legacy documents with null total_task_count and restores documents_fts triggers", async () => {
+test("migration 0054 preserves legacy documents with null total_task_count and restores documents_fts triggers", async () => {
     await withMigrationStore(TAG, async ({ store, target }) => {
         await seedRawUsers(store, ["u1"]);
         await withNative(store, (native) => {

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { withMounted } from "../../testing/react.ts";
 import { DocumentToolbar } from "./DocumentToolbar.tsx";
@@ -8,7 +9,7 @@ const noopProps = {
     onUploadImage: () => {},
 };
 
-Deno.test("DocumentToolbar: places group dividers between groups, never inside a group", () =>
+test("DocumentToolbar: places group dividers between groups, never inside a group", () =>
     withMounted(async ({ host, render }) => {
         await render(<DocumentToolbar {...noopProps} />);
 
@@ -30,7 +31,7 @@ Deno.test("DocumentToolbar: places group dividers between groups, never inside a
         );
     }));
 
-Deno.test("DocumentToolbar: active command buttons use ghost variant with aria-pressed instead of subtle outline", () =>
+test("DocumentToolbar: active command buttons use ghost variant with aria-pressed instead of subtle outline", () =>
     withMounted(async ({ host, render, mustQuery }) => {
         await render(
             <DocumentToolbar
@@ -48,7 +49,7 @@ Deno.test("DocumentToolbar: active command buttons use ghost variant with aria-p
         assertEquals(boldBtn.classList.contains("button--subtle"), false);
     }));
 
-Deno.test("DocumentToolbar: renders attachment upload button when handler provided without adding extra group dividers", () =>
+test("DocumentToolbar: renders attachment upload button when handler provided without adding extra group dividers", () =>
     withMounted(async ({ host, render, mustQuery }) => {
         let clicked = 0;
         await render(

@@ -102,7 +102,7 @@ export function SettingsRow(
         className,
         ...props
     }:
-        & ComponentProps<"div">
+        & Omit<ComponentProps<"div">, "title">
         & {
             title: ReactNode;
             description?: ReactNode;
@@ -335,7 +335,7 @@ function useTransientPresence<P extends object>(open: boolean, props: P) {
  */
 export function StatusBanner(
     { open = true, ...props }:
-        & ComponentProps<"div">
+        & Omit<ComponentProps<"div">, "title">
         & {
             open?: boolean;
             tone?: "info" | "error" | "success" | "warning";

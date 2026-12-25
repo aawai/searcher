@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { eq } from "drizzle-orm";
 import { preferences } from "../../db/schema.ts";
 import { insertTestUser, withTestStore } from "../../testing/helpers.ts";
 import { SearchService } from "./service.ts";
 
-Deno.test("search suggestions: silent degradation on adapter network failure", async () => {
+test("search suggestions: silent degradation on adapter network failure", async () => {
     await withTestStore(async (store) => {
         const service = new SearchService(store, {
             googleAdapter: {
@@ -24,7 +25,7 @@ Deno.test("search suggestions: silent degradation on adapter network failure", a
     });
 });
 
-Deno.test("search history: recorded items after opt-in are suggested", async () => {
+test("search history: recorded items after opt-in are suggested", async () => {
     await withTestStore(async (store) => {
         const userId = await insertTestUser(store, {
             id: "user_hist_test_a",

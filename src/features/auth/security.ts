@@ -1,5 +1,5 @@
 import type { Context, Next } from "hono";
-import { getConnInfo } from "@hono/deno";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { failResponse } from "@internal/hono/middleware/response.ts";
 import { resolveBodyPolicy } from "@internal/hono/body-policy.ts";
 
@@ -81,7 +81,7 @@ export function getClientIp(c: Context): string {
             return connInfo.remote.address;
         }
     } catch {
-        // Fallback for direct unit tests or non-Deno connection info
+        // Fallback for direct unit tests or non-TCP connection info
     }
     return "127.0.0.1";
 }

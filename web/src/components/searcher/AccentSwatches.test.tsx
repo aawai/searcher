@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { AccentPreference } from "@shared/contracts.ts";
 import { withUi } from "../ui/test-helpers.ts";
@@ -7,7 +8,7 @@ import {
     accentSwatchTitle,
 } from "./AccentSwatches.tsx";
 
-Deno.test("AccentSwatches renders 7 swatches in a single row and emits selection changes", async () => {
+test("AccentSwatches renders 7 swatches in a single row and emits selection changes", async () => {
     await withUi(async ({ host, render, actFlush }) => {
         const picked: AccentPreference[] = [];
         await render(
@@ -54,7 +55,7 @@ Deno.test("AccentSwatches renders 7 swatches in a single row and emits selection
     });
 });
 
-Deno.test("accentLabel keeps short label while accentSwatchTitle clarifies ink-blue fallback", () => {
+test("accentLabel keeps short label while accentSwatchTitle clarifies ink-blue fallback", () => {
     assertEquals(accentLabel("wallpaper"), "跟随壁纸");
     assertEquals(accentSwatchTitle("wallpaper"), "跟随壁纸");
     assertEquals(accentSwatchTitle("wallpaper", true), "跟随壁纸");

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { DEFAULT_ACCENT, type PreferencesDto } from "@shared/contracts.ts";
 import { assertEquals, assertObjectMatch } from "@std/assert";
 import { preferences } from "../../db/schema.ts";
@@ -26,7 +27,7 @@ const patchPrefs = (
     body,
 });
 
-Deno.test("preferences: authenticated appearance sync is isolated and partial updates preserve fields", async () => {
+test("preferences: authenticated appearance sync is isolated and partial updates preserve fields", async () => {
     await withTestApp(async (ctx) => {
         const first = await ctx.registerUser("appearance_a");
         assertObjectMatch(await getPrefs(ctx, first.token), {
@@ -145,7 +146,7 @@ Deno.test("preferences: authenticated appearance sync is isolated and partial up
     });
 });
 
-Deno.test("preferences: invalid wallpaper and appearance values are rejected", async () => {
+test("preferences: invalid wallpaper and appearance values are rejected", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("appearance_valid");
         const invalidPatches: Array<Record<string, unknown>> = [
@@ -201,7 +202,7 @@ Deno.test("preferences: invalid wallpaper and appearance values are rejected", a
     });
 });
 
-Deno.test("preferences: new user GET and guest GET return canonical defaults", async () => {
+test("preferences: new user GET and guest GET return canonical defaults", async () => {
     await withTestApp(async (ctx) => {
         const expected = { accent: DEFAULT_ACCENT, wallpaperPresentations: {} };
         assertObjectMatch(await getPrefs(ctx), expected);
@@ -210,7 +211,7 @@ Deno.test("preferences: new user GET and guest GET return canonical defaults", a
     });
 });
 
-Deno.test("preferences: first partial PATCH with accent-only seeds full canonical defaults including system settings", async () => {
+test("preferences: first partial PATCH with accent-only seeds full canonical defaults including system settings", async () => {
     const settings = new SystemSettingsStore(":memory:");
     await settings.update({
         defaultEngine: "duckduckgo",
@@ -239,7 +240,7 @@ Deno.test("preferences: first partial PATCH with accent-only seeds full canonica
     }, { settings });
 });
 
-Deno.test("preferences: subsequent partial updates preserve existing accent and presentation fields", async () => {
+test("preferences: subsequent partial updates preserve existing accent and presentation fields", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("preserve_user");
         const init = await patchPrefs(ctx, token, {
@@ -278,7 +279,7 @@ Deno.test("preferences: subsequent partial updates preserve existing accent and 
     });
 });
 
-Deno.test("preferences: legacy DB row with NULL wallpaper_presentations deterministically migrates on GET", async () => {
+test("preferences: legacy DB row with NULL wallpaper_presentations deterministically migrates on GET", async () => {
     await withTestApp(async (ctx) => {
         await insertTestUser(ctx.store, {
             id: "legacy_user",
@@ -310,7 +311,7 @@ Deno.test("preferences: legacy DB row with NULL wallpaper_presentations determin
     });
 });
 
-Deno.test("preferences: clear backgroundImage deactivates wallpaper but retains presentation record", async () => {
+test("preferences: clear backgroundImage deactivates wallpaper but retains presentation record", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("clear_test_user");
         await patchPrefs(ctx, token, {
@@ -332,7 +333,7 @@ Deno.test("preferences: clear backgroundImage deactivates wallpaper but retains 
     });
 });
 
-Deno.test("preferences: remote LRU enforces max 24 limit and keeps the current background", async () => {
+test("preferences: remote LRU enforces max 24 limit and keeps the current background", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("lru_user");
         const presentations: Record<string, unknown> = {};
@@ -363,7 +364,7 @@ Deno.test("preferences: remote LRU enforces max 24 limit and keeps the current b
     });
 });
 
-Deno.test("preferences: darkWallpaperMode and darkBackgroundImage sync, validate, and protect dual slots", async () => {
+test("preferences: darkWallpaperMode and darkBackgroundImage sync, validate, and protect dual slots", async () => {
     await withTempDir("pref-dark-wp-", async (tempDir) => {
         const wallpaper = new WallpaperService(tempDir);
         await withTestApp(async (ctx) => {
@@ -450,7 +451,7 @@ Deno.test("preferences: darkWallpaperMode and darkBackgroundImage sync, validate
     });
 });
 
-Deno.test("preferences: registration inherits guest scalar preferences, respects botanical off, strips wallpapers, and login never overwrites", async () => {
+test("preferences: registration inherits guest scalar preferences, respects botanical off, strips wallpapers, and login never overwrites", async () => {
     await withTestApp(async (ctx) => {
         // 1. New registration inherits guest scalar appearance (including default botanical scene)
         //    and ignores anonymous wallpaper fields.

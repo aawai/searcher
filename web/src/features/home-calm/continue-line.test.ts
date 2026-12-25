@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { continueEntries } from "./continue-line.ts";
 
 const document = { id: "d1", displayTitle: "周报", updatedAt: 100 };
 const conversation = { id: "c1", title: "旅行计划", updatedAt: 200 };
 
-Deno.test("继续 leads with the more recent of the note and the unfinished conversation", () => {
+test("继续 leads with the more recent of the note and the unfinished conversation", () => {
     assertEquals(
         continueEntries({ document, conversation }),
         [{ kind: "conversation", id: "c1", title: "旅行计划" }],
@@ -26,7 +27,7 @@ Deno.test("继续 leads with the more recent of the note and the unfinished conv
     );
 });
 
-Deno.test("no candidates or no data renders no 继续 line", () => {
+test("no candidates or no data renders no 继续 line", () => {
     assertEquals(continueEntries(null), []);
     assertEquals(
         continueEntries({

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertObjectMatch, assertRejects } from "@std/assert";
 import { eq } from "drizzle-orm";
 import { aiModels, aiProviders } from "../../db/ai-schema.ts";
@@ -22,7 +23,7 @@ async function withConfigEnv(
     }) => Promise<void>,
     setKey = true,
 ) {
-    if (setKey) Deno.env.set("APP_KEY", "test-key-32-chars-long-123456789");
+    if (setKey) (process.env["APP_KEY"] = "test-key-32-chars-long-123456789");
     await withTestStore(async (store) => {
         const settingsStore = new SystemSettingsStore(":memory:");
         const service = new SystemService({ store, settingsStore });
@@ -52,7 +53,7 @@ async function seedProvider(
     });
 }
 
-Deno.test("Config Export/Import: validates malformed input gracefully", async () => {
+test("Config Export/Import: validates malformed input gracefully", async () => {
     await withConfigEnv(async ({ service }) => {
         const cases: Array<[unknown, string]> = [
             [null, "配置数据验证失败"],
@@ -101,7 +102,7 @@ Deno.test("Config Export/Import: validates malformed input gracefully", async ()
     });
 });
 
-Deno.test("Config Export/Import: roundtrip exports system providers without secrets, imports them disabled and updates on re-import", async () => {
+test("Config Export/Import: roundtrip exports system providers without secrets, imports them disabled and updates on re-import", async () => {
     await withConfigEnv(async ({ store, service }) => {
         const now = Date.now();
         await seedProvider(store, {
@@ -221,7 +222,7 @@ Deno.test("Config Export/Import: roundtrip exports system providers without secr
     });
 });
 
-Deno.test("Config Import: ownership isolation never overwrites user-scoped providers", async () => {
+test("Config Import: ownership isolation never overwrites user-scoped providers", async () => {
     await withConfigEnv(async ({ store, service }) => {
         const userId = await insertTestUser(store, {
             id: "regular-user-uuid-123",
@@ -298,7 +299,7 @@ Deno.test("Config Import: ownership isolation never overwrites user-scoped provi
     });
 });
 
-Deno.test("Config Import preview: counts what import would change without writing", async () => {
+test("Config Import preview: counts what import would change without writing", async () => {
     await withConfigEnv(async ({ store, settingsStore, service }) => {
         await insertTestUser(store, {
             id: "owner",
@@ -392,11 +393,11 @@ Deno.test("Config Import preview: counts what import would change without writin
     });
 });
 
-Deno.test("Config Import: fails closed when ENCRYPTION_KEY missing without partial settings apply", async () => {
+test("Config Import: fails closed when ENCRYPTION_KEY missing without partial settings apply", async () => {
     const keys = ["APP_KEY", "APP_SECRET", "ENCRYPTION_KEY"] as const;
-    const saved = keys.map((k) => [k, Deno.env.get(k)] as const);
+    const saved = keys.map((k) => [k, process.env[k]] as const);
     try {
-        for (const k of keys) Deno.env.delete(k);
+        for (const k of keys) (delete process.env[k]);
 
         await withConfigEnv(async ({ service, settingsStore, store }) => {
             const initial = await settingsStore.get();
@@ -435,12 +436,12 @@ Deno.test("Config Import: fails closed when ENCRYPTION_KEY missing without parti
         }, false);
     } finally {
         for (const [k, v] of saved) {
-            if (v !== undefined) Deno.env.set(k, v);
+            if (v !== undefined) (process.env[k] = v);
         }
     }
 });
 
-Deno.test("Config Import: mid-loop DB failure rolls back earlier provider inserts atomically", async () => {
+test("Config Import: mid-loop DB failure rolls back earlier provider inserts atomically", async () => {
     await withConfigEnv(async ({ service, settingsStore, store }) => {
         const initialSettings = await settingsStore.get();
         // Force a NOT NULL / CHECK or trigger failure on the second provider insert.

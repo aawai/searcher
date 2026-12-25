@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { makeDocumentDto } from "../../testing/helpers.ts";
 import {
@@ -26,7 +27,7 @@ const note = (
         ...overrides,
     });
 
-Deno.test("home notes: sortNotes, needsNoteRefresh, and setNote version guards", () => {
+test("home notes: sortNotes, needsNoteRefresh, and setNote version guards", () => {
     const input = [
         note("beta", 2, { createdAt: 20 }),
         note("alpha", 2, { createdAt: 20 }),

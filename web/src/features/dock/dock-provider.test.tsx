@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { act, useEffect } from "react";
 import {
@@ -77,7 +78,7 @@ async function withDockSession(
     });
 }
 
-Deno.test("DockProvider: synchronous consecutive setPinned and setSystemVisible calls chain without dropping earlier items", async () => {
+test("DockProvider: synchronous consecutive setPinned and setSystemVisible calls chain without dropping earlier items", async () => {
     const sentPatches: Array<{ dock: PreferencesDto["dock"] }> = [];
     const fetchMock: typeof fetch = (input, init) => {
         const url = String(input);
@@ -127,7 +128,7 @@ Deno.test("DockProvider: synchronous consecutive setPinned and setSystemVisible 
     });
 });
 
-Deno.test("DockProvider: unmount prevents queued second mutation task from sending requests after session unmounted", async () => {
+test("DockProvider: unmount prevents queued second mutation task from sending requests after session unmounted", async () => {
     const patchRequests: string[] = [];
     const firstPatchStarted = Promise.withResolvers<void>();
     const firstPatchGate = Promise.withResolvers<void>();
@@ -176,7 +177,7 @@ Deno.test("DockProvider: unmount prevents queued second mutation task from sendi
     );
 });
 
-Deno.test("DockProvider: refreshApps does not overwrite pending in-flight optimistic mutation", async () => {
+test("DockProvider: refreshApps does not overwrite pending in-flight optimistic mutation", async () => {
     const patchStarted = Promise.withResolvers<void>();
     const patchGate = Promise.withResolvers<void>();
     const systemOrder = ["home", "apps", "notes", "ai", "settings", "trash"];
@@ -217,7 +218,7 @@ Deno.test("DockProvider: refreshApps does not overwrite pending in-flight optimi
     });
 });
 
-Deno.test("moveDockItem: reorders within bounds without mutating source and returns null out of bounds", () => {
+test("moveDockItem: reorders within bounds without mutating source and returns null out of bounds", () => {
     const source = [
         "home",
         "apps",
@@ -255,7 +256,7 @@ Deno.test("moveDockItem: reorders within bounds without mutating source and retu
     ]);
 });
 
-Deno.test("DockProvider: migrates legacy fixed/collapsible layouts and isolates manual collapse per account", async () => {
+test("DockProvider: migrates legacy fixed/collapsible layouts and isolates manual collapse per account", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {
@@ -345,8 +346,7 @@ Deno.test("DockProvider: migrates legacy fixed/collapsible layouts and isolates 
     }
 });
 
-Deno.test("DockProvider: window.focus respects 30s cooldown while manual refreshApps bypasses it", async () => {
-    const NativeEvent = globalThis.Event;
+test("DockProvider: window.focus respects 30s cooldown while manual refreshApps bypasses it", async () => {
     const originalDateNow = Date.now;
     let now = 1_000_000;
     Date.now = () => now;
@@ -364,7 +364,7 @@ Deno.test("DockProvider: window.focus respects 30s cooldown while manual refresh
 
     const fireFocus = () =>
         act(async () => {
-            globalThis.dispatchEvent(new NativeEvent("focus"));
+            globalThis.dispatchEvent(new Event("focus"));
             await Promise.resolve();
         });
 
@@ -394,7 +394,7 @@ Deno.test("DockProvider: window.focus respects 30s cooldown while manual refresh
     }
 });
 
-Deno.test("DockProvider: memoizes context value across parent re-renders and renders IDB snapshots before network settles", async () => {
+test("DockProvider: memoizes context value across parent re-renders and renders IDB snapshots before network settles", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {
@@ -493,7 +493,7 @@ Deno.test("DockProvider: memoizes context value across parent re-renders and ren
     });
 });
 
-Deno.test("DockProvider: pre-confirm GET does not persist dock-prefs snapshot when session confirmation resolves false", async () => {
+test("DockProvider: pre-confirm GET does not persist dock-prefs snapshot when session confirmation resolves false", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {
@@ -550,7 +550,7 @@ Deno.test("DockProvider: pre-confirm GET does not persist dock-prefs snapshot wh
     }
 });
 
-Deno.test("DockProvider: deviceLocalOverride keeps dock changes local, skips server overwrite on refresh, and restores cloud when turned off", async () => {
+test("DockProvider: deviceLocalOverride keeps dock changes local, skips server overwrite on refresh, and restores cloud when turned off", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {
@@ -629,7 +629,7 @@ Deno.test("DockProvider: deviceLocalOverride keeps dock changes local, skips ser
     });
 });
 
-Deno.test("DockProvider: in-flight cloud PATCH resolving after enabling deviceLocalOverride does not clobber local dock edits", async () => {
+test("DockProvider: in-flight cloud PATCH resolving after enabling deviceLocalOverride does not clobber local dock edits", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
     ) {

@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
 import { eq } from "drizzle-orm";
 import type { BrowserContext, CDPSession, Page } from "playwright";
@@ -81,11 +83,11 @@ async function waitComposerValue(page: Page, expected: string) {
     );
 }
 
-Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台命名 #338 C3", async (t) => {
+test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台命名 #338 C3", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY, {
         keepExisting: true,
     });
-    await using fake = startFakeAiProvider({
+    await using fake = await startFakeAiProvider({
         firstWords: FIRST_WORDS,
         lastWords: LAST_WORDS,
     });
@@ -165,7 +167,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
         )).status();
     }
 
-    await t.step(
+    await runE2eStep(
         "opens at its own size, keeps streaming in the background and restores",
         async () => {
             await withAiPage({}, async (page, _context, releases) => {
@@ -224,7 +226,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "closing a generating conversation asks first and keeps what was written",
         async () => {
             await withAiPage({}, async (page) => {
@@ -272,7 +274,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "a temporary conversation survives minimizing and is deleted only when closing is confirmed",
         async () => {
             await withAiPage({}, async (page, _context, releases) => {
@@ -309,7 +311,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "a minimized temporary conversation keeps renewing its lease",
         async () => {
             await withAiPage({ clock: true }, async (page, context) => {
@@ -335,7 +337,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "replacing a generating conversation asks, for the sidebar and for history moves",
         async () => {
             await withAiPage({}, async (page) => {
@@ -387,7 +389,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "a conversation named while the window is behind keeps the address and aligns on return",
         async () => {
             await withAiPage({}, async (page) => {
@@ -426,7 +428,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "the keyboard can move, minimize and restore the AI window",
         async () => {
             await withAiPage({}, async (page) => {
@@ -484,7 +486,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "signing out asks while an answer is generating",
         async () => {
             await withAiPage({}, async (page) => {
@@ -505,7 +507,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "narrow AI window keeps history drawer reachable when no model is available",
         async () => {
             await withAiPage(
@@ -562,7 +564,7 @@ Deno.test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后
 
 // The dock's fade sits right above the composer; the composer's focus ring and
 // frame reach above its top edge and must stay painted over the fade.
-Deno.test("AI 输入框聚焦环上缘不被消息区渐隐遮挡", async () => {
+test("AI 输入框聚焦环上缘不被消息区渐隐遮挡", async () => {
     await using harness = await openE2eHarness();
     const user = await harness.app.seedAskFixtureUser();
     await harness.withPage(
@@ -668,7 +670,7 @@ Deno.test("AI 输入框聚焦环上缘不被消息区渐隐遮挡", async () => 
     );
 });
 
-Deno.test("窄屏生成参数弹层可滚动，操作不会被视口裁切", async () => {
+test("窄屏生成参数弹层可滚动，操作不会被视口裁切", async () => {
     await using harness = await openE2eHarness();
     const user = await harness.app.seedAskFixtureUser();
     await harness.withPage(
@@ -696,7 +698,7 @@ Deno.test("窄屏生成参数弹层可滚动，操作不会被视口裁切", asy
     );
 });
 
-Deno.test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保护与切换恢复", async () => {
+test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保护与切换恢复", async () => {
     interface ImeSegment {
         compositions: string[];
         commit: string;

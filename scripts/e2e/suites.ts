@@ -1,7 +1,21 @@
-import { walk } from "@std/fs/walk";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+async function walkFiles(dir: string): Promise<string[]> {
+    const out: string[] = [];
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const fullPath = join(dir, entry.name);
+        if (entry.isDirectory()) {
+            out.push(...await walkFiles(fullPath));
+        } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+            out.push(fullPath.replaceAll("\\", "/"));
+        }
+    }
+    return out;
+}
 import { checkE2eCopyDecoupling } from "./copy-decoupling.ts";
 
-// File paths live here once. Deno `--parallel` starts files in argument order,
+// File paths live here once. Vitest file parallelism schedules files in order,
 // so every suite lists files longest-first (per-file JUnit time, jobs=4,
 // 2026-11-03): long files start early instead of extending the tail. Order
 // only schedules; it never changes coverage, and files share no state.
@@ -402,12 +416,11 @@ export async function checkSuites(): Promise<void> {
     const declared = new Set(suiteFiles("full"));
     const actual = new Set<string>();
     const directChromium: string[] = [];
-    for await (const entry of walk("web/e2e", { includeDirs: false })) {
-        if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
-        if (entry.name.endsWith(".test.ts")) actual.add(entry.path);
-        if (entry.path === BROWSER_ENTRY) continue;
-        const source = await Deno.readTextFile(entry.path);
-        if (DIRECT_CHROMIUM.test(source)) directChromium.push(entry.path);
+    for (const filePath of await walkFiles("web/e2e")) {
+        if (filePath.endsWith(".test.ts")) actual.add(filePath);
+        if (filePath === BROWSER_ENTRY) continue;
+        const source = await readFile(filePath, "utf8");
+        if (DIRECT_CHROMIUM.test(source)) directChromium.push(filePath);
     }
     const missing = [...actual].filter((file) => !declared.has(file));
     const stale = [...declared].filter((file) => !actual.has(file));

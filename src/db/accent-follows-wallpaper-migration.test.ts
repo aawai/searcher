@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import { PreferencesService } from "../features/preferences/service.ts";
 import type { DatabaseStore } from "./database.ts";
@@ -23,7 +24,7 @@ async function seedLegacy(store: DatabaseStore) {
     });
 }
 
-Deno.test("accent migration keeps existing accounts' accent and makes new accounts follow the wallpaper", async () => {
+test("accent migration keeps existing accounts' accent and makes new accounts follow the wallpaper", async () => {
     await withMigrationStore(TAG, async ({ store, rest }) => {
         await seedLegacy(store);
         await applyMigrations(store, rest);
@@ -45,7 +46,7 @@ Deno.test("accent migration keeps existing accounts' accent and makes new accoun
     });
 });
 
-Deno.test("accent rollback SQL turns 'follow wallpaper' back into blue for the previous version", async () => {
+test("accent rollback SQL turns 'follow wallpaper' back into blue for the previous version", async () => {
     await withMigrationStore(TAG, async ({ store, target }) => {
         await seedLegacy(store);
         await applyMigrations(store, [target]);

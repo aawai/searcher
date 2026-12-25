@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { Page } from "playwright";
 import {
@@ -32,7 +33,7 @@ const waitSectionCount = (page: Page, expected: string) =>
 const readDocBody = async (page: Page, id: string) =>
     (await apiRequest<{ body: string }>(page, `/api/documents/${id}`)).body;
 
-Deno.test("masthead task checkboxes list open and completed tasks in order, toggle both ways, persist across reload, and save through the document version", async () => {
+test("masthead task checkboxes list open and completed tasks in order, toggle both ways, persist across reload, and save through the document version", async () => {
     await using fixture = await openHomeNotesFixture({
         viewport: { width: 1440, height: 900 },
     });
@@ -146,7 +147,7 @@ Deno.test("masthead task checkboxes list open and completed tasks in order, togg
     );
 });
 
-Deno.test("masthead task toggles coalesce into one PATCH, Space toggles a focused task, and tasks stay interactive and synchronized while open in the editor", async () => {
+test("masthead task toggles coalesce into one PATCH, Space toggles a focused task, and tasks stay interactive and synchronized while open in the editor", async () => {
     await using fixture = await openHomeNotesFixture({
         viewport: { width: 1440, height: 900 },
     });
@@ -244,7 +245,7 @@ Deno.test("masthead task toggles coalesce into one PATCH, Space toggles a focuse
     await closeLibrary(page);
 });
 
-Deno.test("mobile narrow masthead quick-todo target picker selects a pinned document and persists the task into that document", async () => {
+test("mobile narrow masthead quick-todo target picker selects a pinned document and persists the task into that document", async () => {
     await using fixture = await openHomeNotesFixture({
         viewport: { width: 390, height: 844 },
         hasTouch: true,

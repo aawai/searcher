@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "../../db/database.ts";
@@ -21,7 +23,7 @@ async function applyMigrationTags(dbPath: string, tags: readonly string[]) {
     const store = openDatabase(dbPath);
     try {
         for (const tag of tags) {
-            const sql = await Deno.readTextFile(`./drizzle/${tag}.sql`);
+            const sql = await readFile(`./drizzle/${tag}.sql`, "utf8");
             store.migrate(
                 sql.split("--> statement-breakpoint").filter((s) =>
                     s.trim().length > 0
@@ -42,7 +44,7 @@ function withNative<T>(dbPath: string, fn: (db: DatabaseSync) => T): T {
     }
 }
 
-Deno.test("migration 0005: preserves pre-existing user, session, preference and bookmark data", async () => {
+test("migration 0005: preserves pre-existing user, session, preference and bookmark data", async () => {
     await withTempDir("searcher_mig0005_", async (dir) => {
         const dbPath = `${dir}/test.sqlite`;
         await applyMigrationTags(dbPath, MIGRATION_TAGS.slice(0, 5));
@@ -104,7 +106,7 @@ Deno.test("migration 0005: preserves pre-existing user, session, preference and 
     });
 });
 
-Deno.test("migration 0010: preserves existing webapp_groups and preferences with folder_size and show_app_labels defaults", async () => {
+test("migration 0010: preserves existing webapp_groups and preferences with folder_size and show_app_labels defaults", async () => {
     await withTempDir("searcher_mig0010_", async (dir) => {
         const dbPath = `${dir}/test.sqlite`;
         await applyMigrationTags(dbPath, MIGRATION_TAGS.slice(0, 10));

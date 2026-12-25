@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     TEST_ORIGIN,
@@ -10,10 +12,7 @@ function withBodyPolicyCtx<T>(
     fn: (ctx: TestAppContext & { cookie: string }) => Promise<T>,
 ): Promise<T> {
     return withTempDir("body_policy_test_", async (tempDir) => {
-        await Deno.writeTextFile(
-            `${tempDir}/index.html`,
-            "<!doctype html><html><body>ok</body></html>",
-        );
+        await writeFile(`${tempDir}/index.html`, "<!doctype html><html><body>ok</body></html>", "utf8");
         return await withTestApp(
             async (ctx) => {
                 const { cookie } = await ctx.registerUser("tester", {
@@ -40,7 +39,7 @@ async function assert413(res: Response, message: string) {
     assertEquals(await res.json(), { code: 413, message, status: false });
 }
 
-Deno.test("Contract: POST /api/ai/chat/stream with body > 64 KiB (e.g. 100 KiB) is allowed", async () => {
+test("Contract: POST /api/ai/chat/stream with body > 64 KiB (e.g. 100 KiB) is allowed", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const payload = JSON.stringify({
             message: "A".repeat(100 * 1024),
@@ -62,7 +61,7 @@ Deno.test("Contract: POST /api/ai/chat/stream with body > 64 KiB (e.g. 100 KiB) 
     });
 });
 
-Deno.test("Contract: Normal endpoint > 64 KiB rejected with 413 and unified message", async () => {
+test("Contract: Normal endpoint > 64 KiB rejected with 413 and unified message", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const largePayload = JSON.stringify({
             theme: "dark",
@@ -83,7 +82,7 @@ Deno.test("Contract: Normal endpoint > 64 KiB rejected with 413 and unified mess
     });
 });
 
-Deno.test("Contract: POST /api/ai/chat/stream exceeding 32 MiB rejected with 413 and AI message", async () => {
+test("Contract: POST /api/ai/chat/stream exceeding 32 MiB rejected with 413 and AI message", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const res = await request(`${TEST_ORIGIN}/api/ai/chat/stream`, {
             method: "POST",
@@ -98,7 +97,7 @@ Deno.test("Contract: POST /api/ai/chat/stream exceeding 32 MiB rejected with 413
     });
 });
 
-Deno.test("Contract: Without Content-Length (streamed), normal endpoint > 64 KiB rejected with 413", async () => {
+test("Contract: Without Content-Length (streamed), normal endpoint > 64 KiB rejected with 413", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const chunk = new Uint8Array(35 * 1024);
         const res = await request(`${TEST_ORIGIN}/api/preferences`, {
@@ -111,7 +110,7 @@ Deno.test("Contract: Without Content-Length (streamed), normal endpoint > 64 KiB
     });
 });
 
-Deno.test("Contract: Wrong Origin rejected with 403", async () => {
+test("Contract: Wrong Origin rejected with 403", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const res = await request(`${TEST_ORIGIN}/api/ai/chat/stream`, {
             method: "POST",
@@ -127,7 +126,7 @@ Deno.test("Contract: Wrong Origin rejected with 403", async () => {
     });
 });
 
-Deno.test("Contract: AI chat still requires JSON Content-Type", async () => {
+test("Contract: AI chat still requires JSON Content-Type", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const res = await request(`${TEST_ORIGIN}/api/ai/chat/stream`, {
             method: "POST",
@@ -143,7 +142,7 @@ Deno.test("Contract: AI chat still requires JSON Content-Type", async () => {
     });
 });
 
-Deno.test("Contract: Wrong Content-Type on Upload endpoint rejected with 415", async () => {
+test("Contract: Wrong Content-Type on Upload endpoint rejected with 415", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const res = await request(`${TEST_ORIGIN}/api/webapp-icons/upload`, {
             method: "POST",
@@ -158,7 +157,7 @@ Deno.test("Contract: Wrong Content-Type on Upload endpoint rejected with 415", a
     });
 });
 
-Deno.test("Contract: WebApp Icons upload: > 2 MiB + 64 KiB rejected at bodyLimit level", async () => {
+test("Contract: WebApp Icons upload: > 2 MiB + 64 KiB rejected at bodyLimit level", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const res = await request(`${TEST_ORIGIN}/api/webapp-icons/upload`, {
             method: "POST",
@@ -173,7 +172,7 @@ Deno.test("Contract: WebApp Icons upload: > 2 MiB + 64 KiB rejected at bodyLimit
     });
 });
 
-Deno.test("Contract: WebApp Icons upload: within bodyLimit but icon file > 2 MiB rejected with business message", async () => {
+test("Contract: WebApp Icons upload: within bodyLimit but icon file > 2 MiB rejected with business message", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const form = new FormData();
         form.append(
@@ -191,7 +190,7 @@ Deno.test("Contract: WebApp Icons upload: within bodyLimit but icon file > 2 MiB
     });
 });
 
-Deno.test("Contract: Wallpaper upload: > 50 MiB rejected at bodyLimit level", async () => {
+test("Contract: Wallpaper upload: > 50 MiB rejected at bodyLimit level", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const res = await request(`${TEST_ORIGIN}/api/wallpaper`, {
             method: "POST",
@@ -206,7 +205,7 @@ Deno.test("Contract: Wallpaper upload: > 50 MiB rejected at bodyLimit level", as
     });
 });
 
-Deno.test("Contract: Wallpaper upload: within 50 MiB but wallpaper file > 5 MiB rejected with business message", async () => {
+test("Contract: Wallpaper upload: within 50 MiB but wallpaper file > 5 MiB rejected with business message", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const form = new FormData();
         form.append(
@@ -224,7 +223,7 @@ Deno.test("Contract: Wallpaper upload: within 50 MiB but wallpaper file > 5 MiB 
     });
 });
 
-Deno.test("Contract: Admin backup upload: > 500 MiB rejected at bodyLimit level", async () => {
+test("Contract: Admin backup upload: > 500 MiB rejected at bodyLimit level", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const res = await request(`${TEST_ORIGIN}/api/admin/backup/validate`, {
             method: "POST",
@@ -239,7 +238,7 @@ Deno.test("Contract: Admin backup upload: > 500 MiB rejected at bodyLimit level"
     });
 });
 
-Deno.test("Contract: Without Content-Length (streamed), AI chat stream > 64 KiB is allowed", async () => {
+test("Contract: Without Content-Length (streamed), AI chat stream > 64 KiB is allowed", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const enc = new TextEncoder();
         const chunk = enc.encode("A".repeat(50 * 1024));
@@ -259,7 +258,7 @@ Deno.test("Contract: Without Content-Length (streamed), AI chat stream > 64 KiB 
     });
 });
 
-Deno.test("Contract: streamed AI body above 32 MiB is rejected without Content-Length", async () => {
+test("Contract: streamed AI body above 32 MiB is rejected without Content-Length", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const chunk = new Uint8Array(1024 * 1024);
         const res = await request(`${TEST_ORIGIN}/api/ai/chat/stream`, {
@@ -275,7 +274,7 @@ Deno.test("Contract: streamed AI body above 32 MiB is rejected without Content-L
     });
 });
 
-Deno.test("Contract: POST /api/account/avatar enforces 10 MiB + 64 KiB upload limit", async () => {
+test("Contract: POST /api/account/avatar enforces 10 MiB + 64 KiB upload limit", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const oversized = new Uint8Array(10 * 1024 * 1024 + 65 * 1024);
         const res = await request(`${TEST_ORIGIN}/api/account/avatar`, {

@@ -1,4 +1,5 @@
-#!/usr/bin/env -S deno run -A
+#!/usr/bin/env -S node
+import { mkdir, rm, stat } from "node:fs/promises";
 /**
  * Offline generator for seamless botanical ink-wash masks and Xuan-paper / silk grain textures.
  * Outputs 4 toroidal-periodic WebP files under web/public/textures/ and removes legacy dead assets.
@@ -305,13 +306,13 @@ function buildSilkGrainDark(): { data: Uint8Array; width: number; height: number
 }
 
 async function main(): Promise<void> {
-    await Deno.mkdir(OUT_DIR, { recursive: true });
+    await mkdir(OUT_DIR, { recursive: true });
 
     try {
-        await Deno.remove(LEGACY_DEAD_ASSET);
+        await rm(LEGACY_DEAD_ASSET);
         console.log(`Removed legacy dead asset: ${LEGACY_DEAD_ASSET}`);
     } catch (err) {
-        if (!(err instanceof Deno.errors.NotFound)) throw err;
+        if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
     }
 
     const wash = buildWashMask();
@@ -350,9 +351,9 @@ async function main(): Promise<void> {
     ];
     let totalBytes = 0;
     for (const f of files) {
-        const stat = await Deno.stat(`${OUT_DIR}/${f}`);
-        totalBytes += stat.size;
-        console.log(`Generated ${OUT_DIR}/${f}: ${stat.size} bytes`);
+        const info = await stat(`${OUT_DIR}/${f}`);
+        totalBytes += info.size;
+        console.log(`Generated ${OUT_DIR}/${f}: ${info.size} bytes`);
     }
     console.log(`Total textures size: ${totalBytes} bytes (${(totalBytes / 1024).toFixed(1)} KB)`);
 }

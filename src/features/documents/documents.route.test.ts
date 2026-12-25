@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals, assertObjectMatch } from "@std/assert";
 import {
     DOCUMENT_ASSET_MAX_BYTES,
@@ -28,7 +29,7 @@ function createHomeNote(
     return env.createDoc({ body, isHomeFixed: true }, owner);
 }
 
-Deno.test("Documents HTTP: title/body boundaries and exact 8 MiB create/update intake remain isolated", async () => {
+test("Documents HTTP: title/body boundaries and exact 8 MiB create/update intake remain isolated", async () => {
     await using env = await openDocsHttp();
     const body = "x".repeat(DOCUMENT_BODY_MAX_LENGTH);
     const doc = await env.createDoc({ title: "t".repeat(200), body });
@@ -89,7 +90,7 @@ Deno.test("Documents HTTP: title/body boundaries and exact 8 MiB create/update i
     );
 });
 
-Deno.test("Documents HTTP: uncategorized scope paginates only the owner's active unfiled documents", async () => {
+test("Documents HTTP: uncategorized scope paginates only the owner's active unfiled documents", async () => {
     await using env = await openDocsHttp();
     const path = "/api/documents?scope=uncategorized";
     assertEquals(await env.ok<DocumentPageDto>(path), {
@@ -127,7 +128,7 @@ Deno.test("Documents HTTP: uncategorized scope paginates only the owner's active
     );
 });
 
-Deno.test("Documents HTTP: notebook library/search, conflict current document and trash restoration are owner-isolated", async () => {
+test("Documents HTTP: notebook library/search, conflict current document and trash restoration are owner-isolated", async () => {
     await using env = await openDocsHttp();
     assertEquals((await env.anon("/api/documents")).status, 401);
     const root = await env.createNb("Root");
@@ -259,7 +260,7 @@ Deno.test("Documents HTTP: notebook library/search, conflict current document an
     assertEquals(await env.status(`/api/documents/${doc.id}`), 404);
 });
 
-Deno.test("Documents HTTP: assets bind owner/document, deny referenced deletion and settings expose no presentation state", async () => {
+test("Documents HTTP: assets bind owner/document, deny referenced deletion and settings expose no presentation state", async () => {
     await using env = await openDocsHttp();
     const doc = await env.createDoc();
     const other = await env.createDoc();
@@ -356,7 +357,7 @@ Deno.test("Documents HTTP: assets bind owner/document, deny referenced deletion 
     assertEquals(await env.status(settingsPath, "GET", undefined, 1), 404);
 });
 
-Deno.test("Documents HTTP: file attachments enforce safe download headers, inline whitelist, list endpoint, and ownership", async () => {
+test("Documents HTTP: file attachments enforce safe download headers, inline whitelist, list endpoint, and ownership", async () => {
     await using env = await openDocsHttp();
     const doc = await env.createDoc();
 
@@ -432,7 +433,7 @@ Deno.test("Documents HTTP: file attachments enforce safe download headers, inlin
     );
 });
 
-Deno.test("Documents HTTP: home papers share nullable titles, metadata and account-isolated events", async () => {
+test("Documents HTTP: home papers share nullable titles, metadata and account-isolated events", async () => {
     await using env = await openDocsHttp();
     const ownerStream = await env.req("/api/documents/events");
     const otherStream = await env.req(
@@ -505,7 +506,7 @@ Deno.test("Documents HTTP: home papers share nullable titles, metadata and accou
     }
 });
 
-Deno.test("Documents HTTP: home-order reorders without versioning and pin-to-end appends new pins", async () => {
+test("Documents HTTP: home-order reorders without versioning and pin-to-end appends new pins", async () => {
     const clock = createTestClock(1_000_000);
     await using env = await openDocsHttp(clock.now);
 
@@ -563,7 +564,7 @@ Deno.test("Documents HTTP: home-order reorders without versioning and pin-to-end
     assertEquals((await createHomeNote(env, "Fourth")).homeSortOrder, 3);
 });
 
-Deno.test("Documents HTTP: home-order enforces 400/404/409 contracts atomically", async () => {
+test("Documents HTTP: home-order enforces 400/404/409 contracts atomically", async () => {
     await using env = await openDocsHttp();
     const first = await createHomeNote(env, "First");
     const second = await createHomeNote(env, "Second");
@@ -599,7 +600,7 @@ Deno.test("Documents HTTP: home-order enforces 400/404/409 contracts atomically"
     ]);
 });
 
-Deno.test("Documents HTTP: last opened is owner-isolated, ignores trash and does not edit or emit", async () => {
+test("Documents HTTP: last opened is owner-isolated, ignores trash and does not edit or emit", async () => {
     const clock = createTestClock(Date.now());
     await using env = await openDocsHttp(clock.now);
     const stream = await env.req("/api/documents/events");
@@ -689,7 +690,7 @@ Deno.test("Documents HTTP: last opened is owner-isolated, ignores trash and does
     }
 });
 
-Deno.test("Documents HTTP: position orders and moves documents without changing their content version", async () => {
+test("Documents HTTP: position orders and moves documents without changing their content version", async () => {
     await using env = await openDocsHttp();
     const notebook = await env.createNb("Target");
     const otherNotebook = await env.createNb("Other");
@@ -785,7 +786,7 @@ Deno.test("Documents HTTP: position orders and moves documents without changing 
     assertEquals(await env.listIds(target), [b.id, a.id]);
 });
 
-Deno.test("Documents HTTP: notebook move orders siblings and validates anchors", async () => {
+test("Documents HTTP: notebook move orders siblings and validates anchors", async () => {
     await using env = await openDocsHttp();
     const a = await env.createNb("a");
     const b = await env.createNb("b");
@@ -830,7 +831,7 @@ Deno.test("Documents HTTP: notebook move orders siblings and validates anchors",
     assertEquals(await siblings(null), [a.id, b.id, c.id]);
 });
 
-Deno.test("Documents HTTP: includeBody=1|true returns body and version while default omits them", async () => {
+test("Documents HTTP: includeBody=1|true returns body and version while default omits them", async () => {
     await using env = await openDocsHttp();
     const note = await createHomeNote(
         env,
@@ -871,7 +872,7 @@ Deno.test("Documents HTTP: includeBody=1|true returns body and version while def
     }
 });
 
-Deno.test("Documents HTTP: inbox ensure, quick-add task, tasks overview, snippets scope, and owner 404 isolation", async () => {
+test("Documents HTTP: inbox ensure, quick-add task, tasks overview, snippets scope, and owner 404 isolation", async () => {
     await using env = await openDocsHttp();
     assertEquals(
         (await expectEnvelope<DocumentDto | null>(

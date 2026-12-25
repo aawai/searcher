@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     DEFAULT_DOCK_LAYOUT,
@@ -6,14 +7,14 @@ import {
     normalizeDockPreferences,
 } from "./dock.ts";
 
-Deno.test("shared/dock: normalizeDockPreferences fallback on null/empty/invalid input", () => {
+test("shared/dock: normalizeDockPreferences fallback on null/empty/invalid input", () => {
     assertEquals(normalizeDockPreferences(null), DEFAULT_DOCK_PREFERENCES);
     assertEquals(normalizeDockPreferences(undefined), DEFAULT_DOCK_PREFERENCES);
     assertEquals(normalizeDockPreferences("invalid"), DEFAULT_DOCK_PREFERENCES);
     assertEquals(normalizeDockPreferences({}), DEFAULT_DOCK_PREFERENCES);
 });
 
-Deno.test("shared/dock: normalizeDockPreferences preserves complete system order, hiddenSystemIds, and deduplicates appIds", () => {
+test("shared/dock: normalizeDockPreferences preserves complete system order, hiddenSystemIds, and deduplicates appIds", () => {
     const custom = {
         systemOrder: ["ai", "notes", "apps", "home"],
         hiddenSystemIds: ["notes", "ai", "notes", "invalid"],
@@ -32,7 +33,7 @@ Deno.test("shared/dock: normalizeDockPreferences preserves complete system order
     assertEquals(normalized.appIds, ["app1", "app2", "app3"]);
 });
 
-Deno.test("shared/dock: legacy duplicates and unknown ids are discarded without reordering", () => {
+test("shared/dock: legacy duplicates and unknown ids are discarded without reordering", () => {
     assertEquals(
         normalizeDockPreferences({
             systemOrder: ["notes", "invalid", "notes", "home", "ai", "apps"],
@@ -48,7 +49,7 @@ Deno.test("shared/dock: legacy duplicates and unknown ids are discarded without 
     );
 });
 
-Deno.test("shared/dock: normalizeDockLayout migrates legacy collapsible, preserves new collapsed state, and clamps ballY", () => {
+test("shared/dock: normalizeDockLayout migrates legacy collapsible, preserves new collapsed state, and clamps ballY", () => {
     assertEquals(normalizeDockLayout(null), DEFAULT_DOCK_LAYOUT);
 
     const legacyCollapsible = normalizeDockLayout({
@@ -99,7 +100,7 @@ Deno.test("shared/dock: normalizeDockLayout migrates legacy collapsible, preserv
     assertEquals(fallback, DEFAULT_DOCK_LAYOUT);
 });
 
-Deno.test("shared/dock: legacy fixed layout remains expanded after migration", () => {
+test("shared/dock: legacy fixed layout remains expanded after migration", () => {
     const restored = normalizeDockLayout({
         edge: "right",
         mode: "fixed",

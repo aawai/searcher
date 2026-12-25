@@ -1,11 +1,12 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { ADMIN_USER, TEST_KEY, withAiTestStore } from "../test-helpers.ts";
 import { AiWebSearchService } from "./service.ts";
 
-Deno.test("AiWebSearchService: priority DB enabled > DB disabled > env SEARXNG_URL, key retention, and test draft", async () => {
-    const prevSearxng = Deno.env.get("SEARXNG_URL");
+test("AiWebSearchService: priority DB enabled > DB disabled > env SEARXNG_URL, key retention, and test draft", async () => {
+    const prevSearxng = process.env["SEARXNG_URL"];
     try {
-        Deno.env.delete("SEARXNG_URL");
+        (delete process.env["SEARXNG_URL"]);
         await withAiTestStore(async (store) => {
             const service = new AiWebSearchService({
                 store,
@@ -50,7 +51,7 @@ Deno.test("AiWebSearchService: priority DB enabled > DB disabled > env SEARXNG_U
             );
 
             // 2. Env fallback when DB has no row
-            Deno.env.set("SEARXNG_URL", "http://searxng:8080");
+            (process.env["SEARXNG_URL"] = "http://searxng:8080");
             const envDto = await service.getAdminConfig();
             assertEquals(envDto.source, "env");
             assertEquals(envDto.providerType, "searxng");
@@ -104,7 +105,7 @@ Deno.test("AiWebSearchService: priority DB enabled > DB disabled > env SEARXNG_U
             );
         });
     } finally {
-        if (prevSearxng === undefined) Deno.env.delete("SEARXNG_URL");
-        else Deno.env.set("SEARXNG_URL", prevSearxng);
+        if (prevSearxng === undefined) (delete process.env["SEARXNG_URL"]);
+        else (process.env["SEARXNG_URL"] = prevSearxng);
     }
 });

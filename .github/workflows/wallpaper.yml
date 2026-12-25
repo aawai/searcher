@@ -19,17 +19,19 @@ jobs:
         runs-on: ubuntu-24.04
         steps:
             - uses: actions/checkout@v4
-            - uses: denoland/setup-deno@v2
+            - uses: pnpm/action-setup@v4
+            - uses: actions/setup-node@v4
               with:
-                  deno-version: v2.9.7
+                  node-version: "26"
+                  cache: pnpm
             - name: Install dependencies
-              run: deno install
+              run: pnpm install --frozen-lockfile
             - name: Unit and API contracts
-              run: deno task test
+              run: pnpm run test
             - name: Install Chromium
               if: github.event_name != 'pull_request'
               timeout-minutes: 12
               uses: ./.github/actions/install-chromium
             - name: Production wallpaper user journeys
               if: github.event_name != 'pull_request'
-              run: deno task test:wallpaper
+              run: pnpm run test:wallpaper

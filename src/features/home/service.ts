@@ -6,7 +6,11 @@ import { aiConversations, aiMessages } from "../../db/ai-schema.ts";
 import { documentDisplayTitle } from "../documents/markdown.ts";
 
 export class HomeService {
-    constructor(private readonly store: DatabaseStore) {}
+    private readonly store: DatabaseStore;
+
+    constructor(store: DatabaseStore) {
+        this.store = store;
+    }
 
     async getContinue(userId: string): Promise<HomeContinueDto> {
         const { document, conversation } = await this.store.read(

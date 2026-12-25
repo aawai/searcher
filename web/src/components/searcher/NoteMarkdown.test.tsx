@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
 import { NoteMarkdown } from "./NoteMarkdown.tsx";
 
-Deno.test("NoteMarkdown: renders single newline as br tag (remark-breaks)", () => {
+test("NoteMarkdown: renders single newline as br tag (remark-breaks)", () => {
     const markdown = "First line\nSecond line";
     const html = ReactDOMServer.renderToStaticMarkup(
         <NoteMarkdown body={markdown} />,
@@ -11,7 +12,7 @@ Deno.test("NoteMarkdown: renders single newline as br tag (remark-breaks)", () =
     assertEquals(html.includes("Second line"), true);
 });
 
-Deno.test("NoteMarkdown: renders GFM task lists with disabled checkboxes", () => {
+test("NoteMarkdown: renders GFM task lists with disabled checkboxes", () => {
     const markdown = "- [ ] Todo item\n- [x] Done item";
     const html = ReactDOMServer.renderToStaticMarkup(
         <NoteMarkdown body={markdown} />,
@@ -29,7 +30,7 @@ Deno.test("NoteMarkdown: renders GFM task lists with disabled checkboxes", () =>
     assertEquals((html.match(/aria-label="[^"]+"/g) ?? []).length, 2);
 });
 
-Deno.test("NoteMarkdown: wraps table in focusable scroll region keeping native table display", () => {
+test("NoteMarkdown: wraps table in focusable scroll region keeping native table display", () => {
     const markdown = "| Col 1 | Col 2 |\n|---|---|\n| Val 1 | Val 2 |";
     const html = ReactDOMServer.renderToStaticMarkup(
         <NoteMarkdown body={markdown} />,
@@ -43,7 +44,7 @@ Deno.test("NoteMarkdown: wraps table in focusable scroll region keeping native t
     assertEquals(html.includes("<td>Val 1</td>"), true);
 });
 
-Deno.test("NoteMarkdown: sanitizes unsafe HTML and javascript links", () => {
+test("NoteMarkdown: sanitizes unsafe HTML and javascript links", () => {
     const markdown =
         "<script>alert('xss')</script>\n\n[malicious](javascript:alert('hack'))";
     const html = ReactDOMServer.renderToStaticMarkup(
@@ -54,7 +55,7 @@ Deno.test("NoteMarkdown: sanitizes unsafe HTML and javascript links", () => {
     assertEquals(html.includes("malicious"), true);
 });
 
-Deno.test("NoteMarkdown: applies safe external link props (target=_blank, rel=noopener noreferrer)", () => {
+test("NoteMarkdown: applies safe external link props (target=_blank, rel=noopener noreferrer)", () => {
     const markdown = "[OpenAI](https://openai.com)";
     const html = ReactDOMServer.renderToStaticMarkup(
         <NoteMarkdown body={markdown} />,
@@ -64,7 +65,7 @@ Deno.test("NoteMarkdown: applies safe external link props (target=_blank, rel=no
     assertEquals(html.includes('rel="noopener noreferrer"'), true);
 });
 
-Deno.test("NoteMarkdown: renders code block with tabIndex for keyboard scrolling", () => {
+test("NoteMarkdown: renders code block with tabIndex for keyboard scrolling", () => {
     const markdown = "```ts\nconst x = 1;\n```";
     const html = ReactDOMServer.renderToStaticMarkup(
         <NoteMarkdown body={markdown} />,
@@ -77,7 +78,7 @@ Deno.test("NoteMarkdown: renders code block with tabIndex for keyboard scrolling
     assertEquals(html.includes("const x = 1;"), true);
 });
 
-Deno.test("NoteMarkdown: task checkboxes are interactive only when a toggle handler is provided", () => {
+test("NoteMarkdown: task checkboxes are interactive only when a toggle handler is provided", () => {
     const html = ReactDOMServer.renderToStaticMarkup(
         <NoteMarkdown body="- [ ] Todo" onToggleTask={() => {}} />,
     );
@@ -85,7 +86,7 @@ Deno.test("NoteMarkdown: task checkboxes are interactive only when a toggle hand
     assertEquals(html.includes("点击标记为已完成"), true);
 });
 
-Deno.test("NoteMarkdown: renders persisted safe <img> with width and strips malicious <img>", () => {
+test("NoteMarkdown: renders persisted safe <img> with width and strips malicious <img>", () => {
     const safeHtml = ReactDOMServer.renderToStaticMarkup(
         <NoteMarkdown body='<img src="https://example.com/pic.png" alt="demo" width="420">' />,
     );
@@ -100,7 +101,7 @@ Deno.test("NoteMarkdown: renders persisted safe <img> with width and strips mali
     assertEquals(maliciousHtml.includes("onerror"), false);
 });
 
-Deno.test("NoteMarkdown: renders whitelisted <span style> text color & highlight and strips unsafe style", () => {
+test("NoteMarkdown: renders whitelisted <span style> text color & highlight and strips unsafe style", () => {
     const safeHtml = ReactDOMServer.renderToStaticMarkup(
         <NoteMarkdown body='<span style="color: #dc2626; background-color: #fef08a">重点</span>' />,
     );
@@ -117,7 +118,7 @@ Deno.test("NoteMarkdown: renders whitelisted <span style> text color & highlight
     assertEquals(unsafeHtml.includes("url("), false);
 });
 
-Deno.test("NoteMarkdown: renders safe rich HTML tables with spans, colgroup widths, scope, and strips XSS", () => {
+test("NoteMarkdown: renders safe rich HTML tables with spans, colgroup widths, scope, and strips XSS", () => {
     const md = [
         "<table>",
         '<colgroup><col style="width: 180px" /><col style="width: 240px" /></colgroup>',
@@ -151,7 +152,7 @@ Deno.test("NoteMarkdown: renders safe rich HTML tables with spans, colgroup widt
     assertEquals(html.includes("javascript:"), false);
 });
 
-Deno.test("NoteMarkdown: transforms safe asset:// links to download URLs when documentId provided and blocks traversal or dot segments", () => {
+test("NoteMarkdown: transforms safe asset:// links to download URLs when documentId provided and blocks traversal or dot segments", () => {
     const html = ReactDOMServer.renderToStaticMarkup(
         <NoteMarkdown
             documentId="doc-42"

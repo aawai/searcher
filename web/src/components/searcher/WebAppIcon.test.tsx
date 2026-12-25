@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { withUi } from "../ui/test-helpers.ts";
 import { WebAppGlyph } from "./WebAppIcon.tsx";
 
-Deno.test("WebAppGlyph appends v3 query param and reflects presentation metadata", async () => {
+test("WebAppGlyph appends v3 query param and reflects presentation metadata", async () => {
     await withUi(async ({ host, render }) => {
         await render(
             <WebAppGlyph
@@ -52,7 +53,7 @@ Deno.test("WebAppGlyph appends v3 query param and reflects presentation metadata
     });
 });
 
-Deno.test("WebAppGlyph falls back for lowRes fetched icons but preserves user-chosen sources", async () => {
+test("WebAppGlyph falls back for lowRes fetched icons but preserves user-chosen sources", async () => {
     await withUi(async ({ host, render }) => {
         await render(
             <WebAppGlyph
@@ -110,7 +111,7 @@ Deno.test("WebAppGlyph falls back for lowRes fetched icons but preserves user-ch
     });
 });
 
-Deno.test("WebAppGlyph dock variant uses unified plate instead of bg-transparent", async () => {
+test("WebAppGlyph dock variant uses unified plate instead of bg-transparent", async () => {
     await withUi(async ({ host, render }) => {
         await render(
             <WebAppGlyph

@@ -1,5 +1,18 @@
 import { backup, DatabaseSync } from "node:sqlite";
-import { dirname, join } from "@std/path";
+import {
+    mkdir,
+    readdir,
+    readFile,
+    rename,
+    rm,
+    writeFile,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+    isNotFoundError,
+    makeTempDir,
+    makeTempFile,
+} from "@internal/fs/runtime.ts";
 import * as fflate from "fflate";
 import { logger } from "@logger";
 import { DatabaseStore } from "../../db/database.ts";
@@ -16,7 +29,7 @@ import {
 } from "../../internal/storage/binary-asset-store.ts";
 import { and, count, eq, isNull, type SQL } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import { encryptApiKey } from "../ai/crypto.ts";
 import type {
     BackupManifest,
@@ -547,7 +560,7 @@ export class SystemService {
     async #snapshotNative(
         native: DatabaseSync,
     ): Promise<Uint8Array<ArrayBuffer>> {
-        const path = await Deno.makeTempFile({
+        const path = await makeTempFile({
             prefix: "searcher-snapshot-",
             suffix: ".sqlite",
         });
@@ -559,9 +572,14 @@ export class SystemService {
             } finally {
                 copy.close();
             }
-            return await Deno.readFile(path);
+            const buf = await readFile(path);
+            return new Uint8Array(
+                buf.buffer,
+                buf.byteOffset,
+                buf.byteLength,
+            ) as Uint8Array<ArrayBuffer>;
         } finally {
-            await Deno.remove(path);
+            await rm(path);
         }
     }
 
@@ -569,7 +587,7 @@ export class SystemService {
         snapshotPath: string;
         counts: BackupManifest["counts"];
     }> {
-        const snapshotPath = await Deno.makeTempFile({
+        const snapshotPath = await makeTempFile({
             prefix: "searcher-snapshot-",
             suffix: ".sqlite",
         });
@@ -592,7 +610,7 @@ export class SystemService {
                 },
             };
         } catch (error) {
-            await Deno.remove(snapshotPath).catch(() => {});
+            await rm(snapshotPath, { force: true }).catch(() => {});
             throw error;
         }
     }
@@ -689,7 +707,12 @@ export class SystemService {
             } finally {
                 copy.close();
             }
-            const dbBytes = await Deno.readFile(snapshotPath);
+            const dbBuf = await readFile(snapshotPath);
+            const dbBytes = new Uint8Array(
+                dbBuf.buffer,
+                dbBuf.byteOffset,
+                dbBuf.byteLength,
+            );
             const zipFiles: fflate.AsyncZippable = {
                 "database.sqlite": [dbBytes, { level: 6 }],
             };
@@ -702,8 +725,12 @@ export class SystemService {
             };
             for (const [kind, dir] of this.#assetDirs()) {
                 try {
-                    for await (const entry of Deno.readDir(dir)) {
-                        if (!entry.isFile) continue;
+                    for (
+                        const entry of await readdir(dir, {
+                            withFileTypes: true,
+                        })
+                    ) {
+                        if (!entry.isFile()) continue;
                         if (
                             kind === "wallpapers" &&
                             entry.name !== "manifest.json" &&
@@ -723,8 +750,13 @@ export class SystemService {
                         const storeRaw = kind === "document-assets" ||
                             kind === "avatars" ||
                             kind === "ai-blobs";
+                        const assetBuf = await readFile(join(dir, entry.name));
                         zipFiles[`assets/${kind}/${entry.name}`] = [
-                            await Deno.readFile(join(dir, entry.name)),
+                            new Uint8Array(
+                                assetBuf.buffer,
+                                assetBuf.byteOffset,
+                                assetBuf.byteLength,
+                            ),
                             { level: storeRaw ? 0 : 6 },
                         ];
                         if (entry.name !== "manifest.json") {
@@ -738,7 +770,7 @@ export class SystemService {
                         }
                     }
                 } catch (error) {
-                    if (!(error instanceof Deno.errors.NotFound)) throw error;
+                    if (!isNotFoundError(error)) throw error;
                 }
             }
             for (const [kind, memStore] of this.#memoryAssetStores()) {
@@ -778,8 +810,8 @@ export class SystemService {
                 );
             });
         } finally {
-            await Deno.remove(snapshotPath).catch((error) => {
-                if (!(error instanceof Deno.errors.NotFound)) {
+            await rm(snapshotPath).catch((error) => {
+                if (!isNotFoundError(error)) {
                     logger.warn({
                         event: "backup-snapshot-cleanup-failed",
                         snapshotPath,
@@ -1029,11 +1061,11 @@ export class SystemService {
         for (const item of [...ctx.staged].reverse()) {
             try {
                 if (item.installed) {
-                    await Deno.remove(item.dir, { recursive: true });
+                    await rm(item.dir, { recursive: true, force: true });
                     item.installed = false;
                 }
                 if (item.moved) {
-                    await Deno.rename(item.old, item.dir);
+                    await rename(item.old, item.dir);
                     item.moved = false;
                 }
             } catch (cause) {
@@ -1089,14 +1121,14 @@ export class SystemService {
                     const currentBytes = await this.#snapshotNative(native);
                     const previousSettings = await this.#settingsStore.get();
                     const snapshot = await this.#archive(native);
-                    const snapshotPath = await Deno.makeTempFile({
+                    const snapshotPath = await makeTempFile({
                         ...(this.#store.storagePath === ":memory:"
                             ? {}
                             : { dir: dirname(this.#store.storagePath) }),
                         prefix: "searcher-before-restore-",
                         suffix: ".zip",
                     });
-                    await Deno.writeFile(snapshotPath, snapshot);
+                    await writeFile(snapshotPath, snapshot);
 
                     const staged: StagedAssetDir[] = [];
                     const memSnapshots: MemoryAssetSnapshot[] = this
@@ -1107,8 +1139,8 @@ export class SystemService {
                         }));
                     try {
                         for (const [kind, dir] of this.#assetDirs()) {
-                            await Deno.mkdir(dirname(dir), { recursive: true });
-                            const stage = await Deno.makeTempDir({
+                            await mkdir(dirname(dir), { recursive: true });
+                            const stage = await makeTempDir({
                                 dir: dirname(dir),
                                 prefix: ".searcher-assets-",
                             });
@@ -1125,7 +1157,7 @@ export class SystemService {
                             const prefix = `assets/${kind}/`;
                             for (const [path, bytes] of Object.entries(files)) {
                                 if (path.startsWith(prefix)) {
-                                    await Deno.writeFile(
+                                    await writeFile(
                                         join(stage, path.slice(prefix.length)),
                                         bytes,
                                     );
@@ -1137,14 +1169,14 @@ export class SystemService {
                         this.#iconService?.invalidateCache();
                         for (const item of staged) {
                             try {
-                                await Deno.rename(item.dir, item.old);
+                                await rename(item.dir, item.old);
                                 item.moved = true;
                             } catch (error) {
-                                if (!(error instanceof Deno.errors.NotFound)) {
+                                if (!isNotFoundError(error)) {
                                     throw error;
                                 }
                             }
-                            await Deno.rename(item.stage, item.dir);
+                            await rename(item.stage, item.dir);
                             item.installed = true;
                         }
                         for (const mem of memSnapshots) {
@@ -1169,8 +1201,10 @@ export class SystemService {
                         await this.#settingsStore.update(settings);
                     } catch (error) {
                         for (const item of staged) {
-                            await Deno.remove(item.stage, { recursive: true })
-                                .catch(() => {});
+                            await rm(item.stage, {
+                                recursive: true,
+                                force: true,
+                            }).catch(() => {});
                         }
                         await this.#rollbackRestore(error, replace, {
                             currentBytes,
@@ -1183,8 +1217,10 @@ export class SystemService {
                         this.#wallpaperService?.invalidateCache();
                         this.#iconService?.invalidateCache();
                         for (const item of staged) {
-                            await Deno.remove(item.stage, { recursive: true })
-                                .catch(() => {});
+                            await rm(item.stage, {
+                                recursive: true,
+                                force: true,
+                            }).catch(() => {});
                         }
                     }
                     return {
@@ -1222,7 +1258,7 @@ export class SystemService {
                 if (postRestoreOk) {
                     for (const item of committed.staged) {
                         if (item.moved) {
-                            await Deno.remove(item.old, { recursive: true })
+                            await rm(item.old, { recursive: true, force: true })
                                 .catch(() => {});
                         }
                     }

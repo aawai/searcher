@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type {
     DocumentNotebookDto,
@@ -74,7 +75,7 @@ const create = (activeNoteId: string | null, treeMode = true) =>
         noteNotebookId: (id) => known.get(id),
     });
 
-Deno.test("create target: open note's notebook in tree mode, otherwise root", () => {
+test("create target: open note's notebook in tree mode, otherwise root", () => {
     const cases: ReadonlyArray<
         [string | null, string | null, string | null]
     > = [
@@ -91,7 +92,7 @@ Deno.test("create target: open note's notebook in tree mode, otherwise root", ()
     }
 });
 
-Deno.test("create target: list mode ignores open note and never pins to home", () => {
+test("create target: list mode ignores open note and never pins to home", () => {
     assertEquals(create("n-w", false), {
         notebookId: null,
         isHomeFixed: false,
@@ -104,7 +105,7 @@ Deno.test("create target: list mode ignores open note and never pins to home", (
     assertEquals(createTargetTitle(create(null)), "新建文档");
 });
 
-Deno.test("tree entries: root notebooks precede root notes and share positions", () => {
+test("tree entries: root notebooks precede root notes and share positions", () => {
     const entries = buildTreeEntries(
         documentNotebookTree(notebooks),
         new Set(),
@@ -129,7 +130,7 @@ Deno.test("tree entries: root notebooks precede root notes and share positions",
     );
 });
 
-Deno.test("tree entries: expanded root shows sub-notebooks, then notes, then load-more", () => {
+test("tree entries: expanded root shows sub-notebooks, then notes, then load-more", () => {
     const pages = new Map([
         ["nb:w", page([note("a", "w")], { nextCursor: "c" })],
         ["nb:w1", page([note("b", "w1")])],
@@ -151,7 +152,7 @@ Deno.test("tree entries: expanded root shows sub-notebooks, then notes, then loa
     assertEquals(entries.find((e) => e.id === "note:b")?.parentId, "nb:w1");
 });
 
-Deno.test("tree entries: loading, error, empty and load-more failures are rows", () => {
+test("tree entries: loading, error, empty and load-more failures are rows", () => {
     const tree = documentNotebookTree(notebooks);
     const rows = (pages: Map<string, NodePage>) =>
         buildTreeEntries(tree, new Set(["nb:r"]), pages).filter(
@@ -175,7 +176,7 @@ Deno.test("tree entries: loading, error, empty and load-more failures are rows",
     assertEquals(more.map((e) => e.kind), ["note", "more"]);
 });
 
-Deno.test("root page status and load-more rows appear at root level", () => {
+test("root page status and load-more rows appear at root level", () => {
     const tree = documentNotebookTree(notebooks);
     const rows = (pages: Map<string, NodePage>) =>
         buildTreeEntries(tree, new Set(), pages).filter(
@@ -222,7 +223,7 @@ Deno.test("root page status and load-more rows appear at root level", () => {
     );
 });
 
-Deno.test("note index maps loaded notes to their notebook or root", () => {
+test("note index maps loaded notes to their notebook or root", () => {
     const index = indexNoteNotebooks(
         new Map([
             ["nb:w", page([note("a", "w")])],
@@ -234,7 +235,7 @@ Deno.test("note index maps loaded notes to their notebook or root", () => {
     assertEquals(index.has("zzz"), false);
 });
 
-Deno.test("tree entries: inbox documents are filtered out of regular tree rows", () => {
+test("tree entries: inbox documents are filtered out of regular tree rows", () => {
     const withInbox = buildTreeEntries(
         documentNotebookTree([]),
         new Set(),

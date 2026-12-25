@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import type { DocumentDto, DocumentSummaryDto } from "@shared/documents.ts";
 import { ApiError } from "../../lib/api.ts";
@@ -40,7 +41,7 @@ const fullDoc = (
     patch: Partial<DocumentSummaryDto> = {},
 ): DocumentDto => ({ ...summary(id, patch), body, version });
 
-Deno.test("home-notes-api: uses includeBody=1 and avoids N+1 fetches when body & version are present", async () => {
+test("home-notes-api: uses includeBody=1 and avoids N+1 fetches when body & version are present", async () => {
     const requestedUrls: string[] = [];
     await withMockFetch((input) => {
         const url = String(input);
@@ -71,7 +72,7 @@ Deno.test("home-notes-api: uses includeBody=1 and avoids N+1 fetches when body &
     });
 });
 
-Deno.test("home-notes-api: falls back to single document fetch only for items missing body or version", async () => {
+test("home-notes-api: falls back to single document fetch only for items missing body or version", async () => {
     const requestedUrls: string[] = [];
     await withMockFetch((input) => {
         const url = String(input);
@@ -107,7 +108,7 @@ Deno.test("home-notes-api: falls back to single document fetch only for items mi
     });
 });
 
-Deno.test("home-notes-api: writes snapshot on online fetch and falls back with fromSnapshot=true on network error", async () => {
+test("home-notes-api: writes snapshot on online fetch and falls back with fromSnapshot=true on network error", async () => {
     const env = globalThis as Record<string, unknown>;
     const originalIDB = env.indexedDB;
     setupMockIndexedDB();

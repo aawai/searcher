@@ -220,7 +220,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                     ...(payload.apiKey.trim()
                         ? { apiKey: payload.apiKey.trim() }
                         : {}),
-                    ...(user.role === "admin" ? { scope: payload.scope } : {}),
+                    ...(user?.role === "admin" ? { scope: payload.scope } : {}),
                     discoveryMode: payload.discoveryMode,
                     enabled: payload.enabled,
                 }

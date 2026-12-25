@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import { PreferencesService } from "../features/preferences/service.ts";
 import {
@@ -9,7 +10,7 @@ import {
 
 const TAG = "0048_slippery_talos";
 
-Deno.test("darkWallpaperMode migration converts legacy 'auto' to 'follow', preserves other modes, and enforces 4-mode CHECK", async () => {
+test("darkWallpaperMode migration converts legacy 'auto' to 'follow', preserves other modes, and enforces 4-mode CHECK", async () => {
     await withMigrationStore(TAG, async ({ store, rest }) => {
         const legacyRows = [
             { id: "u-auto", mode: "auto", expected: "follow" },

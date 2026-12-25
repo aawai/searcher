@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { AVATAR_UPLOAD_MAX_BYTES } from "@shared/avatar.ts";
 import {
@@ -11,7 +12,7 @@ import {
     validatePasswordChange,
 } from "./account-helpers.ts";
 
-Deno.test("describeDevice and formatSessionTime", () => {
+test("describeDevice and formatSessionTime", () => {
     for (
         const [ua, expected] of [
             [null, "未知设备"],
@@ -46,7 +47,7 @@ Deno.test("describeDevice and formatSessionTime", () => {
     );
 });
 
-Deno.test("validateAvatarFile, validatePasswordChange, and profile helpers", () => {
+test("validateAvatarFile, validatePasswordChange, and profile helpers", () => {
     assertEquals(validateAvatarFile({ type: "image/png", size: 1024 }), null);
     assertEquals(
         validateAvatarFile({ type: "image/gif", size: 1024 }),

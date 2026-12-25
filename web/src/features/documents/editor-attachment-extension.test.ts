@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import type { DocumentAssetDto } from "@shared/documents.ts";
 import { flushMicrotasks, withHappyDomRoot } from "../../testing/helpers.ts";
@@ -63,7 +64,7 @@ function withEditor<T>(
     });
 }
 
-Deno.test("editor-attachment: round-trips standalone attachment markdown and hydrates metadata cache", () => {
+test("editor-attachment: round-trips standalone attachment markdown and hydrates metadata cache", () => {
     const input = '前文。\n\n[Q4复盘.pdf](asset://att-123 "attachment")\n\n后文。';
     return withEditor(input, {}, (editor, root) => {
         const card = root.querySelector<HTMLElement>(
@@ -92,7 +93,7 @@ Deno.test("editor-attachment: round-trips standalone attachment markdown and hyd
     });
 });
 
-Deno.test("editor-attachment: rename updates node label and serializes cleanly", () => {
+test("editor-attachment: rename updates node label and serializes cleanly", () => {
     const input = '[old.pdf](asset://att-1 "attachment")';
     return withEditor(input, {}, (editor) => {
         let cardPos = -1;
@@ -111,7 +112,7 @@ Deno.test("editor-attachment: rename updates node label and serializes cleanly",
     });
 });
 
-Deno.test("editor-attachment: paste routes images and PDF attachments separately and tracks upload placeholder", () => {
+test("editor-attachment: paste routes images and PDF attachments separately and tracks upload placeholder", () => {
     const uploadedImages: string[] = [];
     const uploadedFiles: string[] = [];
     let resolvePdf: ((a: DocumentAssetDto) => void) | null = null;
@@ -181,7 +182,7 @@ Deno.test("editor-attachment: paste routes images and PDF attachments separately
     );
 });
 
-Deno.test("editor-attachment: insertMarkdownBlockAfterPos inserts extracted content right below card and undoes cleanly", () => {
+test("editor-attachment: insertMarkdownBlockAfterPos inserts extracted content right below card and undoes cleanly", () => {
     const input = '[spec.pdf](asset://att-1 "attachment")\n\n结尾段落。';
     return withEditor(input, {}, (editor) => {
         let cardPos = -1;
@@ -211,7 +212,7 @@ Deno.test("editor-attachment: insertMarkdownBlockAfterPos inserts extracted cont
     });
 });
 
-Deno.test("editor-attachment: re-clicking an already selected card re-triggers toolbar sync", () => {
+test("editor-attachment: re-clicking an already selected card re-triggers toolbar sync", () => {
     let syncCount = 0;
     const input = '[spec.pdf](asset://att-1 "attachment")';
     return withEditor(
@@ -248,7 +249,7 @@ Deno.test("editor-attachment: re-clicking an already selected card re-triggers t
     );
 });
 
-Deno.test("editor-attachment: insertAttachmentNodeAt inside nested empty list/blockquote/table cell preserves parent container", async () => {
+test("editor-attachment: insertAttachmentNodeAt inside nested empty list/blockquote/table cell preserves parent container", async () => {
     await withEditor(
         "- item\n- ",
         {},
@@ -316,7 +317,7 @@ Deno.test("editor-attachment: insertAttachmentNodeAt inside nested empty list/bl
     );
 });
 
-Deno.test("editor-attachment: uploadAndInsertDocumentAttachment aborts when active document switches mid-upload", async () => {
+test("editor-attachment: uploadAndInsertDocumentAttachment aborts when active document switches mid-upload", async () => {
     let activeDocId = "doc-att-1";
     let resolveUpload: ((a: DocumentAssetDto) => void) | null = null;
     const uploadPromise = new Promise<DocumentAssetDto>((resolve) => {
@@ -355,7 +356,7 @@ Deno.test("editor-attachment: uploadAndInsertDocumentAttachment aborts when acti
     });
 });
 
-Deno.test("editor-attachment: parseDOM rejects malicious data-asset-id values", async () => {
+test("editor-attachment: parseDOM rejects malicious data-asset-id values", async () => {
     await withEditor("正文", {}, (editor) => {
         const spec = editor.view.state.schema.nodes.document_attachment.spec;
         const rule = spec.parseDOM?.[0];

@@ -25,7 +25,13 @@ import {
     Trash2,
     UserRound,
 } from "lucide-react";
-import { AppState, AuthGate, errorMessage, useAppState } from "./app/state.tsx";
+import {
+    type Appearance,
+    AppState,
+    AuthGate,
+    errorMessage,
+    useAppState,
+} from "./app/state.tsx";
 import { UserAvatar } from "./components/searcher/UserAvatar.tsx";
 import { WallpaperSurface } from "./components/wallpaper/WallpaperSurface.tsx";
 import { RetroHomeHud } from "./components/wallpaper/RetroHomeHud.tsx";

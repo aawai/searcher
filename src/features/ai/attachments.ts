@@ -1,4 +1,4 @@
-import { dirname, join } from "@std/path";
+import { dirname, join } from "node:path";
 import { inArray } from "drizzle-orm";
 import type { DatabaseStore } from "../../db/database.ts";
 import { aiBlobs } from "../../db/ai-schema.ts";

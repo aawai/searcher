@@ -1,5 +1,7 @@
+import { test } from "vitest";
+import { startHttpServer } from "@internal/fs/runtime.ts";
 import { assertEquals } from "@std/assert";
-import { join } from "@std/path";
+import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
@@ -112,7 +114,7 @@ async function reqJson(
 const postLogo = (app: Hono<AppEnv>, body: Record<string, unknown>) =>
     reqJson(app, "POST", "/api/ai/logo-candidates", body);
 
-Deno.test("AI Route: HTTP POST /api/ai/providers creates provider & /models endpoint lists them", async () => {
+test("AI Route: HTTP POST /api/ai/providers creates provider & /models endpoint lists them", async () => {
     await withRouteApp(
         ADMIN_USER,
         createOpenAIMockFetch({ models: ["model-route-1", "model-route-2"] }),
@@ -143,7 +145,7 @@ Deno.test("AI Route: HTTP POST /api/ai/providers creates provider & /models endp
     );
 });
 
-Deno.test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without leaking browser key", async () => {
+test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without leaking browser key", async () => {
     await withRouteApp(
         TEST_USER,
         createOpenAIMockFetch({
@@ -240,7 +242,7 @@ Deno.test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without le
     );
 });
 
-Deno.test("AI Route: HTTP POST /api/ai/chat/stream emits meta, token, and error events on provider stream failure", async () => {
+test("AI Route: HTTP POST /api/ai/chat/stream emits meta, token, and error events on provider stream failure", async () => {
     let pulls = 0;
     const mockFetch = createOpenAIMockFetch({
         models: ["fail-stream-model"],
@@ -306,7 +308,7 @@ Deno.test("AI Route: HTTP POST /api/ai/chat/stream emits meta, token, and error 
     });
 });
 
-Deno.test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provider generation", async () => {
+test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provider generation", async () => {
     let providerSignal: AbortSignal | undefined;
     let providerAborted = false;
     let providerStreamStopped = false;
@@ -367,9 +369,9 @@ Deno.test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provi
         const provider = await createTestProvider(service, "user-1", {
             apiKey: "sk-tcp-disconnect-secret",
         });
-        const server = Deno.serve(
-            { hostname: "127.0.0.1", port: 0, onListen: () => {} },
+        const server = await startHttpServer(
             (request) => app.fetch(request),
+            { hostname: "127.0.0.1", port: 0 },
         );
         const clientAbort = new AbortController();
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -377,7 +379,7 @@ Deno.test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provi
         try {
             const response = await withDeadline(
                 fetch(
-                    `http://127.0.0.1:${server.addr.port}/api/ai/chat/stream`,
+                    `http://127.0.0.1:${server.port}/api/ai/chat/stream`,
                     {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
@@ -480,7 +482,7 @@ Deno.test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provi
     });
 });
 
-Deno.test("AI Route: HTTP POST /api/ai/conversations/:id/restore restores deleted conversation", async () => {
+test("AI Route: HTTP POST /api/ai/conversations/:id/restore restores deleted conversation", async () => {
     await withRouteApp(
         TEST_USER,
         createOpenAIMockFetch({
@@ -538,7 +540,7 @@ Deno.test("AI Route: HTTP POST /api/ai/conversations/:id/restore restores delete
     );
 });
 
-Deno.test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporary conversation, messages and blobs (private, no-cache + ETag/304)", async () => {
+test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporary conversation, messages and blobs (private, no-cache + ETag/304)", async () => {
     const mockFetch = createOpenAIMockFetch({
         models: ["model-vision-temp"],
         chatText: "temp",
@@ -656,7 +658,7 @@ Deno.test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes tem
     );
 });
 
-Deno.test("AI Route: chat/stream strips persisted image data from parts_json while sending image to LLM and serving blob", async () => {
+test("AI Route: chat/stream strips persisted image data from parts_json while sending image to LLM and serving blob", async () => {
     const capturedBodies: Array<Record<string, unknown>> = [];
     const mockFetch = createOpenAIMockFetch({
         models: ["model-vision-strip"],
@@ -798,7 +800,7 @@ Deno.test("AI Route: chat/stream strips persisted image data from parts_json whi
     );
 });
 
-Deno.test("AI Route: disk-backed blobs stream with zero atob(), skip disk read on 304, support legacy inline fallback, and clean up disk on temp delete", async () => {
+test("AI Route: disk-backed blobs stream with zero atob(), skip disk read on 304, support legacy inline fallback, and clean up disk on temp delete", async () => {
     await withTempDir("ai_blob_route_", async (tempDir) => {
         const blobStore = new AiBlobStore(join(tempDir, "ai-blobs"));
         let streamOpens = 0;
@@ -1003,7 +1005,7 @@ Deno.test("AI Route: disk-backed blobs stream with zero atob(), skip disk read o
     });
 });
 
-Deno.test("AI Logo candidates route validates model, styles, metadata lengths, auth, ownership, and image format", async () => {
+test("AI Logo candidates route validates model, styles, metadata lengths, auth, ownership, and image format", async () => {
     let providerCalls = 0;
     let returnCorruptImage = false;
     const mockFetch = createOpenAIMockFetch({
@@ -1128,7 +1130,7 @@ Deno.test("AI Logo candidates route validates model, styles, metadata lengths, a
     );
 });
 
-Deno.test("AI Logo errors never disclose system credentials to ordinary users", async () => {
+test("AI Logo errors never disclose system credentials to ordinary users", async () => {
     const secret = 'sk-review-secret-with-"quote';
     let mode: "json" | "text" | "transport" = "json";
     const mockFetch = createOpenAIMockFetch({
@@ -1177,7 +1179,7 @@ Deno.test("AI Logo errors never disclose system credentials to ordinary users", 
     });
 });
 
-Deno.test("AI image protocol selection preserves model aliases and text chat", async () => {
+test("AI image protocol selection preserves model aliases and text chat", async () => {
     const baseUrl = "https://provider.example/tenant/v1beta/openai";
     const mockFetch: typeof fetch = (input, init) => {
         const path = new URL(String(input)).pathname;
@@ -1261,7 +1263,7 @@ Deno.test("AI image protocol selection preserves model aliases and text chat", a
     });
 });
 
-Deno.test("temporary lease routes enforce ownership and protect another holder from legacy DELETE", async () => {
+test("temporary lease routes enforce ownership and protect another holder from legacy DELETE", async () => {
     await withRouteApp(TEST_USER, undefined, async ({ app, store }) => {
         await store.run((db) =>
             db.insert(aiConversations).values({
@@ -1307,7 +1309,7 @@ Deno.test("temporary lease routes enforce ownership and protect another holder f
     });
 });
 
-Deno.test("AI Route: PUT /api/ai/providers/:id toggles enabled and PATCH /api/ai/models/:id enforces default & personal visibility", async () => {
+test("AI Route: PUT /api/ai/providers/:id toggles enabled and PATCH /api/ai/models/:id enforces default & personal visibility", async () => {
     await withRouteApp(
         TEST_USER,
         createOpenAIMockFetch({ models: ["u-model-1", "u-model-2"] }),
@@ -1387,7 +1389,7 @@ Deno.test("AI Route: PUT /api/ai/providers/:id toggles enabled and PATCH /api/ai
     );
 });
 
-Deno.test("AI Logo candidates route supports referenceIconAssetId, customPrompt, custom styles, count, and ownership isolation", async () => {
+test("AI Logo candidates route supports referenceIconAssetId, customPrompt, custom styles, count, and ownership isolation", async () => {
     await withTempDir("ai_logo_ref_test_", async (iconDir) => {
         const icons = new WebAppIconService(iconDir);
         const user1Asset = await icons.saveIcon(TEST_USER.id, PNG_1X1_BYTES);
@@ -1400,7 +1402,7 @@ Deno.test("AI Logo candidates route supports referenceIconAssetId, customPrompt,
                 if (url.endsWith("/images/edits")) {
                     capturedUrls.push(url);
                     capturedPrompts.push(
-                        String((init?.body as FormData).get("prompt")),
+                        String((init?.body as FormData | undefined)?.get("prompt")),
                     );
                     return openaiImageResponse(1);
                 }
@@ -1548,7 +1550,7 @@ Deno.test("AI Logo candidates route supports referenceIconAssetId, customPrompt,
     });
 });
 
-Deno.test("createApp wires shared icons into pre-created AiService when icons was omitted", async () => {
+test("createApp wires shared icons into pre-created AiService when icons was omitted", async () => {
     await withTempDir("ai_wire_icons_", async (iconDir) => {
         const icons = new WebAppIconService(iconDir);
         const mockFetch = createOpenAIMockFetch({
@@ -1593,9 +1595,9 @@ Deno.test("createApp wires shared icons into pre-created AiService when icons wa
     });
 });
 
-Deno.test("AI Route: web search config admin-only routes, capabilities sync, and model native web search test", async () => {
-    const prevSearxng = Deno.env.get("SEARXNG_URL");
-    Deno.env.delete("SEARXNG_URL");
+test("AI Route: web search config admin-only routes, capabilities sync, and model native web search test", async () => {
+    const prevSearxng = process.env["SEARXNG_URL"];
+    (delete process.env["SEARXNG_URL"]);
     try {
         const mockFetch: typeof fetch = (input) => {
             const url = String(input);
@@ -1773,12 +1775,12 @@ Deno.test("AI Route: web search config admin-only routes, capabilities sync, and
             assertEquals(nativeTest.data.resultCount, 1);
         });
     } finally {
-        if (prevSearxng === undefined) Deno.env.delete("SEARXNG_URL");
-        else Deno.env.set("SEARXNG_URL", prevSearxng);
+        if (prevSearxng === undefined) (delete process.env["SEARXNG_URL"]);
+        else (process.env["SEARXNG_URL"] = prevSearxng);
     }
 });
 
-Deno.test("AI Route: PATCH /api/ai/models/:id persists manual supportsVision override across provider refresh", async () => {
+test("AI Route: PATCH /api/ai/models/:id persists manual supportsVision override across provider refresh", async () => {
     await withRouteApp(
         TEST_USER,
         createOpenAIMockFetch({ models: ["deepseek-chat"] }),
@@ -1838,7 +1840,7 @@ Deno.test("AI Route: PATCH /api/ai/models/:id persists manual supportsVision ove
     );
 });
 
-Deno.test("AI Route: PUT /api/ai/providers/:id allows admin scope switching and rejects non-admin escalation", async () => {
+test("AI Route: PUT /api/ai/providers/:id allows admin scope switching and rejects non-admin escalation", async () => {
     await withRouteApp(
         ADMIN_USER,
         createOpenAIMockFetch({ models: ["scope-m1"] }),

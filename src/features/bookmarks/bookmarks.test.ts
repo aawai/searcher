@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { STATUS_CODE } from "@std/http";
 import { type TestAppContext, withTestApp } from "../../testing/helpers.ts";
@@ -38,7 +39,7 @@ function client(ctx: TestAppContext, token: string) {
     };
 }
 
-Deno.test("webapps contract: strict user isolation and duplicate url allowed", async () => {
+test("webapps contract: strict user isolation and duplicate url allowed", async () => {
     await withTestApp(async (ctx) => {
         const a = client(ctx, (await ctx.registerUser("user_w_a")).token);
         const b = client(ctx, (await ctx.registerUser("user_w_b")).token);
@@ -70,7 +71,7 @@ Deno.test("webapps contract: strict user isolation and duplicate url allowed", a
     });
 });
 
-Deno.test("webapps & webapp-groups: CRUD, groups, soft-delete, trash and restore", async () => {
+test("webapps & webapp-groups: CRUD, groups, soft-delete, trash and restore", async () => {
     await withTestApp(async (ctx) => {
         const api = client(
             ctx,
@@ -142,12 +143,9 @@ Deno.test("webapps & webapp-groups: CRUD, groups, soft-delete, trash and restore
     });
 });
 
-Deno.test({
-    name:
-        "webapps contract: moving webapp out of folder defaults sortOrder to max + 1 (placed at the end)",
-    sanitizeOps: false,
-    sanitizeResources: false,
-    async fn() {
+test(
+    "webapps contract: moving webapp out of folder defaults sortOrder to max + 1 (placed at the end)",
+    async () => {
         await withTestApp(async (ctx) => {
             const api = client(
                 ctx,
@@ -193,14 +191,11 @@ Deno.test({
             assertEquals(movedApp.sortOrder > a2.sortOrder, true);
         });
     },
-});
+);
 
-Deno.test({
-    name:
-        "webapps contract: deleting folder migrates members to ungrouped and appends them to end preserving relative order",
-    sanitizeOps: false,
-    sanitizeResources: false,
-    async fn() {
+test(
+    "webapps contract: deleting folder migrates members to ungrouped and appends them to end preserving relative order",
+    async () => {
         await withTestApp(async (ctx) => {
             const api = client(
                 ctx,
@@ -245,9 +240,9 @@ Deno.test({
             assertEquals(updatedM2.sortOrder > updatedM1.sortOrder, true);
         });
     },
-});
+);
 
-Deno.test("WebApps mixed root reorder is atomic and owner isolated", async () => {
+test("WebApps mixed root reorder is atomic and owner isolated", async () => {
     await withTestApp(async (ctx) => {
         const owner = client(
             ctx,

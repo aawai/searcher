@@ -1,7 +1,7 @@
 import { STATUS_CODE } from "@std/http";
 import { jsonFields, validator } from "@internal/validator/hono.ts";
 import type { Routes } from "@internal/hono/routes.ts";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { PreferencesService, PreferencesValidationError } from "./service.ts";
 import { WallpaperService } from "../wallpaper/service.ts";

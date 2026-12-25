@@ -9,12 +9,34 @@
  * - touch-font-on-non-input: Prevents applying --font-input-touch-size to non-text-input controls such as SelectTrigger or buttons.
  */
 
-import ts from "typescript";
+import { parseSync } from "rolldown/utils";
 
-import { walk } from "@std/fs/walk";
-import { relative } from "@std/path/relative";
-import { dirname } from "@std/path/dirname";
-import { join } from "@std/path/join";
+import { readdir, readFile } from "node:fs/promises";
+import { dirname, extname, join, relative } from "node:path";
+
+async function walkFiles(
+    dir: string,
+    exts: readonly string[],
+    skip: readonly RegExp[] = [],
+): Promise<string[]> {
+    const results: string[] = [];
+    let entries;
+    try {
+        entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+        return results;
+    }
+    for (const entry of entries) {
+        const fullPath = join(dir, entry.name);
+        if (skip.some((re) => re.test(fullPath))) continue;
+        if (entry.isDirectory()) {
+            results.push(...await walkFiles(fullPath, exts, skip));
+        } else if (entry.isFile() && exts.includes(extname(entry.name))) {
+            results.push(fullPath);
+        }
+    }
+    return results;
+}
 
 export type OwnershipRuleId =
     | "undefined-css-token"
@@ -89,9 +111,89 @@ function stripCssComments(cssText: string): string {
     });
 }
 
-function visitNodes(node: ts.Node, visitor: (node: ts.Node) => void): void {
+interface AstNode {
+    type: string;
+    start: number;
+    end: number;
+    [key: string]: unknown;
+}
+
+function isAstNode(value: unknown): value is AstNode {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        typeof (value as AstNode).type === "string" &&
+        typeof (value as AstNode).start === "number" &&
+        typeof (value as AstNode).end === "number"
+    );
+}
+
+function parseSource(file: string, content: string): AstNode {
+    return parseSync(file, content).program as unknown as AstNode;
+}
+
+function walkAst(node: AstNode, visitor: (node: AstNode) => void): void {
     visitor(node);
-    ts.forEachChild(node, (child) => visitNodes(child, visitor));
+    for (const value of Object.values(node)) {
+        if (Array.isArray(value)) {
+            for (const item of value) {
+                if (isAstNode(item)) walkAst(item, visitor);
+            }
+        } else if (isAstNode(value)) {
+            walkAst(value, visitor);
+        }
+    }
+}
+
+function walkChildren(node: AstNode, visitor: (child: AstNode) => void): void {
+    for (const value of Object.values(node)) {
+        if (Array.isArray(value)) {
+            for (const item of value) {
+                if (isAstNode(item)) visitor(item);
+            }
+        } else if (isAstNode(value)) {
+            visitor(value);
+        }
+    }
+}
+
+function getStaticStringValue(node: unknown): string | null {
+    if (!isAstNode(node)) return null;
+    if (node.type === "Literal" && typeof node.value === "string") {
+        return node.value;
+    }
+    if (
+        node.type === "TemplateLiteral" &&
+        Array.isArray(node.expressions) &&
+        node.expressions.length === 0 &&
+        Array.isArray(node.quasis) &&
+        node.quasis.length === 1 &&
+        isAstNode(node.quasis[0])
+    ) {
+        const val = node.quasis[0].value as {
+            cooked?: string | null;
+            raw?: string;
+        } | undefined;
+        return val?.cooked ?? val?.raw ?? null;
+    }
+    return null;
+}
+
+function getTemplateElementText(node: AstNode): string | null {
+    if (node.type !== "TemplateElement") return null;
+    const val = node.value as {
+        cooked?: string | null;
+        raw?: string;
+    } | undefined;
+    return val?.cooked ?? val?.raw ?? null;
+}
+
+function getJsxAttrName(node: AstNode): string | null {
+    if (node.type !== "JSXAttribute" || !isAstNode(node.name)) return null;
+    if (node.name.type === "JSXIdentifier" && typeof node.name.name === "string") {
+        return node.name.name;
+    }
+    return null;
 }
 
 function isTestFile(file: string): boolean {
@@ -169,16 +271,10 @@ export function checkRuleC_UndefinedCssTokens(
 
     for (const { file, content } of tsxFiles) {
         const normPath = file.replaceAll("\\", "/");
-        const source = ts.createSourceFile(
-            file,
-            content,
-            ts.ScriptTarget.Latest,
-            true,
-            ts.ScriptKind.TSX,
-        );
+        const source = parseSource(file, content);
         const checkVarMatches = (
             text: string,
-            lit: ts.Node,
+            lit: AstNode,
             contextLabel: string,
         ) => {
             const varRegex = /var\(\s*--([a-zA-Z0-9_-]+)/g;
@@ -189,15 +285,12 @@ export function checkRuleC_UndefinedCssTokens(
                     !allCssTokens.has(varName) &&
                     !RUNTIME_CSS_VARIABLE_REGISTRY[varName]
                 ) {
-                    const { line, character } = source
-                        .getLineAndCharacterOfPosition(
-                            lit.getStart(source),
-                        );
+                    const { line, column } = indexToLineCol(content, lit.start);
                     violations.push({
                         rule: "undefined-css-token",
                         file: normPath,
-                        line: line + 1,
-                        column: character + 1,
+                        line,
+                        column,
                         message:
                             `CSS variable '${varName}' in ${contextLabel} is not defined in tokens.css, CSS scope, or runtime-token registry.`,
                         snippet: `var(${varName})`,
@@ -207,31 +300,30 @@ export function checkRuleC_UndefinedCssTokens(
         };
 
         const visitTsx = (
-            node: ts.Node,
+            node: AstNode,
             attrContext: "style" | "className" | null,
         ): void => {
-            if (ts.isJsxAttribute(node) && node.initializer) {
-                const attrName = node.name.getText(source);
+            if (node.type === "JSXAttribute" && isAstNode(node.value)) {
+                const attrName = getJsxAttrName(node);
                 if (attrName === "style" || attrName === "className") {
-                    visitTsx(node.initializer, attrName);
+                    visitTsx(node.value, attrName);
                     return;
                 }
             }
 
-            if (
-                ts.isStringLiteralLike(node) ||
-                ts.isTemplateHead(node) ||
-                ts.isTemplateMiddle(node) ||
-                ts.isTemplateTail(node)
-            ) {
+            const litText = node.type === "Literal" &&
+                    typeof node.value === "string"
+                ? node.value
+                : getTemplateElementText(node);
+            if (litText !== null) {
                 if (attrContext === "style") {
-                    checkVarMatches(node.text, node, "TSX style");
+                    checkVarMatches(litText, node, "TSX style");
                 } else if (attrContext === "className") {
-                    checkVarMatches(node.text, node, "TSX className");
+                    checkVarMatches(litText, node, "TSX className");
                 } else {
                     const arbitraryRegex = /\[[^\]]+\]/g;
                     let arbMatch: RegExpExecArray | null;
-                    while ((arbMatch = arbitraryRegex.exec(node.text)) !== null) {
+                    while ((arbMatch = arbitraryRegex.exec(litText)) !== null) {
                         checkVarMatches(
                             arbMatch[0],
                             node,
@@ -242,7 +334,7 @@ export function checkRuleC_UndefinedCssTokens(
                 return;
             }
 
-            ts.forEachChild(node, (child) => visitTsx(child, attrContext));
+            walkChildren(node, (child) => visitTsx(child, attrContext));
         };
 
         visitTsx(source, null);
@@ -264,56 +356,48 @@ export function checkRuleD_NativeConfirm(
     content: string,
 ): OwnershipViolation[] {
     if (isTestFile(file) || !/\.tsx?$/.test(file)) return [];
-    const source = ts.createSourceFile(
-        file,
-        content,
-        ts.ScriptTarget.Latest,
-        true,
-        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-    );
+    const source = parseSource(file, content);
     const violations: OwnershipViolation[] = [];
-    visitNodes(source, (node) => {
-        if (!ts.isCallExpression(node)) return;
-        const callee = node.expression;
+    walkAst(source, (node) => {
+        if (node.type !== "CallExpression" || !isAstNode(node.callee)) return;
+        const callee = node.callee;
         let name: string | undefined;
         let dialogFn: string | undefined;
         if (
-            ts.isIdentifier(callee) &&
-            NATIVE_DIALOG_FUNCTIONS.has(callee.text)
+            callee.type === "Identifier" &&
+            typeof callee.name === "string" &&
+            NATIVE_DIALOG_FUNCTIONS.has(callee.name)
         ) {
-            name = callee.text;
-            dialogFn = callee.text;
+            name = callee.name;
+            dialogFn = callee.name;
         }
-        if (
-            ts.isPropertyAccessExpression(callee) ||
-            ts.isElementAccessExpression(callee)
-        ) {
-            const target = callee.expression;
-            const property = ts.isPropertyAccessExpression(callee)
-                ? callee.name.text
-                : callee.argumentExpression &&
-                        ts.isStringLiteralLike(callee.argumentExpression)
-                ? callee.argumentExpression.text
+        if (callee.type === "MemberExpression" && isAstNode(callee.object)) {
+            const target = callee.object;
+            const property = callee.computed === true
+                ? getStaticStringValue(callee.property) ?? undefined
+                : isAstNode(callee.property) &&
+                        callee.property.type === "Identifier" &&
+                        typeof callee.property.name === "string"
+                ? callee.property.name
                 : undefined;
             if (
-                ts.isIdentifier(target) &&
-                ["window", "globalThis"].includes(target.text) &&
+                target.type === "Identifier" &&
+                typeof target.name === "string" &&
+                ["window", "globalThis"].includes(target.name) &&
                 property &&
                 NATIVE_DIALOG_FUNCTIONS.has(property)
             ) {
-                name = `${target.text}.${property}`;
+                name = `${target.name}.${property}`;
                 dialogFn = property;
             }
         }
         if (!name || !dialogFn) return;
-        const { line, character } = source.getLineAndCharacterOfPosition(
-            node.getStart(source),
-        );
+        const { line, column } = indexToLineCol(content, node.start);
         violations.push({
             rule: "native-destructive-confirm",
             file: file.replaceAll("\\", "/"),
-            line: line + 1,
-            column: character + 1,
+            line,
+            column,
             message:
                 `Native ${dialogFn}() is forbidden; use the canonical AlertDialog or Dialog.`,
             snippet: name + "(...)",
@@ -348,38 +432,38 @@ export function checkNativeFormControl(
     if (isTestFile(file) || !file.endsWith(".tsx")) return [];
     if (isNativeFormControlOwner(file)) return [];
 
-    const source = ts.createSourceFile(
-        file,
-        content,
-        ts.ScriptTarget.Latest,
-        true,
-        ts.ScriptKind.TSX,
-    );
+    const source = parseSource(file, content);
     const violations: OwnershipViolation[] = [];
 
-    visitNodes(source, (node) => {
-        if (!ts.isJsxAttribute(node)) return;
-        if (node.name.getText(source) !== "type") return;
-        const element = node.parent.parent;
+    walkAst(source, (node) => {
+        if (node.type !== "JSXOpeningElement") return;
         if (
-            (ts.isJsxOpeningElement(element) ||
-                ts.isJsxSelfClosingElement(element)) &&
-            element.tagName.getText(source) === "input" &&
-            node.initializer && ts.isStringLiteral(node.initializer) &&
-            Object.hasOwn(NATIVE_CHOICE_TYPES, node.initializer.text)
+            !isAstNode(node.name) ||
+            node.name.type !== "JSXIdentifier" ||
+            node.name.name !== "input"
         ) {
-            const { line, character } = source.getLineAndCharacterOfPosition(
-                node.getStart(source),
-            );
-            violations.push({
-                rule: "native-form-control",
-                file: file.replaceAll("\\", "/"),
-                line: line + 1,
-                column: character + 1,
-                message:
-                    `Native <input type="${node.initializer.text}"> is forbidden; use components/ui primitives.`,
-                snippet: `<input type="${node.initializer.text}" />`,
-            });
+            return;
+        }
+        const attrs = Array.isArray(node.attributes) ? node.attributes : [];
+        for (const attr of attrs) {
+            if (!isAstNode(attr) || getJsxAttrName(attr) !== "type") continue;
+            const inputType = isAstNode(attr.value) &&
+                    attr.value.type === "Literal" &&
+                    typeof attr.value.value === "string"
+                ? attr.value.value
+                : null;
+            if (inputType && Object.hasOwn(NATIVE_CHOICE_TYPES, inputType)) {
+                const { line, column } = indexToLineCol(content, attr.start);
+                violations.push({
+                    rule: "native-form-control",
+                    file: file.replaceAll("\\", "/"),
+                    line,
+                    column,
+                    message:
+                        `Native <input type="${inputType}"> is forbidden; use components/ui primitives.`,
+                    snippet: `<input type="${inputType}" />`,
+                });
+            }
         }
     });
 
@@ -446,45 +530,37 @@ export function checkTouchHitVisualBloat(
     for (const { file, content } of tsxFiles) {
         const normPath = file.replaceAll("\\", "/");
         if (isTouchHitWhitelisted(normPath) || isTestFile(normPath)) continue;
-        const source = ts.createSourceFile(
-            file,
-            content,
-            ts.ScriptTarget.Latest,
-            true,
-            ts.ScriptKind.TSX,
-        );
+        const source = parseSource(file, content);
         const visitTsx = (
-            node: ts.Node,
+            node: AstNode,
             attrContext: "style" | "className" | null,
         ): void => {
-            if (ts.isJsxAttribute(node) && node.initializer) {
-                const attrName = node.name.getText(source);
+            if (node.type === "JSXAttribute" && isAstNode(node.value)) {
+                const attrName = getJsxAttrName(node);
                 if (attrName === "className" || attrName === "style") {
-                    visitTsx(node.initializer, attrName);
+                    visitTsx(node.value, attrName);
                     return;
                 }
             }
 
-            if (
-                ts.isStringLiteralLike(node) ||
-                ts.isTemplateHead(node) ||
-                ts.isTemplateMiddle(node) ||
-                ts.isTemplateTail(node)
-            ) {
-                const text = node.text;
+            const litText = node.type === "Literal" &&
+                    typeof node.value === "string"
+                ? node.value
+                : getTemplateElementText(node);
+            if (litText !== null) {
                 if (attrContext === "style") {
                     let match: RegExpExecArray | null;
                     inlineStyleRegex.lastIndex = 0;
-                    while ((match = inlineStyleRegex.exec(text)) !== null) {
-                        const { line, character } = source
-                            .getLineAndCharacterOfPosition(
-                                node.getStart(source) + match.index,
-                            );
+                    while ((match = inlineStyleRegex.exec(litText)) !== null) {
+                        const { line, column } = indexToLineCol(
+                            content,
+                            node.start + match.index,
+                        );
                         violations.push({
                             rule: "touch-hit-visual-bloat",
                             file: normPath,
-                            line: line + 1,
-                            column: character + 1,
+                            line,
+                            column,
                             message:
                                 "Do not use --touch-hit-size in inline style sizing; use --control-height / --control-compact-height / --row-min-height.",
                             snippet: match[0],
@@ -494,16 +570,16 @@ export function checkTouchHitVisualBloat(
                 }
                 let match: RegExpExecArray | null;
                 twClassRegex.lastIndex = 0;
-                while ((match = twClassRegex.exec(text)) !== null) {
-                    const { line, character } = source
-                        .getLineAndCharacterOfPosition(
-                            node.getStart(source) + match.index,
-                        );
+                while ((match = twClassRegex.exec(litText)) !== null) {
+                    const { line, column } = indexToLineCol(
+                        content,
+                        node.start + match.index,
+                    );
                     violations.push({
                         rule: "touch-hit-visual-bloat",
                         file: normPath,
-                        line: line + 1,
-                        column: character + 1,
+                        line,
+                        column,
                         message:
                             "Do not use --touch-hit-size in box-model Tailwind utilities; use --control-height / --control-compact-height / --row-min-height.",
                         snippet: match[0],
@@ -514,22 +590,22 @@ export function checkTouchHitVisualBloat(
 
             if (
                 attrContext === "style" &&
-                ts.isPropertyAssignment(node) &&
-                ts.isStringLiteralLike(node.initializer)
+                node.type === "Property" &&
+                getStaticStringValue(node.value) !== null
             ) {
-                const pairText = node.getText(source);
+                const pairText = content.slice(node.start, node.end);
                 let match: RegExpExecArray | null;
                 inlineStyleRegex.lastIndex = 0;
                 while ((match = inlineStyleRegex.exec(pairText)) !== null) {
-                    const { line, character } = source
-                        .getLineAndCharacterOfPosition(
-                            node.getStart(source) + match.index,
-                        );
+                    const { line, column } = indexToLineCol(
+                        content,
+                        node.start + match.index,
+                    );
                     violations.push({
                         rule: "touch-hit-visual-bloat",
                         file: normPath,
-                        line: line + 1,
-                        column: character + 1,
+                        line,
+                        column,
                         message:
                             "Do not use --touch-hit-size in inline style sizing; use --control-height / --control-compact-height / --row-min-height.",
                         snippet: match[0],
@@ -538,7 +614,7 @@ export function checkTouchHitVisualBloat(
                 return;
             }
 
-            ts.forEachChild(node, (child) => visitTsx(child, attrContext));
+            walkChildren(node, (child) => visitTsx(child, attrContext));
         };
         visitTsx(source, null);
     }
@@ -979,14 +1055,18 @@ export async function scanOwnership(
         ]
     ) {
         try {
-            tokensCssContent = await Deno.readTextFile(candidate);
+            tokensCssContent = await readFile(candidate, "utf8");
             if (tokensCssContent.length > 0) {
                 const themesDir = join(dirname(candidate), "themes");
                 const themeFiles: string[] = [];
                 try {
-                    for await (const themeEntry of Deno.readDir(themesDir)) {
+                    for (
+                        const themeEntry of await readdir(themesDir, {
+                            withFileTypes: true,
+                        })
+                    ) {
                         if (
-                            themeEntry.isFile &&
+                            themeEntry.isFile() &&
                             themeEntry.name.endsWith(".css")
                         ) {
                             themeFiles.push(themeEntry.name);
@@ -995,7 +1075,7 @@ export async function scanOwnership(
                     themeFiles.sort();
                     for (const name of themeFiles) {
                         tokensCssContent += "\n" +
-                            await Deno.readTextFile(join(themesDir, name));
+                            await readFile(join(themesDir, name), "utf8");
                     }
                 } catch {
                     // No sibling themes directory.
@@ -1007,25 +1087,24 @@ export async function scanOwnership(
         }
     }
 
-    for await (
-        const entry of walk(targetDir, {
-            includeDirs: false,
-            exts: [".css", ".tsx", ".ts"],
-            skip: [
-                /\/node_modules\//,
-                /\/\.git\//,
-                /\/dist\//,
-                /\/\.vite\//,
-                /\/\.llm-wiki\//,
-            ],
-        })
-    ) {
-        if (isTestFile(entry.path)) continue;
+    const scannedPaths = await walkFiles(
+        targetDir,
+        [".css", ".tsx", ".ts"],
+        [
+            /\/node_modules\//,
+            /\/\.git\//,
+            /\/dist\//,
+            /\/\.vite\//,
+            /\/\.llm-wiki\//,
+        ],
+    );
+    for (const filePath of scannedPaths) {
+        if (isTestFile(filePath)) continue;
 
         totalFilesScanned++;
-        const relPath = relative(baseDir, entry.path).replaceAll("\\", "/");
-        const content = await Deno.readTextFile(entry.path);
-        const normPath = entry.path.replaceAll("\\", "/");
+        const relPath = relative(baseDir, filePath).replaceAll("\\", "/");
+        const content = await readFile(filePath, "utf8");
+        const normPath = filePath.replaceAll("\\", "/");
 
         if (normPath.endsWith(".css")) {
             cssFiles.push({ file: relPath, content });
@@ -1154,9 +1233,10 @@ export function formatOwnershipReport(result: OwnershipCheckResult): string {
 }
 
 if (import.meta.main) {
-    const targetDir = Deno.args[0] ?? "web/src";
-    const baseDir = Deno.args[1] ?? Deno.cwd();
+    const args = process.argv.slice(2);
+    const targetDir = args[0] ?? "web/src";
+    const baseDir = args[1] ?? process.cwd();
     const result = await scanOwnership(targetDir, baseDir);
     console.log(formatOwnershipReport(result));
-    Deno.exit(result.passed ? 0 : 1);
+    process.exit(result.passed ? 0 : 1);
 }

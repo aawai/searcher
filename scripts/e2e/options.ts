@@ -1,8 +1,8 @@
-import { parseArgs } from "@std/cli/parse-args";
+import { parseArgs } from "node:util";
 import { isPartition, type Suite, suites } from "./suites.ts";
 
 export const USAGE =
-    "Usage: deno run -A scripts/e2e/run.ts <suite|affected|check> [--serial|--parallel] [--no-fail-fast] [--skip-build] [--timeout <ms>] [affected only: --base <git-ref> --list]";
+    "Usage: node scripts/e2e/run.ts <suite|affected|check> [--serial|--parallel] [--no-fail-fast] [--skip-build] [--timeout <ms>] [affected only: --base <git-ref> --list]";
 
 export type RunOptions =
     | { kind: "check" }
@@ -36,8 +36,8 @@ export function parseRunOptions(
     const fail = (reason: string): never => {
         throw new Error(`${reason}\n${USAGE}`);
     };
-    // Deno tasks accept both `task full --parallel` and the familiar
-    // `task full -- --parallel` spelling.
+    // Package scripts accept both `pnpm run test:e2e:full --parallel` and the
+    // familiar `pnpm run test:e2e:full -- --parallel` spelling.
     const normalized = [...args];
     if (normalized[1] === "--") normalized.splice(1, 1);
     const flags = new Set<string>();
@@ -71,12 +71,28 @@ export function parseRunOptions(
     if (flags.has("--fail-fast") && flags.has("--no-fail-fast")) {
         fail("--fail-fast and --no-fail-fast are exclusive");
     }
-    const parsed = parseArgs(normalized, {
-        boolean: ["serial", "parallel", "fail-fast", "skip-build", "list"],
-        string: ["timeout", "base"],
-        negatable: ["fail-fast"],
-        default: { "fail-fast": true },
+    const parsedResult = parseArgs({
+        args: normalized,
+        allowPositionals: true,
+        options: {
+            serial: { type: "boolean", default: false },
+            parallel: { type: "boolean", default: false },
+            "fail-fast": { type: "boolean", default: true },
+            "no-fail-fast": { type: "boolean", default: false },
+            "skip-build": { type: "boolean", default: false },
+            list: { type: "boolean", default: false },
+            timeout: { type: "string" },
+            base: { type: "string" },
+        },
+        strict: true,
     });
+    const parsed = {
+        ...parsedResult.values,
+        "fail-fast": parsedResult.values["no-fail-fast"]
+            ? false
+            : parsedResult.values["fail-fast"],
+        _: parsedResult.positionals,
+    };
     const [name, ...extra] = parsed._.map(String);
     if (!name) fail("Missing suite");
     if (extra.length) fail(`Unexpected argument: ${extra.join(", ")}`);

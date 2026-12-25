@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertNotEquals } from "@std/assert";
 import { withMounted } from "../../testing/react.ts";
 import {
@@ -10,7 +11,7 @@ import {
     SLASH_MENU_ITEMS,
 } from "./slash-menu.ts";
 
-Deno.test("EditorSlashMenu: renders all groups, contiguous flat indices, shortcut hints, and distinct attachment icon", () =>
+test("EditorSlashMenu: renders all groups, contiguous flat indices, shortcut hints, and distinct attachment icon", () =>
     withMounted(async ({ host, render }) => {
         const portal = host.ownerDocument.createElement("div");
         host.appendChild(portal);
@@ -63,7 +64,7 @@ Deno.test("EditorSlashMenu: renders all groups, contiguous flat indices, shortcu
         }
     }));
 
-Deno.test("EditorSlashMenu: renders only matching group when filtered and empty state when unmatched", () =>
+test("EditorSlashMenu: renders only matching group when filtered and empty state when unmatched", () =>
     withMounted(async ({ host, render }) => {
         const portal = host.ownerDocument.createElement("div");
         host.appendChild(portal);

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { withMounted } from "../../testing/react.ts";
 import {
@@ -18,7 +19,7 @@ function CadenceProbe(props: StreamingCadenceInput) {
     );
 }
 
-Deno.test("useStreamingCadence: thinking -> first token -> ink caret -> settled action bar reveal", async () => {
+test("useStreamingCadence: thinking -> first token -> ink caret -> settled action bar reveal", async () => {
     await withMounted(async (ctx) => {
         // 1. Thinking phase
         await ctx.render(
@@ -76,7 +77,7 @@ Deno.test("useStreamingCadence: thinking -> first token -> ink caret -> settled 
     });
 });
 
-Deno.test("useStreamingCadence: completed history message stays at rest without animation flags", async () => {
+test("useStreamingCadence: completed history message stays at rest without animation flags", async () => {
     await withMounted(async (ctx) => {
         await ctx.render(
             <CadenceProbe

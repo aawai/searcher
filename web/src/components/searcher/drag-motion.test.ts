@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     DND_DAMPED_EASING,
@@ -7,7 +8,7 @@ import {
     getSortableTransition,
 } from "./drag-motion.ts";
 
-Deno.test("getSortableTransition: returns stable damped singleton or null under reduced motion", () => {
+test("getSortableTransition: returns stable damped singleton or null under reduced motion", () => {
     assertEquals(getSortableTransition(true), null);
     const first = getSortableTransition(false);
     const second = getSortableTransition(false);
@@ -18,7 +19,7 @@ Deno.test("getSortableTransition: returns stable damped singleton or null under 
     assertEquals(first === second, true);
 });
 
-Deno.test("getDndDropAnimation: returns stable damped singleton or null under reduced motion", () => {
+test("getDndDropAnimation: returns stable damped singleton or null under reduced motion", () => {
     assertEquals(getDndDropAnimation(true), null);
     const first = getDndDropAnimation(false);
     const second = getDndDropAnimation(false);

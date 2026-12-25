@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
  */
 export const RUNTIME_PATHS: readonly string[] = [
     "data",
+    "dist",
     "node_modules",
     "web/dist",
     "wallpapers",
@@ -104,10 +105,10 @@ export function expandBraces(pattern: string): string[] {
     );
 }
 
-/** `deno task <name>` references; a trailing `*` means "some task with this prefix". */
+/** `pnpm run <name>` references; a trailing `*` means "some script with this prefix". */
 export function taskRefs(code: readonly CodeRef[]): CodeRef[] {
     return code.flatMap(({ value, line }) =>
-        [...value.matchAll(/\bdeno task ([\w:.\-*]+)/g)].map((m) => ({
+        [...value.matchAll(/\bpnpm run ([\w:.\-*]+)/g)].map((m) => ({
             value: m[1],
             line,
         }))
@@ -179,12 +180,12 @@ export function extractEnvNamesFromDockerfile(content: string): string[] {
     return [...names];
 }
 
-/** Extracts inline `KEY=value` environment variable assignments from `deno.jsonc` task definitions. */
-export function extractEnvNamesFromDenoTasks(
-    tasks: Record<string, unknown>,
+/** Extracts inline `KEY=value` environment variable assignments from `package.json` script definitions. */
+export function extractEnvNamesFromScripts(
+    scripts: Record<string, unknown>,
 ): string[] {
     const names = new Set<string>();
-    for (const value of Object.values(tasks)) {
+    for (const value of Object.values(scripts)) {
         const command = typeof value === "string"
             ? value
             : value && typeof value === "object" && "command" in value &&
@@ -199,10 +200,12 @@ export function extractEnvNamesFromDenoTasks(
     return [...names];
 }
 
-/** `Deno X.Y.Z+` minimum version statements. */
-export function denoVersionRefs(markdown: string): CodeRef[] {
+/** `Node 26+` / `Node.js 26+` minimum major version statements. */
+export function nodeVersionRefs(markdown: string): CodeRef[] {
     return markdown.split("\n").flatMap((text, index) =>
-        [...text.matchAll(/\bDeno (\d+\.\d+\.\d+)\+/g)].map((m) => ({
+        [...text.matchAll(/\bNode(?:\.js)? (\d+)(?:\.\d+\.\d+)?\+/g)].map((
+            m,
+        ) => ({
             value: m[1],
             line: index + 1,
         }))
@@ -214,14 +217,14 @@ export interface PinnedVersion {
     version: string;
 }
 
-/** Deno versions pinned by Docker base images and `setup-deno` steps. */
-export function pinnedDenoVersions(
+/** Node.js major versions pinned by Docker base images and `setup-node` steps. */
+export function pinnedNodeVersions(
     source: string,
     content: string,
 ): PinnedVersion[] {
     const patterns = [
-        /denoland\/deno:(?:[a-z]+-)?(\d+\.\d+\.\d+)/g,
-        /deno-version:\s*v?(\d+\.\d+\.\d+)/g,
+        /\bFROM\s+node:(\d+)/g,
+        /\bnode-version:\s*["']?(\d+)/g,
     ];
     return patterns.flatMap((pattern) =>
         [...content.matchAll(pattern)].map((m) => ({ source, version: m[1] }))
@@ -233,7 +236,7 @@ export interface RepoFacts {
     exists(pattern: string): Promise<boolean>;
     tasks: ReadonlySet<string>;
     envNames: ReadonlySet<string>;
-    pinnedDeno: readonly PinnedVersion[];
+    pinnedNode: readonly PinnedVersion[];
     /** Anchors of a repo-relative Markdown file, or null when it does not exist. */
     anchorsOf(path: string): Promise<readonly string[] | null>;
 }
@@ -244,7 +247,7 @@ export interface Problem {
     message: string;
 }
 
-/** Checks the guide's own references: paths, tasks, env names, Deno version and links. */
+/** Checks the guide's own references: paths, scripts, env names, Node version and links. */
 export async function checkGuide(
     file: string,
     markdown: string,
@@ -267,7 +270,7 @@ export async function checkGuide(
             )
             : facts.tasks.has(value);
         if (!known) {
-            report(line, `deno task not defined in deno.jsonc: ${value}`);
+            report(line, `pnpm script not defined in package.json: ${value}`);
         }
     }
     for (const { value, line } of envRefs(refs.spans)) {
@@ -275,12 +278,12 @@ export async function checkGuide(
             report(line, `environment variable not used by the repo: ${value}`);
         }
     }
-    for (const { value, line } of denoVersionRefs(markdown)) {
-        for (const pinned of facts.pinnedDeno) {
+    for (const { value, line } of nodeVersionRefs(markdown)) {
+        for (const pinned of facts.pinnedNode) {
             if (pinned.version !== value) {
                 report(
                     line,
-                    `Deno ${value}+ disagrees with ${pinned.source} (${pinned.version})`,
+                    `Node ${value}+ disagrees with ${pinned.source} (${pinned.version})`,
                 );
             }
         }

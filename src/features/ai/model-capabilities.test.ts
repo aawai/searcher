@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     applyManualOverride,
@@ -33,7 +34,7 @@ function capMeta(
     });
 }
 
-Deno.test("ModelCapabilities: normalizeRawModelCapabilities extracts known fields without inventing levels", () => {
+test("ModelCapabilities: normalizeRawModelCapabilities extracts known fields without inventing levels", () => {
     const cases: Array<[
         raw: Record<string, unknown>,
         id: string,
@@ -122,7 +123,7 @@ Deno.test("ModelCapabilities: normalizeRawModelCapabilities extracts known field
     }
 });
 
-Deno.test("ModelCapabilities: validateModelMetadata validates nested structures at runtime", () => {
+test("ModelCapabilities: validateModelMetadata validates nested structures at runtime", () => {
     for (const bad of [null, "string", [1, 2, 3]]) {
         assertEquals(validateModelMetadata(bad), {});
     }
@@ -154,7 +155,7 @@ Deno.test("ModelCapabilities: validateModelMetadata validates nested structures 
     assertEquals(v.capabilities?.overrides, undefined);
 });
 
-Deno.test("ModelCapabilities: resolveEffectiveCapability priority order", () => {
+test("ModelCapabilities: resolveEffectiveCapability priority order", () => {
     const baseDiscovered = {
         status: "supported",
         levels: ["low", "medium"],
@@ -220,7 +221,7 @@ Deno.test("ModelCapabilities: resolveEffectiveCapability priority order", () => 
     }
 });
 
-Deno.test("ModelCapabilities: mergeModelMetadata and applyManualOverride preserve discovered/override state", () => {
+test("ModelCapabilities: mergeModelMetadata and applyManualOverride preserve discovered/override state", () => {
     const existing = capMeta(
         { status: "supported", levels: ["low"], source: "provider" },
         {
@@ -276,7 +277,7 @@ Deno.test("ModelCapabilities: mergeModelMetadata and applyManualOverride preserv
     assertEquals(reverted.capabilities.discovered.reasoning.levels, ["low"]);
 });
 
-Deno.test("ModelCapabilities: discovery without explicit default preserves Provider defaults", () => {
+test("ModelCapabilities: discovery without explicit default preserves Provider defaults", () => {
     for (
         const raw of [
             { reasoning_efforts: ["low", "high"] },
@@ -299,7 +300,7 @@ Deno.test("ModelCapabilities: discovery without explicit default preserves Provi
     }
 });
 
-Deno.test("ModelCapabilities: populateModelDtoCapabilities filters reasoningEfforts strictly by transport", () => {
+test("ModelCapabilities: populateModelDtoCapabilities filters reasoningEfforts strictly by transport", () => {
     const transportCases: Array<[
         id: string,
         modelId: string,
@@ -396,7 +397,7 @@ Deno.test("ModelCapabilities: populateModelDtoCapabilities filters reasoningEffo
     }
 });
 
-Deno.test("ModelCapabilities: applyVisionOverride and resolveVisionOverride preserve sibling overrides", () => {
+test("ModelCapabilities: applyVisionOverride and resolveVisionOverride preserve sibling overrides", () => {
     assertEquals(resolveVisionOverride(null), null);
     assertEquals(resolveVisionOverride("{}"), null);
 

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     adminTab,
@@ -7,7 +8,7 @@ import {
     routes,
 } from "./routes.ts";
 
-Deno.test("auth return destination preserves page context and rejects external redirects", () => {
+test("auth return destination preserves page context and rejects external redirects", () => {
     for (
         const next of [
             "/ask?q=foo",
@@ -44,7 +45,7 @@ Deno.test("auth return destination preserves page context and rejects external r
     }
 });
 
-Deno.test("ask conversation deep links round-trip ids, including reserved characters", () => {
+test("ask conversation deep links round-trip ids, including reserved characters", () => {
     assertEquals(routes.askConversation("conv_1"), "/ask/conv_1");
     for (const id of ["conv_1", "a b/c", "中文#1"]) {
         assertEquals(
@@ -58,7 +59,7 @@ Deno.test("ask conversation deep links round-trip ids, including reserved charac
     assertEquals(askConversationId("/ask/a/b"), null);
 });
 
-Deno.test("admin routes map overview canonically to /admin and reject unknown paths", () => {
+test("admin routes map overview canonically to /admin and reject unknown paths", () => {
     assertEquals(routes.admin(), "/admin");
     assertEquals(routes.admin("overview"), "/admin");
     assertEquals(routes.admin("users"), "/admin/users");

@@ -83,12 +83,18 @@ export class RouteRegistrar<E extends Env = DefaultVariables> {
     readonly put: RouteMethod<this, E>;
     readonly delete: RouteMethod<this, E>;
     readonly patch: RouteMethod<this, E>;
+    private readonly registrations: RouteRegistration<E>[];
+    private readonly access: Access;
+    private readonly isSealed: () => boolean;
 
     constructor(
-        private readonly registrations: RouteRegistration<E>[],
-        private readonly access: Access,
-        private readonly isSealed: () => boolean,
+        registrations: RouteRegistration<E>[],
+        access: Access,
+        isSealed: () => boolean,
     ) {
+        this.registrations = registrations;
+        this.access = access;
+        this.isSealed = isSealed;
         this.all = this.#method("ALL");
         this.get = this.#method("GET");
         this.post = this.#method("POST");

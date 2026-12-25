@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { eq } from "drizzle-orm";
 import type { Page } from "playwright";
@@ -179,11 +181,11 @@ async function assertNoOverflow(page: Page) {
     assertEquals(overflow.card, 0, "card stays inside the viewport");
 }
 
-Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #237", async (t) => {
+test("inline AI answer card: streaming, sources, Escape layers, expansion #237", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", FAKE_ENCRYPTION_KEY, {
         keepExisting: true,
     });
-    await using fake = startFakeAiProvider({
+    await using fake = await startFakeAiProvider({
         firstWords: FIRST_TOKENS,
         lastWords: `，${LAST_TOKENS}`,
         toolCalls: [
@@ -287,7 +289,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
             ["accounts without a usable model have none either", noModel],
         ] as const
     ) {
-        await t.step(label, async () => {
+        await runE2eStep(label, async () => {
             await withHomePage(
                 user,
                 {},
@@ -304,7 +306,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
         withModel,
         { script: TRANSITION_RECORDER },
         async (page) => {
-            await t.step(
+            await runE2eStep(
                 "home reaches AI from the user menu and commands, not the top bar or engine menu",
                 async () => {
                     await openHome(page, origin);
@@ -317,7 +319,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "a streamed answer cites personal notes before the web",
                 async () => {
                     await openHome(page, origin);
@@ -391,7 +393,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "Escape while streaming closes the card and aborts the request",
                 async () => {
                     await openHome(page, origin);
@@ -447,7 +449,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "Escape closes the suggestion list, then a menu, before the card",
                 async () => {
                     await openHome(page, origin);
@@ -501,7 +503,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "expanding lands on /ask/:id with the same history, via one shared-element transition",
                 async () => {
                     await openHome(page, origin);
@@ -580,7 +582,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "going back to home preserves the card without auto-focusing search",
                 async () => {
                     await page.goBack();
@@ -595,7 +597,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "a second expansion reuses ask-handoff-body cleanly; the logo link also returns to home",
                 async () => {
                     await askWithAltEnter(page, "再问一次路线图");
@@ -610,7 +612,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "/ask/:id is a deep link and /ask stays the conversation workspace",
                 async () => {
                     await page.goto(`${origin}/ask/${conversationId}`);
@@ -641,7 +643,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "without View Transitions the expansion is instant",
         async () => {
             await withHomePage(
@@ -673,7 +675,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
     );
 
     for (const reduced of [false, true]) {
-        await t.step(
+        await runE2eStep(
             reduced
                 ? "reduced motion: same-duration opacity cross-fade only"
                 : "full motion: the shared object morphs its geometry",
@@ -734,7 +736,7 @@ Deno.test("inline AI answer card: streaming, sources, Escape layers, expansion #
         );
     }
 
-    await t.step(
+    await runE2eStep(
         "screenshots: card streaming, done and expanded at 390/768/1440",
         async () => {
             const viewports = [

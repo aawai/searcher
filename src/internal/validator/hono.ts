@@ -8,7 +8,7 @@ import {
     type InferOutput,
     objectAsync,
     safeParseAsync,
-} from "@valibot/valibot";
+} from "valibot";
 
 type ValidationSchema = GenericSchema | GenericSchemaAsync;
 type ValueNormalizer = (value: unknown) => unknown;

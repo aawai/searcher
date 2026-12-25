@@ -17,14 +17,16 @@ export interface SearchServiceOptions {
 }
 
 export class SearchService {
+    private readonly store: DatabaseStore;
     private googleAdapter: SuggestionAdapter;
     private bingAdapter: SuggestionAdapter;
     private now: () => number;
 
     constructor(
-        private readonly store: DatabaseStore,
+        store: DatabaseStore,
         options: SearchServiceOptions = {},
     ) {
+        this.store = store;
         this.googleAdapter = options.googleAdapter ??
             new GoogleSuggestionAdapter();
         this.bingAdapter = options.bingAdapter ?? new BingSuggestionAdapter();

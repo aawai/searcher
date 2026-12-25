@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import {
     buildSearxngSearchUrl,
@@ -5,7 +6,7 @@ import {
     validateSearxngBaseUrl,
 } from "./adapters.ts";
 
-Deno.test("WebSearch Adapters: buildSearxngSearchUrl preserves subpath prefix", () => {
+test("WebSearch Adapters: buildSearxngSearchUrl preserves subpath prefix", () => {
     assertEquals(
         buildSearxngSearchUrl("https://host.example/searxng/", "deno runtime"),
         "https://host.example/searxng/search?q=deno+runtime&format=json",
@@ -20,7 +21,7 @@ Deno.test("WebSearch Adapters: buildSearxngSearchUrl preserves subpath prefix", 
     );
 });
 
-Deno.test("WebSearch Adapters: validateSearxngBaseUrl accepts LAN/Docker and rejects credentials/query", () => {
+test("WebSearch Adapters: validateSearxngBaseUrl accepts LAN/Docker and rejects credentials/query", () => {
     assertEquals(
         validateSearxngBaseUrl("http://searxng:8080/"),
         "http://searxng:8080",
@@ -38,7 +39,7 @@ Deno.test("WebSearch Adapters: validateSearxngBaseUrl accepts LAN/Docker and rej
     assertEquals(failed, true);
 });
 
-Deno.test("WebSearch Adapters: SearXNG sends Bearer token, surfaces 403 JSON hint, and caps at 8 results", async () => {
+test("WebSearch Adapters: SearXNG sends Bearer token, surfaces 403 JSON hint, and caps at 8 results", async () => {
     let seenUrl = "";
     let seenAuth: string | null = null;
     const okFetch: typeof fetch = (input, init) => {
@@ -90,7 +91,7 @@ Deno.test("WebSearch Adapters: SearXNG sends Bearer token, surfaces 403 JSON hin
     assertStringIncludes((err as Error).message, "json");
 });
 
-Deno.test("WebSearch Adapters: Brave, Serper, and Google CSE normalize results and redact secrets", async () => {
+test("WebSearch Adapters: Brave, Serper, and Google CSE normalize results and redact secrets", async () => {
     // Brave
     let braveToken: string | null = null;
     const braveRes = await executeExternalWebSearch(

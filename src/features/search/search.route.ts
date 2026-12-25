@@ -6,7 +6,7 @@ import {
     validator,
 } from "@internal/validator/hono.ts";
 import type { Routes } from "@internal/hono/routes.ts";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { SearchService } from "./service.ts";
 import type { EngineId } from "@shared/engines.ts";

@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { type DatabaseStore, openDatabase } from "./database.ts";
 
@@ -24,14 +25,16 @@ export async function loadMigrations(): Promise<LoadedMigration[]> {
     const journal: {
         entries: Array<{ idx: number; tag: string; when: number }>;
     } = JSON.parse(
-        await Deno.readTextFile(
+        await readFile(
             new URL("../../drizzle/meta/_journal.json", import.meta.url),
+            "utf8",
         ),
     );
     return await Promise.all(
         journal.entries.map(async (entry) => {
-            const rawSql = await Deno.readTextFile(
+            const rawSql = await readFile(
                 new URL(`../../drizzle/${entry.tag}.sql`, import.meta.url),
+                "utf8",
             );
             return {
                 ...entry,
@@ -146,7 +149,8 @@ export async function seedRawUsers(
 }
 
 export function readRollbackSql(tag: string): Promise<string> {
-    return Deno.readTextFile(
+    return readFile(
         new URL(`../../drizzle/rollback/${tag}.sql`, import.meta.url),
+        "utf8",
     );
 }

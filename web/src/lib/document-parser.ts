@@ -161,7 +161,7 @@ export function shouldIdlePreloadDocumentParser(
     connection?: NetworkConnectionLike | null,
 ): boolean {
     if (connection === undefined) {
-        if (typeof window === "undefined" || "Deno" in globalThis) {
+        if (typeof window === "undefined") {
             return false;
         }
         const navConnection = (
@@ -185,7 +185,7 @@ export function shouldIdlePreloadDocumentParser(
  */
 export function preloadDocumentParser(): void {
     if (parserRuntime.preloaded || parserRuntime.mainInitPromise) return;
-    if (typeof window === "undefined" || "Deno" in globalThis) return;
+    if (typeof window === "undefined") return;
     parserRuntime.preloaded = true;
     const worker = getOrCreateWorker();
     if (worker) {
@@ -201,8 +201,7 @@ function canUseBrowserWorker(): boolean {
     return (
         !parserRuntime.workerFailed &&
         typeof Worker !== "undefined" &&
-        typeof window !== "undefined" &&
-        !("Deno" in globalThis)
+        typeof window !== "undefined"
     );
 }
 

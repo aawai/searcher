@@ -74,6 +74,7 @@ import {
 import { useHomeViewport } from "../features/home-layouts/home-viewport.ts";
 import { ZenLayout } from "../features/home-layouts/ZenLayout.tsx";
 import {
+    type DocumentsAction,
     initialLibraryState,
     type LibraryAction,
     libraryReducer,
@@ -95,7 +96,6 @@ import type { AskNoteHandoffState } from "../features/ask/NoteMentionPicker.tsx"
 import { HomeWorkspaceContent } from "../features/workspace/HomeWorkspaceContent.tsx";
 import { LibraryWindowBody } from "../features/workspace/LibraryWindowBody.tsx";
 import type {
-    DocumentsAction,
     DocumentsRoute,
 } from "../features/workspace/workspace-state.ts";
 import type {

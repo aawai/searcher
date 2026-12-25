@@ -4,24 +4,24 @@ on:
     push:
         branches: [main]
         paths:
-            - "deno.jsonc"
-            - "deno.lock"
+            - "package.json"
+            - "pnpm-lock.yaml"
+            - "pnpm-workspace.yaml"
             - "web/**"
             - "src/**"
             - "scripts/check-bundle.ts"
             - "scripts/bundle-budget.json"
-            - "scripts/bundle/**"
             - ".github/workflows/bundle-guard.yml"
     pull_request:
         branches: [main]
         paths:
-            - "deno.jsonc"
-            - "deno.lock"
+            - "package.json"
+            - "pnpm-lock.yaml"
+            - "pnpm-workspace.yaml"
             - "web/**"
             - "src/**"
             - "scripts/check-bundle.ts"
             - "scripts/bundle-budget.json"
-            - "scripts/bundle/**"
             - ".github/workflows/bundle-guard.yml"
 
 concurrency:
@@ -39,16 +39,20 @@ jobs:
             - name: Checkout repository
               uses: actions/checkout@v4
 
-            - name: Setup Deno
-              uses: denoland/setup-deno@v2
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
               with:
-                  deno-version: v2.9.7
+                  node-version: "26"
+                  cache: pnpm
 
             - name: Install dependencies
-              run: deno install
+              run: pnpm install --frozen-lockfile
 
-            - name: Check bundle budget and forbidden dependencies (deno task check:bundle)
-              run: deno task check:bundle
+            - name: Check bundle budget and forbidden dependencies (pnpm run check:bundle)
+              run: pnpm run check:bundle
 
     bundle-loading-e2e:
         name: Production E2E Bundle Loading & Route Isolation
@@ -57,20 +61,24 @@ jobs:
             - name: Checkout repository
               uses: actions/checkout@v4
 
-            - name: Setup Deno
-              uses: denoland/setup-deno@v2
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
               with:
-                  deno-version: v2.9.7
+                  node-version: "26"
+                  cache: pnpm
 
             - name: Install dependencies
-              run: deno install
+              run: pnpm install --frozen-lockfile
 
             - name: Install Chromium
               timeout-minutes: 12
               uses: ./.github/actions/install-chromium
 
-            - name: Run bundle loading production E2E suite (deno task test:bundle)
-              run: deno task test:bundle
+            - name: Run bundle loading production E2E suite (pnpm run test:bundle)
+              run: pnpm run test:bundle
 
             - name: Upload route style visual artifacts
               if: always()

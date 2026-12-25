@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { eq } from "drizzle-orm";
 import { openDatabase } from "../db/database.ts";
@@ -6,7 +7,7 @@ import { preferences } from "../db/schema.ts";
 import { DEFAULT_BOTANICAL_SCENE } from "../shared/contracts.ts";
 import { insertAdminAccount } from "./admin.ts";
 
-Deno.test("insertAdminAccount seeds botanicalScene with DEFAULT_BOTANICAL_SCENE", async () => {
+test("insertAdminAccount seeds botanicalScene with DEFAULT_BOTANICAL_SCENE", async () => {
     const store = openDatabase(":memory:");
     try {
         await migrateDatabase(store);

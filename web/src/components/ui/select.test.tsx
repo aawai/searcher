@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { useState } from "react";
 import { withUi } from "./test-helpers.ts";
 
-Deno.test("Select renders combobox trigger, opens grouped options, selects value and registers Escape layer", () =>
+test("Select renders combobox trigger, opens grouped options, selects value and registers Escape layer", () =>
     withUi(
         async (
             { document, host, render, actFlush, keyDown, mustQuery },

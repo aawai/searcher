@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { dirname, join } from "@std/path";
+import { dirname, join } from "node:path";
 import sharp from "sharp";
 import { and, eq } from "drizzle-orm";
 import {

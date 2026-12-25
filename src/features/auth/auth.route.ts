@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import { jsonFields, param, validator } from "@internal/validator/hono.ts";
 import type { Routes } from "@internal/hono/routes.ts";
 import { failResponse } from "@internal/hono/middleware/response.ts";

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { folderPreview } from "./folderPreview.ts";
 import type { LauncherApp } from "./launcherTiles.ts";
@@ -12,7 +13,7 @@ const apps = (n: number): LauncherApp[] =>
 const run = (n: number, large = true) =>
     folderPreview(apps(n), { large, folderName: "工作" });
 
-Deno.test("large folder: up to 9 members occupy ordered 3x3 slots", () => {
+test("large folder: up to 9 members occupy ordered 3x3 slots", () => {
     for (const n of [0, 1, 4, 9]) {
         const p = run(n);
         assertEquals(p.clickable.length, n);
@@ -23,7 +24,7 @@ Deno.test("large folder: up to 9 members occupy ordered 3x3 slots", () => {
     }
 });
 
-Deno.test("large folder: more than 9 keeps 8 members plus remainder", () => {
+test("large folder: more than 9 keeps 8 members plus remainder", () => {
     const p10 = run(10);
     assertEquals(p10.clickable.map((a) => a.id), apps(8).map((a) => a.id));
     assertEquals(p10.remainder.map((a) => a.id), ["a8", "a9"]);
@@ -43,7 +44,7 @@ Deno.test("large folder: more than 9 keeps 8 members plus remainder", () => {
     assertEquals(p20.remainderLabel, "打开文件夹 工作，另有 12 个应用");
 });
 
-Deno.test("large folder: 12 members put the last four in the ninth slot", () => {
+test("large folder: 12 members put the last four in the ninth slot", () => {
     const preview = run(12);
     assertEquals(preview.clickable.length, 8);
     assertEquals(preview.remainder.map((app) => app.id), [
@@ -55,7 +56,7 @@ Deno.test("large folder: 12 members put the last four in the ninth slot", () => 
     assertEquals(preview.remainderLabel, "打开文件夹 工作，另有 4 个应用");
 });
 
-Deno.test("small folder has no clickable icons, only a 4-item mini preview", () => {
+test("small folder has no clickable icons, only a 4-item mini preview", () => {
     const p = run(20, false);
     assertEquals(p.clickable, []);
     assertEquals(p.remainder, []);

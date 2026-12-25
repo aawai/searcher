@@ -5,16 +5,16 @@ import {
     createLogger,
     type Options,
 } from "@logger";
-import { getConnInfo } from "@hono/deno";
-import { join } from "@std/path";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import { join } from "node:path";
 
-const appName = Deno.env.get("APP");
+const appName = process.env.APP;
 const defaultConfig: ConsoleAndfileOptions = {
     output: "consoleAndfile",
     filename: "http.log",
     rotate: {
         path: join(
-            Deno.cwd(),
+            process.cwd(),
             appName ? `data/logs/${appName}` : "data/logs",
         ),
         interval: "1d",
@@ -43,7 +43,7 @@ export type LoggerMiddleWareOptions =
 const STATIC_LOG_PREFIXES = ["/assets/", "/icons/", "/textures/"] as const;
 
 function shouldSkipStaticAccessLog(path: string, status: number): boolean {
-    if (Deno.env.get("NODE_ENV") !== "production" || status >= 400) {
+    if (process.env.NODE_ENV !== "production" || status >= 400) {
         return false;
     }
     return STATIC_LOG_PREFIXES.some((prefix) => path.startsWith(prefix));
@@ -145,7 +145,7 @@ function getClientIP(c: Context): string | undefined {
             return connInfo.remote.address;
         }
     } catch {
-        // 非 Deno 连接信息环境忽略
+        // 非 HTTP 连接信息环境忽略
     }
     return undefined;
 }

@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import * as fflate from "fflate";
 import { ThreadPrimitive, useAui } from "@assistant-ui/react";
@@ -90,10 +92,12 @@ function renderComposer({
     draftKey = 0,
     mentionCommand,
     onReady,
+    onNewMessage = () => Promise.resolve(true),
 }: {
     draftKey?: number;
     mentionCommand?: { note: MentionedNoteItem; version: number };
     onReady?: (controls: { addAttachment: (file: File) => Promise<void> }) => void;
+    onNewMessage?: () => Promise<boolean>;
 }) {
     const userMsg = makeAiMessage({ id: "u-1", role: "user", content: "hi" });
     return (
@@ -106,7 +110,7 @@ function renderComposer({
                 draftCommand={{ text: "", version: 0 }}
                 draftKey={draftKey}
                 onDraftChange={() => {}}
-                onNewMessage={() => Promise.resolve(true)}
+                onNewMessage={onNewMessage}
             >
                 <ThreadPrimitive.Root>
                     <ComposerHarness
@@ -120,15 +124,20 @@ function renderComposer({
     );
 }
 
-Deno.test("SearcherComposer: restores compact form immediately after removing uploaded image and supports image preview", async () => {
+test("SearcherComposer: restores compact form immediately after removing uploaded image and supports image preview", async () => {
     await withMounted(async (ctx) => {
         let controls: { addAttachment: (file: File) => Promise<void> } | null =
             null;
+        let sendCalls = 0;
 
         await ctx.render(
             renderComposer({
                 onReady: (c) => {
                     controls = c;
+                },
+                onNewMessage: () => {
+                    sendCalls++;
+                    return Promise.resolve(true);
                 },
             }),
         );
@@ -194,7 +203,7 @@ Deno.test("SearcherComposer: restores compact form immediately after removing up
     });
 });
 
-Deno.test("SearcherComposer: resets mention state on draftKey change while preserving same-batch mentionCommand", async () => {
+test("SearcherComposer: resets mention state on draftKey change while preserving same-batch mentionCommand", async () => {
     await withMounted(async (ctx) => {
         const noteA: MentionedNoteItem = {
             id: "note-a",
@@ -264,15 +273,20 @@ Deno.test("SearcherComposer: resets mention state on draftKey change while prese
     });
 });
 
-Deno.test("SearcherComposer: shows processing chip and disables send while parsing a document, then swaps cleanly", async () => {
+test("SearcherComposer: shows processing chip and disables send while parsing a document, then swaps cleanly", async () => {
     await withMounted(async (ctx) => {
         let controls: { addAttachment: (file: File) => Promise<void> } | null =
             null;
+        let sendCalls = 0;
 
         await ctx.render(
             renderComposer({
                 onReady: (c) => {
                     controls = c;
+                },
+                onNewMessage: () => {
+                    sendCalls++;
+                    return Promise.resolve(true);
                 },
             }),
         );
@@ -336,7 +350,13 @@ Deno.test("SearcherComposer: shows processing chip and disables send while parsi
                 ".ask-composer__send-btn",
                 ctx.host,
             );
-            assertEquals(sendBtn.disabled, true);
+            assertEquals(sendBtn.disabled, false);
+            assertEquals(sendBtn.getAttribute("aria-disabled"), "true");
+            assertEquals(sendBtn.hasAttribute("data-disabled"), true);
+            await ctx.actFlush(() => {
+                sendBtn.click();
+            }, 10);
+            assertEquals(sendCalls, 0);
 
             // Release read -> resolves into final ready chip and clears processing state
             await ctx.actFlush(async () => {
@@ -357,10 +377,9 @@ Deno.test("SearcherComposer: shows processing chip and disables send while parsi
     });
 });
 
-Deno.test("SearcherComposer: gates document parser preload behind explicit attachment intent", async () => {
-    const source = await Deno.readTextFile(
-        new URL("./SearcherComposer.tsx", import.meta.url),
-    );
+test("SearcherComposer: gates document parser preload behind explicit attachment intent", async () => {
+    const source = await readFile(
+        new URL("./SearcherComposer.tsx", import.meta.url), "utf8");
     assertEquals(source.includes("shouldIdlePreloadDocumentParser"), false);
     assertEquals(source.includes("requestIdleCallback"), false);
     assertEquals(

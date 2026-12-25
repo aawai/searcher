@@ -553,7 +553,7 @@ export function WorkspaceDock(
     const suppressTouchMouseRef = useRef(false);
     const touchMovedRef = useRef(false);
 
-    const isTouchCompatMouse = useCallback((event: Event): boolean => {
+    const isTouchCompatMouse = useCallback((event: Event | undefined): boolean => {
         const release = touchReleaseRef.current;
         return event instanceof MouseEvent &&
             release !== null &&

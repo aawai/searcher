@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals, assertMatch } from "@std/assert";
 import type { BrowserContextOptions, Locator, Page } from "playwright";
 import { ensureSidebarOpen, libraryWindow } from "./helpers/library.ts";
@@ -98,7 +99,7 @@ async function openTreeFixture(options: BrowserContextOptions = DESKTOP) {
     };
 }
 
-Deno.test("笔记本树：结构、键盘、懒加载、根目录与收藏标记", async () => {
+test("笔记本树：结构、键盘、懒加载、根目录与收藏标记", async () => {
     await using fx = await openTreeFixture();
     const { page, ui } = fx;
     const listRequests: string[] = [];
@@ -205,7 +206,7 @@ Deno.test("笔记本树：结构、键盘、懒加载、根目录与收藏标记
     assertEquals(await ui.item("未分类").count(), 0);
 });
 
-Deno.test("笔记本树：根目录分页", async () => {
+test("笔记本树：根目录分页", async () => {
     await using fx = await openTreeFixture();
     const { page, ui } = fx;
     for (let index = 1; index <= 25; index++) {
@@ -224,7 +225,7 @@ Deno.test("笔记本树：根目录分页", async () => {
     assertEquals(await ui.item("加载更多").count(), 0);
 });
 
-Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切换与延迟创建落点", async () => {
+test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切换与延迟创建落点", async () => {
     await using fx = await openTreeFixture();
     const { page, origin, ui } = fx;
     await seed(page);
@@ -421,7 +422,7 @@ Deno.test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切
     await page.waitForURL(origin + "/trash");
 });
 
-Deno.test("笔记本树：触屏长按打开同一份菜单，松手不触发节点", async () => {
+test("笔记本树：触屏长按打开同一份菜单，松手不触发节点", async () => {
     await using fx = await openTreeFixture(TOUCH_MOBILE);
     const { page, context, ui } = fx;
     await seed(page);

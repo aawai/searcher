@@ -187,7 +187,7 @@
   4. `prefers-reduced-motion: reduce` 下退回纯淡入淡出。
 
 #### M2.3 定制拉丁/数字排印微雕
-- **涉及文件**：[deno.jsonc](../../deno.jsonc)、[web/vite.config.ts](../../web/vite.config.ts)、[main.tsx](../../web/src/main.tsx)、[tokens.css](../../web/src/design-system/tokens.css)
+- **涉及文件**：[package.json](../../package.json)、[web/vite.config.ts](../../web/vite.config.ts)、[main.tsx](../../web/src/main.tsx)、[tokens.css](../../web/src/design-system/tokens.css)
 - **字体管线契约**：
   1. 在 `deno.jsonc` 引入 `npm:@fontsource/inter`，直接复用 `web/vite.config.ts` 中既有的 `woff2OnlyFontsPlugin()`（自动剔除 legacy `.woff`，仅保留 `.woff2` 产物，并维持 `ui-vendor` 排除 CSS 的分包规则）。
   2. 在 `main.tsx` 仅按字重引入 Latin 子集（`400`/`500`/`600` 三个字重，实测产物分别为 `23.66 kB` / `24.27 kB` / `24.45 kB`，合计约 `72.4 kB` `.woff2`，零 JS 预算占用），通过 `unicode-range` 仅接管拉丁字符与数字。
@@ -222,7 +222,7 @@
   4. **范围说明（方案 B → A 调整）**：用户明确改选方案 A，保留全部 9 色强调色、完整 `pill` 形态及「通用」页原状，不在 M3.1 中删减底层能力。
 
 #### M3.2 补齐前期遗漏项与体验修整（全部纳入）
-- **涉及文件**：[SharePage.tsx](../../web/src/features/share/SharePage.tsx)、[document-pagination.css](../../web/src/features/documents/document-pagination.css)、[document-print.css](../../web/src/features/documents/document-print.css)、[OmniboxListbox.tsx](../../web/src/features/omnibox/OmniboxListbox.tsx)、[InlineAnswerCard.tsx](../../web/src/features/inline-ai/InlineAnswerCard.tsx)、[WebAppLauncher.tsx](../../web/src/features/app-library/WebAppLauncher.tsx)、[LibraryAppsView.tsx](../../web/src/features/library/LibraryAppsView.tsx)、[MastheadSections.tsx](../../web/src/features/home-masthead/MastheadSections.tsx)、[WorkspaceDock.tsx](../../web/src/features/dock/WorkspaceDock.tsx)、[NotesTree.tsx](../../web/src/features/workspace/NotesTree.tsx)、[window-motion.ts](../../web/src/features/windowing/window-motion.ts)、[WindowFrame.tsx](../../web/src/features/windowing/WindowFrame.tsx)、[deno.jsonc](../../deno.jsonc)、[web/vite.config.ts](../../web/vite.config.ts)、[main.tsx](../../web/src/main.tsx)
+- **涉及文件**：[SharePage.tsx](../../web/src/features/share/SharePage.tsx)、[document-pagination.css](../../web/src/features/documents/document-pagination.css)、[document-print.css](../../web/src/features/documents/document-print.css)、[OmniboxListbox.tsx](../../web/src/features/omnibox/OmniboxListbox.tsx)、[InlineAnswerCard.tsx](../../web/src/features/inline-ai/InlineAnswerCard.tsx)、[WebAppLauncher.tsx](../../web/src/features/app-library/WebAppLauncher.tsx)、[LibraryAppsView.tsx](../../web/src/features/library/LibraryAppsView.tsx)、[MastheadSections.tsx](../../web/src/features/home-masthead/MastheadSections.tsx)、[WorkspaceDock.tsx](../../web/src/features/dock/WorkspaceDock.tsx)、[NotesTree.tsx](../../web/src/features/workspace/NotesTree.tsx)、[window-motion.ts](../../web/src/features/windowing/window-motion.ts)、[WindowFrame.tsx](../../web/src/features/windowing/WindowFrame.tsx)、[package.json](../../package.json)、[web/vite.config.ts](../../web/vite.config.ts)、[main.tsx](../../web/src/main.tsx)
 - **具体契约（5 项全部纳入）**：
   1. **分享页与文档分页/打印视图拉齐**：实屏走查 `SharePage`、文档分页模式与打印样式，对齐 Inter Latin 排印、衬线标题、表格 `tabular-nums` 与浅/深双主题对比度。
   2. **搜索建议与内联 AI 面板高度平滑插值**：为 `OmniboxListbox` 列表切换与 `InlineAnswerCard` 流式展开/收起补齐平滑高度过渡，遵守 `prefers-reduced-motion: reduce` 且零布局抖动。

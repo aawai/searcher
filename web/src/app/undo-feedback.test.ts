@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { undoErrorMessage, undoMessage } from "./undo-feedback.ts";
 
-Deno.test("deletion feedback names one item or lists several", () => {
+test("deletion feedback names one item or lists several", () => {
     assertEquals(
         undoMessage([{ kind: "app", name: "Figma" }]),
         "已移至回收站：“Figma”",
@@ -15,7 +16,7 @@ Deno.test("deletion feedback names one item or lists several", () => {
     );
 });
 
-Deno.test("capture feedback reports the new note and whether it was pinned", () => {
+test("capture feedback reports the new note and whether it was pinned", () => {
     assertEquals(
         undoMessage([{ kind: "capture", name: "散步路线" }]),
         "已记为文档：“散步路线”",
@@ -33,7 +34,7 @@ Deno.test("capture feedback reports the new note and whether it was pinned", () 
     );
 });
 
-Deno.test("failed undo names the item and the cause", () => {
+test("failed undo names the item and the cause", () => {
     assertEquals(undoErrorMessage([{ kind: "app", name: "Figma" }]), "");
     assertEquals(
         undoErrorMessage([

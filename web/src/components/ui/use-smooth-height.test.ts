@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     computeOuterBoxHeight,
     computeSmoothHeightTween,
 } from "./use-smooth-height.ts";
 
-Deno.test("computeSmoothHeightTween: skips first mount, reduced motion, and sub-2px deltas", () => {
+test("computeSmoothHeightTween: skips first mount, reduced motion, and sub-2px deltas", () => {
     assertEquals(
         computeSmoothHeightTween({ previousHeight: null, nextHeight: 120 }),
         null,
@@ -31,7 +32,7 @@ Deno.test("computeSmoothHeightTween: skips first mount, reduced motion, and sub-
     );
 });
 
-Deno.test("computeSmoothHeightTween: clamps to maxHeight and avoids redundant streaming tweens", () => {
+test("computeSmoothHeightTween: clamps to maxHeight and avoids redundant streaming tweens", () => {
     // Normal expand and shrink
     assertEquals(
         computeSmoothHeightTween({ previousHeight: 120, nextHeight: 200 }),
@@ -70,7 +71,7 @@ Deno.test("computeSmoothHeightTween: clamps to maxHeight and avoids redundant st
     );
 });
 
-Deno.test("computeOuterBoxHeight: accounts for vertical padding and borders under border-box", () => {
+test("computeOuterBoxHeight: accounts for vertical padding and borders under border-box", () => {
     assertEquals(
         computeOuterBoxHeight(100, {
             boxSizing: "border-box",

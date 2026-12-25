@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import {
     assert,
     assertEquals,
@@ -37,7 +39,7 @@ function fulfill500(route: Route, message: string) {
     });
 }
 
-Deno.test("production documents editor lifecycle contracts", async (t) => {
+test("production documents editor lifecycle contracts", async () => {
     await using harness = await openE2eHarness({
         app: { tempPrefix: "searcher_docs_editor_e2e_" },
     });
@@ -124,7 +126,7 @@ Deno.test("production documents editor lifecycle contracts", async (t) => {
         await settlePresentation(page);
     }
 
-    await t.step(
+    await runE2eStep(
         "New note targets follow the open note or folder quick-create, never pin to home",
         async () => {
             const notebook = await apiRequest<{ id: string }>(
@@ -177,7 +179,7 @@ Deno.test("production documents editor lifecycle contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "New note composition waits for IME commit before creating",
         async () => {
             await reopenDocuments();
@@ -205,7 +207,7 @@ Deno.test("production documents editor lifecycle contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Failed first creation retains content and guards switching notes",
         async () => {
             await reopenDocuments();
@@ -236,7 +238,7 @@ Deno.test("production documents editor lifecycle contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Editor: pin-to-home persists and reaches the Home papers",
         async () => {
             const title = "Pin Home Document";
@@ -264,7 +266,7 @@ Deno.test("production documents editor lifecycle contracts", async (t) => {
         },
     );
 
-    await t.step("Editor: autosave, failed save and retry", async () => {
+    await runE2eStep("Editor: autosave, failed save and retry", async () => {
         const doc = await createDocument({
             title: "Autosave Document",
             body: "autosave initial body",
@@ -295,7 +297,7 @@ Deno.test("production documents editor lifecycle contracts", async (t) => {
         assertEquals((await readDocument(doc.id)).body, "Offline draft body");
     });
 
-    await t.step(
+    await runE2eStep(
         "Editor: version conflict offers cloud and local resolutions",
         async () => {
             const doc = await createDocument({
@@ -369,7 +371,7 @@ Deno.test("production documents editor lifecycle contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Editor: version history error, retry and restore",
         async () => {
             const doc = await createDocument({

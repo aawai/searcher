@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { dirname, join } from "@std/path";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { isNotFoundError } from "@internal/fs/runtime.ts";
 import { eq } from "drizzle-orm";
 import type { DatabaseStore } from "../../db/database.ts";
 import { preferences } from "../../db/schema.ts";
@@ -183,9 +185,9 @@ export class ManifestCorruptionError extends Error {
 
 async function removeWallpaperFile(path: string): Promise<void> {
     try {
-        await Deno.remove(path);
+        await rm(path);
     } catch (error) {
-        if (!(error instanceof Deno.errors.NotFound)) throw error;
+        if (!isNotFoundError(error)) throw error;
     }
 }
 
@@ -193,10 +195,10 @@ async function restoreStagedWallpaper(
     payload: { original: string; staged: string; bytes: Uint8Array },
 ): Promise<void> {
     try {
-        await Deno.rename(payload.staged, payload.original);
+        await rename(payload.staged, payload.original);
     } catch (error) {
-        if (!(error instanceof Deno.errors.NotFound)) throw error;
-        await Deno.writeFile(payload.original, payload.bytes);
+        if (!isNotFoundError(error)) throw error;
+        await writeFile(payload.original, payload.bytes);
     }
 }
 
@@ -284,7 +286,7 @@ export class WallpaperService {
         if (storageDir) {
             this.#storageDir = storageDir;
         } else {
-            const dbPath = Deno.env.get("DATABASE_PATH") ??
+            const dbPath = process.env.DATABASE_PATH ??
                 "./data/searcher.sqlite";
             this.#storageDir = dbPath === ":memory:"
                 ? "./data/wallpapers"
@@ -335,13 +337,13 @@ export class WallpaperService {
      * If malformed JSON or invalid schema, throws ManifestCorruptionError (fail closed).
      */
     async #readManifest(): Promise<Map<string, WallpaperRecord>> {
-        await Deno.mkdir(this.#storageDir, { recursive: true });
+        await mkdir(this.#storageDir, { recursive: true });
 
         let content: string;
         try {
-            content = await Deno.readTextFile(this.#manifestPath);
+            content = await readFile(this.#manifestPath, "utf8");
         } catch (e) {
-            if (e instanceof Deno.errors.NotFound) {
+            if (isNotFoundError(e)) {
                 await this.#atomicWriteManifest([]);
                 return new Map<string, WallpaperRecord>();
             }
@@ -396,13 +398,13 @@ export class WallpaperService {
         const tmpPath = `${this.#manifestPath}.${crypto.randomUUID()}.tmp`;
         const payload = JSON.stringify(records, null, 2);
         try {
-            await Deno.writeTextFile(tmpPath, payload);
-            await Deno.rename(tmpPath, this.#manifestPath);
+            await writeFile(tmpPath, payload, "utf8");
+            await rename(tmpPath, this.#manifestPath);
             this.#manifestCache = new Map(
                 records.map((r) => [r.id, { ...r }]),
             );
         } catch (err) {
-            await Deno.remove(tmpPath).catch(() => {});
+            await rm(tmpPath, { force: true }).catch(() => {});
             throw err;
         }
     }
@@ -410,8 +412,9 @@ export class WallpaperService {
     async #stageDeletion(id: string): Promise<StagedWallpaper> {
         const original = join(this.#storageDir, `${id}.bin`);
         const staged = `${original}.deleting`;
-        const bytes = await Deno.readFile(original);
-        await Deno.rename(original, staged);
+        const buf = await readFile(original);
+        const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+        await rename(original, staged);
         return { id, original, staged, bytes };
     }
 
@@ -613,9 +616,9 @@ export class WallpaperService {
             const tempFilePath = `${filePath}.tmp`;
 
             // Step A: Write new payload to temp file and install live .bin BEFORE manifest references it
-            await Deno.writeFile(tempFilePath, bytes);
+            await writeFile(tempFilePath, bytes);
             try {
-                await Deno.rename(tempFilePath, filePath);
+                await rename(tempFilePath, filePath);
             } catch (renameErr) {
                 return await rollbackWallpaperMutation(renameErr, [
                     () => removeWallpaperFile(tempFilePath),
@@ -682,7 +685,7 @@ export class WallpaperService {
                     evictedPayloads.push(await this.#stageDeletion(evicted.id));
                 }
                 for (const item of evictedPayloads) {
-                    await Deno.remove(item.staged);
+                    await rm(item.staged);
                 }
             } catch (evictErr) {
                 return await rollbackWallpaperMutation(evictErr, [
@@ -717,9 +720,10 @@ export class WallpaperService {
         if (!UUID_REGEX.test(id)) return null;
         const filePath = join(this.#storageDir, `${id}.bin`);
         try {
-            return await Deno.readFile(filePath);
+            const buf = await readFile(filePath);
+            return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
         } catch (e) {
-            if (e instanceof Deno.errors.NotFound) return null;
+            if (isNotFoundError(e)) return null;
             throw e;
         }
     }
@@ -785,7 +789,7 @@ export class WallpaperService {
 
             // Step D: Unlink staged payload with full failure rollback
             try {
-                await Deno.remove(staged.staged);
+                await rm(staged.staged);
             } catch (unlinkErr) {
                 return await rollbackWallpaperMutation(unlinkErr, [
                     () => restoreStagedWallpaper(staged),

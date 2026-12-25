@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertObjectMatch, assertRejects } from "@std/assert";
 import { eq, sql } from "drizzle-orm";
 import {
@@ -39,7 +40,7 @@ async function collectScopeIds(
     return result;
 }
 
-Deno.test("DocumentsService - create: version 1, initial snapshot, validation limits, and notebook ownership", async () => {
+test("DocumentsService - create: version 1, initial snapshot, validation limits, and notebook ownership", async () => {
     await using ctx = await openDocsService();
     const { service } = ctx;
 
@@ -87,7 +88,7 @@ Deno.test("DocumentsService - create: version 1, initial snapshot, validation li
     }
 });
 
-Deno.test("DocumentsService - get & update: owner isolation, deleted reading, and optimistic version conflict", async () => {
+test("DocumentsService - get & update: owner isolation, deleted reading, and optimistic version conflict", async () => {
     await using ctx = await openDocsService();
     const { service } = ctx;
 
@@ -126,7 +127,7 @@ Deno.test("DocumentsService - get & update: owner isolation, deleted reading, an
     });
 });
 
-Deno.test("DocumentsService - position orders root and notebook pages without changing content metadata", async () => {
+test("DocumentsService - position orders root and notebook pages without changing content metadata", async () => {
     await using ctx = await openDocsService();
     const { service, advanceTime, listIds } = ctx;
     const root = { type: "uncategorized" } as const;
@@ -203,7 +204,7 @@ Deno.test("DocumentsService - position orders root and notebook pages without ch
     );
 });
 
-Deno.test("DocumentsService - position validates notebooks, moving to root, and rejects invalid targets", async () => {
+test("DocumentsService - position validates notebooks, moving to root, and rejects invalid targets", async () => {
     await using ctx = await openDocsService();
     const { service } = ctx;
     const root = await service.create("user-1", {});
@@ -253,7 +254,7 @@ Deno.test("DocumentsService - position validates notebooks, moving to root, and 
     assertEquals((await service.get("user-1", root.id)).notebookId, null);
 });
 
-Deno.test("DocumentsService - restore places a note at the top of its original scope", async () => {
+test("DocumentsService - restore places a note at the top of its original scope", async () => {
     await using ctx = await openDocsService();
     const { service, listIds } = ctx;
     for (const notebookId of [null, "nb-u1-1"]) {
@@ -269,7 +270,7 @@ Deno.test("DocumentsService - restore places a note at the top of its original s
     }
 });
 
-Deno.test("DocumentsService - last opened is owner isolated, skips trash, and does not modify content metadata", async () => {
+test("DocumentsService - last opened is owner isolated, skips trash, and does not modify content metadata", async () => {
     await using ctx = await openDocsService();
     const { service, advanceTime, listIds } = ctx;
 
@@ -311,7 +312,7 @@ Deno.test("DocumentsService - last opened is owner isolated, skips trash, and do
     assertEquals(await service.lastOpened("user-2"), { id: foreign.id });
 });
 
-Deno.test("DocumentsService - snapshot: throttling, unchanged skip, and manual/conflict_resolution force", async () => {
+test("DocumentsService - snapshot: throttling, unchanged skip, and manual/conflict_resolution force", async () => {
     await using ctx = await openDocsService();
     const { service, advanceTime } = ctx;
 
@@ -389,7 +390,7 @@ Deno.test("DocumentsService - snapshot: throttling, unchanged skip, and manual/c
     });
 });
 
-Deno.test("DocumentsService - snapshot retention: keeps newest 100 'snapshot' rows while preserving other reasons", async () => {
+test("DocumentsService - snapshot retention: keeps newest 100 'snapshot' rows while preserving other reasons", async () => {
     await using ctx = await openDocsService();
     const { store, service, setTime } = ctx;
     const doc = await service.create("user-1", {
@@ -456,7 +457,7 @@ Deno.test("DocumentsService - snapshot retention: keeps newest 100 'snapshot' ro
     assertEquals(count("conflict_resolution"), 1);
 });
 
-Deno.test("DocumentsService - restoreVersion: version monotonically increments", async () => {
+test("DocumentsService - restoreVersion: version monotonically increments", async () => {
     await using ctx = await openDocsService();
     const { service } = ctx;
     const doc = await service.create("user-1", {
@@ -493,7 +494,7 @@ Deno.test("DocumentsService - restoreVersion: version monotonically increments",
     assertObjectMatch(history[0], { version: 4, reason: "restore" });
 });
 
-Deno.test("DocumentsService - softDelete, restore, and permanentDelete lifecycle", async () => {
+test("DocumentsService - softDelete, restore, and permanentDelete lifecycle", async () => {
     await using ctx = await openDocsService();
     const { store, service } = ctx;
     const doc = await service.create("user-1", {
@@ -538,7 +539,7 @@ Deno.test("DocumentsService - softDelete, restore, and permanentDelete lifecycle
     );
 });
 
-Deno.test("DocumentsService - uncategorized scope isolates active documents and paginates in notebook order", async () => {
+test("DocumentsService - uncategorized scope isolates active documents and paginates in notebook order", async () => {
     await using ctx = await openDocsService();
     const { service, advanceTime } = ctx;
     const scope = { type: "uncategorized" } as const;
@@ -587,7 +588,7 @@ Deno.test("DocumentsService - uncategorized scope isolates active documents and 
     );
 });
 
-Deno.test("DocumentsService - list: deterministic ordering across scopes and no body in projection", async () => {
+test("DocumentsService - list: deterministic ordering across scopes and no body in projection", async () => {
     await using ctx = await openDocsService();
     const { service, setTime, listIds } = ctx;
 
@@ -626,7 +627,7 @@ Deno.test("DocumentsService - list: deterministic ordering across scopes and no 
     }
 });
 
-Deno.test("DocumentsService - list: opaque cursor pagination stability and tamper/limit validation", async () => {
+test("DocumentsService - list: opaque cursor pagination stability and tamper/limit validation", async () => {
     await using ctx = await openDocsService();
     const { service, setTime } = ctx;
 
@@ -682,7 +683,7 @@ Deno.test("DocumentsService - list: opaque cursor pagination stability and tampe
     }
 });
 
-Deno.test("DocumentsService - search: FTS matching, snippet, trash/owner exclusion, and cursor", async () => {
+test("DocumentsService - search: FTS matching, snippet, trash/owner exclusion, and cursor", async () => {
     await using ctx = await openDocsService();
     const { service } = ctx;
 
@@ -747,7 +748,7 @@ Deno.test("DocumentsService - search: FTS matching, snippet, trash/owner exclusi
     assertEquals(beta.items[0].snippet, "Heading Alpha beta gamma.");
 });
 
-Deno.test("DocumentsService - search: CJK/short-term matching, title-before-body ranking, and cursor", async () => {
+test("DocumentsService - search: CJK/short-term matching, title-before-body ranking, and cursor", async () => {
     await using ctx = await openDocsService();
     const { service, advanceTime, searchIds } = ctx;
 
@@ -814,7 +815,7 @@ Deno.test("DocumentsService - search: CJK/short-term matching, title-before-body
     );
 });
 
-Deno.test("DocumentsService - search treats FTS syntax characters as literal text", async () => {
+test("DocumentsService - search treats FTS syntax characters as literal text", async () => {
     await using ctx = await openDocsService();
     const { service, searchIds } = ctx;
     const dash = await service.create("user-1", {
@@ -850,7 +851,7 @@ Deno.test("DocumentsService - search treats FTS syntax characters as literal tex
     }
 });
 
-Deno.test("DocumentsService - rollback invariant: multi-mutation operations roll back completely on failure", async () => {
+test("DocumentsService - rollback invariant: multi-mutation operations roll back completely on failure", async () => {
     await using ctx = await openDocsService();
     const { store, service } = ctx;
     const events: DocumentUpdatedEvent[] = [];
@@ -947,7 +948,7 @@ Deno.test("DocumentsService - rollback invariant: multi-mutation operations roll
     });
 });
 
-Deno.test("Documents preserve nullable canonical titles across summaries, snapshots and restore", async () => {
+test("Documents preserve nullable canonical titles across summaries, snapshots and restore", async () => {
     await using ctx = await openDocsService();
     const { service } = ctx;
     const body = "```\n" + "skip\n".repeat(100) + "```\n\n# Readable fallback";
@@ -1006,7 +1007,7 @@ Deno.test("Documents preserve nullable canonical titles across summaries, snapsh
     });
 });
 
-Deno.test("Documents favorites and home ordering persist with scope-bound keyset cursors", async () => {
+test("Documents favorites and home ordering persist with scope-bound keyset cursors", async () => {
     await using ctx = await openDocsService();
     const { service, advanceTime, listIds } = ctx;
     const created = [];
@@ -1089,7 +1090,7 @@ Deno.test("Documents favorites and home ordering persist with scope-bound keyset
     assertEquals((await service.versions("user-1", updated.id)).length, 1);
 });
 
-Deno.test("Documents pin-to-end on create/update and home-order batch reorder without versioning", async () => {
+test("Documents pin-to-end on create/update and home-order batch reorder without versioning", async () => {
     await using ctx = await openDocsService();
     const { service, advanceTime, listIds } = ctx;
     const events: DocumentUpdatedEvent[] = [];
@@ -1178,7 +1179,7 @@ Deno.test("Documents pin-to-end on create/update and home-order batch reorder wi
     off();
 });
 
-Deno.test("Document events isolate users and service instances and publish committed lifecycle versions", async () => {
+test("Document events isolate users and service instances and publish committed lifecycle versions", async () => {
     await using ctx = await openDocsService();
     const { service, store, now, advanceTime } = ctx;
     const events: DocumentUpdatedEvent[] = [];
@@ -1242,7 +1243,7 @@ Deno.test("Document events isolate users and service instances and publish commi
     assertEquals(events.length, 6);
 });
 
-Deno.test("DocumentsService: softDelete moves to trash, bumps version, and preserves isHomeFixed for restore", async () => {
+test("DocumentsService: softDelete moves to trash, bumps version, and preserves isHomeFixed for restore", async () => {
     await using env = await openDocsService();
     const { service, advanceTime } = env;
 
@@ -1269,7 +1270,7 @@ Deno.test("DocumentsService: softDelete moves to trash, bumps version, and prese
     assertEquals(restored.version, 3);
 });
 
-Deno.test("DocumentsService: restore on an already-live document is a no-op (keeps version, sortOrder, and emits no event)", async () => {
+test("DocumentsService: restore on an already-live document is a no-op (keeps version, sortOrder, and emits no event)", async () => {
     await using env = await openDocsService();
     const { service, listIds } = env;
 
@@ -1299,7 +1300,7 @@ Deno.test("DocumentsService: restore on an already-live document is a no-op (kee
     }
 });
 
-Deno.test("DocumentsService: concurrent ensureInbox is idempotent and legacy null metadata backfills lazily", async () => {
+test("DocumentsService: concurrent ensureInbox is idempotent and legacy null metadata backfills lazily", async () => {
     await using ctx = await openDocsService();
     const { service, store } = ctx;
 
@@ -1336,7 +1337,7 @@ Deno.test("DocumentsService: concurrent ensureInbox is idempotent and legacy nul
     assertEquals(snippets.items.map((item) => item.id), [legacy.id]);
 });
 
-Deno.test("DocumentsService: quickAddTask enforces body max length and records throttled snapshots", async () => {
+test("DocumentsService: quickAddTask enforces body max length and records throttled snapshots", async () => {
     await using ctx = await openDocsService();
     const { service, advanceTime } = ctx;
 
@@ -1381,7 +1382,7 @@ Deno.test("DocumentsService: quickAddTask enforces body max length and records t
     assertEquals(versions[0].body, afterInterval.document.body);
 });
 
-Deno.test("DocumentsService: clearCompletedInboxTasks preserves completed parent with open subtasks", async () => {
+test("DocumentsService: clearCompletedInboxTasks preserves completed parent with open subtasks", async () => {
     await using ctx = await openDocsService();
     const { service } = ctx;
 
@@ -1413,7 +1414,7 @@ Deno.test("DocumentsService: clearCompletedInboxTasks preserves completed parent
     assertEquals(cleared.totalTaskCount, 3);
 });
 
-Deno.test("DocumentsService: tasksSummary, tasksOverview dedupe, snippetLangs, and snippets lang filter", async () => {
+test("DocumentsService: tasksSummary, tasksOverview dedupe, snippetLangs, and snippets lang filter", async () => {
     await using ctx = await openDocsService();
     const { service } = ctx;
 

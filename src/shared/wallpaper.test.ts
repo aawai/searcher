@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     normalizeBotanicalSpecies,
@@ -6,7 +7,7 @@ import {
     parseWallpaperSource,
 } from "./wallpaper.ts";
 
-Deno.test("wallpaper shared: parseWallpaperSource validates uploaded and remote sources", () => {
+test("wallpaper shared: parseWallpaperSource validates uploaded and remote sources", () => {
     const validUuid = "c8810d0b-1bda-4445-9059-67e6617b7388";
     const expectedUploaded = {
         type: "uploaded",
@@ -74,7 +75,7 @@ Deno.test("wallpaper shared: parseWallpaperSource validates uploaded and remote 
     }
 });
 
-Deno.test("wallpaper shared: normalizeWallpaperCompositions parses and clamps focal points", () => {
+test("wallpaper shared: normalizeWallpaperCompositions parses and clamps focal points", () => {
     for (const empty of [null, undefined, "invalid", []]) {
         assertEquals(normalizeWallpaperCompositions(empty), {});
     }

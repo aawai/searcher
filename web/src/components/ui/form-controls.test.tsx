@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import { useState } from "react";
 import { withUi } from "./test-helpers.ts";
 
-Deno.test("Phase 1 controls: Badge, Separator, Button (and Popover trigger render)", () =>
+test("Phase 1 controls: Badge, Separator, Button (and Popover trigger render)", () =>
     withUi(async ({ document, host, render, actFlush }, ui) => {
         let clicks = 0;
         let disabledClicks = 0;
@@ -86,7 +87,7 @@ Deno.test("Phase 1 controls: Badge, Separator, Button (and Popover trigger rende
         );
     }));
 
-Deno.test("Phase 1 controls: Input and Textarea value, search variant, and change callbacks", () =>
+test("Phase 1 controls: Input and Textarea value, search variant, and change callbacks", () =>
     withUi(async ({ env, host, render, actFlush, mustQuery }, ui) => {
         const inputValues: string[] = [];
         const textareaValues: string[] = [];
@@ -162,7 +163,7 @@ Deno.test("Phase 1 controls: Input and Textarea value, search variant, and chang
         assertEquals(textarea.hasAttribute("data-filled"), true);
     }));
 
-Deno.test("Phase 1 controls: Checkbox and Switch toggle via click and Space key", () =>
+test("Phase 1 controls: Checkbox and Switch toggle via click and Space key", () =>
     withUi(async ({ host, render, actFlush, mustQuery }, ui) => {
         const checkboxLog: boolean[] = [];
         const switchLog: boolean[] = [];
@@ -246,7 +247,7 @@ Deno.test("Phase 1 controls: Checkbox and Switch toggle via click and Space key"
         );
     }));
 
-Deno.test("Phase 1 controls: RadioGroup and Tabs keyboard navigation and state attributes", () =>
+test("Phase 1 controls: RadioGroup and Tabs keyboard navigation and state attributes", () =>
     withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const radioLog: string[] = [];
         const tabLog: string[] = [];
@@ -341,7 +342,7 @@ Deno.test("Phase 1 controls: RadioGroup and Tabs keyboard navigation and state a
         );
     }));
 
-Deno.test("Phase 1 controls: Slider keyboard stepping, commit callback, and multi-thumb", () =>
+test("Phase 1 controls: Slider keyboard stepping, commit callback, and multi-thumb", () =>
     withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const changes: number[] = [];
         const commits: number[] = [];

@@ -1,3 +1,19 @@
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { test, vi } from "vitest";
+
+const fsStubs = vi.hoisted(() => ({
+    rename: null as null | ((oldPath: string, newPath: string) => Promise<void>),
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:fs/promises")>();
+    return {
+        ...actual,
+        rename: (oldPath: string, newPath: string) =>
+            fsStubs.rename
+                ? fsStubs.rename(String(oldPath), String(newPath))
+                : actual.rename(oldPath, newPath),
+    };
+});
 import { assertEquals, assertMatch, assertRejects } from "@std/assert";
 import * as fflate from "fflate";
 import { DatabaseSync } from "node:sqlite";
@@ -132,7 +148,7 @@ async function withBackupEnv(
     });
 }
 
-Deno.test("backup prevalidation: focal handling supports old manifest and validates new 0..1", async () => {
+test("backup prevalidation: focal handling supports old manifest and validates new 0..1", async () => {
     await withBackupEnv("searcher_test_backup_focal_", async (env) => {
         const userId = await env.addUser("focaluser");
         const id = await env.savePng(userId);
@@ -162,7 +178,7 @@ Deno.test("backup prevalidation: focal handling supports old manifest and valida
     });
 });
 
-Deno.test("backup prevalidation: payload presence and rejects extra unmanifested payloads", async () => {
+test("backup prevalidation: payload presence and rejects extra unmanifested payloads", async () => {
     await withBackupEnv("searcher_test_backup_payload_", async (env) => {
         const userId = await env.addUser("payloaduser");
         const id = await env.savePng(userId);
@@ -188,7 +204,7 @@ Deno.test("backup prevalidation: payload presence and rejects extra unmanifested
     });
 });
 
-Deno.test("backup prevalidation: enforces payload size and magic bytes content-type consistency", async () => {
+test("backup prevalidation: enforces payload size and magic bytes content-type consistency", async () => {
     await withBackupEnv("searcher_test_backup_magic_", async (env) => {
         const userId = await env.addUser("magicuser");
         const id = await env.savePng(userId);
@@ -237,7 +253,7 @@ Deno.test("backup prevalidation: enforces payload size and magic bytes content-t
     });
 });
 
-Deno.test("backup prevalidation: enforces per-user quota limit (max 5 wallpapers)", async () => {
+test("backup prevalidation: enforces per-user quota limit (max 5 wallpapers)", async () => {
     await withBackupEnv("searcher_test_backup_quota_", async (env) => {
         const userId = await env.addUser("quotauser");
         const unzipped = await env.backupFiles();
@@ -267,7 +283,7 @@ Deno.test("backup prevalidation: enforces per-user quota limit (max 5 wallpapers
     });
 });
 
-Deno.test("backup prevalidation: enforces preference local refs exist AND are owned", async () => {
+test("backup prevalidation: enforces preference local refs exist AND are owned", async () => {
     await withBackupEnv("searcher_test_backup_pref_", async (env) => {
         const userAlice = await env.addUser("alice");
         const userBob = await env.addUser("bob");
@@ -328,7 +344,7 @@ Deno.test("backup prevalidation: enforces preference local refs exist AND are ow
     });
 });
 
-Deno.test("backup restore: validates before restore and fails closed on corrupted backup", async () => {
+test("backup restore: validates before restore and fails closed on corrupted backup", async () => {
     await withBackupEnv("searcher_test_restore_fail_", async (env) => {
         const userId = await env.addUser("restoreuser", {
             displayName: "Restore User",
@@ -357,7 +373,7 @@ Deno.test("backup restore: validates before restore and fails closed on corrupte
     });
 });
 
-Deno.test("backup smoke: roundtrip full backup and restore preserves wallpaper files and database", async () => {
+test("backup smoke: roundtrip full backup and restore preserves wallpaper files and database", async () => {
     await withBackupEnv(
         "searcher_test_smoke_",
         async (env) => {
@@ -448,7 +464,7 @@ Deno.test("backup smoke: roundtrip full backup and restore preserves wallpaper f
     );
 });
 
-Deno.test("backup prevalidation: wallpaperPresentations local references must exist and be owned by the user", async () => {
+test("backup prevalidation: wallpaperPresentations local references must exist and be owned by the user", async () => {
     await withBackupEnv("searcher_test_backup_comp_", async (env) => {
         const userAlice = await env.addUser("alice_comp");
         const userBob = await env.addUser("bob_comp");
@@ -503,20 +519,14 @@ Deno.test("backup prevalidation: wallpaperPresentations local references must ex
     });
 });
 
-Deno.test("backup concurrency: concurrent backup and delete produces consistent valid backup and ignores transient .deleting files", async () => {
+test("backup concurrency: concurrent backup and delete produces consistent valid backup and ignores transient .deleting files", async () => {
     await withBackupEnv("searcher_test_backup_concurrent_", async (env) => {
         const userId = await env.addUser("concurrent_user");
         const wp1 = await env.savePng(userId);
         const wp2 = await env.savePng(userId);
 
-        await Deno.writeTextFile(
-            `${env.wallpaperDir}/${wp1}.bin.deleting`,
-            "transient-deleting",
-        );
-        await Deno.writeTextFile(
-            `${env.wallpaperDir}/staging-upload.tmp`,
-            "transient-upload",
-        );
+        await writeFile(`${env.wallpaperDir}/${wp1}.bin.deleting`, "transient-deleting", "utf8");
+        await writeFile(`${env.wallpaperDir}/staging-upload.tmp`, "transient-upload", "utf8");
 
         const [backupZip, deleteResult] = await Promise.all([
             env.systemService.createFullBackupZip(),
@@ -531,7 +541,7 @@ Deno.test("backup concurrency: concurrent backup and delete produces consistent 
     });
 });
 
-Deno.test("legacy backup: accepts old tables, preserves documents and ignores sticky data with warnings", async () => {
+test("legacy backup: accepts old tables, preserves documents and ignores sticky data with warnings", async () => {
     await withBackupEnv("searcher_legacy_backup_", async (env) => {
         const legacyPath = `${env.dir}/legacy.sqlite`;
         const legacyNative = new DatabaseSync(legacyPath);
@@ -580,7 +590,7 @@ Deno.test("legacy backup: accepts old tables, preserves documents and ignores st
                 assets: { wallpapersCount: 0, iconsCount: 0 },
             });
             const zip = patchZip(baseFiles, {
-                "database.sqlite": await Deno.readFile(legacyPath),
+                "database.sqlite": await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
                 "manifest.json": legacyManifest,
             });
             const validation = await env.systemService.validateBackupZip(zip);
@@ -596,7 +606,7 @@ Deno.test("legacy backup: accepts old tables, preserves documents and ignores st
                 "UPDATE __drizzle_migrations SET hash='unknown-release' WHERE id=(SELECT max(id) FROM __drizzle_migrations)",
             );
             const incompatible = patchZip(baseFiles, {
-                "database.sqlite": await Deno.readFile(legacyPath),
+                "database.sqlite": await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
                 "manifest.json": legacyManifest,
             });
             await env.assertValidation(incompatible, false, /迁移版本.*不兼容/);
@@ -645,7 +655,7 @@ Deno.test("legacy backup: accepts old tables, preserves documents and ignores st
     });
 });
 
-Deno.test("system overview and backup count only unified documents", async () => {
+test("system overview and backup count only unified documents", async () => {
     await withBackupEnv("searcher_document_stats_", async (env) => {
         await env.addUser("owner", {
             id: "owner",
@@ -678,7 +688,7 @@ Deno.test("system overview and backup count only unified documents", async () =>
     });
 });
 
-Deno.test("backup restore: serializes with iconService.saveIcon and invalidates icon cache before swap", async () => {
+test("backup restore: serializes with iconService.saveIcon and invalidates icon cache before swap", async () => {
     await withBackupEnv(
         "searcher_test_backup_icon_lock_",
         async (env) => {
@@ -701,11 +711,13 @@ Deno.test("backup restore: serializes with iconService.saveIcon and invalidates 
             );
 
             const events: string[] = [];
-            const origRename = Deno.rename;
+            const { rename: origRename } = await vi.importActual<
+                typeof import("node:fs/promises")
+            >("node:fs/promises");
             const restoreStarted = Promise.withResolvers<void>();
             const releaseRestore = Promise.withResolvers<void>();
             let sawIconSwap = false;
-            Deno.rename = async (oldPath, newPath) => {
+            fsStubs.rename = async (oldPath, newPath) => {
                 if (
                     !sawIconSwap &&
                     String(oldPath) === `${env.dir}/icons` &&
@@ -742,14 +754,14 @@ Deno.test("backup restore: serializes with iconService.saveIcon and invalidates 
                     "icon-saved",
                 ]);
             } finally {
-                Deno.rename = origRename;
+                fsStubs.rename = null;
             }
         },
         { fileDb: true },
     );
 });
 
-Deno.test("backup prevalidation: validates fs-backed document assets presence, size, and rejects extra files", async () => {
+test("backup prevalidation: validates fs-backed document assets presence, size, and rejects extra files", async () => {
     await withBackupEnv(
         "searcher_test_backup_doc_assets_",
         async (env) => {
@@ -827,7 +839,7 @@ Deno.test("backup prevalidation: validates fs-backed document assets presence, s
     );
 });
 
-Deno.test("backup prevalidation: legacy backup with notes table and sqlite: document_assets migrates before validating", async () => {
+test("backup prevalidation: legacy backup with notes table and sqlite: document_assets migrates before validating", async () => {
     await withBackupEnv("searcher_legacy_sqlite_asset_", async (env) => {
         const legacyPath = `${env.dir}/legacy-assets.sqlite`;
         const legacyNative = new DatabaseSync(legacyPath);
@@ -862,7 +874,7 @@ Deno.test("backup prevalidation: legacy backup with notes table and sqlite: docu
             `);
             const baseFiles = await env.backupFiles();
             const zip = patchZip(baseFiles, {
-                "database.sqlite": await Deno.readFile(legacyPath),
+                "database.sqlite": await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
                 "manifest.json": enc({
                     version: "1.0.0",
                     createdAt: 1,
@@ -887,7 +899,7 @@ Deno.test("backup prevalidation: legacy backup with notes table and sqlite: docu
     });
 });
 
-Deno.test("backup export: database remains readable and writable during archive packaging", async () => {
+test("backup export: database remains readable and writable during archive packaging", async () => {
     await withBackupEnv(
         "searcher_test_backup_lock_release_",
         async (env) => {
@@ -1024,20 +1036,14 @@ async function seedDiskAvatarAndAiBlob(env: BackupEnv, userId: string) {
     };
 }
 
-Deno.test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and restores disk & memory stores", async () => {
+test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and restores disk & memory stores", async () => {
     await withBackupEnv(
         "searcher_test_backup_v2_disk_",
         async (env) => {
             const userId = await env.addUser("v2diskuser");
             const seeded = await seedDiskAvatarAndAiBlob(env, userId);
-            await Deno.writeTextFile(
-                `${env.avatarDir}/.tmp-ignored`,
-                "transient",
-            );
-            await Deno.writeTextFile(
-                `${env.aiBlobDir}/.tmp-ignored`,
-                "transient",
-            );
+            await writeFile(`${env.avatarDir}/.tmp-ignored`, "transient", "utf8");
+            await writeFile(`${env.aiBlobDir}/.tmp-ignored`, "transient", "utf8");
 
             const zipBytes = await env.systemService.createFullBackupZip();
             const validation = await env.systemService.validateBackupZip(
@@ -1156,7 +1162,7 @@ Deno.test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and
     );
 });
 
-Deno.test("backup 2.0.0 validation: rejects missing, mismatched, extra, count-mismatch, invalid ref, and oversized avatars/AI blobs", async () => {
+test("backup 2.0.0 validation: rejects missing, mismatched, extra, count-mismatch, invalid ref, and oversized avatars/AI blobs", async () => {
     await withBackupEnv(
         "searcher_test_backup_v2_validate_",
         async (env) => {
@@ -1279,7 +1285,7 @@ Deno.test("backup 2.0.0 validation: rejects missing, mismatched, extra, count-mi
     );
 });
 
-Deno.test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json, and offloads avatars and AI blobs to disk", async () => {
+test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json, and offloads avatars and AI blobs to disk", async () => {
     await withBackupEnv(
         "searcher_test_backup_v1_legacy_",
         async (env) => {
@@ -1383,7 +1389,7 @@ Deno.test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts
                 );
 
                 const baseFiles = await env.backupFiles();
-                const legacyDbBytes = await Deno.readFile(legacyPath);
+                const legacyDbBytes = await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
                 const legacyManifest = enc({
                     version: "1.0.0",
                     createdAt: 1,
@@ -1431,7 +1437,7 @@ Deno.test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts
                     "UPDATE __drizzle_migrations SET hash='unknown-future' WHERE id=(SELECT max(id) FROM __drizzle_migrations)",
                 );
                 const unknownZip = patchZip(baseFiles, {
-                    "database.sqlite": await Deno.readFile(legacyPath),
+                    "database.sqlite": await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
                     "manifest.json": legacyManifest,
                 });
                 await env.assertValidation(
@@ -1523,7 +1529,7 @@ Deno.test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts
     );
 });
 
-Deno.test("backup restore rollback: leaves previous DB, disk dirs, and memory stores untouched with zero orphan files on failure", async () => {
+test("backup restore rollback: leaves previous DB, disk dirs, and memory stores untouched with zero orphan files on failure", async () => {
     await withBackupEnv(
         "searcher_test_backup_rollback_disk_",
         async (env) => {
@@ -1591,8 +1597,7 @@ Deno.test("backup restore rollback: leaves previous DB, disk dirs, and memory st
             );
             assertEquals(await env.settingsStore.get(), originalSettings);
 
-            const topEntries = (await Array.fromAsync(Deno.readDir(env.dir)))
-                .map((e) => e.name);
+            const topEntries = await readdir(env.dir);
             assertEquals(
                 topEntries.some((name) =>
                     name.includes(".searcher-assets-") ||
@@ -1642,7 +1647,7 @@ Deno.test("backup restore rollback: leaves previous DB, disk dirs, and memory st
                 `).run(inlineBytes, inlineBytes);
                 const baseFiles = await env.backupFiles();
                 const v1Zip = fflate.zipSync({
-                    "database.sqlite": await Deno.readFile(legacyPath),
+                    "database.sqlite": await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
                     "assets/system-settings.json": baseFiles[
                         "assets/system-settings.json"
                     ],
@@ -1698,9 +1703,7 @@ Deno.test("backup restore rollback: leaves previous DB, disk dirs, and memory st
                     await env.aiBlobStore.readBytes(seeded.blobRef),
                     seeded.blobBytes,
                 );
-                const topEntries = (await Array.fromAsync(
-                    Deno.readDir(env.dir),
-                )).map((e) => e.name);
+                const topEntries = await readdir(env.dir);
                 assertEquals(
                     topEntries.some((name) =>
                         name.includes(".searcher-assets-") ||
@@ -1762,20 +1765,14 @@ Deno.test("backup restore rollback: leaves previous DB, disk dirs, and memory st
     );
 });
 
-Deno.test("backup export: excludes unregistered .bin files in avatars and ai-blobs and passes validation", async () => {
+test("backup export: excludes unregistered .bin files in avatars and ai-blobs and passes validation", async () => {
     await withBackupEnv(
         "searcher_test_backup_unregistered_bins_",
         async (env) => {
             const userId = await env.addUser("unreg_owner");
             const seeded = await seedDiskAvatarAndAiBlob(env, userId);
-            await Deno.writeFile(
-                `${env.avatarDir}/unregistered-avatar.bin`,
-                new Uint8Array([1, 2, 3, 4]),
-            );
-            await Deno.writeFile(
-                `${env.aiBlobDir}/unregistered-blob.bin`,
-                new Uint8Array([5, 6, 7, 8]),
-            );
+            await writeFile(`${env.avatarDir}/unregistered-avatar.bin`, new Uint8Array([1, 2, 3, 4]));
+            await writeFile(`${env.aiBlobDir}/unregistered-blob.bin`, new Uint8Array([5, 6, 7, 8]));
 
             const zipBytes = await env.systemService.createFullBackupZip();
             const validation = await env.systemService.validateBackupZip(
@@ -1811,7 +1808,7 @@ Deno.test("backup export: excludes unregistered .bin files in avatars and ai-blo
     );
 });
 
-Deno.test("backup restore: clears cached auth sessions immediately on commit and rollback", async () => {
+test("backup restore: clears cached auth sessions immediately on commit and rollback", async () => {
     await withBackupEnv(
         "searcher_test_backup_clear_session_cache_",
         async (env) => {

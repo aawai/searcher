@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import type { DatabaseStore } from "./database.ts";
 import { migrateDatabase } from "./migrate.ts";
@@ -36,7 +37,7 @@ function withUpgradedLegacyDb(fn: (store: DatabaseStore) => Promise<void>) {
     );
 }
 
-Deno.test("notes unification upgrade keeps documents and removes legacy notes data", async () => {
+test("notes unification upgrade keeps documents and removes legacy notes data", async () => {
     await withUpgradedLegacyDb((store) =>
         withNative(store, (native) => {
             assertEquals(
@@ -85,7 +86,7 @@ Deno.test("notes unification upgrade keeps documents and removes legacy notes da
     );
 });
 
-Deno.test("upgraded documents keep FTS sync, accept nullable titles and drop document colors", async () => {
+test("upgraded documents keep FTS sync, accept nullable titles and drop document colors", async () => {
     await withUpgradedLegacyDb((store) =>
         withNative(store, (native) => {
             native.exec(

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertStrictEquals } from "@std/assert";
 import { act, createElement, Fragment } from "react";
 import {
@@ -26,7 +27,7 @@ function makeAccent(r: number, g: number, b: number): WallpaperAccent {
     return deriveWallpaperAccent(makeSample(r, g, b).pixels);
 }
 
-Deno.test("WallpaperAccentCache: cache hit short-circuits sampling and persists once", async () => {
+test("WallpaperAccentCache: cache hit short-circuits sampling and persists once", async () => {
     let sampleCalls = 0;
     let writeCalls = 0;
     const persisted = new Map<string, WallpaperAccent>();
@@ -69,7 +70,7 @@ Deno.test("WallpaperAccentCache: cache hit short-circuits sampling and persists 
     );
 });
 
-Deno.test("WallpaperAccentCache: bounded LRU evicts least recently used entry", async () => {
+test("WallpaperAccentCache: bounded LRU evicts least recently used entry", async () => {
     const sampled: string[] = [];
     const cache = new WallpaperAccentCache({
         maxEntries: 2,
@@ -104,7 +105,7 @@ Deno.test("WallpaperAccentCache: bounded LRU evicts least recently used entry", 
     ]);
 });
 
-Deno.test("WallpaperAccentCache: deduplicates concurrent in-flight loads and clears failed entries", async () => {
+test("WallpaperAccentCache: deduplicates concurrent in-flight loads and clears failed entries", async () => {
     let sampleCalls = 0;
     const deferred = Promise.withResolvers<WallpaperSample | null>();
     const cache = new WallpaperAccentCache({
@@ -135,7 +136,7 @@ Deno.test("WallpaperAccentCache: deduplicates concurrent in-flight loads and cle
     assertEquals(retry !== null, true);
 });
 
-Deno.test("WallpaperAccentCache: clear() prevents stale in-flight write-back", async () => {
+test("WallpaperAccentCache: clear() prevents stale in-flight write-back", async () => {
     const deferred = Promise.withResolvers<WallpaperSample | null>();
     let writes = 0;
     const cache = new WallpaperAccentCache({
@@ -157,7 +158,7 @@ Deno.test("WallpaperAccentCache: clear() prevents stale in-flight write-back", a
     assertEquals(cache.get("https://example.com/stale.png"), null);
 });
 
-Deno.test("useWallpaperAccent: short-circuits effect on cache hit and dedupes simultaneous callers", async () => {
+test("useWallpaperAccent: short-circuits effect on cache hit and dedupes simultaneous callers", async () => {
     const origImage = globalThis.Image;
     const origStorage = globalThis.localStorage;
     const origCreateElement = globalThis.document?.createElement;

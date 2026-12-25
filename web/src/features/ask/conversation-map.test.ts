@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { AiMessageDto } from "./types.ts";
 import {
@@ -31,7 +32,7 @@ function makeMsg(
     };
 }
 
-Deno.test("buildConversationMapTurns: pairs user turns with assistant status and strips referenced note blocks", () => {
+test("buildConversationMapTurns: pairs user turns with assistant status and strips referenced note blocks", () => {
     const refContent = buildReferencedNotesMessage(
         [{ title: "架构笔记", body: "长正文内容", rawBody: "长正文内容" }],
         "请总结这份架构方案\n第二行细节",
@@ -82,7 +83,7 @@ Deno.test("buildConversationMapTurns: pairs user turns with assistant status and
     assertEquals(turns[2].status, null);
 });
 
-Deno.test("buildConversationMapTurns: reports branch count and active index from sibling messages", () => {
+test("buildConversationMapTurns: reports branch count and active index from sibling messages", () => {
     const u1 = makeMsg("u1", "user", "问题一", { createdAt: 100 });
     const a1v1 = makeMsg("a1-v1", "assistant", "回答一 v1", {
         parentMessageId: "u1",
@@ -101,7 +102,7 @@ Deno.test("buildConversationMapTurns: reports branch count and active index from
     assertEquals(turns[0].branchIndex, 2);
 });
 
-Deno.test("resolveActiveTurnId: attributes multi-screen answers to the last turn above baseline", () => {
+test("resolveActiveTurnId: attributes multi-screen answers to the last turn above baseline", () => {
     const positions = [
         { id: "u1", top: -1800 },
         { id: "u2", top: -640 },

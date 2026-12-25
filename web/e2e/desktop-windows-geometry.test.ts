@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type {
     BrowserContext,
@@ -25,7 +27,7 @@ import {
     workArea,
 } from "./helpers/window-geometry.ts";
 
-Deno.test("desktop windows geometry contracts", async (t) => {
+test("desktop windows geometry contracts", async () => {
     await using harness = await openE2eHarness();
 
     const withUser = async <T>(
@@ -47,7 +49,7 @@ Deno.test("desktop windows geometry contracts", async (t) => {
         return await fn(session.page, session.context);
     };
 
-    await t.step(
+    await runE2eStep(
         "窗口键盘操作可移动、取消，并调整所选边，且外观设置控件布局完整",
         () =>
             withUser("dwg_step_1", "/settings/appearance", async (page) => {
@@ -153,7 +155,7 @@ Deno.test("desktop windows geometry contracts", async (t) => {
             }),
     );
 
-    await t.step("粗指针可通过窗口菜单拖动调整尺寸并取消或完成", () =>
+    await runE2eStep("粗指针可通过窗口菜单拖动调整尺寸并取消或完成", () =>
         withUser(
             "dwg_step_2",
             "/settings/appearance",
@@ -250,7 +252,7 @@ Deno.test("desktop windows geometry contracts", async (t) => {
             { contextOptions: { ...DESKTOP, hasTouch: true, isMobile: true } },
         ));
 
-    await t.step(
+    await runE2eStep(
         "窗口位置预设：居中、左右半屏与默认大小避开任务栏并成为记忆位置",
         () =>
             withUser("dwg_step_3", "/settings/appearance", async (page) => {
@@ -349,7 +351,7 @@ Deno.test("desktop windows geometry contracts", async (t) => {
             }),
     );
 
-    await t.step(
+    await runE2eStep(
         "双栏 Vibrancy 窗口标题栏与内容区接缝无 1px 透底缝隙",
         () =>
             withUser(
@@ -554,7 +556,7 @@ Deno.test("desktop windows geometry contracts", async (t) => {
             ),
     );
 
-    await t.step(
+    await runE2eStep(
         "窗口浮岛几何契约、标题栏侧栏开关稳定性及窄窗/全屏退化",
         () =>
             withUser(

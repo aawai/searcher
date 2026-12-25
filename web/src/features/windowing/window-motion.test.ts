@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     computeOriginMorph,
@@ -12,7 +13,7 @@ import {
     runPresetFlipAnimation,
 } from "./window-motion.ts";
 
-Deno.test("computePresetFlip & runPresetFlipAnimation: computes GPU-only FLIP transform and skips under reduced motion", () => {
+test("computePresetFlip & runPresetFlipAnimation: computes GPU-only FLIP transform and skips under reduced motion", () => {
     const from = { x: 100, y: 80, width: 600, height: 400 };
     const to = { x: 20, y: 60, width: 1200, height: 800 };
 
@@ -51,7 +52,7 @@ Deno.test("computePresetFlip & runPresetFlipAnimation: computes GPU-only FLIP tr
     );
 });
 
-Deno.test("computeOriginMorph, runOriginEnterAnimation, and runOriginExitAnimation handle clamping, interruption, and reduced motion", () => {
+test("computeOriginMorph, runOriginEnterAnimation, and runOriginExitAnimation handle clamping, interruption, and reduced motion", () => {
     const dockIcon = { x: 680, y: 840, width: 40, height: 40 };
     const target = { x: 240, y: 100, width: 960, height: 700 };
 
@@ -122,7 +123,7 @@ Deno.test("computeOriginMorph, runOriginEnterAnimation, and runOriginExitAnimati
     assertEquals(calls[2].keyframes[1].opacity, 0);
 });
 
-Deno.test("rectFromElement handles null, zero-sized, and valid viewport rects", () => {
+test("rectFromElement handles null, zero-sized, and valid viewport rects", () => {
     assertEquals(rectFromElement(null), null);
     assertEquals(rectFromElement(undefined), null);
     const collapsed = {
@@ -139,7 +140,7 @@ Deno.test("rectFromElement handles null, zero-sized, and valid viewport rects", 
     assertEquals(rectFromElement(valid), { x: 12, y: 24, width: 120, height: 36 });
 });
 
-Deno.test("resolveExitOriginRect: resolves minimize, close, and background-switch exit targets", () => {
+test("resolveExitOriginRect: resolves minimize, close, and background-switch exit targets", () => {
     const dockOrigin = { x: 680, y: 840, width: 40, height: 40 };
     const customOrigin = { x: 80, y: 320, width: 240, height: 64 };
 

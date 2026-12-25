@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import {
     decodeUtf8TextBytes,
@@ -5,7 +6,7 @@ import {
     validateAttachmentFile,
 } from "./attachment-utils.ts";
 
-Deno.test("attachment-utils: validates vision capability, size caps, code/text files, and 4-file limit", () => {
+test("attachment-utils: validates vision capability, size caps, code/text files, and 4-file limit", () => {
     const img = new File(["dummy content"], "test.png", { type: "image/png" });
     const jpgLegacy = new File(["dummy"], "photo.jpg", { type: "image/jpg" });
     const emptyMimeImg = new File(["dummy"], "SCREENSHOT.PNG", { type: "" });
@@ -86,7 +87,7 @@ Deno.test("attachment-utils: validates vision capability, size caps, code/text f
     }
 });
 
-Deno.test("attachment-utils: decodeUtf8TextBytes accepts UTF-8 code/BOM and rejects binary or non-UTF-8 payloads", () => {
+test("attachment-utils: decodeUtf8TextBytes accepts UTF-8 code/BOM and rejects binary or non-UTF-8 payloads", () => {
     const encoder = new TextEncoder();
     assertEquals(
         decodeUtf8TextBytes(

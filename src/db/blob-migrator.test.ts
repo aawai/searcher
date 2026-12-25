@@ -1,7 +1,10 @@
+import { isNotFoundError, makeTempDir } from "@internal/fs/runtime.ts";
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { test } from "vitest";
 import { Buffer } from "node:buffer";
 import { assertEquals, assertExists, assertRejects } from "@std/assert";
 import { eq } from "drizzle-orm";
-import { join } from "@std/path";
+import { join } from "node:path";
 import { migrate } from "drizzle-orm/sqlite-proxy/migrator";
 import { openDatabase } from "./database.ts";
 import { migrateDatabase } from "./migrate.ts";
@@ -28,15 +31,15 @@ function makeDeterministicBytes(size: number, seed: number): Uint8Array {
 
 async function fileSizeOrZero(path: string): Promise<number> {
     try {
-        return (await Deno.stat(path)).size;
+        return (await stat(path)).size;
     } catch (error) {
-        if (error instanceof Deno.errors.NotFound) return 0;
+        if (isNotFoundError(error)) return 0;
         throw error;
     }
 }
 
-Deno.test("drizzle 0057 upgrades populated pre-0057 user_avatars and ai_blobs rows and enforces CHECKs", async () => {
-    const dir = await Deno.makeTempDir({ prefix: "searcher_0057_upgrade_" });
+test("drizzle 0057 upgrades populated pre-0057 user_avatars and ai_blobs rows and enforces CHECKs", async () => {
+    const dir = await makeTempDir({ prefix: "searcher_0057_upgrade_" });
     const dbPath = join(dir, "searcher.sqlite");
     const store = openDatabase(dbPath);
     const origBytes = makeDeterministicBytes(64, 0x11);
@@ -49,21 +52,18 @@ Deno.test("drizzle 0057 upgrades populated pre-0057 user_avatars and ai_blobs ro
     try {
         // Apply migrations 0000..0056 only by staging a temporary migrations folder.
         const preMigDir = join(dir, "migrations-pre-0057");
-        await Deno.mkdir(join(preMigDir, "meta"), { recursive: true });
+        await mkdir(join(preMigDir, "meta"), { recursive: true });
         const journal = JSON.parse(
-            await Deno.readTextFile("./drizzle/meta/_journal.json"),
+            await readFile("./drizzle/meta/_journal.json", "utf8"),
         ) as {
             version: string;
             dialect: string;
             entries: Array<{ idx: number; tag: string }>;
         };
         const preEntries = journal.entries.filter((e) => e.idx < 57);
-        await Deno.writeTextFile(
-            join(preMigDir, "meta", "_journal.json"),
-            JSON.stringify({ ...journal, entries: preEntries }),
-        );
+        await writeFile(join(preMigDir, "meta", "_journal.json"), JSON.stringify({ ...journal, entries: preEntries }), "utf8");
         for (const entry of preEntries) {
-            await Deno.copyFile(
+            await copyFile(
                 join("./drizzle", `${entry.tag}.sql`),
                 join(preMigDir, `${entry.tag}.sql`),
             );
@@ -175,12 +175,12 @@ Deno.test("drizzle 0057 upgrades populated pre-0057 user_avatars and ai_blobs ro
         );
     } finally {
         await store.close();
-        await Deno.remove(dir, { recursive: true }).catch(() => {});
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
 });
 
-Deno.test("migrateInlineBlobsToDisk supports partial crash recovery and idempotent re-runs", async () => {
-    const dir = await Deno.makeTempDir({ prefix: "searcher_blob_resume_" });
+test("migrateInlineBlobsToDisk supports partial crash recovery and idempotent re-runs", async () => {
+    const dir = await makeTempDir({ prefix: "searcher_blob_resume_" });
     const dbPath = join(dir, "searcher.sqlite");
     const store = openDatabase(dbPath);
     const avatarStore = new AvatarAssetStore(join(dir, "avatars"));
@@ -286,12 +286,12 @@ Deno.test("migrateInlineBlobsToDisk supports partial crash recovery and idempote
         assertEquals(second.vacuumSkippedReason, "nothing_freed");
     } finally {
         await store.close();
-        await Deno.remove(dir, { recursive: true }).catch(() => {});
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
 });
 
-Deno.test("migrateInlineBlobsToDisk VACUUMs and shrinks SQLite file when freed bytes exceed 5 MiB", async () => {
-    const dir = await Deno.makeTempDir({ prefix: "searcher_blob_vacuum_" });
+test("migrateInlineBlobsToDisk VACUUMs and shrinks SQLite file when freed bytes exceed 5 MiB", async () => {
+    const dir = await makeTempDir({ prefix: "searcher_blob_vacuum_" });
     const dbPath = join(dir, "searcher.sqlite");
     const store = openDatabase(dbPath);
     const avatarStore = new AvatarAssetStore(join(dir, "avatars"));
@@ -353,12 +353,12 @@ Deno.test("migrateInlineBlobsToDisk VACUUMs and shrinks SQLite file when freed b
         );
     } finally {
         await store.close();
-        await Deno.remove(dir, { recursive: true }).catch(() => {});
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
 });
 
-Deno.test("migrateInlineBlobsToDisk degrades cleanly to checkpoint on insufficient disk space or statfs throw", async () => {
-    const dir = await Deno.makeTempDir({ prefix: "searcher_blob_guard_" });
+test("migrateInlineBlobsToDisk degrades cleanly to checkpoint on insufficient disk space or statfs throw", async () => {
+    const dir = await makeTempDir({ prefix: "searcher_blob_guard_" });
     const dbPath = join(dir, "searcher.sqlite");
     const store = openDatabase(dbPath);
     const avatarStore = new AvatarAssetStore(join(dir, "avatars"));
@@ -389,12 +389,12 @@ Deno.test("migrateInlineBlobsToDisk degrades cleanly to checkpoint on insufficie
         assertEquals(statfsError.vacuumSkippedReason, "statfs_failed");
     } finally {
         await store.close();
-        await Deno.remove(dir, { recursive: true }).catch(() => {});
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
 });
 
-Deno.test("migrateInlineBlobsToDisk skips disk write errors and keeps inline data intact", async () => {
-    const dir = await Deno.makeTempDir({ prefix: "searcher_blob_sha_" });
+test("migrateInlineBlobsToDisk skips disk write errors and keeps inline data intact", async () => {
+    const dir = await makeTempDir({ prefix: "searcher_blob_sha_" });
     const dbPath = join(dir, "searcher.sqlite");
     const store = openDatabase(dbPath);
     const avatarStore = new AvatarAssetStore(join(dir, "avatars"));
@@ -454,6 +454,6 @@ Deno.test("migrateInlineBlobsToDisk skips disk write errors and keeps inline dat
         assertEquals(row.data, dataUrl);
     } finally {
         await store.close();
-        await Deno.remove(dir, { recursive: true }).catch(() => {});
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
 });

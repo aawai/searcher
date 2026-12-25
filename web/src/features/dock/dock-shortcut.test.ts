@@ -1,10 +1,11 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     canTriggerDockFocusShortcut,
     resolveDockRouteFlags,
 } from "./dock-shortcut.ts";
 
-Deno.test("resolveDockRouteFlags: mounts dock on home, AI, and all window pages", () => {
+test("resolveDockRouteFlags: mounts dock on home, AI, and all window pages", () => {
     for (
         const pathname of [
             "/",
@@ -44,7 +45,7 @@ Deno.test("resolveDockRouteFlags: mounts dock on home, AI, and all window pages"
     }
 });
 
-Deno.test("canTriggerDockFocusShortcut: enables Mod+. on every mounted dock route including settings, account, and trash", () => {
+test("canTriggerDockFocusShortcut: enables Mod+. on every mounted dock route including settings, account, and trash", () => {
     const base = {
         hasUser: true,
         suppressed: false,

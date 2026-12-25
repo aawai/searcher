@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertNotEquals, assertRejects } from "@std/assert";
 import { CryptoVault, vault } from "./vault.ts";
 
@@ -9,21 +10,21 @@ async function withEnv(
 ) {
     const saved = new Map<string, string | undefined>();
     for (const [key, value] of Object.entries(overrides)) {
-        saved.set(key, Deno.env.get(key));
-        if (value === undefined) Deno.env.delete(key);
-        else Deno.env.set(key, value);
+        saved.set(key, process.env[key]);
+        if (value === undefined) (delete process.env[key]);
+        else (process.env[key] = value);
     }
     try {
         await fn();
     } finally {
         for (const [key, orig] of saved) {
-            if (orig === undefined) Deno.env.delete(key);
-            else Deno.env.set(key, orig);
+            if (orig === undefined) (delete process.env[key]);
+            else (process.env[key] = orig);
         }
     }
 }
 
-Deno.test("CryptoVault: passwords.hash 与 passwords.verify 正确验证与防碰撞", async () => {
+test("CryptoVault: passwords.hash 与 passwords.verify 正确验证与防碰撞", async () => {
     const customVault = new CryptoVault({ masterKey: TEST_MASTER_KEY });
     const plain = "mySecretPassword#2026";
     const hash1 = await customVault.passwords.hash(plain);
@@ -53,7 +54,7 @@ Deno.test("CryptoVault: passwords.hash 与 passwords.verify 正确验证与防�
     }
 });
 
-Deno.test("CryptoVault: fields.encrypt 与 fields.decrypt 保证加解密正确性与 UTF-8 支持", async () => {
+test("CryptoVault: fields.encrypt 与 fields.decrypt 保证加解密正确性与 UTF-8 支持", async () => {
     const customVault = new CryptoVault({ masterKey: TEST_MASTER_KEY });
     const secretText =
         "用户敏感信息：身份证 110101199003072345 📱+86-13800138000 🚀";
@@ -65,7 +66,7 @@ Deno.test("CryptoVault: fields.encrypt 与 fields.decrypt 保证加解密正确�
     assertEquals(await customVault.fields.decrypt(cipher2), secretText);
 });
 
-Deno.test("CryptoVault: fields.decrypt 拒绝篡改密文与非法格式", async () => {
+test("CryptoVault: fields.decrypt 拒绝篡改密文与非法格式", async () => {
     const customVault = new CryptoVault({ masterKey: TEST_MASTER_KEY });
     const { cipher } = await customVault.fields.encrypt("confidential-data");
     const parts = cipher.split(":");
@@ -87,7 +88,7 @@ Deno.test("CryptoVault: fields.decrypt 拒绝篡改密文与非法格式", async
     );
 });
 
-Deno.test("CryptoVault: fields.blindIndex 提供确定性索引供可搜索加密查询与独立密钥缓存隔离", async () => {
+test("CryptoVault: fields.blindIndex 提供确定性索引供可搜索加密查询与独立密钥缓存隔离", async () => {
     const customVault = new CryptoVault({ masterKey: TEST_MASTER_KEY });
     const email = "alice@example.com";
 
@@ -103,12 +104,12 @@ Deno.test("CryptoVault: fields.blindIndex 提供确定性索引供可搜索加�
     assertEquals(await customVault.fields.decrypt(result.cipher), email);
 });
 
-Deno.test("CryptoVault: HMAC 盲索引密钥与 AES 密钥在环境变量动态切换时互不污染", async () => {
+test("CryptoVault: HMAC 盲索引密钥与 AES 密钥在环境变量动态切换时互不污染", async () => {
     await withEnv({ APP_KEY: "key-A" }, async () => {
         await vault.fields.encrypt("test-data");
-        Deno.env.set("APP_KEY", "key-B");
+        (process.env["APP_KEY"] = "key-B");
         const indexB = await vault.fields.blindIndex("alice@example.com");
-        Deno.env.set("APP_KEY", "key-A");
+        (process.env["APP_KEY"] = "key-A");
         const indexA = await vault.fields.blindIndex("alice@example.com");
 
         assertNotEquals(indexA, indexB);
@@ -120,7 +121,7 @@ Deno.test("CryptoVault: HMAC 盲索引密钥与 AES 密钥在环境变量动态�
     });
 });
 
-Deno.test("CryptoVault: 默认从 APP_KEY 环境变量解析 masterKey 并支持开箱即用单例", async () => {
+test("CryptoVault: 默认从 APP_KEY 环境变量解析 masterKey 并支持开箱即用单例", async () => {
     await withEnv({ APP_KEY: "env-provided-app-key-987654" }, async () => {
         const plain = "auto-env-secret";
         const { cipher } = await vault.fields.encrypt(plain);
@@ -128,7 +129,7 @@ Deno.test("CryptoVault: 默认从 APP_KEY 环境变量解析 masterKey 并支持
     });
 });
 
-Deno.test("CryptoVault: 缺少 APP_KEY/APP_SECRET 且未显式指定 masterKey 时抛错（拒绝回退到 JWT_SECRET）", async () => {
+test("CryptoVault: 缺少 APP_KEY/APP_SECRET 且未显式指定 masterKey 时抛错（拒绝回退到 JWT_SECRET）", async () => {
     await withEnv(
         {
             APP_KEY: undefined,
@@ -145,7 +146,7 @@ Deno.test("CryptoVault: 缺少 APP_KEY/APP_SECRET 且未显式指定 masterKey �
     );
 });
 
-Deno.test("CryptoVault: 拒绝非规范迭代次数及超限密码记录", async () => {
+test("CryptoVault: 拒绝非规范迭代次数及超限密码记录", async () => {
     const customVault = new CryptoVault({ passwordIterations: 1000 });
     const hash = await customVault.passwords.hash("password");
     assertEquals(

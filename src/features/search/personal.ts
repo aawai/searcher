@@ -7,10 +7,16 @@ import type { DocumentsService } from "../documents/service.ts";
  * DatabaseStore.run call, one after the other: store.run holds the queue, so they must not nest.
  */
 export class PersonalSearchService {
+    private readonly documents: DocumentsService;
+    private readonly apps: BookmarksService;
+
     constructor(
-        private readonly documents: DocumentsService,
-        private readonly apps: BookmarksService,
-    ) {}
+        documents: DocumentsService,
+        apps: BookmarksService,
+    ) {
+        this.documents = documents;
+        this.apps = apps;
+    }
 
     async search(
         userId: string,

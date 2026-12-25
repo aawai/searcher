@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import {
     checkSuites,
     expandExecutionShards,
@@ -8,12 +10,15 @@ import { parseRunOptions } from "./options.ts";
 import { collectAffectedPaths } from "./affected.ts";
 import { summarizeJunit, triageAdvice } from "./junit-summary.ts";
 
-// Deliberately delegates scheduling, checking and reporting to Deno test.
-const options = parseRunOptions(Deno.args, Deno.env.get("E2E_TIMEOUT_MS"));
+// Build runs on Node/Vite; Playwright E2E test files run on Vitest.
+const options = parseRunOptions(
+    process.argv.slice(2),
+    process.env.E2E_TIMEOUT_MS,
+);
 await checkSuites();
 if (options.kind === "check") {
     console.log(`E2E manifest covers ${suiteFiles("full").length} files.`);
-    Deno.exit(0);
+    process.exit(0);
 }
 const { suite, parallel, failFast, timeoutMs } = options;
 const changes = suite === "affected"
@@ -39,15 +44,13 @@ if (selection && changes && shards) {
         "Affected is local diagnostic guidance; current-revision CI coverage can satisfy the full gate without repeating local full.",
     );
 }
-const jobs = Deno.env.get("DENO_JOBS") ?? "4";
-const reportDir = Deno.env.get("E2E_REPORT_DIR") ??
+const jobs = process.env.E2E_JOBS ?? process.env.DENO_JOBS ?? "4";
+const reportDir = process.env.E2E_REPORT_DIR ??
     `artifacts/e2e/${suite}-${Date.now()}-${crypto.randomUUID()}`;
-await Deno.mkdir(reportDir, { recursive: true });
+await mkdir(reportDir, { recursive: true });
 const junit = `${reportDir}/junit.xml`;
 // Never mistake a previous successful report for this invocation's result.
-await Deno.remove(junit).catch((error: unknown) => {
-    if (!(error instanceof Deno.errors.NotFound)) throw error;
-});
+await rm(junit, { force: true });
 const started = performance.now();
 const timings: Record<string, number | string | boolean | string[] | null> = {
     suite,
@@ -70,42 +73,49 @@ const timings: Record<string, number | string | boolean | string[] | null> = {
         : {}),
 };
 
-async function run(phase: string, args: string[]): Promise<number> {
+async function run(
+    phase: string,
+    cmd: string,
+    args: string[],
+): Promise<number> {
     const start = performance.now();
-    const child = new Deno.Command(Deno.execPath(), {
-        args,
+    const child = spawn(cmd, args, {
         env: phase === "test"
             ? {
+                ...process.env,
                 NODE_ENV: "test",
                 E2E_REPORT_DIR: reportDir,
-                DENO_JOBS: jobs,
+                E2E_JOBS: jobs,
                 ...(timeoutMs === null
                     ? {}
                     : { E2E_TIMEOUT_MS: String(timeoutMs) }),
             }
-            : {},
-        stdin: "inherit",
-        stdout: "inherit",
-        stderr: "inherit",
-    }).spawn();
-    const forward = (signal: "SIGINT" | "SIGTERM") => () => {
+            : { ...process.env },
+        stdio: "inherit",
+    });
+    const forward = (signal: NodeJS.Signals) => () => {
         try {
             child.kill(signal);
-        } catch (error) {
-            if (!(error instanceof Deno.errors.NotFound)) throw error;
+        } catch {
+            // Child process may have already exited.
         }
     };
     const interrupt = forward("SIGINT");
     const terminate = forward("SIGTERM");
-    Deno.addSignalListener("SIGINT", interrupt);
-    Deno.addSignalListener("SIGTERM", terminate);
+    process.on("SIGINT", interrupt);
+    process.on("SIGTERM", terminate);
     try {
-        const status = await child.status;
-        timings[`${phase}ExitCode`] = status.code;
-        return status.code;
+        const code = await new Promise<number>((resolve, reject) => {
+            child.once("error", reject);
+            child.once("close", (exitCode, signal) => {
+                resolve(exitCode ?? (signal ? 1 : 0));
+            });
+        });
+        timings[`${phase}ExitCode`] = code;
+        return code;
     } finally {
-        Deno.removeSignalListener("SIGINT", interrupt);
-        Deno.removeSignalListener("SIGTERM", terminate);
+        process.off("SIGINT", interrupt);
+        process.off("SIGTERM", terminate);
         timings[`${phase}Seconds`] = (performance.now() - start) / 1000;
     }
 }
@@ -139,12 +149,12 @@ try {
         if (options.skipBuild) {
             timings.buildSkipped = true;
             timings.buildSeconds = 0;
-            const distIndex = await Deno.stat("web/dist/index.html").catch(
+            const distIndex = await stat("web/dist/index.html").catch(
                 () => null,
             );
-            if (!distIndex?.isFile) {
+            if (!distIndex?.isFile()) {
                 console.error(
-                    '--skip-build requires an existing web/dist/index.html build. Run "deno task build" or "deno task check:bundle" first.',
+                    '--skip-build requires an existing web/dist/index.html build. Run "pnpm run build" or "pnpm run check:bundle" first.',
                 );
                 timings.buildExitCode = 1;
                 code = 1;
@@ -153,21 +163,28 @@ try {
                 code = 0;
             }
         } else {
-            code = await run("build", ["task", "build"]);
+            code = await run("build", "pnpm", ["run", "build"]);
         }
         if (code === 0) {
-            code = await run("test", [
-                "test",
-                "-A",
-                ...(parallel ? ["--parallel"] : []),
-                ...(failFast ? ["--fail-fast"] : []),
-                `--junit-path=${junit}`,
+            code = await run("test", "pnpm", [
+                "exec",
+                "vitest",
+                "run",
+                "--project",
+                "e2e",
+                "--reporter=default",
+                "--reporter=junit",
+                `--outputFile.junit=${junit}`,
+                ...(parallel
+                    ? ["--fileParallelism", `--maxWorkers=${jobs}`]
+                    : ["--no-file-parallelism"]),
+                ...(failFast ? ["--bail", "1"] : []),
                 ...files,
             ]);
             // A successful run without its promised report is an acceptance failure.
-            if (code === 0 && !(await Deno.stat(junit)).isFile) code = 1;
+            if (code === 0 && !(await stat(junit)).isFile()) code = 1;
             if (code !== 0) {
-                const report = await Deno.readTextFile(junit).catch(() => "");
+                const report = await readFile(junit, "utf8").catch(() => "");
                 const summary = summarizeJunit(report, timeoutMs);
                 timings.failedCases = summary.failed;
                 timings.timeoutLikeFailures = summary.timeoutLike;
@@ -181,10 +198,11 @@ try {
     }
 } finally {
     timings.wallSeconds = (performance.now() - started) / 1000;
-    await Deno.writeTextFile(
+    await writeFile(
         `${reportDir}/timings.json`,
         JSON.stringify(timings, null, 2),
+        "utf8",
     );
     console.log(`E2E reports: ${reportDir}`);
 }
-Deno.exit(code);
+process.exit(code);

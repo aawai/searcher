@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import { withUi } from "../ui/test-helpers.ts";
 import { InlineRenameInput } from "./InlineRenameInput.tsx";
 
-Deno.test("InlineRenameInput: Enter commits trimmed value and Escape cancels without blur commit", () =>
+test("InlineRenameInput: Enter commits trimmed value and Escape cancels without blur commit", () =>
     withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const committed: string[] = [];
         let canceled = 0;
@@ -35,7 +36,7 @@ Deno.test("InlineRenameInput: Enter commits trimmed value and Escape cancels wit
         assertEquals(committed.length, 0);
     }));
 
-Deno.test("InlineRenameInput: IME composition ignores Enter and empty value announces alert", () =>
+test("InlineRenameInput: IME composition ignores Enter and empty value announces alert", () =>
     withUi(async ({ env, host, render, actFlush, keyDown, mustQuery }, ui) => {
         const committed: string[] = [];
 
@@ -78,7 +79,7 @@ Deno.test("InlineRenameInput: IME composition ignores Enter and empty value anno
         assertExists(host.querySelector('[role="alert"]'));
     }));
 
-Deno.test("InlineRenameInput: whitespace-padded unchanged value cancels without calling onCommit", () =>
+test("InlineRenameInput: whitespace-padded unchanged value cancels without calling onCommit", () =>
     withUi(async ({ env, host, render, actFlush, keyDown, mustQuery }, ui) => {
         const committed: string[] = [];
         let canceled = 0;

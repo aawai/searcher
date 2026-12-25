@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     calculateDesktopLayout,
@@ -11,7 +12,7 @@ const folder = (id: string, large = true): DesktopFootprint => ({
     rows: large ? 2 : 1,
 });
 
-Deno.test("large folder leaves its second-row neighbors available to apps", () => {
+test("large folder leaves its second-row neighbors available to apps", () => {
     const layout = calculateDesktopLayout([
         folder("LF"),
         ..."ABCDEFGHIJKL".split("").map(app),
@@ -28,7 +29,7 @@ Deno.test("large folder leaves its second-row neighbors available to apps", () =
     assertEquals(layout.find((item) => item.id === "I")?.col, 2);
 });
 
-Deno.test("mixed folders fit without overlap, overflow or persistent holes after resizing", () => {
+test("mixed folders fit without overlap, overflow or persistent holes after resizing", () => {
     const items = [
         app("A"),
         folder("SF", false),

@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { insertTestUser, withTestStore } from "../../testing/helpers.ts";
 import { AuditService } from "./service.ts";
 
-Deno.test("AuditService: sanitizes sensitive fields like passwords, tokens, note contents", () => {
+test("AuditService: sanitizes sensitive fields like passwords, tokens, note contents", () => {
     const sanitized = AuditService.sanitizeMetadata({
         username: "bob",
         password: "supersecretpassword",
@@ -38,7 +39,7 @@ Deno.test("AuditService: sanitizes sensitive fields like passwords, tokens, note
     assertEquals(nested?.okField, "allowed");
 });
 
-Deno.test("AuditService: logs and retrieves audit records", async () => {
+test("AuditService: logs and retrieves audit records", async () => {
     await withTestStore(async (store) => {
         const audit = new AuditService({ store, now: () => 1000000 });
         const id = await audit.log({
@@ -57,7 +58,7 @@ Deno.test("AuditService: logs and retrieves audit records", async () => {
     });
 });
 
-Deno.test("AuditService: log persists metadata without secrets", async () => {
+test("AuditService: log persists metadata without secrets", async () => {
     await withTestStore(async (store) => {
         const audit = new AuditService({ store, now: () => 1000000 });
         await audit.log({
@@ -78,7 +79,7 @@ Deno.test("AuditService: log persists metadata without secrets", async () => {
     });
 });
 
-Deno.test("AuditService: resolves actor display info, supports category filter and escaped keyword search", async () => {
+test("AuditService: resolves actor display info, supports category filter and escaped keyword search", async () => {
     await withTestStore(async (store) => {
         let currentTime = 2000000;
         const audit = new AuditService({ store, now: () => ++currentTime });

@@ -1,3 +1,5 @@
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { STATUS_CODE } from "@std/http";
 import * as fflate from "fflate";
@@ -31,12 +33,12 @@ function zipForm(bytes: Uint8Array, name = "backup.zip"): FormData {
     return form;
 }
 
-Deno.test("system routes: permissions, overview, settings, config export/import, backup/restore", async () => {
-    Deno.env.set("DATABASE_PATH", ":memory:");
+test("system routes: permissions, overview, settings, config export/import, backup/restore", async () => {
+    (process.env["DATABASE_PATH"] = ":memory:");
     await withTempDir("system_test_", async (dir) => {
         const wallpaperDir = `${dir}/wallpapers`;
         const iconDir = `${dir}/icons`;
-        await Deno.mkdir(iconDir, { recursive: true });
+        await mkdir(iconDir, { recursive: true });
         const wallpaper = new WallpaperService(wallpaperDir);
         const icons = new WebAppIconService(iconDir);
 
@@ -127,10 +129,7 @@ Deno.test("system routes: permissions, overview, settings, config export/import,
                 adminId,
                 PNG_HEADER,
             );
-            await Deno.writeTextFile(
-                `${iconDir}/original.png`,
-                "original-icon",
-            );
+            await writeFile(`${iconDir}/original.png`, "original-icon", "utf8");
             const setAdminTheme = (theme: string) =>
                 ctx.request("/api/preferences", {
                     method: "PATCH",
@@ -151,13 +150,10 @@ Deno.test("system routes: permissions, overview, settings, config export/import,
 
             const mutatedPng = new Uint8Array(PNG_HEADER);
             mutatedPng[mutatedPng.length - 1] = 0x0e;
-            await Deno.writeFile(
-                `${wallpaperDir}/${originalWallpaper.id}.bin`,
-                mutatedPng,
-            );
-            await Deno.writeTextFile(`${iconDir}/original.png`, "mutated-icon");
-            await Deno.writeTextFile(`${wallpaperDir}/stale.bin`, "stale");
-            await Deno.writeTextFile(`${iconDir}/stale.png`, "stale");
+            await writeFile(`${wallpaperDir}/${originalWallpaper.id}.bin`, mutatedPng);
+            await writeFile(`${iconDir}/original.png`, "mutated-icon", "utf8");
+            await writeFile(`${wallpaperDir}/stale.bin`, "stale", "utf8");
+            await writeFile(`${iconDir}/stale.png`, "stale", "utf8");
             assertEquals((await setAdminTheme("dark")).status, STATUS_CODE.OK);
             assertEquals(
                 (await ctx.request("/api/admin/system/settings", {
@@ -211,25 +207,21 @@ Deno.test("system routes: permissions, overview, settings, config export/import,
             assertEquals(restored.snapshotCreated, true);
             assertEquals(restored.warnings, []);
             assertEquals(
-                await Deno.readFile(
-                    `${wallpaperDir}/${originalWallpaper.id}.bin`,
-                ),
+                await readFile(`${wallpaperDir}/${originalWallpaper.id}.bin`).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
                 PNG_HEADER,
             );
             assertEquals(
-                await Deno.readTextFile(`${iconDir}/original.png`),
+                await readFile(`${iconDir}/original.png`, "utf8"),
                 "original-icon",
             );
             assertEquals(
-                (await Array.fromAsync(Deno.readDir(wallpaperDir))).some((e) =>
-                    e.name === "stale.bin"
+                (await readdir(wallpaperDir)).some((name) =>
+                    name === "stale.bin"
                 ),
                 false,
             );
             assertEquals(
-                (await Array.fromAsync(Deno.readDir(iconDir))).some((e) =>
-                    e.name === "stale.png"
-                ),
+                (await readdir(iconDir)).some((name) => name === "stale.png"),
                 false,
             );
 
@@ -266,7 +258,7 @@ Deno.test("system routes: permissions, overview, settings, config export/import,
     });
 });
 
-Deno.test("backup restore persists to SQLite file across restart", async () => {
+test("backup restore persists to SQLite file across restart", async () => {
     await withTempDir("searcher_restore_", async (dir) => {
         const path = `${dir}/searcher.sqlite`;
         await withTestStore(async (store) => {

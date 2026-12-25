@@ -9,7 +9,7 @@ export interface JunitSummary {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-/** Summarizes a Deno JUnit report without an XML dependency; attributes are machine-written. */
+/** Summarizes a Vitest JUnit report without an XML dependency; attributes are machine-written. */
 export function summarizeJunit(
     xml: string,
     timeoutMs: number | null,

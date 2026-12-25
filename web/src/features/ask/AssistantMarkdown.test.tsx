@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { act, isValidElement } from "react";
 import { assert, assertEquals } from "@std/assert";
 import { createRoot } from "react-dom/client";
@@ -19,7 +20,7 @@ async function flushHighlight(ms = 80) {
     });
 }
 
-Deno.test("HighlightedCode highlights recognized languages with safe React spans and degrades unknown languages", async () => {
+test("HighlightedCode highlights recognized languages with safe React spans and degrades unknown languages", async () => {
     await withHappyDomRoot(async ({ root: container }) => {
         const root = createRoot(container);
         try {
@@ -72,7 +73,7 @@ Deno.test("HighlightedCode highlights recognized languages with safe React spans
     });
 });
 
-Deno.test("renderHighlightedSpans clips overlapping and out-of-range spans without dropping text", () => {
+test("renderHighlightedSpans clips overlapping and out-of-range spans without dropping text", () => {
     const out = renderHighlightedSpans("const a = 1;", [
         { from: 0, to: 5, className: "hljs-keyword" },
         { from: 3, to: 7, className: "hljs-title" },
@@ -99,7 +100,7 @@ Deno.test("renderHighlightedSpans clips overlapping and out-of-range spans witho
     assertEquals(segments.map((s) => s.text).join(""), "const a = 1;");
 });
 
-Deno.test("createHighlightLoader retries after transient rejection and caches after success", async () => {
+test("createHighlightLoader retries after transient rejection and caches after success", async () => {
     let calls = 0;
     const fn = () => [];
     const load = createHighlightLoader(() => {
@@ -114,7 +115,7 @@ Deno.test("createHighlightLoader retries after transient rejection and caches af
     assertEquals(calls, 2);
 });
 
-Deno.test("splitMarkdownBlocks preserves fenced code blocks, tables, loose lists, and cross-block refs", () => {
+test("splitMarkdownBlocks preserves fenced code blocks, tables, loose lists, and cross-block refs", () => {
     assertEquals(splitMarkdownBlocks(""), []);
     assertEquals(splitMarkdownBlocks("   \n\n  "), []);
 
@@ -177,7 +178,7 @@ Deno.test("splitMarkdownBlocks preserves fenced code blocks, tables, loose lists
     ]);
 });
 
-Deno.test("AssistantMarkdown keeps pre/code/table elements mounted with zero unmounts across streaming chunks", async () => {
+test("AssistantMarkdown keeps pre/code/table elements mounted with zero unmounts across streaming chunks", async () => {
     const source = [
         "# 流式稳定性报告",
         "",

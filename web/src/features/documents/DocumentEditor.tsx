@@ -214,10 +214,7 @@ const DocumentAttachmentPreviewDialog = lazy(() =>
 );
 
 // Exception (Bundler-only asset):
-// CSS module import is bundled by Vite for browsers but not supported in Deno test runner.
-if (typeof Deno === "undefined") {
-    void import("./document-editor.css");
-}
+void import("./document-editor.css");
 
 type ToolbarCommandState = Partial<
     Record<MarkdownEditorCommand, boolean | "mixed">
@@ -1907,7 +1904,7 @@ export function DocumentEditor({
 
     const handleEditorKeyDown = (
         _view: EditorView,
-        event: KeyboardEvent,
+        event: globalThis.KeyboardEvent,
     ): boolean => {
         if (event.isComposing) return false;
         const currentSlash = slashStateRef.current;
@@ -3257,7 +3254,7 @@ export function DocumentEditor({
                             onKeyDown={(event) => {
                                 if (
                                     event.key !== "Escape" ||
-                                    event.isComposing ||
+                                    event.nativeEvent.isComposing ||
                                     escapeStack?.hasLayer("overlay") ||
                                     escapeStack?.hasLayer("window-overlay")
                                 ) {
@@ -3638,7 +3635,7 @@ export function DocumentEditor({
                 />
             )}
             <EditorBlockHandle
-                enabled={richMode && editorReady && !aiAssistOpen &&
+                enabled={richMode && editorReady > 0 && !aiAssistOpen &&
                     !slashState && !notesWindowHiddenOrInactive}
                 editorRootRef={editorRootRef}
                 portalContainer={overlayHost}
@@ -3737,7 +3734,10 @@ export function DocumentEditor({
                 }}
                 title="移至回收站"
                 description={`“${
-                    documentDisplayTitle(snapshot.document?.title ?? null)
+                    documentDisplayTitle(
+                        snapshot.document?.title ?? null,
+                        snapshot.document?.body ?? snapshot.body,
+                    )
                 }”可在回收站中恢复。`}
                 error={trashError}
                 pending={trashPending}

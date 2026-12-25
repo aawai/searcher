@@ -1,3 +1,6 @@
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import type { Page } from "playwright";
 import type { PreferencesDto } from "../../src/shared/contracts.ts";
@@ -39,13 +42,13 @@ async function writeCanvasPng(
         }
         return canvas.toDataURL("image/png").split(",")[1];
     }, { w: width, h: height, x: focalX });
-    await Deno.writeFile(
+    await writeFile(
         path,
         Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
     );
 }
 
-Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) => {
+test("production wallpaper composition, lifecycle and sync E2E", async () => {
     await using harness = await openE2eHarness({
         app: {
             tempPrefix: "searcher_wallpaper_e2e_",
@@ -55,7 +58,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
     const { app, origin } = harness;
     const files = app.tempDir;
     const evidenceDir = "artifacts/wallpaper";
-    await Deno.mkdir(evidenceDir, { recursive: true });
+    await mkdir(evidenceDir, { recursive: true });
 
     const { context, page } = await harness.newPage({
         viewport: { width: 1440, height: 900 },
@@ -155,7 +158,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
     let left = "";
     let right = "";
 
-    await t.step(
+    await runE2eStep(
         "off-center subjects survive desktop/mobile preview, apply and refresh",
         async () => {
             const input = page.getByTestId("wallpaper-input");
@@ -269,7 +272,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "fresh device login restores cloud selection and asset-specific composition",
         () =>
             harness.withPage(
@@ -293,7 +296,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             ),
     );
 
-    await t.step(
+    await runE2eStep(
         "history primary action previews, menu selects, clear does not delete",
         async () => {
             const leftId = left.split("/").pop()!;
@@ -321,7 +324,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "delete failure preserves selection; non-current and current deletion have distinct consequences",
         async () => {
             const leftId = left.split("/").pop()!;
@@ -386,7 +389,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "URL draft does not PATCH; failed sync recovers and rapid changes retain the latest value",
         async () => {
             const patchResponses: number[] = [];
@@ -458,7 +461,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "anonymous remote URL and local upload survive reload without touching cloud preferences",
         async () => {
             const cloudBefore = await prefs();
@@ -512,7 +515,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
     );
 
     let uploadedSource = "";
-    await t.step("clearing wallpaper detaches current preview", async () => {
+    await runE2eStep("clearing wallpaper detaches current preview", async () => {
         await page.goto(`${origin}/settings/appearance`);
         await page.getByTestId("wallpaper-input").waitFor();
         uploadedSource = await upload(0.3);
@@ -538,7 +541,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
         );
     });
 
-    await t.step(
+    await runE2eStep(
         "focal composition dialog persists adjusted focal point",
         async () => {
             await openHistoryMenu(
@@ -585,7 +588,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
         },
     );
 
-    await t.step("capture visual evidence for Main verification", async () => {
+    await runE2eStep("capture visual evidence for Main verification", async () => {
         for (
             const [path, testId, file] of [
                 ["/", "home-wallpaper-surface", "home-wallpaper.png"],
@@ -600,7 +603,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
             await page.getByTestId(testId).waitFor();
             const proof = `${evidenceDir}/${file}`;
             await page.screenshot({ path: proof });
-            assert(await Deno.stat(proof));
+            assert(await stat(proof));
         }
     });
     assertEquals(errors, []);
@@ -608,7 +611,7 @@ Deno.test("production wallpaper composition, lifecycle and sync E2E", async (t) 
 
 // 1.4.13 (#370 B5): the hover-revealed card menu covers part of the thumbnail,
 // so Escape hides it without moving the pointer or closing settings.
-Deno.test("壁纸卡片悬停菜单可用 Escape 关闭，移开再悬停恢复", async () => {
+test("壁纸卡片悬停菜单可用 Escape 关闭，移开再悬停恢复", async () => {
     await using harness = await openE2eHarness();
     const user = await harness.app.seedAskFixtureUser();
     const { page } = await harness.newPage({

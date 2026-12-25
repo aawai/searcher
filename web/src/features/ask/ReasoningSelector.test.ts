@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
 import { createElement } from "react";
@@ -36,7 +38,7 @@ function makeModel(
     };
 }
 
-Deno.test("ReasoningSelector: resolves effort with capability, user preference, model default, and deepest-level labels", () => {
+test("ReasoningSelector: resolves effort with capability, user preference, model default, and deepest-level labels", () => {
     const cases: Array<
         [AiModelDto, Effort, Effort | undefined, Effort | undefined]
     > = [
@@ -58,7 +60,7 @@ Deno.test("ReasoningSelector: resolves effort with capability, user preference, 
     assertEquals(REASONING_EFFORT_LABELS.max, "最高");
 });
 
-Deno.test("ReasoningSelector: desktop hides popover duplicate while mobile narrow breakpoint keeps it visible", async () => {
+test("ReasoningSelector: desktop hides popover duplicate while mobile narrow breakpoint keeps it visible", async () => {
     const html = ReactDOMServer.renderToString(
         createElement(ReasoningSelector, {
             model: makeModel(true, ["low", "medium", "high"]),
@@ -73,15 +75,13 @@ Deno.test("ReasoningSelector: desktop hides popover duplicate while mobile narro
     );
     assertStringIncludes(html, "推理强度");
 
-    const composerSource = await Deno.readTextFile(
-        new URL("./SearcherComposer.tsx", import.meta.url),
-    );
+    const composerSource = await readFile(
+        new URL("./SearcherComposer.tsx", import.meta.url), "utf8");
     assertStringIncludes(composerSource, "<ReasoningSelector");
     assertStringIncludes(composerSource, "ask-composer__popover-reasoning");
 
-    const css = await Deno.readTextFile(
-        new URL("./ask-workspace.css", import.meta.url),
-    );
+    const css = await readFile(
+        new URL("./ask-workspace.css", import.meta.url), "utf8");
     // Desktop hides duplicate popover ReasoningSelector by default
     assertMatch(
         css,

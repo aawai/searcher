@@ -1,4 +1,5 @@
-import { dirname, join } from "@std/path";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { SystemSettingsDto } from "./types.ts";
 import { DEFAULT_THEME, isThemeId } from "../../shared/contracts.ts";
 
@@ -20,9 +21,9 @@ export class SystemSettingsStore {
         if (configPath) {
             this.#configPath = configPath;
         } else {
-            const dbPath = Deno.env.get("DATABASE_PATH") ??
+            const dbPath = process.env.DATABASE_PATH ??
                 "./data/searcher.sqlite";
-            if (dbPath === ":memory:" || Deno.env.get("NODE_ENV") === "test") {
+            if (dbPath === ":memory:" || process.env.NODE_ENV === "test") {
                 this.#configPath = ":memory:";
             } else {
                 this.#configPath = join(
@@ -106,7 +107,7 @@ export class SystemSettingsStore {
             return { ...this.#current };
         }
         try {
-            const text = await Deno.readTextFile(this.#configPath);
+            const text = await readFile(this.#configPath, "utf8");
             const parsed = JSON.parse(text) as Partial<SystemSettingsDto>;
             return {
                 auditRetentionDays:
@@ -141,15 +142,15 @@ export class SystemSettingsStore {
         if (this.#configPath === ":memory:") {
             return;
         }
-        await Deno.mkdir(dirname(this.#configPath), { recursive: true });
+        await mkdir(dirname(this.#configPath), { recursive: true });
         const tmp =
             `${this.#configPath}.tmp.${Date.now()}.${crypto.randomUUID()}`;
         try {
-            await Deno.writeTextFile(tmp, JSON.stringify(settings, null, 2));
-            await Deno.rename(tmp, this.#configPath);
+            await writeFile(tmp, JSON.stringify(settings, null, 2), "utf8");
+            await rename(tmp, this.#configPath);
         } catch (error) {
             try {
-                await Deno.remove(tmp);
+                await rm(tmp);
             } catch {
                 // Ignore temp file cleanup failure
             }

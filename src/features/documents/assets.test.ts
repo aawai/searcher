@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertObjectMatch, assertRejects } from "@std/assert";
 import { eq } from "drizzle-orm";
 import { documentAssets, documents } from "../../db/schema.ts";
@@ -34,7 +35,7 @@ function pngInput(
     return { bytes, mimeType: "image/png", originalName };
 }
 
-Deno.test("assets: upload and read round-trip (opaque storageRef, sha256 and bytes)", async () => {
+test("assets: upload and read round-trip (opaque storageRef, sha256 and bytes)", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, { id: "doc-1", userId: "user-1" });
@@ -69,7 +70,7 @@ Deno.test("assets: upload and read round-trip (opaque storageRef, sha256 and byt
     assertEquals(readResult.bytes, PNG_HEADER);
 });
 
-Deno.test("assets: owner and docbinding isolation (foreign user, cross-doc access, 404 hidden)", async () => {
+test("assets: owner and docbinding isolation (foreign user, cross-doc access, 404 hidden)", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1", "user-2"]);
     await insertTestDoc(ctx.store, { id: "doc-A", userId: "user-1" });
@@ -107,7 +108,7 @@ Deno.test("assets: owner and docbinding isolation (foreign user, cross-doc acces
     }
 });
 
-Deno.test("assets: magic bytes validation (PNG, JPEG, WebP allowed; mismatch, SVG, GIF rejected)", async () => {
+test("assets: magic bytes validation (PNG, JPEG, WebP allowed; mismatch, SVG, GIF rejected)", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, { id: "doc-magic", userId: "user-1" });
@@ -156,7 +157,7 @@ Deno.test("assets: magic bytes validation (PNG, JPEG, WebP allowed; mismatch, SV
     }
 });
 
-Deno.test("assets: 10 MiB boundary checks (0 bytes, exact 10 MiB allowed, 10 MiB + 1 byte rejected)", async () => {
+test("assets: 10 MiB boundary checks (0 bytes, exact 10 MiB allowed, 10 MiB + 1 byte rejected)", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, { id: "doc-size", userId: "user-1" });
@@ -196,7 +197,7 @@ Deno.test("assets: 10 MiB boundary checks (0 bytes, exact 10 MiB allowed, 10 MiB
     );
 });
 
-Deno.test("assets: delete guards (inline image references block delete, code/text allowed, orphan allowed)", async () => {
+test("assets: delete guards (inline image references block delete, code/text allowed, orphan allowed)", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, {
@@ -257,7 +258,7 @@ Plain text: See asset://${assetCode.assetId} for details.
     );
 });
 
-Deno.test("assets: trash retention vs permanent deletion cascade", async () => {
+test("assets: trash retention vs permanent deletion cascade", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, { id: "doc-trash-test", userId: "user-1" });
@@ -289,7 +290,7 @@ Deno.test("assets: trash retention vs permanent deletion cascade", async () => {
     assertEquals(remaining.length, 0);
 });
 
-Deno.test("assets: generic file attachments validate magic bytes, block dangerous types, list referenced state, and delete cleanly", async () => {
+test("assets: generic file attachments validate magic bytes, block dangerous types, list referenced state, and delete cleanly", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, { id: "doc-files", userId: "user-1" });
@@ -377,7 +378,7 @@ Deno.test("assets: generic file attachments validate magic bytes, block dangerou
     );
 });
 
-Deno.test("assets: legacy Office variants (SpreadsheetML XML, HTML table .xls, renamed OOXML, RTF .doc) accepted while spoofed executables rejected", async () => {
+test("assets: legacy Office variants (SpreadsheetML XML, HTML table .xls, renamed OOXML, RTF .doc) accepted while spoofed executables rejected", async () => {
     await using ctx = await openDocsStore();
     await seedUsers(ctx.store, ["user-1"]);
     await insertTestDoc(ctx.store, { id: "doc-office", userId: "user-1" });

@@ -1,5 +1,8 @@
+import { makeTempDir } from "@internal/fs/runtime.ts";
+import { rm } from "node:fs/promises";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
-import { join } from "@std/path";
+import { join } from "node:path";
 import { type DatabaseStore, openDatabase } from "./database.ts";
 import { backfillDocumentMaterializedData } from "./m4-backfill.ts";
 import { migrateDatabase } from "./migrate.ts";
@@ -70,7 +73,7 @@ function getFtsRowCount(store: DatabaseStore): Promise<{
     });
 }
 
-Deno.test("M4.1 migration upgrades pre-0056 DB, creates indexes/FTS map without content_rowid, and backfills idempotently", async () => {
+test("M4.1 migration upgrades pre-0056 DB, creates indexes/FTS map without content_rowid, and backfills idempotently", async () => {
     await withMigrationStore(M41_TAG, async ({ store, target }) => {
         await withNative(store, (native) => {
             native.exec(`
@@ -180,8 +183,8 @@ Deno.test("M4.1 migration upgrades pre-0056 DB, creates indexes/FTS map without 
     });
 });
 
-Deno.test("M4.1 document_fts_map stays consistent across VACUUM and all lifecycle mutations including user cascade delete", async () => {
-    const tempDir = await Deno.makeTempDir({ prefix: "searcher-m41-vacuum-" });
+test("M4.1 document_fts_map stays consistent across VACUUM and all lifecycle mutations including user cascade delete", async () => {
+    const tempDir = await makeTempDir({ prefix: "searcher-m41-vacuum-" });
     const dbPath = join(tempDir, "test.sqlite");
     const store = openDatabase(dbPath);
     try {
@@ -309,11 +312,11 @@ Deno.test("M4.1 document_fts_map stays consistent across VACUUM and all lifecycl
         ]);
     } finally {
         await store.close();
-        await Deno.remove(tempDir, { recursive: true });
+        await rm(tempDir, { recursive: true, force: true });
     }
 });
 
-Deno.test("M4.1 DocumentsService write paths keep materialized metadata, tags, links, and FTS in sync", async () => {
+test("M4.1 DocumentsService write paths keep materialized metadata, tags, links, and FTS in sync", async () => {
     const store = openDatabase(":memory:");
     try {
         await migrateDatabase(store);

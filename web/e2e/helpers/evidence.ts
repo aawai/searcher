@@ -1,10 +1,13 @@
+import { mkdir } from "node:fs/promises";
+import { makeTempDir } from "../../../src/internal/fs/runtime.ts";
+
 // Retained debug artifacts, unlike fixture resource directories. Each call gets
 // its own directory, including independent processes and --repeats rounds.
 export async function createEvidenceDirectory(suite: string): Promise<string> {
-    const parent = Deno.env.get("E2E_EVIDENCE_DIR") ??
-        Deno.env.get("E2E_REPORT_DIR") ?? "artifacts/e2e/evidence";
-    await Deno.mkdir(parent, { recursive: true });
-    const directory = await Deno.makeTempDir({
+    const parent = process.env.E2E_EVIDENCE_DIR ??
+        process.env.E2E_REPORT_DIR ?? "artifacts/e2e/evidence";
+    await mkdir(parent, { recursive: true });
+    const directory = await makeTempDir({
         dir: parent,
         prefix: `${suite}-`,
     });
@@ -18,5 +21,5 @@ export async function createEvidenceDirectory(suite: string): Promise<string> {
  * dark to capture screenshots for visual review.
  */
 export function layoutThemes(): readonly ("light" | "dark")[] {
-    return Deno.env.get("E2E_EVIDENCE_DIR") ? ["light", "dark"] : ["light"];
+    return process.env.E2E_EVIDENCE_DIR ? ["light", "dark"] : ["light"];
 }

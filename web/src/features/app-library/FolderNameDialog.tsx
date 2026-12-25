@@ -75,7 +75,10 @@ export function FolderNameDialog({
     const handleSubmit = (e: React.SyntheticEvent) => {
         e.preventDefault();
         if (!trimmed) return;
-        void run(() => onSubmit(trimmed), () => onOpenChange(false));
+        void run(
+            () => onSubmit(trimmed),
+            () => onOpenChange(false),
+        );
     };
 
     return (
@@ -88,10 +91,7 @@ export function FolderNameDialog({
                         onSubmit={handleSubmit}
                         className="launcher-folder-dialog-form flex flex-col gap-[var(--space-4)] mt-[var(--space-3)]"
                     >
-                        <FormField
-                            label="名称"
-                            labelFor="folder-name-input"
-                        >
+                        <FormField label="名称" labelFor="folder-name-input">
                             <Input
                                 id="folder-name-input"
                                 autoFocus
@@ -156,7 +156,11 @@ export function FolderDeleteDialog({
                     </AlertDialogDescription>
                 </AlertDialogHeader>
 
-                {error && <p role="alert" className="error m-0">{error}</p>}
+                {error && (
+                    <p role="alert" className="error m-0">
+                        {error}
+                    </p>
+                )}
 
                 <AlertDialogFooter>
                     <AlertDialogCancel disabled={isDeleting}>

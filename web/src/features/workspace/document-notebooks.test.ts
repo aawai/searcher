@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { DocumentNotebookDto } from "@shared/documents.ts";
 import { documentNotebookTree } from "./document-notebooks.ts";
@@ -11,7 +12,7 @@ function notebook(
     return { id, name, sortOrder, parentId, createdAt: 0, updatedAt: 0 };
 }
 
-Deno.test("Notebook tree lists roots and their children in picker order", () => {
+test("Notebook tree lists roots and their children in picker order", () => {
     const tree = documentNotebookTree([
         notebook("b", "读书", 2),
         notebook("a", "工作", 1),
@@ -31,7 +32,7 @@ Deno.test("Notebook tree lists roots and their children in picker order", () => 
     assertEquals(tree.nodes.map((node) => node.depth), [0, 1, 1, 0, 1]);
 });
 
-Deno.test("Notebook tree exposes sibling order and child presence", () => {
+test("Notebook tree exposes sibling order and child presence", () => {
     const tree = documentNotebookTree([
         notebook("root-a", "工作", 1),
         notebook("root-b", "读书", 2),
@@ -60,7 +61,7 @@ Deno.test("Notebook tree exposes sibling order and child presence", () => {
     assertEquals(firstChild.siblingIndex, 0);
 });
 
-Deno.test("Notebook tree ties equal sort orders by id and tolerates emptiness", () => {
+test("Notebook tree ties equal sort orders by id and tolerates emptiness", () => {
     const tree = documentNotebookTree([
         notebook("z", "乙", 0),
         notebook("a", "甲", 0),

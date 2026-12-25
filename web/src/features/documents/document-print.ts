@@ -2,9 +2,7 @@ import type { UpdateDocumentSettingsInput } from "@shared/documents.ts";
 import { normalizeTableColWidth } from "@shared/rich-table.ts";
 import { paperMetrics } from "./paper.ts";
 
-const stylesReady = typeof Deno === "undefined"
-    ? import("./document-print.css")
-    : undefined;
+const stylesReady = import("./document-print.css");
 
 export interface PreparedDocumentPrint {
     print(): void;

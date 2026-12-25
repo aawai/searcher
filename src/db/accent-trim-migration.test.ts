@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import {
     applyMigrations,
@@ -8,7 +9,7 @@ import {
 
 const TAG = "0051_goofy_brother_voodoo";
 
-Deno.test("accent trim migration resets removed accents to wallpaper, keeps remaining accents, and enforces CHECK", async () => {
+test("accent trim migration resets removed accents to wallpaper, keeps remaining accents, and enforces CHECK", async () => {
     await withMigrationStore(TAG, async ({ store, target }) => {
         await seedRawUsers(store, [
             "u_cyan",

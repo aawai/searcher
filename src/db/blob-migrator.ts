@@ -1,5 +1,7 @@
 import { statfsSync } from "node:fs";
-import { dirname } from "@std/path";
+import { stat } from "node:fs/promises";
+import { dirname } from "node:path";
+import { isNotFoundError } from "../internal/fs/runtime.ts";
 import { and, asc, eq, gt, isNull, or } from "drizzle-orm";
 import type { DatabaseStore } from "./database.ts";
 import { userAvatars } from "./schema.ts";
@@ -60,10 +62,10 @@ function toUint8Array(data: unknown): Uint8Array<ArrayBuffer> | null {
 
 async function statSizeOrZero(path: string): Promise<number> {
     try {
-        const stat = await Deno.stat(path);
-        return stat.size;
+        const fileStat = await stat(path);
+        return fileStat.size;
     } catch (error) {
-        if (error instanceof Deno.errors.NotFound) return 0;
+        if (isNotFoundError(error)) return 0;
         throw error;
     }
 }

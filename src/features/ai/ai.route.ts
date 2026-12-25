@@ -8,7 +8,7 @@ import {
     sseResponse,
 } from "@internal/hono/middleware/response.ts";
 import type { Routes } from "@internal/hono/routes.ts";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { aiBlobs } from "../../db/ai-schema.ts";
 import { decodeBase64ToBytes } from "../../internal/storage/binary-asset-store.ts";

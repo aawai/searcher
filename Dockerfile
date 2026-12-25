@@ -1,34 +1,30 @@
-FROM denoland/deno:2.9.7 AS build
+FROM node:26-alpine AS build
 
 WORKDIR /app
 
-COPY deno.jsonc deno.lock ./
-RUN deno install --frozen
+RUN npm install -g pnpm@12.10.1
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+RUN pnpm install --frozen-lockfile
 
 COPY src ./src
 COPY web ./web
-COPY deno.runtime.jsonc ./
-COPY scripts/runtime-lock.ts ./scripts/runtime-lock.ts
+COPY scripts/build-server.ts ./scripts/build-server.ts
 
-RUN deno task build && deno run --allow-read --allow-write --allow-env --allow-run=deno scripts/runtime-lock.ts
+RUN pnpm run build
 
 
-FROM denoland/deno:alpine-2.9.7 AS runtime-deps
+FROM node:26-alpine AS runtime-deps
 
 WORKDIR /app
 
-COPY deno.runtime.jsonc ./deno.jsonc
-COPY --from=build /app/deno.runtime.lock ./deno.lock
-COPY src ./src
+RUN npm install -g pnpm@12.10.1
 
-RUN deno install \
-    --frozen \
-    --prod \
-    --skip-types \
-    --entrypoint src/main.ts src/commands/admin.ts
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+RUN pnpm install --prod --frozen-lockfile
 
 
-FROM denoland/deno:alpine-2.9.7 AS runtime
+FROM node:26-alpine AS runtime
 
 WORKDIR /app
 
@@ -36,19 +32,18 @@ ENV NODE_ENV=production \
     PORT=34567 \
     DATABASE_PATH=/app/data/searcher.sqlite
 
-COPY --from=runtime-deps /deno-dir /deno-dir
-COPY --from=runtime-deps /app/deno.jsonc ./deno.jsonc
-COPY --from=runtime-deps /app/deno.lock ./deno.lock
-COPY src ./src
+COPY --from=runtime-deps /app/node_modules ./node_modules
+COPY package.json ./package.json
+COPY --from=build /app/dist ./dist
 COPY drizzle ./drizzle
 COPY --from=build /app/web/dist ./web/dist
 
 # sharp 的 musl 原生模块需要 libstdc++。
-RUN apk add --no-cache libstdc++ && mkdir -p /app/data && chown deno:deno /app/data
+RUN apk add --no-cache libstdc++ && mkdir -p /app/data && chown node:node /app/data
 
-USER deno
+USER node
 
 VOLUME ["/app/data"]
 EXPOSE 34567
 
-CMD ["run", "-A", "--cached-only", "src/main.ts"]
+CMD ["node", "dist/main.js"]

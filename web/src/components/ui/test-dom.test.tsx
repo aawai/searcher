@@ -1,9 +1,10 @@
+import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import { act, useState } from "react";
 import { withMounted } from "../../testing/react.ts";
 import { setupUiSdkDom } from "./test-dom.ts";
 
-Deno.test("setupUiSdkDom installs ui-sdk DOM stubs, strict mode, Document prototype, and restores globals", () => {
+test("setupUiSdkDom installs ui-sdk DOM stubs, strict mode, Document prototype, and restores globals", () => {
     const prevStrict = globalThis.__UI_SDK_STRICT__;
     const prevDocument = (globalThis as Record<string, unknown>).document;
     const env = setupUiSdkDom();
@@ -44,7 +45,7 @@ Deno.test("setupUiSdkDom installs ui-sdk DOM stubs, strict mode, Document protot
     );
 });
 
-Deno.test("EscapeLayerProvider coordinates WindowOverlay and ui-sdk Menu/Select/Dialog/Tooltip Escape order", () =>
+test("EscapeLayerProvider coordinates WindowOverlay and ui-sdk Menu/Select/Dialog/Tooltip Escape order", () =>
     withMounted(async ({ env, document, root, keyDown, query }) => {
         const [
             { settle },

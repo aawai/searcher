@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { withMounted } from "../../testing/react.ts";
 import type { OmniboxItem } from "./omnibox-model.ts";
 
-Deno.test("OmniboxListbox: ignores shifted pointer clicks without matching pointerdown on the item", () =>
+test("OmniboxListbox: ignores shifted pointer clicks without matching pointerdown on the item", () =>
     withMounted(async ({ document, render, actFlush }) => {
         const [{ Autocomplete }, { OmniboxListbox }] = await Promise.all([
             import("@ui-sdk/react/autocomplete"),
@@ -113,7 +114,7 @@ Deno.test("OmniboxListbox: ignores shifted pointer clicks without matching point
         assertEquals(selected, ["hello world", "hello world"]);
     }));
 
-Deno.test("OmniboxListbox: renders calculator item with tabular value and copy state", () =>
+test("OmniboxListbox: renders calculator item with tabular value and copy state", () =>
     withMounted(async ({ document, render, actFlush }) => {
         const [{ Autocomplete }, { OmniboxListbox }] = await Promise.all([
             import("@ui-sdk/react/autocomplete"),

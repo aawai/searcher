@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     type DevicePreferenceStorage,
@@ -28,7 +30,7 @@ function memoryStorage(): DevicePreferenceStorage {
 
 const DEFAULT_PREFS = { toolbarCollapsed: null, outlineOpen: false };
 
-Deno.test("device preferences: unset toolbar follows width and pointer; outline defaults closed", () => {
+test("device preferences: unset toolbar follows width and pointer; outline defaults closed", () => {
     const prefs = readDevicePreferences(memoryStorage(), "alice");
     assertEquals(prefs, DEFAULT_PREFS);
     const cases: ReadonlyArray<[number, boolean, boolean]> = [
@@ -44,7 +46,7 @@ Deno.test("device preferences: unset toolbar follows width and pointer; outline 
     }
 });
 
-Deno.test("device preferences: explicit toolbar choice overrides device defaults", () => {
+test("device preferences: explicit toolbar choice overrides device defaults", () => {
     const storage = memoryStorage();
     const cases: ReadonlyArray<[boolean, number, boolean]> = [
         [false, 390, true],
@@ -63,7 +65,7 @@ Deno.test("device preferences: explicit toolbar choice overrides device defaults
     }
 });
 
-Deno.test("device preferences: choices persist independently per account and device", () => {
+test("device preferences: choices persist independently per account and device", () => {
     const device = memoryStorage();
     const otherDevice = memoryStorage();
     writeToolbarCollapsed(device, "alice", true);
@@ -85,7 +87,7 @@ Deno.test("device preferences: choices persist independently per account and dev
     });
 });
 
-Deno.test("sidebar preference defaults open and is isolated by account and device", () => {
+test("sidebar preference defaults open and is isolated by account and device", () => {
     const device = memoryStorage();
     const otherDevice = memoryStorage();
     assertEquals(readSidebarCollapsed(device, "alice"), false);
@@ -98,7 +100,7 @@ Deno.test("sidebar preference defaults open and is isolated by account and devic
     assertEquals(readSidebarCollapsed(null, "alice"), false);
 });
 
-Deno.test("device preferences: invalid values and unavailable storage use defaults", () => {
+test("device preferences: invalid values and unavailable storage use defaults", () => {
     const throwWrite = () => {
         throw new Error("unavailable");
     };
@@ -117,7 +119,7 @@ Deno.test("device preferences: invalid values and unavailable storage use defaul
     writeOutlineOpen(invalidStorage, "alice", true);
 });
 
-Deno.test("pane widths persist per account and device and clamp invalid bounds", () => {
+test("pane widths persist per account and device and clamp invalid bounds", () => {
     const storage = memoryStorage();
     const other = memoryStorage();
     assertEquals(readSidebarWidth(storage, "alice"), 240);
@@ -135,7 +137,7 @@ Deno.test("pane widths persist per account and device and clamp invalid bounds",
     assertEquals(readSidebarWidth(null, "alice"), 240);
 });
 
-Deno.test("effective pane width respects available space without changing the saved width", () => {
+test("effective pane width respects available space without changing the saved width", () => {
     const cases = [
         [400, 0, 718, SIDEBAR_WIDTH, 400],
         [400, 1118, 718, SIDEBAR_WIDTH, 400],
@@ -154,10 +156,9 @@ Deno.test("effective pane width respects available space without changing the sa
     }
 });
 
-Deno.test("pane width constants mirror design tokens", async () => {
-    const css = await Deno.readTextFile(
-        new URL("../../design-system/tokens.css", import.meta.url),
-    );
+test("pane width constants mirror design tokens", async () => {
+    const css = await readFile(
+        new URL("../../design-system/tokens.css", import.meta.url), "utf8");
     const tokens = [
         ["notes-sidebar-width", SIDEBAR_WIDTH.default],
         ["notes-sidebar-width-min", SIDEBAR_WIDTH.min],

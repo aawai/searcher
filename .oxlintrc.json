@@ -1,0 +1,49 @@
+{
+    "$schema": "./node_modules/oxlint/configuration_schema.json",
+    "ignorePatterns": [
+        "web/.vite/**",
+        "web/dist/**",
+        "dist/**",
+        "node_modules/**",
+        "drizzle/**",
+        ".llm-wiki/**",
+        "poc/**",
+        "artifacts/**",
+        ".worktrees/**",
+        ".agents/**"
+    ],
+    "categories": {
+        "correctness": "error"
+    },
+    "rules": {
+        "no-unused-vars": "warn",
+        "no-useless-escape": "warn",
+        "typescript/no-base-to-string": "warn",
+        "typescript/no-floating-promises": "warn",
+        "typescript/unbound-method": "warn",
+        "typescript/no-redundant-type-constituents": "warn",
+        "typescript/no-meaningless-void-operator": "warn",
+        "typescript/await-thenable": "warn",
+        "typescript/restrict-template-expressions": "warn",
+        "typescript/no-implied-eval": "warn",
+        "typescript/no-misused-spread": "warn",
+        "typescript/require-array-sort-compare": "warn",
+        "unicorn/no-new-array": "warn",
+        "unicorn/no-useless-fallback-in-spread": "warn",
+        "unicorn/no-useless-spread": "warn"
+    },
+    "overrides": [
+        {
+            "files": ["src/**/*.ts", "scripts/**/*.ts"],
+            "rules": {
+                "typescript/parameter-properties": [
+                    "error",
+                    {
+                        "prefer": "class-property"
+                    }
+                ],
+                "typescript/no-namespace": "error"
+            }
+        }
+    ]
+}

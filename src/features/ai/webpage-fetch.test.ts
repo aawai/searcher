@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import {
     extractReadableTextFromHtml,
@@ -14,7 +15,7 @@ function fetchWith(
     return fetchWebpage(url, { allowDnsLookup: false, fetchFn, timeoutMs });
 }
 
-Deno.test("webpage-fetch: validateWebpageUrl rejects invalid schemes, credentials, and SSRF targets", async () => {
+test("webpage-fetch: validateWebpageUrl rejects invalid schemes, credentials, and SSRF targets", async () => {
     const blockedUrls = [
         "not-a-url",
         "file:///etc/passwd",
@@ -51,7 +52,7 @@ Deno.test("webpage-fetch: validateWebpageUrl rejects invalid schemes, credential
     assertEquals(allowed.hostname, "93.184.216.34");
 });
 
-Deno.test("webpage-fetch: extractReadableTextFromHtml strips script/style/svg/comments and decodes entities", () => {
+test("webpage-fetch: extractReadableTextFromHtml strips script/style/svg/comments and decodes entities", () => {
     const html = `
         <!doctype html>
         <html>
@@ -94,7 +95,7 @@ Deno.test("webpage-fetch: extractReadableTextFromHtml strips script/style/svg/co
     );
 });
 
-Deno.test("webpage-fetch: validates redirects per hop and blocks SSRF redirect targets", async () => {
+test("webpage-fetch: validates redirects per hop and blocks SSRF redirect targets", async () => {
     const ssrfRedirectFetch: typeof fetch = () =>
         Promise.resolve(
             new Response(null, {
@@ -137,7 +138,7 @@ Deno.test("webpage-fetch: validates redirects per hop and blocks SSRF redirect t
     assertEquals(page.truncated, false);
 });
 
-Deno.test("webpage-fetch: enforces 1 MiB response size limit and 6000 char text truncation", async () => {
+test("webpage-fetch: enforces 1 MiB response size limit and 6000 char text truncation", async () => {
     const oversizeHeaderFetch: typeof fetch = () =>
         Promise.resolve(
             new Response("ok", {
@@ -190,7 +191,7 @@ Deno.test("webpage-fetch: enforces 1 MiB response size limit and 6000 char text 
     assertEquals(truncatedPage.truncated, true);
 });
 
-Deno.test("webpage-fetch: aborts on timeout and rejects binary content types", async () => {
+test("webpage-fetch: aborts on timeout and rejects binary content types", async () => {
     const slowFetch: typeof fetch = (_input, init) =>
         new Promise((_resolve, reject) => {
             init?.signal?.addEventListener("abort", () => {

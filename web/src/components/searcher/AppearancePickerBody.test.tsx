@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { MemoryRouter } from "react-router-dom";
 import type {
@@ -82,7 +83,7 @@ function withSafeDispatchEvent(fn: () => Promise<void>): Promise<void> {
     });
 }
 
-Deno.test("AppearancePickerBody renders mode, 7 accents with fallback title, botanical controls, and more link without presets", async () => {
+test("AppearancePickerBody renders mode, 7 accents with fallback title, botanical controls, and more link without presets", async () => {
     await withSafeDispatchEvent(() =>
         withUi(async ({ document, render, actFlush }) => {
             const accents: AccentPreference[] = [];
@@ -182,7 +183,7 @@ Deno.test("AppearancePickerBody renders mode, 7 accents with fallback title, bot
     );
 });
 
-Deno.test("AppearancePickerBody hides dark wallpaper strategy without wallpaper and keeps it visible in canvas mode when wallpaper exists", async () => {
+test("AppearancePickerBody hides dark wallpaper strategy without wallpaper and keeps it visible in canvas mode when wallpaper exists", async () => {
     await withSafeDispatchEvent(() =>
         withUi(async ({ document, render, actFlush }) => {
             const darkModes: DarkWallpaperMode[] = [];
@@ -275,7 +276,7 @@ Deno.test("AppearancePickerBody hides dark wallpaper strategy without wallpaper 
     );
 });
 
-Deno.test("AppearancePickerBody supports four orthogonal visual styles and independent high-contrast toggle", async () => {
+test("AppearancePickerBody supports four orthogonal visual styles and independent high-contrast toggle", async () => {
     await withSafeDispatchEvent(() =>
         withUi(async ({ document, render, actFlush }) => {
             const themes: ThemeId[] = [];
@@ -443,7 +444,7 @@ Deno.test("AppearancePickerBody supports four orthogonal visual styles and indep
     );
 });
 
-Deno.test("computeDockAlignOffset offsets popover clear of right dock and clamps at zero", () => {
+test("computeDockAlignOffset offsets popover clear of right dock and clamps at zero", () => {
     // No right dock
     assertEquals(
         computeDockAlignOffset({

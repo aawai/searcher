@@ -1,10 +1,13 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { assertEquals } from "@std/assert";
-import { join } from "@std/path";
+import { test } from "vitest";
 import { findE2eCopyViolations, scanE2eCopySource } from "./copy-decoupling.ts";
 
-Deno.test("copy-decoupling: catches single-line and multi-line Chinese UI locators", () => {
+test("copy-decoupling: catches single-line and multi-line Chinese UI locators", () => {
     const src = `
-Deno.test("中文测试名称应当被忽略", async (t) => {
+test("中文测试名称应当被忽略", async (t) => {
     await t.step("步骤中的中文名也应当被忽略", async () => {
         // await page.getByRole("button", { name: "注释里应忽略" }).click();
         await page.getByRole("button", {
@@ -37,7 +40,7 @@ Deno.test("中文测试名称应当被忽略", async (t) => {
     );
 });
 
-Deno.test("copy-decoupling: allows documented exemptions and rejects empty reasons", () => {
+test("copy-decoupling: allows documented exemptions and rejects empty reasons", () => {
     const src = `
 // e2e-copy-ok: dynamic fixture note title
 await page.getByRole("treeitem", { name: "焦点入口笔记" }).click();
@@ -55,7 +58,7 @@ await page.getByRole("button", { name: "管理" }).click();
     );
 });
 
-Deno.test("copy-decoupling: ignores non-CJK locators and data-* selectors", () => {
+test("copy-decoupling: ignores non-CJK locators and data-* selectors", () => {
     const src = `
 await page.locator('[data-dock-action="manage"]').click();
 await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -65,7 +68,7 @@ await page.getByText("Example Domain").waitFor();
     assertEquals(scanE2eCopySource("web/e2e/clean.test.ts", src), []);
 });
 
-Deno.test("copy-decoupling: handles regex quantifiers/braces inside getByRole name", () => {
+test("copy-decoupling: handles regex quantifiers/braces inside getByRole name", () => {
     const src = `
 await page.getByRole("button", { name: /a{1,2}中文/ }).click();
 await page.getByRole("button", { name: /^新建笔记(?:（|$)/ }).click();
@@ -82,17 +85,17 @@ await page.getByRole("button", { name: /item,\\s*中文/i, exact: true }).click(
     );
 });
 
-Deno.test("copy-decoupling: skips only root-relative fixtures/ and data/ directories", async () => {
-    const base = await Deno.makeTempDir({ prefix: "copy_guard_data_" });
+test("copy-decoupling: skips only root-relative fixtures/ and data/ directories", async () => {
+    const base = await mkdtemp(join(tmpdir(), "copy_guard_data_"));
     try {
         // Parent path contains "/data/" — files directly inside root must still be scanned.
         const root = join(base, "data", "e2e");
-        await Deno.mkdir(join(root, "data"), { recursive: true });
-        await Deno.mkdir(join(root, "fixtures"), { recursive: true });
+        await mkdir(join(root, "data"), { recursive: true });
+        await mkdir(join(root, "fixtures"), { recursive: true });
         const bad = `await page.getByText("暂无笔记").waitFor();\n`;
-        await Deno.writeTextFile(join(root, "real.test.ts"), bad);
-        await Deno.writeTextFile(join(root, "data", "ignored.ts"), bad);
-        await Deno.writeTextFile(join(root, "fixtures", "ignored.ts"), bad);
+        await writeFile(join(root, "real.test.ts"), bad, "utf8");
+        await writeFile(join(root, "data", "ignored.ts"), bad, "utf8");
+        await writeFile(join(root, "fixtures", "ignored.ts"), bad, "utf8");
 
         const found = await findE2eCopyViolations(root);
         assertEquals(
@@ -100,6 +103,6 @@ Deno.test("copy-decoupling: skips only root-relative fixtures/ and data/ directo
             [true],
         );
     } finally {
-        await Deno.remove(base, { recursive: true });
+        await rm(base, { recursive: true, force: true });
     }
 });

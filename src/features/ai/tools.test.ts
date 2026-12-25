@@ -1,3 +1,5 @@
+import { test } from "vitest";
+import { startHttpServer } from "@internal/fs/runtime.ts";
 import { assertEquals, assertExists } from "@std/assert";
 import type { DatabaseStore } from "../../db/database.ts";
 import { webapps } from "../../db/schema.ts";
@@ -26,7 +28,7 @@ function withTwoUserStore<T>(
     return withAiTestStore(fn, TWO_USERS);
 }
 
-Deno.test("Tools: buildToolDefinitions respects opt-in flags", () => {
+test("Tools: buildToolDefinitions respects opt-in flags", () => {
     assertEquals(
         buildToolDefinitions({
             documents: false,
@@ -54,9 +56,9 @@ Deno.test("Tools: buildToolDefinitions respects opt-in flags", () => {
     );
     assertEquals(buildToolDefinitions({ documents: true }, false).length, 0);
 
-    const prevSearxng = Deno.env.get("SEARXNG_URL");
+    const prevSearxng = process.env["SEARXNG_URL"];
     try {
-        Deno.env.set("SEARXNG_URL", "https://search.example.com");
+        (process.env["SEARXNG_URL"] = "https://search.example.com");
         assertEquals(
             buildToolDefinitions({ webSearch: true }).map((t) =>
                 t.function.name
@@ -64,12 +66,12 @@ Deno.test("Tools: buildToolDefinitions respects opt-in flags", () => {
             ["web_search", "fetch_webpage"],
         );
     } finally {
-        if (prevSearxng === undefined) Deno.env.delete("SEARXNG_URL");
-        else Deno.env.set("SEARXNG_URL", prevSearxng);
+        if (prevSearxng === undefined) (delete process.env["SEARXNG_URL"]);
+        else (process.env["SEARXNG_URL"] = prevSearxng);
     }
 });
 
-Deno.test("Tools: lookup_documents searches owned live documents and returns compact preview with sources", async () => {
+test("Tools: lookup_documents searches owned live documents and returns compact preview with sources", async () => {
     await withTwoUserStore(async (store) => {
         const documents = new DocumentsService(store);
         const owned = await documents.create("u1", {
@@ -110,7 +112,7 @@ Deno.test("Tools: lookup_documents searches owned live documents and returns com
     });
 });
 
-Deno.test("Tools: lookup_documents bounds per-item preview and total response budget for long notes", async () => {
+test("Tools: lookup_documents bounds per-item preview and total response budget for long notes", async () => {
     await withTwoUserStore(async (store) => {
         const documents = new DocumentsService(store);
         for (let i = 0; i < 5; i++) {
@@ -145,7 +147,7 @@ Deno.test("Tools: lookup_documents bounds per-item preview and total response bu
     });
 });
 
-Deno.test("Tools: lookup_documents falls back to Chinese and multi-word keywords with owner isolation", async () => {
+test("Tools: lookup_documents falls back to Chinese and multi-word keywords with owner isolation", async () => {
     const terms = extractFallbackSearchTerms(
         "请问我的数据库备份方案笔记在哪里",
     );
@@ -208,7 +210,7 @@ Deno.test("Tools: lookup_documents falls back to Chinese and multi-word keywords
     });
 });
 
-Deno.test("Tools: read_document paginates owned notes and enforces owner isolation and opt-in", async () => {
+test("Tools: read_document paginates owned notes and enforces owner isolation and opt-in", async () => {
     await withTwoUserStore(async (store) => {
         const documents = new DocumentsService(store);
         const owned = await documents.create("u1", {
@@ -284,7 +286,7 @@ Deno.test("Tools: read_document paginates owned notes and enforces owner isolati
     });
 });
 
-Deno.test("Tools: lookup_documents rejects disabled/missing opt-in and lookup_apps returns read-only apps", async () => {
+test("Tools: lookup_documents rejects disabled/missing opt-in and lookup_apps returns read-only apps", async () => {
     await withTwoUserStore(async (store) => {
         for (const allowedTools of [{ documents: false }, undefined]) {
             const result = await executeToolCall(
@@ -318,7 +320,7 @@ Deno.test("Tools: lookup_documents rejects disabled/missing opt-in and lookup_ap
     });
 });
 
-Deno.test("Tools: fetch_webpage extracts clean text with citation and enforces SSRF and opt-in", async () => {
+test("Tools: fetch_webpage extracts clean text with citation and enforces SSRF and opt-in", async () => {
     await withTwoUserStore(async (store) => {
         const mockFetch: typeof fetch = () =>
             Promise.resolve(
@@ -375,21 +377,20 @@ Deno.test("Tools: fetch_webpage extracts clean text with citation and enforces S
     });
 });
 
-Deno.test("Tools: executeToolCall web search surfaces SearXNG HTTP failures and unreachable errors", async () => {
+test("Tools: executeToolCall web search surfaces SearXNG HTTP failures and unreachable errors", async () => {
     await withTwoUserStore(async (store) => {
-        const failServer = Deno.serve(
-            { port: 0 },
+        const failServer = await startHttpServer(
             () => new Response("unavailable", { status: 503 }),
+            { port: 0 },
         );
         try {
-            const addr = failServer.addr as Deno.NetAddr;
             const res = await executeToolCall(
                 "web_search",
                 { query: "deno runtime" },
                 {
                     userId: "u1",
                     store,
-                    searxngUrl: `http://127.0.0.1:${addr.port}`,
+                    searxngUrl: `http://127.0.0.1:${failServer.port}`,
                 },
             );
             assertEquals(res.toolName, "webSearch");
@@ -399,8 +400,11 @@ Deno.test("Tools: executeToolCall web search surfaces SearXNG HTTP failures and 
             await failServer.shutdown();
         }
 
-        const deadServer = Deno.serve({ port: 0 }, () => new Response("ok"));
-        const deadPort = (deadServer.addr as Deno.NetAddr).port;
+        const deadServer = await startHttpServer(
+            () => new Response("ok"),
+            { port: 0 },
+        );
+        const deadPort = deadServer.port;
         await deadServer.shutdown();
         const unreachable = await executeToolCall(
             "web_search",

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { DocumentAnalysis } from "./editor-content.ts";
 import { withMounted } from "../../testing/react.ts";
@@ -34,7 +35,7 @@ async function withGlobalOverrides<T>(
     }
 }
 
-Deno.test("useDeferredDocumentAnalysis: computes short documents synchronously", () =>
+test("useDeferredDocumentAnalysis: computes short documents synchronously", () =>
     withMounted(async ({ render }) => {
         let latest: DocumentAnalysis | null = null;
         const Probe = ({ body }: { body: string }) => {
@@ -51,7 +52,7 @@ Deno.test("useDeferredDocumentAnalysis: computes short documents synchronously",
         assertEquals(latest!.outline[0]?.text, "标题");
     }));
 
-Deno.test("useDeferredDocumentAnalysis: defers and debounces long documents via requestIdleCallback", () => {
+test("useDeferredDocumentAnalysis: defers and debounces long documents via requestIdleCallback", () => {
     const idleQueue = new Map<number, () => void>();
     let nextIdleId = 1;
     let cancelledCount = 0;
@@ -115,7 +116,7 @@ Deno.test("useDeferredDocumentAnalysis: defers and debounces long documents via 
     );
 });
 
-Deno.test("useDeferredDocumentAnalysis: falls back to setTimeout when requestIdleCallback is absent", () =>
+test("useDeferredDocumentAnalysis: falls back to setTimeout when requestIdleCallback is absent", () =>
     withGlobalOverrides(
         { requestIdleCallback: undefined },
         () =>

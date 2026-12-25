@@ -1,3 +1,4 @@
+import { readFile, stat } from "node:fs/promises";
 import { assert } from "@std/assert";
 
 export interface ManifestChunk {
@@ -18,10 +19,10 @@ export async function readProductionManifest(
     manifestPath = "web/dist/manifest.json",
 ): Promise<Manifest> {
     assert(
-        await Deno.stat(manifestPath).then(() => true).catch(() => false),
+        await stat(manifestPath).then(() => true).catch(() => false),
         `${manifestPath} must exist. Run build before running e2e isolation tests.`,
     );
-    return JSON.parse(await Deno.readTextFile(manifestPath)) as Manifest;
+    return JSON.parse(await readFile(manifestPath, "utf8")) as Manifest;
 }
 
 /** Resolves all static JS/CSS/asset files reachable via `imports` from `roots`. */

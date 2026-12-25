@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Page } from "playwright";
 import {
@@ -42,7 +44,7 @@ async function openIsolatedPage(harness: E2eHarness) {
     };
 }
 
-Deno.test("production bundle loading and route isolation contracts", async (t) => {
+test("production bundle loading and route isolation contracts", async () => {
     const manifest = await readProductionManifest();
     const entryKey = Object.keys(manifest).find((k) => manifest[k].isEntry);
     assert(entryKey, "Manifest must contain an entry chunk");
@@ -83,7 +85,7 @@ Deno.test("production bundle loading and route isolation contracts", async (t) =
     });
     const { origin } = harness;
 
-    await t.step(
+    await runE2eStep(
         "Scenario 1: Home page initial load only requests initial static graph",
         async () => {
             await using isolated = await openIsolatedPage(harness);
@@ -136,7 +138,7 @@ Deno.test("production bundle loading and route isolation contracts", async (t) =
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Scenario 2: Suspense observable fallback & SPA navigation to Ask without full reload",
         async () => {
             await using isolated = await openIsolatedPage(harness);
@@ -183,7 +185,7 @@ Deno.test("production bundle loading and route isolation contracts", async (t) =
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Scenario 3: Direct visit to async routes resolves Suspense",
         async () => {
             for (const path of ["/ask", "/settings", "/design-lab", "/login"]) {
@@ -208,7 +210,7 @@ Deno.test("production bundle loading and route isolation contracts", async (t) =
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Scenario 4: Lazy route chunk failure caught by RouteErrorBoundary with recovery",
         async () => {
             await using isolated = await openIsolatedPage(harness);

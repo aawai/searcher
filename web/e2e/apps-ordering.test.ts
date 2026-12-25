@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Locator, Route } from "playwright";
 import {
@@ -12,7 +13,7 @@ import {
     registerUser,
 } from "./helpers/production-app.ts";
 
-Deno.test("apps concurrent optimistic sorting converges to confirmed server order #141", async () => {
+test("apps concurrent optimistic sorting converges to confirmed server order #141", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
     const { page } = await harness.newPage({
@@ -108,7 +109,7 @@ Deno.test("apps concurrent optimistic sorting converges to confirmed server orde
     assertEquals(await readTileIds(tiles), confirmed);
 });
 
-Deno.test("app menu ordering persists in the apps window and in folders", async () => {
+test("app menu ordering persists in the apps window and in folders", async () => {
     await using harness = await openE2eHarness();
     const { app, origin } = harness;
 

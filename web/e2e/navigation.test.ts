@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { eq } from "drizzle-orm";
 import type { BrowserContext, Locator, Page } from "playwright";
@@ -123,7 +125,7 @@ async function assertNotFoundPage(
 }
 
 // Run with deno task test:routing; the task builds the real production frontend.
-Deno.test("production navigation contracts", async (t) => {
+test("production navigation contracts", async () => {
     await using harness = await openE2eHarness({
         app: { tempPrefix: "searcher_navigation_" },
     });
@@ -169,7 +171,7 @@ Deno.test("production navigation contracts", async (t) => {
         }
     }
 
-    await t.step(
+    await runE2eStep(
         "settings direct-entry, refresh, canonicalization and one-step Back",
         async () => {
             const sections: ReadonlyArray<[string, string]> = [
@@ -229,7 +231,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "anonymous device appearance survives reload without an account",
         async () => {
             await visit("/settings/appearance");
@@ -246,7 +248,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "home page has a single sr-only h1 in main for guests",
         async () => {
             await visit("/");
@@ -257,7 +259,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "unknown pages and workspace children render the same recoverable 404 in a narrow column",
         async () => {
             const settingsBack = { label: "返回设置", to: "/settings" };
@@ -279,7 +281,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "register after a guest CTA retains destination through auth mode switching",
         async () => {
             await visit("/trash?filter=documents");
@@ -296,7 +298,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "account appearance survives reload and syncs without leaking on logout or expiry",
         async () => {
             await visit("/settings/appearance");
@@ -344,7 +346,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "login restores ask, trash and account queries; direct and external next return home",
         async () => {
             const guarded: ReadonlyArray<string> = [
@@ -375,7 +377,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "settings data tab hides the Design Lab entry from guests and regular users",
         async () => {
             await harness.withPage({}, async (guest) => {
@@ -411,7 +413,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "account page joins the settings shell for signed-in users and stays out of the guest list",
         async () => {
             const nav = settingsNav(page);
@@ -504,7 +506,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "top-level navigations start a view transition; settings navigation stays in its shell",
         async () => {
             await trackViewTransitions(context);
@@ -578,7 +580,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "admin exact children, tab Back and AI Provider workspace entry",
         async () => {
             await visit("/");
@@ -644,7 +646,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "settings data tab shows the Design Lab entry to admins",
         async () => {
             await visit("/settings/data");
@@ -653,7 +655,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "admin dialog keyboard close restores focus to its opener",
         async () => {
             await visit("/admin/users");
@@ -683,7 +685,7 @@ Deno.test("production navigation contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "mobile settings back link and admin navigation remain within viewport",
         async () => {
             await page.setViewportSize({ width: 320, height: 800 });

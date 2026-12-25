@@ -13,12 +13,27 @@
  * 9. no-frontend-import-backend-src: Forbids `web/src/` (including tests) from importing backend `src/*`, `@internal/*`, or `@logger` (only `@shared/*` is permitted).
  */
 
-import ts from "typescript";
-import { walk } from "@std/fs/walk";
-import { dirname } from "@std/path/dirname";
-import { join } from "@std/path/join";
-import { normalize as normalizePosix } from "@std/path/posix/normalize";
-import { relative } from "@std/path/relative";
+import { parseSync } from "rolldown/utils";
+import { readdir, readFile } from "node:fs/promises";
+import { dirname, extname, join, posix, relative } from "node:path";
+
+const normalizePosix = posix.normalize;
+
+async function walkFiles(
+    dir: string,
+    exts: readonly string[],
+): Promise<string[]> {
+    const results: string[] = [];
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const fullPath = join(dir, entry.name);
+        if (entry.isDirectory()) {
+            results.push(...await walkFiles(fullPath, exts));
+        } else if (entry.isFile() && exts.includes(extname(entry.name))) {
+            results.push(fullPath);
+        }
+    }
+    return results;
+}
 
 export type ArchRuleId =
     | "no-drizzle-get"
@@ -88,29 +103,82 @@ const PASSWORD_HASH_CALLEES = new Set([
     "deriveKey",
 ]);
 
-function parseSource(file: string, content: string): ts.SourceFile {
-    return ts.createSourceFile(
-        file,
-        content,
-        ts.ScriptTarget.Latest,
-        true,
-        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+interface AstNode {
+    type: string;
+    start: number;
+    end: number;
+    [key: string]: unknown;
+}
+
+function isAstNode(value: unknown): value is AstNode {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        typeof (value as AstNode).type === "string" &&
+        typeof (value as AstNode).start === "number" &&
+        typeof (value as AstNode).end === "number"
     );
 }
 
-function visitNodes(node: ts.Node, visitor: (node: ts.Node) => void): void {
+function parseSource(file: string, content: string): AstNode {
+    return parseSync(file, content).program as unknown as AstNode;
+}
+
+function walkAst(node: AstNode, visitor: (node: AstNode) => void): void {
     visitor(node);
-    ts.forEachChild(node, (child) => visitNodes(child, visitor));
+    for (const value of Object.values(node)) {
+        if (Array.isArray(value)) {
+            for (const item of value) {
+                if (isAstNode(item)) walkAst(item, visitor);
+            }
+        } else if (isAstNode(value)) {
+            walkAst(value, visitor);
+        }
+    }
+}
+
+function getStringLiteralValue(node: unknown): string | null {
+    if (
+        isAstNode(node) &&
+        node.type === "Literal" &&
+        typeof node.value === "string"
+    ) {
+        return node.value;
+    }
+    return null;
+}
+
+function getPropertyName(member: AstNode): string | null {
+    if (member.computed === true) return null;
+    const prop = member.property;
+    if (
+        isAstNode(prop) &&
+        (prop.type === "Identifier" || prop.type === "PrivateIdentifier") &&
+        typeof prop.name === "string"
+    ) {
+        return prop.name;
+    }
+    return null;
 }
 
 function posOf(
-    source: ts.SourceFile,
-    node: ts.Node,
+    content: string,
+    node: AstNode,
 ): { line: number; column: number } {
-    const { line, character } = source.getLineAndCharacterOfPosition(
-        node.getStart(source),
-    );
-    return { line: line + 1, column: character + 1 };
+    const offset = node.start;
+    let line = 1;
+    let lastNewline = -1;
+    for (let i = 0; i < offset; i++) {
+        if (content.charCodeAt(i) === 10) {
+            line++;
+            lastNewline = i;
+        }
+    }
+    return { line, column: offset - lastNewline };
+}
+
+function snippetOf(content: string, node: AstNode, max = 80): string {
+    return content.slice(node.start, node.end).slice(0, max);
 }
 
 function isTestFile(file: string): boolean {
@@ -119,46 +187,59 @@ function isTestFile(file: string): boolean {
         norm.includes("/testing/");
 }
 
-function unwrapReceiverText(
-    expr: ts.Expression,
-    source: ts.SourceFile,
-): string {
-    return expr.getText(source).replace(/\s+/g, "");
+function unwrapReceiverText(expr: AstNode, content: string): string {
+    return content.slice(expr.start, expr.end).replace(/\s+/g, "");
 }
 
-function isStoreReceiver(expr: ts.Expression, source: ts.SourceFile): boolean {
-    if (expr.kind === ts.SyntaxKind.ThisKeyword) return true;
-    if (ts.isIdentifier(expr)) {
-        return STORE_RECEIVER_NAMES.has(expr.text);
+function isStoreReceiver(expr: AstNode, content: string): boolean {
+    if (expr.type === "ThisExpression") return true;
+    if (expr.type === "Identifier" && typeof expr.name === "string") {
+        return STORE_RECEIVER_NAMES.has(expr.name);
     }
-    if (ts.isPropertyAccessExpression(expr)) {
-        const name = expr.name.text;
-        return name === "store" || name === "dbStore" || name === "#store";
+    if (expr.type === "MemberExpression") {
+        const prop = expr.property;
+        if (isAstNode(prop) && prop.type === "Identifier") {
+            return prop.name === "store" || prop.name === "dbStore";
+        }
+        if (isAstNode(prop) && prop.type === "PrivateIdentifier") {
+            return prop.name === "store" || prop.name === "dbStore";
+        }
     }
-    const text = unwrapReceiverText(expr, source);
+    const text = unwrapReceiverText(expr, content);
     return text.endsWith(".store") || text.endsWith(".dbStore");
 }
 
-function isDrizzleChainRoot(expr: ts.Expression): boolean {
-    let cur: ts.Expression = expr;
+function isDrizzleChainRoot(expr: AstNode): boolean {
+    let cur: AstNode = expr;
     let sawDrizzleMethod = false;
-    while (
-        ts.isCallExpression(cur) &&
-        ts.isPropertyAccessExpression(cur.expression)
-    ) {
-        const methodName = cur.expression.name.text;
-        if (DRIZZLE_CHAIN_METHODS.has(methodName)) {
-            sawDrizzleMethod = true;
+    while (true) {
+        if (cur.type === "ChainExpression" && isAstNode(cur.expression)) {
+            cur = cur.expression;
+            continue;
         }
-        cur = cur.expression.expression;
+        if (
+            cur.type === "CallExpression" &&
+            isAstNode(cur.callee) &&
+            cur.callee.type === "MemberExpression" &&
+            isAstNode(cur.callee.object)
+        ) {
+            const methodName = getPropertyName(cur.callee);
+            if (methodName && DRIZZLE_CHAIN_METHODS.has(methodName)) {
+                sawDrizzleMethod = true;
+            }
+            cur = cur.callee.object;
+            continue;
+        }
+        break;
     }
     if (!sawDrizzleMethod) return false;
-    if (ts.isIdentifier(cur)) {
-        return cur.text === "db" || cur.text === "tx" ||
-            cur.text.endsWith("Db");
+    if (cur.type === "Identifier" && typeof cur.name === "string") {
+        return cur.name === "db" || cur.name === "tx" ||
+            cur.name.endsWith("Db");
     }
-    if (ts.isPropertyAccessExpression(cur)) {
-        return cur.name.text === "db" || cur.name.text === "tx";
+    if (cur.type === "MemberExpression") {
+        const name = getPropertyName(cur);
+        return name === "db" || name === "tx";
     }
     return false;
 }
@@ -172,13 +253,14 @@ export function checkNoDrizzleGet(
     const source = parseSource(file, content);
     const violations: ArchViolation[] = [];
 
-    visitNodes(source, (node) => {
-        if (!ts.isCallExpression(node)) return;
-        if (!ts.isPropertyAccessExpression(node.expression)) return;
-        if (node.expression.name.text !== "get") return;
-        if (!isDrizzleChainRoot(node.expression.expression)) return;
+    walkAst(source, (node) => {
+        if (node.type !== "CallExpression" || !isAstNode(node.callee)) return;
+        if (node.callee.type !== "MemberExpression") return;
+        if (getPropertyName(node.callee) !== "get") return;
+        if (!isAstNode(node.callee.object)) return;
+        if (!isDrizzleChainRoot(node.callee.object)) return;
 
-        const { line, column } = posOf(source, node);
+        const { line, column } = posOf(content, node);
         violations.push({
             rule: "no-drizzle-get",
             file: file.replaceAll("\\", "/"),
@@ -186,7 +268,7 @@ export function checkNoDrizzleGet(
             column,
             message:
                 "Drizzle .get() is forbidden; use .limit(1).all() or .all() instead.",
-            snippet: node.getText(source).slice(0, 80),
+            snippet: snippetOf(content, node),
         });
     });
 
@@ -203,20 +285,23 @@ export function checkNoUnsafeInStoreRun(
     const violations: ArchViolation[] = [];
 
     const checkInsideCallback = (
-        callback: ts.Node,
+        callback: AstNode,
         outerReceiver: string,
     ): void => {
-        visitNodes(callback, (inner) => {
-            if (!ts.isCallExpression(inner)) return;
-            const callee = inner.expression;
+        walkAst(callback, (inner) => {
+            if (inner.type !== "CallExpression" || !isAstNode(inner.callee)) {
+                return;
+            }
+            const callee = inner.callee;
 
             // Nested store.run(...) on same receiver
             if (
-                ts.isPropertyAccessExpression(callee) &&
-                callee.name.text === "run" &&
-                unwrapReceiverText(callee.expression, source) === outerReceiver
+                callee.type === "MemberExpression" &&
+                getPropertyName(callee) === "run" &&
+                isAstNode(callee.object) &&
+                unwrapReceiverText(callee.object, content) === outerReceiver
             ) {
-                const { line, column } = posOf(source, inner);
+                const { line, column } = posOf(content, inner);
                 violations.push({
                     rule: "no-unsafe-in-store-run",
                     file: file.replaceAll("\\", "/"),
@@ -224,20 +309,21 @@ export function checkNoUnsafeInStoreRun(
                     column,
                     message:
                         `Nested ${outerReceiver}.run() inside a DatabaseStore.run() callback deadlocks the FIFO queue.`,
-                    snippet: inner.getText(source).slice(0, 80),
+                    snippet: snippetOf(content, inner),
                 });
                 return;
             }
 
             // External fetch()
             const isFetch =
-                (ts.isIdentifier(callee) && callee.text === "fetch") ||
-                (ts.isPropertyAccessExpression(callee) &&
-                    callee.name.text === "fetch" &&
-                    ts.isIdentifier(callee.expression) &&
-                    callee.expression.text === "globalThis");
+                (callee.type === "Identifier" && callee.name === "fetch") ||
+                (callee.type === "MemberExpression" &&
+                    getPropertyName(callee) === "fetch" &&
+                    isAstNode(callee.object) &&
+                    callee.object.type === "Identifier" &&
+                    callee.object.name === "globalThis");
             if (isFetch) {
-                const { line, column } = posOf(source, inner);
+                const { line, column } = posOf(content, inner);
                 violations.push({
                     rule: "no-unsafe-in-store-run",
                     file: file.replaceAll("\\", "/"),
@@ -245,19 +331,20 @@ export function checkNoUnsafeInStoreRun(
                     column,
                     message:
                         "External fetch() is forbidden inside DatabaseStore.run() callbacks; fetch before entering the FIFO queue.",
-                    snippet: inner.getText(source).slice(0, 80),
+                    snippet: snippetOf(content, inner),
                 });
                 return;
             }
 
             // Password hashing / KDF
-            const calleeName = ts.isIdentifier(callee)
-                ? callee.text
-                : ts.isPropertyAccessExpression(callee)
-                ? callee.name.text
+            const calleeName = callee.type === "Identifier" &&
+                    typeof callee.name === "string"
+                ? callee.name
+                : callee.type === "MemberExpression"
+                ? getPropertyName(callee) ?? undefined
                 : undefined;
             if (calleeName && PASSWORD_HASH_CALLEES.has(calleeName)) {
-                const { line, column } = posOf(source, inner);
+                const { line, column } = posOf(content, inner);
                 violations.push({
                     rule: "no-unsafe-in-store-run",
                     file: file.replaceAll("\\", "/"),
@@ -265,29 +352,29 @@ export function checkNoUnsafeInStoreRun(
                     column,
                     message:
                         `Password hashing (${calleeName}) is forbidden inside DatabaseStore.run() callbacks; compute hashes outside the FIFO queue.`,
-                    snippet: inner.getText(source).slice(0, 80),
+                    snippet: snippetOf(content, inner),
                 });
             }
         });
     };
 
-    visitNodes(source, (node) => {
-        if (!ts.isCallExpression(node)) return;
-        if (!ts.isPropertyAccessExpression(node.expression)) return;
-        if (node.expression.name.text !== "run") return;
-        if (!isStoreReceiver(node.expression.expression, source)) return;
-        const firstArg = node.arguments[0];
+    walkAst(source, (node) => {
+        if (node.type !== "CallExpression" || !isAstNode(node.callee)) return;
+        if (node.callee.type !== "MemberExpression") return;
+        if (getPropertyName(node.callee) !== "run") return;
+        if (!isAstNode(node.callee.object)) return;
+        if (!isStoreReceiver(node.callee.object, content)) return;
+        const args = Array.isArray(node.arguments) ? node.arguments : [];
+        const firstArg = args[0];
         if (
-            !firstArg ||
-            (!ts.isArrowFunction(firstArg) &&
-                !ts.isFunctionExpression(firstArg))
+            !isAstNode(firstArg) ||
+            (firstArg.type !== "ArrowFunctionExpression" &&
+                firstArg.type !== "FunctionExpression") ||
+            !isAstNode(firstArg.body)
         ) {
             return;
         }
-        const outerReceiver = unwrapReceiverText(
-            node.expression.expression,
-            source,
-        );
+        const outerReceiver = unwrapReceiverText(node.callee.object, content);
         checkInsideCallback(firstArg.body, outerReceiver);
     });
 
@@ -301,12 +388,19 @@ export function checkNoModuleMutableLet(
 ): ArchViolation[] {
     if (isTestFile(file) || !file.endsWith(".ts")) return [];
     const source = parseSource(file, content);
+    const body = Array.isArray(source.body) ? source.body : [];
     const violations: ArchViolation[] = [];
 
-    for (const stmt of source.statements) {
-        if (!ts.isVariableStatement(stmt)) continue;
-        if ((stmt.declarationList.flags & ts.NodeFlags.Let) === 0) continue;
-        const { line, column } = posOf(source, stmt);
+    for (const stmt of body) {
+        if (!isAstNode(stmt)) continue;
+        const isTopLevelLet =
+            (stmt.type === "VariableDeclaration" && stmt.kind === "let") ||
+            (stmt.type === "ExportNamedDeclaration" &&
+                isAstNode(stmt.declaration) &&
+                stmt.declaration.type === "VariableDeclaration" &&
+                stmt.declaration.kind === "let");
+        if (!isTopLevelLet) continue;
+        const { line, column } = posOf(content, stmt);
         violations.push({
             rule: "no-module-mutable-let",
             file: file.replaceAll("\\", "/"),
@@ -314,7 +408,7 @@ export function checkNoModuleMutableLet(
             column,
             message:
                 "Module-level mutable `let` is forbidden; encapsulate state in a class, closure, or injected dependency.",
-            snippet: stmt.getText(source).slice(0, 80),
+            snippet: snippetOf(content, stmt),
         });
     }
 
@@ -332,28 +426,39 @@ export function checkFeatureRouteRegistration(
     const importedNames = new Set<string>();
     const calledNames = new Set<string>();
 
-    visitNodes(appSource, (node) => {
-        if (ts.isImportSpecifier(node)) {
-            importedNames.add(node.name.text);
+    walkAst(appSource, (node) => {
+        if (
+            node.type === "ImportSpecifier" &&
+            isAstNode(node.local) &&
+            typeof node.local.name === "string"
+        ) {
+            importedNames.add(node.local.name);
         }
-        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-            calledNames.add(node.expression.text);
+        if (
+            node.type === "CallExpression" &&
+            isAstNode(node.callee) &&
+            node.callee.type === "Identifier" &&
+            typeof node.callee.name === "string"
+        ) {
+            calledNames.add(node.callee.name);
         }
     });
 
     for (const { file, content } of routeFiles) {
         const source = parseSource(file, content);
+        const body = Array.isArray(source.body) ? source.body : [];
         const exportedRegisters: string[] = [];
-        for (const stmt of source.statements) {
+        for (const stmt of body) {
             if (
-                ts.isFunctionDeclaration(stmt) &&
-                stmt.name &&
-                /^register[A-Z]\w*Routes$/.test(stmt.name.text) &&
-                stmt.modifiers?.some((m) =>
-                    m.kind === ts.SyntaxKind.ExportKeyword
-                )
+                isAstNode(stmt) &&
+                stmt.type === "ExportNamedDeclaration" &&
+                isAstNode(stmt.declaration) &&
+                stmt.declaration.type === "FunctionDeclaration" &&
+                isAstNode(stmt.declaration.id) &&
+                typeof stmt.declaration.id.name === "string" &&
+                /^register[A-Z]\w*Routes$/.test(stmt.declaration.id.name)
             ) {
-                exportedRegisters.push(stmt.name.text);
+                exportedRegisters.push(stmt.declaration.id.name);
             }
         }
         if (exportedRegisters.length === 0) {
@@ -396,17 +501,18 @@ export function checkNoRawCJsonInRoutes(
     const source = parseSource(file, content);
     const violations: ArchViolation[] = [];
 
-    visitNodes(source, (node) => {
-        if (!ts.isCallExpression(node)) return;
-        if (!ts.isPropertyAccessExpression(node.expression)) return;
-        if (node.expression.name.text !== "json") return;
+    walkAst(source, (node) => {
+        if (node.type !== "CallExpression" || !isAstNode(node.callee)) return;
+        if (node.callee.type !== "MemberExpression") return;
+        if (getPropertyName(node.callee) !== "json") return;
         if (
-            !ts.isIdentifier(node.expression.expression) ||
-            node.expression.expression.text !== "c"
+            !isAstNode(node.callee.object) ||
+            node.callee.object.type !== "Identifier" ||
+            node.callee.object.name !== "c"
         ) {
             return;
         }
-        const { line, column } = posOf(source, node);
+        const { line, column } = posOf(content, node);
         violations.push({
             rule: "no-raw-c-json-in-routes",
             file: norm,
@@ -414,7 +520,7 @@ export function checkNoRawCJsonInRoutes(
             column,
             message:
                 "Raw c.json() is forbidden in feature routes; use c.success() or c.fail() for consistent envelopes.",
-            snippet: node.getText(source).slice(0, 80),
+            snippet: snippetOf(content, node),
         });
     });
 
@@ -429,15 +535,15 @@ export function checkNoUnsanitizedMarkdownOrInnerHtml(
     const norm = file.replaceAll("\\", "/");
     if (isTestFile(norm) || !/\.tsx?$/.test(norm)) return [];
     const source = parseSource(file, content);
+    const body = Array.isArray(source.body) ? source.body : [];
     const violations: ArchViolation[] = [];
 
-    let reactMarkdownImport: ts.ImportDeclaration | null = null;
+    let reactMarkdownImport: AstNode | null = null;
     let hasRehypeSanitize = false;
 
-    for (const stmt of source.statements) {
-        if (!ts.isImportDeclaration(stmt)) continue;
-        if (!ts.isStringLiteral(stmt.moduleSpecifier)) continue;
-        const spec = stmt.moduleSpecifier.text;
+    for (const stmt of body) {
+        if (!isAstNode(stmt) || stmt.type !== "ImportDeclaration") continue;
+        const spec = getStringLiteralValue(stmt.source);
         if (spec === "react-markdown") {
             reactMarkdownImport = stmt;
         } else if (spec === "rehype-sanitize") {
@@ -446,7 +552,7 @@ export function checkNoUnsanitizedMarkdownOrInnerHtml(
     }
 
     if (reactMarkdownImport && !hasRehypeSanitize) {
-        const { line, column } = posOf(source, reactMarkdownImport);
+        const { line, column } = posOf(content, reactMarkdownImport);
         violations.push({
             rule: "no-unsanitized-markdown-or-innerhtml",
             file: norm,
@@ -454,16 +560,18 @@ export function checkNoUnsanitizedMarkdownOrInnerHtml(
             column,
             message:
                 "Importing 'react-markdown' requires importing and applying 'rehype-sanitize'.",
-            snippet: reactMarkdownImport.getText(source).slice(0, 80),
+            snippet: snippetOf(content, reactMarkdownImport),
         });
     }
 
-    visitNodes(source, (node) => {
+    walkAst(source, (node) => {
         if (
-            ts.isJsxAttribute(node) &&
-            node.name.getText(source) === "dangerouslySetInnerHTML"
+            node.type === "JSXAttribute" &&
+            isAstNode(node.name) &&
+            node.name.type === "JSXIdentifier" &&
+            node.name.name === "dangerouslySetInnerHTML"
         ) {
-            const { line, column } = posOf(source, node);
+            const { line, column } = posOf(content, node);
             violations.push({
                 rule: "no-unsanitized-markdown-or-innerhtml",
                 file: norm,
@@ -494,19 +602,20 @@ export function checkNoHardcodedMatchMediaPx(
     const source = parseSource(file, content);
     const violations: ArchViolation[] = [];
 
-    visitNodes(source, (node) => {
-        if (!ts.isCallExpression(node)) return;
-        const callee = node.expression;
+    walkAst(source, (node) => {
+        if (node.type !== "CallExpression" || !isAstNode(node.callee)) return;
+        const callee = node.callee;
         const isMatchMedia =
-            (ts.isIdentifier(callee) && callee.text === "matchMedia") ||
-            (ts.isPropertyAccessExpression(callee) &&
-                callee.name.text === "matchMedia");
+            (callee.type === "Identifier" && callee.name === "matchMedia") ||
+            (callee.type === "MemberExpression" &&
+                getPropertyName(callee) === "matchMedia");
         if (!isMatchMedia) return;
-        const arg = node.arguments[0];
-        if (!arg) return;
-        const text = arg.getText(source);
+        const args = Array.isArray(node.arguments) ? node.arguments : [];
+        const arg = args[0];
+        if (!isAstNode(arg)) return;
+        const text = content.slice(arg.start, arg.end);
         if (/\d+\s*px/i.test(text)) {
-            const { line, column } = posOf(source, node);
+            const { line, column } = posOf(content, node);
             violations.push({
                 rule: "no-hardcoded-matchmedia-px",
                 file: norm,
@@ -514,7 +623,7 @@ export function checkNoHardcodedMatchMediaPx(
                 column,
                 message:
                     "Hardcoded numeric px media query in matchMedia() is forbidden; import constants from design-system/breakpoints.ts.",
-                snippet: node.getText(source).slice(0, 80),
+                snippet: snippetOf(content, node),
             });
         }
     });
@@ -528,6 +637,7 @@ export function checkCssCascadeImportOrder(
     content: string,
 ): ArchViolation[] {
     const source = parseSource(file, content);
+    const body = Array.isArray(source.body) ? source.body : [];
     const requiredOrder = [
         "./features/home-layouts/home-layouts.css",
         "./styles/global.css",
@@ -535,15 +645,11 @@ export function checkCssCascadeImportOrder(
     ];
     const positions = new Map<string, number>();
 
-    source.statements.forEach((stmt, idx) => {
-        if (
-            ts.isImportDeclaration(stmt) &&
-            ts.isStringLiteral(stmt.moduleSpecifier)
-        ) {
-            const spec = stmt.moduleSpecifier.text;
-            if (requiredOrder.includes(spec)) {
-                positions.set(spec, idx);
-            }
+    body.forEach((stmt, idx) => {
+        if (!isAstNode(stmt) || stmt.type !== "ImportDeclaration") return;
+        const spec = getStringLiteralValue(stmt.source);
+        if (spec && requiredOrder.includes(spec)) {
+            positions.set(spec, idx);
         }
     });
 
@@ -591,7 +697,7 @@ export function checkNoFrontendImportBackendSrc(
     const violations: ArchViolation[] = [];
     const fileDir = dirname(norm).replaceAll("\\", "/");
 
-    const checkSpecifier = (spec: string, node: ts.Node) => {
+    const checkSpecifier = (spec: string, node: AstNode) => {
         let forbiddenReason: string | null = null;
 
         if (
@@ -617,42 +723,39 @@ export function checkNoFrontendImportBackendSrc(
         }
 
         if (forbiddenReason) {
-            const { line, column } = posOf(source, node);
+            const { line, column } = posOf(content, node);
             violations.push({
                 rule: "no-frontend-import-backend-src",
                 file: norm,
                 line,
                 column,
                 message: forbiddenReason,
-                snippet: node.getText(source).slice(0, 100),
+                snippet: snippetOf(content, node, 100),
             });
         }
     };
 
-    visitNodes(source, (node) => {
+    walkAst(source, (node) => {
         if (
-            (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-            node.moduleSpecifier &&
-            ts.isStringLiteral(node.moduleSpecifier)
+            node.type === "ImportDeclaration" ||
+            node.type === "ExportNamedDeclaration" ||
+            node.type === "ExportAllDeclaration"
         ) {
-            checkSpecifier(node.moduleSpecifier.text, node);
+            const spec = getStringLiteralValue(node.source);
+            if (spec !== null) checkSpecifier(spec, node);
             return;
         }
-        if (
-            ts.isCallExpression(node) &&
-            node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-            node.arguments.length > 0 &&
-            ts.isStringLiteral(node.arguments[0])
-        ) {
-            checkSpecifier(node.arguments[0].text, node);
+        if (node.type === "ImportExpression") {
+            const spec = getStringLiteralValue(node.source);
+            if (spec !== null) checkSpecifier(spec, node);
             return;
         }
-        if (
-            ts.isImportTypeNode(node) &&
-            ts.isLiteralTypeNode(node.argument) &&
-            ts.isStringLiteral(node.argument.literal)
-        ) {
-            checkSpecifier(node.argument.literal.text, node);
+        if (node.type === "TSImportType") {
+            const spec = getStringLiteralValue(node.source) ??
+                (isAstNode(node.argument) && node.argument.type === "TSLiteralType"
+                    ? getStringLiteralValue(node.argument.literal)
+                    : null);
+            if (spec !== null) checkSpecifier(spec, node);
         }
     });
 
@@ -660,7 +763,7 @@ export function checkNoFrontendImportBackendSrc(
 }
 
 export async function scanArchitecture(
-    rootDir = Deno.cwd(),
+    rootDir = process.cwd(),
 ): Promise<ArchCheckResult> {
     const violations: ArchViolation[] = [];
     let totalFilesScanned = 0;
@@ -669,16 +772,11 @@ export async function scanArchitecture(
     const webSrcDir = join(rootDir, "web/src");
     const routeFiles: { file: string; content: string }[] = [];
 
-    for await (
-        const entry of walk(srcDir, {
-            includeDirs: false,
-            exts: [".ts"],
-        })
-    ) {
-        if (isTestFile(entry.path)) continue;
+    for (const filePath of await walkFiles(srcDir, [".ts"])) {
+        if (isTestFile(filePath)) continue;
         totalFilesScanned++;
-        const rel = relative(rootDir, entry.path).replaceAll("\\", "/");
-        const content = await Deno.readTextFile(entry.path);
+        const rel = relative(rootDir, filePath).replaceAll("\\", "/");
+        const content = await readFile(filePath, "utf8");
 
         violations.push(...checkNoDrizzleGet(rel, content));
         violations.push(...checkNoUnsafeInStoreRun(rel, content));
@@ -690,7 +788,7 @@ export async function scanArchitecture(
     }
 
     const appRel = "src/app.ts";
-    const appContent = await Deno.readTextFile(join(rootDir, appRel));
+    const appContent = await readFile(join(rootDir, appRel), "utf8");
     violations.push(
         ...checkFeatureRouteRegistration(routeFiles, {
             file: appRel,
@@ -698,27 +796,22 @@ export async function scanArchitecture(
         }),
     );
 
-    for await (
-        const entry of walk(webSrcDir, {
-            includeDirs: false,
-            exts: [".ts", ".tsx"],
-        })
-    ) {
-        const rel = relative(rootDir, entry.path).replaceAll("\\", "/");
-        const content = await Deno.readTextFile(entry.path);
+    for (const filePath of await walkFiles(webSrcDir, [".ts", ".tsx"])) {
+        const rel = relative(rootDir, filePath).replaceAll("\\", "/");
+        const content = await readFile(filePath, "utf8");
         totalFilesScanned++;
 
         // Rule 9 applies unconditionally to ALL web/src files, including tests.
         violations.push(...checkNoFrontendImportBackendSrc(rel, content));
 
-        if (isTestFile(entry.path)) continue;
+        if (isTestFile(filePath)) continue;
 
         violations.push(...checkNoUnsanitizedMarkdownOrInnerHtml(rel, content));
         violations.push(...checkNoHardcodedMatchMediaPx(rel, content));
     }
 
     const mainTsxRel = "web/src/main.tsx";
-    const mainTsxContent = await Deno.readTextFile(join(rootDir, mainTsxRel));
+    const mainTsxContent = await readFile(join(rootDir, mainTsxRel), "utf8");
     violations.push(...checkCssCascadeImportOrder(mainTsxRel, mainTsxContent));
 
     violations.sort((a, b) => {

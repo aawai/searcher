@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { Window } from "happy-dom";
 import type { HomeNoteItem } from "../home-layouts/home-notes.ts";
@@ -55,7 +56,7 @@ function setInputValue(
     );
 }
 
-Deno.test("applyOptimisticQuickTodos & pruneReconciledQuickTodos: supports pending overlay, rapid multi-add, settle reconciliation, and rollback", () => {
+test("applyOptimisticQuickTodos & pruneReconciledQuickTodos: supports pending overlay, rapid multi-add, settle reconciliation, and rollback", () => {
     const baseNote = makeNote();
     const pendingA: OptimisticQuickTodoEntry = {
         id: "q-1",
@@ -115,7 +116,7 @@ Deno.test("applyOptimisticQuickTodos & pruneReconciledQuickTodos: supports pendi
     assertEquals(pruneReconciledQuickTodos([savedDoc], [settledA]).length, 0);
 });
 
-Deno.test("MastheadSections quick-todo: renders optimistically on Enter and reconciles without duplication on success", () =>
+test("MastheadSections quick-todo: renders optimistically on Enter and reconciles without duplication on success", () =>
     withMounted(
         async ({ env, document, render, actFlush, keyDown, mustQuery }) => {
             const [{ EscapeLayerProvider }, { MastheadSections }] =
@@ -228,7 +229,7 @@ Deno.test("MastheadSections quick-todo: renders optimistically on Enter and reco
         },
     ));
 
-Deno.test("MastheadSections quick-todo: rolls back optimistic task, restores input, and shows inline error on failure", () =>
+test("MastheadSections quick-todo: rolls back optimistic task, restores input, and shows inline error on failure", () =>
     withMounted(
         async (
             { env, document, render, actFlush, keyDown, mustQuery, query },
@@ -312,7 +313,7 @@ Deno.test("MastheadSections quick-todo: rolls back optimistic task, restores inp
         },
     ));
 
-Deno.test("MastheadSections tasks-cleared: pulses counter notice, renders label & SVG stroke path on last task check", () =>
+test("MastheadSections tasks-cleared: pulses counter notice, renders label & SVG stroke path on last task check", () =>
     withMounted(
         async ({ document, render, actFlush, mustQuery }) => {
             const [{ EscapeLayerProvider }, { MastheadSections }] =
@@ -403,7 +404,7 @@ Deno.test("MastheadSections tasks-cleared: pulses counter notice, renders label 
         },
     ));
 
-Deno.test("MastheadSections quick-todo target picker: survives blur before click, selects pinned doc, and submits to chosen target", () =>
+test("MastheadSections quick-todo target picker: survives blur before click, selects pinned doc, and submits to chosen target", () =>
     withMounted(
         async ({ env, document, render, actFlush, mustQuery }) => {
             const [{ EscapeLayerProvider }, { MastheadSections }] =
@@ -490,7 +491,7 @@ Deno.test("MastheadSections quick-todo target picker: survives blur before click
         },
     ));
 
-Deno.test("MastheadSections task groups: inbox tasks render without group header while pinned doc keeps its title header", () =>
+test("MastheadSections task groups: inbox tasks render without group header while pinned doc keeps its title header", () =>
     withMounted(
         async ({ document, render }) => {
             const [{ EscapeLayerProvider }, { MastheadSections }] =

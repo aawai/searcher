@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import type { DatabaseStore } from "./database.ts";
 import {
@@ -24,7 +25,7 @@ async function seedLegacyApps(store: DatabaseStore) {
     });
 }
 
-Deno.test("Y8 migration pins existing root apps and all folders, leaving members and deleted apps alone", async () => {
+test("Y8 migration pins existing root apps and all folders, leaving members and deleted apps alone", async () => {
     await withMigrationStore(TAG, async ({ store, target }) => {
         await seedLegacyApps(store);
         await applyMigrations(store, [target]);
@@ -59,7 +60,7 @@ Deno.test("Y8 migration pins existing root apps and all folders, leaving members
     });
 });
 
-Deno.test("Y8 migration failure rolls back both columns and the pin updates", async () => {
+test("Y8 migration failure rolls back both columns and the pin updates", async () => {
     await withMigrationStore(TAG, async ({ store, target }) => {
         await seedLegacyApps(store);
         await withNative(store, () => {

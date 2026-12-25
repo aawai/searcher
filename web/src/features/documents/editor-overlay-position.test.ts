@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     resolveBlockHandleHorizontalBounds,
@@ -27,7 +28,7 @@ function fakeHost(rect: {
     } as unknown as HTMLElement;
 }
 
-Deno.test("toLocalOverlayPosition: converts viewport coords to host-local and clamps within host bounds", () => {
+test("toLocalOverlayPosition: converts viewport coords to host-local and clamps within host bounds", () => {
     const host = fakeHost({ top: 100, left: 300, width: 600, height: 500 });
 
     // Inside bounds
@@ -64,7 +65,7 @@ Deno.test("toLocalOverlayPosition: converts viewport coords to host-local and cl
     );
 });
 
-Deno.test("toLocalAnchorBox: translates anchor rect into host coordinate space", () => {
+test("toLocalAnchorBox: translates anchor rect into host coordinate space", () => {
     const host = fakeHost({ top: 80, left: 200, width: 700, height: 600 });
     assertEquals(
         toLocalAnchorBox(host, { top: 140, bottom: 172, left: 320, right: 352 }),
@@ -79,7 +80,7 @@ Deno.test("toLocalAnchorBox: translates anchor rect into host coordinate space",
     );
 });
 
-Deno.test("resolveClippedBlockHandleTop: handles visible, short, clipped, and near-bottom blocks", () => {
+test("resolveClippedBlockHandleTop: handles visible, short, clipped, and near-bottom blocks", () => {
     const clip = { top: 100, bottom: 500 };
 
     // Normal visible block
@@ -131,7 +132,7 @@ Deno.test("resolveClippedBlockHandleTop: handles visible, short, clipped, and ne
     );
 });
 
-Deno.test("resolveBlockMenuPosition: opens below, flips above near bottom, and clamps in tight hosts", () => {
+test("resolveBlockMenuPosition: opens below, flips above near bottom, and clamps in tight hosts", () => {
     // Enough space below
     assertEquals(
         resolveBlockMenuPosition({
@@ -199,7 +200,7 @@ Deno.test("resolveBlockMenuPosition: opens below, flips above near bottom, and c
     );
 });
 
-Deno.test("resolveFloatingBarPosition: respects scroll clipRect above, below, tall table, narrow host, and center alignment", () => {
+test("resolveFloatingBarPosition: respects scroll clipRect above, below, tall table, narrow host, and center alignment", () => {
     const host = fakeHost({ top: 100, left: 200, width: 800, height: 600 });
     const clipRect = { top: 220, bottom: 660, left: 200, right: 1000 };
 
@@ -287,7 +288,7 @@ Deno.test("resolveFloatingBarPosition: respects scroll clipRect above, below, ta
     );
 });
 
-Deno.test("resolveBlockHandleHorizontalBounds: keeps continuous gutter and constrains page-mode handle inside paper margin", () => {
+test("resolveBlockHandleHorizontalBounds: keeps continuous gutter and constrains page-mode handle inside paper margin", () => {
     // Continuous mode: keeps exact pmRect.left - hostLeft - 28 gutter offset
     assertEquals(
         resolveBlockHandleHorizontalBounds({
@@ -350,7 +351,7 @@ Deno.test("resolveBlockHandleHorizontalBounds: keeps continuous gutter and const
     assertEquals(tiny.contentRight, 1275);
 });
 
-Deno.test("resolveSlashMenuPosition: opens below when space fits and flips tightly above for both full and filtered menus", () => {
+test("resolveSlashMenuPosition: opens below when space fits and flips tightly above for both full and filtered menus", () => {
     // Opens below when ample space exists
     assertEquals(
         resolveSlashMenuPosition({

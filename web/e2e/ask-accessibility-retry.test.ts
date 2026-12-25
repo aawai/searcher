@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Locator, Page } from "playwright";
 import { aiModels } from "../../src/db/ai-schema.ts";
@@ -94,7 +95,7 @@ async function waitLiveStatus(
     );
 }
 
-Deno.test("Ask: mobile guidance, local failure and interrupted retry (#204)", async () => {
+test("Ask: mobile guidance, local failure and interrupted retry (#204)", async () => {
     await using harness = await openE2eHarness();
     const credentials = await harness.app.seedAskFixtureUser({
         username: "ask_ui_204",

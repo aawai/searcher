@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type {
     AiModelDto,
@@ -59,7 +60,7 @@ const makeModel = (
     ...overrides,
 });
 
-Deno.test("capability source, reasoning effort labels, and describeReasoning", () => {
+test("capability source, reasoning effort labels, and describeReasoning", () => {
     for (
         const [source, label] of [
             ["manual", "手动配置"],
@@ -131,7 +132,7 @@ Deno.test("capability source, reasoning effort labels, and describeReasoning", (
     );
 });
 
-Deno.test("model usability, filtering, capability summary, and batch toggle candidates", () => {
+test("model usability, filtering, capability summary, and batch toggle candidates", () => {
     const providers = [
         makeProvider("p1", { enabled: true }),
         makeProvider("p2", { enabled: false }),
@@ -183,7 +184,7 @@ Deno.test("model usability, filtering, capability summary, and batch toggle cand
     assertEquals(ids("system", false), ["both-on", "admin-only"]);
 });
 
-Deno.test("reasoning config resolution, level toggling, and override payload construction", () => {
+test("reasoning config resolution, level toggling, and override payload construction", () => {
     const overridden = makeModel("gpt-4o", {
         metadataJson: JSON.stringify({
             capabilities: {

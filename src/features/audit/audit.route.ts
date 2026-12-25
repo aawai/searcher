@@ -1,6 +1,6 @@
 import { queryFields, validator } from "@internal/validator/hono.ts";
 import { AUDIT_ACTIONS } from "@shared/contracts.ts";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import type { Routes } from "@internal/hono/routes.ts";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { withAdmin } from "../auth/middleware.ts";

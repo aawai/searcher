@@ -8,7 +8,7 @@ type InputProps =
         "placeholder" | "className" | "value" | "defaultValue"
     >
     & {
-        placeholder: string;
+        placeholder?: string;
         variant?: "default" | "search";
         className?: string;
         value?: string | number;

@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type {
     BrowserContext,
@@ -21,7 +23,7 @@ import {
     workArea,
 } from "./helpers/window-geometry.ts";
 
-Deno.test("desktop windows contracts", async (t) => {
+test("desktop windows contracts", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
 
@@ -47,7 +49,7 @@ Deno.test("desktop windows contracts", async (t) => {
         return await fn(session.page, session.context);
     };
 
-    await t.step(
+    await runE2eStep(
         "C1 窗口保留局部路由与内容，返回桌面后可恢复，关闭后重建",
         () =>
             withUser("dw_step_1", "/", async (page) => {
@@ -143,7 +145,7 @@ Deno.test("desktop windows contracts", async (t) => {
             }),
     );
 
-    await t.step(
+    await runE2eStep(
         "应用窗口的打开控件隐藏后，关闭窗口聚焦首页标志而非搜索框",
         () =>
             withUser("dw_step_2", "/", async (page) => {
@@ -163,7 +165,7 @@ Deno.test("desktop windows contracts", async (t) => {
             }),
     );
 
-    await t.step(
+    await runE2eStep(
         "设置窗口首次切到账户与安全不经过加载占位，顶栏不随窗口变化",
         () =>
             withUser("dw_step_3", "/", async (page) => {
@@ -227,7 +229,7 @@ Deno.test("desktop windows contracts", async (t) => {
             }),
     );
 
-    await t.step(
+    await runE2eStep(
         "恢复窗口时上次焦点不可见则回到标题栏",
         () =>
             withUser("dw_step_7", "/settings/appearance", async (page) => {
@@ -253,7 +255,7 @@ Deno.test("desktop windows contracts", async (t) => {
             }),
     );
 
-    await t.step(
+    await runE2eStep(
         "回收站恢复后应用库与原撤销提示同步",
         () =>
             withUser(
@@ -302,7 +304,7 @@ Deno.test("desktop windows contracts", async (t) => {
             ),
     );
 
-    await t.step(
+    await runE2eStep(
         "首击关闭或最小化后台窗口不改变活动窗口与历史",
         () =>
             withUser("dw_step_10", "/settings", async (page) => {
@@ -386,7 +388,7 @@ Deno.test("desktop windows contracts", async (t) => {
 
     // WCAG 2.4.11: behind an active window the desktop is a background layer,
     // so Tab never lands on desktop controls the window may cover entirely.
-    await t.step(
+    await runE2eStep(
         "活动窗口下方的桌面不进入 Tab 顺序，焦点不被窗口完全遮挡 #370",
         () =>
             withUser("dw_step_11", "/", async (page) => {
@@ -456,7 +458,7 @@ Deno.test("desktop windows contracts", async (t) => {
             }),
     );
 
-    await t.step(
+    await runE2eStep(
         "标题栏焦点环：直达 URL 与鼠标打开不显示，键盘打开显示",
         () =>
             withUser("dw_step_12", "/", async (page) => {
@@ -537,7 +539,7 @@ Deno.test("desktop windows contracts", async (t) => {
             }),
     );
 
-    await t.step("触屏点击任务栏活动图标：最小化，再点击恢复", () =>
+    await runE2eStep("触屏点击任务栏活动图标：最小化，再点击恢复", () =>
         withUser(
             "dw_step_13",
             "/",
@@ -575,7 +577,7 @@ Deno.test("desktop windows contracts", async (t) => {
             },
         ));
 
-    await t.step(
+    await runE2eStep(
         "访客设置复用统一窗口（桌面与移动端）：保留壁纸与顶栏开关，无最小化且关闭不闪 404",
         () =>
             harness.withPage(DESKTOP, async (page) => {
@@ -704,7 +706,7 @@ Deno.test("desktop windows contracts", async (t) => {
             }),
     );
 
-    await t.step(
+    await runE2eStep(
         "点击下层应用或笔记窗口主体区域可激活至顶层，关闭/最小化按钮仍不抢焦点",
         () =>
             withUser("dw_step_14", "/", async (page) => {

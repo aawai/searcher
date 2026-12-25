@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     applyMigrations,
@@ -6,7 +7,7 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
-Deno.test("首页静状态迁移保留既有偏好并填充默认值", async () => {
+test("首页静状态迁移保留既有偏好并填充默认值", async () => {
     await withMigrationStore("0027_", async ({ store, target }) => {
         await seedRawUsers(store, ["u1"]);
         await withNative(store, (native) => {

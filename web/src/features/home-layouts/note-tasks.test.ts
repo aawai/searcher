@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     listTasks,
@@ -8,7 +9,7 @@ import {
     taskRowText,
 } from "./note-tasks.ts";
 
-Deno.test("setTaskChecked & listTasks handle document order and ignore fenced code blocks", () => {
+test("setTaskChecked & listTasks handle document order and ignore fenced code blocks", () => {
     const body =
         "- [ ] a\n  - [x] b\n\n```\n- [ ] not a task\n```\n\n> - [ ] c\n1. [X] d\n";
     for (
@@ -44,7 +45,7 @@ Deno.test("setTaskChecked & listTasks handle document order and ignore fenced co
     }
 });
 
-Deno.test("taskRowText, replayTaskToggles, and taskProgress", () => {
+test("taskRowText, replayTaskToggles, and taskProgress", () => {
     const body = "- [ ] buy milk\r\n  - [x] nested item\n- plain\n";
     assertEquals(taskRowText(body, 0), "buy milk");
     assertEquals(taskRowText(body, 1), "nested item");
@@ -88,7 +89,7 @@ Deno.test("taskRowText, replayTaskToggles, and taskProgress", () => {
     assertEquals(taskProgress("no tasks\n\n```\n- [ ] example\n```"), null);
 });
 
-Deno.test("removeTaskAt removes first/middle/last/only tasks, handles CRLF, ignores fenced code, and promotes subtasks", () => {
+test("removeTaskAt removes first/middle/last/only tasks, handles CRLF, ignores fenced code, and promotes subtasks", () => {
     assertEquals(
         removeTaskAt("- [ ] first\n- [ ] second\n- [ ] third", 0),
         "- [ ] second\n- [ ] third",

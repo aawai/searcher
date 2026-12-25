@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assert } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
 import { WallpaperStageContextPreview } from "./WallpaperStageContextPreview.tsx";
 
-Deno.test("WallpaperStageContextPreview: strictly non-interactive and aria-hidden presentation", () => {
+test("WallpaperStageContextPreview: strictly non-interactive and aria-hidden presentation", () => {
     const html = ReactDOMServer.renderToString(
         <WallpaperStageContextPreview />,
     );

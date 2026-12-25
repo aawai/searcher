@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import { ExportedMessageRepository } from "@assistant-ui/react";
 import { MessageRepository } from "@assistant-ui/core/internal";
@@ -25,7 +26,7 @@ function importIntoRepo(
     return repo;
 }
 
-Deno.test("assistant-message-adapter: ExportedMessageRepository accepts converted user and system messages without blank-UI status rejection", () => {
+test("assistant-message-adapter: ExportedMessageRepository accepts converted user and system messages without blank-UI status rejection", () => {
     const sysMsg = makeAiMessage({
         id: "s-1",
         role: "system",
@@ -74,7 +75,7 @@ Deno.test("assistant-message-adapter: ExportedMessageRepository accepts converte
     );
 });
 
-Deno.test("assistant-message-adapter: ExportedMessageRepository preserves assistant streaming, complete, interrupted, and failed status snapshots", () => {
+test("assistant-message-adapter: ExportedMessageRepository preserves assistant streaming, complete, interrupted, and failed status snapshots", () => {
     const asst = (
         id: string,
         status: AiMessageDto["status"],
@@ -146,7 +147,7 @@ Deno.test("assistant-message-adapter: ExportedMessageRepository preserves assist
     }
 });
 
-Deno.test("assistant-message-adapter: converted messages keep their DTO ids so sibling branches resolve", () => {
+test("assistant-message-adapter: converted messages keep their DTO ids so sibling branches resolve", () => {
     const dtos = [
         makeAiMessage({
             id: "u1",

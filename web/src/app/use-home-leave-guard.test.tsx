@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { act, useRef, useState } from "react";
 import {
@@ -16,7 +17,7 @@ import { withMounted } from "../testing/react.ts";
 import { NavigationGuardProvider } from "./navigation-guards.tsx";
 import { useHomeLeaveGuard } from "./use-home-leave-guard.ts";
 
-Deno.test("useHomeLeaveGuard: blocks dirty external note when app form is closed and dirty lazy app session when open", async () => {
+test("useHomeLeaveGuard: blocks dirty external note when app form is closed and dirty lazy app session when open", async () => {
     await withMounted(async (ctx) => {
         let externalDirty = true;
         let blockedIntent: AppSessionRouteIntent | null = null;

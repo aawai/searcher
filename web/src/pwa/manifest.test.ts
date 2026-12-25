@@ -1,5 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { assert, assertEquals } from "@std/assert";
 import { Window } from "happy-dom";
+import { test } from "vitest";
 import { declarationsFrom, tokensCss } from "../design-system/test-helpers.ts";
 import {
     syncThemeColor,
@@ -9,10 +11,11 @@ import {
 
 const publicDir = new URL("../../public/", import.meta.url);
 const manifest = JSON.parse(
-    await Deno.readTextFile(new URL("manifest.webmanifest", publicDir)),
+    await readFile(new URL("manifest.webmanifest", publicDir), "utf8"),
 );
-const indexHtml = await Deno.readTextFile(
+const indexHtml = await readFile(
     new URL("../../index.html", import.meta.url),
+    "utf8",
 );
 
 function background(selector: string): string {
@@ -26,13 +29,13 @@ function pngSize(bytes: Uint8Array): string {
     return `${view.getUint32(16)}x${view.getUint32(20)}`;
 }
 
-Deno.test("manifest: launch colours match the light page background token", () => {
+test("manifest: launch colours match the light page background token", () => {
     const light = background(":root");
     assertEquals(manifest.theme_color, light);
     assertEquals(manifest.background_color, light);
 });
 
-Deno.test("manifest: the share target is a GET to /share, never a POST", () => {
+test("manifest: the share target is a GET to /share, never a POST", () => {
     // A POST target would submit outside the API's Origin check.
     assertEquals(manifest.share_target, {
         action: "/share",
@@ -42,7 +45,7 @@ Deno.test("manifest: the share target is a GET to /share, never a POST", () => {
     });
 });
 
-Deno.test("index.html: first-paint theme-color matches each theme's background token inside noscript and icon precedes title", () => {
+test("index.html: first-paint theme-color matches each theme's background token inside noscript and icon precedes title", () => {
     const noscript = indexHtml.match(/<noscript>([\s\S]*?)<\/noscript>/i);
     assert(noscript, "Expected <noscript> fallback for static theme-color");
     const metas = [...noscript[1].matchAll(
@@ -60,7 +63,7 @@ Deno.test("index.html: first-paint theme-color matches each theme's background t
     );
 });
 
-Deno.test("manifest: installable with existing icons of the declared sizes", async () => {
+test("manifest: installable with existing icons of the declared sizes", async () => {
     assertEquals(manifest.start_url, "/");
     assertEquals(manifest.display, "standalone");
     const declared = manifest.icons as {
@@ -70,7 +73,9 @@ Deno.test("manifest: installable with existing icons of the declared sizes", asy
         purpose: string;
     }[];
     for (const icon of declared) {
-        const bytes = await Deno.readFile(new URL(`.${icon.src}`, publicDir));
+        const bytes = new Uint8Array(
+            await readFile(new URL(`.${icon.src}`, publicDir)),
+        );
         if (icon.type === "image/png") {
             assertEquals(pngSize(bytes), icon.sizes, icon.src);
         }
@@ -87,7 +92,7 @@ Deno.test("manifest: installable with existing icons of the declared sizes", asy
     }
 });
 
-Deno.test("index.html: viewport enables viewport-fit=cover for edge-to-edge safe areas", () => {
+test("index.html: viewport enables viewport-fit=cover for edge-to-edge safe areas", () => {
     const match = indexHtml.match(
         /<meta\s+name="viewport"\s+content="([^"]+)"/i,
     );
@@ -99,7 +104,7 @@ Deno.test("index.html: viewport enables viewport-fit=cover for edge-to-edge safe
     );
 });
 
-Deno.test("theme-color: lookup table matches tokens.css, collapses to single media-less meta, syncs edgeColor and skips getComputedStyle", () => {
+test("theme-color: lookup table matches tokens.css, collapses to single media-less meta, syncs edgeColor and skips getComputedStyle", () => {
     assertEquals(THEME_BACKGROUND_COLORS, {
         light: background(":root"),
         dark: background('[data-theme="dark"]'),

@@ -1,5 +1,7 @@
+import { readFile, stat } from "node:fs/promises";
 import { assert, assertEquals } from "@std/assert";
 import sharp from "sharp";
+import { test } from "vitest";
 import { srgbToOklch } from "../../design-system/wallpaper-accent.ts";
 import {
     BOTANICAL_ARCHETYPE_NAMES,
@@ -335,14 +337,14 @@ function assertClearsSearchZone(
     }
 }
 
-Deno.test("loadBotanicalSpecies: lazily resolves each of the 5 concrete species modules", async () => {
+test("loadBotanicalSpecies: lazily resolves each of the 5 concrete species modules", async () => {
     for (const species of SPECIES) {
         const mod = await loadBotanicalSpecies(species);
         assertEquals(mod.species, species);
     }
 });
 
-Deno.test("resolveBotanicalViewport: maps embedded previews to 1440px virtual width", () => {
+test("resolveBotanicalViewport: maps embedded previews to 1440px virtual width", () => {
     assertEquals(resolveBotanicalViewport(390, 844, false), {
         sceneWidth: 390,
         sceneHeight: 844,
@@ -355,7 +357,7 @@ Deno.test("resolveBotanicalViewport: maps embedded previews to 1440px virtual wi
     assert(Math.abs(embedded.renderScale - 440 / 1440) < 1e-6);
 });
 
-Deno.test("generateBotanicalScene: mobile (390x844) forms-follow-nature vertical scroll with calligraphic curvature and date clearance", () => {
+test("generateBotanicalScene: mobile (390x844) forms-follow-nature vertical scroll with calligraphic curvature and date clearance", () => {
     for (const species of SPECIES) {
         const scene = generateBotanicalScene(
             MODULES[species],
@@ -454,7 +456,7 @@ Deno.test("generateBotanicalScene: mobile (390x844) forms-follow-nature vertical
     }
 });
 
-Deno.test("generateBotanicalScene: embedded 16:9 preview preserves top-right echo without top clipping", () => {
+test("generateBotanicalScene: embedded 16:9 preview preserves top-right echo without top clipping", () => {
     const viewport = resolveBotanicalViewport(440, 247.5, true);
     for (const species of SPECIES) {
         const scene = generateBotanicalScene(
@@ -481,7 +483,7 @@ Deno.test("generateBotanicalScene: embedded 16:9 preview preserves top-right ech
     }
 });
 
-Deno.test("buildBotanicalPalette: emits valid rgba strings for all roles in light and dark modes", () => {
+test("buildBotanicalPalette: emits valid rgba strings for all roles in light and dark modes", () => {
     for (const isDark of [false, true]) {
         const pal = buildBotanicalPalette(isDark, "#3b82f6", "rgb(28, 30, 34)");
         assertEquals(pal.isDark, isDark);
@@ -552,7 +554,7 @@ Deno.test("buildBotanicalPalette: emits valid rgba strings for all roles in ligh
     );
 });
 
-Deno.test("renderBotanicalFrame: renders all species across progress and embedded states cleanly", () => {
+test("renderBotanicalFrame: renders all species across progress and embedded states cleanly", () => {
     const scenarios = [
         { reducedMotion: true, rawProgress: 1, embedded: false },
         { reducedMotion: false, rawProgress: 0.5, embedded: false },
@@ -583,7 +585,7 @@ Deno.test("renderBotanicalFrame: renders all species across progress and embedde
     }
 });
 
-Deno.test("generateBotanicalScene (fern): uses lush 3-frond pinnate composition with fiddlehead croziers and zero rock dome", () => {
+test("generateBotanicalScene (fern): uses lush 3-frond pinnate composition with fiddlehead croziers and zero rock dome", () => {
     const desktop = desktopScene("fern", "2026-11-27");
     const mainFronds = desktop.branches.filter((b) =>
         b.points[0].y > 500 && b.points.length >= 40
@@ -636,7 +638,7 @@ Deno.test("generateBotanicalScene (fern): uses lush 3-frond pinnate composition 
     );
 });
 
-Deno.test("generateBotanicalScene: attaches visitorAnchor and rewardAnchor only for non-embedded scenes", () => {
+test("generateBotanicalScene: attaches visitorAnchor and rewardAnchor only for non-embedded scenes", () => {
     for (const species of SPECIES) {
         const desktop = desktopScene(species, "2026-11-27");
         assert(
@@ -660,7 +662,7 @@ Deno.test("generateBotanicalScene: attaches visitorAnchor and rewardAnchor only 
     }
 });
 
-Deno.test("renderBotanicalFrame: renders micro-ecology visitors in light and dark modes with valid coords", () => {
+test("renderBotanicalFrame: renders micro-ecology visitors in light and dark modes with valid coords", () => {
     const pointer = {
         x: 1120,
         y: 640,
@@ -687,7 +689,7 @@ Deno.test("renderBotanicalFrame: renders micro-ecology visitors in light and dar
     }
 });
 
-Deno.test("triggerBotanicalResonance: handles theme-ripple, quick-capture, and tasks-cleared cleanly", () => {
+test("triggerBotanicalResonance: handles theme-ripple, quick-capture, and tasks-cleared cleanly", () => {
     const palette = rosePalette(false);
     for (const species of SPECIES) {
         const scene = desktopScene(species, "2026-11-27");
@@ -752,7 +754,7 @@ Deno.test("triggerBotanicalResonance: handles theme-ripple, quick-capture, and t
     }
 });
 
-Deno.test("resolveSolarTerm & resolveBotanicalSpecies: selects seasonal pool and snow season accurately", () => {
+test("resolveSolarTerm & resolveBotanicalSpecies: selects seasonal pool and snow season accurately", () => {
     const xiaxue = resolveSolarTerm("2026-11-27");
     assertEquals(xiaxue.term, "小雪");
     assertEquals(xiaxue.season, "winter");
@@ -776,7 +778,7 @@ Deno.test("resolveSolarTerm & resolveBotanicalSpecies: selects seasonal pool and
     }
 });
 
-Deno.test("buildBotanicalPalette & resolveDiurnalWindScale: supports dawn/day/dusk/night safely", () => {
+test("buildBotanicalPalette & resolveDiurnalWindScale: supports dawn/day/dusk/night safely", () => {
     for (const hour of [6, 12, 18, 23]) {
         const pal = rosePalette(false, false, hour);
         assert(RGBA_RE.test(pal.stroke("ink")));
@@ -787,7 +789,7 @@ Deno.test("buildBotanicalPalette & resolveDiurnalWindScale: supports dawn/day/du
     assert(resolveDiurnalWindScale(23) < resolveDiurnalWindScale(12));
 });
 
-Deno.test("renderBotanicalFrame: supports left-mirrored layout, snow cushions, and search-submit with zero solar-term seal", () => {
+test("renderBotanicalFrame: supports left-mirrored layout, snow cushions, and search-submit with zero solar-term seal", () => {
     const palette = rosePalette(false, false, 18);
     const pointer = {
         x: 240,
@@ -861,7 +863,7 @@ Deno.test("renderBotanicalFrame: supports left-mirrored layout, snow cushions, a
     }
 });
 
-Deno.test("botanical evolution: OKLCH palette, non-destructive feibai, phenology, fern rock, and idle sleep", () => {
+test("botanical evolution: OKLCH palette, non-destructive feibai, phenology, fern rock, and idle sleep", () => {
     const pal = buildBotanicalPalette(
         false,
         "oklch(0.54 0.16 25)",
@@ -937,7 +939,7 @@ Deno.test("botanical evolution: OKLCH palette, non-destructive feibai, phenology
     });
 });
 
-Deno.test("museum pass: zero dashed lines, goldDust, and trunk weight", () => {
+test("museum pass: zero dashed lines, goldDust, and trunk weight", () => {
     const palLight = rosePalette(false);
     const palDark = buildBotanicalPalette(true, "#fb7185", "#f5f5f7");
     for (const s of [palLight.goldDust(), palDark.goldDust()]) {
@@ -982,7 +984,7 @@ Deno.test("museum pass: zero dashed lines, goldDust, and trunk weight", () => {
     }
 });
 
-Deno.test("museum polish: intrinsic species color harmony and search clearance", () => {
+test("museum polish: intrinsic species color harmony and search clearance", () => {
     const harmonyCases: ReadonlyArray<
         readonly [
             ConcreteBotanicalSpecies,
@@ -1073,7 +1075,7 @@ Deno.test("museum polish: intrinsic species color harmony and search clearance",
     });
 });
 
-Deno.test("minimalist折枝 atmosphere: renders contourless air washes with zero moon disc or mountain ridge curves", () => {
+test("minimalist折枝 atmosphere: renders contourless air washes with zero moon disc or mountain ridge curves", () => {
     const captureAtmosphereCalls = (
         width: number,
         height: number,
@@ -1155,7 +1157,7 @@ Deno.test("minimalist折枝 atmosphere: renders contourless air washes with zero
     }
 });
 
-Deno.test("phase 1+2 contract: all 5 species clear wide search zone, local band adaptation & gongbi-line, solidSurface suppresses air wash", () => {
+test("phase 1+2 contract: all 5 species clear wide search zone, local band adaptation & gongbi-line, solidSurface suppresses air wash", () => {
     for (const species of SPECIES) {
         assertClearsSearchZone(
             desktopScene(species, "2026-06-21"),
@@ -1305,7 +1307,7 @@ Deno.test("phase 1+2 contract: all 5 species clear wide search zone, local band 
     );
 });
 
-Deno.test("phase 3 contract: non-mirrored left-side geometry, 5x3 archetypes, always-present visitor, and AI resonance", () => {
+test("phase 3 contract: non-mirrored left-side geometry, 5x3 archetypes, always-present visitor, and AI resonance", () => {
     const leftPlum = desktopScene("plum", "2026-11-27", { sceneSide: "left" });
     assertEquals(leftPlum.side, "left");
     const leftHero = leftPlum.branches.find((b) => !b.ghost && !b.parentRef);
@@ -1365,7 +1367,7 @@ Deno.test("phase 3 contract: non-mirrored left-side geometry, 5x3 archetypes, al
     assertEquals(runtime.haloPulseStartSec, 14);
 });
 
-Deno.test("audit regression: resonance settles to idle across all species/themes, luminous stays bright, geometry anchors cleanly, and lazy boundaries hold", async () => {
+test("audit regression: resonance settles to idle across all species/themes, luminous stays bright, geometry anchors cleanly, and lazy boundaries hold", async () => {
     for (const isDark of [false, true]) {
         const pal = rosePalette(isDark);
         for (const species of SPECIES) {
@@ -1498,8 +1500,9 @@ Deno.test("audit regression: resonance settles to idle across all species/themes
         ],
     ];
     for (const [relPath, forbidden, message] of boundaryGuards) {
-        const source = await Deno.readTextFile(
+        const source = await readFile(
             new URL(relPath, import.meta.url),
+            "utf8",
         );
         for (const token of forbidden) {
             assert(!source.includes(token), message);
@@ -1507,7 +1510,7 @@ Deno.test("audit regression: resonance settles to idle across all species/themes
     }
 });
 
-Deno.test("motion naturalness & performance: asymmetric gust, wind spring, returning sleep, firefly phase, worldCache reuse, and offscreen cache", () => {
+test("motion naturalness & performance: asymmetric gust, wind spring, returning sleep, firefly phase, worldCache reuse, and offscreen cache", () => {
     // 1. Asymmetric gust envelope: 0 at start/end, peaks early (u ≈ 0.27), smoothly tapers
     const gustRt = createBotanicalRuntimeState();
     triggerBotanicalGust(gustRt, 10, 1.0, 4.0);
@@ -1667,7 +1670,7 @@ Deno.test("motion naturalness & performance: asymmetric gust, wind spring, retur
     );
 });
 
-Deno.test("micro-ecology visitors (Route A exclusive 5-species) are always present across all dates on non-embedded scenes", () => {
+test("micro-ecology visitors (Route A exclusive 5-species) are always present across all dates on non-embedded scenes", () => {
     const expectedKind: Record<ConcreteBotanicalSpecies, string> = {
         plum: "sparrow",
         maple: "dragonfly",
@@ -1809,7 +1812,7 @@ Deno.test("micro-ecology visitors (Route A exclusive 5-species) are always prese
     });
 });
 
-Deno.test("visual constitution: lower-right restraint, ink-led balance, and ornament budgets across species", () => {
+test("visual constitution: lower-right restraint, ink-led balance, and ornament budgets across species", () => {
     const W = 1440;
     const H = 900;
     const ranges: Record<
@@ -1866,7 +1869,7 @@ Deno.test("visual constitution: lower-right restraint, ink-led balance, and orna
     }
 });
 
-Deno.test("coupled branch mechanics: upward torque propagation, 2D normal projection, tiered stiffness, and bounded settling", () => {
+test("coupled branch mechanics: upward torque propagation, 2D normal projection, tiered stiffness, and bounded settling", () => {
     const pal = rosePalette(false);
 
     // 1. Tiered spring params: thicker / iron-plum trunks have smaller maxPush and ambientWeight than slender twigs
@@ -2031,7 +2034,7 @@ Deno.test("coupled branch mechanics: upward torque propagation, 2D normal projec
     }
 });
 
-Deno.test("ambient motion (1+2+3+4) & dual-tier scheduling: micro-sway, single ambient drifter, dust motes, and focus/dormant gates", () => {
+test("ambient motion (1+2+3+4) & dual-tier scheduling: micro-sway, single ambient drifter, dust motes, and focus/dormant gates", () => {
     // 1. Dual-tier ambient gate
     assertEquals(
         isBotanicalAmbientEnabled({
@@ -2194,7 +2197,7 @@ Deno.test("ambient motion (1+2+3+4) & dual-tier scheduling: micro-sway, single a
     );
 });
 
-Deno.test("phase 2 refinement: real pixel trunk/sibling displacement, 2D directional consistency, focus fadeout, relay gap, mobile survival, and spotless light/dark background", () => {
+test("phase 2 refinement: real pixel trunk/sibling displacement, 2D directional consistency, focus fadeout, relay gap, mobile survival, and spotless light/dark background", () => {
     const pal = rosePalette(false);
 
     // 1. evalBranchBendBasis returns unit vector aligned with computeBranchWorldPoints bend direction
@@ -2669,7 +2672,7 @@ Deno.test("phase 2 refinement: real pixel trunk/sibling displacement, 2D directi
     }
 });
 
-Deno.test("micro-story director: multi-perch roam, landing impulse, dew-touch, silk spark, reward-visit, and diurnal rest", () => {
+test("micro-story director: multi-perch roam, landing impulse, dew-touch, silk spark, reward-visit, and diurnal rest", () => {
     const lightPal = rosePalette(false);
     const darkPal = rosePalette(true);
 
@@ -2922,7 +2925,7 @@ Deno.test("micro-story director: multi-perch roam, landing impulse, dew-touch, s
     }
 });
 
-Deno.test("Mobile vertical-scroll composition: unified 768px breakpoint, small/landscape viewports, and portrait embedded preview", () => {
+test("Mobile vertical-scroll composition: unified 768px breakpoint, small/landscape viewports, and portrait embedded preview", () => {
     // 1. Unified 768px breakpoint & short landscape detection
     assertEquals(isCompactBotanicalViewport(740, 844, false), true);
     assertEquals(isCompactBotanicalViewport(767, 844, false), true);
@@ -3028,7 +3031,7 @@ Deno.test("Mobile vertical-scroll composition: unified 768px breakpoint, small/l
     }
 });
 
-Deno.test("compact overPhoto gongbi threshold and no destination-out compositing", () => {
+test("compact overPhoto gongbi threshold and no destination-out compositing", () => {
     const mobilePlum = generateBotanicalScene(
         MODULES.plum,
         390,
@@ -3096,7 +3099,7 @@ Deno.test("compact overPhoto gongbi threshold and no destination-out compositing
     assertEquals(desktopAdapt.photoStyle, "silk-wash");
 });
 
-Deno.test("Plan C touch interaction: triggerBotanicalTap handles dew, graceful visitor roam, branch sway, open breeze, and reducedMotion", () => {
+test("Plan C touch interaction: triggerBotanicalTap handles dew, graceful visitor roam, branch sway, open breeze, and reducedMotion", () => {
     // 1. Dewdrop hit (eucalyptus in light mode)
     {
         const euc = generateBotanicalScene(
@@ -3249,7 +3252,7 @@ Deno.test("Plan C touch interaction: triggerBotanicalTap handles dew, graceful v
     }
 });
 
-Deno.test("Visitor kinematics: distance-aware durations, non-linear easing, bounded perches, and brisk departure", () => {
+test("Visitor kinematics: distance-aware durations, non-linear easing, bounded perches, and brisk departure", () => {
     // 1. Distance-aware durations stay within natural species ranges and increase with distance
     const sparrowShort = resolveVisitorRoamDuration("sparrow", 60, 1);
     const sparrowLong = resolveVisitorRoamDuration("sparrow", 160, 1);
@@ -3325,7 +3328,7 @@ Deno.test("Visitor kinematics: distance-aware durations, non-linear easing, boun
     );
 });
 
-Deno.test("Woody branch realism: internode angularity, continuation seam cleanliness, and tapered brushwork", () => {
+test("Woody branch realism: internode angularity, continuation seam cleanliness, and tapered brushwork", () => {
     // 1. sampleWoodyBranch preserves internode angularity, nodal wFactor variation, and independent edge tooth
     const woody = sampleWoodyBranch(
         [
@@ -3468,7 +3471,7 @@ Deno.test("Woody branch realism: internode angularity, continuation seam cleanli
     }
 });
 
-Deno.test("generateBotanicalScene: tablet viewports (768x1024, 900x960, 1024x768, 1180x820) scale harmoniously without search-box intrusion", () => {
+test("generateBotanicalScene: tablet viewports (768x1024, 900x960, 1024x768, 1180x820) scale harmoniously without search-box intrusion", () => {
     const dateKey = "2026-10-25";
 
     // 1. Baseline desktop & embedded scales remain 100% unchanged
@@ -3623,7 +3626,7 @@ Deno.test("generateBotanicalScene: tablet viewports (768x1024, 900x960, 1024x768
     );
 });
 
-Deno.test("unified light shaft & micro-motes: dual-mode Layer 1.5 bokeh, firefly consolidation, unidirectional drift, air wake, focus fadeout, and search clearance", () => {
+test("unified light shaft & micro-motes: dual-mode Layer 1.5 bokeh, firefly consolidation, unidirectional drift, air wake, focus fadeout, and search clearance", () => {
     const rightGinkgo = desktopScene("ginkgo", "2026-10-25");
     const leftGinkgo = desktopScene("ginkgo", "2026-10-25", {
         sceneSide: "left",
@@ -3973,14 +3976,15 @@ Deno.test("unified light shaft & micro-motes: dual-mode Layer 1.5 bokeh, firefly
     }
 });
 
-Deno.test("botanical textures: seamless high-dynamic-range assets exist within 90KB budget and dead rock-cun mask is removed", async () => {
+test("botanical textures: seamless high-dynamic-range assets exist within 90KB budget and dead rock-cun mask is removed", async () => {
     const dir = "web/public/textures";
     let deadExists = true;
     try {
-        await Deno.stat(`${dir}/botanical-rock-cun-mask.webp`);
+        await stat(`${dir}/botanical-rock-cun-mask.webp`);
     } catch (err) {
-        if (err instanceof Deno.errors.NotFound) deadExists = false;
-        else throw err;
+        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+            deadExists = false;
+        } else throw err;
     }
     assertEquals(
         deadExists,
@@ -3996,7 +4000,7 @@ Deno.test("botanical textures: seamless high-dynamic-range assets exist within 9
     ];
     let totalBytes = 0;
     for (const f of files) {
-        const st = await Deno.stat(`${dir}/${f}`);
+        const st = await stat(`${dir}/${f}`);
         assert(st.size > 0, `Expected non-empty texture ${f}`);
         totalBytes += st.size;
     }
@@ -4062,7 +4066,7 @@ Deno.test("botanical textures: seamless high-dynamic-range assets exist within 9
     assert(silk.std >= 10 && silk.std <= 18, `silk-grain-dark std out of range: ${silk.std}`);
 });
 
-Deno.test("botanical cache: layered wash mask, pooled woody dry-brush feibai, 0 main-canvas destination-out, and graceful degradation", () => {
+test("botanical cache: layered wash mask, pooled woody dry-brush feibai, 0 main-canvas destination-out, and graceful degradation", () => {
     const washImg = { tag: "wash" } as unknown as CanvasImageSource;
     const dryBrushImg = { tag: "dryBrush" } as unknown as CanvasImageSource;
     const mockTextures: BotanicalTexturePack = {
@@ -4325,7 +4329,7 @@ Deno.test("botanical cache: layered wash mask, pooled woody dry-brush feibai, 0 
     }
 });
 
-Deno.test("branch junction continuity: side branches stay narrower than host, safe embed never pokes through, and trunk continuations match width", () => {
+test("branch junction continuity: side branches stay narrower than host, safe embed never pokes through, and trunk continuations match width", () => {
     const viewports = [
         { name: "desktop", w: 1440, h: 900 },
         { name: "tablet", w: 1024, h: 768 },
@@ -4405,7 +4409,7 @@ Deno.test("branch junction continuity: side branches stay narrower than host, sa
     }
 });
 
-Deno.test("generateBotanicalScene: branches keep smooth curvature without post-generation kinks across desktop viewports", () => {
+test("generateBotanicalScene: branches keep smooth curvature without post-generation kinks across desktop viewports", () => {
     const viewports: readonly (readonly [number, number])[] = [
         [1063, 945],
         [1440, 900],
@@ -4452,7 +4456,7 @@ Deno.test("generateBotanicalScene: branches keep smooth curvature without post-g
     }
 });
 
-Deno.test("high-resolution scaling curve: 2K/ultrawide/4K/5K scale monotonically with soft saturation and clear centered search box", () => {
+test("high-resolution scaling curve: 2K/ultrawide/4K/5K scale monotonically with soft saturation and clear centered search box", () => {
     const dateKey = "2026-10-25";
 
     const s1440 = generateBotanicalScene(MODULES.ginkgo, 1440, 900, dateKey, false).scale;
@@ -4522,7 +4526,7 @@ Deno.test("high-resolution scaling curve: 2K/ultrawide/4K/5K scale monotonically
     }
 });
 
-Deno.test("plum hanging archetype (archetype=2): preserves aspect ratio across 1024..4K and falls back to upright on portrait viewports", () => {
+test("plum hanging archetype (archetype=2): preserves aspect ratio across 1024..4K and falls back to upright on portrait viewports", () => {
     const measureFgBox = (scene: BotanicalScene, w: number, h: number) => {
         let minX = Infinity;
         let maxX = -Infinity;
@@ -4599,7 +4603,7 @@ Deno.test("plum hanging archetype (archetype=2): preserves aspect ratio across 1
     }
 });
 
-Deno.test("foldable / wide-portrait viewports (640x844, 740x844, 740x600): keep scale <= 0.96 and converge horizontal canopy span", () => {
+test("foldable / wide-portrait viewports (640x844, 740x844, 740x600): keep scale <= 0.96 and converge horizontal canopy span", () => {
     const phone390 = generateBotanicalScene(MODULES.plum, 390, 844, "2026-11-22", false);
     const phone430 = generateBotanicalScene(MODULES.plum, 430, 932, "2026-11-22", false);
     assert(Math.abs(phone390.scale - 390 / 420) < 1e-6);
@@ -4642,7 +4646,7 @@ Deno.test("foldable / wide-portrait viewports (640x844, 740x844, 740x600): keep 
     }
 });
 
-Deno.test("4K offscreen cache bounds: atmosphereCanvas caps long edge <= 1920 and branchScratch allocates tight bBox with frame-2 reuse", () => {
+test("4K offscreen cache bounds: atmosphereCanvas caps long edge <= 1920 and branchScratch allocates tight bBox with frame-2 reuse", () => {
     const washImg = { tag: "washMask" } as unknown as CanvasImageSource;
     const dryImg = { tag: "dryBrushMask" } as unknown as CanvasImageSource;
     const mockTextures: BotanicalTexturePack = {
@@ -4725,7 +4729,7 @@ Deno.test("4K offscreen cache bounds: atmosphereCanvas caps long edge <= 1920 an
     }
 });
 
-Deno.test("BotanicalCachePool: keeps Light and Dark warm with 0 reallocations on toggle, shares branchScratch, and caps mobile atmosphere <= 1024", () => {
+test("BotanicalCachePool: keeps Light and Dark warm with 0 reallocations on toggle, shares branchScratch, and caps mobile atmosphere <= 1024", () => {
     const washImg = { tag: "washMask" } as unknown as CanvasImageSource;
     const dryImg = { tag: "dryBrushMask" } as unknown as CanvasImageSource;
     const mockTextures: BotanicalTexturePack = {
@@ -4841,7 +4845,7 @@ Deno.test("BotanicalCachePool: keeps Light and Dark warm with 0 reallocations on
     assertEquals(pool.size(), 1);
 });
 
-Deno.test("resolveBotanicalCanvasDpr: caps 4K full-screen canvases to pixel budget while keeping compact/embedded sharp", () => {
+test("resolveBotanicalCanvasDpr: caps 4K full-screen canvases to pixel budget while keeping compact/embedded sharp", () => {
     assertEquals(BOTANICAL_MAX_CANVAS_PIXELS, 2560 * 1440);
     // 1080P@1x and 1440P@1x keep native DPR
     assertEquals(resolveBotanicalCanvasDpr(1920, 1080, 1, false), 1);

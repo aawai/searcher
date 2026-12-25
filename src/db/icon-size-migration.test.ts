@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { PreferencesService } from "../features/preferences/service.ts";
 import {
@@ -7,7 +8,7 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
-Deno.test("icon size removal migrates every legacy tier without losing readable preferences", async () => {
+test("icon size removal migrates every legacy tier without losing readable preferences", async () => {
     await withMigrationStore("0023_mute_terror", async ({ store, rest }) => {
         const tiers = ["compact", "default", "large"];
         await seedRawUsers(store, tiers);

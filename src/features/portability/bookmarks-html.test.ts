@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     decodeHtmlEntities,
@@ -8,7 +9,7 @@ import {
     validateAndNormalizeBookmarkUrl,
 } from "./bookmarks-html.ts";
 
-Deno.test("decodeHtmlEntities: decodes named, decimal, and hex entities in single pass", () => {
+test("decodeHtmlEntities: decodes named, decimal, and hex entities in single pass", () => {
     const cases: Array<[string, string]> = [
         [
             "A &amp; B &lt;tag&gt; &quot;hi&quot; &#39;ok&#39;",
@@ -22,7 +23,7 @@ Deno.test("decodeHtmlEntities: decodes named, decimal, and hex entities in singl
     }
 });
 
-Deno.test("validateAndNormalizeBookmarkUrl: accepts http/https and normalizes ports and root slash", () => {
+test("validateAndNormalizeBookmarkUrl: accepts http/https and normalizes ports and root slash", () => {
     const cases: Array<[string, string]> = [
         ["https://example.com:443", "https://example.com/"],
         [
@@ -39,7 +40,7 @@ Deno.test("validateAndNormalizeBookmarkUrl: accepts http/https and normalizes po
     }
 });
 
-Deno.test("validateAndNormalizeBookmarkUrl: rejects dangerous protocols, credentials, metadata hosts, and oversized URLs", () => {
+test("validateAndNormalizeBookmarkUrl: rejects dangerous protocols, credentials, metadata hosts, and oversized URLs", () => {
     const rejected = [
         "",
         "javascript:alert(1)",
@@ -68,7 +69,7 @@ Deno.test("validateAndNormalizeBookmarkUrl: rejects dangerous protocols, credent
     }
 });
 
-Deno.test("parseBookmarksHtml: parses Chrome/Firefox Netscape HTML with top-level folders, nested folders, and root links", () => {
+test("parseBookmarksHtml: parses Chrome/Firefox Netscape HTML with top-level folders, nested folders, and root links", () => {
     const html = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
 <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
 <TITLE>Bookmarks</TITLE>
@@ -109,7 +110,7 @@ Deno.test("parseBookmarksHtml: parses Chrome/Firefox Netscape HTML with top-leve
     ]);
 });
 
-Deno.test("parseBookmarksHtml: strips XSS scripts, HTML tags in titles, and skips invalid protocols", () => {
+test("parseBookmarksHtml: strips XSS scripts, HTML tags in titles, and skips invalid protocols", () => {
     const html = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
 <script>const x = '<a href="https://evil.example">Evil</a>';</script>
 <DL><p>
@@ -139,7 +140,7 @@ Deno.test("parseBookmarksHtml: strips XSS scripts, HTML tags in titles, and skip
     ]);
 });
 
-Deno.test("parseBookmarksHtml: truncates overly long titles and folder names to 80 chars", () => {
+test("parseBookmarksHtml: truncates overly long titles and folder names to 80 chars", () => {
     const html = `<DL><p><DT><H3>${
         "F".repeat(120)
     }</H3><DL><p><DT><A HREF="https://example.com">${
@@ -151,7 +152,7 @@ Deno.test("parseBookmarksHtml: truncates overly long titles and folder names to 
     assertEquals(result.items[0].folder?.length, MAX_BOOKMARK_NAME_LENGTH);
 });
 
-Deno.test("exportBookmarksHtml: escapes HTML special chars and round-trips cleanly", () => {
+test("exportBookmarksHtml: escapes HTML special chars and round-trips cleanly", () => {
     const html = exportBookmarksHtml(
         [{ id: "g1", name: `Dev & "Tools" <1>`, createdAt: 1700000000000 }],
         [

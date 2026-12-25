@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import {
     isLoopbackOriginHost,
@@ -5,7 +6,7 @@ import {
     parseAppOrigin,
 } from "./main.ts";
 
-Deno.test("parseAppOrigin: production requires APP_ORIGIN and rejects non-loopback HTTP", () => {
+test("parseAppOrigin: production requires APP_ORIGIN and rejects non-loopback HTTP", () => {
     assertThrows(
         () => parseAppOrigin(undefined, "production"),
         Error,
@@ -36,7 +37,7 @@ Deno.test("parseAppOrigin: production requires APP_ORIGIN and rejects non-loopba
     }
 });
 
-Deno.test("parseAppOrigin: development defaults to localhost and allows private LAN HTTP", () => {
+test("parseAppOrigin: development defaults to localhost and allows private LAN HTTP", () => {
     assertEquals(
         parseAppOrigin(undefined, undefined),
         "http://localhost:34567",
@@ -72,7 +73,7 @@ Deno.test("parseAppOrigin: development defaults to localhost and allows private 
     );
 });
 
-Deno.test("parseAppOrigin: development rejects public HTTP and malformed origins", () => {
+test("parseAppOrigin: development rejects public HTTP and malformed origins", () => {
     for (
         const publicHttp of [
             "http://example.com",
@@ -103,7 +104,7 @@ Deno.test("parseAppOrigin: development rejects public HTTP and malformed origins
     }
 });
 
-Deno.test("origin host helpers classify loopback and private LAN hosts", () => {
+test("origin host helpers classify loopback and private LAN hosts", () => {
     assertEquals(isLoopbackOriginHost("localhost"), true);
     assertEquals(isLoopbackOriginHost("127.0.0.1"), true);
     assertEquals(isLoopbackOriginHost("[::1]"), true);

@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Locator, Page, Route } from "playwright";
 import {
@@ -43,7 +45,7 @@ async function withSuggestionsRoute(
     }
 }
 
-Deno.test("production search shortcuts respect editable focus and submit command targets", async (t) => {
+test("production search shortcuts respect editable focus and submit command targets", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
     const { page } = await harness.newPage();
@@ -51,7 +53,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
     const search = page.locator(".search-form input");
     await search.waitFor();
 
-    await t.step(
+    await runE2eStep(
         "web suggestions are limited to six and search has one trailing control",
         async () => {
             await withSuggestionsRoute(
@@ -82,7 +84,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "global focus yields to input textarea select contenteditable and textbox descendants",
         async () => {
             for (
@@ -131,7 +133,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "plain global bindings focus search but extra modifiers do not",
         async () => {
             // Let focus-recovery's two-frame MutationObserver callback settle
@@ -171,7 +173,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "combobox keeps focus, skips options on Tab and exposes online failure",
         async () => {
             await search.fill("/g");
@@ -223,7 +225,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "IME candidate keys and submit do not select commands, then normal Enter works",
         async () => {
             await page.goto(origin);
@@ -302,7 +304,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "late suggestions do not reopen the listbox after search loses focus",
         async () => {
             const gate = Promise.withResolvers<void>();
@@ -353,7 +355,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "engine prefixes fill their command and run with a query; /ai is plain text without a usable model",
         async () => {
             for (const prefix of ["/g", "/b", "/ba", "/d"]) {
@@ -391,7 +393,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "mod Enter opens the stripped engine query in a new tab",
         async () => {
             await page.goto(origin);
@@ -414,7 +416,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "app matches use their own icon and remain separated from web suggestions",
         async () => {
             const uploaded = await page.request.post(
@@ -474,7 +476,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "touch search targets stay usable inside the search frame",
         async () => {
             await harness.withPage(
@@ -523,7 +525,7 @@ Deno.test("production search shortcuts respect editable focus and submit command
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "mobile new-tab search return does not re-trigger search on tapping the search box",
         async () => {
             await harness.withPage(

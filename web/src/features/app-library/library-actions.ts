@@ -33,10 +33,7 @@ export interface CreateGroupOptions {
 }
 
 export interface LibraryActions {
-    createGroup: (
-        name: string,
-        options?: CreateGroupOptions,
-    ) => Promise<void>;
+    createGroup: (name: string, options?: CreateGroupOptions) => Promise<void>;
     renameGroup: (group: LauncherGroup, name: string) => Promise<void>;
     changeGroupSize: (
         group: LauncherGroup,
@@ -58,15 +55,13 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
         return items.map((item) =>
             orders.has(item.id)
                 ? { ...item, sortOrder: orders.get(item.id)! }
-                : item
+                : item,
         );
     }
 
     async function patchGroup(
         group: LauncherGroup,
-        patch: Partial<
-            Pick<WebAppGroup, "name" | "folderSize">
-        >,
+        patch: Partial<Pick<WebAppGroup, "name" | "folderSize">>,
         merge: (item: WebAppGroup, updated: WebAppGroup) => WebAppGroup = (
             _item,
             updated,
@@ -76,8 +71,8 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
         const previous = deps.getGroups();
         setGroups((prev) =>
             prev.map((item) =>
-                item.id === group.id ? { ...item, ...patch } : item
-            )
+                item.id === group.id ? { ...item, ...patch } : item,
+            ),
         );
         try {
             const updated = await request<WebAppGroup>(
@@ -86,8 +81,8 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
             );
             setGroups((prev) =>
                 prev.map((item) =>
-                    item.id === group.id ? merge(item, updated) : item
-                )
+                    item.id === group.id ? merge(item, updated) : item,
+                ),
             );
         } catch (cause) {
             setGroups(previous);
@@ -120,12 +115,12 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
                     prev.map((app) =>
                         orders.has(app.id)
                             ? {
-                                ...app,
-                                groupId: group.id,
-                                sortOrder: orders.get(app.id),
-                            }
-                            : app
-                    )
+                                  ...app,
+                                  groupId: group.id,
+                                  sortOrder: orders.get(app.id),
+                              }
+                            : app,
+                    ),
                 );
             }
         } catch (cause) {
@@ -140,22 +135,24 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
         const previousApps = deps.getApps();
         const members = previousApps
             .filter((app) => app.groupId === group.id)
-            .sort((a, b) =>
-                (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
-                a.id.localeCompare(b.id)
+            .sort(
+                (a, b) =>
+                    (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+                    a.id.localeCompare(b.id),
             );
-        const base = previousApps.reduce(
-            (max, app) => Math.max(max, app.sortOrder ?? 0),
-            -1,
-        ) + 1;
+        const base =
+            previousApps.reduce(
+                (max, app) => Math.max(max, app.sortOrder ?? 0),
+                -1,
+            ) + 1;
         const restored = new Map(members.map((app, i) => [app.id, base + i]));
         setGroups((prev) => prev.filter((item) => item.id !== group.id));
         setApps((prev) =>
             prev.map((app) =>
                 restored.has(app.id)
                     ? { ...app, groupId: null, sortOrder: restored.get(app.id) }
-                    : app
-            )
+                    : app,
+            ),
         );
         deps.onFolderDeleted?.(group.id);
         try {
@@ -183,8 +180,8 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
         );
         setApps((prev) =>
             prev.map((item) =>
-                item.id === app.id ? { ...item, groupId, sortOrder } : item
-            )
+                item.id === app.id ? { ...item, groupId, sortOrder } : item,
+            ),
         );
         await persist(
             `/api/webapps/${app.id}`,
@@ -207,13 +204,13 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
             applySortOrders(
                 prev,
                 new Map(appUpdates.map((u) => [u.id, u.sortOrder])),
-            )
+            ),
         );
         setGroups((prev) =>
             applySortOrders(
                 prev,
                 new Map(groupUpdates.map((u) => [u.id, u.sortOrder])),
-            )
+            ),
         );
         await persist(
             "/api/webapps/reorder",
@@ -229,7 +226,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
             applySortOrders(
                 prev,
                 new Map(updates.map((u) => [u.id, u.sortOrder])),
-            )
+            ),
         );
         await persist("/api/webapps/reorder", json("PUT", { items: updates }));
     }
@@ -237,11 +234,10 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     return {
         createGroup,
         renameGroup: (group, name) =>
-            patchGroup(
-                group,
-                { name },
-                (item, updated) => ({ ...item, name: updated.name }),
-            ),
+            patchGroup(group, { name }, (item, updated) => ({
+                ...item,
+                name: updated.name,
+            })),
         changeGroupSize: (group, folderSize) =>
             patchGroup(group, { folderSize }),
         deleteGroup,

@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { eq } from "drizzle-orm";
 import type { BrowserContext, BrowserContextOptions, Page } from "playwright";
@@ -128,7 +130,7 @@ async function pinFromAppsLibrary(page: Page, appId: string) {
     return appsView;
 }
 
-Deno.test("workspace dock contracts", async (t) => {
+test("workspace dock contracts", async () => {
     await using harness = await openE2eHarness();
     const { app, origin } = harness;
     const isHomeUrl = (url: URL) =>
@@ -136,10 +138,10 @@ Deno.test("workspace dock contracts", async (t) => {
     const isViewUrl = (view: string) => (url: URL) =>
         url.searchParams.get("view") === view;
 
-    await t.step(
+    await runE2eStep(
         "workspace dock: guest has no dock, first login has six system items and no copied home apps",
-        async (t) => {
-            await t.step(
+        async () => {
+            await runE2eStep(
                 "guest visiting home has no workspace dock",
                 async () => {
                     await harness.withPage(DESKTOP_1280, async (guestPage) => {
@@ -159,7 +161,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "first login displays six system items, no pinned apps, independent from home apps, and informative AI no-model entry",
                 async () => {
                     let libraryOnlyId = "";
@@ -235,9 +237,9 @@ Deno.test("workspace dock contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "workspace dock: system navigation, nonmodal panels, and browser back/close behavior",
-        async (t) => {
+        async () => {
             await using s = await openAuthenticatedPage(harness, {
                 username: "dock_nav_user",
                 contextOptions: DESKTOP_1280,
@@ -245,7 +247,7 @@ Deno.test("workspace dock contracts", async (t) => {
             const { page } = s;
             await dockNav(page).waitFor({ state: "visible" });
 
-            await t.step(
+            await runE2eStep(
                 "clicking 笔记 opens nonmodal notes panel while home remains interactive",
                 async () => {
                     await dockItem(page, "notes").click();
@@ -262,7 +264,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "switching to 应用 swaps to apps panel without full reload",
                 async () => {
                     await dockItem(page, "apps").click();
@@ -273,7 +275,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "browser back restores notes window, then back to home minimizes windows",
                 async () => {
                     await page.goBack();
@@ -302,7 +304,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "window close button closes the apps window, destroys its content and updates URL",
                 async () => {
                     await dockItem(page, "apps").click();
@@ -327,7 +329,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "clicking dock '首页' button when a window is open minimizes it",
                 async () => {
                     await dockItem(page, "notes").click();
@@ -348,7 +350,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "settings and trash keep the dock and desktop while opening windows",
                 async () => {
                     for (
@@ -373,7 +375,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "mobile viewport: notes window does not obscure dock geometrically and dock switches to apps",
                 async () => {
                     await page.setViewportSize({ width: 390, height: 844 });
@@ -439,9 +441,9 @@ Deno.test("workspace dock contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "workspace dock: user avatar menu contains strictly 5 permission-controlled items",
-        async (t) => {
+        async () => {
             await using s = await openAuthenticatedPage(harness, {
                 username: "normal_dock_user",
                 contextOptions: DESKTOP_1280,
@@ -449,7 +451,7 @@ Deno.test("workspace dock contracts", async (t) => {
             const { page, user } = s;
             const legacyRemoved = ["资料库", "文档", "笔记", "AI"];
 
-            await t.step(
+            await runE2eStep(
                 "normal user avatar menu has strictly 4 items (no admin, no library/notes/ai)",
                 () =>
                     assertAvatarMenu(
@@ -458,7 +460,7 @@ Deno.test("workspace dock contracts", async (t) => {
                         ["管理后台", ...legacyRemoved],
                     ),
             );
-            await t.step(
+            await runE2eStep(
                 "admin user avatar menu has strictly 5 items (including 管理后台)",
                 async () => {
                     const [updated] = await app.store.run((db) =>
@@ -489,9 +491,9 @@ Deno.test("workspace dock contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "workspace dock: app menu pinning, independence from home, and management modal / options menu",
-        async (t) => {
+        async () => {
             let appA!: { id: string; name: string };
             let appB!: { id: string; name: string };
             await using s = await openAuthenticatedPage(harness, {
@@ -511,7 +513,7 @@ Deno.test("workspace dock contracts", async (t) => {
             const { page, context } = s;
             await dockNav(page).waitFor({ state: "visible" });
 
-            await t.step(
+            await runE2eStep(
                 "pinning app to dock from app library context menu adds to dock",
                 async () => {
                     await pinFromAppsLibrary(page, appA.id);
@@ -525,7 +527,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "pinning second app to dock displays both apps",
                 async () => {
                     await pinFromAppsLibrary(page, appB.id);
@@ -542,7 +544,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "interactive divider and item context menu open options without extra buttons, and 管理 opens inline Settings",
                 async () => {
                     const nav = dockNav(page);
@@ -669,7 +671,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "taskbar context menu reorders and unpins without deleting the application or home pin",
                 async () => {
                     await dockAppButton(page, appA.name).click({
@@ -719,7 +721,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step(
+            await runE2eStep(
                 "keyboard opens the taskbar item menu, sorts, and restores focus",
                 async () => {
                     const notes = dockItem(page, "notes");
@@ -753,7 +755,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 },
             );
 
-            await t.step("new system entries can be reordered", async () => {
+            await runE2eStep("new system entries can be reordered", async () => {
                 await dockItem(page, "trash").click({
                     button: "right",
                 });
@@ -767,7 +769,7 @@ Deno.test("workspace dock contracts", async (t) => {
                 ]);
             });
 
-            await t.step(
+            await runE2eStep(
                 "settings general hosts canonical taskbar controls while appearance does not duplicate them",
                 async () => {
                     await page.goto(`${origin}/settings/appearance`);
@@ -824,9 +826,9 @@ Deno.test("workspace dock contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "workspace dock: multi-context cloud sync and independent device layout",
-        async (t) => {
+        async () => {
             await using a = await openAuthenticatedPage(harness, {
                 username: "dock_multicontext_user",
                 contextOptions: DESKTOP_1280,
@@ -850,14 +852,14 @@ Deno.test("workspace dock contracts", async (t) => {
                 await pageB.locator("main.home").waitFor({ state: "visible" });
                 await dockNav(pageB).waitFor({ state: "visible" });
 
-                await t.step(
+                await runE2eStep(
                     "Context B syncs cloud-pinned apps from user preferences",
                     () =>
                         dockAppButton(pageB, "Cloud Synced App").waitFor({
                             state: "visible",
                         }),
                 );
-                await t.step(
+                await runE2eStep(
                     "Context B maintains its own local device layout independent of Context A",
                     async () => {
                         await waitForDockEdge(pageB, "bottom");
@@ -870,7 +872,7 @@ Deno.test("workspace dock contracts", async (t) => {
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "workspace dock: soft-deleted app is removed from dock and does not re-pin upon restore",
         async () => {
             let ephemeralApp!: { id: string; name: string };

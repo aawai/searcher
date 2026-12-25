@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import { useMemo, useRef, useState } from "react";
 import { withUi } from "./test-helpers.ts";
@@ -76,7 +77,7 @@ function PopoverHarness({
     );
 }
 
-Deno.test("window-popover: renders inside window overlayHost, closes on Escape, restores focus", () =>
+test("window-popover: renders inside window overlayHost, closes on Escape, restores focus", () =>
     withUi(async ({ document, host, render, actFlush, keyDown, mustQuery }, ui) => {
         await render(
             <ui.EscapeLayerProvider>
@@ -102,7 +103,7 @@ Deno.test("window-popover: renders inside window overlayHost, closes on Escape, 
         );
     }));
 
-Deno.test("window-popover: outside pointerdown closes without stealing focus back to anchor", () =>
+test("window-popover: outside pointerdown closes without stealing focus back to anchor", () =>
     withUi(async ({ document, host, render, actFlush, mustQuery }, ui) => {
         const OutsideHarness = () => {
             const frameRef = useRef<HTMLElement>(null);
@@ -173,7 +174,7 @@ Deno.test("window-popover: outside pointerdown closes without stealing focus bac
         assertEquals(document.activeElement, otherInput);
     }));
 
-Deno.test("window-popover: non-focusable anchor falls back to previous focus and dynamic anchorRef does not reset focus", () =>
+test("window-popover: non-focusable anchor falls back to previous focus and dynamic anchorRef does not reset focus", () =>
     withUi(async ({ document, host, render, actFlush, keyDown, mustQuery }, ui) => {
         const DynamicHarness = () => {
             const frameRef = useRef<HTMLElement>(null);

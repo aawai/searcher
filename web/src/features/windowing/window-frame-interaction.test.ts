@@ -1,9 +1,11 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals, assertMatch, assertNotMatch } from "@std/assert";
 
 const read = (file: string) =>
-    Deno.readTextFile(new URL(file, import.meta.url));
+    readFile(new URL(file, import.meta.url), "utf8");
 
-Deno.test("windowing contracts: global coordinator, DesktopCoordinator SWR/stable widthReporters, WindowFrame GPU drag & idle glass preservation", async () => {
+test("windowing contracts: global coordinator, DesktopCoordinator SWR/stable widthReporters, WindowFrame GPU drag & idle glass preservation", async () => {
     const [coordinator, desktop, frame, css] = await Promise.all([
         read("./window-global-coordinator.ts"),
         read("./DesktopCoordinator.tsx"),

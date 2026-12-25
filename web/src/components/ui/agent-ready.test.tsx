@@ -1,7 +1,20 @@
 import { assertEquals, assertExists } from "@std/assert";
 import { useState } from "react";
+import { test } from "vitest";
 import { flush } from "../../testing/react.ts";
 import { withUi } from "./test-helpers.ts";
+
+async function runStep(
+    name: string,
+    fn: () => Promise<void> | void,
+): Promise<void> {
+    try {
+        await fn();
+    } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        throw new Error(`[step: ${name}] ${msg}`, { cause: error });
+    }
+}
 
 async function runWithoutActBatching<T>(fn: () => Promise<T>): Promise<T> {
     const scope = globalThis as Record<string, unknown>;
@@ -20,7 +33,7 @@ const ENGINE_ITEMS = [
     { value: "duckduckgo", label: "DuckDuckGo" },
 ];
 
-Deno.test("Phase 5 agent-ready: snapshot labels, act across migrated controls, secret redaction, and confirm gate", (t) =>
+test("Phase 5 agent-ready: snapshot labels, act across migrated controls, secret redaction, and confirm gate", () =>
     withUi(async ({ document, host, render, query }, ui) => {
         const [{ createAgent }, { SecretInput }] = await Promise.all([
             import("@ui-sdk/react/agent"),
@@ -273,7 +286,7 @@ Deno.test("Phase 5 agent-ready: snapshot labels, act across migrated controls, s
 
         await render(<AgentReadyHarness />);
 
-        await t.step(
+        await runStep(
             "snapshot names every component and redacts SecretInput even when visible",
             () => {
                 const components = agent
@@ -329,7 +342,7 @@ Deno.test("Phase 5 agent-ready: snapshot labels, act across migrated controls, s
             },
         );
 
-        await t.step(
+        await runStep(
             "act drives Input, Textarea, Select, Switch, Checkbox, RadioGroup, Tabs, Slider, and overlays",
             async () => {
                 const result = await runAct([
@@ -415,7 +428,7 @@ Deno.test("Phase 5 agent-ready: snapshot labels, act across migrated controls, s
             },
         );
 
-        await t.step(
+        await runStep(
             "AlertDialog with data-agent-confirm blocks when refused and executes when approved",
             async () => {
                 const removeSteps = [

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import type { AiGenerationDefaultsDto } from "@shared/contracts.ts";
 import type { ReasoningCapability } from "./model-capabilities.ts";
@@ -56,7 +57,7 @@ function makeModelDto(overrides: Partial<AiModelDto>): AiModelDto {
     };
 }
 
-Deno.test("Reasoning: validateReasoningEffort permits undefined/valid levels and rejects unsupported ones", () => {
+test("Reasoning: validateReasoningEffort permits undefined/valid levels and rejects unsupported ones", () => {
     for (const cap of [UNSUPPORTED_CAP, UNKNOWN_CAP, SUPPORTED_CAP]) {
         validateReasoningEffort(undefined, cap);
     }
@@ -78,7 +79,7 @@ Deno.test("Reasoning: validateReasoningEffort permits undefined/valid levels and
     }
 });
 
-Deno.test("Reasoning: resolveEffectiveReasoningEffort and model-switch normalization", () => {
+test("Reasoning: resolveEffectiveReasoningEffort and model-switch normalization", () => {
     const capNoDefault: ReasoningCapability = {
         status: "supported",
         levels: ["low", "high"],
@@ -128,7 +129,7 @@ Deno.test("Reasoning: resolveEffectiveReasoningEffort and model-switch normaliza
     }
 });
 
-Deno.test("Reasoning: mapReasoningTransport maps exactly and rejects unmappable values", () => {
+test("Reasoning: mapReasoningTransport maps exactly and rejects unmappable values", () => {
     const extendedCap: ReasoningCapability = {
         status: "supported",
         levels: ["minimal", "low", "medium", "high", "xhigh", "max"],
@@ -197,7 +198,7 @@ Deno.test("Reasoning: mapReasoningTransport maps exactly and rejects unmappable 
     );
 });
 
-Deno.test("Reasoning: buildProviderGenerationParams validates and rejects incompatible sampling", () => {
+test("Reasoning: buildProviderGenerationParams validates and rejects incompatible sampling", () => {
     const config: GenerationConfig = {
         reasoningEffort: "high",
         temperature: 0.7,
@@ -249,7 +250,7 @@ Deno.test("Reasoning: buildProviderGenerationParams validates and rejects incomp
     }
 });
 
-Deno.test("Reasoning: resolveEffectiveGenerationConfig follows strict precedence hierarchy", () => {
+test("Reasoning: resolveEffectiveGenerationConfig follows strict precedence hierarchy", () => {
     const cap: ReasoningCapability = { ...SUPPORTED_CAP, source: "preset" };
     const userDefaults: AiGenerationDefaultsDto = {
         default: {
@@ -335,7 +336,7 @@ Deno.test("Reasoning: resolveEffectiveGenerationConfig follows strict precedence
     }
 });
 
-Deno.test("Reasoning: resolveModelSwitchGenerationConfig resolves config cleanly on model switch", () => {
+test("Reasoning: resolveModelSwitchGenerationConfig resolves config cleanly on model switch", () => {
     const userDefaults: AiGenerationDefaultsDto = {
         default: {
             temperature: 0.7,

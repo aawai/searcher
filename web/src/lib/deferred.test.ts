@@ -1,32 +1,44 @@
+import { readdir, readFile } from "node:fs/promises";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { assert, assertEquals, assertRejects } from "@std/assert";
-import { walk } from "@std/fs/walk";
-import ts from "typescript";
+import { parseSync } from "rolldown/utils";
+import { test } from "vitest";
 import { createDeferred } from "./deferred.ts";
 
-function stripComments(source: string): string {
-    const scanner = ts.createScanner(
-        ts.ScriptTarget.Latest,
-        false,
-        ts.LanguageVariant.JSX,
-        source,
-    );
-    const out: string[] = [];
-    for (;;) {
-        const token = scanner.scan();
-        if (token === ts.SyntaxKind.EndOfFileToken) break;
-        if (
-            token === ts.SyntaxKind.SingleLineCommentTrivia ||
-            token === ts.SyntaxKind.MultiLineCommentTrivia
+async function collectTsFiles(dir: string): Promise<string[]> {
+    const files: string[] = [];
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+        const fullPath = join(dir, entry.name);
+        if (entry.isDirectory()) {
+            files.push(...await collectTsFiles(fullPath));
+        } else if (
+            entry.isFile() &&
+            [".ts", ".tsx"].includes(extname(entry.name))
         ) {
-            out.push(" ");
-            continue;
+            files.push(fullPath);
         }
-        out.push(scanner.getTokenText());
     }
+    return files;
+}
+
+function stripComments(source: string, filename = "check.tsx"): string {
+    const { comments } = parseSync(filename, source);
+    if (comments.length === 0) return source;
+    const sorted = [...comments].sort((a, b) => a.start - b.start);
+    const out: string[] = [];
+    let cursor = 0;
+    for (const comment of sorted) {
+        if (comment.start < cursor) continue;
+        out.push(source.slice(cursor, comment.start), " ");
+        cursor = comment.end;
+    }
+    out.push(source.slice(cursor));
     return out.join("");
 }
 
-Deno.test("createDeferred resolves and rejects independently", async () => {
+test("createDeferred resolves and rejects independently", async () => {
     const resolved = createDeferred<string>();
     resolved.resolve("ok");
     assertEquals(await resolved.promise, "ok");
@@ -37,7 +49,7 @@ Deno.test("createDeferred resolves and rejects independently", async () => {
     await assertRejects(() => rejected.promise, Error, "boom");
 });
 
-Deno.test("stripComments ignores comments without swallowing code after URL literals", () => {
+test("stripComments ignores comments without swallowing code after URL literals", () => {
     const code = [
         "// Promise.withResolvers in comment",
         "/* Object.groupBy in block comment */",
@@ -48,26 +60,24 @@ Deno.test("stripComments ignores comments without swallowing code after URL lite
     assert(!stripped.includes("Object.groupBy"));
 });
 
-Deno.test("web/src production code avoids ES2024 APIs missing in Chrome 114 / Safari 17", async () => {
+test("web/src production code avoids ES2024 APIs missing in Chrome 114 / Safari 17", async () => {
     const forbidden: ReadonlyArray<readonly [string, RegExp]> = [
         ["Promise.withResolvers", /\bPromise\.withResolvers\b/],
         ["Object.groupBy", /\bObject\.groupBy\b/],
         ["Map.groupBy", /\bMap\.groupBy\b/],
     ];
-    const webSrcDir = new URL("..", import.meta.url);
+    const webSrcDir = fileURLToPath(new URL("..", import.meta.url));
     const hits: string[] = [];
 
-    for await (
-        const entry of walk(webSrcDir, {
-            includeDirs: false,
-            exts: [".ts", ".tsx"],
-        })
-    ) {
-        if (/\.(test|spec)\.tsx?$/.test(entry.path)) continue;
-        const source = stripComments(await Deno.readTextFile(entry.path));
+    for (const filePath of await collectTsFiles(webSrcDir)) {
+        if (/\.(test|spec)\.tsx?$/.test(filePath)) continue;
+        const source = stripComments(
+            await readFile(filePath, "utf8"),
+            filePath,
+        );
         for (const [label, pattern] of forbidden) {
             if (pattern.test(source)) {
-                hits.push(`${entry.path}: ${label}`);
+                hits.push(`${filePath}: ${label}`);
             }
         }
     }

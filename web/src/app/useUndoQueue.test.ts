@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { createElement } from "react";
 import type { DocumentDto } from "@shared/documents.ts";
@@ -49,7 +50,7 @@ const sampleDoc: DocumentDto = {
 
 const samplePaper: HomeNoteItem = sampleDoc;
 
-Deno.test("useUndoQueue: creates, pauses, resumes, and expires records accurately", () => {
+test("useUndoQueue: creates, pauses, resumes, and expires records accurately", () => {
     const t0 = 1_000;
     const appRec = createUndoRecord({
         id: "u1:1",
@@ -83,7 +84,7 @@ Deno.test("useUndoQueue: creates, pauses, resumes, and expires records accuratel
     assertEquals(expireUndoRecord(resumed, "u1:1", t0 + 26_000).length, 0);
 });
 
-Deno.test("useUndoQueue: restore lifecycle preserves restoring lock and retries failed items", () => {
+test("useUndoQueue: restore lifecycle preserves restoring lock and retries failed items", () => {
     const t0 = 5_000;
     const r1 = createUndoRecord({
         id: "u1:1",
@@ -125,7 +126,7 @@ Deno.test("useUndoQueue: restore lifecycle preserves restoring lock and retries 
     assertEquals(settled[0].expiresAt, t0 + 2_000 + UNDO_DURATION_MS);
 });
 
-Deno.test("useUndoQueue: trash eviction and capture pin patching stay domain-scoped", () => {
+test("useUndoQueue: trash eviction and capture pin patching stay domain-scoped", () => {
     const appRec = createUndoRecord({
         id: "u1:1",
         ownerId: "u1",
@@ -177,7 +178,7 @@ Deno.test("useUndoQueue: trash eviction and capture pin patching stay domain-sco
     });
 });
 
-Deno.test("useUndoQueue helpers protect isPinning records and preserve remainingMs when already paused", () => {
+test("useUndoQueue helpers protect isPinning records and preserve remainingMs when already paused", () => {
     const t0 = 2_000;
     const pinningCapture = patchCaptureUndoRecord(
         [
@@ -222,7 +223,7 @@ Deno.test("useUndoQueue helpers protect isPinning records and preserve remaining
     assertEquals(repaused[0].expiresAt, null);
 });
 
-Deno.test("useUndoQueue hook: overlay keeps empty-queue enqueue paused, owner guard, pin/restore mutual exclusion, eviction guard, and A->B->A epoch", async () => {
+test("useUndoQueue hook: overlay keeps empty-queue enqueue paused, owner guard, pin/restore mutual exclusion, eviction guard, and A->B->A epoch", async () => {
     await withMounted(async (ctx) => {
         let api!: ReturnType<typeof useUndoQueue>;
         function Harness(

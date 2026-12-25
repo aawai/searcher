@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import * as fflate from "fflate";
 import { eq } from "drizzle-orm";
@@ -39,7 +40,7 @@ function makeBookmarkForm(
     return form;
 }
 
-Deno.test("sanitizePathSegment: removes traversal, illegal chars, and Windows reserved names", () => {
+test("sanitizePathSegment: removes traversal, illegal chars, and Windows reserved names", () => {
     const cases: Array<[string, string]> = [
         ["../../etc/passwd", "etc_passwd"],
         ['a/b\\c:d*e?f"g<h>i|j', "a_b_c_d_e_f_g_h_i_j"],
@@ -51,7 +52,7 @@ Deno.test("sanitizePathSegment: removes traversal, illegal chars, and Windows re
     }
 });
 
-Deno.test("Portability routes: require authentication (401 for guests)", async () => {
+test("Portability routes: require authentication (401 for guests)", async () => {
     await withPortabilityApp(async (ctx) => {
         const checks: Array<[string, string, FormData?]> = [
             ["GET", "/api/portability/export"],
@@ -73,7 +74,7 @@ Deno.test("Portability routes: require authentication (401 for guests)", async (
     });
 });
 
-Deno.test("Bookmarks preview & import: deduplicates existing/file URLs, reuses groups, ignores deleted apps, rejects invalid files", async () => {
+test("Bookmarks preview & import: deduplicates existing/file URLs, reuses groups, ignores deleted apps, rejects invalid files", async () => {
     await withPortabilityApp(async (ctx) => {
         const alice = await ctx.registerUser("alice", { displayName: "Alice" });
         await ctx.store.run(async (db) => {
@@ -219,7 +220,7 @@ Deno.test("Bookmarks preview & import: deduplicates existing/file URLs, reuses g
     });
 });
 
-Deno.test("Bookmark import: strict owner isolation between users", async () => {
+test("Bookmark import: strict owner isolation between users", async () => {
     await withPortabilityApp(async (ctx) => {
         const alice = await ctx.registerUser("alice", { displayName: "Alice" });
         const bob = await ctx.registerUser("bob", { displayName: "Bob" });
@@ -251,7 +252,7 @@ Deno.test("Bookmark import: strict owner isolation between users", async () => {
     });
 });
 
-Deno.test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks.html, main-branch conversations, and enforces owner isolation", async () => {
+test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks.html, main-branch conversations, and enforces owner isolation", async () => {
     await withPortabilityApp(async (ctx, assetStore) => {
         const alice = await ctx.registerUser("alice", { displayName: "Alice" });
         const bob = await ctx.registerUser("bob", { displayName: "Bob" });
@@ -499,7 +500,7 @@ Deno.test("Portable ZIP export: packs notes with rewritten relative assets, book
     });
 });
 
-Deno.test("Portable ZIP export: packs fs-backed referenced and unreferenced document attachments with original extensions", async () => {
+test("Portable ZIP export: packs fs-backed referenced and unreferenced document attachments with original extensions", async () => {
     await withTestApp(async (ctx) => {
         const alice = await ctx.registerUser("alice_att", {
             displayName: "Alice Att",

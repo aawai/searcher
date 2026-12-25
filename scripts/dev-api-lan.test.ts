@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { collectLanDevOrigins, resolveLanDevOriginEnv } from "./dev-api-lan.ts";
 
-Deno.test("collectLanDevOrigins: includes loopback and sorted unique private IPv4 addresses", () => {
+test("collectLanDevOrigins: includes loopback and sorted unique private IPv4 addresses", () => {
     const origins = collectLanDevOrigins([
         { family: "IPv4", address: "127.0.0.1" },
         { family: "IPv4", address: "192.168.1.42" },
@@ -20,7 +21,7 @@ Deno.test("collectLanDevOrigins: includes loopback and sorted unique private IPv
     ]);
 });
 
-Deno.test("resolveLanDevOriginEnv: preserves explicit APP_ORIGIN override", () => {
+test("resolveLanDevOriginEnv: preserves explicit APP_ORIGIN override", () => {
     const resolved = resolveLanDevOriginEnv(
         "http://192.168.50.10:5173",
         [{ family: "IPv4", address: "192.168.1.42" }],

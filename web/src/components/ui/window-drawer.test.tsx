@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { withUi } from "./test-helpers.ts";
@@ -107,7 +108,7 @@ function DrawerHarness({
     );
 }
 
-Deno.test("window-drawer: locks only content (keeps titlebar interactive) and closes on Escape", () =>
+test("window-drawer: locks only content (keeps titlebar interactive) and closes on Escape", () =>
     withUi(async ({ document, host, render, actFlush, keyDown, mustQuery }, ui) => {
         await render(
             <ui.EscapeLayerProvider>
@@ -138,7 +139,7 @@ Deno.test("window-drawer: locks only content (keeps titlebar interactive) and cl
         );
     }));
 
-Deno.test("window-drawer: floating-sidebar omits header, preserves state when keepMounted, and respects initialFocus", () =>
+test("window-drawer: floating-sidebar omits header, preserves state when keepMounted, and respects initialFocus", () =>
     withUi(async ({ document, host, render, actFlush, keyDown, mustQuery }, ui) => {
         await render(
             <ui.EscapeLayerProvider>
@@ -194,7 +195,7 @@ Deno.test("window-drawer: floating-sidebar omits header, preserves state when ke
         assertEquals(btn.textContent, "Count:1");
     }));
 
-Deno.test("window-surface: acquiring a modal locks registered drawer layers inert until released", () => {
+test("window-surface: acquiring a modal locks registered drawer layers inert until released", () => {
     const fakeFrame = {
         children: [] as HTMLElement[],
     } as unknown as HTMLElement;

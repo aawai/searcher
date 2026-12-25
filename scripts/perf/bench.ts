@@ -1,12 +1,16 @@
-import { parseArgs } from "@std/cli/parse-args";
-import { dirname } from "@std/path";
+import { execFile } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { parseArgs, promisify } from "node:util";
 import type { BackendBenchResult } from "./backend-bench.ts";
 import type { FrontendBenchResult } from "./frontend-bench.ts";
+
+const execFileAsync = promisify(execFile);
 
 export interface BenchMetadata {
     timestamp: string;
     gitSha: string;
-    denoVersion: string;
+    nodeVersion: string;
     platform: string;
 }
 
@@ -19,7 +23,7 @@ export interface BenchReport {
 const HELP_TEXT = `Searcher Performance Benchmark
 
 Usage:
-  deno task perf:bench [options]
+  pnpm run perf:bench [options]
 
 Options:
   --backend      Run backend SQLite/HTTP/SSE benchmarks only
@@ -33,13 +37,12 @@ Default (neither --backend nor --frontend): runs both backend and frontend suite
 
 async function readGitSha(): Promise<string> {
     try {
-        const output = await new Deno.Command("git", {
-            args: ["rev-parse", "--short", "HEAD"],
-            stdout: "piped",
-            stderr: "null",
-        }).output();
-        if (!output.success) return "unknown";
-        const sha = new TextDecoder().decode(output.stdout).trim();
+        const { stdout } = await execFileAsync(
+            "git",
+            ["rev-parse", "--short", "HEAD"],
+            { encoding: "utf8" },
+        );
+        const sha = stdout.trim();
         return sha || "unknown";
     } catch {
         return "unknown";
@@ -171,7 +174,7 @@ function printSummary(report: BenchReport): void {
     console.log("============================================================");
     console.log(`Timestamp: ${report.metadata.timestamp}`);
     console.log(`Git SHA:   ${report.metadata.gitSha}`);
-    console.log(`Deno:      ${report.metadata.denoVersion}`);
+    console.log(`Node:      ${report.metadata.nodeVersion}`);
     console.log(`Platform:  ${report.metadata.platform}`);
     if (report.backend) printBackendSummary(report.backend);
     if (report.frontend) printFrontendSummary(report.frontend);
@@ -179,10 +182,16 @@ function printSummary(report: BenchReport): void {
 }
 
 async function main(): Promise<void> {
-    const args = parseArgs(Deno.args, {
-        boolean: ["backend", "frontend", "json", "help"],
-        string: ["out"],
-        alias: { h: "help" },
+    const { values: args } = parseArgs({
+        args: process.argv.slice(2),
+        options: {
+            backend: { type: "boolean", default: false },
+            frontend: { type: "boolean", default: false },
+            json: { type: "boolean", default: false },
+            help: { type: "boolean", short: "h", default: false },
+            out: { type: "string" },
+        },
+        strict: true,
     });
 
     if (args.help) {
@@ -197,8 +206,8 @@ async function main(): Promise<void> {
     const metadata: BenchMetadata = {
         timestamp: new Date().toISOString(),
         gitSha: await readGitSha(),
-        denoVersion: Deno.version.deno,
-        platform: `${Deno.build.os}-${Deno.build.arch}`,
+        nodeVersion: process.versions.node,
+        platform: `${process.platform}-${process.arch}`,
     };
 
     const report: BenchReport = { metadata };
@@ -216,11 +225,12 @@ async function main(): Promise<void> {
     if (args.out) {
         const parentDir = dirname(args.out);
         if (parentDir && parentDir !== ".") {
-            await Deno.mkdir(parentDir, { recursive: true });
+            await mkdir(parentDir, { recursive: true });
         }
-        await Deno.writeTextFile(
+        await writeFile(
             args.out,
             `${JSON.stringify(report, null, 2)}\n`,
+            "utf8",
         );
     }
 

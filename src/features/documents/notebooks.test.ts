@@ -1,9 +1,10 @@
+import { test } from "vitest";
 import { assertEquals, assertObjectMatch, assertRejects } from "@std/assert";
 import { documents } from "../../db/schema.ts";
 import { DocumentNotFoundError, DocumentValidationError } from "./errors.ts";
 import { openNotebooksService } from "./test-helpers.ts";
 
-Deno.test("notebooks hierarchy: depth <= 1 enforced on create/move, self-move rejected", async () => {
+test("notebooks hierarchy: depth <= 1 enforced on create/move, self-move rejected", async () => {
     await using ctx = await openNotebooksService();
     const { service, userA } = ctx;
 
@@ -51,7 +52,7 @@ Deno.test("notebooks hierarchy: depth <= 1 enforced on create/move, self-move re
     }
 });
 
-Deno.test("notebooks owner isolation: foreign parent, foreign notebook mutations hidden as 404", async () => {
+test("notebooks owner isolation: foreign parent, foreign notebook mutations hidden as 404", async () => {
     await using ctx = await openNotebooksService();
     const { service, userA, userB } = ctx;
     const notebookB = await service.create(userB, { name: "User B Notebook" });
@@ -89,7 +90,7 @@ Deno.test("notebooks owner isolation: foreign parent, foreign notebook mutations
     );
 });
 
-Deno.test("notebooks name: trim nonempty and duplicate name allowed in same parent", async () => {
+test("notebooks name: trim nonempty and duplicate name allowed in same parent", async () => {
     await using ctx = await openNotebooksService();
     const { service, userA } = ctx;
 
@@ -120,7 +121,7 @@ Deno.test("notebooks name: trim nonempty and duplicate name allowed in same pare
     ]);
 });
 
-Deno.test("notebooks reorder: exact siblings coverage, rejects duplicate/missing/foreign/outscope", async () => {
+test("notebooks reorder: exact siblings coverage, rejects duplicate/missing/foreign/outscope", async () => {
     await using ctx = await openNotebooksService();
     const { service, userA } = ctx;
     const root1 = await service.create(userA, { name: "Root 1" });
@@ -164,7 +165,7 @@ Deno.test("notebooks reorder: exact siblings coverage, rejects duplicate/missing
     );
 });
 
-Deno.test("notebooks move: independent mutation, append to parent scope sortOrder, no-op same parent", async () => {
+test("notebooks move: independent mutation, append to parent scope sortOrder, no-op same parent", async () => {
     await using ctx = await openNotebooksService();
     const { service, userA } = ctx;
     const root1 = await service.create(userA, { name: "Root 1" });
@@ -200,7 +201,7 @@ Deno.test("notebooks move: independent mutation, append to parent scope sortOrde
     });
 });
 
-Deno.test("notebooks move: positions within and across scopes and rejects invalid anchors atomically", async () => {
+test("notebooks move: positions within and across scopes and rejects invalid anchors atomically", async () => {
     await using ctx = await openNotebooksService();
     const { service, userA, userB } = ctx;
     const a = await service.create(userA, { name: "A" });
@@ -247,7 +248,7 @@ Deno.test("notebooks move: positions within and across scopes and rejects invali
     assertEquals(await service.list(userA), before);
 });
 
-Deno.test("notebooks delete: appends documents to root in scope order without changing metadata", async () => {
+test("notebooks delete: appends documents to root in scope order without changing metadata", async () => {
     await using ctx = await openNotebooksService();
     const { store, service, userA, userB, now } = ctx;
     const notebook = await service.create(userA, { name: "Notebook" });
@@ -296,7 +297,7 @@ Deno.test("notebooks delete: appends documents to root in scope order without ch
     });
 });
 
-Deno.test("notebooks delete: detaches active/trash docs, promotes children without dedup, rejects missing", async () => {
+test("notebooks delete: detaches active/trash docs, promotes children without dedup, rejects missing", async () => {
     await using ctx = await openNotebooksService();
     const { store, service, userA, now } = ctx;
     const otherRoot = await service.create(userA, { name: "Existing Root" });

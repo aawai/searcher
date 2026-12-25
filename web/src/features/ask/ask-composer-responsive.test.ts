@@ -1,9 +1,11 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assert, assertEquals, assertMatch } from "@std/assert";
 
 const CSS_PATH = new URL("./ask-workspace.css", import.meta.url);
 
-Deno.test("ask-workspace.css: @container ask-composer (max-width: 559px) overrides base inline-tools and model-trigger", async () => {
-    const css = await Deno.readTextFile(CSS_PATH);
+test("ask-workspace.css: @container ask-composer (max-width: 559px) overrides base inline-tools and model-trigger", async () => {
+    const css = await readFile(CSS_PATH, "utf8");
 
     const baseInlineToolsIndex = css.indexOf(".ask-composer__inline-tools {");
     const baseModelTriggerIndex = css.indexOf(
@@ -47,8 +49,8 @@ Deno.test("ask-workspace.css: @container ask-composer (max-width: 559px) overrid
     );
 });
 
-Deno.test("ask-workspace.css: @media (pointer: coarse) does not inflate specificity of composer icon buttons over max-width: 520px", async () => {
-    const css = await Deno.readTextFile(CSS_PATH);
+test("ask-workspace.css: @media (pointer: coarse) does not inflate specificity of composer icon buttons over max-width: 520px", async () => {
+    const css = await readFile(CSS_PATH, "utf8");
 
     const coarseStart = css.indexOf("@media (pointer: coarse) {");
     assert(coarseStart !== -1, "Missing @media (pointer: coarse)");
@@ -79,8 +81,8 @@ Deno.test("ask-workspace.css: @media (pointer: coarse) does not inflate specific
     );
 });
 
-Deno.test("ask-workspace.css: thread top fade gradient is scoped to desktop floating header and user message has base top padding", async () => {
-    const css = await Deno.readTextFile(CSS_PATH);
+test("ask-workspace.css: thread top fade gradient is scoped to desktop floating header and user message has base top padding", async () => {
+    const css = await readFile(CSS_PATH, "utf8");
 
     const desktopMediaIndex = css.indexOf("@media (min-width: 768px) {");
     assert(desktopMediaIndex !== -1, "Missing @media (min-width: 768px)");
@@ -120,8 +122,8 @@ Deno.test("ask-workspace.css: thread top fade gradient is scoped to desktop floa
     );
 });
 
-Deno.test("ask-workspace.css: desktop data-search-open does not resurrect hidden header buttons and hides siblings only on narrow/mobile", async () => {
-    const css = await Deno.readTextFile(CSS_PATH);
+test("ask-workspace.css: desktop data-search-open does not resurrect hidden header buttons and hides siblings only on narrow/mobile", async () => {
+    const css = await readFile(CSS_PATH, "utf8");
 
     const desktopMediaIndex = css.indexOf("@media (min-width: 768px) {");
     const mobileMediaIndex = css.indexOf("@media (max-width: 767px) {");
@@ -147,17 +149,14 @@ Deno.test("ask-workspace.css: desktop data-search-open does not resurrect hidden
     );
 });
 
-Deno.test("ask composer popovers: anchor to composer container, prevent horizontal overflow, and stack reasoning selector cleanly", async () => {
-    const askCss = await Deno.readTextFile(CSS_PATH);
-    const mentionCss = await Deno.readTextFile(
-        new URL("./note-mention-picker.css", import.meta.url),
-    );
-    const composerTsx = await Deno.readTextFile(
-        new URL("./SearcherComposer.tsx", import.meta.url),
-    );
-    const mentionTsx = await Deno.readTextFile(
-        new URL("./NoteMentionPicker.tsx", import.meta.url),
-    );
+test("ask composer popovers: anchor to composer container, prevent horizontal overflow, and stack reasoning selector cleanly", async () => {
+    const askCss = await readFile(CSS_PATH, "utf8");
+    const mentionCss = await readFile(
+        new URL("./note-mention-picker.css", import.meta.url), "utf8");
+    const composerTsx = await readFile(
+        new URL("./SearcherComposer.tsx", import.meta.url), "utf8");
+    const mentionTsx = await readFile(
+        new URL("./NoteMentionPicker.tsx", import.meta.url), "utf8");
 
     // Settings panel prevents horizontal overflow and tracks --anchor-width with 240px floor
     const panelStart = askCss.indexOf(

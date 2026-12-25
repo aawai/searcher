@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     resolvedThemeId,
@@ -5,7 +6,7 @@ import {
     toggleThemeScheme,
 } from "./theme.ts";
 
-Deno.test("theme: the top-bar toggle flips light and dark in one step and keeps the contrast level", () => {
+test("theme: the top-bar toggle flips light and dark in one step and keeps the contrast level", () => {
     const pairs = [
         ["light", "dark"],
         ["dark", "light"],
@@ -19,12 +20,12 @@ Deno.test("theme: the top-bar toggle flips light and dark in one step and keeps 
     }
 });
 
-Deno.test("theme: from 跟随系统 the toggle picks the opposite of what the system shows", () => {
+test("theme: from 跟随系统 the toggle picks the opposite of what the system shows", () => {
     assertEquals(toggleThemeScheme("system", false), "dark");
     assertEquals(toggleThemeScheme("system", true), "light");
 });
 
-Deno.test("theme: only 跟随系统 follows the system scheme; chosen themes ignore it", () => {
+test("theme: only 跟随系统 follows the system scheme; chosen themes ignore it", () => {
     const fixed = [
         ["light", "light", false],
         ["dark", "dark", false],
@@ -45,7 +46,7 @@ Deno.test("theme: only 跟随系统 follows the system scheme; chosen themes ign
     }
 });
 
-Deno.test("theme: resolvedThemeId maps system to light/dark and keeps explicit themes", () => {
+test("theme: resolvedThemeId maps system to light/dark and keeps explicit themes", () => {
     assertEquals(resolvedThemeId("system", false), "light");
     assertEquals(resolvedThemeId("system", true), "dark");
     for (const prefersDark of [false, true]) {

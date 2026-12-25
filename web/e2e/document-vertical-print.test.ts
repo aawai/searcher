@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Locator, Page } from "playwright";
 import type { DocumentDto } from "../../src/shared/documents.ts";
@@ -174,7 +176,7 @@ async function verifyPrintFixture(
     });
     assert(pdf.byteLength > 0, `${fixture.name} produces a nonempty PDF`);
     if (evidenceDir) {
-        await Deno.writeFile(`${evidenceDir}/${fixture.name}.pdf`, pdf);
+        await writeFile(`${evidenceDir}/${fixture.name}.pdf`, pdf);
     }
     await page.evaluate(() =>
         globalThis.dispatchEvent(new Event("afterprint"))
@@ -187,7 +189,7 @@ async function verifyPrintFixture(
     );
 }
 
-Deno.test("#147: page-mode editing, pagebreak history and cross-page clipboard", async () => {
+test("#147: page-mode editing, pagebreak history and cross-page clipboard", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
     let docId = "";
@@ -370,7 +372,7 @@ Deno.test("#147: page-mode editing, pagebreak history and cross-page clipboard",
     assertEquals(pageErrors, [], "the editing page has no errors");
 });
 
-Deno.test("#147: oversized table row pagination and print PDF flow", async () => {
+test("#147: oversized table row pagination and print PDF flow", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
     let docId = "";
@@ -409,7 +411,7 @@ Deno.test("#147: oversized table row pagination and print PDF flow", async () =>
         },
     });
     const { page } = session;
-    const evidenceDir = Deno.env.get("E2E_EVIDENCE_DIR")
+    const evidenceDir = process.env["E2E_EVIDENCE_DIR"]
         ? await createEvidenceDirectory("document-vertical-print")
         : undefined;
     const pageErrors: string[] = [];

@@ -1,5 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { dirname, join } from "@std/path";
+import {
+    mkdir,
+    readdir,
+    readFile,
+    rename,
+    rm,
+    stat,
+    writeFile,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { isNotFoundError, openFileWebStream } from "../fs/runtime.ts";
 import { bufferToHex } from "../tool/encoding.ts";
 
 export const SAFE_BINARY_ASSET_ID_RE = /^[A-Za-z0-9_-]+$/;
@@ -98,7 +108,7 @@ export class BinaryAssetStore {
             this.#inMemory = false;
             return;
         }
-        const dbPath = Deno.env.get("DATABASE_PATH") ??
+        const dbPath = process.env.DATABASE_PATH ??
             "./data/searcher.sqlite";
         if (dbPath === ":memory:") {
             if (memoryOnMemoryDbPath) {
@@ -155,17 +165,17 @@ export class BinaryAssetStore {
                 this.#memory.set(filename, copy);
                 return storageRef;
             }
-            await Deno.mkdir(this.#storageDir, { recursive: true });
+            await mkdir(this.#storageDir, { recursive: true });
             const targetPath = this.#resolveFilePath(filename);
             const tempPath = join(
                 this.#storageDir,
                 `.tmp-${crypto.randomUUID()}`,
             );
             try {
-                await Deno.writeFile(tempPath, bytes, { createNew: true });
-                await Deno.rename(tempPath, targetPath);
+                await writeFile(tempPath, bytes, { flag: "wx" });
+                await rename(tempPath, targetPath);
             } catch (error) {
-                await Deno.remove(tempPath).catch(() => {});
+                await rm(tempPath, { force: true }).catch(() => {});
                 throw error;
             }
             return storageRef;
@@ -185,10 +195,14 @@ export class BinaryAssetStore {
             return copy;
         }
         try {
-            const data = await Deno.readFile(this.#resolveFilePath(filename));
-            return data as Uint8Array<ArrayBuffer>;
+            const data = await readFile(this.#resolveFilePath(filename));
+            return new Uint8Array(
+                data.buffer,
+                data.byteOffset,
+                data.byteLength,
+            ) as Uint8Array<ArrayBuffer>;
         } catch (error) {
-            if (error instanceof Deno.errors.NotFound) return null;
+            if (isNotFoundError(error)) return null;
             throw error;
         }
     }
@@ -214,23 +228,18 @@ export class BinaryAssetStore {
             };
         }
         const path = this.#resolveFilePath(filename);
-        let file: Deno.FsFile;
+        let fileStat;
         try {
-            file = await Deno.open(path, { read: true });
+            fileStat = await stat(path);
         } catch (error) {
-            if (error instanceof Deno.errors.NotFound) return null;
+            if (isNotFoundError(error)) return null;
             throw error;
         }
-        try {
-            const stat = await file.stat();
-            return {
-                stream: file.readable,
-                size: stat.size,
-            };
-        } catch (error) {
-            file.close();
-            throw error;
-        }
+        if (!fileStat.isFile()) return null;
+        return {
+            stream: openFileWebStream(path),
+            size: fileStat.size,
+        };
     }
 
     async remove(storageRef: string): Promise<void> {
@@ -241,11 +250,7 @@ export class BinaryAssetStore {
                 this.#memory.delete(filename);
                 return;
             }
-            await Deno.remove(this.#resolveFilePath(filename)).catch(
-                (error) => {
-                    if (!(error instanceof Deno.errors.NotFound)) throw error;
-                },
-            );
+            await rm(this.#resolveFilePath(filename), { force: true });
         });
     }
 
@@ -256,13 +261,17 @@ export class BinaryAssetStore {
             }
             const files: string[] = [];
             try {
-                for await (const entry of Deno.readDir(this.#storageDir)) {
-                    if (entry.isFile && SAFE_BIN_FILENAME_RE.test(entry.name)) {
+                for (
+                    const entry of await readdir(this.#storageDir, {
+                        withFileTypes: true,
+                    })
+                ) {
+                    if (entry.isFile() && SAFE_BIN_FILENAME_RE.test(entry.name)) {
                         files.push(entry.name);
                     }
                 }
             } catch (error) {
-                if (error instanceof Deno.errors.NotFound) {
+                if (isNotFoundError(error)) {
                     return [];
                 }
                 throw error;

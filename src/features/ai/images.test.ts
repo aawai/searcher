@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import sharp from "sharp";
 import { buildLogoPrompt, generateLogoCandidates } from "./images.ts";
@@ -19,7 +20,7 @@ function makeSolidPng(size: number): Promise<Uint8Array> {
     }).png().toBuffer().then((buf) => new Uint8Array(buf));
 }
 
-Deno.test("logo prompt renders reference/text templates and omits blank metadata", () => {
+test("logo prompt renders reference/text templates and omits blank metadata", () => {
     for (const style of LOGO_STYLES) {
         const refPrompt = buildLogoPrompt({
             siteName: "Notion",
@@ -65,7 +66,7 @@ Deno.test("logo prompt renders reference/text templates and omits blank metadata
     }
 });
 
-Deno.test("official Gemini API accepts native endpoint, defaults to 1 image, and sends inlineData when reference provided", async () => {
+test("official Gemini API accepts native endpoint, defaults to 1 image, and sends inlineData when reference provided", async () => {
     const refBytes = await makeSolidPng(8);
     let callCount = 0;
     let capturedParts: Array<Record<string, unknown>> = [];
@@ -112,7 +113,7 @@ Deno.test("official Gemini API accepts native endpoint, defaults to 1 image, and
     assertEquals("text" in capturedParts[1], true);
 });
 
-Deno.test("large 1024x1024 PNG candidate is compressed to <=256px WebP", async () => {
+test("large 1024x1024 PNG candidate is compressed to <=256px WebP", async () => {
     const largePng = await makeSolidPng(1024);
     const result = await generateLogoCandidates({
         baseUrl: "https://api.example.com/v1",
@@ -132,7 +133,7 @@ Deno.test("large 1024x1024 PNG candidate is compressed to <=256px WebP", async (
     assertEquals([meta.format, meta.width, meta.height], ["webp", 256, 256]);
 });
 
-Deno.test("OpenAI protocol uses /images/edits with FormData when reference provided, and customPrompt passes verbatim", async () => {
+test("OpenAI protocol uses /images/edits with FormData when reference provided, and customPrompt passes verbatim", async () => {
     let calledUrl = "";
     let sawImageField = false;
     let sentPrompt = "";

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Page } from "playwright";
 import type { DocumentDto } from "../../src/shared/documents.ts";
@@ -71,7 +72,7 @@ function uploadFixtureImage(page: Page, documentId: string) {
     }, documentId);
 }
 
-Deno.test("#147: production page layout, paper settings and responsive matrix", async () => {
+test("#147: production page layout, paper settings and responsive matrix", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
     await using session = await openAuthenticatedPage(harness, {
@@ -93,7 +94,7 @@ Deno.test("#147: production page layout, paper settings and responsive matrix", 
         },
     });
     const { context, page } = session;
-    const evidenceDir = Deno.env.get("E2E_EVIDENCE_DIR")
+    const evidenceDir = process.env["E2E_EVIDENCE_DIR"]
         ? await createEvidenceDirectory("document-vertical-layout")
         : undefined;
     const pageErrors: string[] = [];
@@ -573,7 +574,7 @@ Deno.test("#147: production page layout, paper settings and responsive matrix", 
     assertEquals(pageErrors, [], "the production consumer page has no errors");
 });
 
-Deno.test("Documents continuous layout: scrolled long document keeps block handle active for lower blocks", async () => {
+test("Documents continuous layout: scrolled long document keeps block handle active for lower blocks", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
     const longBody = Array.from(

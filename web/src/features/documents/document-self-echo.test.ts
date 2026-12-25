@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { DocumentSelfEchoRegistry } from "./document-self-echo.ts";
 
-Deno.test("DocumentSelfEchoRegistry: records, matches, expires by TTL, and isolates users", () => {
+test("DocumentSelfEchoRegistry: records, matches, expires by TTL, and isolates users", () => {
     let now = 1_000;
     const registry = new DocumentSelfEchoRegistry({
         maxEntries: 3,

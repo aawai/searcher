@@ -1,9 +1,10 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { expectEnvelope, withTestApp } from "../../testing/helpers.ts";
 import { BingSuggestionAdapter, SuggestionCache } from "./adapters.ts";
 import type { SearchHistoryItem, SuggestionItem } from "./types.ts";
 
-Deno.test("search routes: webpage suggestions follow canonical interface language without cross-language reuse", async () => {
+test("search routes: webpage suggestions follow canonical interface language without cross-language reuse", async () => {
     await withTestApp(async (ctx) => {
         const originalFetch = globalThis.fetch;
         const requests: { url: URL; language: string | null }[] = [];
@@ -86,7 +87,7 @@ Deno.test("search routes: webpage suggestions follow canonical interface languag
     });
 });
 
-Deno.test("search routes: history endpoints require auth and follow opt-in", async () => {
+test("search routes: history endpoints require auth and follow opt-in", async () => {
     await withTestApp(async (ctx) => {
         assertEquals((await ctx.request("/api/search/history")).status, 401);
 
@@ -140,7 +141,7 @@ Deno.test("search routes: history endpoints require auth and follow opt-in", asy
     });
 });
 
-Deno.test("search routes: deleting another user's history item returns 404 and keeps it", async () => {
+test("search routes: deleting another user's history item returns 404 and keeps it", async () => {
     await withTestApp(async (ctx) => {
         const alice = await ctx.registerUser("history_alice");
         const bob = await ctx.registerUser("history_bob");
@@ -171,7 +172,7 @@ Deno.test("search routes: deleting another user's history item returns 404 and k
     });
 });
 
-Deno.test("search routes: public suggestions resolve optional session user for history suggestions", async () => {
+test("search routes: public suggestions resolve optional session user for history suggestions", async () => {
     await withTestApp(async (ctx) => {
         const originalFetch = globalThis.fetch;
         globalThis.fetch = () =>
@@ -224,7 +225,7 @@ Deno.test("search routes: public suggestions resolve optional session user for h
     });
 });
 
-Deno.test("search adapters: LRU eviction, TTL expiry, and caller abort signal propagation", async () => {
+test("search adapters: LRU eviction, TTL expiry, and caller abort signal propagation", async () => {
     let now = 1000;
     const cache = new SuggestionCache({
         ttlMs: 60_000,

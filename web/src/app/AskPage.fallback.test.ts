@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { resolveConversationModelFallback } from "./ask-model-fallback.ts";
 
@@ -18,7 +19,7 @@ const MODELS = [
     },
 ];
 
-Deno.test("resolveConversationModelFallback keeps saved model when still available", () => {
+test("resolveConversationModelFallback keeps saved model when still available", () => {
     const result = resolveConversationModelFallback({
         models: MODELS,
         activeMessage: { providerId: "p-1", modelId: "alpha" },
@@ -29,7 +30,7 @@ Deno.test("resolveConversationModelFallback keeps saved model when still availab
     });
 });
 
-Deno.test("resolveConversationModelFallback falls back to default model with non-blocking notice when saved model is offline", () => {
+test("resolveConversationModelFallback falls back to default model with non-blocking notice when saved model is offline", () => {
     const result = resolveConversationModelFallback({
         models: MODELS,
         activeMessage: { providerId: "p-old", modelId: "offline-model" },
@@ -38,7 +39,7 @@ Deno.test("resolveConversationModelFallback falls back to default model with non
     assertStringIncludes(result.fallbackNotice ?? "", "Beta Default");
 });
 
-Deno.test("resolveConversationModelFallback falls back to first available model when no model is marked default", () => {
+test("resolveConversationModelFallback falls back to first available model when no model is marked default", () => {
     const result = resolveConversationModelFallback({
         models: [{
             id: "m-only",
@@ -53,7 +54,7 @@ Deno.test("resolveConversationModelFallback falls back to first available model 
     assertStringIncludes(result.fallbackNotice ?? "", "Solo Model");
 });
 
-Deno.test("resolveConversationModelFallback returns null without notice when zero models exist or message has no saved model", () => {
+test("resolveConversationModelFallback returns null without notice when zero models exist or message has no saved model", () => {
     assertEquals(
         resolveConversationModelFallback({
             models: [],

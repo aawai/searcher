@@ -25,7 +25,10 @@ import { registerPortabilityRoutes } from "./features/portability/portability.ro
 import { registerSystemRoutes } from "./features/system/system.route.ts";
 import { SystemService } from "./features/system/service.ts";
 import { SystemSettingsStore } from "./features/system/settings-store.ts";
-import { dirname, join, resolve, SEPARATOR } from "@std/path";
+import type { Stats } from "node:fs";
+import { open, readFile, realpath, stat } from "node:fs/promises";
+import { dirname, join, resolve, sep as SEPARATOR } from "node:path";
+import { isNotFoundError, openFileWebStream } from "@internal/fs/runtime.ts";
 import { WebAppIconService } from "./features/webapp-icons/service.ts";
 import { WallpaperService } from "./features/wallpaper/service.ts";
 import { DocumentAssetStore } from "./features/documents/asset-store.ts";
@@ -60,7 +63,7 @@ const STATIC_ETAG_CACHE_MAX_ENTRIES = 256;
 
 interface ResolvedStaticFile {
     path: string;
-    stat: Deno.FileInfo;
+    stat: Stats;
     realBaseDir: string;
 }
 
@@ -80,14 +83,14 @@ class StaticEtagCache {
 
     async getOrCompute(
         filePath: string,
-        stat: Deno.FileInfo,
+        fileStat: Stats,
     ): Promise<{ etag: string; bytes?: Uint8Array }> {
-        const mtimeMs = stat.mtime ? stat.mtime.getTime() : null;
+        const mtimeMs = fileStat.mtime ? fileStat.mtime.getTime() : null;
         if (mtimeMs !== null) {
             const cached = this.#entries.get(filePath);
             if (
                 cached && cached.mtimeMs === mtimeMs &&
-                cached.size === stat.size
+                cached.size === fileStat.size
             ) {
                 this.#entries.delete(filePath);
                 this.#entries.set(filePath, cached);
@@ -95,7 +98,7 @@ class StaticEtagCache {
             }
         }
 
-        const bytes = await Deno.readFile(filePath);
+        const bytes = await readFile(filePath);
         const etag = await computeSha256Etag(bytes);
         if (mtimeMs !== null) {
             this.#entries.delete(filePath);
@@ -186,10 +189,10 @@ function decodeSafeSegments(relativePath: string): string[] | null {
     return segments;
 }
 
-async function tryStatFile(filePath: string): Promise<Deno.FileInfo | null> {
+async function tryStatFile(filePath: string): Promise<Stats | null> {
     try {
-        const stat = await Deno.stat(filePath);
-        return stat.isFile ? stat : null;
+        const fileStat = await stat(filePath);
+        return fileStat.isFile() ? fileStat : null;
     } catch {
         return null;
     }
@@ -204,15 +207,15 @@ async function resolveContainedFile(
     const resolvedBase = resolve(baseDir);
     const candidate = resolve(resolvedBase, ...segments);
     if (!isWithinDir(resolvedBase, candidate)) return null;
-    const stat = await tryStatFile(candidate);
-    if (!stat) return null;
+    const fileStat = await tryStatFile(candidate);
+    if (!fileStat) return null;
     try {
         const [realBaseDir, realCandidate] = await Promise.all([
-            Deno.realPath(resolvedBase),
-            Deno.realPath(candidate),
+            realpath(resolvedBase),
+            realpath(candidate),
         ]);
         if (!isWithinDir(realBaseDir, realCandidate)) return null;
-        return { path: realCandidate, stat, realBaseDir };
+        return { path: realCandidate, stat: fileStat, realBaseDir };
     } catch {
         return null;
     }
@@ -221,14 +224,14 @@ async function resolveContainedFile(
 async function tryResolveSidecar(
     baseFile: ResolvedStaticFile,
     suffix: ".br" | ".gz",
-): Promise<{ path: string; stat: Deno.FileInfo } | null> {
+): Promise<{ path: string; stat: Stats } | null> {
     const candidate = `${baseFile.path}${suffix}`;
-    const stat = await tryStatFile(candidate);
-    if (!stat) return null;
+    const fileStat = await tryStatFile(candidate);
+    if (!fileStat) return null;
     try {
-        const realPath = await Deno.realPath(candidate);
+        const realPath = await realpath(candidate);
         if (!isWithinDir(baseFile.realBaseDir, realPath)) return null;
-        return { path: realPath, stat };
+        return { path: realPath, stat: fileStat };
     } catch {
         return null;
     }
@@ -269,10 +272,14 @@ async function buildFileResponse(
         return new Response(prefetchedBytes.slice(), { status: 200, headers });
     }
     try {
-        const file = await Deno.open(filePath, { read: true });
-        return new Response(file.readable, { status: 200, headers });
+        const fileStat = await stat(filePath);
+        if (!fileStat.isFile()) return null;
+        return new Response(openFileWebStream(filePath), {
+            status: 200,
+            headers,
+        });
     } catch (error) {
-        if (error instanceof Deno.errors.NotFound) {
+        if (isNotFoundError(error)) {
             return null;
         }
         throw error;
@@ -336,9 +343,9 @@ async function computeInlineScriptHashes(
 ): Promise<string[]> {
     let html: string;
     try {
-        html = await Deno.readTextFile(indexHtmlPath);
+        html = await readFile(indexHtmlPath, "utf8");
     } catch (error) {
-        if (error instanceof Deno.errors.NotFound) {
+        if (isNotFoundError(error)) {
             return [];
         }
         throw error;
@@ -464,7 +471,7 @@ export function createApp(
     app.use(
         "*",
         loggerMiddleware(
-            Deno.env.get("NODE_ENV") === "test" ? false : "console",
+            process.env.NODE_ENV === "test" ? false : "console",
         ),
     );
     app.use("*", async (c, next) => {
@@ -661,11 +668,11 @@ export function createApp(
     let cachedIndexHtml: Promise<{ html: string; etag: string }> | null = null;
     const loadIndexHtml = (): Promise<{ html: string; etag: string }> => {
         const readAndHash = async () => {
-            const html = await Deno.readTextFile(`${staticRoot}/index.html`);
+            const html = await readFile(`${staticRoot}/index.html`, "utf8");
             const etag = await computeSha256Etag(html);
             return { html, etag };
         };
-        if (Deno.env.get("NODE_ENV") !== "production") {
+        if (process.env.NODE_ENV !== "production") {
             return readAndHash();
         }
         if (!cachedIndexHtml) {

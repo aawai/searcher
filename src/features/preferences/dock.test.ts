@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { eq, sql } from "drizzle-orm";
 import type { PreferencesDto } from "@shared/contracts.ts";
@@ -34,7 +35,7 @@ const createWebApp = (
     body: { name, url },
 });
 
-Deno.test("dock preferences: default preferences for guest and new user", async () => {
+test("dock preferences: default preferences for guest and new user", async () => {
     await withTestApp(async (ctx) => {
         assertEquals((await getPrefs(ctx)).dock, DEFAULT_DOCK_PREFERENCES);
         const { token } = await ctx.registerUser("dock_user_1");
@@ -45,7 +46,7 @@ Deno.test("dock preferences: default preferences for guest and new user", async 
     });
 });
 
-Deno.test("dock preferences: systemOrder reordering and validation guards", async () => {
+test("dock preferences: systemOrder reordering and validation guards", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("dock_order_user");
 
@@ -105,7 +106,7 @@ Deno.test("dock preferences: systemOrder reordering and validation guards", asyn
     });
 });
 
-Deno.test("dock preferences: legacy data is read lazily, rejects old snapshots, and resets", async () => {
+test("dock preferences: legacy data is read lazily, rejects old snapshots, and resets", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("dock_legacy_user");
         const pinned = await createWebApp(
@@ -181,7 +182,7 @@ Deno.test("dock preferences: legacy data is read lazily, rejects old snapshots, 
     });
 });
 
-Deno.test("dock preferences: appIds pinning validation, isolation and privacy", async () => {
+test("dock preferences: appIds pinning validation, isolation and privacy", async () => {
     await withTestApp(async (ctx) => {
         const userA = await ctx.registerUser("user_a");
         const userB = await ctx.registerUser("user_b");
@@ -232,7 +233,7 @@ Deno.test("dock preferences: appIds pinning validation, isolation and privacy", 
     });
 });
 
-Deno.test("dock preferences: bookmark deletion clears pinned app; restore does not re-pin", async () => {
+test("dock preferences: bookmark deletion clears pinned app; restore does not re-pin", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("trash_dock_user");
         const webapp = await createWebApp(
@@ -278,7 +279,7 @@ Deno.test("dock preferences: bookmark deletion clears pinned app; restore does n
     });
 });
 
-Deno.test("dock preferences: atomic rollback fault injection ensures webapp deletion rolls back if preferences unpin fails", async () => {
+test("dock preferences: atomic rollback fault injection ensures webapp deletion rolls back if preferences unpin fails", async () => {
     await withTestApp(async (ctx) => {
         const { token } = await ctx.registerUser("rollback_test_user");
         const webapp = await createWebApp(

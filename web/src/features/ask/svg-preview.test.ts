@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { isCompleteSvgCode, prepareSvgPreview } from "./svg-preview.ts";
 
-Deno.test("svg-preview: detects complete SVG blocks and ignores streaming fragments", () => {
+test("svg-preview: detects complete SVG blocks and ignores streaming fragments", () => {
     const complete = '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>';
     const streaming = '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/>';
 
@@ -15,7 +16,7 @@ Deno.test("svg-preview: detects complete SVG blocks and ignores streaming fragme
     assertEquals(isCompleteSvgCode("svg", "not svg"), false);
 });
 
-Deno.test("svg-preview: sanitizes dangerous markup and injects missing xmlns", () => {
+test("svg-preview: sanitizes dangerous markup and injects missing xmlns", () => {
     const raw = `
         <svg viewBox="0 0 200 100">
             <script>alert("xss")</script>

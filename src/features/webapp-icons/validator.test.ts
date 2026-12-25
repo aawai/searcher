@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     AVIF_HEADER,
@@ -8,7 +9,7 @@ import {
 } from "../../testing/helpers.ts";
 import { validateImageBytes } from "./validator.ts";
 
-Deno.test("validateImageBytes accepts PNG, JPEG, WebP, AVIF, ICO and safe SVG, rejects HTML", () => {
+test("validateImageBytes accepts PNG, JPEG, WebP, AVIF, ICO and safe SVG, rejects HTML", () => {
     const ico = new Uint8Array([
         0x00,
         0x00,

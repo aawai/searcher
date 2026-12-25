@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type {
     DocumentBacklinksDto,
@@ -15,7 +16,7 @@ function tickingClock(start = 1_700_000_000_000, step = 1000): () => number {
     };
 }
 
-Deno.test("Documents knowledge-graph HTTP: tags aggregation, owner isolation, and soft-delete filtering", async () => {
+test("Documents knowledge-graph HTTP: tags aggregation, owner isolation, and soft-delete filtering", async () => {
     await using env = await openDocsHttp();
     assertEquals((await env.anon("/api/documents/tags")).status, 401);
 
@@ -77,7 +78,7 @@ Deno.test("Documents knowledge-graph HTTP: tags aggregation, owner isolation, an
     assertEquals(await env.status("/api/documents?scope=tag&tag=%23"), 400);
 });
 
-Deno.test("Documents knowledge-graph HTTP: tag list pagination with cursor", async () => {
+test("Documents knowledge-graph HTTP: tag list pagination with cursor", async () => {
     await using env = await openDocsHttp(tickingClock());
     const d1 = await env.createDoc({ title: "第一篇", body: "#归档" });
     const d2 = await env.createDoc({ title: "第二篇", body: "#归档" });
@@ -97,7 +98,7 @@ Deno.test("Documents knowledge-graph HTTP: tag list pagination with cursor", asy
     assertEquals(page2.nextCursor, null);
 });
 
-Deno.test("Documents knowledge-graph HTTP: backlinks and outlinks resolution with owner isolation", async () => {
+test("Documents knowledge-graph HTTP: backlinks and outlinks resolution with owner isolation", async () => {
     await using env = await openDocsHttp(tickingClock());
     const hub = await env.createDoc({
         title: "知识中心",

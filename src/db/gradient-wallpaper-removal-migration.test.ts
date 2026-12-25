@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { PreferencesService } from "../features/preferences/service.ts";
 import {
@@ -7,7 +8,7 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
-Deno.test("gradient wallpaper removal clears only gradient backgrounds", async () => {
+test("gradient wallpaper removal clears only gradient backgrounds", async () => {
     await withMigrationStore(
         "0035_remove_gradient_wallpaper",
         async ({ store, rest }) => {

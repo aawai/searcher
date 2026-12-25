@@ -1,3 +1,5 @@
+import { test } from "vitest";
+import { startHttpServer } from "@internal/fs/runtime.ts";
 import { assert, assertEquals, assertExists, assertRejects } from "@std/assert";
 import { aiBlobs, aiConversations, aiMessages } from "../../db/ai-schema.ts";
 import type { AiStreamTimingDto } from "../../shared/contracts.ts";
@@ -68,7 +70,7 @@ function twoRoundToolMock(
     };
 }
 
-Deno.test("AskWorkspace Phase 2: Reasoning effort validation rejects unsupported models without DB mutation", async () => {
+test("AskWorkspace Phase 2: Reasoning effort validation rejects unsupported models without DB mutation", async () => {
     await runWorkspace(
         { models: ["standard-model"] },
         async ({ store, service, providerId }) => {
@@ -97,7 +99,7 @@ Deno.test("AskWorkspace Phase 2: Reasoning effort validation rejects unsupported
     );
 });
 
-Deno.test("AskWorkspace Phase 2: Manual reasoning override is preserved across provider refresh", async () => {
+test("AskWorkspace Phase 2: Manual reasoning override is preserved across provider refresh", async () => {
     await runWorkspace(
         { models: ["custom-oss-model"] },
         async ({ service, providerId }) => {
@@ -128,7 +130,7 @@ Deno.test("AskWorkspace Phase 2: Manual reasoning override is preserved across p
     );
 });
 
-Deno.test("AskWorkspace Phase 3: True parent chain, edit sibling branch, and regenerate variant", async () => {
+test("AskWorkspace Phase 3: True parent chain, edit sibling branch, and regenerate variant", async () => {
     await runWorkspace(
         {
             models: ["chat-model"],
@@ -197,7 +199,7 @@ Deno.test("AskWorkspace Phase 3: True parent chain, edit sibling branch, and reg
     );
 });
 
-Deno.test("AskWorkspace Phase 4: Token usage, system instruction, search and export persist cleanly", async () => {
+test("AskWorkspace Phase 4: Token usage, system instruction, search and export persist cleanly", async () => {
     await runWorkspace(
         {
             models: ["m1"],
@@ -271,7 +273,7 @@ Deno.test("AskWorkspace Phase 4: Token usage, system instruction, search and exp
     );
 });
 
-Deno.test("AskWorkspace Phase 5: Multi-round tools execution and sources persistence", async () => {
+test("AskWorkspace Phase 5: Multi-round tools execution and sources persistence", async () => {
     await runWorkspace(
         twoRoundToolMock(
             "tool-model",
@@ -368,7 +370,7 @@ Deno.test("AskWorkspace Phase 5: Multi-round tools execution and sources persist
     );
 });
 
-Deno.test("AskWorkspace: Document source citations stream and persist with document identity", async () => {
+test("AskWorkspace: Document source citations stream and persist with document identity", async () => {
     await runWorkspace(
         twoRoundToolMock(
             "document-model",
@@ -436,7 +438,7 @@ Deno.test("AskWorkspace: Document source citations stream and persist with docum
     );
 });
 
-Deno.test("AskWorkspace: Empty message allowed on regenerate", async () => {
+test("AskWorkspace: Empty message allowed on regenerate", async () => {
     await runWorkspace(
         { models: ["m1"], chatText: "Regenerated" },
         async ({ service, providerId }) => {
@@ -457,7 +459,7 @@ Deno.test("AskWorkspace: Empty message allowed on regenerate", async () => {
     );
 });
 
-Deno.test("AskWorkspace: Non-vision model rejects image attachments before DB mutations, while vision DTO strips base64", async () => {
+test("AskWorkspace: Non-vision model rejects image attachments before DB mutations, while vision DTO strips base64", async () => {
     await runWorkspace(
         {
             models: [
@@ -513,7 +515,7 @@ Deno.test("AskWorkspace: Non-vision model rejects image attachments before DB mu
     );
 });
 
-Deno.test("AskWorkspace: Tool call security, invalid SearXNG URL, and live SearXNG smoke test", async () => {
+test("AskWorkspace: Tool call security, invalid SearXNG URL, and live SearXNG smoke test", async () => {
     await withAiTestStore(async (store) => {
         const unkRes = await executeToolCall("evil_code_exec", {}, {
             userId: "u1",
@@ -537,7 +539,7 @@ Deno.test("AskWorkspace: Tool call security, invalid SearXNG URL, and live SearX
         );
 
         let requestedQuery = "";
-        const searxngServer = Deno.serve({ port: 0 }, (req) => {
+        const searxngServer = await startHttpServer((req) => {
             const u = new URL(req.url);
             if (u.pathname !== "/search") {
                 return new Response("Not found", { status: 404 });
@@ -551,9 +553,9 @@ Deno.test("AskWorkspace: Tool call security, invalid SearXNG URL, and live SearX
                         "Complete guide to Ask workspace and Searcher architecture.",
                 }],
             });
-        });
+        }, { port: 0 });
         try {
-            const port = (searxngServer.addr as Deno.NetAddr).port;
+            const port = searxngServer.port;
             const res = await executeToolCall(
                 "web_search",
                 { query: "searcher workspace" },

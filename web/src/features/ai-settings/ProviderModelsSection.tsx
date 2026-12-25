@@ -132,7 +132,7 @@ export function ProviderModelsSection({
         const metaParts: string[] = [];
         const baseSummary = buildModelCapabilitySummary(model);
         if (baseSummary) metaParts.push(baseSummary);
-        if (capability.supportsReasoning) {
+        if (capability.status === "supported") {
             metaParts.push(reasoning.label);
         }
         if (

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     formatShortcut,
@@ -10,7 +11,7 @@ import {
     SHORTCUTS,
 } from "./shortcut-catalog.ts";
 
-Deno.test("catalog invariants, platform formatting, and shortcut matching", () => {
+test("catalog invariants, platform formatting, and shortcut matching", () => {
     assertEquals(
         new Set(KEYBOARD_SHORTCUTS.map((e) => e.id)).size,
         KEYBOARD_SHORTCUTS.length,
@@ -126,7 +127,7 @@ Deno.test("catalog invariants, platform formatting, and shortcut matching", () =
     );
 });
 
-Deno.test("parseCommandPrefix extracts command, engine, AI mode, and rest without pollution", () => {
+test("parseCommandPrefix extracts command, engine, AI mode, and rest without pollution", () => {
     for (const entry of SEARCH_QUICK_COMMANDS) {
         const parsed = parseCommandPrefix(
             `  ${entry.prefix.toUpperCase()}\t query  `,
@@ -191,7 +192,7 @@ Deno.test("parseCommandPrefix extracts command, engine, AI mode, and rest withou
     );
 });
 
-Deno.test("matchSearchCommands filters by prefix/action and capability scope", () => {
+test("matchSearchCommands filters by prefix/action and capability scope", () => {
     const all = { aiAvailable: true, signedIn: true };
     const guestCtx = { aiAvailable: false, signedIn: false };
     const ids = (raw: string, context = all) =>

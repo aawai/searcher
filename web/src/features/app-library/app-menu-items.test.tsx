@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type {
     LauncherApp,
@@ -30,24 +31,23 @@ function mockDockFetch(pinnedIds: string[]): typeof fetch {
             String(input).includes("/api/webapps")
                 ? okEnvelopeResponse([])
                 : okEnvelopeResponse({
-                    dock: {
-                        ...DEFAULT_DOCK_PREFERENCES,
-                        appIds: pinnedIds,
-                    },
-                }),
+                      dock: {
+                          ...DEFAULT_DOCK_PREFERENCES,
+                          appIds: pinnedIds,
+                      },
+                  }),
         );
 }
 
-Deno.test("AppMenuItems (DropdownMenu): distinguishes dock/home removal, groups with 2 separators, and nests move-to-folder submenu", () =>
+test("AppMenuItems (DropdownMenu): distinguishes dock/home removal, groups with 2 separators, and nests move-to-folder submenu", () =>
     withMockFetch(mockDockFetch(["app-1"]), () =>
         withUi(
             async (
                 { document, host, render, actFlush, keyDown, mustQuery },
                 ui,
             ) => {
-                const { AppMenuItems } = await import(
-                    "../../components/searcher/AppMenuItems.tsx"
-                );
+                const { AppMenuItems } =
+                    await import("../../components/searcher/AppMenuItems.tsx");
                 const moves: Array<[string, string | null]> = [];
 
                 await render(
@@ -136,91 +136,87 @@ Deno.test("AppMenuItems (DropdownMenu): distinguishes dock/home removal, groups 
                 assertEquals(moves, [["app-1", "g-2"]]);
                 assertEquals(document.querySelector('[role="menu"]'), null);
             },
-        )));
+        ),
+    ));
 
-Deno.test("AppMenuItems (ContextMenu): supports move-to-folder submenu and excludes current folder", () =>
+test("AppMenuItems (ContextMenu): supports move-to-folder submenu and excludes current folder", () =>
     withMockFetch(mockDockFetch([]), () =>
-        withUi(
-            async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
-                const { AppMenuItems } = await import(
-                    "../../components/searcher/AppMenuItems.tsx"
-                );
-                const moves: Array<[string, string | null]> = [];
-                const appInFolder: LauncherApp = {
-                    ...SAMPLE_APP,
-                    groupId: "g-1",
-                };
+        withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
+            const { AppMenuItems } =
+                await import("../../components/searcher/AppMenuItems.tsx");
+            const moves: Array<[string, string | null]> = [];
+            const appInFolder: LauncherApp = {
+                ...SAMPLE_APP,
+                groupId: "g-1",
+            };
 
-                await render(
-                    <ui.EscapeLayerProvider>
-                        <DockProviderSession userId="u-menu-2">
-                            <ui.ContextMenu>
-                                <ui.ContextMenuTrigger
-                                    render={<div className="tile-ctx-target" />}
-                                >
-                                    Tile
-                                </ui.ContextMenuTrigger>
-                                <ui.ContextMenuContent aria-label="GitHub 的操作">
-                                    <AppMenuItems
-                                        app={appInFolder}
-                                        groups={SAMPLE_GROUPS}
-                                        actions={{
-                                            onOpen: () => {},
-                                            onEdit: () => {},
-                                            onMove: (app, groupId) =>
-                                                moves.push([app.id, groupId]),
-                                            onDelete: () => {},
-                                        }}
-                                        Item={ui.ContextMenuItem}
-                                    />
-                                </ui.ContextMenuContent>
-                            </ui.ContextMenu>
-                        </DockProviderSession>
-                    </ui.EscapeLayerProvider>,
-                );
+            await render(
+                <ui.EscapeLayerProvider>
+                    <DockProviderSession userId="u-menu-2">
+                        <ui.ContextMenu>
+                            <ui.ContextMenuTrigger
+                                render={<div className="tile-ctx-target" />}
+                            >
+                                Tile
+                            </ui.ContextMenuTrigger>
+                            <ui.ContextMenuContent aria-label="GitHub 的操作">
+                                <AppMenuItems
+                                    app={appInFolder}
+                                    groups={SAMPLE_GROUPS}
+                                    actions={{
+                                        onOpen: () => {},
+                                        onEdit: () => {},
+                                        onMove: (app, groupId) =>
+                                            moves.push([app.id, groupId]),
+                                        onDelete: () => {},
+                                    }}
+                                    Item={ui.ContextMenuItem}
+                                />
+                            </ui.ContextMenuContent>
+                        </ui.ContextMenu>
+                    </DockProviderSession>
+                </ui.EscapeLayerProvider>,
+            );
 
-                const target = mustQuery<HTMLElement>(".tile-ctx-target", host);
-                await actFlush(() => contextMenuAt(target, 20, 20), 30);
+            const target = mustQuery<HTMLElement>(".tile-ctx-target", host);
+            await actFlush(() => contextMenuAt(target, 20, 20), 30);
 
-                const menu = mustQuery<HTMLElement>(
-                    '[data-slot="context-menu-content"]',
-                );
-                const topItems = Array.from(
-                    menu.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-                );
-                assertEquals(
-                    topItems.map((el) => el.textContent?.trim()),
-                    [
-                        "打开",
-                        "固定到任务栏",
-                        "编辑",
-                        "更换图标",
-                        "移至文件夹",
-                        "移出文件夹",
-                        "移至回收站",
-                    ],
-                );
-                assertEquals(
-                    menu.querySelectorAll('[role="separator"]').length,
-                    2,
-                );
+            const menu = mustQuery<HTMLElement>(
+                '[data-slot="context-menu-content"]',
+            );
+            const topItems = Array.from(
+                menu.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+            );
+            assertEquals(
+                topItems.map((el) => el.textContent?.trim()),
+                [
+                    "打开",
+                    "固定到任务栏",
+                    "编辑",
+                    "更换图标",
+                    "移至文件夹",
+                    "移出文件夹",
+                    "移至回收站",
+                ],
+            );
+            assertEquals(menu.querySelectorAll('[role="separator"]').length, 2);
 
-                const moveSubTrigger = topItems[4];
-                await actFlush(() => {
-                    moveSubTrigger.focus();
-                    keyDown(moveSubTrigger, "ArrowRight");
-                }, 30);
-                const subMenu = mustQuery<HTMLElement>(
-                    '[role="menu"][aria-label="移至文件夹"]',
-                );
-                const folderItems = Array.from(
-                    subMenu.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-                );
-                assertEquals(
-                    folderItems.map((el) => el.textContent?.trim()),
-                    ["Design"],
-                );
-                await actFlush(() => folderItems[0].click(), 30);
-                assertEquals(moves, [["app-1", "g-2"]]);
-            },
-        )));
+            const moveSubTrigger = topItems[4];
+            await actFlush(() => {
+                moveSubTrigger.focus();
+                keyDown(moveSubTrigger, "ArrowRight");
+            }, 30);
+            const subMenu = mustQuery<HTMLElement>(
+                '[role="menu"][aria-label="移至文件夹"]',
+            );
+            const folderItems = Array.from(
+                subMenu.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+            );
+            assertEquals(
+                folderItems.map((el) => el.textContent?.trim()),
+                ["Design"],
+            );
+            await actFlush(() => folderItems[0].click(), 30);
+            assertEquals(moves, [["app-1", "g-2"]]);
+        }),
+    ));

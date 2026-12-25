@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     isStaleShellCache,
@@ -11,7 +12,7 @@ const origin = "https://searcher.example";
 const route = (path: string, mode = "cors", method = "GET") =>
     serviceWorkerRoute({ method, url: origin + path, mode }, origin);
 
-Deno.test("service worker: routing policy for API, non-GET/cross-origin, assets, pages, and install files", () => {
+test("service worker: routing policy for API, non-GET/cross-origin, assets, pages, and install files", () => {
     for (const path of ["/api", "/api/auth/me", "/api/documents?q=x"]) {
         assertEquals(route(path), "network", path);
         assertEquals(route(path, "navigate"), "network", path);
@@ -49,7 +50,7 @@ Deno.test("service worker: routing policy for API, non-GET/cross-origin, assets,
     }
 });
 
-Deno.test("service worker: stale cache pruning, shell asset extraction, and build matching", () => {
+test("service worker: stale cache pruning, shell asset extraction, and build matching", () => {
     assertEquals(isStaleShellCache(shellCacheName("old"), "new"), true);
     assertEquals(isStaleShellCache(shellCacheName("new"), "new"), false);
     assertEquals(isStaleShellCache("someone-else", "new"), false);

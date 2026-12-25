@@ -1,3 +1,5 @@
+import { runE2eStep } from "./helpers/step.ts";
+import { test } from "vitest";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import type { Locator, Page, Route } from "playwright";
 import { aiConversations, aiProviders } from "../../src/db/ai-schema.ts";
@@ -174,7 +176,7 @@ async function failGetRoute(
 
 // Focused regression test suite for UI Feedback, Confirmation Dialogs, UndoToasts, and Loading/Error/Empty States
 // Run with: NODE_ENV=test deno test -A web/e2e/ui-feedback.test.ts
-Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => {
+test("UI feedback, confirmation dialogs, and undo contracts", async () => {
     await using harness = await openE2eHarness({
         app: { tempPrefix: "searcher_feedback_e2e_" },
     });
@@ -234,7 +236,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
         return page;
     }
 
-    await t.step(
+    await runE2eStep(
         "Global status: loading announcement, distinct connection/sync errors and accessible theme cycle",
         async () => {
             const page = await openAuthedPage(user, {
@@ -386,7 +388,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Account: 单个 / 其他所有 / 当前设备退出 dialog contracts (Cancel/Escape no mutation, Confirm 1 mutation, pending disabled, focus recovery)",
         async () => {
             await auth.createSession(user.id, user.authVersion, {
@@ -488,7 +490,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Trash: 永久删除 dialog contracts on Desktop & Mobile (Escape/Cancel no mutation, Confirm 1 mutation, pending disabled, EmptyState after delete)",
         async () => {
             const now = Date.now();
@@ -563,7 +565,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Provider: 删除 Provider dialog contracts (Cancel/Escape no mutation, focus restoration, Confirm 1 mutation, pending disabled)",
         async () => {
             const provId = "prov-feedback-1";
@@ -621,7 +623,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "AppForm: 重复应用添加确认与图标覆盖确认 (Escape/Cancel no mutation, focus recovery, Confirm 1 mutation, pending disabled)",
         async () => {
             const baseAppId = "app-dup-base-1";
@@ -759,7 +761,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "UndoToast: Home app 删除撤销恢复与 Ask conversation 删除撤销恢复无需真实模型",
         async () => {
             const undoBatchApps = [
@@ -949,7 +951,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "UndoToast: exit retains inert visible content, reopening survives stale completion, and closing detaches",
         async () => {
             const conversations = [
@@ -1095,7 +1097,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "Workspace/Home: Apps/Documents initial loading, error, empty (首次空结果不闪空态) 及可读 warning",
         async () => {
             const emptyUser = await registerAndLoadUser(
@@ -1178,7 +1180,7 @@ Deno.test("UI feedback, confirmation dialogs, and undo contracts", async (t) => 
         },
     );
 
-    await t.step(
+    await runE2eStep(
         "mobile density and accessibility invariants across settings and apps",
         async () => {
             const { page: touchPage, context: touchContext } = await harness

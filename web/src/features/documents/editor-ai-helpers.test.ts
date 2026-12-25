@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import {
     assert,
     assertEquals,
@@ -35,7 +36,7 @@ function makeModel(overrides?: Partial<AiModelDto>): AiModelDto {
     } as AiModelDto;
 }
 
-Deno.test("editor-ai-helpers: model preference storage and fallback resolution", () => {
+test("editor-ai-helpers: model preference storage and fallback resolution", () => {
     const store = new Map<string, string>();
     const fakeStorage = {
         getItem: (k: string) => store.get(k) ?? null,
@@ -57,7 +58,7 @@ Deno.test("editor-ai-helpers: model preference storage and fallback resolution",
     assertEquals(resolveEditorAiModel([], "m2"), null);
 });
 
-Deno.test("editor-ai-helpers: selection prompt includes surrounding read-only context and long note preserves outline", () => {
+test("editor-ai-helpers: selection prompt includes surrounding read-only context and long note preserves outline", () => {
     const sel = buildEditorAiPromptDetail("润色", {
         selectedText: "目标句子",
         noteTitle: "系统架构",
@@ -91,7 +92,7 @@ Deno.test("editor-ai-helpers: selection prompt includes surrounding read-only co
     assertStringIncludes(full.prompt, "[内容已截断，仅包含前 120 字符]");
 });
 
-Deno.test("editor-ai-helpers: computeTextDiff produces accurate CJK/word diff and handles large text fallback", () => {
+test("editor-ai-helpers: computeTextDiff produces accurate CJK/word diff and handles large text fallback", () => {
     const diff = computeTextDiff("今天天气不错，适合出门散步。", "今天天气很好，非常适合出门散步！");
     assert(diff.some((s) => s.type === "delete" && s.text.includes("不错")));
     assert(diff.some((s) => s.type === "insert" && s.text.includes("很好")));
@@ -114,7 +115,7 @@ Deno.test("editor-ai-helpers: computeTextDiff produces accurate CJK/word diff an
     assert(bigDiff.some((s) => s.type === "insert" && s.text === "line4"));
 });
 
-Deno.test("editor-ai-helpers: parseTitleSuggestions handles JSON, fenced JSON, and numbered lists", () => {
+test("editor-ai-helpers: parseTitleSuggestions handles JSON, fenced JSON, and numbered lists", () => {
     assertEquals(
         parseTitleSuggestions('```json\n["标题一", "标题二", "标题三", "多余四"]\n```'),
         ["标题一", "标题二", "标题三"],
@@ -125,7 +126,7 @@ Deno.test("editor-ai-helpers: parseTitleSuggestions handles JSON, fenced JSON, a
     );
 });
 
-Deno.test("editor-ai-helpers: parseTagAndLinkSuggestions enforces tag rules, deduplicates body items, and blocks hallucinated wikilinks", () => {
+test("editor-ai-helpers: parseTagAndLinkSuggestions enforces tag rules, deduplicates body items, and blocks hallucinated wikilinks", () => {
     const existing = extractExistingBodyTagsAndLinks(
         "已有 #架构 和 [[已有引用]]，代码块 `#忽略` 不计",
     );

@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     DEFAULT_WINDOW_WIDTHS,
@@ -19,7 +21,7 @@ const g: Geometry = {
 };
 const moved = { x: 500, y: 100, width: 600, height: 400 };
 
-Deno.test("presetRect: halves, center, default size, and narrow/oversized clamping", () => {
+test("presetRect: halves, center, default size, and narrow/oversized clamping", () => {
     const left = presetRect("left", moved, g);
     const right = presetRect("right", moved, g);
     assertEquals(left, { x: 16, y: 16, width: 696, height: 780 });
@@ -53,10 +55,9 @@ Deno.test("presetRect: halves, center, default size, and narrow/oversized clampi
     );
 });
 
-Deno.test("DEFAULT_WINDOW_WIDTHS matches --window-*-width tokens", async () => {
-    const css = await Deno.readTextFile(
-        new URL("../../design-system/tokens.css", import.meta.url),
-    );
+test("DEFAULT_WINDOW_WIDTHS matches --window-*-width tokens", async () => {
+    const css = await readFile(
+        new URL("../../design-system/tokens.css", import.meta.url), "utf8");
     for (const [id, width] of Object.entries(DEFAULT_WINDOW_WIDTHS)) {
         assertEquals(css.includes(`--window-${id}-width: ${width}px;`), true);
         assertEquals(

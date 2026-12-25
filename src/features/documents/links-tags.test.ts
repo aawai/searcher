@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     extractBacklinkSnippet,
@@ -8,7 +9,7 @@ import {
     normalizeTag,
 } from "./links-tags.ts";
 
-Deno.test("links-tags: extracts CJK, Latin, hyphenated, and nested #tags", () => {
+test("links-tags: extracts CJK, Latin, hyphenated, and nested #tags", () => {
     const body = [
         "今天整理 #工作 和 #design-system，还有 #前端/React 与 #ai_2026。",
         "括号里（#灵感）和重复的 #WORK #工作 只保留一次。",
@@ -24,7 +25,7 @@ Deno.test("links-tags: extracts CJK, Latin, hyphenated, and nested #tags", () =>
     ]);
 });
 
-Deno.test("links-tags: ignores headings, pure numeric #123, URL fragments, and inline/fenced code", () => {
+test("links-tags: ignores headings, pure numeric #123, URL fragments, and inline/fenced code", () => {
     const body = [
         "# 一级标题",
         "## 二级标题",
@@ -57,7 +58,7 @@ Deno.test("links-tags: ignores headings, pure numeric #123, URL fragments, and i
     assertEquals(meta.links, []);
 });
 
-Deno.test("links-tags: extracts [[wikilinks]] with and without aliases and deduplicates", () => {
+test("links-tags: extracts [[wikilinks]] with and without aliases and deduplicates", () => {
     const body = [
         "参考 [[设计系统]] 以及 [[架构方案|Arch Spec]]。",
         "重复引用 [[设计系统|另一个别名]] 与忽略大小写 [[架构方案]]。",
@@ -75,13 +76,13 @@ Deno.test("links-tags: extracts [[wikilinks]] with and without aliases and dedup
     ]);
 });
 
-Deno.test("links-tags: link text with tags still extracts while autolink URL fragments are ignored", () => {
+test("links-tags: link text with tags still extracts while autolink URL fragments are ignored", () => {
     const body =
         "查看 [关于 #设计 的说明](https://example.com/path#ignored) 和 https://example.com#also-ignored";
     assertEquals(extractTags(body), ["设计"]);
 });
 
-Deno.test("links-tags: normalize helpers and backlink snippet extraction", () => {
+test("links-tags: normalize helpers and backlink snippet extraction", () => {
     assertEquals(normalizeTag("  #Design-System  "), "design-system");
     assertEquals(normalizeTag("##工作"), "工作");
     assertEquals(normalizeLinkTarget("  Hello   World "), "hello world");
@@ -98,7 +99,7 @@ Deno.test("links-tags: normalize helpers and backlink snippet extraction", () =>
     );
 });
 
-Deno.test("links-tags: extracts #tags, [[wikilinks]], and backlink snippets inside rich HTML tables", () => {
+test("links-tags: extracts #tags, [[wikilinks]], and backlink snippets inside rich HTML tables", () => {
     const body = [
         "<table>",
         "<tbody>",
@@ -119,7 +120,7 @@ Deno.test("links-tags: extracts #tags, [[wikilinks]], and backlink snippets insi
     );
 });
 
-Deno.test("links-tags: extractBacklinkSnippet fast path matches headings, tasks, blockquotes, skips fences/inline code, and centers long lines", () => {
+test("links-tags: extractBacklinkSnippet fast path matches headings, tasks, blockquotes, skips fences/inline code, and centers long lines", () => {
     const fencedAndPlain = [
         "```md",
         "代码块里的 [[目标文档]] 必须忽略",

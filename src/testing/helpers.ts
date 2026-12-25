@@ -1,3 +1,5 @@
+import { rm } from "node:fs/promises";
+import { makeTempDir } from "@internal/fs/runtime.ts";
 import { assert, assertEquals } from "@std/assert";
 import type { Hono } from "hono";
 import type { Envelope, UserDto } from "@shared/contracts.ts";
@@ -186,11 +188,11 @@ export async function withTempDir<T>(
     prefix: string,
     fn: (dir: string) => Promise<T>,
 ): Promise<T> {
-    const dir = await Deno.makeTempDir({ prefix });
+    const dir = await makeTempDir({ prefix });
     try {
         return await fn(dir);
     } finally {
-        await Deno.remove(dir, { recursive: true });
+        await rm(dir, { recursive: true, force: true });
     }
 }
 
@@ -276,7 +278,7 @@ export async function createTestApp(
     const settings = options.settings ?? new SystemSettingsStore(":memory:");
     const tempAssetsDir = options.documentAssets
         ? null
-        : await Deno.makeTempDir({ prefix: "searcher-test-doc-assets-" });
+        : await makeTempDir({ prefix: "searcher-test-doc-assets-" });
     const documentAssets = options.documentAssets ??
         new DocumentAssetStore(tempAssetsDir!);
     const app = createApp(
@@ -319,11 +321,15 @@ export async function createTestApp(
         if (opts.headers) {
             Object.assign(headers, opts.headers);
         }
-        return await app.request(path, {
-            method: opts.method ?? "GET",
-            headers,
-            body,
-        });
+        return await app.request(
+            path,
+            {
+                method: opts.method ?? "GET",
+                headers,
+                body,
+                ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+            } as RequestInit,
+        );
     };
 
     const registerUser: TestAppContext["registerUser"] = async (
@@ -361,7 +367,7 @@ export async function createTestApp(
         close: async () => {
             await store.close();
             if (tempAssetsDir) {
-                await Deno.remove(tempAssetsDir, { recursive: true }).catch(
+                await rm(tempAssetsDir, { recursive: true, force: true }).catch(
                     () => {},
                 );
             }

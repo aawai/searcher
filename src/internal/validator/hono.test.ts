@@ -1,8 +1,9 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
-import * as v from "@valibot/valibot";
+import * as v from "valibot";
 import { responseMiddleware } from "../hono/middleware/response.ts";
 import { errorResponse } from "../hono/error.ts";
 import { Routes } from "../hono/routes.ts";
@@ -55,7 +56,7 @@ function assertValidationFailure(
     );
 }
 
-Deno.test("validator 校验 query 并传递字段数据", async () => {
+test("validator 校验 query 并传递字段数据", async () => {
     const { app, routes } = createTestApp();
     routes.public.get(
         "/valid-query",
@@ -77,7 +78,7 @@ Deno.test("validator 校验 query 并传递字段数据", async () => {
     });
 });
 
-Deno.test("validator query 失败返回 400 JSON envelope", async () => {
+test("validator query 失败返回 400 JSON envelope", async () => {
     const { app, routes } = createTestApp();
     routes.public.get(
         "/invalid-query",
@@ -98,7 +99,7 @@ Deno.test("validator query 失败返回 400 JSON envelope", async () => {
     assert(!JSON.stringify(body).includes("at "));
 });
 
-Deno.test("validator 保留 JSON false 值", async () => {
+test("validator 保留 JSON false 值", async () => {
     const { app, routes } = createTestApp();
     routes.public.post(
         "/json-false",
@@ -120,7 +121,7 @@ Deno.test("validator 保留 JSON false 值", async () => {
     assertEquals(asRecord(await res.json()).data, { active: false });
 });
 
-Deno.test("validator malformed JSON 返回固定 400 envelope", async () => {
+test("validator malformed JSON 返回固定 400 envelope", async () => {
     const { app, routes } = createTestApp();
     routes.public.post(
         "/json-malformed",
@@ -142,7 +143,7 @@ Deno.test("validator malformed JSON 返回固定 400 envelope", async () => {
     });
 });
 
-Deno.test("validator 缺少 JSON Content-Type 返回 Valibot 400", async () => {
+test("validator 缺少 JSON Content-Type 返回 Valibot 400", async () => {
     const { app, routes } = createTestApp();
     routes.public.post(
         "/json-missing-content-type",
@@ -162,7 +163,7 @@ Deno.test("validator 缺少 JSON Content-Type 返回 Valibot 400", async () => {
     assertValidationFailure(asRecord(await res.json()), "active");
 });
 
-Deno.test("validator query 支持数组字段", async () => {
+test("validator query 支持数组字段", async () => {
     const { app, routes } = createTestApp();
     routes.public.get(
         "/valid-queries",
@@ -178,7 +179,7 @@ Deno.test("validator query 支持数组字段", async () => {
     assertEquals(asRecord(await res.json()).data, { tags: ["a", "b"] });
 });
 
-Deno.test("validator queries 将单值 query 参数归一化为数组", async () => {
+test("validator queries 将单值 query 参数归一化为数组", async () => {
     const { app, routes } = createTestApp();
     routes.public.get(
         "/valid-single-query-array",
@@ -196,7 +197,7 @@ Deno.test("validator queries 将单值 query 参数归一化为数组", async ()
     assertEquals(asRecord(await res.json()).data, { tags: ["a"] });
 });
 
-Deno.test("validator JSON 类型失败返回 400 issue", async () => {
+test("validator JSON 类型失败返回 400 issue", async () => {
     const { app, routes } = createTestApp();
     routes.public.post(
         "/json-invalid-type",
@@ -214,7 +215,7 @@ Deno.test("validator JSON 类型失败返回 400 issue", async () => {
     assertValidationFailure(asRecord(await res.json()), "active");
 });
 
-Deno.test("validator 校验 param 并传递字段数据", async () => {
+test("validator 校验 param 并传递字段数据", async () => {
     const { app, routes } = createTestApp();
     routes.public.get(
         "/items/:id",
@@ -228,7 +229,7 @@ Deno.test("validator 校验 param 并传递字段数据", async () => {
     assertEquals(asRecord(await res.json()).data, { id: "42" });
 });
 
-Deno.test("validator 校验 urlencoded form 并保留重复字段", async () => {
+test("validator 校验 urlencoded form 并保留重复字段", async () => {
     const { app, routes } = createTestApp();
     routes.public.post(
         "/form-data",
@@ -256,7 +257,7 @@ Deno.test("validator 校验 urlencoded form 并保留重复字段", async () => 
     });
 });
 
-Deno.test("validator 校验 header 与 cookie 并保留 source key 大小写", async () => {
+test("validator 校验 header 与 cookie 并保留 source key 大小写", async () => {
     const headerSchema = v.string();
     const cookieSchema = v.string();
     const headerSource: ValidationSource<"header", typeof headerSchema> = {
@@ -285,7 +286,7 @@ Deno.test("validator 校验 header 与 cookie 并保留 source key 大小写", a
     });
 });
 
-Deno.test("validator 解析 FormData 失败时返回固定错误消息且不泄漏底层错误细节", async () => {
+test("validator 解析 FormData 失败时返回固定错误消息且不泄漏底层错误细节", async () => {
     const { app, routes } = createTestApp();
     routes.public.post(
         "/form-malformed",
@@ -309,7 +310,7 @@ Deno.test("validator 解析 FormData 失败时返回固定错误消息且不泄�
     });
 });
 
-Deno.test("validator 流式超限请求体经 bodyLimit 抛出的 413 不被包装为 400", async () => {
+test("validator 流式超限请求体经 bodyLimit 抛出的 413 不被包装为 400", async () => {
     const { app, routes } = createTestApp(8);
     let handlerCalled = false;
     routes.public.post(
@@ -334,7 +335,7 @@ Deno.test("validator 流式超限请求体经 bodyLimit 抛出的 413 不被包�
     assertEquals(handlerCalled, false);
 });
 
-Deno.test("validator 保留 JSON 请求体读取阶段抛出的 HTTPException 状态码", async () => {
+test("validator 保留 JSON 请求体读取阶段抛出的 HTTPException 状态码", async () => {
     const { app, routes } = createTestApp();
     let handlerCalled = false;
     routes.public.post(

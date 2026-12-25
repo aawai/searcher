@@ -91,10 +91,7 @@ export type {
 };
 
 // Exception (Bundler-only asset):
-// CSS module import is bundled by Vite for browsers but not supported in Deno test runner.
-if (typeof Deno === "undefined") {
-    void import("./editor-ai-assist.css");
-}
+void import("./editor-ai-assist.css");
 
 const LazyNoteMarkdown = lazy(async () => ({
     default: (await import("../../components/searcher/NoteMarkdown.tsx"))

@@ -1,6 +1,27 @@
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { test, vi } from "vitest";
+
+const fsStubs = vi.hoisted(() => ({
+    rm: null as null | ((path: string, options?: unknown) => Promise<void>),
+    rename: null as null | ((oldPath: string, newPath: string) => Promise<void>),
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:fs/promises")>();
+    return {
+        ...actual,
+        rm: (path: string, options?: Parameters<typeof actual.rm>[1]) =>
+            fsStubs.rm
+                ? fsStubs.rm(String(path), options)
+                : actual.rm(path, options),
+        rename: (oldPath: string, newPath: string) =>
+            fsStubs.rename
+                ? fsStubs.rename(String(oldPath), String(newPath))
+                : actual.rename(oldPath, newPath),
+    };
+});
 import { assertEquals, assertRejects } from "@std/assert";
 import { STATUS_CODE } from "@std/http";
-import { join } from "@std/path";
+import { join } from "node:path";
 import { createApp } from "../../app.ts";
 import { SystemSettingsStore } from "../system/settings-store.ts";
 import type { PreferencesDto } from "@shared/contracts.ts";
@@ -110,48 +131,57 @@ async function withStubbedRemoveOnce<T>(
     errorMessage: string,
     fn: () => Promise<T>,
 ): Promise<T> {
-    const origRemove = Deno.remove;
+    const { rm: origRemove } = await vi.importActual<
+        typeof import("node:fs/promises")
+    >("node:fs/promises");
     let failOnce = true;
-    // @ts-ignore: stub Deno.remove for failure testing
-    Deno.remove = async (
-        path: string | URL,
-        options?: Deno.RemoveOptions,
-    ) => {
-        if (failOnce && typeof path === "string" && path.endsWith(suffix)) {
+    fsStubs.rm = async (path, options) => {
+        if (failOnce && path.endsWith(suffix)) {
             failOnce = false;
             throw new Error(errorMessage);
         }
-        return await origRemove(path, options);
+        return await origRemove(
+            path,
+            options as Parameters<typeof origRemove>[1],
+        );
     };
     try {
         return await fn();
     } finally {
-        Deno.remove = origRemove;
+        fsStubs.rm = null;
     }
 }
 
-Deno.test("wallpaper: failed deletion compensation retains staged bytes for recovery", async () => {
+test("wallpaper: failed deletion compensation retains staged bytes for recovery", async () => {
     await withTempDir("wallpaper-compensation-", async (dir) => {
         const service = new WallpaperService(dir);
         const owner = crypto.randomUUID();
         const asset = await service.saveWallpaper(owner, PNG_HEADER);
         const staged = join(dir, asset.id + ".bin.deleting");
         const original = join(dir, asset.id + ".bin");
-        const remove = Deno.remove;
-        const rename = Deno.rename;
+        const actualFs = await vi.importActual<
+            typeof import("node:fs/promises")
+        >("node:fs/promises");
         try {
-            Deno.remove = (path, options) =>
-                String(path) === staged
+            fsStubs.rm = (path, options) =>
+                path === staged
                     ? Promise.reject(
-                        new Deno.errors.PermissionDenied("unlink denied"),
+                        Object.assign(new Error("unlink denied"), {
+                            code: "EACCES",
+                        }),
                     )
-                    : remove(path, options);
-            Deno.rename = (from, to) =>
-                String(from) === staged && String(to) === original
+                    : actualFs.rm(
+                        path,
+                        options as Parameters<typeof actualFs.rm>[1],
+                    );
+            fsStubs.rename = (from, to) =>
+                from === staged && to === original
                     ? Promise.reject(
-                        new Deno.errors.PermissionDenied("restore denied"),
+                        Object.assign(new Error("restore denied"), {
+                            code: "EACCES",
+                        }),
                     )
-                    : rename(from, to);
+                    : actualFs.rename(from, to);
             const error = await assertRejects(
                 () => service.deleteWallpaper(asset.id, owner),
                 AggregateError,
@@ -160,15 +190,15 @@ Deno.test("wallpaper: failed deletion compensation retains staged bytes for reco
                 error.errors.map((failure: Error) => failure.message),
                 ["unlink denied", "restore denied"],
             );
-            assertEquals(await Deno.readFile(staged), PNG_HEADER);
+            assertEquals(await readFile(staged).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)), PNG_HEADER);
         } finally {
-            Deno.remove = remove;
-            Deno.rename = rename;
+            fsStubs.rm = null;
+            fsStubs.rename = null;
         }
     });
 });
 
-Deno.test("wallpaper: upload, auth, mime, retrieval, and persistence contract", async () => {
+test("wallpaper: upload, auth, mime, retrieval, and persistence contract", async () => {
     await withWallpaperApp(
         "searcher_test_wallpapers_",
         async (ctx) => {
@@ -340,7 +370,7 @@ Deno.test("wallpaper: upload, auth, mime, retrieval, and persistence contract", 
     );
 });
 
-Deno.test("wallpaper: concurrent uploads maintain record integrity without dropping", async () => {
+test("wallpaper: concurrent uploads maintain record integrity without dropping", async () => {
     await withWallpaperApp(
         "searcher_test_concurrent_",
         async (ctx) => {
@@ -359,7 +389,7 @@ Deno.test("wallpaper: concurrent uploads maintain record integrity without dropp
             assertEquals(urls.length, 6);
 
             const manifest = JSON.parse(
-                await Deno.readTextFile(join(ctx.tempDir, "manifest.json")),
+                await readFile(join(ctx.tempDir, "manifest.json"), "utf8"),
             );
             assertEquals(manifest.length, 6);
 
@@ -380,7 +410,7 @@ Deno.test("wallpaper: concurrent uploads maintain record integrity without dropp
     );
 });
 
-Deno.test("wallpaper: per-user quota bounds storage and evicts oldest files cleanly", async () => {
+test("wallpaper: per-user quota bounds storage and evicts oldest files cleanly", async () => {
     await withWallpaperApp(
         "searcher_test_quota_",
         async (ctx) => {
@@ -424,7 +454,7 @@ Deno.test("wallpaper: per-user quota bounds storage and evicts oldest files clea
 
             // Url 0 (oldest) should have been evicted
             const firstId = urls[0].replace("/api/wallpaper/", "");
-            const firstFileExists = await Deno.stat(
+            const firstFileExists = await stat(
                 join(ctx.tempDir, `${firstId}.bin`),
             ).then(() => true).catch(() => false);
             assertEquals(
@@ -444,13 +474,13 @@ Deno.test("wallpaper: per-user quota bounds storage and evicts oldest files clea
                     STATUS_CODE.OK,
                 );
                 const id = urls[i].replace("/api/wallpaper/", "");
-                const exists = await Deno.stat(join(ctx.tempDir, `${id}.bin`))
+                const exists = await stat(join(ctx.tempDir, `${id}.bin`))
                     .then(() => true).catch(() => false);
                 assertEquals(exists, true);
             }
 
             const manifest = JSON.parse(
-                await Deno.readTextFile(join(ctx.tempDir, "manifest.json")),
+                await readFile(join(ctx.tempDir, "manifest.json"), "utf8"),
             );
             assertEquals(manifest.length, 5);
         },
@@ -458,39 +488,39 @@ Deno.test("wallpaper: per-user quota bounds storage and evicts oldest files clea
     );
 });
 
-Deno.test("wallpaper: malformed manifest fails closed and does not silently wipe", async () => {
+test("wallpaper: malformed manifest fails closed and does not silently wipe", async () => {
     await withTempDir("searcher_test_malformed_", async (tempDir) => {
         const manifestPath = join(tempDir, "manifest.json");
-        await Deno.writeTextFile(manifestPath, "{ corrupt json");
+        await writeFile(manifestPath, "{ corrupt json", "utf8");
 
         const service = new WallpaperService(tempDir);
         await assertRejects(
             () => service.saveWallpaper("user1", pngBytes(1, 2, 3)),
             ManifestCorruptionError,
         );
-        assertEquals(await Deno.readTextFile(manifestPath), "{ corrupt json");
+        assertEquals(await readFile(manifestPath, "utf8"), "{ corrupt json");
 
         const invalidSchema = JSON.stringify([{ invalid: true }]);
-        await Deno.writeTextFile(manifestPath, invalidSchema);
+        await writeFile(manifestPath, invalidSchema, "utf8");
         await assertRejects(
             () => service.getWallpaper(crypto.randomUUID(), "user1"),
             ManifestCorruptionError,
         );
-        assertEquals(await Deno.readTextFile(manifestPath), invalidSchema);
+        assertEquals(await readFile(manifestPath, "utf8"), invalidSchema);
     });
 });
 
-Deno.test("wallpaper: orphaned payload is deleted if manifest commit fails", async () => {
+test("wallpaper: orphaned payload is deleted if manifest commit fails", async () => {
     await withTempDir("searcher_test_orphan_", async (tempDir) => {
         const service = new WallpaperService(tempDir);
         // Sabotage manifest.json as a directory so write/rename fails
-        await Deno.mkdir(join(tempDir, "manifest.json"));
+        await mkdir(join(tempDir, "manifest.json"));
         await assertRejects(() =>
             service.saveWallpaper("user_orphan", pngBytes(5, 6, 7))
         );
 
         const bins: string[] = [];
-        for await (const entry of Deno.readDir(tempDir)) {
+        for (const entry of await readdir(tempDir, { withFileTypes: true })) {
             if (entry.name.endsWith(".bin")) bins.push(entry.name);
         }
         assertEquals(
@@ -501,24 +531,21 @@ Deno.test("wallpaper: orphaned payload is deleted if manifest commit fails", asy
     });
 });
 
-Deno.test("wallpaper: asset record focal defaults from old manifest and updates via API", async () => {
+test("wallpaper: asset record focal defaults from old manifest and updates via API", async () => {
     await withWallpaperApp("searcher_test_focal_", async (ctx) => {
         const user = await ctx.registerUser("focal_user");
         const otherUser = await ctx.registerUser("other_focal_user");
 
         // 1. Legacy manifest without focalX / focalY defaults to 0.5, 0.5
         const legacyId = "11111111-2222-3333-4444-555555555555";
-        await Deno.writeTextFile(
-            join(ctx.tempDir, "manifest.json"),
-            JSON.stringify([{
+        await writeFile(join(ctx.tempDir, "manifest.json"), JSON.stringify([{
                 id: legacyId,
                 userId: user.user.id,
                 contentType: "image/png",
                 size: 100,
                 createdAt: 1000,
-            }]),
-        );
-        await Deno.writeFile(join(ctx.tempDir, `${legacyId}.bin`), pngBytes(1));
+            }]), "utf8");
+        await writeFile(join(ctx.tempDir, `${legacyId}.bin`), pngBytes(1));
 
         const history = await ctx.ok<WallpaperUploadResult[]>(
             "/api/wallpaper",
@@ -601,7 +628,7 @@ Deno.test("wallpaper: asset record focal defaults from old manifest and updates 
     });
 });
 
-Deno.test("wallpaper: private no-cache ETag and conditional 304 vs auth isolation", async () => {
+test("wallpaper: private no-cache ETag and conditional 304 vs auth isolation", async () => {
     await withWallpaperApp("searcher_test_cache_", async (ctx) => {
         const alice = await ctx.registerUser("cache_alice");
         const bob = await ctx.registerUser("cache_bob");
@@ -646,7 +673,7 @@ Deno.test("wallpaper: private no-cache ETag and conditional 304 vs auth isolatio
     });
 });
 
-Deno.test("wallpaper: deletion referential integrity and recoverable rollback on failure", async () => {
+test("wallpaper: deletion referential integrity and recoverable rollback on failure", async () => {
     await withWallpaperApp("searcher_test_delete_", async (ctx) => {
         const user = await ctx.registerUser("delete_user");
         const { url: url1 } = await uploadWallpaper(
@@ -689,9 +716,9 @@ Deno.test("wallpaper: deletion referential integrity and recoverable rollback on
         await patchPreferences(ctx, user.token, { backgroundImage: url3 });
 
         const manifestPath = join(ctx.tempDir, "manifest.json");
-        const originalManifestContent = await Deno.readTextFile(manifestPath);
-        await Deno.remove(manifestPath);
-        await Deno.mkdir(manifestPath);
+        const originalManifestContent = await readFile(manifestPath, "utf8");
+        await rm(manifestPath);
+        await mkdir(manifestPath);
 
         assertEquals(
             (await ctx.request(url3, { method: "DELETE", token: user.token }))
@@ -699,8 +726,8 @@ Deno.test("wallpaper: deletion referential integrity and recoverable rollback on
             500,
         );
 
-        await Deno.remove(manifestPath);
-        await Deno.writeTextFile(manifestPath, originalManifestContent);
+        await rm(manifestPath, { recursive: true, force: true });
+        await writeFile(manifestPath, originalManifestContent, "utf8");
         assertEquals(
             (await getPreferences(ctx, user.token)).backgroundImage,
             url3,
@@ -708,7 +735,7 @@ Deno.test("wallpaper: deletion referential integrity and recoverable rollback on
     });
 });
 
-Deno.test("wallpaper: quota eviction prioritizes non-active wallpapers and clears preference if active is evicted", async () => {
+test("wallpaper: quota eviction prioritizes non-active wallpapers and clears preference if active is evicted", async () => {
     await withWallpaperApp(
         "searcher_test_quota_evict_",
         async (ctx) => {
@@ -751,7 +778,7 @@ Deno.test("wallpaper: quota eviction prioritizes non-active wallpapers and clear
     );
 });
 
-Deno.test("wallpaper: source validation for HTTPS, uploaded owner, and gradient rejection", async () => {
+test("wallpaper: source validation for HTTPS, uploaded owner, and gradient rejection", async () => {
     await withWallpaperApp("searcher_test_sources_", async (ctx) => {
         const alice = await ctx.registerUser("source_alice");
         const bob = await ctx.registerUser("source_bob");
@@ -814,7 +841,7 @@ Deno.test("wallpaper: source validation for HTTPS, uploaded owner, and gradient 
     });
 });
 
-Deno.test("wallpaper: concurrent select and delete race condition avoids dangling reference", async () => {
+test("wallpaper: concurrent select and delete race condition avoids dangling reference", async () => {
     await withWallpaperApp("searcher_test_race_", async (ctx) => {
         const user = await ctx.registerUser("race_user");
         const { url: wpUrl } = await uploadWallpaper(
@@ -837,7 +864,7 @@ Deno.test("wallpaper: concurrent select and delete race condition avoids danglin
     });
 });
 
-Deno.test("wallpaper: file deletion failure rolls back manifest, preferences, and staged file", async () => {
+test("wallpaper: file deletion failure rolls back manifest, preferences, and staged file", async () => {
     await withWallpaperApp("searcher_test_rollback_", async (ctx) => {
         const user = await ctx.registerUser("rollback_user");
         const { id, url: wpUrl } = await uploadWallpaper(
@@ -867,11 +894,11 @@ Deno.test("wallpaper: file deletion failure rolls back manifest, preferences, an
 
         // Verify full rollback: file, manifest, preferences, and GET access
         assertEquals(
-            (await Deno.stat(join(ctx.tempDir, `${id}.bin`))).isFile,
+            (await stat(join(ctx.tempDir, `${id}.bin`))).isFile(),
             true,
         );
         const manifest = JSON.parse(
-            await Deno.readTextFile(join(ctx.tempDir, "manifest.json")),
+            await readFile(join(ctx.tempDir, "manifest.json"), "utf8"),
         ) as Array<{ id: string }>;
         assertEquals(manifest.some((r) => r.id === id), true);
 
@@ -888,7 +915,7 @@ Deno.test("wallpaper: file deletion failure rolls back manifest, preferences, an
     });
 });
 
-Deno.test("wallpaper: preferences PATCH canonicalizes sources, delete clears background and presentation", async () => {
+test("wallpaper: preferences PATCH canonicalizes sources, delete clears background and presentation", async () => {
     await withWallpaperApp("searcher_test_canonical_", async (ctx) => {
         const user = await ctx.registerUser("canonical_user");
         const { id } = await uploadWallpaper(
@@ -933,7 +960,7 @@ Deno.test("wallpaper: preferences PATCH canonicalizes sources, delete clears bac
     });
 });
 
-Deno.test("wallpaper: preferences PATCH validates all keys before mutation (zero partial updates)", async () => {
+test("wallpaper: preferences PATCH validates all keys before mutation (zero partial updates)", async () => {
     await withWallpaperApp("searcher_test_atomic_patch_", async (ctx) => {
         const alice = await ctx.registerUser("atomic_alice");
         const bob = await ctx.registerUser("atomic_bob");
@@ -966,7 +993,7 @@ Deno.test("wallpaper: preferences PATCH validates all keys before mutation (zero
     });
 });
 
-Deno.test("wallpaper: updateWallpaperComposition rolls back manifest on DB preferences failure", async () => {
+test("wallpaper: updateWallpaperComposition rolls back manifest on DB preferences failure", async () => {
     await withWallpaperApp("searcher_test_comp_rollback_", async (ctx) => {
         const user = await ctx.registerUser("comp_rb_user");
         const { id } = await uploadWallpaper(
@@ -1015,7 +1042,7 @@ Deno.test("wallpaper: updateWallpaperComposition rolls back manifest on DB prefe
     });
 });
 
-Deno.test("wallpaper: single-payload eviction unlink failure restores the evicted file from in-memory bytes", async () => {
+test("wallpaper: single-payload eviction unlink failure restores the evicted file from in-memory bytes", async () => {
     await withWallpaperApp(
         "searcher_test_multi_evict_rb_",
         async (ctx) => {
@@ -1049,7 +1076,7 @@ Deno.test("wallpaper: single-payload eviction unlink failure restores the evicte
             );
 
             assertEquals(
-                (await Deno.stat(join(ctx.tempDir, `${w1.id}.bin`))).isFile,
+                (await stat(join(ctx.tempDir, `${w1.id}.bin`))).isFile(),
                 true,
             );
             assertEquals(
@@ -1061,7 +1088,7 @@ Deno.test("wallpaper: single-payload eviction unlink failure restores the evicte
     );
 });
 
-Deno.test("wallpaper: deleteWallpaper and quota eviction clear darkBackgroundImage when referenced", async () => {
+test("wallpaper: deleteWallpaper and quota eviction clear darkBackgroundImage when referenced", async () => {
     let tick = 1_700_000_000_000;
     await withWallpaperApp(
         "wallpaper-dark-slot-cleanup-",
@@ -1124,7 +1151,7 @@ Deno.test("wallpaper: deleteWallpaper and quota eviction clear darkBackgroundIma
     );
 });
 
-Deno.test("wallpaper: manifest-visible blobs stay readable during save eviction and delete, and rollback preserves concurrent preference updates", async () => {
+test("wallpaper: manifest-visible blobs stay readable during save eviction and delete, and rollback preserves concurrent preference updates", async () => {
     let tick = 1_700_000_000_000;
     await withWallpaperApp(
         "wallpaper-saga-order-",
@@ -1154,31 +1181,30 @@ Deno.test("wallpaper: manifest-visible blobs stay readable during save eviction 
             // 1. During deleteWallpaper, when w1.bin is renamed to .deleting,
             // w1 must already be removed from manifest.json (no lockless-read 404 window).
             let manifestContainedW1DuringStage = false;
-            const origRename = Deno.rename;
-            Deno.rename = async (oldPath, newPath) => {
+            const actualFs = await vi.importActual<
+                typeof import("node:fs/promises")
+            >("node:fs/promises");
+            fsStubs.rename = async (oldPath, newPath) => {
                 if (
-                    String(oldPath).endsWith(`${w1.id}.bin`) &&
-                    String(newPath).endsWith(`${w1.id}.bin.deleting`)
+                    oldPath.endsWith(`${w1.id}.bin`) &&
+                    newPath.endsWith(`${w1.id}.bin.deleting`)
                 ) {
                     const manifest = JSON.parse(
-                        await Deno.readTextFile(
-                            join(ctx.tempDir, "manifest.json"),
-                        ),
+                        await readFile(join(ctx.tempDir, "manifest.json"), "utf8"),
                     ) as Array<{ id: string }>;
                     manifestContainedW1DuringStage = manifest.some(
                         (r) => r.id === w1.id,
                     );
                 }
-                return await origRename(oldPath, newPath);
+                return await actualFs.rename(oldPath, newPath);
             };
             try {
                 // Also simulate a concurrent darkBackgroundImage update before unlink fails.
-                const origRemove = Deno.remove;
                 let injectedConcurrent = false;
-                Deno.remove = async (path, options) => {
+                fsStubs.rm = async (path, options) => {
                     if (
                         !injectedConcurrent &&
-                        String(path).endsWith(`${w1.id}.bin.deleting`)
+                        path.endsWith(`${w1.id}.bin.deleting`)
                     ) {
                         injectedConcurrent = true;
                         await patchPreferences(ctx, user.token, {
@@ -1189,7 +1215,10 @@ Deno.test("wallpaper: manifest-visible blobs stay readable during save eviction 
                         });
                         throw new Error("Simulated unlink failure");
                     }
-                    return await origRemove(path, options);
+                    return await actualFs.rm(
+                        path,
+                        options as Parameters<typeof actualFs.rm>[1],
+                    );
                 };
                 try {
                     const res = await ctx.request(w1.url, {
@@ -1198,10 +1227,10 @@ Deno.test("wallpaper: manifest-visible blobs stay readable during save eviction 
                     });
                     assertEquals(res.status, 500);
                 } finally {
-                    Deno.remove = origRemove;
+                    fsStubs.rm = null;
                 }
             } finally {
-                Deno.rename = origRename;
+                fsStubs.rename = null;
             }
 
             assertEquals(manifestContainedW1DuringStage, false);

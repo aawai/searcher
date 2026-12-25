@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { useState } from "react";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { withMounted } from "../../testing/react.ts";
@@ -62,7 +63,7 @@ function Harness({
     );
 }
 
-Deno.test("buildHighlightedSnippet: highlights matched substring cleanly", () => {
+test("buildHighlightedSnippet: highlights matched substring cleanly", () => {
     const snippet = buildHighlightedSnippet(
         "文档主要总结了远程桌面、内网穿透和虚拟组网的经验。",
         "远程桌面",
@@ -72,7 +73,7 @@ Deno.test("buildHighlightedSnippet: highlights matched substring cleanly", () =>
     assertStringIncludes(snippet.after, "内网穿透");
 });
 
-Deno.test("ConversationInlineSearch: hover-intent expands on mouse enter and collapses on mouse leave when idle", async () => {
+test("ConversationInlineSearch: hover-intent expands on mouse enter and collapses on mouse leave when idle", async () => {
     await withMounted(async (ctx) => {
         const originalMatchMedia = globalThis.matchMedia;
         globalThis.matchMedia = ((query: string) => ({
@@ -126,7 +127,7 @@ Deno.test("ConversationInlineSearch: hover-intent expands on mouse enter and col
     });
 });
 
-Deno.test("ConversationInlineSearch: filters matches, highlights snippets, steps via Enter/Shift+Enter, folds dropdown on click, and closes on Escape without hitting host", async () => {
+test("ConversationInlineSearch: filters matches, highlights snippets, steps via Enter/Shift+Enter, folds dropdown on click, and closes on Escape without hitting host", async () => {
     await withMounted(async (ctx) => {
         const selected: string[] = [];
         let hostEscaped = 0;
@@ -229,7 +230,7 @@ Deno.test("ConversationInlineSearch: filters matches, highlights snippets, steps
     });
 });
 
-Deno.test("ConversationInlineSearch: switching conversation resets query and closes search", async () => {
+test("ConversationInlineSearch: switching conversation resets query and closes search", async () => {
     await withMounted(async (ctx) => {
         function SwitchableHarness() {
             const [convId, setConvId] = useState("conv-1");
@@ -287,7 +288,7 @@ Deno.test("ConversationInlineSearch: switching conversation resets query and clo
     });
 });
 
-Deno.test("ConversationInlineSearch: defers empty-search close on sibling pointerdown inside .ask-header__right so sibling clicks fire", async () => {
+test("ConversationInlineSearch: defers empty-search close on sibling pointerdown inside .ask-header__right so sibling clicks fire", async () => {
     await withMounted(async (ctx) => {
         let siblingClicks = 0;
         await ctx.render(

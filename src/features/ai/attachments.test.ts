@@ -1,10 +1,12 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import {
     assertEquals,
     assertExists,
     assertRejects,
     assertThrows,
 } from "@std/assert";
-import { join } from "@std/path";
+import { join } from "node:path";
 import { aiBlobs, aiConversations } from "../../db/ai-schema.ts";
 import {
     AiBlobStore,
@@ -26,7 +28,7 @@ import {
     PNG_1X1_DATA_URL,
 } from "./test-helpers.ts";
 
-Deno.test("Attachments: validateAttachments accepts valid text/image and rejects invalid inputs", () => {
+test("Attachments: validateAttachments accepts valid text/image and rejects invalid inputs", () => {
     validateAttachments([
         {
             id: "1",
@@ -165,7 +167,7 @@ Deno.test("Attachments: validateAttachments accepts valid text/image and rejects
     }
 });
 
-Deno.test("Attachments: processAndStoreAttachments persists image blobs", async () => {
+test("Attachments: processAndStoreAttachments persists image blobs", async () => {
     await withTestStore(async (store) => {
         await insertTestUser(store, { id: "u1", username: "test" });
         await store.run((db) =>
@@ -229,7 +231,7 @@ Deno.test("Attachments: processAndStoreAttachments persists image blobs", async 
     });
 });
 
-Deno.test("Attachments: processAndStoreAttachments writes raw binary to disk and rolls back DB/files on failure", async () => {
+test("Attachments: processAndStoreAttachments writes raw binary to disk and rolls back DB/files on failure", async () => {
     await withTempDir("ai_att_disk_", async (tempDir) => {
         const blobStore = new AiBlobStore(join(tempDir, "ai-blobs"));
         await withTestStore(async (store) => {
@@ -269,9 +271,7 @@ Deno.test("Attachments: processAndStoreAttachments writes raw binary to disk and
             assertEquals(row.size, PNG_1X1_BYTES.byteLength);
             assertEquals(
                 new Uint8Array(
-                    await Deno.readFile(
-                        join(tempDir, "ai-blobs", `${row.id}.bin`),
-                    ),
+                    await readFile(join(tempDir, "ai-blobs", `${row.id}.bin`)).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
                 ),
                 PNG_1X1_BYTES,
             );
@@ -324,7 +324,7 @@ Deno.test("Attachments: processAndStoreAttachments writes raw binary to disk and
     });
 });
 
-Deno.test("Attachments: detectImageMimeFromBytes only decodes header prefix", () => {
+test("Attachments: detectImageMimeFromBytes only decodes header prefix", () => {
     const originalAtob = globalThis.atob;
     const lengths: number[] = [];
     globalThis.atob = (input: string) => {

@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import {
     BREAKPOINTS,
@@ -5,7 +6,7 @@ import {
     MEDIA_QUERIES,
 } from "./breakpoints.ts";
 
-Deno.test("JS media queries track the documented exclusive width boundaries", () => {
+test("JS media queries track the documented exclusive width boundaries", () => {
     for (
         const [width, query] of [
             [BREAKPOINTS.small, MEDIA_QUERIES.belowSmall],
@@ -17,7 +18,7 @@ Deno.test("JS media queries track the documented exclusive width boundaries", ()
     }
 });
 
-Deno.test("default notes host is persistent at the measured boundary", () => {
+test("default notes host is persistent at the measured boundary", () => {
     assertEquals(hasPersistentNotesSidebar(958), true);
     assertEquals(
         hasPersistentNotesSidebar(BREAKPOINTS.notesSidebar - 1),
@@ -26,7 +27,7 @@ Deno.test("default notes host is persistent at the measured boundary", () => {
     assertEquals(hasPersistentNotesSidebar(BREAKPOINTS.notesSidebar), true);
 });
 
-Deno.test("pointer touch queries and width layout queries stay strictly separated", () => {
+test("pointer touch queries and width layout queries stay strictly separated", () => {
     assertEquals(
         MEDIA_QUERIES.touchTarget,
         "(pointer: coarse)",

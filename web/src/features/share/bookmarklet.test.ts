@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import {
     buildWebClipperBookmarklet,
@@ -35,7 +36,7 @@ function executeBookmarklet(
     return { returnValue, openedUrl, openedTarget, openedFeatures };
 }
 
-Deno.test("bookmarklet: normalizeClipperOrigin & buildWebClipperBookmarklet validate origins", () => {
+test("bookmarklet: normalizeClipperOrigin & buildWebClipperBookmarklet validate origins", () => {
     for (
         const [raw, expected] of [
             ["https://searcher.example.com", "https://searcher.example.com"],
@@ -62,7 +63,7 @@ Deno.test("bookmarklet: normalizeClipperOrigin & buildWebClipperBookmarklet vali
     }
 });
 
-Deno.test("bookmarklet: generated script captures title/url/selection, omits empty quote, and truncates long selection", () => {
+test("bookmarklet: generated script captures title/url/selection, omits empty quote, and truncates long selection", () => {
     const bookmarklet = buildWebClipperBookmarklet(
         "https://searcher.example.com",
     );

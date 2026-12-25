@@ -1,4 +1,13 @@
-import { walk, type WalkEntry } from "@std/fs";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+
+export interface WalkEntry {
+    path: string;
+    name: string;
+    isFile: boolean;
+    isDirectory: boolean;
+    isSymlink: boolean;
+}
 
 /**
  * 读取目录下的所有文件
@@ -12,15 +21,26 @@ export async function getFilesByWalk(
 ): Promise<WalkEntry[]> {
     const entries: WalkEntry[] = [];
 
-    for await (const entry of walk(dirpath)) {
-        if (!entry.isFile) {
-            continue;
+    async function visit(dir: string): Promise<void> {
+        for (const entry of await readdir(dir, { withFileTypes: true })) {
+            const fullPath = join(dir, entry.name);
+            if (entry.isDirectory()) {
+                await visit(fullPath);
+            } else if (entry.isFile()) {
+                if (ext && !entry.name.endsWith(ext)) {
+                    continue;
+                }
+                entries.push({
+                    path: fullPath,
+                    name: entry.name,
+                    isFile: true,
+                    isDirectory: false,
+                    isSymlink: entry.isSymbolicLink(),
+                });
+            }
         }
-        if (ext && !entry.name.endsWith(ext)) {
-            continue;
-        }
-        entries.push(entry);
     }
 
+    await visit(dirpath);
     return entries;
 }

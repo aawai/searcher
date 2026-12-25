@@ -1,9 +1,11 @@
+import { readFile } from "node:fs/promises";
+import { test } from "vitest";
 import { assertEquals, assertMatch, assertNotMatch } from "@std/assert";
 
 const read = (file: string) =>
-    Deno.readTextFile(new URL(file, import.meta.url));
+    readFile(new URL(file, import.meta.url), "utf8");
 
-Deno.test("CommandPalette: disables View Transitions for window routes and keeps them for standalone routes", async () => {
+test("CommandPalette: disables View Transitions for window routes and keeps them for standalone routes", async () => {
     const src = await read("./CommandPalette.tsx");
 
     // Extract the production STANDALONE_ROUTE_RE literal verbatim to test it directly.

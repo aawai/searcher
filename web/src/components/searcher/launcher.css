@@ -16,7 +16,8 @@
     --icon-fallback-fg: var(--foreground);
     --icon-fallback-border: var(--border);
     box-shadow: var(--icon-plate-shadow);
-    transition: transform var(--motion-fast) var(--ease-out-expo),
+    transition:
+        transform var(--motion-fast) var(--ease-out-expo),
         box-shadow var(--motion-fast) var(--ease-standard);
     @supports (corner-shape: squircle) {
         corner-shape: squircle;
@@ -50,14 +51,17 @@
         background: var(--icon-fallback-bg);
         color: var(--icon-fallback-fg);
         font-weight: var(--font-title-weight);
-        box-shadow: inset 0 0 0 1px var(--icon-fallback-border),
+        box-shadow:
+            inset 0 0 0 1px var(--icon-fallback-border),
             var(--icon-plate-shadow);
         &::after {
             box-shadow: none;
         }
     }
 }
-[data-theme="dark"]:not([data-visual-style="retro"]) .webapp-glyph[data-icon-mode="glyph"][data-dark-mono="true"] > img {
+[data-theme="dark"]:not([data-visual-style="retro"])
+    .webapp-glyph[data-icon-mode="glyph"][data-dark-mono="true"]
+    > img {
     filter: invert(1) brightness(0.95);
 }
 [data-contrast="more"] .webapp-glyph[data-fallback="true"] {
@@ -74,13 +78,17 @@
     --space-launcher-gap-x: var(--launcher-gap-x);
     --space-launcher-gap-y: var(--launcher-gap-y);
     --launcher-icon: 44px;
-    --radius-launcher-icon: calc(var(--launcher-icon) * var(--radius-launcher-ratio));
+    --radius-launcher-icon: calc(
+        var(--launcher-icon) * var(--radius-launcher-ratio)
+    );
     --launcher-pad-t: 4px;
     --launcher-pad-b: 4px;
     --space-launcher-pad-t: var(--launcher-pad-t);
     --space-launcher-pad-b: var(--launcher-pad-b);
     &[data-labels="hidden"] {
-        --launcher-pad-t: calc((var(--launcher-col-w) - var(--launcher-icon)) / 2);
+        --launcher-pad-t: calc(
+            (var(--launcher-col-w) - var(--launcher-icon)) / 2
+        );
     }
     & .webapp-icon {
         box-sizing: border-box;
@@ -95,7 +103,14 @@
 .launcher-overlay--popup {
     --launcher-col-w: var(--home-grid-cell);
     --launcher-gap-x: var(--space-2);
-    --launcher-pad-t: calc((var(--launcher-col-w) - var(--launcher-icon) - var(--space-launcher-icon-gap) - var(--font-metadata-line-height)) / 2);
+    --launcher-pad-t: calc(
+        (
+                var(--launcher-col-w) - var(--launcher-icon) -
+                    var(--space-launcher-icon-gap) -
+                    var(--font-metadata-line-height)
+            ) /
+            2
+    );
     --launcher-pad-b: 0px;
     --space-launcher-pad-t: var(--launcher-pad-t);
     --space-launcher-pad-b: var(--launcher-pad-b);
@@ -133,7 +148,8 @@
         outline: 2px solid var(--accent);
         outline-offset: 2px;
         scale: 1.03;
-        transition: scale var(--motion-fast) var(--ease-out-expo),
+        transition:
+            scale var(--motion-fast) var(--ease-out-expo),
             outline-color var(--motion-fast) var(--ease-standard);
     }
     &.is-folder-drop-target .launcher-folder-surface {
@@ -147,7 +163,8 @@
 }
 .launcher-drag-cue {
     opacity: 0.52;
-    transition: opacity var(--motion-fast) var(--ease-standard),
+    transition:
+        opacity var(--motion-fast) var(--ease-standard),
         color var(--motion-fast) var(--ease-standard);
 }
 :is(.launcher-folder-background, .launcher-folder-mini):focus-visible {
@@ -165,7 +182,8 @@
     box-shadow: var(--shadow-glyph-edge), var(--shadow-elevation-glyph);
 }
 .launcher-folder-surface {
-    transition: transform var(--motion-fast) var(--ease-standard),
+    transition:
+        transform var(--motion-fast) var(--ease-standard),
         background var(--motion-fast) var(--ease-standard),
         box-shadow var(--motion-fast) var(--ease-standard);
 }
@@ -175,15 +193,29 @@
     & .launcher-folder-surface {
         --folder-pad: var(--space-3);
         --folder-preview-gap: var(--space-1);
-        --launcher-surface-size: calc(var(--launcher-col-w) + var(--launcher-gap-x) + var(--launcher-icon));
-        --launcher-mini-size: min(var(--launcher-icon), calc((var(--launcher-surface-size) - 2 * var(--folder-pad) - 2 * var(--folder-preview-gap)) / 3));
-        --radius-launcher-mini: calc(var(--launcher-mini-size) * var(--radius-launcher-ratio));
+        --launcher-surface-size: calc(
+            var(--launcher-col-w) + var(--launcher-gap-x) + var(--launcher-icon)
+        );
+        --launcher-mini-size: min(
+            var(--launcher-icon),
+            calc(
+                (
+                        var(--launcher-surface-size) - 2 * var(--folder-pad) -
+                            2 * var(--folder-preview-gap)
+                    ) /
+                    3
+            )
+        );
+        --radius-launcher-mini: calc(
+            var(--launcher-mini-size) * var(--radius-launcher-ratio)
+        );
         position: absolute;
         top: var(--launcher-pad-t);
         left: calc((var(--launcher-col-w) - var(--launcher-icon)) / 2);
         width: var(--launcher-surface-size);
-        height: calc(var(--launcher-row-h) + var(--launcher-gap-y) +
-            var(--launcher-icon));
+        height: calc(
+            var(--launcher-row-h) + var(--launcher-gap-y) + var(--launcher-icon)
+        );
         border-radius: calc(var(--radius-launcher-mini) + var(--folder-pad));
         @supports (corner-shape: squircle) {
             corner-shape: squircle;
@@ -191,9 +223,11 @@
     }
     & .launcher-folder-name {
         position: absolute;
-        top: calc(var(--launcher-row-h) + var(--launcher-gap-y) +
-            var(--launcher-pad-t) + var(--launcher-icon) +
-            var(--space-launcher-icon-gap));
+        top: calc(
+            var(--launcher-row-h) + var(--launcher-gap-y) +
+                var(--launcher-pad-t) + var(--launcher-icon) +
+                var(--space-launcher-icon-gap)
+        );
         left: 50%;
         width: max-content;
         max-width: calc(100% - var(--space-2));
@@ -206,7 +240,16 @@
         gap: var(--folder-preview-gap);
         padding: var(--folder-pad);
         &:not(.launcher-folder-preview--empty):not(:has(> :nth-child(5))) {
-            --launcher-mini-size: min(var(--launcher-icon), calc((var(--launcher-surface-size) - 2 * var(--folder-pad) - var(--space-2)) / 2));
+            --launcher-mini-size: min(
+                var(--launcher-icon),
+                calc(
+                    (
+                            var(--launcher-surface-size) - 2 *
+                                var(--folder-pad) - var(--space-2)
+                        ) /
+                        2
+                )
+            );
             grid-template-columns: repeat(2, var(--launcher-mini-size));
             grid-template-rows: repeat(2, var(--launcher-mini-size));
             gap: var(--space-2);
@@ -214,7 +257,9 @@
     }
     & .launcher-folder-mini-glyph {
         width: 100%;
-        --radius-launcher-mini: calc(var(--launcher-mini-size) * var(--radius-launcher-ratio));
+        --radius-launcher-mini: calc(
+            var(--launcher-mini-size) * var(--radius-launcher-ratio)
+        );
         border-radius: var(--radius-launcher-mini);
         font-size: var(--font-title-size);
         line-height: var(--font-title-line-height);
@@ -230,7 +275,9 @@
     background: color-mix(in srgb, var(--foreground) 10%, transparent);
     & .launcher-folder-mini-glyph {
         width: 100%;
-        --radius-launcher-mini: calc(var(--launcher-mini-size, 22px) * var(--radius-launcher-ratio) / 2);
+        --radius-launcher-mini: calc(
+            var(--launcher-mini-size, 22px) * var(--radius-launcher-ratio) / 2
+        );
         font-size: var(--font-launcher-micro);
     }
 }
@@ -261,7 +308,9 @@
     --lib-gap: var(--space-2);
     --lib-cell-max: 100cqw;
     --lib-cell: min(
-        calc((100cqw - (var(--lib-cols) - 1) * var(--lib-gap)) / var(--lib-cols)),
+        calc(
+            (100cqw - (var(--lib-cols) - 1) * var(--lib-gap)) / var(--lib-cols)
+        ),
         var(--lib-cell-max)
     );
     --launcher-icon: clamp(42px, calc(var(--lib-cell) * 0.55), 46px);
@@ -269,7 +318,10 @@
     --launcher-col-w: var(--lib-cell);
     --launcher-row-h: max(
         var(--lib-cell),
-        calc(var(--launcher-icon) + var(--space-launcher-icon-gap) + var(--font-metadata-line-height) + 4px)
+        calc(
+            var(--launcher-icon) + var(--space-launcher-icon-gap) +
+                var(--font-metadata-line-height) + 4px
+        )
     );
     --launcher-gap-x: var(--lib-gap);
     --launcher-gap-y: var(--lib-gap);
@@ -277,7 +329,14 @@
     --space-launcher-gap-y: var(--lib-gap);
     --launcher-pad-t: max(
         4px,
-        calc((var(--launcher-row-h) - var(--launcher-icon) - var(--space-launcher-icon-gap) - var(--font-metadata-line-height)) / 2)
+        calc(
+            (
+                    var(--launcher-row-h) - var(--launcher-icon) -
+                        var(--space-launcher-icon-gap) -
+                        var(--font-metadata-line-height)
+                ) /
+                2
+        )
     );
     --launcher-pad-b: 0px;
     --space-launcher-pad-t: var(--launcher-pad-t);
@@ -309,8 +368,8 @@
             position: absolute;
             inset: 0;
             border-radius: inherit;
-            border: 1px dashed color-mix(in srgb, var(--foreground) 16%,
-                transparent);
+            border: 1px dashed
+                color-mix(in srgb, var(--foreground) 16%, transparent);
             pointer-events: none;
             transition: border-color var(--motion-fast) var(--ease-standard);
         }
@@ -326,20 +385,26 @@
         }
     }
     & .launcher-folder-surface {
-        background: color-mix(in srgb, var(--foreground) 4.5%,
-            var(--surface-solid));
+        background: color-mix(
+            in srgb,
+            var(--foreground) 4.5%,
+            var(--surface-solid)
+        );
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
-        box-shadow: inset 0 0 0 0.5px var(--border), var(--icon-plate-shadow);
+        box-shadow:
+            inset 0 0 0 0.5px var(--border),
+            var(--icon-plate-shadow);
     }
     & .launcher-action-cell .launcher-action-glyph {
         background: transparent;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
-        border: 1.5px dashed color-mix(in srgb, var(--foreground) 20%,
-            transparent);
+        border: 1.5px dashed
+            color-mix(in srgb, var(--foreground) 20%, transparent);
         box-shadow: none;
-        transition: border-color var(--motion-fast) var(--ease-standard),
+        transition:
+            border-color var(--motion-fast) var(--ease-standard),
             background var(--motion-fast) var(--ease-standard),
             color var(--motion-fast) var(--ease-standard);
     }
@@ -348,8 +413,11 @@
             background: transparent;
         }
         & .launcher-folder-item:hover .launcher-folder-surface {
-            background: color-mix(in srgb, var(--foreground) 4.5%,
-                var(--surface-solid));
+            background: color-mix(
+                in srgb,
+                var(--foreground) 4.5%,
+                var(--surface-solid)
+            );
         }
     }
 }
@@ -396,7 +464,9 @@
         opacity: 0;
     }
     .launcher-tile.is-managing:has(:focus-visible) .launcher-drag-cue,
-    .launcher-grid:not(.launcher-grid--library) .launcher-tile.is-managing:hover .launcher-drag-cue {
+    .launcher-grid:not(.launcher-grid--library)
+        .launcher-tile.is-managing:hover
+        .launcher-drag-cue {
         opacity: 0.78;
     }
     .webapp-icon {
@@ -417,8 +487,11 @@
         & .launcher-tile.is-managing:hover {
             background: color-mix(in srgb, var(--foreground) 5%, transparent);
             &::before {
-                border-color: color-mix(in srgb, var(--foreground) 30%,
-                    transparent);
+                border-color: color-mix(
+                    in srgb,
+                    var(--foreground) 30%,
+                    transparent
+                );
             }
             & .webapp-icon:hover {
                 background: transparent;
@@ -430,8 +503,11 @@
     }
     .launcher-grid--library {
         & .launcher-folder-item:hover .launcher-folder-surface {
-            background: color-mix(in srgb, var(--foreground) 7.5%,
-                var(--surface-solid));
+            background: color-mix(
+                in srgb,
+                var(--foreground) 7.5%,
+                var(--surface-solid)
+            );
         }
         & .launcher-action-cell:hover .launcher-action-glyph {
             border-color: var(--accent);
@@ -441,10 +517,15 @@
     }
 }
 @media (pointer: coarse) {
-    .launcher-tile.is-managing .launcher-folder-item--large .launcher-folder-mini {
+    .launcher-tile.is-managing
+        .launcher-folder-item--large
+        .launcher-folder-mini {
         pointer-events: none;
     }
-    :is(.launcher-grid:not(.launcher-grid--library), .launcher-overlay:not(.launcher-overlay--popup)) {
+    :is(
+        .launcher-grid:not(.launcher-grid--library),
+        .launcher-overlay:not(.launcher-overlay--popup)
+    ) {
         --launcher-col-w: var(--launcher-touch-cell-size);
     }
     .launcher-overlay--popup {
@@ -477,8 +558,8 @@
         .webapp-glyph {
             corner-shape: round;
             border-radius: var(--radius-launcher-icon);
-            transition: transform var(--vivid-motion-press)
-                var(--ease-standard),
+            transition:
+                transform var(--vivid-motion-press) var(--ease-standard),
                 box-shadow var(--vivid-motion-press) var(--ease-standard);
             &::after {
                 corner-shape: round;
@@ -537,7 +618,7 @@
             background: var(--retro-icon-well-bg);
             border: 0;
             box-shadow: var(--retro-keycap-shadow);
-            color: #1E2D52;
+            color: #1e2d52;
             transition: background var(--retro-motion-press)
                 var(--retro-ease-step);
             &::after {
@@ -573,7 +654,8 @@
             box-shadow: var(--retro-keycap-pressed);
         }
     }
-    [data-visual-style="retro"][data-contrast="more"] .webapp-glyph:not(.launcher-action-glyph) {
+    [data-visual-style="retro"][data-contrast="more"]
+        .webapp-glyph:not(.launcher-action-glyph) {
         border: 2px solid var(--border-control);
         box-shadow: none;
     }

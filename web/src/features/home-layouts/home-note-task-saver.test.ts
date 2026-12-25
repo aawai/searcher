@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { DocumentDto } from "@shared/documents.ts";
 import { ApiError } from "../../lib/api.ts";
@@ -72,7 +73,7 @@ function createHarness() {
 const conflictError = (latest: DocumentDto) =>
     new ApiError(409, "version conflict", latest);
 
-Deno.test("toggle debounces, coalesces, advances server version, and ignores non-task indices", async () => {
+test("toggle debounces, coalesces, advances server version, and ignores non-task indices", async () => {
     const h = createHarness();
     const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
 
@@ -108,7 +109,7 @@ Deno.test("toggle debounces, coalesces, advances server version, and ignores non
     assertEquals(c.saves, [{ version: 1, body: "- [ ] a\n- [x] b\n" }]);
 });
 
-Deno.test("409 conflict replays unchanged row once, rolls back changed row or double 409, and handles 500", async () => {
+test("409 conflict replays unchanged row once, rolls back changed row or double 409, and handles 500", async () => {
     const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
 
     // Unchanged target row: replay and retry once
@@ -176,7 +177,7 @@ Deno.test("409 conflict replays unchanged row once, rolls back changed row or do
     assertEquals(errH.conflicts, []);
 });
 
-Deno.test("in-flight queueing, takePending handoff, and restorePending recovery", async () => {
+test("in-flight queueing, takePending handoff, and restorePending recovery", async () => {
     const h1 = createHarness();
     const pair = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
     h1.saver.toggle(pair, 0, true);
@@ -230,7 +231,7 @@ Deno.test("in-flight queueing, takePending handoff, and restorePending recovery"
     });
 });
 
-Deno.test("restorePending during an in-flight PATCH preserves both tasks and respects chronological order on the same task", async () => {
+test("restorePending during an in-flight PATCH preserves both tasks and respects chronological order on the same task", async () => {
     // Different tasks: t1 (a=true) restored while t2 (b=true) is in flight
     const diff = createHarness();
     const pair = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
@@ -269,7 +270,7 @@ Deno.test("restorePending during an in-flight PATCH preserves both tasks and res
     assertEquals(same.rendered.at(-1)?.body, "- [ ] a\n");
 });
 
-Deno.test("concurrent takePending calls awaiting the same in-flight PATCH only hand off toggles once", async () => {
+test("concurrent takePending calls awaiting the same in-flight PATCH only hand off toggles once", async () => {
     const h = createHarness();
     const paper = paperFixture({ body: "- [ ] a\n- [ ] b\n" });
     h.saver.toggle(paper, 0, true);

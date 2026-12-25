@@ -1,3 +1,4 @@
+import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import {
     PERSONAL_SEARCH_DEFAULT_LIMIT,
@@ -63,13 +64,13 @@ async function withPersonalSearch(
     });
 }
 
-Deno.test("personal search requires a session", async () => {
+test("personal search requires a session", async () => {
     await withPersonalSearch(async (t) => {
         assertEquals((await t.rawSearch("q=灵感", null)).status, 401);
     });
 });
 
-Deno.test("personal search returns documents and apps in separate groups", async () => {
+test("personal search returns documents and apps in separate groups", async () => {
     await withPersonalSearch(async (t) => {
         const doc = await t.documents.create(t.owner.user.id, {
             title: "灵感",
@@ -115,7 +116,7 @@ Deno.test("personal search returns documents and apps in separate groups", async
     });
 });
 
-Deno.test("personal search never returns other owners, trashed documents or deleted apps", async () => {
+test("personal search never returns other owners, trashed documents or deleted apps", async () => {
     await withPersonalSearch(async (t) => {
         const mine = await t.documents.create(t.owner.user.id, {
             body: "共享关键词 我的笔记",
@@ -151,7 +152,7 @@ Deno.test("personal search never returns other owners, trashed documents or dele
     });
 });
 
-Deno.test("personal search orders apps by name prefix, name substring, then URL, then home order", async () => {
+test("personal search orders apps by name prefix, name substring, then URL, then home order", async () => {
     await withPersonalSearch(async (t) => {
         const make = (name: string, url: string, sortOrder: number) =>
             t.apps.createWebApp(t.owner.user.id, { name, url, sortOrder });
@@ -167,7 +168,7 @@ Deno.test("personal search orders apps by name prefix, name substring, then URL,
     });
 });
 
-Deno.test("personal search includes apps inside folders and requires every term", async () => {
+test("personal search includes apps inside folders and requires every term", async () => {
     await withPersonalSearch(async (t) => {
         const group = await t.apps.createGroup(t.owner.user.id, "工作");
         const inFolder = await t.apps.createWebApp(t.owner.user.id, {
@@ -186,7 +187,7 @@ Deno.test("personal search includes apps inside folders and requires every term"
     });
 });
 
-Deno.test("personal search caps each group at limit and validates input", async () => {
+test("personal search caps each group at limit and validates input", async () => {
     await withPersonalSearch(async (t) => {
         for (let i = 0; i < PERSONAL_SEARCH_DEFAULT_LIMIT + 1; i++) {
             await t.documents.create(t.owner.user.id, {
@@ -228,7 +229,7 @@ Deno.test("personal search caps each group at limit and validates input", async 
     });
 });
 
-Deno.test("personal search treats operators and punctuation as literal text", async () => {
+test("personal search treats operators and punctuation as literal text", async () => {
     await withPersonalSearch(async (t) => {
         const doc = await t.documents.create(t.owner.user.id, {
             body: 'cats OR dogs -x (y) "z"',

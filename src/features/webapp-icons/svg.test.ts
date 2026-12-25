@@ -1,7 +1,8 @@
+import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import { sanitizeSvg } from "./svg.ts";
 
-Deno.test("sanitizeSvg strips script tags, event handlers, and javascript: links", () => {
+test("sanitizeSvg strips script tags, event handlers, and javascript: links", () => {
     const malicious = `
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
             <script>alert('xss')</script>
@@ -24,7 +25,7 @@ Deno.test("sanitizeSvg strips script tags, event handlers, and javascript: links
     assertEquals(clean.includes('fill="red"'), true);
 });
 
-Deno.test("sanitizeSvg rejects non-SVG text or empty input", () => {
+test("sanitizeSvg rejects non-SVG text or empty input", () => {
     assertThrows(() => sanitizeSvg("not an svg"));
     assertThrows(() => sanitizeSvg("<html><body>test</body></html>"));
 });
