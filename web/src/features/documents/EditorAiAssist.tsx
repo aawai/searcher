@@ -30,6 +30,7 @@ import {
 import type { AiModelDto } from "@shared/ai/types.ts";
 import type { DocumentPageDto } from "@shared/documents.ts";
 import { api } from "../../lib/api.ts";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import {
@@ -233,7 +234,13 @@ export function EditorAiAssistTrigger({
                     />
                 }
             >
-                <Sparkles size="1em" className="icon-sm" aria-hidden="true" />
+                <ChromeIcon
+                    name="sparkles"
+                    fallback={Sparkles}
+                    size="1em"
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
             </TooltipTrigger>
             <TooltipContent>AI 辅助</TooltipContent>
         </Tooltip>
@@ -1000,7 +1007,9 @@ export function EditorAiAssistPanel({
                     onPointerDown={handleHeaderPointerDown}
                 >
                     <div className="editor-ai-assist__title-group flex min-w-0 items-center gap-1">
-                        <Sparkles
+                        <ChromeIcon
+                            name="sparkles"
+                            fallback={Sparkles}
                             size="1em"
                             className="icon-sm shrink-0 text-[var(--accent)]"
                             aria-hidden="true"

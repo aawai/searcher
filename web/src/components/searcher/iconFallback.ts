@@ -23,12 +23,7 @@ export const ICON_FALLBACK_HUES: readonly number[] = [
     342,
 ];
 
-/**
- * Domain-stable Morandi paper fallback palette delivered purely through CSS
- * custom properties so high-contrast and forced-color stylesheets override
- * `.webapp-glyph[data-fallback="true"]` cleanly without `!important`.
- */
-export function iconFallback(url: string): IconFallbackStyle {
+function hashDomain(url: string): number {
     let domain: string;
     try {
         domain = new URL(url).hostname.toLowerCase();
@@ -45,7 +40,24 @@ export function iconFallback(url: string): IconFallbackStyle {
     hash ^= hash >>> 13;
     hash = Math.imul(hash, 0xc2b2ae35);
     hash ^= hash >>> 16;
-    const hue = ICON_FALLBACK_HUES[(hash >>> 0) % ICON_FALLBACK_HUES.length];
+    return hash >>> 0;
+}
+
+/**
+ * Deterministic minimal architectural edge-mark index (0..3) used by the
+ * retro visual style so fallback tiles feel distinct without noisy fills.
+ */
+export function iconFallbackPattern(url: string): 0 | 1 | 2 | 3 {
+    return (hashDomain(url) % 4) as 0 | 1 | 2 | 3;
+}
+
+/**
+ * Domain-stable Morandi paper fallback palette delivered purely through CSS
+ * custom properties so high-contrast and forced-color stylesheets override
+ * `.webapp-glyph[data-fallback="true"]` cleanly without `!important`.
+ */
+export function iconFallback(url: string): IconFallbackStyle {
+    const hue = ICON_FALLBACK_HUES[hashDomain(url) % ICON_FALLBACK_HUES.length];
     return {
         "--icon-fallback-bg":
             `light-dark(oklch(0.945 0.030 ${hue}), oklch(0.245 0.032 ${hue}))`,

@@ -41,6 +41,7 @@ import { HighlightedCode } from "../../components/searcher/HighlightedCode.tsx";
 import { pointerDragAccessibility } from "../../components/searcher/drag-accessibility.ts";
 import { getSortableTransition } from "../../components/searcher/drag-motion.ts";
 import { Button } from "../../components/ui/button.tsx";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import {
     Tooltip,
@@ -559,14 +560,18 @@ export function MastheadSections({
                         <span>已完成 {completedItems.length} 项</span>
                         {completedExpanded
                             ? (
-                                <ChevronUp
+                                <ChromeIcon
+                                    name="chevron-up"
+                                    fallback={ChevronUp}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
                                 />
                             )
                             : (
-                                <ChevronDown
+                                <ChromeIcon
+                                    name="chevron-down"
+                                    fallback={ChevronDown}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
@@ -630,7 +635,9 @@ export function MastheadSections({
                         }
                     }}
                 >
-                    <Plus
+                    <ChromeIcon
+                        name="plus"
+                        fallback={Plus}
                         size="1em"
                         className="icon-sm home-masthead__quick-todo-icon shrink-0 text-[var(--muted)] opacity-[0.72]"
                         aria-hidden="true"
@@ -690,7 +697,9 @@ export function MastheadSections({
                                 <span className="truncate max-w-[76px]">
                                     {targetTodoLabel}
                                 </span>
-                                <ChevronDown
+                                <ChromeIcon
+                                    name="chevron-down"
+                                    fallback={ChevronDown}
                                     size="1em"
                                     className="icon-sm shrink-0 opacity-70"
                                     aria-hidden="true"
@@ -975,14 +984,18 @@ function SortableMastheadEntry({
                 >
                     {copied
                         ? (
-                            <Check
+                            <ChromeIcon
+                                name="check"
+                                fallback={Check}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
                             />
                         )
                         : (
-                            <Copy
+                            <ChromeIcon
+                                name="copy"
+                                fallback={Copy}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
@@ -1017,7 +1030,9 @@ function SortableMastheadEntry({
                 data-masthead-action="menu"
                 aria-label="更多操作"
             >
-                <MoreHorizontal
+                <ChromeIcon
+                    name="more-horizontal"
+                    fallback={MoreHorizontal}
                     size="1em"
                     className="icon-sm"
                     aria-hidden="true"
@@ -1035,7 +1050,9 @@ function SortableMastheadEntry({
                         onOpen();
                     }}
                 >
-                    <ExternalLink
+                    <ChromeIcon
+                        name="external-link"
+                        fallback={ExternalLink}
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"
@@ -1074,7 +1091,9 @@ function SortableMastheadEntry({
                                 onDelete();
                             }}
                         >
-                            <Trash2
+                            <ChromeIcon
+                                name="trash"
+                                fallback={Trash2}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"

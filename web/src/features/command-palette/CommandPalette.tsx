@@ -36,7 +36,10 @@ import { routes } from "../../app/routes.ts";
 import { useAppState } from "../../app/state.tsx";
 import { runThemeIrisTransition } from "../../design-system/theme-transition.ts";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
-import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
+import {
+    type AnyRetroPixelIconName,
+    ChromeIcon,
+} from "../../components/ui/retro-pixel-icons.tsx";
 import { QuickCommandIcon } from "../omnibox/OmniboxListbox.tsx";
 import { splitSuggestionLabel } from "../omnibox/split-label.ts";
 import { copyTextToClipboard } from "../../lib/clipboard.ts";
@@ -103,19 +106,22 @@ function resolveUsableFocusTarget(
 }
 
 const WINDOW_TARGET_ICONS = {
-    home: Home,
-    apps: AppWindow,
-    notes: NotebookPen,
-    ai: Sparkles,
-    settings: Settings,
-    trash: Trash2,
-} as const;
+    home: ["home", Home],
+    apps: ["apps", AppWindow],
+    notes: ["notes", NotebookPen],
+    ai: ["sparkles", Sparkles],
+    settings: ["settings", Settings],
+    trash: ["trash", Trash2],
+} as const satisfies Record<
+    PaletteWindowTarget,
+    readonly [AnyRetroPixelIconName, typeof Home]
+>;
 
 const SIMPLE_PALETTE_ICONS = {
-    calculator: Calculator,
-    snippet: Terminal,
-    document: FileText,
-    conversation: MessageSquare,
+    calculator: ["calculator", Calculator],
+    snippet: ["terminal", Terminal],
+    document: ["file-text", FileText],
+    conversation: ["message-square", MessageSquare],
 } as const;
 
 function PaletteItemIcon({ item }: { item: CommandPaletteItem }) {
@@ -137,10 +143,18 @@ function PaletteItemIcon({ item }: { item: CommandPaletteItem }) {
             />
         );
     }
-    const Icon = item.kind === "window"
+    const [pixelName, Icon] = item.kind === "window"
         ? WINDOW_TARGET_ICONS[item.windowId]
         : SIMPLE_PALETTE_ICONS[item.kind];
-    return <Icon size="1em" className="icon-md" aria-hidden="true" />;
+    return (
+        <ChromeIcon
+            name={pixelName}
+            fallback={Icon}
+            size="1em"
+            className="icon-md"
+            aria-hidden="true"
+        />
+    );
 }
 
 export function CommandPalette({
@@ -672,7 +686,9 @@ function PaletteItemContent({
                     {copied
                         ? (
                             <>
-                                <Check
+                                <ChromeIcon
+                                    name="check"
+                                    fallback={Check}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
@@ -735,7 +751,9 @@ function PaletteItemContent({
                     {copied
                         ? (
                             <>
-                                <Check
+                                <ChromeIcon
+                                    name="check"
+                                    fallback={Check}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"

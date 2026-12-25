@@ -73,9 +73,9 @@ export interface AppearancePickerBodyProps {
 }
 
 const MODE_CHOICES = [
-    ["system", "系统", Monitor],
-    ["light", "浅色", Sun],
-    ["dark", "深色", Moon],
+    ["system", "系统", "monitor", Monitor],
+    ["light", "浅色", "sun", Sun],
+    ["dark", "深色", "moon", Moon],
 ] as const;
 
 const VISUAL_STYLE_CHOICES = [
@@ -243,25 +243,29 @@ export default function AppearancePickerBody({
                                 }}
                                 aria-label="外观模式"
                             >
-                                {MODE_CHOICES.map(([id, label, Icon]) => (
-                                    <RadioGroupItem
-                                        key={id}
-                                        value={id}
-                                        data-picker-theme={id}
-                                        onClick={(event) => {
-                                            modeOriginRef.current =
-                                                event.currentTarget;
-                                        }}
-                                    >
-                                        <Icon
-                                            size="1em"
-                                            strokeWidth={1.75}
-                                            className="appearance-picker-mode__icon"
-                                            aria-hidden="true"
-                                        />
-                                        <span>{label}</span>
-                                    </RadioGroupItem>
-                                ))}
+                                {MODE_CHOICES.map(
+                                    ([id, label, pixelName, Icon]) => (
+                                        <RadioGroupItem
+                                            key={id}
+                                            value={id}
+                                            data-picker-theme={id}
+                                            onClick={(event) => {
+                                                modeOriginRef.current =
+                                                    event.currentTarget;
+                                            }}
+                                        >
+                                            <ChromeIcon
+                                                name={pixelName}
+                                                fallback={Icon}
+                                                size="1em"
+                                                strokeWidth={1.75}
+                                                className="appearance-picker-mode__icon"
+                                                aria-hidden="true"
+                                            />
+                                            <span>{label}</span>
+                                        </RadioGroupItem>
+                                    ),
+                                )}
                             </RadioGroup>
                             <span
                                 className="appearance-picker-mode-divider"
@@ -302,7 +306,9 @@ export default function AppearancePickerBody({
                                     }
                                 }}
                             >
-                                <Contrast
+                                <ChromeIcon
+                                    name="contrast"
+                                    fallback={Contrast}
                                     size="1em"
                                     strokeWidth={1.75}
                                     aria-hidden="true"
@@ -487,7 +493,9 @@ export default function AppearancePickerBody({
                                         title="不使用壁纸"
                                         data-testid="appearance-picker-wallpaper-none"
                                     >
-                                        <ImageOff
+                                        <ChromeIcon
+                                            name="image"
+                                            fallback={ImageOff}
                                             size="1em"
                                             className="icon-sm"
                                             aria-hidden="true"

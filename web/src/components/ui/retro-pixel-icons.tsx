@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { type SVGProps, useEffect, useSyncExternalStore } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "../../lib/utils.ts";
 import type { RetroPixelExtIconName } from "./retro-pixel-icons-ext.tsx";
@@ -34,11 +34,11 @@ export type AnyRetroPixelIconName = RetroPixelIconName | RetroPixelExtIconName;
 /**
  * 24 bespoke single-tone 16×16 integer-grid pixel Chrome glyphs rendered with
  * `shape-rendering="crispEdges"` and `fill-rule="evenodd"`.
- * High-frequency workspace extensions (27 glyphs) live in lazy-loaded
+ * High-frequency workspace extensions (49 glyphs) live in lazy-loaded
  * `retro-pixel-icons-ext.tsx` for 0 extra initial JS bytes outside retro.
  * (The 5 dual-tone celestial theme glyphs live in `ThemeCelestialIcon.tsx`.)
  */
-const RETRO_PIXEL_PATHS: Readonly<Record<RetroPixelIconName, string>> = {
+export const RETRO_PIXEL_PATHS: Readonly<Record<RetroPixelIconName, string>> = {
     settings:
         "M6 1h4v2h1v1h1V3h2v2h-1v1h2v4h-2v1h1v2h-2v-1h-1v1h-1v2H6v-2H5v-1H4v1H2v-2h1v-1H1V6h2V5H2V3h2v1h1V3h1zM6 6v4h4V6z",
     sparkles:
@@ -168,14 +168,20 @@ function isCoreIcon(
     return Object.prototype.hasOwnProperty.call(RETRO_PIXEL_PATHS, name);
 }
 
+type DataAttributes = {
+    [key: `data-${string}`]: string | number | boolean | undefined;
+};
+
 function renderPixelSvg(
     path: string,
     size: string | number,
     className?: string,
     ariaHidden: boolean | "true" | "false" = true,
+    rest?: DataAttributes & Pick<SVGProps<SVGSVGElement>, "role" | "focusable">,
 ) {
     return (
         <svg
+            {...rest}
             viewBox="0 0 16 16"
             width={size}
             height={size}
@@ -195,13 +201,20 @@ export function RetroPixelIcon({
     size = "1em",
     className,
     "aria-hidden": ariaHidden = true,
+    ...rest
 }: {
     name: RetroPixelIconName;
     size?: string | number;
     className?: string;
     "aria-hidden"?: boolean | "true" | "false";
-}) {
-    return renderPixelSvg(RETRO_PIXEL_PATHS[name], size, className, ariaHidden);
+} & DataAttributes) {
+    return renderPixelSvg(
+        RETRO_PIXEL_PATHS[name],
+        size,
+        className,
+        ariaHidden,
+        rest,
+    );
 }
 
 export function ChromeIcon({
@@ -212,6 +225,7 @@ export function ChromeIcon({
     fill,
     strokeWidth,
     "aria-hidden": ariaHidden = true,
+    ...rest
 }: {
     name: AnyRetroPixelIconName;
     fallback: LucideIcon;
@@ -220,7 +234,7 @@ export function ChromeIcon({
     fill?: string;
     strokeWidth?: number;
     "aria-hidden"?: boolean | "true" | "false";
-}) {
+} & DataAttributes) {
     const isRetro = useRetroStyle();
     const isCore = isCoreIcon(name);
     const extPaths = useSyncExternalStore(
@@ -240,11 +254,12 @@ export function ChromeIcon({
             ? RETRO_PIXEL_PATHS[name]
             : extPaths?.[name];
         if (path) {
-            return renderPixelSvg(path, size, className, ariaHidden);
+            return renderPixelSvg(path, size, className, ariaHidden, rest);
         }
     }
     return (
         <Fallback
+            {...rest}
             size={size}
             className={className}
             fill={fill}

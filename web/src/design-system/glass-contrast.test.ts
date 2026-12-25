@@ -20,6 +20,16 @@ import {
 
 const semanticCss = await readFile(
     new URL("../components/searcher/semantic.css", import.meta.url), "utf8");
+const settingsCss = await readFile(
+    new URL("../app/settings.css", import.meta.url), "utf8");
+const primitivesCss = await readFile(
+    new URL("../components/ui/primitives.css", import.meta.url), "utf8");
+const windowFrameCss = await readFile(
+    new URL("../features/windowing/window-frame.css", import.meta.url), "utf8");
+const documentsWorkspaceCss = await readFile(
+    new URL("../features/workspace/documents-workspace.css", import.meta.url),
+    "utf8",
+);
 const retroCss = await readFile(
     new URL("./themes/retro.css", import.meta.url), "utf8");
 
@@ -1084,4 +1094,82 @@ test("anti-regression guardrails: wallpaper fallback ink-blue vs blue swatch and
             } < 0.06`,
         );
     }
+});
+
+test("retro industrial dual-ink --syntax-* tokens meet WCAG AA on --surface-code-well across all static accents", () => {
+    const syntaxTokens = [
+        "--syntax-keyword",
+        "--syntax-title",
+        "--syntax-string",
+        "--syntax-number",
+        "--syntax-attr",
+        "--syntax-builtin",
+        "--syntax-meta",
+        "--syntax-comment",
+        "--syntax-addition",
+        "--syntax-deletion",
+    ] as const;
+    for (const scheme of SCHEMES) {
+        for (const preset of STATIC_PRESETS) {
+            const tokens = cascadeVisualTheme("retro", scheme, preset);
+            const wellBg = resolveColorValue(
+                tokens,
+                "var(--surface-code-well)",
+            );
+            for (const token of syntaxTokens) {
+                const fg = resolveColorValue(tokens, `var(${token})`);
+                assertContrastAA(
+                    fg,
+                    wellBg,
+                    `retro/${scheme}/${preset} ${token} on --surface-code-well`,
+                );
+            }
+        }
+    }
+});
+
+test("retro pixel font-size guardrails keep semantic appearance controls at 12px and settings title at 24px", () => {
+    assert(
+        /\.appearance-picker-mode\s+\.radio-item[\s\S]*?font-size:\s*12px/.test(
+            semanticCss,
+        ),
+        "semantic.css must keep retro .appearance-picker-mode .radio-item at 12px",
+    );
+    assert(
+        /\.appearance-picker-dark-mode\s+\.radio-item[\s\S]*?font-size:\s*12px/
+            .test(semanticCss),
+        "semantic.css must keep retro .appearance-picker-dark-mode .radio-item at 12px",
+    );
+    assert(
+        /\.appearance-picker-more[\s\S]*?font-size:\s*12px/.test(semanticCss),
+        "semantic.css must keep retro .appearance-picker-more at 12px",
+    );
+    assert(
+        /\[data-visual-style="retro"\]\s+\.settings-panel-header\s+\.page-title\s*\{[^}]*font-size:\s*24px/
+            .test(settingsCss),
+        "settings.css must keep retro .settings-panel-header .page-title at 24px",
+    );
+});
+
+test("retro high-contrast tooltip, notes window border width, and summary row/tag chip active contrast regressions", () => {
+    assert(
+        /\[data-visual-style="retro"\]\[data-contrast="more"\][\s\S]*?\.tooltip-content\)\s*\{[^}]*background:\s*var\(--surface-solid\);[^}]*color:\s*var\(--foreground\);/
+            .test(primitivesCss),
+        "primitives.css must reset tooltip color to var(--foreground) in retro high-contrast mode",
+    );
+    assert(
+        /\[data-visual-style="retro"\]\[data-contrast="more"\]\s+\.window-frame:not\(:has\(\[data-window-fullscreen\]\)\)\s*\{[^}]*border:\s*1px solid var\(--border-control\);[^}]*box-shadow:\s*0 0 0 1px var\(--border-control\);/
+            .test(windowFrameCss),
+        "window-frame.css must keep 1px border + 1px shadow in retro HC so the 960px notes frame stays >= 958px",
+    );
+    assert(
+        /\[data-visual-style="retro"\][\s\S]*?\.documents-summary-row:has\(\[aria-current="page"\]\)[\s\S]*?\.documents-summary-title-text[\s\S]*?color:\s*var\(--retro-invert-ink\);/
+            .test(documentsWorkspaceCss),
+        "documents-workspace.css must invert active summary row title text in retro mode",
+    );
+    assert(
+        /\[data-visual-style="retro"\]\s+:is\(\.window-frame\[data-window-id="notes"\][^\n]+\)\s+\[data-slot="button"\]\.documents-tag-chip\[aria-pressed="true"\]\s*\{[^}]*color:\s*var\(--retro-invert-ink\);/
+            .test(documentsWorkspaceCss),
+        "documents-workspace.css must invert pressed tag chip text with sufficient specificity in retro mode",
+    );
 });

@@ -32,3 +32,14 @@
         color: var(--syntax-deletion);
     }
 }
+
+[data-visual-style="retro"] :is(.markdown pre code, .ProseMirror, .home-masthead__code-band code, .documents-snippet-card__code) {
+    :is(.hljs-comment, .hljs-quote) {
+        font-style: normal;
+    }
+    :is(.hljs-title, .hljs-type, .hljs-class, .hljs-function) {
+        text-decoration: underline;
+        text-decoration-color: var(--border-subtle);
+        text-underline-offset: 2px;
+    }
+}

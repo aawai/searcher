@@ -5,6 +5,7 @@ import {
     Suspense,
     useRef,
 } from "react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import {
     Check,
     Folder,
@@ -113,14 +114,20 @@ export function LibraryBlankMenuItems({
     return (
         <>
             <Item disabled={managing} onClick={onCreateFolder}>
-                <FolderPlus size="1em" className="icon-sm" aria-hidden="true" />
+                <ChromeIcon name="folder-plus" fallback={FolderPlus} size="1em" className="icon-sm" aria-hidden="true" />
                 <span>新建文件夹</span>
             </Item>
             <Item
                 data-apps-action={managing ? "done" : "organize"}
                 onClick={onToggleManaging}
             >
-                <ManageIcon size="1em" className="icon-sm" aria-hidden="true" />
+                <ChromeIcon
+                    name={managing ? "check" : "apps"}
+                    fallback={ManageIcon}
+                    size="1em"
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
                 <span>{managing ? "完成整理" : "整理布局"}</span>
             </Item>
         </>
@@ -309,18 +316,24 @@ export function FolderManageMenuItems({
     return (
         <>
             <Item onClick={() => onRename(group)}>
-                <Pencil size="1em" className="icon-sm" aria-hidden="true" />
+                <ChromeIcon name="pencil" fallback={Pencil} size="1em" className="icon-sm" aria-hidden="true" />
                 <span>重命名</span>
             </Item>
             <Item
                 onClick={() => onSizeChange(group, large ? "small" : "large")}
             >
-                <SizeIcon size="1em" className="icon-sm" aria-hidden="true" />
+                <ChromeIcon
+                    name={large ? "shrink" : "expand"}
+                    fallback={SizeIcon}
+                    size="1em"
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
                 <span>切换为{large ? "小" : "大"}尺寸</span>
             </Item>
             {deleteSeparator && <Separator />}
             <Item variant="destructive" onClick={() => onDelete(group)}>
-                <Trash2 size="1em" className="icon-sm" aria-hidden="true" />
+                <ChromeIcon name="trash" fallback={Trash2} size="1em" className="icon-sm" aria-hidden="true" />
                 <span>{deleteLabel}</span>
             </Item>
         </>
@@ -416,7 +429,9 @@ export function FolderTile({
                         }`}
                     >
                         {shape === "empty" && (
-                            <Folder
+                            <ChromeIcon
+                                name="folder"
+                                fallback={Folder}
                                 size="1em"
                                 className={`launcher-folder-empty-icon${
                                     large
@@ -514,7 +529,9 @@ export function FolderTile({
             </ContextMenuTrigger>
             <ContextMenuContent aria-label={`${tile.group.name} 的操作`}>
                 <ContextMenuItem onClick={openFolder}>
-                    <FolderOpen
+                    <ChromeIcon
+                        name="folder"
+                        fallback={FolderOpen}
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"

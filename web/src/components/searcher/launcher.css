@@ -643,6 +643,49 @@
                 font-weight: 400;
                 font-synthesis-weight: none;
             }
+            &[data-fallback="true"][data-variant="default"] {
+                font-size: 24px;
+                line-height: 1;
+            }
+            &[data-fallback="true"][data-fallback-pattern="0"]::before {
+                content: "";
+                position: absolute;
+                top: 3px;
+                right: 3px;
+                width: 3px;
+                height: 3px;
+                background: var(--retro-ink-border);
+                pointer-events: none;
+            }
+            &[data-fallback="true"][data-fallback-pattern="1"]::before {
+                content: "";
+                position: absolute;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                height: 3px;
+                background: var(--border-subtle);
+                pointer-events: none;
+            }
+            &[data-fallback="true"][data-fallback-pattern="2"]::before {
+                content: "";
+                position: absolute;
+                top: 0;
+                left: 0;
+                right: 0;
+                height: 2px;
+                background: var(--retro-dot-rule);
+                pointer-events: none;
+            }
+            &[data-fallback="true"][data-fallback-pattern="3"]::before {
+                content: "";
+                position: absolute;
+                inset: 3px;
+                background:
+                    linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) left top / 2px 2px no-repeat,
+                    linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) right bottom / 2px 2px no-repeat;
+                pointer-events: none;
+            }
         }
         .launcher-action-glyph {
             border: 1px dashed var(--border-subtle);

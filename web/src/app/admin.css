@@ -453,10 +453,15 @@
                 color: var(--retro-invert-ink);
             }
         }
+        .admin-kpi-metric {
+            min-height: 2.375rem;
+        }
         :is(.admin-kpi-value, .admin-kpi-dual-value) {
             font-family: var(--font-retro-dot-display);
-            font-weight: 700;
-            font-variation-settings: "ROND" 100, "wght" 700;
+            font-size: 36px;
+            line-height: 1.05;
+            font-weight: 900;
+            font-variation-settings: "ROND" 0, "wght" 900;
             font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }
@@ -533,10 +538,16 @@
         }
         .admin-kpi-bar {
             height: 8px;
+            gap: 0;
             border: 1px solid var(--retro-ink-border);
             border-radius: 0;
-            background-image: repeating-linear-gradient(to right, transparent 0 4px, var(--border-subtle) 4px 6px);
+            background-color: var(--surface-soft);
+            background-image: repeating-linear-gradient(to right, transparent 0 4px, var(--surface-solid) 4px 6px);
             box-shadow: none;
+            & .admin-kpi-bar-active,
+            & .admin-kpi-bar-disabled {
+                background-image: repeating-linear-gradient(to right, transparent 0 4px, var(--surface-solid) 4px 6px);
+            }
         }
         .admin-pill,
         .admin-panel-meta:not(:has(.admin-pill)) {

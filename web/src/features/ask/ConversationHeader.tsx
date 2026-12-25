@@ -201,7 +201,9 @@ export const ConversationHeader = memo(function ConversationHeader({
                             />
                         }
                     >
-                        <SquarePen
+                        <ChromeIcon
+                            name="square-pen"
+                            fallback={SquarePen}
                             size="1em"
                             className="icon-md"
                             aria-hidden="true"
@@ -311,7 +313,9 @@ export const ConversationHeader = memo(function ConversationHeader({
                                         <span className="ask-header__title-text min-w-0 truncate">
                                             {title}
                                         </span>
-                                        <Pencil
+                                        <ChromeIcon
+                                            name="pencil"
+                                            fallback={Pencil}
                                             size="1em"
                                             className="icon-sm ask-header__title-edit-icon shrink-0 text-[var(--muted)]"
                                         />
@@ -428,7 +432,9 @@ export const ConversationHeader = memo(function ConversationHeader({
                     <DropdownMenuContent sideOffset={6} aria-label="对话菜单">
                         {messages.length > 0 && (
                             <DropdownMenuItem onClick={onOpenSearch}>
-                                <Search
+                                <ChromeIcon
+                                    name="search"
+                                    fallback={Search}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
@@ -457,7 +463,9 @@ export const ConversationHeader = memo(function ConversationHeader({
                             <DropdownMenuItem
                                 onClick={() => setEditingTitle(true)}
                             >
-                                <Pencil
+                                <ChromeIcon
+                                    name="pencil"
+                                    fallback={Pencil}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
@@ -486,7 +494,9 @@ export const ConversationHeader = memo(function ConversationHeader({
                                 <DropdownMenuItem
                                     onClick={() => handleExport("markdown")}
                                 >
-                                    <Download
+                                    <ChromeIcon
+                                        name="download"
+                                        fallback={Download}
                                         size="1em"
                                         className="icon-sm"
                                         aria-hidden="true"
@@ -513,7 +523,9 @@ export const ConversationHeader = memo(function ConversationHeader({
                                     variant="destructive"
                                     onClick={() => void onDelete()}
                                 >
-                                    <Trash2
+                                    <ChromeIcon
+                                        name="trash"
+                                        fallback={Trash2}
                                         size="1em"
                                         className="icon-sm"
                                         aria-hidden="true"

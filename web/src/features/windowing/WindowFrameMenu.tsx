@@ -13,6 +13,10 @@ import {
 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import {
+    type AnyRetroPixelIconName,
+    ChromeIcon,
+} from "../../components/ui/retro-pixel-icons.tsx";
+import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuGroup,
@@ -37,20 +41,25 @@ const PRESETS: readonly (readonly [WindowPreset, string, string])[] = [
     ["default", "默认大小", "窗口已恢复默认大小"],
 ];
 
-type ResizeItem = readonly [Direction, string, typeof Move];
+type ResizeItem = readonly [
+    Direction,
+    string,
+    typeof Move,
+    AnyRetroPixelIconName | null,
+];
 const RESIZE_GROUPS:
     readonly (readonly [string, boolean, readonly ResizeItem[]])[] = [
         ["移动与调整", true, [
-            ["n", "上边", ArrowUp],
-            ["s", "下边", ArrowDown],
-            ["w", "左边", ArrowLeft],
-            ["e", "右边", ArrowRight],
+            ["n", "上边", ArrowUp, "arrow-up"],
+            ["s", "下边", ArrowDown, "arrow-down"],
+            ["w", "左边", ArrowLeft, "arrow-left"],
+            ["e", "右边", ArrowRight, "arrow-right"],
         ]],
         ["调整边角", false, [
-            ["nw", "左上角", ArrowUpLeft],
-            ["ne", "右上角", ArrowUpRight],
-            ["sw", "左下角", ArrowDownLeft],
-            ["se", "右下角", ArrowDownRight],
+            ["nw", "左上角", ArrowUpLeft, null],
+            ["ne", "右上角", ArrowUpRight, "arrow-up-right"],
+            ["sw", "左下角", ArrowDownLeft, null],
+            ["se", "右下角", ArrowDownRight, null],
         ]],
     ];
 
@@ -90,7 +99,12 @@ export function WindowFrameMenu({
                         />
                     }
                 >
-                    <LayoutTemplate size="1em" className="icon-md" />
+                    <ChromeIcon
+                        name="layout-template"
+                        fallback={LayoutTemplate}
+                        size="1em"
+                        className="icon-md"
+                    />
                 </TooltipTrigger>
                 <TooltipContent>窗口菜单</TooltipContent>
             </Tooltip>
@@ -102,7 +116,9 @@ export function WindowFrameMenu({
                             data-window-preset={preset}
                             onClick={() => onApplyPreset(preset, msg)}
                         >
-                            <LayoutTemplate
+                            <ChromeIcon
+                                name="layout-template"
+                                fallback={LayoutTemplate}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
@@ -147,7 +163,14 @@ export function WindowFrameMenu({
                                     {index > 0 && <DropdownMenuSeparator />}
                                     <DropdownMenuGroup>
                                         {items.map(
-                                            ([direction, label, DirIcon]) => (
+                                            (
+                                                [
+                                                    direction,
+                                                    label,
+                                                    DirIcon,
+                                                    pixelName,
+                                                ],
+                                            ) => (
                                                 <DropdownMenuItem
                                                     key={direction}
                                                     data-window-op={`resize-${direction}`}
@@ -158,11 +181,23 @@ export function WindowFrameMenu({
                                                             direction,
                                                         )}
                                                 >
-                                                    <DirIcon
-                                                        size="1em"
-                                                        className="icon-sm"
-                                                        aria-hidden="true"
-                                                    />
+                                                    {pixelName
+                                                        ? (
+                                                            <ChromeIcon
+                                                                name={pixelName}
+                                                                fallback={DirIcon}
+                                                                size="1em"
+                                                                className="icon-sm"
+                                                                aria-hidden="true"
+                                                            />
+                                                        )
+                                                        : (
+                                                            <DirIcon
+                                                                size="1em"
+                                                                className="icon-sm"
+                                                                aria-hidden="true"
+                                                            />
+                                                        )}
                                                     <span>{label}</span>
                                                 </DropdownMenuItem>
                                             ),

@@ -1,5 +1,6 @@
 import type { ComponentProps, MouseEvent, ReactNode, RefObject } from "react";
 import { Check, ChevronRight } from "lucide-react";
+import { ChromeIcon } from "./retro-pixel-icons.tsx";
 import {
     createMenuController,
     Menu as MenuPrimitive,
@@ -206,7 +207,12 @@ function DropdownMenuRadioItem({
                 className="menu-item-indicator"
                 aria-hidden="true"
             >
-                <Check size="1em" className="icon-md" />
+                <ChromeIcon
+                    name="check"
+                    fallback={Check}
+                    size="1em"
+                    className="icon-md"
+                />
             </MenuItemIndicator>
         </MenuRadioItemPrimitive>
     );
@@ -233,7 +239,9 @@ function DropdownMenuSubTrigger({
             {...props}
         >
             {children}
-            <ChevronRight
+            <ChromeIcon
+                name="chevron-right"
+                fallback={ChevronRight}
                 size="1em"
                 className="menu-item-indicator icon-sm"
                 aria-hidden="true"

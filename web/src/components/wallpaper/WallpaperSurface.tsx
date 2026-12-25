@@ -5,9 +5,11 @@ import {
     Suspense,
     useEffect,
     useState,
+    useSyncExternalStore,
 } from "react";
 import { cn } from "../../lib/utils.ts";
 import { usePresence } from "../ui/presence.ts";
+import { useRetroStyle } from "../ui/retro-pixel-icons.tsx";
 import {
     type BotanicalSpecies,
     normalizeBotanicalSpecies,
@@ -30,6 +32,68 @@ function isThemeSwitching(): boolean {
 }
 
 const BotanicalSceneCanvas = lazy(() => import("./BotanicalSceneCanvas.tsx"));
+const RetroDitherWallpaper = lazy(() => import("./RetroDitherWallpaper.tsx"));
+
+const retroFlagListeners = new Set<() => void>();
+let retroFlagObserver: MutationObserver | null = null;
+let retroFlagObservedRoot: Element | null = null;
+let cachedRetroFlagsSnapshot = 0;
+
+function readRetroFlagsBitmask(): number {
+    if (typeof document === "undefined") return 0;
+    const ds = document.documentElement.dataset;
+    return (ds.contrast === "more" ? 1 : 0) | (ds.theme === "dark" ? 2 : 0);
+}
+
+function subscribeRetroFlags(listener: () => void): () => void {
+    if (
+        typeof document !== "undefined" &&
+        typeof MutationObserver !== "undefined"
+    ) {
+        const root = document.documentElement;
+        if (!retroFlagObserver || retroFlagObservedRoot !== root) {
+            retroFlagObserver?.disconnect();
+            cachedRetroFlagsSnapshot = readRetroFlagsBitmask();
+            retroFlagObserver = new MutationObserver(() => {
+                const next = readRetroFlagsBitmask();
+                if (next !== cachedRetroFlagsSnapshot) {
+                    cachedRetroFlagsSnapshot = next;
+                    for (const fn of retroFlagListeners) fn();
+                }
+            });
+            retroFlagObserver.observe(root, {
+                attributes: true,
+                attributeFilter: ["data-contrast", "data-theme"],
+            });
+            retroFlagObservedRoot = root;
+        }
+    }
+    retroFlagListeners.add(listener);
+    return () => {
+        retroFlagListeners.delete(listener);
+        if (retroFlagListeners.size === 0) {
+            retroFlagObserver?.disconnect();
+            retroFlagObserver = null;
+            retroFlagObservedRoot = null;
+        }
+    };
+}
+
+function getRetroFlagsSnapshot(): number {
+    return readRetroFlagsBitmask();
+}
+
+function useDocumentRetroFlags(): { highContrast: boolean; dark: boolean } {
+    const mask = useSyncExternalStore(
+        subscribeRetroFlags,
+        getRetroFlagsSnapshot,
+        () => 0,
+    );
+    return {
+        highContrast: (mask & 1) !== 0,
+        dark: (mask & 2) !== 0,
+    };
+}
 
 export interface WallpaperSurfaceProps {
     source?: string | null;
@@ -254,6 +318,19 @@ export function WallpaperSurface({
         : mode === "ambient"
         ? "ambient"
         : "image";
+    const isRetro = useRetroStyle();
+    const docFlags = useDocumentRetroFlags();
+    const effectiveScheme: "light" | "dark" = scheme ??
+        (docFlags.dark ? "dark" : "light");
+    const shouldRetroDither = isRetro && effectiveMode === "image" &&
+        !derived && !embedded && Boolean(wallpaperUrl) &&
+        !docFlags.highContrast;
+    const [retroDitherReady, setRetroDitherReady] = useState(false);
+    useEffect(() => {
+        if (!shouldRetroDither) {
+            setRetroDitherReady(false);
+        }
+    }, [shouldRetroDither]);
     const intent = presentation ?? DEFAULT_WALLPAPER_PRESENTATION;
     const focal = substrate === "canvas"
         ? { focalX: 0.5, focalY: 0.5 }
@@ -275,6 +352,9 @@ export function WallpaperSurface({
             data-substrate={substrate}
             data-wallpaper-mode={effectiveMode}
             data-wallpaper-image={hasImage ? "true" : undefined}
+            data-retro-dithered={shouldRetroDither && retroDitherReady
+                ? "true"
+                : undefined}
             data-wallpaper-scene={botanicalSpecies ?? undefined}
             data-scene-side={botanicalSpecies ? sceneSide : undefined}
             data-testid={testId}
@@ -304,6 +384,18 @@ export function WallpaperSurface({
                     data-ending-style={imagePresence.ending ? "" : undefined}
                     data-testid={testId ? `${testId}-image` : undefined}
                 />
+            )}
+            {shouldRetroDither && wallpaperUrl &&
+                typeof window !== "undefined" && (
+                <Suspense fallback={null}>
+                    <RetroDitherWallpaper
+                        url={wallpaperUrl}
+                        scheme={effectiveScheme}
+                        focalX={focal.focalX}
+                        focalY={focal.focalY}
+                        onReady={setRetroDitherReady}
+                    />
+                </Suspense>
             )}
             {!derived && !embedded && (
                 <div

@@ -27,6 +27,10 @@ import { EngineIcon } from "../../components/searcher/EngineSelector.tsx";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
 import { THEME_ICONS } from "../../components/searcher/theme-icons.ts";
 import {
+    type AnyRetroPixelIconName,
+    ChromeIcon,
+} from "../../components/ui/retro-pixel-icons.tsx";
+import {
     formatShortcut,
     type SearchQuickCommand,
     SHORTCUTS,
@@ -59,10 +63,21 @@ export interface OmniboxListboxView {
     copiedSnippet?: { id: string; status: "copied" | "failed" } | null;
 }
 
-const COMMAND_ID_ICONS: Record<string, typeof Settings> = {
-    wallpaper: Image,
-    trash: Trash2,
-    shortcuts: Keyboard,
+const COMMAND_ID_ICONS: Record<
+    string,
+    readonly [AnyRetroPixelIconName, typeof Settings]
+> = {
+    wallpaper: ["image", Image],
+    trash: ["trash", Trash2],
+    shortcuts: ["keyboard", Keyboard],
+};
+
+const THEME_PIXEL_ICONS: Record<string, AnyRetroPixelIconName> = {
+    light: "sun",
+    dark: "moon",
+    system: "monitor",
+    "high-contrast-light": "contrast",
+    "high-contrast-dark": "contrast",
 };
 
 export function QuickCommandIcon({
@@ -78,26 +93,38 @@ export function QuickCommandIcon({
     if (target.type === "engine") {
         return <EngineIcon id={target.engine} className="icon-md" />;
     }
-    const Icon = target.type === "mode"
-        ? Sparkles
-        : target.type === "theme"
-        ? THEME_ICONS[target.theme]
-        : target.type === "library"
-        ? NotebookPen
-        : target.type === "apps"
-        ? AppWindow
-        : COMMAND_ID_ICONS[command.id] ?? Settings;
-    return <Icon size="1em" className={className} aria-hidden={ariaHidden} />;
+    const [pixelName, Icon]: readonly [AnyRetroPixelIconName, typeof Settings] =
+        target.type === "mode"
+            ? ["sparkles", Sparkles]
+            : target.type === "theme"
+            ? [
+                THEME_PIXEL_ICONS[target.theme] ?? "contrast",
+                THEME_ICONS[target.theme],
+            ]
+            : target.type === "library"
+            ? ["notes", NotebookPen]
+            : target.type === "apps"
+            ? ["apps", AppWindow]
+            : COMMAND_ID_ICONS[command.id] ?? ["settings", Settings];
+    return (
+        <ChromeIcon
+            name={pixelName}
+            fallback={Icon}
+            size="1em"
+            className={className}
+            aria-hidden={ariaHidden}
+        />
+    );
 }
 
 const SIMPLE_ITEM_ICONS = {
-    calculator: Calculator,
-    snippet: Terminal,
-    ai: Sparkles,
-    document: FileText,
-    folder: Folder,
-    history: History,
-    online: Search,
+    calculator: ["calculator", Calculator],
+    snippet: ["terminal", Terminal],
+    ai: ["sparkles", Sparkles],
+    document: ["file-text", FileText],
+    folder: ["folder", Folder],
+    history: ["clock", History],
+    online: ["search", Search],
 } as const;
 
 function ItemIcon({ item }: { item: OmniboxItem }) {
@@ -117,9 +144,11 @@ function ItemIcon({ item }: { item: OmniboxItem }) {
             />
         );
     }
-    const Icon = SIMPLE_ITEM_ICONS[item.kind];
+    const [pixelName, Icon] = SIMPLE_ITEM_ICONS[item.kind];
     return (
-        <Icon
+        <ChromeIcon
+            name={pixelName}
+            fallback={Icon}
             size="1em"
             className="icon-md suggestion-icon shrink-0 text-[var(--muted)]"
         />
@@ -388,7 +417,9 @@ export function OmniboxListbox(
                                             {calcStatus === "copied"
                                                 ? (
                                                     <>
-                                                        <Check
+                                                        <ChromeIcon
+                                                            name="check"
+                                                            fallback={Check}
                                                             size="1em"
                                                             className="icon-sm"
                                                             aria-hidden="true"
@@ -400,7 +431,9 @@ export function OmniboxListbox(
                                                 ? "复制失败"
                                                 : (
                                                     <>
-                                                        <Copy
+                                                        <ChromeIcon
+                                                            name="copy"
+                                                            fallback={Copy}
                                                             size="1em"
                                                             className="icon-sm"
                                                             aria-hidden="true"
@@ -424,7 +457,9 @@ export function OmniboxListbox(
                                             {snippetStatus === "copied"
                                                 ? (
                                                     <>
-                                                        <Check
+                                                        <ChromeIcon
+                                                            name="check"
+                                                            fallback={Check}
                                                             size="1em"
                                                             className="icon-sm"
                                                             aria-hidden="true"

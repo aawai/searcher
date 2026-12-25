@@ -1,5 +1,6 @@
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { Check, ChevronDownIcon } from "lucide-react";
+import { ChromeIcon } from "./retro-pixel-icons.tsx";
 import {
     Select as SelectPrimitive,
     SelectContent as SelectContentPrimitive,
@@ -70,7 +71,12 @@ function SelectTrigger({
                 className="select-trigger-indicator"
                 aria-hidden="true"
             >
-                <ChevronDownIcon size="1em" className="icon-md" />
+                <ChromeIcon
+                    name="chevron-down"
+                    fallback={ChevronDownIcon}
+                    size="1em"
+                    className="icon-md"
+                />
             </span>
         </SelectTriggerPrimitive>
     );
@@ -144,7 +150,12 @@ function SelectItem<T = string>({
                 className="menu-item-indicator"
                 aria-hidden="true"
             >
-                <Check size="1em" className="icon-md" />
+                <ChromeIcon
+                    name="check"
+                    fallback={Check}
+                    size="1em"
+                    className="icon-md"
+                />
             </SelectItemIndicator>
         </SelectItemPrimitive>
     );

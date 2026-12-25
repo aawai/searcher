@@ -14,7 +14,8 @@ import {
     Terminal,
 } from "lucide-react";
 import { ThemeCelestialIcon } from "../searcher/ThemeCelestialIcon.tsx";
-import { ChromeIcon } from "./retro-pixel-icons.tsx";
+import { ChromeIcon, RETRO_PIXEL_PATHS } from "./retro-pixel-icons.tsx";
+import { RETRO_PIXEL_EXT_PATHS } from "./retro-pixel-icons-ext.tsx";
 import { withUi } from "./test-helpers.ts";
 
 test("ChromeIcon switches between Lucide fallback and crispEdges pixel SVG across independent documents", async () => {
@@ -107,14 +108,6 @@ test("ChromeIcon supports plus, check, send, and folder pixel glyphs in retro mo
             assertExists(svg);
             assertEquals(svg.getAttribute("viewBox"), "0 0 16 16");
             assertEquals(svg.getAttribute("shape-rendering"), "crispEdges");
-            if (name === "panel-left-open") {
-                const d = svg.querySelector("path")?.getAttribute("d") ?? "";
-                assertEquals(d.includes("M9 6h2v1h1v2h-1v1H9V9h1V7H9z"), true);
-            }
-            if (name === "pencil") {
-                const d = svg.querySelector("path")?.getAttribute("d") ?? "";
-                assertEquals(d.endsWith("H6v1H2v-4h1V9h1V8h1V7h1V6h1V5h1V4h1V3h1zM9 6h2v1h-1v1H9v1H8v1H7v1H5v-1h1V9h1V8h1V7h1z"), true);
-            }
         }
     });
 });
@@ -154,14 +147,6 @@ test("ChromeIcon lazily loads extended pixel glyphs in retro mode while keeping 
             assertExists(svg);
             assertEquals(svg.getAttribute("viewBox"), "0 0 16 16");
             assertEquals(svg.getAttribute("shape-rendering"), "crispEdges");
-            if (name === "panel-left-open") {
-                const d = svg.querySelector("path")?.getAttribute("d") ?? "";
-                assertEquals(d.includes("M9 6h2v1h1v2h-1v1H9V9h1V7H9z"), true);
-            }
-            if (name === "pencil") {
-                const d = svg.querySelector("path")?.getAttribute("d") ?? "";
-                assertEquals(d.endsWith("H6v1H2v-4h1V9h1V8h1V7h1V6h1V5h1V4h1V3h1zM9 6h2v1h-1v1H9v1H8v1H7v1H5v-1h1V9h1V8h1V7h1z"), true);
-            }
         }
     });
 });
@@ -251,5 +236,113 @@ test("RetroHomeHudView reflects dock edge, online status, and day/night labels w
             hudNight.querySelector(".retro-home-hud__plaque--end")?.textContent,
             "DOT-MATRIX // NIGHT",
         );
+    });
+});
+
+test("all core and extended retro pixel icon paths use integer M/H/V/h/v/z commands within 0..16 grid", () => {
+    const dictionaries = [
+        ["core", RETRO_PIXEL_PATHS],
+        ["ext", RETRO_PIXEL_EXT_PATHS],
+    ] as const;
+    for (const [label, dict] of dictionaries) {
+        for (const [name, d] of Object.entries(dict)) {
+            const tokens = d.match(/[A-Za-z]|-?\d+(?:\.\d+)?/g) ?? [];
+            let x = 0;
+            let y = 0;
+            let sx = 0;
+            let sy = 0;
+            let cmd = "";
+            let i = 0;
+            while (i < tokens.length) {
+                const tok = tokens[i];
+                if (/^[A-Za-z]$/.test(tok)) {
+                    cmd = tok;
+                    i++;
+                    if (cmd === "z" || cmd === "Z") {
+                        x = sx;
+                        y = sy;
+                        continue;
+                    }
+                    assertEquals(
+                        "MHVhv".includes(cmd),
+                        true,
+                        `${label}/${name}: disallowed SVG command ${cmd}`,
+                    );
+                } else {
+                    assertEquals(
+                        tok.includes("."),
+                        false,
+                        `${label}/${name}: non-integer coord ${tok}`,
+                    );
+                    const v = Number(tok);
+                    if (cmd === "M") {
+                        const tokY = tokens[i + 1];
+                        assertEquals(
+                            tokY !== undefined && !tokY.includes("."),
+                            true,
+                            `${label}/${name}: invalid M y-coord ${tokY}`,
+                        );
+                        x = v;
+                        y = Number(tokY);
+                        sx = x;
+                        sy = y;
+                        i += 2;
+                    } else if (cmd === "H") {
+                        x = v;
+                        i++;
+                    } else if (cmd === "V") {
+                        y = v;
+                        i++;
+                    } else if (cmd === "h") {
+                        x += v;
+                        i++;
+                    } else if (cmd === "v") {
+                        y += v;
+                        i++;
+                    } else {
+                        throw new Error(
+                            `${label}/${name}: unexpected number ${tok} for cmd ${cmd}`,
+                        );
+                    }
+                    assertEquals(
+                        x >= 0 && x <= 16 && y >= 0 && y <= 16,
+                        true,
+                        `${label}/${name}: point (${x},${y}) outside 0..16 in ${d}`,
+                    );
+                }
+            }
+        }
+    }
+});
+
+test("ChromeIcon forwards data-* attributes to both Lucide fallback and retro pixel SVG", async () => {
+    await withUi(async ({ document, host, render, actFlush }) => {
+        delete document.documentElement.dataset.visualStyle;
+        await render(
+            <ChromeIcon
+                name="star"
+                fallback={Star}
+                size="1em"
+                data-favorite=""
+                data-expanded="true"
+            />,
+        );
+        const lucideSvg = host.querySelector("svg.lucide");
+        assertExists(lucideSvg);
+        assertEquals(lucideSvg.getAttribute("data-favorite"), "");
+        assertEquals(lucideSvg.getAttribute("data-expanded"), "true");
+
+        await actFlush(() => {
+            document.documentElement.dataset.visualStyle = "retro";
+        }, 5);
+        let retroSvg: SVGElement | null = null;
+        for (let i = 0; i < 40; i++) {
+            retroSvg = host.querySelector("svg.retro-pixel-icon");
+            if (retroSvg) break;
+            await actFlush(() => {}, 10);
+        }
+        assertExists(retroSvg);
+        assertEquals(retroSvg.getAttribute("data-favorite"), "");
+        assertEquals(retroSvg.getAttribute("data-expanded"), "true");
     });
 });

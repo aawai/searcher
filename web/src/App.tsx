@@ -575,21 +575,29 @@ function Layout() {
             appearance.wallpaperPresentations,
         )
         : DEFAULT_WALLPAPER_PRESENTATION;
+    const retroPhotoDitherActive = appearance.visualStyle === "retro" &&
+        !resolvedTheme.highContrast &&
+        effectiveWallpaper.hasImageOverlay;
     const wallpaperPolarity = effectiveWallpaper.hasImageOverlay
-        ? resolveBackdropPolarity({
-            scheme: resolvedScheme,
-            lightness: wallpaperLightness,
-        })
+        ? (retroPhotoDitherActive
+            ? resolvedScheme
+            : resolveBackdropPolarity({
+                scheme: resolvedScheme,
+                lightness: wallpaperLightness,
+            }))
         : undefined;
     const topBarPolarity = effectiveWallpaper.hasImageOverlay
-        ? resolveBackdropPolarity({
-            scheme: resolvedScheme,
-            lightness: wallpaperTopBand?.lightness ?? wallpaperLightness,
-        })
+        ? (retroPhotoDitherActive
+            ? resolvedScheme
+            : resolveBackdropPolarity({
+                scheme: resolvedScheme,
+                lightness: wallpaperTopBand?.lightness ?? wallpaperLightness,
+            }))
         : undefined;
     const activeChromeEdgeColor = hasVisibleDesktop &&
             effectiveWallpaper.hasImageOverlay &&
-            !resolvedTheme.highContrast
+            !resolvedTheme.highContrast &&
+            !retroPhotoDitherActive
         ? wallpaperTopEdgeColor
         : null;
     return (
@@ -623,6 +631,8 @@ function Layout() {
                         botanicalScene={appearance.botanicalScene}
                         presentation={presentation}
                         derived={!hasVisibleDesktop && isAuthPage}
+                        disableScene={isAuthPage &&
+                            appearance.visualStyle === "retro"}
                         testId={hasVisibleDesktop
                             ? "home-wallpaper-surface"
                             : "auth-wallpaper-surface"}

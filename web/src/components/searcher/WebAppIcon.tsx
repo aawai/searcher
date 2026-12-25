@@ -5,7 +5,7 @@ import {
     type IconPresentationMeta,
 } from "@shared/webapp-icon-presentation.ts";
 import { cn } from "../../lib/utils.ts";
-import { iconFallback } from "./iconFallback.ts";
+import { iconFallback, iconFallbackPattern } from "./iconFallback.ts";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.tsx";
 export interface WebAppItem {
@@ -87,6 +87,9 @@ export function WebAppGlyph({
                 className,
             )}
             data-fallback={effective ? undefined : "true"}
+            data-fallback-pattern={effective
+                ? undefined
+                : iconFallbackPattern(app.url)}
             data-icon-mode={mode}
             data-dark-mono={darkMono}
             data-variant={variant}

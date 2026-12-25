@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import type { DocumentsRoute, DocumentsScope } from "./workspace-state.ts";
 import type { DocumentDto } from "@shared/documents.ts";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import {
     EmptyState,
@@ -341,7 +342,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                         />
                     }
                 >
-                    <PanelLeftOpen size="1em" className="icon-md" />
+                    <ChromeIcon name="panel-left-open" fallback={PanelLeftOpen} size="1em" className="icon-md" />
                 </TooltipTrigger>
                 <TooltipContent>展开侧栏</TooltipContent>
             </Tooltip>
@@ -440,14 +441,18 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 >
                     {props.sidebarOpen
                         ? (
-                            <PanelLeftClose
+                            <ChromeIcon
+                                name="panel-left-close"
+                                fallback={PanelLeftClose}
                                 size="1em"
                                 className="icon-md"
                                 aria-hidden="true"
                             />
                         )
                         : (
-                            <PanelLeftOpen
+                            <ChromeIcon
+                                name="panel-left-open"
+                                fallback={PanelLeftOpen}
                                 size="1em"
                                 className="icon-md"
                                 aria-hidden="true"

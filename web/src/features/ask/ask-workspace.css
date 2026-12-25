@@ -691,6 +691,7 @@
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): hard B/W invert user card + USR dot plaque. */
     [data-visual-style="retro"] .ask-user-msg-bubble:not(.is-editing) {
         position: relative;
+        max-width: min(78%, 48ch);
         border: 1px solid var(--retro-ink-border);
         border-radius: 0;
         background: var(--surface-user-note);
@@ -704,16 +705,16 @@
         font-weight: 400;
         font-synthesis-weight: none;
         &::before {
-            content: "● USR";
+            content: "USR";
             position: static;
             display: inline-block;
             width: auto;
             height: auto;
             margin-block-end: var(--space-1-5);
-            padding: 1px 5px;
+            padding: 1px 6px 1px 16px;
             border: 1px solid color-mix(in srgb, var(--surface-user-note-ink) 32%, transparent);
             box-shadow: none;
-            background: transparent;
+            background: linear-gradient(var(--retro-led-on-invert), var(--retro-led-on-invert)) 5px center / 6px 6px no-repeat;
             color: var(--retro-led-on-invert);
             font-family: var(--font-retro-numeric);
             font-size: 12px;
@@ -2306,14 +2307,22 @@
             animation: retro-caret-blink 0.9s steps(2, end) infinite;
         }
         .ask-thinking-indicator__pulse {
-            width: 4px;
-            height: 4px;
+            width: 3px;
+            height: 3px;
             border-radius: 0;
-            margin-inline-end: 14px;
+            margin-block: 0 10px;
+            margin-inline-end: 12px;
             background: var(--accent);
-            box-shadow: 6px 0 0 var(--retro-dot-dim),
-                12px 0 0 var(--retro-dot-dim);
-            animation: retro-dot-wave 0.9s steps(3, end) infinite;
+            box-shadow:
+                5px 0 0 var(--retro-dot-dim),
+                10px 0 0 var(--retro-dot-dim),
+                0 5px 0 var(--retro-dot-dim),
+                5px 5px 0 var(--accent),
+                10px 5px 0 var(--retro-dot-dim),
+                0 10px 0 var(--retro-dot-dim),
+                5px 10px 0 var(--retro-dot-dim),
+                10px 10px 0 var(--retro-dot-dim);
+            animation: retro-matrix-3x3 1.2s steps(1, end) infinite;
         }
         .ask-assistant-body-wrap[data-stream-caret] {
             &[data-stream-caret="active"] {
@@ -2598,8 +2607,8 @@
             }
             &:has(.ask-composer__textarea:focus-visible) {
                 background: var(--surface-l3);
-                border-color: var(--accent);
-                box-shadow: inset 0 0 0 1px var(--accent);
+                border-color: var(--retro-ink-border);
+                box-shadow: inset 0 0 0 1px var(--retro-ink-border);
             }
         }
         .ask-header .ask-inline-search[data-expanded="true"] .ask-inline-search__bar,
@@ -2608,9 +2617,9 @@
             border: 1px solid var(--border-subtle);
             box-shadow: none;
             &:focus-within {
-                border-color: var(--accent);
+                border-color: var(--retro-ink-border);
                 outline: 0;
-                box-shadow: inset 0 0 0 1px var(--accent);
+                box-shadow: inset 0 0 0 1px var(--retro-ink-border);
             }
         }
         .ask-page-shell:not([data-host-narrow="true"]) .ask-header__right .ask-inline-search[data-expanded="true"] .ask-inline-search__bar {

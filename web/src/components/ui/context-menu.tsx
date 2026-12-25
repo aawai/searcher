@@ -8,6 +8,7 @@ import {
     useRef,
 } from "react";
 import { Check, ChevronRight } from "lucide-react";
+import { ChromeIcon } from "./retro-pixel-icons.tsx";
 import {
     Menu as MenuPrimitive,
     MenuContent as MenuContentPrimitive,
@@ -275,7 +276,12 @@ function ContextMenuRadioItem({
                 className="menu-item-indicator"
                 aria-hidden="true"
             >
-                <Check size="1em" className="icon-md" />
+                <ChromeIcon
+                    name="check"
+                    fallback={Check}
+                    size="1em"
+                    className="icon-md"
+                />
             </MenuItemIndicator>
         </MenuRadioItemPrimitive>
     );
@@ -302,7 +308,9 @@ function ContextMenuSubTrigger({
             {...props}
         >
             {children}
-            <ChevronRight
+            <ChromeIcon
+                name="chevron-right"
+                fallback={ChevronRight}
                 size="1em"
                 className="menu-item-indicator icon-sm"
                 aria-hidden="true"
