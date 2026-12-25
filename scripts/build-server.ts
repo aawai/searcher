@@ -62,10 +62,48 @@ function countImportMetaMain(node: unknown): number {
     return total;
 }
 
+function collectDisallowedDynamicImports(
+    node: unknown,
+    allowedExternalPackages: readonly string[],
+    errors: string[],
+): void {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+        for (const item of node) {
+            collectDisallowedDynamicImports(item, allowedExternalPackages, errors);
+        }
+        return;
+    }
+    const record = node as Record<string, unknown>;
+    if (
+        record.type === "ImportExpression" &&
+        record.source &&
+        typeof record.source === "object"
+    ) {
+        const source = record.source as Record<string, unknown>;
+        if (source.type === "Literal" && typeof source.value === "string") {
+            if (!isAllowedSpecifier(source.value, allowedExternalPackages)) {
+                errors.push(`Disallowed dynamic external import: ${source.value}`);
+            }
+        }
+    }
+    for (const [key, value] of Object.entries(record)) {
+        if (key === "type" || key === "start" || key === "end") continue;
+        if (value && typeof value === "object") {
+            collectDisallowedDynamicImports(
+                value,
+                allowedExternalPackages,
+                errors,
+            );
+        }
+    }
+}
+
 /**
  * Verifies a bundled server entry only imports Node built-ins or explicitly
- * externalized runtime packages, and contains at most one `import.meta.main`
- * guard so nested CLI entrypoints cannot execute unexpectedly on startup.
+ * externalized runtime packages (both static and literal dynamic imports), and
+ * contains at most one `import.meta.main` guard so nested CLI entrypoints
+ * cannot execute unexpectedly on startup.
  */
 export function auditServerBundle(
     code: string,
@@ -93,6 +131,12 @@ export function auditServerBundle(
             }
         }
     }
+
+    collectDisallowedDynamicImports(
+        parsed.program,
+        allowedExternalPackages,
+        errors,
+    );
 
     const importMetaMainCount = countImportMetaMain(parsed.program);
     if (importMetaMainCount > 1) {

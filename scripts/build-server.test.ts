@@ -44,6 +44,20 @@ console.log(sharp, OpenAI);
         expect(errors).toEqual(["Disallowed external import: openai"]);
     });
 
+    test("rejects disallowed literal dynamic imports while allowing built-ins and variable specifiers", () => {
+        const sample = `
+async function load(specifier) {
+    const buf = await import("node:buffer");
+    const dyn = await import(specifier);
+    const bad = await import("openai");
+    return [buf, dyn, bad];
+}
+export { load };
+`;
+        const errors = auditServerBundle(sample, ["sharp"]);
+        expect(errors).toEqual(["Disallowed dynamic external import: openai"]);
+    });
+
     test("rejects multiple import.meta.main guards in a single entry bundle", () => {
         const sample = `
 if (import.meta.main) { console.log("nested"); }
