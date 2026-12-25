@@ -8,7 +8,7 @@ import type {
 export type AppearancePresetId =
     | "xuan-ink"
     | "vivid-contrast"
-    | "film-nocturne"
+    | "soft-pebble"
     | "retro-handheld";
 
 export interface AppearancePresetFields {
@@ -87,26 +87,26 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
         },
     },
     {
-        id: "film-nocturne",
-        label: "银盐画册",
-        subtitle: "相纸 · 银盐 · 装帧",
+        id: "soft-pebble",
+        label: "柔光鹅卵石",
+        subtitle: "软陶 · 圆润 · 治愈",
         swatches: {
             light: {
-                canvas: "#F2EFE9",
-                secondary: "#FAF8F4",
-                accent: "#944314",
+                canvas: "#EFECE6",
+                secondary: "#FBF9F5",
+                accent: "#A43E0E",
             },
             dark: {
-                canvas: "#11100F",
-                secondary: "#191816",
-                accent: "#E59656",
+                canvas: "#17181E",
+                secondary: "#23252E",
+                accent: "#FFA16B",
             },
         },
         fields: {
             accent: "orange",
             botanicalScene: null,
             glassIntensity: "clear",
-            visualStyle: "nocturne",
+            visualStyle: "pebble",
         },
     },
     {

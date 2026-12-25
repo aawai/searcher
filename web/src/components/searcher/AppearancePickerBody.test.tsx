@@ -300,11 +300,11 @@ test("AppearancePickerBody supports four orthogonal visual styles and independen
                 [...styleOptions].map((el) =>
                     el.getAttribute("data-picker-style")
                 ),
-                ["standard", "vivid", "nocturne", "retro"],
+                ["standard", "vivid", "pebble", "retro"],
             );
             assertEquals(
                 [...styleOptions].map((el) => el.getAttribute("aria-label")),
-                ["标准", "鲜明撞色", "银盐画册", "点阵像素"],
+                ["标准", "鲜明撞色", "柔光鹅卵石", "点阵像素"],
             );
             assertEquals(styleOptions[0].getAttribute("aria-checked"), "false");
             assertEquals(styleOptions[1].getAttribute("aria-checked"), "true");
@@ -346,7 +346,7 @@ test("AppearancePickerBody supports four orthogonal visual styles and independen
                 "high-contrast-light",
                 "system",
             ]);
-            assertEquals(styles, ["nocturne", "retro", "standard"]);
+            assertEquals(styles, ["pebble", "retro", "standard"]);
 
             // Turning high contrast on from system preserves vivid style and returns to system on toggle off
             themes.length = 0;

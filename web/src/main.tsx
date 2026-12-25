@@ -13,9 +13,8 @@ import "@fontsource/noto-serif-sc/600.css";
 import "@fontsource-variable/inter/wght.css";
 // Self-hosted Space Grotesk Variable Latin for vivid display headings only (no preload; zero download in standard mode).
 import "@fontsource-variable/space-grotesk/wght.css";
-// Self-hosted Newsreader Variable Latin for nocturne display headings & true Latin italics (no preload; zero download outside nocturne).
-import "@fontsource-variable/newsreader/wght.css";
-import "@fontsource-variable/newsreader/wght-italic.css";
+// Self-hosted Nunito Variable Latin for pebble display headings & numerals (no preload; zero download outside pebble).
+import "@fontsource-variable/nunito/wght.css";
 // Self-hosted Fusion Pixel 12px Proportional SC (single on-demand woff2; zero download outside retro).
 import "@fontsource/fusion-pixel-12px-proportional-sc/400.css";
 import "./components/ui/primitives.css";

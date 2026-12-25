@@ -430,11 +430,23 @@ test("First frame: applyStyleAttributes handles four styles, data-visual-opaque,
             accent: "orange",
             shape: "rounded",
             glassIntensity: "clear",
-            visualStyle: "nocturne",
+            visualStyle: "pebble",
         });
-        assertEquals(root.dataset.visualStyle, "nocturne");
+        assertEquals(root.dataset.visualStyle, "pebble");
         assertEquals(root.dataset.visualOpaque, "true");
         assertEquals(root.dataset.contrast, "more");
+
+        // Legacy removed "nocturne" naturally falls back to "standard".
+        applyStyleAttributes(root, {
+            accent: "orange",
+            shape: "rounded",
+            glassIntensity: "clear",
+            visualStyle: "nocturne" as unknown as Parameters<
+                typeof applyStyleAttributes
+            >[1]["visualStyle"],
+        });
+        assertEquals(root.dataset.visualStyle, undefined);
+        assertEquals(root.dataset.visualOpaque, undefined);
 
         applyStyleAttributes(root, {
             accent: "teal",
@@ -459,7 +471,7 @@ test("First frame: applyStyleAttributes handles four styles, data-visual-opaque,
     }
 });
 
-test("First frame: applyStoredFirstFrame writes theme-color matching nocturne and retro before paint", () => {
+test("First frame: applyStoredFirstFrame writes theme-color matching pebble and retro before paint", () => {
     const win = new Window();
     const prevStorage = globalThis.localStorage;
     const prevMatchMedia = globalThis.matchMedia;
@@ -485,17 +497,17 @@ test("First frame: applyStoredFirstFrame writes theme-color matching nocturne an
             accent: "orange",
             shape: "rounded",
             glassIntensity: "clear",
-            visualStyle: "nocturne",
+            visualStyle: "pebble",
             tabIcon: "editorial",
         });
         applyStoredFirstFrame(doc);
-        assertEquals(doc.documentElement.dataset.visualStyle, "nocturne");
+        assertEquals(doc.documentElement.dataset.visualStyle, "pebble");
         assertEquals(doc.documentElement.dataset.visualOpaque, "true");
         assertEquals(
             doc.querySelector('meta[name="theme-color"]')?.getAttribute(
                 "content",
             ),
-            "#F2EFE9",
+            "#EFECE6",
         );
 
         prefersDark = true;

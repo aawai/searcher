@@ -426,68 +426,64 @@
             background: transparent;
         }
     }
-    /* Nocturne (Silver-Gelatin Album V3.1): double-hairline archival frame, 45° lozenge title mark, L3-exclusive safelight rim. */
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .window-frame {
+    /* Pebble (柔光鹅卵石): thick 28px rounded soft-clay window shells, glossy pill title controls. */
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .window-frame {
         & .window-frame__titlebar {
-            border-bottom: 1px solid var(--nocturne-outer-rule);
-            box-shadow: inset 0 1px 0 var(--nocturne-safelight-line);
+            border-bottom: 1px solid var(--border-subtle);
+            box-shadow: inset 0 1.5px 1px rgb(255 255 255 / 0.14);
         }
         & .window-frame__title {
-            font-family: var(--font-nocturne-display);
-            font-weight: 600;
-            letter-spacing: -0.01em;
+            font-family: var(--font-pebble-display);
+            font-weight: 800;
+            letter-spacing: -0.015em;
             &::before {
                 content: "";
                 display: inline-block;
                 vertical-align: 1px;
                 margin-inline-end: var(--space-1-5);
-                width: 5px;
-                height: 5px;
-                border-radius: 0;
-                transform: rotate(45deg);
+                width: 8px;
+                height: 8px;
+                border-radius: var(--radius-pill);
                 background: var(--accent);
-                border: 1px solid var(--accent);
+                box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.45), inset 0 -1.5px 2px rgb(0 0 0 / 0.22);
             }
         }
         &:not(:has([data-window-fullscreen])) {
-            border: 1px solid var(--nocturne-outer-rule);
-            border-radius: 3px;
-            box-shadow: var(--nocturne-window-shadow);
-            &::after {
-                content: "";
-                position: absolute;
-                inset: 3px;
-                border: 1px solid var(--nocturne-inner-rule);
-                border-radius: 1px;
-                pointer-events: none;
-                z-index: var(--elevation-local-2);
-            }
+            border: 0;
+            border-radius: 26px;
+            box-shadow: var(--pebble-shadow-raised-lg);
         }
         &:not(:has([data-window-fullscreen]))[data-active="false"] {
-            border-color: var(--border-subtle);
-            box-shadow: var(--shadow-l2-framed);
-            &::after {
-                opacity: 0.45;
-            }
-            & .window-frame__titlebar {
+            box-shadow: var(--pebble-shadow-raised-md);
+            & .window-frame__title::before {
+                background: var(--muted);
                 box-shadow: none;
             }
-            & .window-frame__title::before {
-                background: transparent;
-                border-color: var(--muted);
+        }
+        & .window-frame__controls button {
+            border-radius: var(--radius-pill);
+            background: var(--surface-solid);
+            box-shadow: var(--pebble-shadow-raised-sm);
+            transition: transform var(--pebble-motion-press) var(--pebble-ease-spring),
+                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring);
+            &:active {
+                transform: scale(0.92);
+                box-shadow: var(--pebble-shadow-pressed);
+            }
+            @media (prefers-reduced-motion: reduce) {
+                &:active {
+                    transform: none;
+                }
             }
         }
-        &[data-active="false"] .window-frame__titlebar {
-            box-shadow: none;
-        }
     }
-    [data-visual-style="nocturne"][data-contrast="more"] .window-frame .window-frame__title {
-        font-family: var(--font-nocturne-display);
-        font-weight: 600;
+    [data-visual-style="pebble"][data-contrast="more"] .window-frame .window-frame__title {
+        font-family: var(--font-pebble-display);
+        font-weight: 800;
     }
-    [data-visual-style="nocturne"][data-contrast="more"] .window-frame:not(:has([data-window-fullscreen])) {
-        border: 1px solid var(--border-control);
-        border-radius: 3px;
+    [data-visual-style="pebble"][data-contrast="more"] .window-frame:not(:has([data-window-fullscreen])) {
+        border: 1.5px solid var(--border-control);
+        border-radius: 26px;
         box-shadow: none;
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px precision frame, 1-bit Bayer dithered overlap edge, 4×4 titlebar micro-dither, single signal LED. */

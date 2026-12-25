@@ -97,17 +97,17 @@
             font-variant-numeric: tabular-nums;
         }
     }
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) {
+    [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .library-apps-controls .search-field > .cn-input.search-field-input {
-            border: 1px solid var(--nocturne-outer-rule);
-            border-radius: 2px;
-            box-shadow: none;
+            border: 0;
+            border-radius: var(--radius-pill);
+            background: var(--surface-soft);
+            box-shadow: var(--pebble-shadow-recessed);
         }
         .library-apps-footer {
-            border-top: 1px solid var(--nocturne-outer-rule);
-            font-family: var(--font-mono);
+            border-top: 1px solid var(--border-subtle);
+            font-family: var(--font-pebble-display);
             font-variant-numeric: tabular-nums;
-            letter-spacing: 0.04em;
         }
     }
     [data-visual-style="retro"] {

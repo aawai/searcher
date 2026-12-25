@@ -121,9 +121,9 @@ test("theme-color: lookup table matches tokens.css, collapses to single media-le
         light: background('[data-visual-style="vivid"]'),
         dark: background('[data-theme="dark"][data-visual-style="vivid"]'),
     });
-    assertEquals(VISUAL_STYLE_BACKGROUND_COLORS.nocturne, {
-        light: background('[data-visual-style="nocturne"]'),
-        dark: background('[data-theme="dark"][data-visual-style="nocturne"]'),
+    assertEquals(VISUAL_STYLE_BACKGROUND_COLORS.pebble, {
+        light: background('[data-visual-style="pebble"]'),
+        dark: background('[data-theme="dark"][data-visual-style="pebble"]'),
     });
     assertEquals(VISUAL_STYLE_BACKGROUND_COLORS.retro, {
         light: background('[data-visual-style="retro"]'),
@@ -238,7 +238,7 @@ test("theme-color: lookup table matches tokens.css, collapses to single media-le
         for (
             const [style, expectedLight, expectedDark] of [
                 ["vivid", "#F5F5F3", "#0E0F13"],
-                ["nocturne", "#F2EFE9", "#11100F"],
+                ["pebble", "#EFECE6", "#17181E"],
                 ["retro", "#F1F2F4", "#07080A"],
             ] as const
         ) {

@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 
 export type Rgb = readonly [number, number, number];
 export type Scheme = "light" | "dark";
-export type VisualStyleName = "standard" | "vivid" | "nocturne" | "retro";
+export type VisualStyleName = "standard" | "vivid" | "pebble" | "retro";
 export interface ThemeMode {
     label: string;
     scheme: Scheme;

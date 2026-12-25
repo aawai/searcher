@@ -81,7 +81,7 @@ const MODE_CHOICES = [
 const VISUAL_STYLE_CHOICES = [
     ["standard", "标准", "标准"],
     ["vivid", "撞色", "鲜明撞色"],
-    ["nocturne", "画册", "银盐画册"],
+    ["pebble", "柔石", "柔光鹅卵石"],
     ["retro", "像素", "点阵像素"],
 ] as const;
 

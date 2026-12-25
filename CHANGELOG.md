@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- 新增「柔光鹅卵石（`pebble` · 顶栏短标「柔石」）」视觉风格并彻底替换「银盐画册（`nocturne`）」：
+  - **3D 软陶凹凸材质与暖润釉彩 6 色**：浅色采用奶油暖白软陶 `#EFECE6` / 浮凸白瓷 `#FBF9F5` / 内凹软槽 `#E5E1D8` × 暖炭墨 `#23201E`，深色采用丝绒深灰 `#17181E` / 浮凸深瓷 `#23252E` / 深凹槽 `#131419` × 柔霜白 `#F4F1EC`；默认强调色为蜜桃陶橘 `orange`（`#A43E0E` / `#FFA16B`），全 6 组强调色与暖软陶 `--syntax-*` 语法高亮均满足 WCAG AA `>= 4.63:1` 与 APCA `|Lc| >= 60.8`。
+  - **超大鹅卵石圆角、字族图标与 Q 弹动效**：面板/窗口/卡片 `20–28px`，搜索框/按钮/Tabs/Segmented/Dock 全 `999px` 胶囊；移除 `@fontsource-variable/newsreader`，改为按需加载单切片 `@fontsource-variable/nunito`（Latin 39K，仅 `pebble` 激活时下载）；全站 Lucide 图标统一切为圆端 `stroke-width: 2`；支持主次凹凸对比（首页主搜索框浮凸大胶囊、窗口内表单与代码块内凹软陶槽）与外饱内静阅读体验（文档纸面与 AI 长文保持平稳舒展），以及饱满 3D 强调色软陶 AI 用户气泡和三颗弹性弹跳思考圆珠。
+  - **保边绘本水粉壁纸与全浮岛包裹**：按需懒加载 `PebbleGouacheWallpaper` + `pebble-gouache.ts`（8 扇区圆形软权重 Kuwahara、`r = 4` 圆盘核（预览 `r = 2`）+ `10%–20%` 细部保护回融，首选离屏 WebGL1 单 Pass 烘焙并即刻释放上下文，CPU 等价降级 + LRU 6 项缓存），彻底移除全屏 `blur(1.5px)`、`scale(1.03)` 与上下灰雾带；同步将 `pebble-clay-filter.ts`（`App.tsx` 单例按需挂载，显式 `sRGB` + WebKit 安全 `sr-only`）三条 11 阶曲线收敛为清透水粉参数（`light` / `dark` / `darkHighkey` 干净黑位、高动态范围不灰蒙）；开启照片壁纸时，顶栏品牌/按钮群与首页刊头同步升级实色 3D 浮凸软陶浮岛 + 接地接触阴影；高对比模式保留大圆角骨架与 `Nunito` 展示字族，清零 3D 软影与滤镜。
+  - 旧偏好值 `"nocturne"` 不做兼容迁移，读取时自动回退至 `"standard"`。
+
 - 将「点阵像素（`retro`）」中的 `Doto Variable` 点阵展示字体统一替换为 `Fusion Pixel 12px Proportional SC` 像素字体（刊头日期数字 `72/84/108/120px`、独立时间 `24px`、品牌标 `24px`、管理台 KPI `36px`，严格取 `12px` 整数倍），并移除未再使用的 `@fontsource-variable/doto` 依赖。
 
 - 将「银盐画册（`nocturne`）」升级为 V3.1（Steidl / MACK 钡地相纸 × 徕卡碳黑暗房摄影集）：

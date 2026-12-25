@@ -11,7 +11,7 @@ export const VISUAL_STYLE_BACKGROUND_COLORS: Readonly<
 > = {
     standard: { light: "#F4F4F6", dark: "#0B0C10" },
     vivid: { light: "#F5F5F3", dark: "#0E0F13" },
-    nocturne: { light: "#F2EFE9", dark: "#11100F" },
+    pebble: { light: "#EFECE6", dark: "#17181E" },
     retro: { light: "#F1F2F4", dark: "#07080A" },
 };
 

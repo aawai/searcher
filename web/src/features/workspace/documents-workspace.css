@@ -361,19 +361,10 @@
         box-shadow: var(--window-sidebar-active-shadow);
         color: var(--window-sidebar-active-ink);
     }
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) :is([data-slot="button"].documents-entry[aria-pressed="true"], .documents-tree-row[data-current], .documents-summary-row:has([aria-current="page"])) {
-        position: relative;
-        border-radius: 2px;
-        box-shadow: none;
-        &::before {
-            content: "";
-            position: absolute;
-            inset-inline-start: 0;
-            inset-block: 6px;
-            width: 2px;
-            background: var(--accent);
-            pointer-events: none;
-        }
+    [data-visual-style="pebble"]:not([data-contrast="more"]) :is([data-slot="button"].documents-entry[aria-pressed="true"], .documents-tree-row[data-current], .documents-summary-row:has([aria-current="page"])) {
+        border-radius: 14px;
+        background: var(--surface-l3);
+        box-shadow: var(--pebble-shadow-raised-sm);
     }
     [data-visual-style="retro"] :is(.documents-sidebar, .documents-entry, .documents-tree-row, .documents-summary-row) {
         font-family: var(--font-retro-display);
@@ -452,17 +443,15 @@
             border-inline-start: 0;
         }
     }
-    [data-visual-style="nocturne"]:not([data-contrast="more"]) .window-frame[data-window-id="notes"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) {
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .window-frame[data-window-id="notes"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) {
         & > .documents-editor-pane {
-            margin: 0;
-            border: 0;
-            border-inline-start: 1px solid var(--nocturne-outer-rule);
-            border-radius: 0;
-            box-shadow: none;
+            border-inline-start: 1px solid var(--border-subtle);
+            border-radius: 20px 0 0 20px;
         }
         &:has(> .documents-sidebar[hidden]) > .documents-editor-pane {
             margin-inline-start: 0;
             border-inline-start: 0;
+            border-radius: 0;
         }
     }
     [data-visual-style="retro"] .window-frame[data-window-id="notes"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) {

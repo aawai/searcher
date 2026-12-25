@@ -659,8 +659,8 @@ function assertPaletteMeetsLiveStyleSurfaces(
     }
 }
 
-test("wallpaper accent satisfies WCAG AA across vivid, nocturne, and retro live surfaces", () => {
-    const quadrantStyles = ["vivid", "nocturne", "retro"] as const;
+test("wallpaper accent satisfies WCAG AA across vivid, pebble, and retro live surfaces", () => {
+    const quadrantStyles = ["vivid", "pebble", "retro"] as const;
     for (const [r, g, b] of QUADRANT_SAMPLES) {
         const derived = deriveWallpaperAccent(solid([r, g, b], 16, 16));
         for (const style of quadrantStyles) {
@@ -676,11 +676,11 @@ test("wallpaper accent satisfies WCAG AA across vivid, nocturne, and retro live 
     }
 });
 
-test("resolveStyledWallpaperAccent: adapts chroma/foreground for nocturne and retro while keeping standard/vivid vibrant and WCAG AA across live surfaces", () => {
+test("resolveStyledWallpaperAccent: adapts chroma/foreground for pebble and retro while keeping standard/vivid vibrant and WCAG AA across live surfaces", () => {
     const styles: readonly AccentVisualStyle[] = [
         "standard",
         "vivid",
-        "nocturne",
+        "pebble",
         "retro",
     ];
     for (const [r, g, b] of QUADRANT_SAMPLES) {
@@ -695,17 +695,17 @@ test("resolveStyledWallpaperAccent: adapts chroma/foreground for nocturne and re
                     palette,
                     `${style}/${scheme} RGB(${r},${g},${b})`,
                 );
-                if (style === "nocturne") {
+                if (style === "pebble") {
                     const [, chroma] = srgbToOklch(...hex(palette.accent));
                     assert(
-                        chroma <= 0.13,
-                        `nocturne/${scheme} RGB(${r},${g},${b}) chroma ${
+                        chroma <= 0.17,
+                        `pebble/${scheme} RGB(${r},${g},${b}) chroma ${
                             chroma.toFixed(3)
-                        } > 0.13`,
+                        } > 0.17`,
                     );
                     assertEquals(
                         palette.foreground.toLowerCase(),
-                        scheme === "light" ? "#faf8f4" : "#11100f",
+                        scheme === "light" ? "#fffdf9" : "#17181e",
                     );
                 }
                 if (style === "retro") {
@@ -727,15 +727,15 @@ test("resolveStyledWallpaperAccent: adapts chroma/foreground for nocturne and re
         }`,
     );
 
-    const compactNocturne = compactWallpaperAccent(
-        resolveStyledWallpaperAccent(saturatedRed, "nocturne"),
+    const compactPebble = compactWallpaperAccent(
+        resolveStyledWallpaperAccent(saturatedRed, "pebble"),
     );
-    assert(compactNocturne !== null);
+    assert(compactPebble !== null);
     const bytes = new TextEncoder().encode(
-        JSON.stringify(compactNocturne),
+        JSON.stringify(compactPebble),
     ).length;
     assert(
         bytes <= 350,
-        `expected compact nocturne wallpaper accent <= 350B, got ${bytes}B`,
+        `expected compact pebble wallpaper accent <= 350B, got ${bytes}B`,
     );
 });

@@ -332,26 +332,22 @@
             box-shadow: var(--vivid-shadow-sm);
         }
     }
-    [data-visual-style="nocturne"] .markdown {
-        :is(h1, h2, h3) {
-            font-family: var(--font-nocturne-display);
-            font-weight: 600;
-        }
-        em {
-            font-family: var(--font-nocturne-display);
-            font-style: italic;
-        }
+    [data-visual-style="pebble"] .markdown :is(h1, h2, h3) {
+        font-family: var(--font-pebble-display);
+        font-weight: 800;
+    }
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .markdown {
         blockquote {
-            border-left: 2px solid var(--accent);
-            box-shadow: inset 3px 0 0 var(--surface-document-paper),
-                inset 4px 0 0 var(--nocturne-inner-rule);
-            padding-left: var(--space-4);
+            border-left: 4px solid var(--pebble-accent-tint-strong);
+            border-radius: 0 14px 14px 0;
+            padding: var(--space-2) var(--space-4);
+            background: var(--surface-soft);
             color: var(--muted);
-            font-family: var(--font-nocturne-display);
-            font-style: italic;
         }
-        .hljs-comment {
-            font-style: italic;
+        pre:not(.ask-codeblock__pre) {
+            border: 0;
+            border-radius: 16px;
+            box-shadow: var(--pebble-shadow-recessed);
         }
     }
     [data-visual-style="retro"] :is(.markdown, .markdown-editor) {

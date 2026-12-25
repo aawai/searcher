@@ -8,14 +8,14 @@ import {
 } from "./appearance-presets.ts";
 
 test("appearance presets are orthogonal to theme/shape/darkWallpaperMode and mutually exclusive", () => {
-    const [xuan, vivid, nocturne, retro] = APPEARANCE_PRESETS;
+    const [xuan, vivid, pebble, retro] = APPEARANCE_PRESETS;
     assertEquals(APPEARANCE_PRESETS.length, 4);
     assertEquals(xuan.id, "xuan-ink");
     assertEquals(xuan.label, "水墨节气");
     assertEquals(vivid.id, "vivid-contrast");
     assertEquals(vivid.label, "鲜明撞色");
-    assertEquals(nocturne.id, "film-nocturne");
-    assertEquals(nocturne.label, "银盐画册");
+    assertEquals(pebble.id, "soft-pebble");
+    assertEquals(pebble.label, "柔光鹅卵石");
     assertEquals(retro.id, "retro-handheld");
     assertEquals(retro.label, "点阵像素");
 
@@ -53,17 +53,17 @@ test("appearance presets are orthogonal to theme/shape/darkWallpaperMode and mut
             accent: "orange",
             botanicalScene: null,
             glassIntensity: "clear",
-            visualStyle: "nocturne",
+            visualStyle: "pebble",
         }),
-        "film-nocturne",
+        "soft-pebble",
     );
-    // Adding a botanical scene deviates from pure silver-gelatin paper preset
+    // Adding a botanical scene deviates from pure soft-clay preset
     assertEquals(
         matchAppearancePreset({
             accent: "orange",
             botanicalScene: "plum",
             glassIntensity: "clear",
-            visualStyle: "nocturne",
+            visualStyle: "pebble",
         }),
         null,
     );
@@ -122,7 +122,7 @@ test("appearance presets are orthogonal to theme/shape/darkWallpaperMode and mut
 });
 
 test("appearance presets expose scheme-aware quadrant swatches", () => {
-    const [xuan, vivid, nocturne, retro] = APPEARANCE_PRESETS;
+    const [xuan, vivid, pebble, retro] = APPEARANCE_PRESETS;
     assertEquals(xuan.swatches.light.accent, "#25589B");
     assertEquals(xuan.swatches.dark.accent, "#78B1F2");
     assertEquals(vivid.swatches.light.accent, "#B5175D");
@@ -130,13 +130,13 @@ test("appearance presets expose scheme-aware quadrant swatches", () => {
     assertEquals(vivid.swatches.dark.accent, "#F772AA");
     assertEquals(vivid.swatches.dark.secondary, "#F59E0B");
     assertEquals(vivid.subtitle, "硬边 · 双墨 · 复古印刷");
-    assertEquals(nocturne.subtitle, "相纸 · 银盐 · 装帧");
-    assertEquals(nocturne.swatches.light.canvas, "#F2EFE9");
-    assertEquals(nocturne.swatches.light.secondary, "#FAF8F4");
-    assertEquals(nocturne.swatches.light.accent, "#944314");
-    assertEquals(nocturne.swatches.dark.canvas, "#11100F");
-    assertEquals(nocturne.swatches.dark.secondary, "#191816");
-    assertEquals(nocturne.swatches.dark.accent, "#E59656");
+    assertEquals(pebble.subtitle, "软陶 · 圆润 · 治愈");
+    assertEquals(pebble.swatches.light.canvas, "#EFECE6");
+    assertEquals(pebble.swatches.light.secondary, "#FBF9F5");
+    assertEquals(pebble.swatches.light.accent, "#A43E0E");
+    assertEquals(pebble.swatches.dark.canvas, "#17181E");
+    assertEquals(pebble.swatches.dark.secondary, "#23252E");
+    assertEquals(pebble.swatches.dark.accent, "#FFA16B");
     assertEquals(retro.subtitle, "点阵 · 黑白 · 信号红");
     assertEquals(retro.swatches.light.canvas, "#F1F2F4");
     assertEquals(retro.swatches.light.secondary, "#FFFFFF");
@@ -147,7 +147,7 @@ test("appearance presets expose scheme-aware quadrant swatches", () => {
 });
 
 test("applyAppearancePresetPatch preserves botanical species for flora presets and never touches theme/shape/wallpapers", () => {
-    const [xuan, vivid, nocturne, retro] = APPEARANCE_PRESETS;
+    const [xuan, vivid, pebble, retro] = APPEARANCE_PRESETS;
 
     assertEquals(
         applyAppearancePresetPatch(xuan, { botanicalScene: "plum" }),
@@ -177,21 +177,21 @@ test("applyAppearancePresetPatch preserves botanical species for flora presets a
         },
     );
     assertEquals(
-        applyAppearancePresetPatch(nocturne, { botanicalScene: null }),
+        applyAppearancePresetPatch(pebble, { botanicalScene: null }),
         {
             accent: "orange",
             botanicalScene: null,
             glassIntensity: "clear",
-            visualStyle: "nocturne",
+            visualStyle: "pebble",
         },
     );
     assertEquals(
-        applyAppearancePresetPatch(nocturne, { botanicalScene: "plum" }),
+        applyAppearancePresetPatch(pebble, { botanicalScene: "plum" }),
         {
             accent: "orange",
             botanicalScene: null,
             glassIntensity: "clear",
-            visualStyle: "nocturne",
+            visualStyle: "pebble",
         },
     );
     assertEquals(

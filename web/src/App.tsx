@@ -34,7 +34,7 @@ import {
 } from "./app/state.tsx";
 import { UserAvatar } from "./components/searcher/UserAvatar.tsx";
 import { WallpaperSurface } from "./components/wallpaper/WallpaperSurface.tsx";
-import { NocturneSilverFilters } from "./components/wallpaper/nocturne-silver-filter.ts";
+import { PebbleClayFilters } from "./components/wallpaper/pebble-clay-filter.ts";
 import { RetroHomeHud } from "./components/wallpaper/RetroHomeHud.tsx";
 import { ChromeIcon } from "./components/ui/retro-pixel-icons.tsx";
 import { resolveBackdropPolarity } from "./design-system/wallpaper-accent.ts";
@@ -582,7 +582,7 @@ function Layout() {
     const vividGalleryFrameActive = appearance.visualStyle === "vivid" &&
         !resolvedTheme.highContrast &&
         effectiveWallpaper.hasImageOverlay;
-    const nocturneAlbumFrameActive = appearance.visualStyle === "nocturne" &&
+    const pebbleClayWallpaperActive = appearance.visualStyle === "pebble" &&
         !resolvedTheme.highContrast &&
         effectiveWallpaper.hasImageOverlay;
     const wallpaperPolarity = effectiveWallpaper.hasImageOverlay
@@ -595,7 +595,7 @@ function Layout() {
         : undefined;
     const topBarPolarity = effectiveWallpaper.hasImageOverlay
         ? (retroPhotoDitherActive || vividGalleryFrameActive ||
-                nocturneAlbumFrameActive
+                pebbleClayWallpaperActive
             ? resolvedScheme
             : resolveBackdropPolarity({
                 scheme: resolvedScheme,
@@ -607,7 +607,7 @@ function Layout() {
             !resolvedTheme.highContrast &&
             !retroPhotoDitherActive &&
             !vividGalleryFrameActive &&
-            !nocturneAlbumFrameActive
+            !pebbleClayWallpaperActive
         ? wallpaperTopEdgeColor
         : null;
     return (
@@ -617,8 +617,8 @@ function Layout() {
                 wallpaperEdgeColor={activeChromeEdgeColor}
                 visualStyle={appearance.visualStyle}
             />
-            {appearance.visualStyle === "nocturne" &&
-                !resolvedTheme.highContrast && <NocturneSilverFilters />}
+            {appearance.visualStyle === "pebble" &&
+                !resolvedTheme.highContrast && <PebbleClayFilters />}
             <div
                 className="app-shell"
                 data-home={hasVisibleDesktop ? "true" : undefined}

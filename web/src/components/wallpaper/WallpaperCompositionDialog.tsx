@@ -243,6 +243,7 @@ export function WallpaperCompositionDialog({
                     source={source}
                     presentation={effectivePresentation}
                     embedded
+                    disablePainterly
                 />
                 {showCoverBand && (
                     <div

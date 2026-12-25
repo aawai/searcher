@@ -54,11 +54,11 @@ export const DEFAULT_ACCENT: AccentPreference = "wallpaper";
 export const DEFAULT_GUEST_ACCENT: AccentPreference = "wallpaper";
 export const DEFAULT_BOTANICAL_SCENE: BotanicalSpecies = "auto";
 
-/** 视觉风格偏好：四象限体系（标准通透 / 鲜明撞色 / 银盐画册 / 点阵像素）。 */
+/** 视觉风格偏好：四象限体系（标准通透 / 鲜明撞色 / 柔光鹅卵石 / 点阵像素）。 */
 export const VISUAL_STYLE_IDS = [
     "standard",
     "vivid",
-    "nocturne",
+    "pebble",
     "retro",
 ] as const;
 export type VisualStyle = (typeof VISUAL_STYLE_IDS)[number];
@@ -75,14 +75,14 @@ export function normalizeVisualStyle(raw: unknown): VisualStyle {
 
 /** 实色零模糊视觉风格（强制禁用 backdrop-filter 与通透玻璃开关）。 */
 export function isOpaqueVisualStyle(style: VisualStyle): boolean {
-    return style === "vivid" || style === "nocturne" || style === "retro";
+    return style === "vivid" || style === "pebble" || style === "retro";
 }
 
 /** Phase 2 首页 WebGPU 插画可插拔后处理着装标识。 */
 export type SceneDressId =
     | "natural"
     | "risograph"
-    | "film-nocturne"
+    | "soft-pebble"
     | "hd2d-pixel";
 
 export const VISUAL_STYLE_SCENE_DRESS: Readonly<
@@ -90,7 +90,7 @@ export const VISUAL_STYLE_SCENE_DRESS: Readonly<
 > = {
     standard: "natural",
     vivid: "risograph",
-    nocturne: "film-nocturne",
+    pebble: "soft-pebble",
     retro: "hd2d-pixel",
 };
 

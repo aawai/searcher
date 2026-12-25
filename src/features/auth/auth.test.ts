@@ -549,9 +549,9 @@ test("auth contract: register rejects invalid initialPreferences values", async 
     });
 });
 
-test("auth contract: register accepts nocturne and retro initialPreferences.visualStyle", async () => {
+test("auth contract: register accepts pebble and retro initialPreferences.visualStyle", async () => {
     await withAuthTestApp(async ({ store, request }) => {
-        for (const [idx, visualStyle] of (["nocturne", "retro"] as const).entries()) {
+        for (const [idx, visualStyle] of (["pebble", "retro"] as const).entries()) {
             const regRes = await request("/api/auth/register", {
                 method: "POST",
                 body: {
