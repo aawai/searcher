@@ -611,13 +611,15 @@
             & .wordmark-small {
                 margin-inline-start: 0;
                 padding-inline: 14px;
-                background: var(--surface-solid);
+                background-color: var(--surface-solid);
+                background-image: var(--pebble-surface-sheen);
                 border-radius: var(--radius-pill);
                 box-shadow: var(--pebble-island-contact-shadow);
             }
             & .top-actions {
                 padding: 3px 5px;
-                background: var(--surface-solid);
+                background-color: var(--surface-solid);
+                background-image: var(--pebble-surface-sheen);
                 border-radius: var(--radius-pill);
                 box-shadow: var(--pebble-island-contact-shadow);
             }

@@ -816,10 +816,10 @@
         }
     }
     [data-theme="dark"] [data-appearance-preset="soft-pebble"] .settings-preset-swatch {
-        background: linear-gradient(145deg, #2D303C 0%, #1C1E26 100%);
-        box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.14),
-            inset 0 -2px 4px rgb(0 0 0 / 0.50),
-            0 4px 10px -2px rgb(0 0 0 / 0.56);
+        background: linear-gradient(145deg, #2E2B27 0%, #191816 100%);
+        box-shadow: inset 0 1px 1px rgb(255 245 230 / 0.08),
+            inset 0 -2px 4px rgb(8 6 4 / 0.46),
+            0 4px 10px -2px rgb(8 6 4 / 0.50);
     }
     [data-appearance-preset="retro-handheld"] .settings-preset-swatch {
         border-radius: 0;
@@ -957,10 +957,11 @@
             }
         }
     }
-    /* Pebble (柔光鹅卵石): plump 3D clay settings cards, pill nav indicator, bouncy spring press. */
+    /* Pebble 2.0 (Honed Stone & Ceramic): honed settings cards, recessed stone-well active preset (no hard outline or duplicate dot). */
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .settings-panel .settings-card.card {
-            background: var(--surface-solid);
+            background-color: var(--surface-solid);
+            background-image: var(--pebble-surface-sheen);
             border: 0;
             border-radius: 22px;
             box-shadow: var(--pebble-shadow-raised-md);
@@ -972,28 +973,37 @@
         .settings-preset-card {
             border-radius: 20px;
             border: 0;
-            background: var(--surface-solid);
+            background-color: var(--surface-solid);
+            background-image: var(--pebble-surface-sheen);
             box-shadow: var(--pebble-shadow-raised-sm);
             transition: box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
                 background-color var(--motion-fast) var(--ease-standard),
                 transform var(--pebble-motion-press) var(--pebble-ease-spring);
+            & .settings-preset-swatch {
+                transition: transform var(--pebble-motion-press) var(--pebble-ease-spring);
+            }
             @media (hover: hover) {
-                &:hover:not(:disabled) {
-                    background: var(--surface-l3);
+                &:hover:not(:disabled):not([aria-pressed="true"]) {
+                    background-color: var(--surface-l3);
                     transform: translateY(-1px);
                     box-shadow: var(--pebble-shadow-raised-md);
                 }
             }
-            &:active:not(:disabled) {
+            &:active:not(:disabled):not([aria-pressed="true"]) {
                 transform: translateY(1px) scale(0.98);
                 box-shadow: var(--pebble-shadow-pressed);
             }
             &[aria-pressed="true"] {
-                background: var(--surface-l3);
-                box-shadow: var(--pebble-shadow-raised-sm), 0 0 0 2.5px var(--accent);
+                background-color: var(--surface-soft);
+                background-image: none;
+                box-shadow: var(--pebble-shadow-recessed), inset 0 0 0 1.5px var(--pebble-selected-ring);
+                & .settings-preset-swatch {
+                    transform: translateY(-1px) scale(1.04);
+                }
             }
             @media (prefers-reduced-motion: reduce) {
-                &:is(:hover, :active):not(:disabled) {
+                &:is(:hover, :active):not(:disabled),
+                &[aria-pressed="true"] .settings-preset-swatch {
                     transform: none;
                 }
             }

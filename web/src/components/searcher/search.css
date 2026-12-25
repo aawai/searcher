@@ -426,11 +426,11 @@
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
     }
-    /* Pebble (柔光鹅卵石): plump convex pebble capsule search bar, glossy submit pill, raised suggestions card. */
+    /* Pebble 2.0 (Honed Stone & Ceramic): convex pebble capsule search bar, glazed submit pill, raised suggestions card. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) .search-frame {
         border-radius: var(--radius-pill);
         background-color: var(--surface-solid);
-        background-image: none;
+        background-image: var(--pebble-surface-sheen);
         border: 0;
         outline: 0;
         box-shadow: var(--pebble-shadow-raised-lg);
@@ -443,23 +443,43 @@
         &:has(input:focus-visible) {
             background-color: var(--surface-l3);
             outline: 0;
-            box-shadow: var(--pebble-shadow-raised-lg), 0 0 0 3px var(--pebble-accent-glow);
+            box-shadow: var(--pebble-shadow-raised-lg), 0 0 0 2.5px var(--pebble-selected-ring);
         }
         & .search-engine {
             border-radius: var(--radius-pill);
-            background: var(--surface-soft);
+            background-color: var(--surface-soft);
             box-shadow: var(--pebble-shadow-recessed);
+            border: 0;
+            &:hover {
+                background-color: var(--surface-highlight);
+            }
         }
         & [data-slot="button"].search-submit:not(:disabled) {
             border-radius: var(--radius-pill);
+            background-color: var(--accent);
+            background-image: var(--pebble-glaze-overlay);
+            color: var(--accent-foreground);
             box-shadow: var(--pebble-shadow-accent-pill);
+            transition: background-color var(--motion-fast) var(--ease-standard),
+                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
+                transform var(--pebble-motion-press) var(--pebble-ease-spring);
+            @media (hover: hover) {
+                &:hover {
+                    background-color: var(--accent-hover);
+                }
+            }
+            &:active {
+                background-color: var(--accent-active);
+                transform: translateY(1px) scale(0.95);
+                box-shadow: var(--pebble-shadow-pressed);
+            }
         }
     }
     [data-visual-style="pebble"]:not([data-contrast="more"]) .app-shell[data-home][data-wallpaper-image="true"] .search-frame {
         box-shadow: var(--pebble-island-contact-shadow);
         &:focus-within,
         &:has(input:focus-visible) {
-            box-shadow: var(--pebble-island-contact-shadow), 0 0 0 3px var(--pebble-accent-glow);
+            box-shadow: var(--pebble-island-contact-shadow), 0 0 0 2.5px var(--pebble-selected-ring);
         }
     }
     [data-visual-style="pebble"]:not([data-contrast="more"]) .search-suggestions {
@@ -602,7 +622,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    [data-visual-style="vivid"] .search-frame [data-slot="button"].search-submit:not(:disabled):is(:hover, :active) {
+    [data-visual-style="vivid"] .search-frame [data-slot="button"].search-submit:not(:disabled):is(:hover, :active),
+    [data-visual-style="pebble"] .search-frame [data-slot="button"].search-submit:not(:disabled):is(:hover, :active) {
         transform: none;
         transition: none;
     }

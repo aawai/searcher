@@ -89,7 +89,7 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
     {
         id: "soft-pebble",
         label: "柔光鹅卵石",
-        subtitle: "软陶 · 圆润 · 治愈",
+        subtitle: "琢石 · 温润 · 器物",
         swatches: {
             light: {
                 canvas: "#EFECE6",
@@ -97,8 +97,8 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
                 accent: "#A43E0E",
             },
             dark: {
-                canvas: "#17181E",
-                secondary: "#23252E",
+                canvas: "#191816",
+                secondary: "#252320",
                 accent: "#FFA16B",
             },
         },

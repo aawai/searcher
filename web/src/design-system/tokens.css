@@ -43,6 +43,10 @@
     --pebble-accent-tint-mid: transparent;
     --pebble-accent-tint-strong: transparent;
     --pebble-accent-stroke: var(--border);
+    --pebble-surface-sheen: none;
+    --pebble-glaze-overlay: none;
+    --pebble-selected-ring: transparent;
+    --pebble-titlebar-highlight: none;
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix) defaults (inactive outside retro). */
     --retro-ink-border: var(--border);
     --retro-dot-rule: none;

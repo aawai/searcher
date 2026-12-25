@@ -238,7 +238,7 @@ test("theme-color: lookup table matches tokens.css, collapses to single media-le
         for (
             const [style, expectedLight, expectedDark] of [
                 ["vivid", "#F5F5F3", "#0E0F13"],
-                ["pebble", "#EFECE6", "#17181E"],
+                ["pebble", "#EFECE6", "#191816"],
                 ["retro", "#F1F2F4", "#07080A"],
             ] as const
         ) {
