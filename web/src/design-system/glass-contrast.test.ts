@@ -30,6 +30,10 @@ const documentsWorkspaceCss = await readFile(
     new URL("../features/workspace/documents-workspace.css", import.meta.url),
     "utf8",
 );
+const launcherCss = await readFile(
+    new URL("../components/searcher/launcher.css", import.meta.url),
+    "utf8",
+);
 const retroCss = await readFile(
     new URL("./themes/retro.css", import.meta.url), "utf8");
 const vividCss = await readFile(
@@ -1283,4 +1287,132 @@ test("retro high-contrast tooltip, notes window border width, and summary row/ta
             .test(documentsWorkspaceCss),
         "documents-workspace.css must invert pressed tag chip text with sufficient specificity in retro mode",
     );
+});
+
+test("retro and high-contrast folder surfaces avoid IACVT box-shadow, keep 0px pixel geometry, and stay distinct from apps window canvas", () => {
+    const hcLibraryBlock = launcherCss.match(
+        /\[data-contrast="more"\]\s+\.launcher-grid--library\s*\{[\s\S]*?\n\}/,
+    );
+    assert(
+        hcLibraryBlock !== null,
+        "launcher.css must define [data-contrast=\"more\"] .launcher-grid--library block",
+    );
+    assert(
+        /&\s*\.launcher-folder-item:not\(\.is-folder-drop-target\)\s*\.launcher-folder-surface\s*\{[^}]*background:\s*var\(--surface-soft\);[^}]*box-shadow:\s*inset 0 0 0 1px var\(--border-control\);/.test(
+            hcLibraryBlock[0],
+        ),
+        "launcher.css must give HC non-drop-target library folder surfaces --surface-soft and a single inset border box-shadow",
+    );
+    const hcDropRule = hcLibraryBlock[0].match(
+        /&\s*\.launcher-tile\.is-folder-drop-target\s+\.launcher-folder-surface\s*\{([^}]*)\}/,
+    );
+    assert(
+        hcDropRule !== null &&
+            /box-shadow:\s*inset 0 0 0 1px var\(--border-control\);/.test(
+                hcDropRule[1],
+            ) &&
+            !/\bbackground\b/.test(hcDropRule[1]),
+        "launcher.css must keep HC library drop-target inset border without overriding background",
+    );
+    assert(
+        !hcLibraryBlock[0].includes("--icon-plate-shadow"),
+        "launcher.css must not combine var(--icon-plate-shadow) inside HC library folder rules",
+    );
+    assert(
+        /\[data-visual-style="vivid"\]\[data-contrast="more"\]\s+\.launcher-grid--library\s+\.launcher-folder-item\s+\.launcher-folder-surface\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px var\(--border-control\),\s*var\(--vivid-shadow-sm\);/.test(
+            launcherCss,
+        ),
+        "launcher.css must preserve vivid high-contrast hard offset shadow on library folders",
+    );
+    assert(
+        /\[data-visual-style="retro"\]\s*\{[\s\S]*?\.launcher-folder-surface,\s*\.launcher-folder-item--large\s+\.launcher-folder-surface,\s*\.launcher-grid--library\s+\.launcher-folder-surface\s*\{[^}]*corner-shape:\s*round;[^}]*border-radius:\s*0;[^}]*background:\s*var\(--surface-soft\);[^}]*border:\s*1px solid var\(--retro-ink-border\);[^}]*box-shadow:\s*none;/.test(
+            launcherCss,
+        ),
+        "launcher.css must style retro folder surfaces with 0px pixel corners, --surface-soft background, 1px ink border, and box-shadow: none",
+    );
+    assert(
+        /\[data-visual-style="retro"\]\s*\{[\s\S]*?\.launcher-grid--library:not\(\[data-pointer-active\]\)\s+\.launcher-folder-item:not\(\.is-folder-drop-target\):hover\s+\.launcher-folder-surface\s*\{[^}]*background:\s*var\(--surface-soft\);/.test(
+            launcherCss,
+        ),
+        "launcher.css must override retro library :not([data-pointer-active]) hover rule for non-drop-target folders",
+    );
+    assert(
+        /@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{\s*\[data-visual-style="retro"\]:not\(\[data-contrast="more"\]\)\s+\.launcher-grid--library\[data-pointer-active\]\s+\.launcher-folder-item:not\(\.is-folder-drop-target\):hover\s+\.launcher-folder-surface\s*\{[^}]*background:\s*var\(--surface-soft\);[^}]*background-image:\s*var\(--retro-dither-hover\);/.test(
+            launcherCss,
+        ),
+        "launcher.css must gate retro dither hover rule with :not([data-contrast=\"more\"]) so retro HC keeps --surface-highlight on hover",
+    );
+    const hcFolderMatch = launcherCss.match(
+        /\[data-visual-style="retro"\]\[data-contrast="more"\]\s+:is\(\s*\.launcher-folder-surface,\s*\.launcher-grid--library\s+\.launcher-folder-item\s+\.launcher-folder-surface\s*\)\s*\{([^}]*)\}/,
+    );
+    assert(
+        hcFolderMatch !== null &&
+            /border:\s*2px solid var\(--border-control\);/.test(
+                hcFolderMatch[1],
+            ) &&
+            /box-shadow:\s*none;/.test(hcFolderMatch[1]) &&
+            !/\bbackground\b/.test(hcFolderMatch[1]),
+        "launcher.css must give retro HC folders (0,5,0) 2px border and box-shadow: none without overriding background",
+    );
+    const retroDropMatch = launcherCss.match(
+        /\[data-visual-style="retro"\]\s+:is\(\s*\.launcher-tile\.is-folder-drop-target,\s*\.launcher-grid--library\s+\.launcher-tile\.is-folder-drop-target\s*\)\s+\.launcher-folder-surface\s*\{([^}]*)\}/,
+    );
+    assert(
+        retroDropMatch !== null &&
+            /background:\s*var\(--accent-subtle\);/.test(retroDropMatch[1]) &&
+            /border-color:\s*var\(--accent\);/.test(retroDropMatch[1]),
+        "launcher.css must preserve retro folder drop-target accent highlight at (0,5,0)",
+    );
+    assert(
+        (hcFolderMatch.index ?? -1) < (retroDropMatch.index ?? -1),
+        "launcher.css must place retro drop-target rule after retro HC folder rule so drop highlight wins in HC",
+    );
+    assert(
+        /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\[data-visual-style="retro"\]\s+:is\(\s*\.launcher-folder-surface,\s*\.launcher-folder-item--large\s+\.launcher-folder-surface,\s*\.launcher-grid--library\s+\.launcher-folder-surface\s*\)\s*\{[^}]*transition:\s*none;/.test(
+            launcherCss,
+        ),
+        "launcher.css must match retro large/library folder specificity in prefers-reduced-motion",
+    );
+
+    for (const scheme of SCHEMES) {
+        for (const highContrast of [false, true]) {
+            const tokens = cascadeVisualTheme(
+                "retro",
+                scheme,
+                "rose",
+                highContrast,
+            );
+            const surfaceSoft = resolveColorValue(
+                tokens,
+                resolveToken(tokens, "--surface-soft"),
+            );
+            const canvas = resolveColorValue(
+                tokens,
+                resolveToken(tokens, "--apps-window-canvas"),
+            );
+            const muted = resolveColorValue(
+                tokens,
+                resolveToken(tokens, "--muted"),
+            );
+            const deltaSum = Math.abs(surfaceSoft[0] - canvas[0]) +
+                Math.abs(surfaceSoft[1] - canvas[1]) +
+                Math.abs(surfaceSoft[2] - canvas[2]);
+            if (highContrast) {
+                assert(
+                    deltaSum > 0,
+                    `retro/${scheme}/hc --surface-soft must differ from --apps-window-canvas`,
+                );
+            } else {
+                assert(
+                    deltaSum >= 15,
+                    `retro/${scheme} --surface-soft must be distinct from --apps-window-canvas (deltaSum=${deltaSum})`,
+                );
+            }
+            const ratio = contrast(muted, surfaceSoft);
+            assert(
+                ratio >= WCAG_AA_TEXT,
+                `retro/${scheme}${highContrast ? "/hc" : ""} --muted on --surface-soft must meet WCAG AA (${ratio.toFixed(2)})`,
+            );
+        }
+    }
 });

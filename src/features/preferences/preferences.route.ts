@@ -11,15 +11,17 @@ import {
     CANONICAL_REASONING_EFFORTS,
     DARK_WALLPAPER_MODES,
     GLASS_INTENSITIES,
-    ICON_CUSTOM_STYLES_MAX_COUNT,
-    ICON_PROMPT_MAX_LENGTH,
-    ICON_STYLE_NAME_MAX_LENGTH,
-    ICON_STYLE_PROMPT_MAX_LENGTH,
     TAB_ICONS,
     THEME_IDS,
     VISUAL_STYLE_IDS,
 } from "../../shared/contracts.ts";
 import { DOCK_SYSTEM_IDS } from "../../shared/dock.ts";
+import {
+    ICON_CUSTOM_STYLES_MAX_COUNT,
+    ICON_PROMPT_MAX_LENGTH,
+    ICON_STYLE_NAME_MAX_LENGTH,
+    ICON_STYLE_PROMPT_MAX_LENGTH,
+} from "../../shared/icon-prompts.ts";
 import {
     normalizeWallpaperPresentation,
     type WallpaperPresentation,
