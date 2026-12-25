@@ -165,7 +165,7 @@ export default function PaletteLab() {
                     <RadioGroupItem value="wallpaper">跟随壁纸</RadioGroupItem>
                 </RadioGroup>
                 <p>
-                    跟随壁纸使用当前应用已派生的强调色；没有可读取壁纸时回退经典蓝。高对比主题使用固定高亮色。
+                    跟随壁纸使用当前应用已派生的强调色；没有可读取壁纸时回退墨蓝。高对比主题使用固定高亮色。
                 </p>
             </Section>
             <Section title="4.1 中性色色温 · 无壁纸">

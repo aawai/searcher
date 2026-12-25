@@ -170,6 +170,56 @@
     --masthead-icon-shadow: none;
 }
 
+/* 6 high-chroma Risograph accents independent of standard palette. */
+[data-visual-style="vivid"][data-accent="blue"],
+[data-visual-style="vivid"] [data-accent="blue"] {
+    --accent: light-dark(#1d4ed8, #60a5fa);
+    --accent-hover: light-dark(#1e40af, #93c5fd);
+    --accent-active: light-dark(#172554, #bfdbfe);
+    --accent-foreground: light-dark(#ffffff, #090d16);
+    --masthead-accent-text: light-dark(#112f82, #90c0fc);
+}
+[data-visual-style="vivid"][data-accent="teal"],
+[data-visual-style="vivid"] [data-accent="teal"] {
+    --accent: light-dark(#0f766e, #2dd4bf);
+    --accent-hover: light-dark(#115e59, #5eead4);
+    --accent-active: light-dark(#134e4a, #99f6e4);
+    --accent-foreground: light-dark(#ffffff, #042f2e);
+    --masthead-accent-text: light-dark(#094742, #6ce1d2);
+}
+[data-visual-style="vivid"][data-accent="violet"],
+[data-visual-style="vivid"] [data-accent="violet"] {
+    --accent: light-dark(#6d28d9, #a78bfa);
+    --accent-hover: light-dark(#5b21b6, #c4b5fd);
+    --accent-active: light-dark(#4c1d95, #ddd6fe);
+    --accent-foreground: light-dark(#ffffff, #1e1035);
+    --masthead-accent-text: light-dark(#411882, #c1aefc);
+}
+[data-visual-style="vivid"][data-accent="orange"],
+[data-visual-style="vivid"] [data-accent="orange"] {
+    --accent: light-dark(#c2410c, #fb923c);
+    --accent-hover: light-dark(#9a3412, #fdba74);
+    --accent-active: light-dark(#7c2d12, #fed7aa);
+    --accent-foreground: light-dark(#ffffff, #2a1205);
+    --masthead-accent-text: light-dark(#742707, #fcb377);
+}
+[data-visual-style="vivid"][data-accent="rose"],
+[data-visual-style="vivid"] [data-accent="rose"] {
+    --accent: light-dark(#b5175d, #f772aa);
+    --accent-hover: light-dark(#96114c, #fa98c1);
+    --accent-active: light-dark(#780d3d, #fcbcd7);
+    --accent-foreground: light-dark(#ffffff, #2f0518);
+    --masthead-accent-text: light-dark(#6e0c38, #fa96c0);
+}
+[data-visual-style="vivid"][data-accent="mono"],
+[data-visual-style="vivid"] [data-accent="mono"] {
+    --accent: light-dark(#18181b, #f4f4f5);
+    --accent-hover: light-dark(#09090b, #ffffff);
+    --accent-active: light-dark(#000000, #ffffff);
+    --accent-foreground: light-dark(#ffffff, #09090b);
+    --masthead-accent-text: light-dark(#09090b, #ffffff);
+}
+
 /* Layer C: Vivid + High Contrast — preserve Neo-Brutalist geometry & hard offset shadows with WCAG AAA colors. */
 [data-visual-style="vivid"][data-contrast="more"],
 [data-visual-style="vivid"][data-contrast="more"] [data-accent] {
@@ -208,6 +258,11 @@
     --vivid-dark-shadow-accent: var(--ring);
     --vivid-fill: var(--accent-hc);
     --vivid-fill-ink: var(--accent-foreground);
+    --accent: var(--accent-hc);
+    --accent-hover: var(--accent-hc-hover);
+    --accent-active: var(--accent-hc-active);
+    --accent-foreground: #FFFFFF;
+    --masthead-accent-text: var(--accent);
     --vivid-secondary: var(--foreground);
     --vivid-secondary-ink: var(--background);
     --surface-user-note: var(--accent-hc);
@@ -262,6 +317,7 @@
     --border-control: #FFFFFF;
     --vivid-shadow-lg: 5px 5px 0 var(--ring);
     --surface-user-note-shadow: var(--vivid-shadow-accent-md);
+    --accent-foreground: #000000;
 }
 
 @media (pointer: coarse) {

@@ -350,11 +350,12 @@ export default function AppearancePickerBody({
                             aria-hidden="true"
                         >
                             强调色
-                            <span>{accentLabel(accent)}</span>
+                            <span>{accentLabel(accent, visualStyle)}</span>
                         </p>
                         <AccentSwatches
                             value={accent}
                             hasWallpaper={hasActiveWallpaper}
+                            visualStyle={visualStyle}
                             onValueChange={onAccentChange}
                         />
                     </section>

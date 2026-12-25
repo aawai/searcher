@@ -58,7 +58,8 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
     1. **明暗模式**：`data-theme="light" | "dark"`（系统 / 浅色 / 深色）
     2. **视觉风格（四象限）**：默认无属性（`standard` 现代通透）/ `data-visual-style="vivid"`（鲜明撞色 · 孔版双墨）/ `data-visual-style="nocturne"`（银盐画册 · 出版物装帧）/ `data-visual-style="retro"`（点阵像素 · Nothing Dot-Matrix）
     3. **高对比度**：`data-contrast="more"`（独立无障碍开关，叠加在当前所选视觉风格之上，保留各风格几何骨架/字族，强制纯白/纯黑画布、`7:1` `--accent-hc` 与高对比边）
-  - **顶层 4 张四象限旗舰预设与入口收口**：设置页收敛为 2×2 四张旗舰氛围预设卡（`xuan-ink` / `vivid-contrast` / `film-nocturne` / `retro-handheld`），缩略色块各自呈现材质骨架特征；顶栏快捷 Popover 使用 2 字紧凑标签（`标准` / `撞色` / `画册` / `像素` + 完整 `aria-label`）保障 `390px` 单行零折行；`web/src/pwa/theme-color.ts` 提供四风格 × 浅/深查表（零 `getComputedStyle`），`wallpaper-accent.ts` 纳入 `tintedSurface` 保证壁纸派生色在暖纸/微冷点阵纸/OLED 纯黑底上满足 WCAG AA。
+  - **顶层 4 张四象限旗舰预设与入口收口**：设置页收敛为 2×2 四张旗舰氛围预设卡（`xuan-ink` / `vivid-contrast` / `film-nocturne` / `retro-handheld`），缩略色块各自呈现材质骨架特征；顶栏快捷 Popover 使用 2 字紧凑标签（`标准` / `撞色` / `画册` / `像素` + 完整 `aria-label`）保障 `390px` 单行零折行；`web/src/pwa/theme-color.ts` 提供四风格 × 浅/深查表（零 `getComputedStyle`），`wallpaper-accent.ts` 通过 `resolveStyledWallpaperAccent` 在缓存 `seed` 上按风格实时适配（`standard`/`vivid` 完整保留 `[0.08, 0.20]` 鲜活彩度，`nocturne` 收敛 `[0.065, 0.125]` + 棉纸白/暗室黑前景，`retro` 提升锐度 `[0.10, 0.21]` + 纯白/OLED 纯黑前景），全风格均满足 WCAG AA。
+  - **标准版（`standard`）保纯精修色板（`tokens.css`）**：保留冷白毛玻璃所需的清透纯度（拒绝洗灰与棕橙化），微调去除 Tailwind 偏色与过曝：`blue` `#1557d0` / `#5ca3ff`、`teal` `#007572` / `#22d1c8`（`松石青`）、`violet` `#7030c8` / `#b08ef8`（`鸢尾紫`）、`rose` `#b5175d` / `#f772aa`、`orange` `#bd4704` / `#fc8838`、`mono` `#27272a` / `#e4e4e7`；仅对两处气质实质改变的槽位做风格覆写标签（`vivid` `violet` → `电光紫`，`retro` `rose` → `信号红`）。
 
   | 层级 | Token / 范围 | 允许场景（白名单） | 禁区 |
   | :--- | :--- | :--- | :--- |
@@ -68,22 +69,22 @@ Searcher 是个人起始页与工作台。本文档分为**基础可用性底线
   | **L3 微型浅底** | `--accent-soft`、`--accent-border`、`--accent-*` 语义令牌 | 激活态紧凑切换按钮、搜索命中高亮、文字选区 `::selection`、管理台状态小 Pill、外观选择卡边框 | 严禁用于标准版整行导航/列表/消息气泡/代码块/面板背景；严禁与 `--success` / `--warning` / `--danger` 同规则混配 |
   | **L4 品牌与编排点睛** | `--accent` / `--vivid-secondary` / 刊头编排变量 | 顶栏 `S.` 品牌点、顶栏太阳/月亮图标填色、首页刊头全套编排点睛、管理台卡片装饰图标；鲜明撞色辅墨 `--vivid-secondary` 严控 `<2%` 精准 5 处白名单：**首页待办计数章、代码块语言角标、命令面板当前高亮行 `<kbd>`、管理后台策略状态印章、设置页已激活氛围预设角标** | 仅限既有保留白名单，不向其他窗口内容区蔓延 |
 
-  **鲜明撞色（`vivid`）7 组孔版双色油墨与暗色电光影表（`themes/vivid.css`）**：
+  **鲜明撞色（`vivid`）7 组孔版双色油墨与暗色电光影表（`themes/vivid.css` 独立声明高饱和 `--accent*`：`blue` `#1d4ed8`/`#60a5fa`、`teal` `#0f766e`/`#2dd4bf`、`violet` `#6d28d9`/`#a78bfa`、`orange` `#c2410c`/`#fb923c`、`rose` `#b5175d`/`#f772aa`、`mono` `#18181b`/`#f4f4f5`）**：
 
   | 预设 | `--vivid-fill`（浅 / 暗） | `--vivid-fill-ink`（浅 / 暗） | `--vivid-dark-shadow-accent` | `--vivid-secondary` | `--vivid-secondary-ink` |
   | :--- | :--- | :--- | :--- | :--- | :--- |
-  | `blue` | `#1D4ED8` / `#3B82F6` | `#FFFFFF` / `#09090B` | `#60A5FA` | `#F97316` | `#18181B` |
-  | `teal` | `#0F766E` / `#14B8A6` | `#FFFFFF` / `#09090B` | `#2DD4BF` | `#F97316` | `#18181B` |
-  | `violet` | `#6D28D9` / `#8B5CF6` | `#FFFFFF` / `#09090B` | `#A78BFA` | `#EAB308` | `#18181B` |
-  | `orange` | `#C2410C` / `#F97316` | `#FFFFFF` / `#09090B` | `#FB923C` | `#2563EB` | `#FFFFFF` |
-  | `rose` | `#BE123C` / `#FB7185` | `#FFFFFF` / `#09090B` | `#FB7185` | `#F59E0B` | `#18181B` |
+  | `blue` | `#1D4ED8` / `#1F56D9` | `#FFFFFF` / `#FFFFFF` | `#60A5FA` | `#F97316` | `#18181B` |
+  | `teal` | `#0F766E` / `#2DD4BF` | `#FFFFFF` / `#09090B` | `#2DD4BF` | `#F97316` | `#18181B` |
+  | `violet` | `#6D28D9` / `#7535E8` | `#FFFFFF` / `#FFFFFF` | `#A78BFA` | `#EAB308` | `#18181B` |
+  | `orange` | `#C2410C` / `#FC9842` | `#FFFFFF` / `#09090B` | `#FB923C` | `#2563EB` | `#FFFFFF` |
+  | `rose` | `#B5175D` / `#C8175A` | `#FFFFFF` / `#FFFFFF` | `#F772AA` | `#F59E0B` | `#18181B` |
   | `mono` | `#18181B` / `#F4F4F5` | `#FFFFFF` / `#09090B` | `#FACC15`（单墨瑞士印刷特例） | `#FACC15` | `#18181B` |
   | `wallpaper` | `light-dark(--wallpaper-accent-light, --wallpaper-accent-dark)` | `light-dark(--wallpaper-accent-foreground-light, --wallpaper-accent-foreground-dark)` | `--wallpaper-accent-dark` | `#F59E0B` | `#18181B` |
 
   **银盐画册（`nocturne` · `themes/nocturne.css`）核心规范**：
   - **暖麻台面 × 银盐象牙相纸 / 暗室黑纸**：浅色画布 `#E8E2D7` / 相纸 `#FAF7F1` / 凹槽 `#E2DBD0` / 浮层 `#FDFBF7` / 阅读纸 `#FBF8F2`；深色画布 `#110F0E` / 卡片 `#1A1715` / 凹槽 `#25211D` / 浮层 `#211D1A` / 阅读纸 `#181513`；`data-visual-opaque="true"` 强制 100% 实色零模糊。
   - **标志性细节**：「外装帧、内横线」出版物原则——L3 窗口/弹窗/命令面板与文档纸使用 `1px` 外墨线 + 内缩 `3px` 发丝内框 + 极收紧贴地微影（防叠窗粘连），窗口内部卡片/设置组去封闭外框改为顶/底出版物横线；`2–3px` 压痕裁切角；深色顶缘 `1px` 暖红琥珀安全灯丝光；扁平纸签双细线 Dock（激活项去底色仅留强调色图标与边线）；AI 用户提问为书边批注卡；标题统一 `Newsreader Variable` + `Noto Serif SC 600`（正文严守无衬线零颗粒）；`svg.lucide` 纤细 `stroke-width: 1.35`；照片壁纸物理显影融入棉纸/暗室底色（不改原图）；预设 `film-nocturne` 默认纯银盐画布（`botanicalScene: null`）。
-  - **6 组低眩光胶片强调色（浅 / 暗，反白字 `#FAF7F1` / `#110F0E`）**：`blue` `#2E5384` / `#7EA8DC`、`teal` `#1F6B64` / `#5CB8AD`、`violet` `#60408F` / `#B296E0`、**`orange`（默认）`#A8521E` / `#E5985A`**、`rose` `#9E2F44` / `#E37B8E`、`mono` `#2A2520` / `#E5DDD1`、`wallpaper`（继承壁纸派生色 + AA 兜底）。
+  - **6 组低眩光胶片强调色（浅 / 暗，反白字 `#FAF7F1` / `#110F0E`）**：`blue` `#2E5384` / `#7EA8DC`、`teal` `#1F6B64` / `#5CB8AD`、`violet` `#60408F` / `#B296E0`、**`orange`（默认）`#964616` / `#E5985A`**、`rose` `#962954` / `#E47CA6`、`mono` `#2A2520` / `#E5DDD1`、`wallpaper`（继承壁纸派生色 + AA 兜底）。
 
   **点阵像素（`retro` V5 · Nothing Dot-Matrix · `themes/retro.css`）核心规范**：
   - **微冷点阵纸 × 净白屏面 / OLED 纯黑点阵 × 石墨屏面**：浅色画布 `#F1F2F4`（`16×16` 稀疏 `1px` 矩阵点 + 顶/底 1-bit Bayer 抖动衰减带）/ 窗壳与顶栏 `#F7F8FA` / 主屏与阅读纸 `#FFFFFF` / 凹槽 `#E6E8EC` / 轻分隔 `#CFD3DC` / 描边 `#14161B` / 反色 `#0B0C0E`↔`#FFFFFF`；深色 OLED 画布 `#07080A` / 窗壳与顶栏 `#0D0F14` / 主屏 `#111318` / 凹槽 `#181B22` / 浮层 `#1A1D24` / 阅读纸 `#0F1116` / 轻分隔 `#2B2F3A` / 描边 `#D4D8E0` / 反色 `#F5F6F8`↔`#07080A`；`data-visual-opaque="true"` 强制 100% 实色零模糊。

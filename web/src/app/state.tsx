@@ -67,9 +67,10 @@ import {
     resolveTheme,
 } from "../design-system/theme.ts";
 import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
-import type {
-    MastheadBands,
-    MastheadBandTone,
+import {
+    type MastheadBands,
+    type MastheadBandTone,
+    resolveStyledWallpaperAccent,
 } from "../design-system/wallpaper-accent.ts";
 import { api, ApiError, json, sessionConfirmGate } from "../lib/api.ts";
 import { createDeferred } from "../lib/deferred.ts";
@@ -1198,6 +1199,16 @@ export function AppState({ children }: { children: ReactNode }) {
     // Derived even under a manual accent so "跟随壁纸" previews the active wallpaper colour
     // and adaptive backdrop polarity / ambient palette resolve before paint from cached summary.
     const wallpaperAccent = useWallpaperAccent(accentSampleSource);
+    const styledWallpaperAccent = useMemo(
+        () =>
+            wallpaperAccent
+                ? resolveStyledWallpaperAccent(
+                    wallpaperAccent,
+                    appearance.visualStyle,
+                )
+                : null,
+        [wallpaperAccent, appearance.visualStyle],
+    );
     const effectiveWallpaper = useMemo(
         () =>
             resolveEffectiveWallpaper({
@@ -1219,19 +1230,20 @@ export function AppState({ children }: { children: ReactNode }) {
     const currentOwnerId = user?.id ?? null;
     const isCurrentOwnerHydrated = authReady &&
         hydratedOwner === currentOwnerId;
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!isCurrentOwnerHydrated) return;
-        applyWallpaperAccent(document.documentElement, wallpaperAccent);
-        if (!authConnectionError) {
-            writeFirstFrameWallpaperAccent(
-                firstFrame,
-                currentOwnerId,
-                compactWallpaperAccent(wallpaperAccent),
-            );
-        }
+        applyWallpaperAccent(document.documentElement, styledWallpaperAccent);
+    }, [isCurrentOwnerHydrated, styledWallpaperAccent]);
+    useEffect(() => {
+        if (!isCurrentOwnerHydrated || authConnectionError) return;
+        writeFirstFrameWallpaperAccent(
+            firstFrame,
+            currentOwnerId,
+            compactWallpaperAccent(styledWallpaperAccent),
+        );
     }, [
         isCurrentOwnerHydrated,
-        wallpaperAccent,
+        styledWallpaperAccent,
         authConnectionError,
         firstFrame,
         currentOwnerId,

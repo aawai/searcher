@@ -125,15 +125,15 @@ test("appearance presets expose scheme-aware quadrant swatches", () => {
     const [xuan, vivid, nocturne, retro] = APPEARANCE_PRESETS;
     assertEquals(xuan.swatches.light.accent, "#25589B");
     assertEquals(xuan.swatches.dark.accent, "#78B1F2");
-    assertEquals(vivid.swatches.light.accent, "#BE123C");
+    assertEquals(vivid.swatches.light.accent, "#B5175D");
     assertEquals(vivid.swatches.light.secondary, "#F59E0B");
-    assertEquals(vivid.swatches.dark.accent, "#FB7185");
+    assertEquals(vivid.swatches.dark.accent, "#F772AA");
     assertEquals(vivid.swatches.dark.secondary, "#F59E0B");
     assertEquals(vivid.subtitle, "硬边 · 双墨 · 复古印刷");
     assertEquals(nocturne.subtitle, "棉纸 · 细线 · 宋体");
     assertEquals(nocturne.swatches.light.canvas, "#E8E2D7");
     assertEquals(nocturne.swatches.light.secondary, "#FAF7F1");
-    assertEquals(nocturne.swatches.light.accent, "#A8521E");
+    assertEquals(nocturne.swatches.light.accent, "#964616");
     assertEquals(nocturne.swatches.dark.canvas, "#110F0E");
     assertEquals(nocturne.swatches.dark.secondary, "#1A1715");
     assertEquals(nocturne.swatches.dark.accent, "#E5985A");

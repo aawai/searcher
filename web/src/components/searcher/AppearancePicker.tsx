@@ -114,7 +114,7 @@ export function AppearancePicker(props: AppearancePickerProps) {
     const triggerRef = useRef<HTMLButtonElement | null>(null);
     const popoverContentRef = useRef<HTMLDivElement | null>(null);
     const label = `外观：${THEME_LABELS[props.theme]} · ${
-        accentLabel(props.accent)
+        accentLabel(props.accent, props.visualStyle)
     }`;
 
     const measureDockAlignOffset = useCallback(() => {

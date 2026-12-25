@@ -64,4 +64,30 @@ test("accentLabel keeps short label while accentSwatchTitle clarifies ink-blue f
         "跟随壁纸（无壁纸时使用墨蓝）",
     );
     assertEquals(accentSwatchTitle("blue", false), "经典蓝");
+    assertEquals(accentLabel("teal"), "松石青");
+    assertEquals(accentLabel("violet"), "鸢尾紫");
+    assertEquals(accentLabel("rose"), "绯红玫瑰");
+    assertEquals(accentLabel("violet", "vivid"), "电光紫");
+    assertEquals(accentLabel("rose", "vivid"), "绯红玫瑰");
+    assertEquals(accentLabel("rose", "retro"), "信号红");
+    assertEquals(accentLabel("violet", "retro"), "鸢尾紫");
+});
+
+test("AccentSwatches applies style-specific label overrides for vivid and retro", async () => {
+    await withUi(async ({ host, render }) => {
+        await render(
+            <AccentSwatches
+                value="rose"
+                visualStyle="retro"
+                onValueChange={() => {}}
+            />,
+            10,
+        );
+        const radios = host.querySelectorAll<HTMLElement>('[role="radio"]');
+        const roseRadio = [...radios].find((el) =>
+            el.querySelector('[data-accent="rose"]') !== null
+        );
+        assertEquals(roseRadio?.getAttribute("aria-label"), "信号红");
+        assertEquals(roseRadio?.getAttribute("title"), "信号红");
+    });
 });

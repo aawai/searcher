@@ -93,7 +93,7 @@ const SURFACES = {
     light: {
         background: [0xf4, 0xf4, 0xf6],
         surface: [0xff, 0xff, 0xff],
-        surfaceSoft: [0xec, 0xec, 0xef],
+        surfaceSoft: [0xf1, 0xf2, 0xf5],
         tintedSurface: [0xe8, 0xe2, 0xd7],
         softMix: 0.09,
     },
@@ -183,6 +183,28 @@ const MIN_ACCENT_CHROMA = 0.08;
 const MAX_ACCENT_CHROMA = 0.2;
 const STATE_STEP = 0.07;
 const LIGHTNESS_STEP = 0.005;
+const YELLOW_PROTECT_START = 74;
+const YELLOW_PROTECT_SPAN = 62;
+const YELLOW_PROTECT_MAX_SHIFT = 18;
+
+/**
+ * Smooth, strictly monotonic hue warp that nudges light-mode yellow/gold
+ * accents away from muddy olive toward warm amber without affecting
+ * orange (<= 74°) or green (>= 136°).
+ */
+export function protectMuddyYellowHue(hue: number): number {
+    const normalized = ((hue % 360) + 360) % 360;
+    if (
+        normalized <= YELLOW_PROTECT_START ||
+        normalized >= YELLOW_PROTECT_START + YELLOW_PROTECT_SPAN
+    ) {
+        return normalized;
+    }
+    const t = (normalized - YELLOW_PROTECT_START) / YELLOW_PROTECT_SPAN;
+    const shift = YELLOW_PROTECT_MAX_SHIFT * 0.5 *
+        (1 - Math.cos(2 * Math.PI * t));
+    return (normalized - shift + 360) % 360;
+}
 
 function toLinear(channel: number): number {
     const s = channel / 255;
@@ -619,15 +641,130 @@ function rgb(value: string): Rgb {
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-/** The pairs every accent must hold, as `web/e2e/accent-contrast.test.ts` checks the presets. */
+export type AccentVisualStyle = "standard" | "vivid" | "nocturne" | "retro";
+
+interface StyleSurfaceSpec {
+    readonly background: Rgb;
+    readonly surface: Rgb;
+    readonly surfaceSoft: Rgb;
+    readonly extraSurfaces: readonly Rgb[];
+    readonly softMix: number;
+}
+
+interface StyleProfile {
+    readonly minChroma: number;
+    readonly maxChroma: number;
+    readonly lightForeground: Rgb;
+    readonly darkForeground:
+        | Rgb
+        | { readonly lightness: number; readonly maxChroma: number };
+    readonly surfaces: {
+        readonly light: StyleSurfaceSpec;
+        readonly dark: StyleSurfaceSpec;
+    };
+}
+
+const STYLE_PROFILES: Readonly<Record<AccentVisualStyle, StyleProfile>> = {
+    standard: {
+        minChroma: MIN_ACCENT_CHROMA,
+        maxChroma: MAX_ACCENT_CHROMA,
+        lightForeground: [255, 255, 255],
+        darkForeground: { lightness: 0.18, maxChroma: 0.04 },
+        surfaces: {
+            light: {
+                background: SURFACES.light.background,
+                surface: SURFACES.light.surface,
+                surfaceSoft: SURFACES.light.surfaceSoft,
+                extraSurfaces: [],
+                softMix: SURFACES.light.softMix,
+            },
+            dark: {
+                background: SURFACES.dark.background,
+                surface: SURFACES.dark.surface,
+                surfaceSoft: SURFACES.dark.surfaceSoft,
+                extraSurfaces: [],
+                softMix: SURFACES.dark.softMix,
+            },
+        },
+    },
+    vivid: {
+        minChroma: 0.08,
+        maxChroma: 0.2,
+        lightForeground: [255, 255, 255],
+        darkForeground: { lightness: 0.16, maxChroma: 0.03 },
+        surfaces: {
+            light: {
+                background: [0xf5, 0xf5, 0xf3],
+                surface: [0xff, 0xff, 0xff],
+                surfaceSoft: [0xf1, 0xf2, 0xf5],
+                extraSurfaces: [],
+                softMix: 0.09,
+            },
+            dark: {
+                background: [0x0e, 0x0f, 0x13],
+                surface: [0x18, 0x1a, 0x22],
+                surfaceSoft: [0x23, 0x26, 0x32],
+                extraSurfaces: [],
+                softMix: 0.13,
+            },
+        },
+    },
+    nocturne: {
+        minChroma: 0.065,
+        maxChroma: 0.125,
+        lightForeground: [0xfa, 0xf7, 0xf1],
+        darkForeground: [0x11, 0x0f, 0x0e],
+        surfaces: {
+            light: {
+                background: [0xe8, 0xe2, 0xd7],
+                surface: [0xfa, 0xf7, 0xf1],
+                surfaceSoft: [0xe2, 0xdb, 0xd0],
+                extraSurfaces: [],
+                softMix: 0.09,
+            },
+            dark: {
+                background: [0x11, 0x0f, 0x0e],
+                surface: [0x1a, 0x17, 0x15],
+                surfaceSoft: [0x25, 0x21, 0x1d],
+                extraSurfaces: [],
+                softMix: 0.13,
+            },
+        },
+    },
+    retro: {
+        minChroma: 0.1,
+        maxChroma: 0.21,
+        lightForeground: [255, 255, 255],
+        darkForeground: [0x07, 0x08, 0x0a],
+        surfaces: {
+            light: {
+                background: [0xf1, 0xf2, 0xf4],
+                surface: [0xff, 0xff, 0xff],
+                surfaceSoft: [0xe6, 0xe8, 0xec],
+                extraSurfaces: [[0xf7, 0xf8, 0xfa]],
+                softMix: 0.09,
+            },
+            dark: {
+                background: [0x07, 0x08, 0x0a],
+                surface: [0x11, 0x13, 0x18],
+                surfaceSoft: [0x18, 0x1b, 0x22],
+                extraSurfaces: [[0x1a, 0x1d, 0x24]],
+                softMix: 0.13,
+            },
+        },
+    },
+};
+
+/** The pairs every accent must hold, optionally scoped to a visual style. */
 export function accentContrast(
     theme: "light" | "dark",
     palette: AccentPalette,
+    style: AccentVisualStyle = "standard",
 ): AccentContrast[] {
-    const { background, surface, surfaceSoft, tintedSurface, softMix } =
-        SURFACES[theme];
     const accent = rgb(palette.accent);
     const foreground = rgb(palette.foreground);
+    const spec = STYLE_PROFILES[style].surfaces[theme];
+    const { background, surface, surfaceSoft, extraSurfaces, softMix } = spec;
     const pairs: [string, Rgb, Rgb, number][] = [
         ["强调色文字 / 表面", accent, surface, TEXT_CONTRAST],
         [
@@ -636,20 +773,40 @@ export function accentContrast(
             mix(accent, softMix, surface),
             TEXT_CONTRAST,
         ],
-        ["强调色文字 / 主题表面", accent, tintedSurface, TEXT_CONTRAST],
-        [
-            "强调色文字 / 主题浅底",
-            accent,
-            mix(accent, softMix, tintedSurface),
-            TEXT_CONTRAST,
-        ],
+    ];
+    if (style === "standard") {
+        const { tintedSurface } = SURFACES[theme];
+        pairs.push(
+            ["强调色文字 / 主题表面", accent, tintedSurface, TEXT_CONTRAST],
+            [
+                "强调色文字 / 主题浅底",
+                accent,
+                mix(accent, softMix, tintedSurface),
+                TEXT_CONTRAST,
+            ],
+        );
+    } else {
+        pairs.push(
+            ["强调色文字 / 背景", accent, background, TEXT_CONTRAST],
+            ["强调色文字 / 次表面", accent, surfaceSoft, TEXT_CONTRAST],
+        );
+        for (const extra of extraSurfaces) {
+            pairs.push([
+                `强调色文字 / ${hex(extra)}`,
+                accent,
+                extra,
+                TEXT_CONTRAST,
+            ]);
+        }
+    }
+    pairs.push(
         ["前景 / 强调色", foreground, accent, TEXT_CONTRAST],
         ["前景 / 悬停", foreground, rgb(palette.hover), TEXT_CONTRAST],
         ["前景 / 按下", foreground, rgb(palette.active), TEXT_CONTRAST],
         ["焦点环 / 背景", accent, background, RING_CONTRAST],
         ["焦点环 / 表面", accent, surface, RING_CONTRAST],
         ["焦点环 / 次表面", accent, surfaceSoft, RING_CONTRAST],
-    ];
+    );
     return pairs.map(([label, a, b, minimum]) => ({
         label,
         ratio: contrast(a, b),
@@ -658,23 +815,43 @@ export function accentContrast(
 }
 
 /**
- * Light: the lightest accent from L 0.56 down that holds white text and reads
+ * Light: the lightest accent from L 0.56 down that holds foreground text and reads
  * on light surfaces. Dark: the darkest accent from L 0.74 up that holds dark
  * text and reads on dark surfaces. Both terminate: black / white always pass.
  */
 export function accentPalette(
     seed: AccentSeed,
     theme: "light" | "dark",
+    style: AccentVisualStyle = "standard",
 ): AccentPalette {
+    const profile = STYLE_PROFILES[style];
     const chroma = seed.chroma === 0
         ? 0
-        : Math.min(MAX_ACCENT_CHROMA, Math.max(MIN_ACCENT_CHROMA, seed.chroma));
-    const { hue } = seed;
+        : Math.min(profile.maxChroma, Math.max(profile.minChroma, seed.chroma));
+    const hue = chroma > 0 && theme === "light"
+        ? protectMuddyYellowHue(seed.hue)
+        : seed.hue;
     const direction = theme === "light" ? -1 : 1;
+    const darkFgSpec = profile.darkForeground;
     const foreground = hex(
         theme === "light"
-            ? [255, 255, 255]
-            : toSrgb(0.18, Math.min(chroma, 0.04), hue),
+            ? profile.lightForeground
+            : (Array.isArray(darkFgSpec)
+                ? darkFgSpec as Rgb
+                : toSrgb(
+                    (darkFgSpec as {
+                        readonly lightness: number;
+                        readonly maxChroma: number;
+                    }).lightness,
+                    Math.min(
+                        chroma,
+                        (darkFgSpec as {
+                            readonly lightness: number;
+                            readonly maxChroma: number;
+                        }).maxChroma,
+                    ),
+                    hue,
+                )),
     );
     // Worst sRGB composites of the balanced mask and masthead veil over
     // black (light) and dimmed white (dark), rounded conservatively.
@@ -701,12 +878,28 @@ export function accentPalette(
         );
         const palette = { accent, hover, active, foreground, masthead };
         const atLimit = theme === "light" ? lightness <= 0 : lightness >= 1;
-        const holds = accentContrast(theme, palette).every((check) =>
+        const holds = accentContrast(theme, palette, style).every((check) =>
             check.ratio >= check.minimum + CONTRAST_MARGIN
         );
         if (holds || atLimit) return palette;
         lightness += direction * LIGHTNESS_STEP;
     }
+}
+
+/**
+ * Re-derives the light/dark accent palettes for a visual style directly from
+ * the cached `seed` without re-sampling pixels or bloating first-frame snapshots.
+ */
+export function resolveStyledWallpaperAccent(
+    accent: WallpaperAccent,
+    style: AccentVisualStyle,
+): WallpaperAccent {
+    if (style === "standard") return accent;
+    return {
+        ...accent,
+        light: accentPalette(accent.seed, "light", style),
+        dark: accentPalette(accent.seed, "dark", style),
+    };
 }
 
 /**
@@ -772,6 +965,9 @@ export function highContrastAccent(
         ? 0
         : Math.min(MAX_ACCENT_CHROMA, Math.max(MIN_ACCENT_CHROMA, seed.chroma));
     const direction = theme === "light" ? -1 : 1;
+    const hue = chroma > 0 && theme === "light"
+        ? protectMuddyYellowHue(seed.hue)
+        : seed.hue;
     let lightness = theme === "light" ? 0.56 : 0.74;
     for (;;) {
         const [accent, hover, active] = [0, 1, 2].map((step) =>
@@ -782,7 +978,7 @@ export function highContrastAccent(
                         Math.max(0, lightness + direction * step * STATE_STEP),
                     ),
                     chroma,
-                    seed.hue,
+                    hue,
                 ),
             )
         );
