@@ -6,6 +6,7 @@ import {
     useAui,
     useAuiState,
 } from "@assistant-ui/react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import {
     Check,
     ChevronDown,
@@ -54,7 +55,9 @@ export function AskBranchPager({
                     className="ask-branch-pager__btn text-[var(--muted)]"
                     aria-label={previousLabel}
                 >
-                    <ChevronLeft
+                    <ChromeIcon
+                        name="chevron-left"
+                        fallback={ChevronLeft}
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"
@@ -72,7 +75,9 @@ export function AskBranchPager({
                     className="ask-branch-pager__btn text-[var(--muted)]"
                     aria-label={nextLabel}
                 >
-                    <ChevronRight
+                    <ChromeIcon
+                        name="chevron-right"
+                        fallback={ChevronRight}
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"
@@ -124,7 +129,9 @@ function UserMessageEditComposer({
                             key={note.id}
                             className="ask-user-ref-chip ask-user-ref-chip--editable inline-flex min-h-[var(--control-compact-height)] max-w-[220px] items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--border)] bg-[var(--surface)] pr-[3px] pl-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--foreground)]"
                         >
-                            <FileText
+                            <ChromeIcon
+                                name="file-text"
+                                fallback={FileText}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
@@ -145,7 +152,9 @@ function UserMessageEditComposer({
                                         )
                                     )}
                             >
-                                <X
+                                <ChromeIcon
+                                    name="close"
+                                    fallback={X}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
@@ -304,7 +313,9 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                         aria-expanded={notesExpanded}
                         onClick={() => setNotesExpanded((prev) => !prev)}
                     >
-                        <FileText
+                        <ChromeIcon
+                            name="file-text"
+                            fallback={FileText}
                             size="1em"
                             className="icon-sm ask-user-ref-notes__icon shrink-0 text-[var(--muted)]"
                             aria-hidden="true"
@@ -324,7 +335,9 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                                 </span>
                             ))}
                         </span>
-                        <ChevronDown
+                        <ChromeIcon
+                            name="chevron-down"
+                            fallback={ChevronDown}
                             size="1em"
                             className={`icon-sm ask-user-ref-notes__chevron ml-0.5 shrink-0 text-[var(--muted)] ${
                                 notesExpanded ? "is-open" : ""
@@ -413,7 +426,9 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                                         key={part.id}
                                         className="ask-user-attachment-chip inline-flex max-w-full items-center gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                     >
-                                        <FileText
+                                        <ChromeIcon
+                                            name="file-text"
+                                            fallback={FileText}
                                             size="1em"
                                             className="icon-sm"
                                             aria-hidden="true"
@@ -486,7 +501,9 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                             className="ask-action-icon-btn text-[var(--muted)]"
                             aria-label={copied ? "已复制" : "复制"}
                         >
-                            <CopyIcon
+                            <ChromeIcon
+                                name={copied ? "check" : "copy"}
+                                fallback={CopyIcon}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
@@ -502,7 +519,9 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                                 className="ask-action-icon-btn text-[var(--muted)]"
                                 aria-label="编辑提问"
                             >
-                                <Pencil
+                                <ChromeIcon
+                                    name="pencil"
+                                    fallback={Pencil}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"

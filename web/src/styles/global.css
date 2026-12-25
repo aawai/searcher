@@ -361,6 +361,56 @@
         opacity: 0;
     }
 }
+@keyframes retro-matrix-3x3 {
+    0%, 24% {
+        background: var(--accent);
+        box-shadow:
+            5px 0 0 var(--retro-dot-dim),
+            10px 0 0 var(--retro-dot-dim),
+            0 5px 0 var(--retro-dot-dim),
+            5px 5px 0 var(--accent),
+            10px 5px 0 var(--retro-dot-dim),
+            0 10px 0 var(--retro-dot-dim),
+            5px 10px 0 var(--retro-dot-dim),
+            10px 10px 0 var(--retro-dot-dim);
+    }
+    25%, 49% {
+        background: var(--retro-dot-dim);
+        box-shadow:
+            5px 0 0 var(--accent),
+            10px 0 0 var(--retro-dot-dim),
+            0 5px 0 var(--retro-dot-dim),
+            5px 5px 0 var(--retro-dot-dim),
+            10px 5px 0 var(--accent),
+            0 10px 0 var(--retro-dot-dim),
+            5px 10px 0 var(--retro-dot-dim),
+            10px 10px 0 var(--retro-dot-dim);
+    }
+    50%, 74% {
+        background: var(--retro-dot-dim);
+        box-shadow:
+            5px 0 0 var(--retro-dot-dim),
+            10px 0 0 var(--retro-dot-dim),
+            0 5px 0 var(--retro-dot-dim),
+            5px 5px 0 var(--accent),
+            10px 5px 0 var(--retro-dot-dim),
+            0 10px 0 var(--retro-dot-dim),
+            5px 10px 0 var(--accent),
+            10px 10px 0 var(--accent);
+    }
+    75%, 100% {
+        background: var(--retro-dot-dim);
+        box-shadow:
+            5px 0 0 var(--retro-dot-dim),
+            10px 0 0 var(--retro-dot-dim),
+            0 5px 0 var(--accent),
+            5px 5px 0 var(--retro-dot-dim),
+            10px 5px 0 var(--retro-dot-dim),
+            0 10px 0 var(--accent),
+            5px 10px 0 var(--retro-dot-dim),
+            10px 10px 0 var(--retro-dot-dim);
+    }
+}
 ::view-transition-group(root) {
     animation: none;
 }
@@ -568,8 +618,9 @@
         }
         .wordmark-small {
             font-family: var(--font-retro-dot-display);
-            font-weight: 700;
-            font-variation-settings: "ROND" 0, "wght" 700;
+            font-size: 22px;
+            font-weight: 900;
+            font-variation-settings: "ROND" 0, "wght" 900;
             font-synthesis-weight: none;
             letter-spacing: 0.02em;
         }

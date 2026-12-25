@@ -13,6 +13,7 @@ import {
     MessagePrimitive,
     useAuiState,
 } from "@assistant-ui/react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import {
     AlertCircle,
     ArrowRight,
@@ -240,7 +241,9 @@ export const SearcherAssistantMessage = memo(function SearcherAssistantMessage()
                                 检索过程（{toolCallParts.length}）
                             </span>
                         </div>
-                        <ChevronDown
+                        <ChromeIcon
+                            name="chevron-down"
+                            fallback={ChevronDown}
                             size="1em"
                             className={`icon-sm ask-tools-card__chevron ${
                                 toolsExpanded ? "is-open" : ""
@@ -265,7 +268,9 @@ export const SearcherAssistantMessage = memo(function SearcherAssistantMessage()
                                     >
                                         <div className="ask-tool-item__head flex items-center justify-between gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                                             <span className="ask-tool-item__name inline-flex items-center gap-1 font-medium">
-                                                <Terminal
+                                                <ChromeIcon
+                                                    name="terminal"
+                                                    fallback={Terminal}
                                                     size="1em"
                                                     className="icon-sm"
                                                 />
@@ -374,7 +379,9 @@ export const SearcherAssistantMessage = memo(function SearcherAssistantMessage()
             {allSources.length > 0 && (
                 <div className="ask-sources-section flex flex-col gap-2 border-t border-[var(--border-subtle)] pt-2.5">
                     <div className="ask-sources-section__label flex items-center gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
-                        <Search
+                        <ChromeIcon
+                            name="search"
+                            fallback={Search}
                             size="1em"
                             className="icon-sm"
                             aria-hidden="true"
@@ -409,7 +416,9 @@ export const SearcherAssistantMessage = memo(function SearcherAssistantMessage()
                                                 <span className="ask-source-card__kind shrink-0 rounded-[var(--radius-sm)] bg-[var(--surface-chip)] px-[5px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
                                                     文档
                                                 </span>
-                                                <ArrowRight
+                                                <ChromeIcon
+                                                    name="arrow-right"
+                                                    fallback={ArrowRight}
                                                     size="1em"
                                                     className="icon-sm ask-source-card__icon shrink-0 text-[var(--muted)]"
                                                     aria-hidden="true"
@@ -417,7 +426,9 @@ export const SearcherAssistantMessage = memo(function SearcherAssistantMessage()
                                             </>
                                         )
                                         : (
-                                            <ExternalLink
+                                            <ChromeIcon
+                                                name="external-link"
+                                                fallback={ExternalLink}
                                                 size="1em"
                                                 className="icon-sm ask-source-card__icon shrink-0 text-[var(--muted)]"
                                                 aria-hidden="true"
@@ -477,7 +488,9 @@ export const SearcherAssistantMessage = memo(function SearcherAssistantMessage()
                     role="alert"
                 >
                     <div className="ask-interrupted-banner__content flex min-w-0 flex-1 items-start gap-3">
-                        <AlertCircle
+                        <ChromeIcon
+                            name="alert-circle"
+                            fallback={AlertCircle}
                             size="1em"
                             className={`icon-md ask-interrupted-banner__icon mt-1 shrink-0 ${
                                 isFailed ? "is-failed" : "is-interrupted"
@@ -505,7 +518,7 @@ export const SearcherAssistantMessage = memo(function SearcherAssistantMessage()
                                 className="ask-message-retry"
                                 aria-label="重试生成"
                             >
-                                <RotateCcw size="1em" className="icon-sm" />
+                                <ChromeIcon name="rotate-ccw" fallback={RotateCcw} size="1em" className="icon-sm" />
                                 重试
                             </Button>
                         </ActionBarPrimitive.Reload>
@@ -529,8 +542,8 @@ export const SearcherAssistantMessage = memo(function SearcherAssistantMessage()
                     <AssistantActionButton
                         label={copied ? "已复制" : "复制"}
                         icon={copied
-                            ? <Check size="1em" className="icon-sm" />
-                            : <Copy size="1em" className="icon-sm" />}
+                            ? <ChromeIcon name="check" fallback={Check} size="1em" className="icon-sm" />
+                            : <ChromeIcon name="copy" fallback={Copy} size="1em" className="icon-sm" />}
                         wrap={(trigger) => (
                             <ActionBarPrimitive.Copy asChild>
                                 {trigger}
@@ -546,7 +559,7 @@ export const SearcherAssistantMessage = memo(function SearcherAssistantMessage()
                     {!isInterrupted && !isFailed && (
                         <AssistantActionButton
                             label="重新生成"
-                            icon={<RotateCcw size="1em" className="icon-sm" />}
+                            icon={<ChromeIcon name="rotate-ccw" fallback={RotateCcw} size="1em" className="icon-sm" />}
                             wrap={(trigger) => (
                                 <ActionBarPrimitive.Reload asChild>
                                     {trigger}

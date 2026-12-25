@@ -1,5 +1,6 @@
 import type * as React from "react";
 import { ChevronDownIcon } from "lucide-react";
+import { ChromeIcon } from "./retro-pixel-icons.tsx";
 import { cn } from "../../lib/utils.ts";
 
 type NativeSelectProps = Omit<React.ComponentProps<"select">, "size"> & {
@@ -26,12 +27,19 @@ function NativeSelect({
             >
                 {children}
             </select>
-            <ChevronDownIcon
+            <span
                 data-slot="native-select-indicator"
-                size="1em"
-                className="native-select-indicator icon-md"
+                className="native-select-indicator icon-md inline-flex items-center justify-center"
                 aria-hidden="true"
-            />
+            >
+                <ChromeIcon
+                    name="chevron-down"
+                    fallback={ChevronDownIcon}
+                    size="1em"
+                    className="icon-md"
+                    aria-hidden="true"
+                />
+            </span>
         </div>
     );
 }

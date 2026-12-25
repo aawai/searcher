@@ -1602,6 +1602,19 @@
             font-size: 12px;
             line-height: 1.65;
         }
+        [data-slot="radio-group"][data-variant="segmented"].appearance-picker-mode .radio-item,
+        [data-slot="radio-group"][data-variant="segmented"].appearance-picker-dark-mode .radio-item,
+        .appearance-picker-more {
+            font-size: 12px;
+        }
+        [data-slot="radio-group"][data-variant="segmented"].appearance-picker-mode .radio-item {
+            gap: 2px;
+            padding-inline: 2px;
+        }
+        .appearance-picker-mode__icon {
+            width: 16px;
+            height: 16px;
+        }
         .accent-swatch-color,
         .appearance-picker-chip-dot {
             border-radius: 0;

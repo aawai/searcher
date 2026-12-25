@@ -30,6 +30,10 @@ import {
     Table,
     Undo2,
 } from "lucide-react";
+import {
+    ChromeIcon,
+} from "../../components/ui/retro-pixel-icons.tsx";
+import type { AnyRetroPixelIconName } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import {
     Tooltip,
@@ -61,6 +65,7 @@ export interface DocumentToolbarProps {
 interface ToolbarButtonSpec {
     label: string;
     Icon: LucideIcon;
+    pixelName?: AnyRetroPixelIconName;
     disabled: boolean;
     onAction: () => void;
     pressed?: boolean | "mixed";
@@ -180,9 +185,11 @@ export function DocumentToolbar({
         label: string,
         Icon: LucideIcon,
         toggle = true,
+        pixelName?: AnyRetroPixelIconName,
     ): ToolbarButtonSpec => ({
         label,
         Icon,
+        pixelName,
         disabled,
         onAction: () => onCommand(command),
         ...(toggle && { pressed: activeCommands?.[command] ?? false }),
@@ -195,12 +202,14 @@ export function DocumentToolbar({
                 {
                     label: "撤销",
                     Icon: Undo2,
+                    pixelName: "undo",
                     disabled: disabled || !canUndo,
                     onAction: () => onUndo?.(),
                 },
                 {
                     label: "重做",
                     Icon: Redo2,
+                    pixelName: "redo",
                     disabled: disabled || !canRedo,
                     onAction: () => onRedo?.(),
                 },
@@ -226,7 +235,7 @@ export function DocumentToolbar({
         {
             label: "段落",
             buttons: [
-                cmd("blockquote", "引用", Quote),
+                cmd("blockquote", "引用", Quote, true, "quote"),
                 cmd("codeBlock", "代码块", CodeXml),
             ],
         },
@@ -241,9 +250,9 @@ export function DocumentToolbar({
         {
             label: "插入",
             buttons: [
-                cmd("link", "链接", Link),
+                cmd("link", "链接", Link, true, "link"),
                 cmd("table", "表格", Table, false),
-                cmd("horizontalRule", "分隔线", Minus, false),
+                cmd("horizontalRule", "分隔线", Minus, false, "minus"),
                 {
                     label: "分页符",
                     Icon: SeparatorHorizontal,
@@ -253,6 +262,7 @@ export function DocumentToolbar({
                 {
                     label: "图片",
                     Icon: Image,
+                    pixelName: "image",
                     disabled,
                     onAction: onUploadImage,
                 },
@@ -260,6 +270,7 @@ export function DocumentToolbar({
                     ? [{
                         label: "附件",
                         Icon: Paperclip,
+                        pixelName: "paperclip" as const,
                         disabled,
                         onAction: onUploadAttachment,
                         dataAction: "upload-attachment",
@@ -311,11 +322,23 @@ export function DocumentToolbar({
                                         />
                                     }
                                 >
-                                    <b.Icon
-                                        size="1em"
-                                        className="icon-md"
-                                        aria-hidden="true"
-                                    />
+                                    {b.pixelName
+                                        ? (
+                                            <ChromeIcon
+                                                name={b.pixelName}
+                                                fallback={b.Icon}
+                                                size="1em"
+                                                className="icon-md"
+                                                aria-hidden="true"
+                                            />
+                                        )
+                                        : (
+                                            <b.Icon
+                                                size="1em"
+                                                className="icon-md"
+                                                aria-hidden="true"
+                                            />
+                                        )}
                                 </TooltipTrigger>
                                 <TooltipContent>{b.label}</TooltipContent>
                             </Tooltip>

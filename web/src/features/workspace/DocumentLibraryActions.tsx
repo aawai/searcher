@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import {
     ArrowDown,
     ArrowUp,
@@ -236,7 +237,9 @@ export function DocumentActionMenuItems(
                 disabled={actions.isBusy}
                 onClick={actions.toggleFavorite}
             >
-                <Star
+                <ChromeIcon
+                    name="star"
+                    fallback={Star}
                     className={item.isFavorite
                         ? "icon-md documents-favorite-icon"
                         : "icon-md"}
@@ -248,7 +251,9 @@ export function DocumentActionMenuItems(
                 disabled={actions.isBusy}
                 onClick={actions.toggleHomeFixed}
             >
-                <Pin
+                <ChromeIcon
+                    name="pin"
+                    fallback={Pin}
                     className={item.isHomeFixed
                         ? "icon-md documents-pin-icon"
                         : "icon-md"}
@@ -257,7 +262,7 @@ export function DocumentActionMenuItems(
             </Item>
             <Separator />
             <Item data-notes-action="rename" onClick={actions.rename}>
-                <Pencil className="icon-md" />
+                <ChromeIcon name="pencil" fallback={Pencil} className="icon-md" />
                 <span>重命名</span>
             </Item>
             {!isInbox && (
@@ -276,7 +281,7 @@ export function DocumentActionMenuItems(
                             onClick={() => void actions.moveTo(null)}
                         >
                             {currentNotebookId === null && (
-                                <Check className="icon-sm" aria-hidden="true" />
+                                <ChromeIcon name="check" fallback={Check} className="icon-sm" aria-hidden="true" />
                             )}
                             <span>顶层</span>
                         </Item>
@@ -289,7 +294,9 @@ export function DocumentActionMenuItems(
                                     onClick={() => void actions.moveTo(nb.id)}
                                 >
                                     {isCurrent && (
-                                        <Check
+                                        <ChromeIcon
+                                            name="check"
+                                            fallback={Check}
                                             className="icon-sm"
                                             aria-hidden="true"
                                         />
@@ -308,7 +315,7 @@ export function DocumentActionMenuItems(
                         disabled={!actions.moveUp}
                         onClick={actions.moveUp}
                     >
-                        <ArrowUp className="icon-md" />
+                        <ChromeIcon name="arrow-up" fallback={ArrowUp} className="icon-md" />
                         <span>上移</span>
                     </Item>
                     <Item
@@ -316,7 +323,7 @@ export function DocumentActionMenuItems(
                         disabled={!actions.moveDown}
                         onClick={actions.moveDown}
                     >
-                        <ArrowDown className="icon-md" />
+                        <ChromeIcon name="arrow-down" fallback={ArrowDown} className="icon-md" />
                         <span>下移</span>
                     </Item>
                 </>
@@ -329,7 +336,7 @@ export function DocumentActionMenuItems(
                         data-notes-action="trash"
                         onClick={actions.trash}
                     >
-                        <Trash2 className="icon-md" />
+                        <ChromeIcon name="trash" fallback={Trash2} className="icon-md" />
                         <span>移至回收站</span>
                     </Item>
                 </>

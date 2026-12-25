@@ -625,6 +625,9 @@
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): Doto >=18px numerals, Fusion Pixel 12px micro-labels, exact dot-matrix dividers. */
     [data-visual-style="retro"] {
+        .home-masthead {
+            text-rendering: auto;
+        }
         .home-masthead__time,
         .home-masthead__entry-no {
             font-family: var(--font-retro-numeric);

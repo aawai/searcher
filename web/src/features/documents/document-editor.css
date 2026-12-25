@@ -1236,19 +1236,45 @@
                 background-repeat: no-repeat;
             }
             & .document-code-block__lang-select {
-                background: var(--retro-invert-bg);
-                color: var(--retro-invert-ink);
-                border: 1px solid var(--retro-ink-border);
+                appearance: none;
+                background-color: var(--surface-solid);
+                background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='6' viewBox='0 0 8 6' shape-rendering='crispEdges'%3E%3Cpath fill='%23646A78' d='M0 1h2v1H0zM2 2h1v1H2zM3 3h2v1H3zM5 2h1v1H5zM6 1h2v1H6z'/%3E%3C/svg%3E");
+                background-repeat: no-repeat;
+                background-position: right 6px center;
+                background-size: 8px 6px;
+                color: var(--foreground);
+                border: 1px solid var(--border-subtle);
                 border-radius: 0;
+                padding: 2px 20px 2px 6px;
+                width: auto;
+                max-width: 120px;
                 font-family: var(--font-retro-numeric);
                 font-size: 12px;
                 font-weight: 400;
                 font-synthesis-weight: none;
+                &:is(:hover, :focus-visible) {
+                    border-color: var(--retro-ink-border);
+                }
                 & option {
                     background-color: var(--surface-solid);
                     color: var(--foreground);
                 }
             }
+        }
+        .document-metadata-bar,
+        .document-save-status {
+            font-family: var(--font-retro-numeric);
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.04em;
+        }
+        .document-save-status[data-status="saved"]::before {
+            content: "";
+            display: inline-block;
+            width: 5px;
+            height: 5px;
+            background: var(--retro-invert-bg);
+            border: 1px solid var(--retro-ink-border);
+            flex-shrink: 0;
         }
         :is(
             .document-attachments-count,

@@ -342,6 +342,16 @@
             color: var(--muted);
         }
     }
+    [data-visual-style="retro"] :is(.markdown, .markdown-editor) {
+        --task-box-border: var(--retro-ink-border);
+        --task-box-fill: var(--retro-invert-bg);
+        --task-box-unchecked: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill-rule='evenodd' d='M1 1h14v14H1zM3 3v10h10V3z'/%3E%3C/svg%3E");
+        --task-box-checked: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='1' width='14' height='14'/%3E%3C/svg%3E");
+        --task-box-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath d='M11 4h2v2h-1v2h-1v2H9v2H7v-1H5V9H3V7h2v1h1v1h2V8h1V6h1V5h1z'/%3E%3C/svg%3E");
+    }
+    [data-visual-style="retro"] :is(.markdown .task-list-item, .markdown-editor li[data-item-type="task"]) > input[type="checkbox"]:checked::after {
+        background: var(--retro-invert-ink);
+    }
     [data-visual-style="retro"] .markdown {
         font-family: var(--font-retro-display);
         font-size: 12px;

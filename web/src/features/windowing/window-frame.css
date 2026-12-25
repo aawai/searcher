@@ -534,8 +534,9 @@
         }
     }
     [data-visual-style="retro"][data-contrast="more"] .window-frame:not(:has([data-window-fullscreen])) {
-        border: 2px solid var(--border-control);
-        box-shadow: none;
+        border-radius: 0;
+        border: 1px solid var(--border-control);
+        box-shadow: 0 0 0 1px var(--border-control);
         &::before,
         &::after {
             display: none;

@@ -993,6 +993,23 @@
         }
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px dividers, exact dot-matrix rules, hard B/W invert active preset & nav. */
+    [data-visual-style="retro"] .settings-nav-avatar {
+        border-radius: 50%;
+        border: 1px solid var(--retro-ink-border);
+        box-shadow: none;
+    }
+    [data-visual-style="retro"] .settings-layout[data-host-window="true"]:not([data-host-narrow="true"]) .settings-panel-header .page-title,
+    [data-visual-style="retro"] .settings-panel-header .page-title {
+        font-family: var(--font-retro-display);
+        font-size: 24px;
+        line-height: 32px;
+        font-weight: 400;
+        font-synthesis-weight: none;
+        letter-spacing: 0.02em;
+    }
+    [data-visual-style="retro"][data-contrast="more"] .settings-nav-avatar {
+        border-color: var(--border-control);
+    }
     [data-visual-style="retro"]:not([data-contrast="more"]) {
         .window-frame[data-window-id="settings"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) .settings-layout:not([data-host-narrow="true"]) .settings-panel {
             margin: 0;
@@ -1053,11 +1070,6 @@
             --indicator-bg: var(--retro-invert-bg);
             --indicator-shadow: none;
             --indicator-radius: 0;
-        }
-        .settings-nav-avatar {
-            border-radius: 50%;
-            border: 1px solid var(--retro-ink-border);
-            box-shadow: none;
         }
         .settings-layout:not([data-host-narrow="true"]) {
             .settings-nav-item {

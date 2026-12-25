@@ -173,7 +173,9 @@ function ComposerAttachmentChip() {
                             />
                         )}
                         {isError && (
-                            <AlertCircle
+                            <ChromeIcon
+                                name="alert-circle"
+                                fallback={AlertCircle}
                                 size="1em"
                                 className="icon-sm shrink-0"
                                 aria-hidden="true"
@@ -192,7 +194,7 @@ function ComposerAttachmentChip() {
                     className="ask-composer__attachment-remove shrink-0 text-inherit"
                     aria-label="移除附件"
                 >
-                    <X size="1em" className="icon-sm" aria-hidden="true" />
+                    <ChromeIcon name="close" fallback={X} size="1em" className="icon-sm" aria-hidden="true" />
                 </Button>
             </AttachmentPrimitive.Remove>
         </AttachmentPrimitive.Root>
@@ -713,7 +715,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                             key={note.id}
                             className="ask-composer__note-chip inline-flex min-h-[30px] max-w-[220px] items-center gap-1 rounded-[10px] pr-[5px] pl-[9px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium"
                         >
-                            <FileText
+                            <ChromeIcon
+                                name="file-text"
+                                fallback={FileText}
                                 size="1em"
                                 className="icon-sm shrink-0"
                                 aria-hidden="true"
@@ -729,7 +733,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 onClick={() =>
                                     handleRemoveMentionedNote(note.id)}
                             >
-                                <X
+                                <ChromeIcon
+                                    name="close"
+                                    fallback={X}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
@@ -745,7 +751,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                         role="alert"
                         className="ask-composer__attachment-error mx-1 mb-1 flex items-center gap-2 rounded-[12px] py-1.5 pr-1.5 pl-3 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]"
                     >
-                        <AlertCircle
+                        <ChromeIcon
+                            name="alert-circle"
+                            fallback={AlertCircle}
                             size="1em"
                             className="icon-sm shrink-0"
                             aria-hidden="true"
@@ -764,7 +772,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                             className="ask-composer__attachment-error-close shrink-0 text-inherit"
                             aria-label="关闭错误提示"
                         >
-                            <X
+                            <ChromeIcon
+                                name="close"
+                                fallback={X}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
@@ -1051,7 +1061,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                                             })}
                                     >
                                         <span>{tool.label}</span>
-                                        <X
+                                        <ChromeIcon
+                                            name="close"
+                                            fallback={X}
                                             size="1em"
                                             className="icon-sm"
                                             aria-hidden="true"
@@ -1070,7 +1082,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                                     aria-label="切换推理强度"
                                     title="推理强度"
                                 >
-                                    <Sparkles
+                                    <ChromeIcon
+                                        name="sparkles"
+                                        fallback={Sparkles}
                                         size="1em"
                                         className="icon-sm"
                                         aria-hidden="true"
@@ -1085,7 +1099,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                     .reasoningEffort)
                                             : "默认"}
                                     </span>
-                                    <ChevronDown
+                                    <ChromeIcon
+                                        name="chevron-down"
+                                        fallback={ChevronDown}
                                         size="1em"
                                         className="icon-sm"
                                         aria-hidden="true"

@@ -258,7 +258,9 @@ function SidebarIconButton(p: {
 function NoteMarkers({ item }: { item: DocumentSummaryDto }) {
     if (!item.isFavorite) return null;
     return (
-        <Star
+        <ChromeIcon
+            name="star"
+            fallback={Star}
             className="icon-sm documents-favorite-icon flex-none text-[var(--muted)] opacity-70"
             data-favorite=""
             aria-hidden="true"
@@ -331,6 +333,28 @@ function DocumentSummaryRow(p: {
                             className="documents-summary-row flex min-w-0 flex-col gap-1 px-[var(--space-3)] py-[var(--space-2)] select-none"
                             data-document-id={item.id}
                             data-menu-open={menuOpen ? "true" : undefined}
+                            onClick={(event) => {
+                                if (p.renaming || event.defaultPrevented) {
+                                    return;
+                                }
+                                const target = event.target as
+                                    | HTMLElement
+                                    | null;
+                                if (
+                                    !target ||
+                                    !event.currentTarget.contains(target)
+                                ) {
+                                    return;
+                                }
+                                if (
+                                    target.closest(
+                                        "button, a, input, textarea, [role='menuitem']",
+                                    )
+                                ) {
+                                    return;
+                                }
+                                p.onOpenDocument(item.id);
+                            }}
                         />
                     }
                 >
@@ -389,7 +413,7 @@ function DocumentSummaryRow(p: {
                                         onContextMenu={(e) =>
                                             e.stopPropagation()}
                                     >
-                                        <MoreHorizontal className="icon-md" />
+                                        <ChromeIcon name="more-horizontal" fallback={MoreHorizontal} className="icon-md" />
                                     </Button>
                                 }
                                 aria-label={actionLabel}
@@ -1138,7 +1162,6 @@ export function DocumentsSidebar({
             case "notebook": {
                 const { notebook, depth, hasChildren, siblingIndex, siblings } =
                     entry.node;
-                const Icon = entry.expanded ? ChevronDown : ChevronRight;
                 const isRenaming = renamingNotebookId === notebook.id;
                 const isActive = rovingId === entry.id;
                 const moveParents = hasChildren
@@ -1207,7 +1230,7 @@ export function DocumentsSidebar({
                             return (
                                 <>
                                     <Item onClick={() => newNote(notebook.id)}>
-                                        <Plus className="icon-md" />
+                                        <ChromeIcon name="plus" fallback={Plus} className="icon-md" />
                                         <span>新建文档</span>
                                     </Item>
                                     {depth === 0 && (
@@ -1215,7 +1238,7 @@ export function DocumentsSidebar({
                                             onClick={() =>
                                                 ops.createNotebook(notebook.id)}
                                         >
-                                            <FolderPlus className="icon-md" />
+                                            <ChromeIcon name="folder-plus" fallback={FolderPlus} className="icon-md" />
                                             <span>新建子文件夹</span>
                                         </Item>
                                     )}
@@ -1227,7 +1250,7 @@ export function DocumentsSidebar({
                                             setRenamingNotebookId(notebook.id);
                                         }}
                                     >
-                                        <Pencil className="icon-md" />
+                                        <ChromeIcon name="pencil" fallback={Pencil} className="icon-md" />
                                         <span>重命名</span>
                                     </Item>
                                     {hasChildren
@@ -1263,7 +1286,9 @@ export function DocumentsSidebar({
                                                     >
                                                         {currentParentId ===
                                                                 null && (
-                                                            <Check
+                                                            <ChromeIcon
+                                                                name="check"
+                                                                fallback={Check}
                                                                 className="icon-sm"
                                                                 aria-hidden="true"
                                                             />
@@ -1288,7 +1313,9 @@ export function DocumentsSidebar({
                                                                         )}
                                                             >
                                                                 {isCurrent && (
-                                                                    <Check
+                                                                    <ChromeIcon
+                                                                        name="check"
+                                                                        fallback={Check}
                                                                         className="icon-sm"
                                                                         aria-hidden="true"
                                                                     />
@@ -1308,7 +1335,7 @@ export function DocumentsSidebar({
                                         onClick={() =>
                                             ops.reorder(entry.node, "up")}
                                     >
-                                        <ArrowUp className="icon-md" />
+                                        <ChromeIcon name="arrow-up" fallback={ArrowUp} className="icon-md" />
                                         <span>上移</span>
                                     </Item>
                                     <Item
@@ -1318,7 +1345,7 @@ export function DocumentsSidebar({
                                         onClick={() =>
                                             ops.reorder(entry.node, "down")}
                                     >
-                                        <ArrowDown className="icon-md" />
+                                        <ChromeIcon name="arrow-down" fallback={ArrowDown} className="icon-md" />
                                         <span>下移</span>
                                     </Item>
                                     <Separator />
@@ -1326,7 +1353,7 @@ export function DocumentsSidebar({
                                         variant="destructive"
                                         onClick={() => ops.remove(notebook)}
                                     >
-                                        <Trash2 className="icon-md" />
+                                        <ChromeIcon name="trash" fallback={Trash2} className="icon-md" />
                                         <span>删除</span>
                                     </Item>
                                 </>
@@ -1337,7 +1364,15 @@ export function DocumentsSidebar({
                             className="documents-tree-lead-slot flex-none"
                             aria-hidden="true"
                         >
-                            <Icon className="icon-sm text-[var(--muted)]" />
+                            <ChromeIcon
+                                name={entry.expanded
+                                    ? "chevron-down"
+                                    : "chevron-right"}
+                                fallback={entry.expanded
+                                    ? ChevronDown
+                                    : ChevronRight}
+                                className="icon-sm text-[var(--muted)]"
+                            />
                         </span>
                         {isRenaming
                             ? (
@@ -1561,7 +1596,7 @@ export function DocumentsSidebar({
                             buttonRef={collapseRef}
                             label="文档侧栏"
                             tooltip="收起侧栏"
-                            icon={<PanelLeftClose className="icon-md" />}
+                            icon={<ChromeIcon name="panel-left-close" fallback={PanelLeftClose} className="icon-md" />}
                             expanded
                             controls="notes-sidebar"
                             onClick={onCollapse}
@@ -1599,16 +1634,17 @@ export function DocumentsSidebar({
                         {
                             type: "tasks",
                             label: "待办",
+                            iconName: "check-square",
                             Icon: CheckSquare,
                             count: totalOpenTasks > 0
                                 ? totalOpenTasks
                                 : undefined,
                         },
-                        { type: "snippets", label: "片段", Icon: Terminal },
-                        { type: "recent", label: "最近", Icon: Clock },
-                        { type: "favorite", label: "收藏", Icon: Star },
+                        { type: "snippets", label: "片段", iconName: "terminal", Icon: Terminal },
+                        { type: "recent", label: "最近", iconName: "clock", Icon: Clock },
+                        { type: "favorite", label: "收藏", iconName: "star", Icon: Star },
                     ] as const
-                ).map(({ type, label, Icon, ...rest }) => {
+                ).map(({ type, label, iconName, Icon, ...rest }) => {
                     const count = "count" in rest ? rest.count : undefined;
                     const pressed = !isSearching && (
                         type === "tasks" || type === "snippets"
@@ -1636,7 +1672,7 @@ export function DocumentsSidebar({
                                 }
                             }}
                         >
-                            <Icon className="icon-md" aria-hidden="true" />
+                            <ChromeIcon name={iconName} fallback={Icon} className="icon-md" aria-hidden="true" />
                             <span className="min-w-0 flex-1 truncate text-start">
                                 {label}
                             </span>
@@ -1698,7 +1734,9 @@ export function DocumentsSidebar({
                                     title="返回目录"
                                     onClick={() => selectScope({ type: "tree" })}
                                 >
-                                    <ChevronLeft
+                                    <ChromeIcon
+                                        name="chevron-left"
+                                        fallback={ChevronLeft}
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
@@ -1723,7 +1761,7 @@ export function DocumentsSidebar({
                         action="create-notebook"
                         label="新建文件夹"
                         tooltip="新建文件夹"
-                        icon={<FolderPlus className="icon-md" />}
+                        icon={<ChromeIcon name="folder-plus" fallback={FolderPlus} className="icon-md" />}
                         disabled={ops.isPending}
                         onClick={() => ops.createNotebook("")}
                     />
@@ -1784,7 +1822,7 @@ export function DocumentsSidebar({
                     className="documents-entry"
                     onClick={(event) => onOpenTrash(event.currentTarget)}
                 >
-                    <Trash2 className="icon-md" aria-hidden="true" />
+                    <ChromeIcon name="trash" fallback={Trash2} className="icon-md" aria-hidden="true" />
                     <span>回收站</span>
                 </Button>
             </div>
@@ -1838,7 +1876,7 @@ function TreeNoteRow(p: {
                 {emoji
                     ? <span className="documents-tree-emoji">{emoji}</span>
                     : (
-                        <FileText className="icon-sm documents-tree-file-icon" />
+                        <ChromeIcon name="file-text" fallback={FileText} className="icon-sm documents-tree-file-icon" />
                     )}
             </span>
             {p.renaming

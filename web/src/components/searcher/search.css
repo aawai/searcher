@@ -450,9 +450,9 @@
         &:has(input:focus-visible) {
             background-color: var(--surface-solid);
             background-image: none;
-            border-color: var(--accent);
+            border-color: var(--retro-ink-border);
             outline: 0;
-            box-shadow: inset 0 0 0 1px var(--accent), var(--retro-stage-shadow);
+            box-shadow: inset 0 0 0 1px var(--retro-ink-border), var(--retro-stage-shadow);
         }
         &:not(:focus-within):hover {
             border-color: var(--foreground);
@@ -460,14 +460,14 @@
         }
         & .search-engine {
             border-radius: 0;
-            background: var(--retro-icon-well-bg);
+            background: var(--retro-engine-well-bg);
             border: 1px solid var(--border-subtle);
             box-shadow: none;
-            color: #0B0C0E;
+            color: var(--foreground);
             &:hover,
             &:focus-visible,
             &:is([aria-expanded="true"], [data-open], [data-menu-open="true"]) {
-                background: var(--retro-icon-well-bg);
+                background: var(--retro-engine-well-bg);
                 border-color: var(--retro-ink-border);
             }
             &:active {
@@ -481,7 +481,7 @@
             }
             & .engine-mark {
                 background: transparent;
-                color: #0B0C0E;
+                color: var(--foreground);
             }
         }
         &:is(:focus-within, :hover) .search-engine :is(.engine-icon, .engine-mark) {

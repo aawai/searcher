@@ -193,6 +193,10 @@
             background: var(--surface-l3);
             border: 1px solid var(--retro-ink-border);
             box-shadow: var(--retro-stage-shadow);
+            @media (prefers-reduced-motion: no-preference) {
+                transition-duration: 90ms;
+                transition-timing-function: var(--retro-ease-step);
+            }
             &::before {
                 content: "";
                 position: absolute;

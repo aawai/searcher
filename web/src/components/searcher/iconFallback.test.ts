@@ -1,7 +1,11 @@
 import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { oklchToSrgb } from "../../design-system/wallpaper-accent.ts";
-import { ICON_FALLBACK_HUES, iconFallback } from "./iconFallback.ts";
+import {
+    ICON_FALLBACK_HUES,
+    iconFallback,
+    iconFallbackPattern,
+} from "./iconFallback.ts";
 
 function linearChannel(value: number): number {
     const s = value / 255;
@@ -89,4 +93,31 @@ test("all curated Morandi fallback hues maintain WCAG AA >= 4.5:1 in both themes
             `hue ${hue} dark contrast ${darkRatio.toFixed(2)} below 4.5`,
         );
     }
+});
+
+test("iconFallbackPattern is domain-stable and distributes across 0..3", () => {
+    assertEquals(
+        iconFallbackPattern("https://Example.com/a"),
+        iconFallbackPattern("https://example.com/b"),
+    );
+    const seen = new Set<number>();
+    for (
+        const url of [
+            "https://github.com",
+            "https://linear.app",
+            "https://figma.com",
+            "https://notion.so",
+            "https://deno.com",
+            "https://stripe.com",
+            "https://developer.mozilla.org",
+            "https://raycast.com",
+            "https://vercel.com",
+            "https://cloudflare.com",
+        ]
+    ) {
+        const p = iconFallbackPattern(url);
+        assert(p === 0 || p === 1 || p === 2 || p === 3);
+        seen.add(p);
+    }
+    assertEquals(seen.size, 4);
 });

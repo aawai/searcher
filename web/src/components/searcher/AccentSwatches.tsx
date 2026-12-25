@@ -1,4 +1,5 @@
 import { ImageIcon } from "lucide-react";
+import { ChromeIcon } from "../ui/retro-pixel-icons.tsx";
 import {
     ACCENT_PREFERENCES,
     type AccentPreference,
@@ -54,7 +55,14 @@ export function AccentSwatches(
                         data-accent={id}
                         aria-hidden="true"
                     >
-                        {id === "wallpaper" && <ImageIcon />}
+                        {id === "wallpaper" && (
+                            <ChromeIcon
+                                name="image"
+                                fallback={ImageIcon}
+                                size="1em"
+                                aria-hidden="true"
+                            />
+                        )}
                     </span>
                 </RadioGroupItem>
             ))}

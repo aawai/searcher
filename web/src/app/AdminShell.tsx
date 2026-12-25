@@ -12,7 +12,10 @@ import {
     Users,
 } from "lucide-react";
 import { ActionGroup } from "../components/searcher/semantic.tsx";
-import { ChromeIcon } from "../components/ui/retro-pixel-icons.tsx";
+import {
+    type AnyRetroPixelIconName,
+    ChromeIcon,
+} from "../components/ui/retro-pixel-icons.tsx";
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import { type AdminTab, routes } from "./routes.ts";
 import { useAppState } from "./state.tsx";
@@ -21,13 +24,29 @@ import "./admin.css";
 const ADMIN_NAV_ITEMS: readonly {
     id: AdminTab;
     label: string;
+    pixelName: AnyRetroPixelIconName;
     icon: LucideIcon;
 }[] = [
-    { id: "overview", label: "概览", icon: LayoutDashboard },
-    { id: "users", label: "用户", icon: Users },
-    { id: "settings", label: "设置", icon: SlidersHorizontal },
-    { id: "audit", label: "审计", icon: FileClock },
-    { id: "backup", label: "备份", icon: HardDriveDownload },
+    {
+        id: "overview",
+        label: "概览",
+        pixelName: "layout-dashboard",
+        icon: LayoutDashboard,
+    },
+    { id: "users", label: "用户", pixelName: "users", icon: Users },
+    {
+        id: "settings",
+        label: "设置",
+        pixelName: "sliders",
+        icon: SlidersHorizontal,
+    },
+    { id: "audit", label: "审计", pixelName: "clock", icon: FileClock },
+    {
+        id: "backup",
+        label: "备份",
+        pixelName: "hard-drive-download",
+        icon: HardDriveDownload,
+    },
 ];
 
 export interface AdminPanelHeaderProps {
@@ -106,7 +125,12 @@ export function AdminShell({
                                 className="admin-brand-emblem inline-flex items-center justify-center shrink-0 w-[var(--control-compact-height)] h-[var(--control-compact-height)] rounded-[var(--control-radius)]"
                                 aria-hidden="true"
                             >
-                                <Shield size="1em" className="icon-md" />
+                                <ChromeIcon
+                                    name="shield"
+                                    fallback={Shield}
+                                    size="1em"
+                                    className="icon-md"
+                                />
                             </span>
                             <div className="admin-brand-text flex flex-col gap-[var(--space-half)] min-w-0">
                                 <h1 className="page-title admin-sidebar-title m-0 font-semibold text-[var(--foreground)]">
@@ -131,26 +155,30 @@ export function AdminShell({
                         data-nav="admin"
                         aria-label="管理后台主导航"
                     >
-                        {ADMIN_NAV_ITEMS.map(({ id, label, icon: Icon }) => (
-                            <Link
-                                key={id}
-                                to={routes.admin(id)}
-                                replace
-                                className="admin-nav-item ui-nav-item"
-                                aria-current={activeTab === id
-                                    ? "page"
-                                    : undefined}
-                            >
-                                <Icon
-                                    size="1em"
-                                    className="icon-md admin-nav-icon shrink-0"
-                                    aria-hidden="true"
-                                />
-                                <span className="admin-nav-label flex-1 min-w-0">
-                                    {label}
-                                </span>
-                            </Link>
-                        ))}
+                        {ADMIN_NAV_ITEMS.map(
+                            ({ id, label, pixelName, icon: Icon }) => (
+                                <Link
+                                    key={id}
+                                    to={routes.admin(id)}
+                                    replace
+                                    className="admin-nav-item ui-nav-item"
+                                    aria-current={activeTab === id
+                                        ? "page"
+                                        : undefined}
+                                >
+                                    <ChromeIcon
+                                        name={pixelName}
+                                        fallback={Icon}
+                                        size="1em"
+                                        className="icon-md admin-nav-icon shrink-0"
+                                        aria-hidden="true"
+                                    />
+                                    <span className="admin-nav-label flex-1 min-w-0">
+                                        {label}
+                                    </span>
+                                </Link>
+                            ),
+                        )}
                     </nav>
 
                     <div className="admin-sidebar-footer border-t border-[var(--border-subtle)] pt-3 mt-2">

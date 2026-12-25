@@ -12,6 +12,10 @@ import type { AuditLogDto, ThemeId } from "@shared/contracts.ts";
 import { SEARCH_ENGINES } from "@shared/engines.ts";
 import { routes } from "./routes.ts";
 import { THEME_LABELS } from "../design-system/theme.ts";
+import {
+    type AnyRetroPixelIconName,
+    ChromeIcon,
+} from "../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
     EmptyState,
@@ -88,19 +92,27 @@ function DrillLink({
             render={<Link to={to} replace={replace} />}
         >
             <span>{label}</span>
-            <ChevronRight size="1em" className="icon-sm" aria-hidden="true" />
+            <ChromeIcon
+                name="chevron-right"
+                fallback={ChevronRight}
+                size="1em"
+                className="icon-sm"
+                aria-hidden="true"
+            />
         </Button>
     );
 }
 
 function KpiCard({
     icon: Icon,
+    pixelName,
     iconTone,
     label,
     action,
     children,
 }: {
     icon: LucideIcon;
+    pixelName: AnyRetroPixelIconName;
     iconTone: "accent" | "neutral";
     label: string;
     action?: ReactNode;
@@ -115,7 +127,12 @@ function KpiCard({
                         data-tone={iconTone}
                         aria-hidden="true"
                     >
-                        <Icon size="1em" className="icon-sm" />
+                        <ChromeIcon
+                            name={pixelName}
+                            fallback={Icon}
+                            size="1em"
+                            className="icon-sm"
+                        />
                     </span>
                     <span className="admin-kpi-label font-medium text-[var(--muted)] whitespace-nowrap">{label}</span>
                 </div>
@@ -238,6 +255,7 @@ export function AdminOverview() {
             <div className="admin-kpi-grid grid gap-3 mb-5">
                 <KpiCard
                     icon={Users}
+                    pixelName="users"
                     iconTone="accent"
                     label="用户"
                     action={
@@ -276,7 +294,7 @@ export function AdminOverview() {
                     </div>
                 </KpiCard>
 
-                <KpiCard icon={Layers} iconTone="neutral" label="工作区内容">
+                <KpiCard icon={Layers} pixelName="layers" iconTone="neutral" label="工作区内容">
                     <div className="admin-kpi-metric flex items-baseline min-h-[2.125rem] min-w-0">
                         <div className="admin-kpi-dual flex items-baseline gap-3 min-w-0">
                             <div className="admin-kpi-dual-item inline-flex items-baseline gap-1 min-w-0">
@@ -312,6 +330,7 @@ export function AdminOverview() {
 
                 <KpiCard
                     icon={Sparkles}
+                    pixelName="sparkles"
                     iconTone="accent"
                     label="AI 服务"
                     action={
@@ -339,6 +358,7 @@ export function AdminOverview() {
 
                 <KpiCard
                     icon={FileClock}
+                    pixelName="clock"
                     iconTone="neutral"
                     label="审计日志"
                     action={

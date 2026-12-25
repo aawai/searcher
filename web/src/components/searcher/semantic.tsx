@@ -12,6 +12,7 @@ import { Card } from "../ui/card.tsx";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Search, X } from "lucide-react";
+import { ChromeIcon } from "../ui/retro-pixel-icons.tsx";
 import { Table, TableCaption } from "../ui/table.tsx";
 import { useWindowSurface } from "../ui/window-surface.tsx";
 import { usePresence } from "../ui/presence.ts";
@@ -536,7 +537,12 @@ function UndoToastLayer(
                     aria-label="关闭撤销提示"
                     onClick={onClose}
                 >
-                    <X size="1em" className="icon-md" />
+                    <ChromeIcon
+                        name="close"
+                        fallback={X}
+                        size="1em"
+                        className="icon-md"
+                    />
                 </Button>
             )}
         </div>
@@ -684,7 +690,9 @@ export function SearchField({
     };
     return (
         <div className={cn("search-field", wrapperClassName)}>
-            <Search
+            <ChromeIcon
+                name="search"
+                fallback={Search}
                 size="1em"
                 className="icon-md search-field-icon"
                 aria-hidden="true"
@@ -711,7 +719,13 @@ export function SearchField({
                     }}
                     aria-label={clearLabel}
                 >
-                    <X size="1em" className="icon-sm" aria-hidden="true" />
+                    <ChromeIcon
+                        name="close"
+                        fallback={X}
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
                 </Button>
             )}
         </div>

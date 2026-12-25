@@ -1,4 +1,5 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import {
     type CSSProperties,
     type JSX,
@@ -549,7 +550,9 @@ export function HomeMasthead({
             : 0;
     const showPeekChevron = isNarrow && effectiveCollapsed && !isGuest;
     const peekChevron = showPeekChevron && (
-        <ChevronDown
+        <ChromeIcon
+            name="chevron-down"
+            fallback={ChevronDown}
             size="1em"
             className="icon-sm home-masthead__peek-chevron shrink-0 inline-block align-middle text-[var(--muted)]"
             aria-hidden="true"
@@ -577,7 +580,13 @@ export function HomeMasthead({
             aria-expanded="true"
             onClick={() => toggleSideCollapsed(true)}
         >
-            <ChevronUp size="1em" className="icon-sm" aria-hidden="true" />
+            <ChromeIcon
+                name="chevron-up"
+                fallback={ChevronUp}
+                size="1em"
+                className="icon-sm"
+                aria-hidden="true"
+            />
         </Button>
     );
 
@@ -834,7 +843,9 @@ export function HomeMasthead({
                             )}
                         </span>
                     )}
-                    <ChevronDown
+                    <ChromeIcon
+                        name="chevron-down"
+                        fallback={ChevronDown}
                         size={14}
                         className="home-masthead__stamp-chevron shrink-0 ml-0.5 text-[var(--muted)]"
                         aria-hidden="true"
@@ -879,7 +890,9 @@ export function HomeMasthead({
                                                 className="home-masthead__stamp-toggle inline-flex items-center justify-center shrink-0"
                                                 aria-hidden="true"
                                             >
-                                                <ChevronDown
+                                                <ChromeIcon
+                                                    name="chevron-down"
+                                                    fallback={ChevronDown}
                                                     size="1em"
                                                     className="icon-sm"
                                                 />
@@ -977,7 +990,9 @@ export function HomeMasthead({
                                 setCollapsed(true);
                             }}
                         >
-                            <ChevronUp
+                            <ChromeIcon
+                                name="chevron-up"
+                                fallback={ChevronUp}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"

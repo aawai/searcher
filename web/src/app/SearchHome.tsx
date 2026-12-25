@@ -199,6 +199,7 @@ export function DesktopHost(
         user,
         authConfirmed,
         appearance,
+        resolvedTheme,
         resolvedScheme,
         effectiveWallpaper,
         wallpaperMastheadBands,
@@ -1398,11 +1399,28 @@ export function DesktopHost(
     const activeMastheadSource = effectiveWallpaper.hasImageOverlay
         ? effectiveWallpaper.source
         : "";
+    const retroPhotoDitherActive = appearance.visualStyle === "retro" &&
+        !resolvedTheme.highContrast &&
+        effectiveWallpaper.hasImageOverlay;
+    const retroCleanBand = retroPhotoDitherActive
+        ? {
+            lightness: resolvedScheme === "dark" ? 0.08 : 0.90,
+            spread: 0.04,
+        }
+        : null;
     const wallpaper = {
         source: activeMastheadSource,
-        mastheadBands: activeMastheadSource ? wallpaperMastheadBands : null,
-        topBand: activeMastheadSource ? wallpaperTopBand : null,
-        lightness: activeMastheadSource ? wallpaperLightness : null,
+        mastheadBands: activeMastheadSource
+            ? (retroCleanBand
+                ? { left: retroCleanBand, right: retroCleanBand }
+                : wallpaperMastheadBands)
+            : null,
+        topBand: activeMastheadSource
+            ? (retroCleanBand ?? wallpaperTopBand)
+            : null,
+        lightness: activeMastheadSource
+            ? (retroCleanBand ? retroCleanBand.lightness : wallpaperLightness)
+            : null,
         presentation: activeMastheadSource
             ? wallpaperPresentation(
                 activeMastheadSource,

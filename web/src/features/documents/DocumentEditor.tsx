@@ -78,6 +78,7 @@ import {
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
 import { PaneResizeHandle } from "../../components/searcher/PaneResizeHandle.tsx";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import {
     BookOpen,
     Check,
@@ -2864,7 +2865,7 @@ export function DocumentEditor({
                             label="大纲"
                             pressed={visibleOutline}
                             disabled={viewMode === "source"}
-                            icon={<BookOpen size="1em" className="icon-sm" />}
+                            icon={<ChromeIcon name="book-open" fallback={BookOpen} size="1em" className="icon-sm" />}
                             onClick={() => {
                                 if (narrow) {
                                     if (!outlineDrawerOpen) setPaperOpen(false);
@@ -2880,7 +2881,9 @@ export function DocumentEditor({
                             pressed={visibleAttachments}
                             icon={
                                 <span className="relative inline-flex items-center justify-center">
-                                    <Paperclip
+                                    <ChromeIcon
+                                        name="paperclip"
+                                        fallback={Paperclip}
                                         size="1em"
                                         className="icon-sm"
                                         aria-hidden="true"
@@ -2913,7 +2916,7 @@ export function DocumentEditor({
                         />
                         <EditorIconButton
                             label="历史版本"
-                            icon={<History size="1em" className="icon-sm" />}
+                            icon={<ChromeIcon name="clock" fallback={History} size="1em" className="icon-sm" />}
                             onClick={async () => {
                                 if (snapshot.saveStatus === "dirty") {
                                     await session.save("manual");
@@ -2938,7 +2941,9 @@ export function DocumentEditor({
                                         />
                                     }
                                 >
-                                    <MoreHorizontal
+                                    <ChromeIcon
+                                        name="more-horizontal"
+                                        fallback={MoreHorizontal}
                                         size="1em"
                                         className="icon-sm"
                                         aria-hidden="true"
@@ -2962,7 +2967,9 @@ export function DocumentEditor({
                                             });
                                         }}
                                     >
-                                        <Star
+                                        <ChromeIcon
+                                            name="star"
+                                            fallback={Star}
                                             className={`icon-sm${
                                                 snapshot.document.isFavorite
                                                     ? " documents-favorite-icon"
@@ -2987,7 +2994,9 @@ export function DocumentEditor({
                                         });
                                     }}
                                 >
-                                    <Pin
+                                    <ChromeIcon
+                                        name="pin"
+                                        fallback={Pin}
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
@@ -3013,7 +3022,9 @@ export function DocumentEditor({
                                             });
                                         }}
                                     >
-                                        <Terminal
+                                        <ChromeIcon
+                                            name="terminal"
+                                            fallback={Terminal}
                                             className="icon-sm"
                                             aria-hidden="true"
                                         />
@@ -3029,7 +3040,9 @@ export function DocumentEditor({
                                 <DropdownMenuItem
                                     onClick={() => void handleCopyMarkdown()}
                                 >
-                                    <CopyIcon
+                                    <ChromeIcon
+                                        name={copied ? "check" : "copy"}
+                                        fallback={CopyIcon}
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
@@ -3038,7 +3051,9 @@ export function DocumentEditor({
                                 <DropdownMenuItem
                                     onClick={handleExportMarkdown}
                                 >
-                                    <Download
+                                    <ChromeIcon
+                                        name="download"
+                                        fallback={Download}
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
@@ -3074,7 +3089,9 @@ export function DocumentEditor({
                                         setPaperOpen(true);
                                     }}
                                 >
-                                    <Settings
+                                    <ChromeIcon
+                                        name="settings"
+                                        fallback={Settings}
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
@@ -3093,7 +3110,9 @@ export function DocumentEditor({
                                                 setTrashOpen(true);
                                             }}
                                         >
-                                            <Trash2
+                                            <ChromeIcon
+                                                name="trash"
+                                                fallback={Trash2}
                                                 className="icon-sm"
                                                 aria-hidden="true"
                                             />
@@ -3161,7 +3180,7 @@ export function DocumentEditor({
                         label="隐藏工具栏"
                         pressed
                         className="document-toolbar-collapse"
-                        icon={<ChevronUp size="1em" className="icon-md" />}
+                        icon={<ChromeIcon name="chevron-up" fallback={ChevronUp} size="1em" className="icon-md" />}
                         onClick={toggleToolbar}
                     />
                 </div>
@@ -3367,7 +3386,9 @@ export function DocumentEditor({
                         role="status"
                     >
                         {snapshot.saveStatus === "saving" && (
-                            <RefreshCw
+                            <ChromeIcon
+                                name="refresh"
+                                fallback={RefreshCw}
                                 size="1em"
                                 className="icon-sm animate-spin"
                             />

@@ -11,6 +11,7 @@ import type {
     DocumentSummaryDto,
 } from "@shared/documents.ts";
 import { api } from "../../lib/api.ts";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import {
@@ -223,7 +224,9 @@ export function NoteMentionPicker({
                         />
                     }
                 >
-                    <AtSign
+                    <ChromeIcon
+                        name="at-sign"
+                        fallback={AtSign}
                         size="1em"
                         className="icon-md"
                         aria-hidden="true"

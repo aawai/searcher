@@ -137,7 +137,9 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
         return (
             <>
                 <Item data-ask-action="rename" onClick={handleStartRename}>
-                    <Pencil
+                    <ChromeIcon
+                        name="pencil"
+                        fallback={Pencil}
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"
@@ -150,7 +152,9 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
                     data-agent-confirm="删除该 AI 历史对话"
                     onClick={handleDelete}
                 >
-                    <Trash2
+                    <ChromeIcon
+                        name="trash"
+                        fallback={Trash2}
                         size="1em"
                         className="icon-sm"
                         aria-hidden="true"
@@ -394,7 +398,9 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                             onDrawerOpenChange(false);
                         }}
                     >
-                        <SquarePen
+                        <ChromeIcon
+                            name="square-pen"
+                            fallback={SquarePen}
                             size="1em"
                             className="ask-sidebar__new-icon icon-md"
                             aria-hidden="true"
