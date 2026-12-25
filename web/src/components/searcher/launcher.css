@@ -595,7 +595,17 @@
                 font-weight: 700;
             }
         }
-        .launcher-action-glyph {
+        .launcher-grid--library
+            .launcher-folder-item:not(.is-folder-drop-target)
+            .launcher-folder-surface {
+            box-shadow:
+                inset 0 0 0 1.5px var(--vivid-ink-border),
+                var(--vivid-shadow-sm);
+        }
+        :is(
+            .launcher-action-glyph,
+            .launcher-grid--library .launcher-action-cell .launcher-action-glyph
+        ) {
             border: 1.5px dashed var(--vivid-ink-border);
             border-radius: var(--radius-launcher-icon);
             background: var(--surface-solid);
@@ -606,19 +616,17 @@
                 transform: translate(-1px, -1px);
                 box-shadow: var(--vivid-shadow-hover-sm);
             }
+            .launcher-grid--library
+                .launcher-action-cell.webapp-icon:hover
+                .launcher-action-glyph {
+                border-color: var(--vivid-ink-border);
+                background: var(--surface-hover);
+            }
         }
         .webapp-icon:active .webapp-glyph:not(.launcher-action-glyph) {
             transform: translate(2px, 2px);
             box-shadow: none;
         }
-    }
-    [data-visual-style="vivid"][data-contrast="more"]
-        .launcher-grid--library
-        .launcher-folder-item
-        .launcher-folder-surface {
-        box-shadow:
-            inset 0 0 0 1.5px var(--border-control),
-            var(--vivid-shadow-sm);
     }
     [data-visual-style="vivid"]:not([data-contrast="more"]) {
         .webapp-glyph[data-fallback="true"][data-variant="default"] {

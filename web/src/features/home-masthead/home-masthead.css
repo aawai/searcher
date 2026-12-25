@@ -566,9 +566,9 @@
             letter-spacing: 0.04em;
         }
         .home-masthead__entry-title {
-            font-family: var(--font-vivid-display);
+            font-family: var(--font-sans);
             font-weight: 700;
-            letter-spacing: -0.02em;
+            letter-spacing: 0;
         }
         .home-masthead__section-head::after {
             height: 2px;
@@ -617,6 +617,9 @@
     }
     /* Vivid Gallery Exhibition Plaques over image wallpapers (pure canvas stays frameless). */
     [data-visual-style="vivid"]:not([data-contrast="more"]) {
+        .app-shell[data-home="true"][data-masthead-occluded="true"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] :is(.home-masthead__column:not(:hover):not(:focus-within), .home-masthead__stamp:not(:hover):not(:focus-visible)) {
+            opacity: 0;
+        }
         .home-masthead[data-mode="side"][data-wallpaper-image="true"] {
             .home-masthead__column {
                 --font-masthead-day-size: 5.5rem;

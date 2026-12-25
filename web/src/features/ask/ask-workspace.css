@@ -2084,6 +2084,16 @@
 
 @media (forced-colors: none) {
     /* Vivid Neo-Brutalist Ask chrome (orthogonal to high contrast). */
+    [data-visual-style="vivid"]:not([data-contrast="more"]) [data-slot="button"].ask-source-card {
+        border-color: var(--border-subtle);
+        background: var(--surface-solid);
+        @media (hover: hover) {
+            &:hover {
+                border-color: var(--vivid-ink-border);
+                background: var(--surface-hover);
+            }
+        }
+    }
     [data-visual-style="vivid"] {
         .window-frame[data-window-id="ai"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) {
             .ask-page-shell:not([data-host-narrow="true"]) .ask-workspace {

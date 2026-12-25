@@ -14,6 +14,7 @@ import {
     readFirstFrame,
     readFirstFrameOwner,
     readFirstFrameUser,
+    vividSecondaryForSeed,
     writeFirstFrame,
     writeFirstFrameOwner,
     writeFirstFrameUser,
@@ -185,6 +186,7 @@ test("First frame: applyStoredFirstFrame paints --wallpaper-accent* synchronousl
         hl: ["#7f0024", "#63001b", "#470011"],
         hd: ["#ffaeb5", "#ffd0d4", "#fff1f2"],
         a: ["#4f2030", "#1c2d4a"],
+        vs: ["#2563EB", "#FFFFFF"],
     };
 
     writeFirstFrameOwner(storage, "user-rose");
@@ -249,12 +251,28 @@ test("First frame: applyStoredFirstFrame paints --wallpaper-accent* synchronousl
             root.style.getPropertyValue("--wallpaper-ambient-secondary"),
             "#1c2d4a",
         );
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-vivid-secondary"),
+            "#2563EB",
+        );
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-vivid-secondary-ink"),
+            "#FFFFFF",
+        );
 
         // Clearing removes all inline --wallpaper-* overrides.
         applyFirstFrameWallpaperAccent(root, null);
         assertEquals(root.style.getPropertyValue("--wallpaper-accent"), "");
         assertEquals(
             root.style.getPropertyValue("--wallpaper-ambient-primary"),
+            "",
+        );
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-vivid-secondary"),
+            "",
+        );
+        assertEquals(
+            root.style.getPropertyValue("--wallpaper-vivid-secondary-ink"),
             "",
         );
 
@@ -292,6 +310,53 @@ test("First frame: applyStoredFirstFrame paints --wallpaper-accent* synchronousl
         );
         assertEquals(
             normalizeFirstFrameWallpaperAccent({ l: ["#ffffff"] }),
+            undefined,
+        );
+        assertEquals(vividSecondaryForSeed({ hue: 45, chroma: 0.16 }), [
+            "#2563EB",
+            "#FFFFFF",
+        ]);
+        assertEquals(vividSecondaryForSeed({ hue: 95, chroma: 0.12 }), [
+            "#2563EB",
+            "#FFFFFF",
+        ]);
+        assertEquals(vividSecondaryForSeed({ hue: -315, chroma: 0.16 }), [
+            "#2563EB",
+            "#FFFFFF",
+        ]);
+        assertEquals(vividSecondaryForSeed({ hue: 405, chroma: 0.16 }), [
+            "#2563EB",
+            "#FFFFFF",
+        ]);
+        assertEquals(vividSecondaryForSeed({ hue: 240, chroma: 0.16 }), [
+            "#F59E0B",
+            "#18181B",
+        ]);
+        assertEquals(vividSecondaryForSeed({ hue: 45, chroma: 0 }), [
+            "#F59E0B",
+            "#18181B",
+        ]);
+        // End-to-end: warm orange wallpaper derives cobalt blue secondary drum via compactWallpaperAccent.
+        const orangeDerived = deriveWallpaperAccent({
+            width: 4,
+            height: 4,
+            data: new Uint8ClampedArray(
+                Array.from({ length: 16 }, () => [234, 120, 32, 255]).flat(),
+            ),
+        });
+        assertEquals(compactWallpaperAccent(orangeDerived)?.vs, [
+            "#2563EB",
+            "#FFFFFF",
+        ]);
+        // Invalid vs payload is safely ignored while keeping valid base accent slots.
+        assertEquals(
+            normalizeFirstFrameWallpaperAccent({
+                l: sample.l,
+                d: sample.d,
+                hl: sample.hl,
+                hd: sample.hd,
+                vs: ["not-a-hex", "#FFFFFF"],
+            })?.vs,
             undefined,
         );
     } finally {

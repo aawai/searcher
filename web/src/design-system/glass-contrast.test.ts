@@ -1319,11 +1319,25 @@ test("retro and high-contrast folder surfaces avoid IACVT box-shadow, keep 0px p
         "launcher.css must not combine var(--icon-plate-shadow) inside HC library folder rules",
     );
     assert(
-        /\[data-visual-style="vivid"\]\[data-contrast="more"\]\s+\.launcher-grid--library\s+\.launcher-folder-item\s+\.launcher-folder-surface\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px var\(--border-control\),\s*var\(--vivid-shadow-sm\);/.test(
+        /\[data-visual-style="vivid"\]\s*\{[\s\S]*?\.launcher-grid--library\s+\.launcher-folder-item:not\(\.is-folder-drop-target\)\s+\.launcher-folder-surface\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px var\(--vivid-ink-border\),\s*var\(--vivid-shadow-sm\);/.test(
             launcherCss,
         ),
-        "launcher.css must preserve vivid high-contrast hard offset shadow on library folders",
+        "launcher.css must preserve vivid hard offset shadow on non-drop-target library folders (including HC)",
     );
+    for (const scheme of SCHEMES) {
+        const vividHcTokens = cascadeVisualTheme("vivid", scheme, "blue", true);
+        assert(
+            resolveToken(vividHcTokens, "--vivid-ink-border") ===
+                resolveToken(vividHcTokens, "--border-control"),
+            `vivid/${scheme}/hc --vivid-ink-border must equal --border-control`,
+        );
+        assert(
+            /^2px 2px 0\s/.test(
+                resolveToken(vividHcTokens, "--vivid-shadow-sm"),
+            ),
+            `vivid/${scheme}/hc --vivid-shadow-sm must preserve 2px hard offset shadow`,
+        );
+    }
     assert(
         /\[data-visual-style="retro"\]\s*\{[\s\S]*?\.launcher-folder-surface,\s*\.launcher-folder-item--large\s+\.launcher-folder-surface,\s*\.launcher-grid--library\s+\.launcher-folder-surface\s*\{[^}]*corner-shape:\s*round;[^}]*border-radius:\s*0;[^}]*background:\s*var\(--surface-soft\);[^}]*border:\s*1px solid var\(--retro-ink-border\);[^}]*box-shadow:\s*none;/.test(
             launcherCss,
@@ -1415,4 +1429,68 @@ test("retro and high-contrast folder surfaces avoid IACVT box-shadow, keep 0px p
             );
         }
     }
+});
+
+test("vivid gallery matte framing links dock insets, keeps preview search framed, and styles library folders/actions", async () => {
+    const wallpaperCss = await readFile(
+        new URL("../components/wallpaper/wallpaper.css", import.meta.url),
+        "utf8",
+    );
+    assert(
+        /calc\(var\(--dock-inset-bottom,\s*0px\)\s*\+\s*12px\)/.test(
+            wallpaperCss,
+        ) &&
+            /calc\(var\(--dock-inset-left,\s*0px\)\s*\+\s*12px\)/.test(
+                wallpaperCss,
+            ) &&
+            /calc\(var\(--dock-inset-right,\s*0px\)\s*\+\s*12px\)/.test(
+                wallpaperCss,
+            ),
+        "vivid gallery matte must expand margins using --dock-inset-* so the dock sits on matte paper",
+    );
+    assert(
+        /calc\(var\(--dock-inset-bottom,\s*0px\)\s*\+\s*10px\)/.test(
+            wallpaperCss,
+        ),
+        "vivid mobile gallery matte must reserve space for bottom dock",
+    );
+    assert(
+        /\[data-visual-style="vivid"\]\s+\.wallpaper-stage\s+\.wallpaper-stage-context-preview\s+\.wallpaper-stage-context-preview__search-bar\s*\{[^}]*border:\s*1\.5px\s+solid\s+var\(--vivid-ink-border\)/.test(
+            wallpaperCss,
+        ),
+        "vivid settings wallpaper preview search bar must keep a solid 1.5px ink border",
+    );
+    assert(
+        /\[data-backdrop-polarity="light"\]\s+\.wallpaper-surface__image\s*\{[^}]*brightness\(0\.60\)/.test(
+            wallpaperCss,
+        ),
+        "vivid dark mode high-key light wallpaper must gently dim to brightness(0.60)",
+    );
+    assert(
+        /\.launcher-grid--library\s+\.launcher-folder-item:not\(\.is-folder-drop-target\)\s+\.launcher-folder-surface\s*\{[^}]*inset\s+0\s+0\s+0\s+1\.5px\s+var\(--vivid-ink-border\)/.test(
+            launcherCss,
+        ),
+        "vivid library folder tiles must use a 1.5px solid ink border",
+    );
+    assert(
+        /\.launcher-grid--library\s+\.launcher-action-cell\s+\.launcher-action-glyph[\s\S]*?border:\s*1\.5px\s+dashed\s+var\(--vivid-ink-border\)/.test(
+            launcherCss,
+        ),
+        "vivid library add tile must match library specificity for 1.5px dashed ink border",
+    );
+    assert(
+        /\.launcher-grid--library\s+\.launcher-action-cell\.webapp-icon:hover\s+\.launcher-action-glyph/.test(
+            launcherCss,
+        ),
+        "vivid library add tile hover must use compound selector .launcher-action-cell.webapp-icon:hover",
+    );
+    assert(
+        wallpaperCss.includes(
+            '[data-theme="dark"]:not([data-contrast="more"]):not([data-visual-style="vivid"]) .wallpaper-stage[data-wallpaper-polarity="light"] .wallpaper-stage-context-preview__search-bar',
+        ) &&
+            wallpaperCss.includes(
+                ':root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-visual-style="vivid"]) .wallpaper-stage[data-wallpaper-polarity="dark"] .wallpaper-stage-context-preview__search-bar',
+            ),
+        "polarity preview search-bar overrides must exclude vivid so --vivid-canvas-shadow-md wins",
+    );
 });
