@@ -682,8 +682,16 @@
                 position: absolute;
                 inset: 3px;
                 background:
-                    linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) left top / 2px 2px no-repeat,
-                    linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) right bottom / 2px 2px no-repeat;
+                    linear-gradient(
+                            var(--retro-ink-border),
+                            var(--retro-ink-border)
+                        )
+                        left top / 2px 2px no-repeat,
+                    linear-gradient(
+                            var(--retro-ink-border),
+                            var(--retro-ink-border)
+                        )
+                        right bottom / 2px 2px no-repeat;
                 pointer-events: none;
             }
         }

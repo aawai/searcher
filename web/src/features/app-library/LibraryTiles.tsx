@@ -114,7 +114,13 @@ export function LibraryBlankMenuItems({
     return (
         <>
             <Item disabled={managing} onClick={onCreateFolder}>
-                <ChromeIcon name="folder-plus" fallback={FolderPlus} size="1em" className="icon-sm" aria-hidden="true" />
+                <ChromeIcon
+                    name="folder-plus"
+                    fallback={FolderPlus}
+                    size="1em"
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
                 <span>新建文件夹</span>
             </Item>
             <Item
@@ -316,7 +322,13 @@ export function FolderManageMenuItems({
     return (
         <>
             <Item onClick={() => onRename(group)}>
-                <ChromeIcon name="pencil" fallback={Pencil} size="1em" className="icon-sm" aria-hidden="true" />
+                <ChromeIcon
+                    name="pencil"
+                    fallback={Pencil}
+                    size="1em"
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
                 <span>重命名</span>
             </Item>
             <Item
@@ -333,7 +345,13 @@ export function FolderManageMenuItems({
             </Item>
             {deleteSeparator && <Separator />}
             <Item variant="destructive" onClick={() => onDelete(group)}>
-                <ChromeIcon name="trash" fallback={Trash2} size="1em" className="icon-sm" aria-hidden="true" />
+                <ChromeIcon
+                    name="trash"
+                    fallback={Trash2}
+                    size="1em"
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
                 <span>{deleteLabel}</span>
             </Item>
         </>
