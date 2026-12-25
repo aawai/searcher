@@ -1,5 +1,5 @@
 import type { Context, Next } from "hono";
-import { getConnInfo } from "hono/deno";
+import { getConnInfo } from "@hono/deno";
 import { failResponse } from "@internal/hono/middleware/response.ts";
 import { resolveBodyPolicy } from "@internal/hono/body-policy.ts";
 

@@ -13,9 +13,9 @@ import { AdminPanelHeader } from "../../app/AdminShell.tsx";
 import { errorMessage } from "../../app/state.tsx";
 import { api, json } from "../../lib/api.ts";
 import { UserAvatar } from "../../components/searcher/UserAvatar.tsx";
+import { Pagination } from "../../components/searcher/Pagination.tsx";
 import {
     ManagementTable,
-    Pagination,
     SearchField,
     StatusBanner,
     WorkspaceToolbar,

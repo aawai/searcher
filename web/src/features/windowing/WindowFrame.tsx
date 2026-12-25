@@ -556,7 +556,15 @@ export function WindowFrame(
             }
             if (!node.contains(document.activeElement)) {
                 const landing = titlebar.current ?? node;
-                focusElement(landing, wantsVisibleFocus);
+                // Chromium 161 locks `:focus-visible` to false after
+                // `focus({ focusVisible: false })` even across later key
+                // presses. For the titlebar, `data-focus-origin="restore"`
+                // keeps programmatic focus ringless until keydown without
+                // suppressing native `:focus-visible`.
+                focusElement(
+                    landing,
+                    landing === titlebar.current || wantsVisibleFocus,
+                );
                 // Without keyboard input leading here, keep this programmatic
                 // focus ringless until a key press (T8).
                 if (landing === titlebar.current) {

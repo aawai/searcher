@@ -8,11 +8,11 @@ import { Input } from "../ui/input.tsx";
 import { Switch } from "../ui/switch.tsx";
 import { ThemeToggle } from "./AppearancePicker.tsx";
 import { ThemeCelestialIcon } from "./ThemeCelestialIcon.tsx";
+import { SecretInput } from "./SecretInput.tsx";
 import {
     EmptyState,
     FormField,
     SearchField,
-    SecretInput,
 } from "./semantic.tsx";
 
 function assertHtml(

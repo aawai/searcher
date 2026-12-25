@@ -103,6 +103,14 @@ async function dragAndExpectPost(
     const pending = waitForPost(page, pathname);
     await startDrag(page, source);
     await hoverDrop(page, target, fraction);
+    const kind = await target.getAttribute("data-kind");
+    const expectedZone = kind === "notebook"
+        ? fraction < 0.25 ? "before" : fraction > 0.75 ? "after" : "inside"
+        : fraction < 0.5
+        ? "before"
+        : "after";
+    await target.and(page.locator(`[data-drop-zone="${expectedZone}"]`))
+        .waitFor();
     await page.mouse.up();
     const res = await pending;
     assert(res.ok());

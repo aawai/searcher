@@ -102,11 +102,18 @@ Deno.test("pwa: installs without errors and opens the cached shell offline", asy
     page.on("pageerror", (error) => errors.push(error.message));
 
     const cdp = await context.newCDPSession(page);
-    assertEquals((await cdp.send("Page.getAppManifest")).errors, []);
-    assertEquals(
-        (await cdp.send("Page.getInstallabilityErrors")).installabilityErrors,
-        [],
-    );
+    try {
+        assertEquals((await cdp.send("Page.getAppManifest")).errors, []);
+        assertEquals(
+            (await cdp.send("Page.getInstallabilityErrors"))
+                .installabilityErrors,
+            [],
+        );
+    } finally {
+        // Detach before offline reload: keeping an extra CDP session attached in
+        // Chromium 161 resets navigator.onLine to true after SW-served reload.
+        await cdp.detach();
+    }
     const cached = await page.evaluate(async () => {
         const urls: string[] = [];
         for (const name of await caches.keys()) {

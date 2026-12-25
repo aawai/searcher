@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { parseICO } from "icojs";
+import { decodeIco } from "icojs";
 import type { IconPresentationMeta } from "@shared/webapp-icon-presentation.ts";
 
 export const ICON_OUTPUT_SIZE = 160;
@@ -447,7 +447,7 @@ export async function normalizeIcon(
     const isSvg = contentType === "image/svg+xml";
 
     if (contentType === "image/x-icon") {
-        const images = await parseICO(
+        const images = await decodeIco(
             new Uint8Array(bytes).buffer,
             "image/png",
         );

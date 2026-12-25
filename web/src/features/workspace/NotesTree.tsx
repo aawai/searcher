@@ -136,14 +136,12 @@ export function NotesTree({
         return () => globalThis.clearTimeout(timer);
     }, [target?.id, target?.expanded, dragId]);
 
-    const updateDrop = (event: DragMoveEvent) => {
+    const computeDrop = (
+        event: Pick<DragMoveEvent, "active" | "over" | "delta">,
+    ) => {
         const active = entries.find((entry) => entry.id === event.active.id);
         const over = entries.find((entry) => entry.id === event.over?.id);
-        if (!active || !over || !event.over) {
-            dropRef.current = null;
-            setDrop(null);
-            return;
-        }
+        if (!active || !over || !event.over) return null;
         const rect = event.over.rect;
         const fraction = (originY.current + event.delta.y - rect.top) /
             rect.height;
@@ -153,12 +151,20 @@ export function NotesTree({
             ? "before"
             : "after";
         const result = resolveDrop(active, over, zone);
-        const next = {
+        return {
             id: over.id,
             zone,
             valid: result.valid,
             ...(!result.valid ? { reason: result.reason } : {}),
         };
+    };
+    const updateDrop = (event: DragMoveEvent) => {
+        const next = computeDrop(event);
+        if (!next) {
+            dropRef.current = null;
+            setDrop(null);
+            return;
+        }
         dropRef.current = next;
         setDrop((previous) =>
             previous?.id === next.id && previous.zone === next.zone &&
@@ -240,9 +246,14 @@ export function NotesTree({
             onDragMove={updateDrop}
             onDragOver={updateDrop}
             onDragCancel={resetDrag}
-            onDragEnd={({ active }) => {
-                const current = dropRef.current;
-                const dragged = entries.find((entry) => entry.id === active.id);
+            onDragEnd={(event) => {
+                const fallback = dropRef.current;
+                const current = event.over && fallback?.id === event.over.id
+                    ? computeDrop(event)
+                    : fallback;
+                const dragged = entries.find((entry) =>
+                    entry.id === event.active.id
+                );
                 const destination = entries.find((entry) =>
                     entry.id === current?.id
                 );

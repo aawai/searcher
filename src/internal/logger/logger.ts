@@ -72,7 +72,13 @@ export function createLogger(options: Options = { output: "console" }): Logger {
         if (rotate.path?.startsWith("file:")) {
             rotate.path = fromFileUrl(rotate.path);
         }
-        const stream = createStream(options.filename, rotate);
+        const { rotate: rotateCount, ...standardRotate } = rotate;
+        const stream = rotateCount !== undefined
+            ? createStream(options.filename, {
+                ...standardRotate,
+                rotate: rotateCount,
+            })
+            : createStream(options.filename, standardRotate);
         fileStreams.add(stream);
         streams.push(stream);
     }

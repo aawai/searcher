@@ -121,8 +121,8 @@ function DropdownMenuItem({
             closeOnSelect={closeOnSelect ?? closeOnClick}
             className={cn("menu-item", className)}
             onClick={onClick}
-            onSelect={(event) => {
-                onSelect?.(event);
+            onSelect={(event, details) => {
+                onSelect?.(event, details);
                 // ui-sdk MenuItem fires onSelect (not onClick) on keyboard Enter/Space.
                 if (onClick && event.type !== "click") {
                     const synthetic = {

@@ -22,10 +22,10 @@ import {
     SelectTrigger,
     SelectValue,
 } from "../../components/ui/select.tsx";
+import { SecretInput } from "../../components/searcher/SecretInput.tsx";
 import {
     FormField,
     FormFields,
-    SecretInput,
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
 import { DISCOVERY_MODE_ITEMS } from "./ai-settings-helpers.ts";

@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { Stream } from "openai/streaming";
 import type { SourceCitation } from "./types.ts";
 
 // Searcher 的文本聊天边界；SDK 类型仅存在于 adapter 内部。
@@ -142,6 +143,16 @@ interface ExtractedToolCallDelta {
     function?: { name?: string; arguments?: string };
 }
 
+function extractChunkContent(chunk: unknown): string | undefined {
+    if (!isRecord(chunk) || !Array.isArray(chunk.choices)) return undefined;
+    const choice0 = chunk.choices[0];
+    if (!isRecord(choice0) || !isRecord(choice0.delta)) return undefined;
+    return typeof choice0.delta.content === "string" &&
+            choice0.delta.content.length > 0
+        ? choice0.delta.content
+        : undefined;
+}
+
 function extractChunkToolCalls(
     chunk: unknown,
 ): ExtractedToolCallDelta[] | undefined {
@@ -170,56 +181,75 @@ export async function* streamOpenAIChat(
     >();
 
     try {
-        const stream = await client.chat.completions.create(
+        // Bypass openai@7.82.1 normalizeChatCompletionChunk(), which throws on
+        // null entries inside `choices` emitted by some compatible providers.
+        const rawResponse = await client.chat.completions.create(
             {
                 ...request,
                 stream: true,
                 stream_options: { include_usage: true },
             } as unknown as OpenAI.Chat.ChatCompletionCreateParamsStreaming,
             { signal, headers: { Accept: "text/event-stream" } },
-        );
+        ).asResponse();
         streaming = true;
-        for await (const chunk of stream) {
-            if (signal?.aborted) {
-                yield { type: "error", error: "请求已中断" };
-                return;
-            }
-
-            // Capture usage if provider returned it in chunk
-            const chunkUsage = extractChunkUsage(chunk);
-            if (chunkUsage) {
-                if (chunkUsage.promptTokens !== undefined) {
-                    inputTokens = chunkUsage.promptTokens;
+        const streamController = new AbortController();
+        const abortStream = () => streamController.abort();
+        if (signal?.aborted) {
+            streamController.abort();
+        } else {
+            signal?.addEventListener("abort", abortStream, { once: true });
+        }
+        const stream = Stream.fromSSEResponse<unknown>(
+            rawResponse,
+            streamController,
+        );
+        try {
+            for await (const chunk of stream) {
+                if (signal?.aborted) {
+                    yield { type: "error", error: "请求已中断" };
+                    return;
                 }
-                if (chunkUsage.completionTokens !== undefined) {
-                    outputTokens = chunkUsage.completionTokens;
-                }
-            }
 
-            // Handle delta text content
-            const content = chunk?.choices?.[0]?.delta?.content;
-            if (typeof content === "string" && content.length > 0) {
-                yield { type: "token", token: content };
-            }
-
-            // Handle delta tool calls
-            const rawToolCalls = extractChunkToolCalls(chunk);
-            if (rawToolCalls) {
-                for (const tc of rawToolCalls) {
-                    const idx = typeof tc.index === "number" ? tc.index : 0;
-                    const existing = accumulatedToolCalls.get(idx) ?? {
-                        id: "",
-                        name: "",
-                        arguments: "",
-                    };
-                    if (tc.id) existing.id += tc.id;
-                    if (tc.function?.name) existing.name += tc.function.name;
-                    if (tc.function?.arguments) {
-                        existing.arguments += tc.function.arguments;
+                // Capture usage if provider returned it in chunk
+                const chunkUsage = extractChunkUsage(chunk);
+                if (chunkUsage) {
+                    if (chunkUsage.promptTokens !== undefined) {
+                        inputTokens = chunkUsage.promptTokens;
                     }
-                    accumulatedToolCalls.set(idx, existing);
+                    if (chunkUsage.completionTokens !== undefined) {
+                        outputTokens = chunkUsage.completionTokens;
+                    }
+                }
+
+                // Handle delta text content
+                const content = extractChunkContent(chunk);
+                if (content !== undefined) {
+                    yield { type: "token", token: content };
+                }
+
+                // Handle delta tool calls
+                const rawToolCalls = extractChunkToolCalls(chunk);
+                if (rawToolCalls) {
+                    for (const tc of rawToolCalls) {
+                        const idx = typeof tc.index === "number" ? tc.index : 0;
+                        const existing = accumulatedToolCalls.get(idx) ?? {
+                            id: "",
+                            name: "",
+                            arguments: "",
+                        };
+                        if (tc.id) existing.id += tc.id;
+                        if (tc.function?.name) {
+                            existing.name += tc.function.name;
+                        }
+                        if (tc.function?.arguments) {
+                            existing.arguments += tc.function.arguments;
+                        }
+                        accumulatedToolCalls.set(idx, existing);
+                    }
                 }
             }
+        } finally {
+            signal?.removeEventListener("abort", abortStream);
         }
 
         if (signal?.aborted) {

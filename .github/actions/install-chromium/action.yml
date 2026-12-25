@@ -5,7 +5,7 @@ inputs:
     playwright-version:
         description: Playwright version used to install Chromium
         required: false
-        default: "1.56.1"
+        default: "1.66.1"
     attempts:
         description: Maximum number of install attempts
         required: false

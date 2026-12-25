@@ -10,10 +10,10 @@ import {
     DialogPortal,
     DialogTitle,
 } from "../../components/ui/dialog.tsx";
+import { SecretInput } from "../../components/searcher/SecretInput.tsx";
 import {
     FormField,
     FormFields,
-    SecretInput,
     SettingsGroup,
     SettingsRow,
     StatusBanner,

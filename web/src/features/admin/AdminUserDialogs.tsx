@@ -21,10 +21,10 @@ import { errorMessage } from "../../app/state.tsx";
 import { ConfirmAlertDialog, useLastDefined } from "../../app/shared-ui.tsx";
 import { api, json } from "../../lib/api.ts";
 import { UserAvatar } from "../../components/searcher/UserAvatar.tsx";
+import { SecretInput } from "../../components/searcher/SecretInput.tsx";
 import {
     FormField,
     FormFields,
-    SecretInput,
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
 import {

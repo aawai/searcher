@@ -24,7 +24,7 @@ Deno.test("Phase 5 agent-ready: snapshot labels, act across migrated controls, s
     withUi(async ({ document, host, render, query }, ui) => {
         const [{ createAgent }, { SecretInput }] = await Promise.all([
             import("@ui-sdk/react/agent"),
-            import("../searcher/semantic.tsx"),
+            import("../searcher/SecretInput.tsx"),
         ]);
 
         let approveConfirm = false;

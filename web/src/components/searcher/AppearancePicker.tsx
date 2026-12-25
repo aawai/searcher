@@ -14,7 +14,7 @@ import {
     toggleThemeScheme,
 } from "../../design-system/theme.ts";
 import { runThemeIrisTransition } from "../../design-system/theme-transition.ts";
-import { accentLabel } from "./AccentSwatches.tsx";
+import { accentLabel } from "./accent-label.ts";
 import type { AppearancePickerBodyProps } from "./AppearancePickerBody.tsx";
 import { ThemeCelestialIcon } from "./ThemeCelestialIcon.tsx";
 import { Button } from "../ui/button.tsx";

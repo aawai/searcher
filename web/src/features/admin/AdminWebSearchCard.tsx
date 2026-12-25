@@ -27,10 +27,10 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
+import { SecretInput } from "../../components/searcher/SecretInput.tsx";
 import {
     FormField,
     FormFields,
-    SecretInput,
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
 import {
