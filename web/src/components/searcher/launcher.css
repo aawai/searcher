@@ -680,7 +680,10 @@
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .webapp-glyph {
             corner-shape: round;
-            border-radius: var(--radius-launcher-icon, var(--radius-dock-glyph));
+            border-radius: var(
+                --radius-launcher-icon,
+                var(--radius-dock-glyph)
+            );
             box-shadow: var(--icon-plate-edge), var(--icon-plate-shadow);
             transition:
                 box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
