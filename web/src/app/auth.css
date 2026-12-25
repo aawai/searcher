@@ -100,10 +100,9 @@
             background-repeat: no-repeat;
         }
         .auth-brand-mark {
-            font-family: var(--font-retro-dot-display);
-            font-size: 22px;
-            font-weight: 900;
-            font-variation-settings: "ROND" 0, "wght" 900;
+            font-family: var(--font-retro-display);
+            font-size: 24px;
+            font-weight: 400;
             font-synthesis-weight: none;
         }
         .auth-brand-name {

@@ -457,11 +457,10 @@
             min-height: 2.375rem;
         }
         :is(.admin-kpi-value, .admin-kpi-dual-value) {
-            font-family: var(--font-retro-dot-display);
+            font-family: var(--font-retro-numeric);
             font-size: 36px;
             line-height: 1.05;
-            font-weight: 900;
-            font-variation-settings: "ROND" 0, "wght" 900;
+            font-weight: 400;
             font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }

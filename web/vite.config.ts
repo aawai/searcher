@@ -87,9 +87,6 @@ const SPACE_GROTESK_LATIN_WGHT_BLOCK =
 const NEWSREADER_LATIN_WGHT_BLOCK =
     /@font-face\s*\{[^}]*newsreader-latin-wght-normal\.woff2[^}]*\}/;
 
-const DOTO_LATIN_FULL_BLOCK =
-    /@font-face\s*\{[^}]*doto-latin-full-normal\.woff2[^}]*\}/;
-
 /**
  * Fontsource lists every slice as WOFF2 plus a WOFF fallback. Every browser
  * the app supports loads WOFF2, so the fallbacks would only add unused files
@@ -152,22 +149,6 @@ function woff2OnlyFontsPlugin(): Plugin {
                     .replace(
                         /\}/,
                         `  size-adjust: 103%;\n  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
-                    );
-            } else if (
-                /@fontsource-variable\/doto\/full\.css(?:\?|$)/.test(id)
-            ) {
-                const match = next.match(DOTO_LATIN_FULL_BLOCK);
-                if (!match) {
-                    throw new Error(
-                        "Expected doto-latin-full-normal @font-face block in @fontsource-variable/doto/full.css",
-                    );
-                }
-                next = match[0]
-                    .replace(/format\(['"]woff2-variations['"]\)/g, "format('woff2')")
-                    .replace(/unicode-range:[^;]+;/, "")
-                    .replace(
-                        /\}/,
-                        `  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
                     );
             }
             return { code: next, map: null };
