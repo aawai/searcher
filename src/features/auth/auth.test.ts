@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import sharp from "sharp";

@@ -1,5 +1,5 @@
 // src/features/search/search.route.ts
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import {
     jsonFields,
     queryFields,

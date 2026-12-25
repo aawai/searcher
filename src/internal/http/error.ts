@@ -1,6 +1,6 @@
-import { STATUS_CODE, STATUS_TEXT } from "@std/http";
-export { STATUS_CODE, STATUS_TEXT } from "@std/http";
-// 默认导出deno标准库的状态码 与文本
+import { STATUS_CODE, STATUS_TEXT } from "@std/http/status";
+export { STATUS_CODE, STATUS_TEXT } from "@std/http/status";
+// 重新导出 @std/http/status 的状态码与文本
 
 type Code = keyof typeof STATUS_TEXT;
 

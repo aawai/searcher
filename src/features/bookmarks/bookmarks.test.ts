@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import { type TestAppContext, withTestApp } from "../../testing/helpers.ts";
 import type { WebAppDto, WebAppGroupDto } from "./service.ts";
 

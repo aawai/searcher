@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import {
     jsonFields,
     param,

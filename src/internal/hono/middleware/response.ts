@@ -1,4 +1,4 @@
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import type { Context, Next } from "hono";
 import type {
     ClientErrorStatusCode,

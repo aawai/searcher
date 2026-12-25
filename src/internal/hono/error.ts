@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { HTTPException as HonoHTTPException } from "hono/http-exception";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import { logger } from "@logger";
 import { HttpException } from "@internal/http/error.ts";
 import {

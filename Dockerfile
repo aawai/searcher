@@ -11,7 +11,8 @@ COPY src ./src
 COPY web ./web
 COPY scripts/build-server.ts ./scripts/build-server.ts
 
-RUN pnpm run build
+RUN pnpm run build \
+    && rm -f /app/web/dist/bundle-report.json /app/web/dist/manifest.json /app/dist/*.js.map
 
 
 FROM node:26-alpine AS runtime-deps

@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import { assertEquals, assertNotEquals } from "@std/assert";
-import { STATUS_CODE } from "@std/http";
+import { STATUS_CODE } from "@std/http/status";
 import { eq } from "drizzle-orm";
 import type { AdminUserDto, AuditLogDto } from "@shared/contracts.ts";
 import { preferences, users } from "../../db/schema.ts";
