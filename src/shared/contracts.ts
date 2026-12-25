@@ -1,7 +1,5 @@
 export * from "./wallpaper.ts";
 export * from "./dock.ts";
-export * from "./avatar.ts";
-export * from "./icon-prompts.ts";
 import type { DockPreferences } from "./dock.ts";
 import type { IconGenerationPreferences } from "./icon-prompts.ts";
 import type { WallpaperPresentation } from "./wallpaper-presentation.ts";

@@ -9,20 +9,22 @@ import {
     normalizeDockPreferences,
 } from "@shared/dock.ts";
 import {
+    type CustomIconStylePreset,
+    type IconGenerationPreferences,
+    normalizeIconGenerationPreferences,
+} from "@shared/icon-prompts.ts";
+import {
     type AiGenerationDefaultsDto,
     type AskToolsPreference,
-    type CustomIconStylePreset,
     DEFAULT_ACCENT,
     DEFAULT_BOTANICAL_SCENE,
     DEFAULT_DARK_WALLPAPER_MODE,
     DEFAULT_GLASS_INTENSITY,
     DEFAULT_TAB_ICON,
     DEFAULT_VISUAL_STYLE,
-    type IconGenerationPreferences,
     normalizeBotanicalSpecies,
     normalizeDarkWallpaperMode,
     normalizeGlassIntensity,
-    normalizeIconGenerationPreferences,
     normalizeTabIcon,
     normalizeVisualStyle,
     normalizeWallpaperCompositions,

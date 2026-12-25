@@ -1,7 +1,7 @@
 import { bufferToHex } from "@internal/tool/encoding.ts";
 import { CryptoVault } from "@internal/crypto/vault.ts";
+import { avatarDisplayUrl } from "@shared/avatar.ts";
 import {
-    avatarDisplayUrl,
     DEFAULT_BOTANICAL_SCENE,
     type RegistrationInitialPreferences,
     type UserDto,

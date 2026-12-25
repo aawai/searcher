@@ -9,11 +9,11 @@ import { sessions, userAvatars, users } from "../../db/schema.ts";
 import { getClientIp, InMemoryRateLimiter } from "./security.ts";
 import { resolveOptionalSessionUser } from "./middleware.ts";
 import { SystemSettingsStore } from "../system/settings-store.ts";
+import { avatarDisplayUrl } from "@shared/avatar.ts";
 import {
     ACCENT_PREFERENCES,
     AUTH_CREDENTIAL_RULES,
     AUTH_USERNAME_PATTERN,
-    avatarDisplayUrl,
     BOTANICAL_SPECIES,
     DARK_WALLPAPER_MODES,
     GLASS_INTENSITIES,
