@@ -441,7 +441,7 @@
         & > .documents-editor-pane {
             margin: 0;
             border: 0;
-            border-inline-start: 2px solid var(--border-subtle);
+            border-inline-start: 1px solid var(--border-subtle);
             border-radius: 0;
             box-shadow: none;
         }

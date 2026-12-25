@@ -8,6 +8,7 @@ import {
     useState,
 } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import type {
     DocumentDto,
     DocumentTasksOverviewDto,
@@ -602,7 +603,12 @@ export default function DocumentTasksView({
                         }}
                         data-tasks-action="clear-completed"
                     >
-                        <Trash2 className="icon-sm" aria-hidden="true" />
+                        <ChromeIcon
+                            name="trash"
+                            fallback={Trash2}
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
                         <span>清理已完成</span>
                     </Button>
                 )}
@@ -612,7 +618,9 @@ export default function DocumentTasksView({
                 className="documents-tasks-quick-add relative mx-[var(--space-5)] mb-[var(--space-4)] flex flex-none items-center gap-[var(--space-2)]"
                 onSubmit={(event) => void handleQuickAdd(event)}
             >
-                <Plus
+                <ChromeIcon
+                    name="plus"
+                    fallback={Plus}
                     className="icon-sm flex-none text-[var(--muted)]"
                     aria-hidden="true"
                 />
@@ -794,7 +802,9 @@ export default function DocumentTasksView({
                                                                 task,
                                                             )}
                                                     >
-                                                        <Trash2
+                                                        <ChromeIcon
+                                                            name="trash"
+                                                            fallback={Trash2}
                                                             className="icon-sm"
                                                             aria-hidden="true"
                                                         />

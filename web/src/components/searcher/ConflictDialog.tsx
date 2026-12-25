@@ -5,6 +5,7 @@ import {
     useSyncExternalStore,
 } from "react";
 import { ChevronDown } from "lucide-react";
+import { ChromeIcon } from "../ui/retro-pixel-icons.tsx";
 import { MEDIA_QUERIES } from "../../design-system/breakpoints.ts";
 import {
     AlertDialog,
@@ -226,7 +227,9 @@ export function ConflictDialog({
                                 <span>
                                     {mergeExpanded ? "收起合并" : "手动合并"}
                                 </span>
-                                <ChevronDown
+                                <ChromeIcon
+                                    name="chevron-down"
+                                    fallback={ChevronDown}
                                     size="1em"
                                     className="icon-sm conflict-merge-chevron"
                                     aria-hidden="true"

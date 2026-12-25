@@ -15,6 +15,7 @@ import {
     Trash2,
 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { SearchField } from "../../components/searcher/semantic.tsx";
 import { useScrollEdges } from "../../components/ui/use-scroll-edges.ts";
 import {
@@ -257,7 +258,12 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
                             />
                         }
                     >
-                        <MoreHorizontal size="1em" className="icon-sm" />
+                        <ChromeIcon
+                            name="more-horizontal"
+                            fallback={MoreHorizontal}
+                            size="1em"
+                            className="icon-sm"
+                        />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                         sideOffset={4}
@@ -409,7 +415,9 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                                     />
                                 }
                             >
-                                <PanelLeftClose
+                                <ChromeIcon
+                                    name="panel-left-close"
+                                    fallback={PanelLeftClose}
                                     size="1em"
                                     className="icon-md"
                                     aria-hidden="true"

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Pencil, Trash2, Upload, X } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
@@ -138,7 +139,13 @@ export function EditorImagePopover({
                     title="编辑图注与地址"
                     onClick={() => setEditingMeta((v) => !v)}
                 >
-                    <Pencil size="1em" className="icon-sm" aria-hidden="true" />
+                    <ChromeIcon
+                        name="pencil"
+                        fallback={Pencil}
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
                 </Button>
                 <Button
                     type="button"
@@ -149,7 +156,13 @@ export function EditorImagePopover({
                     title="上传替换图片"
                     onClick={() => fileInputRef.current?.click()}
                 >
-                    <Upload size="1em" className="icon-sm" aria-hidden="true" />
+                    <ChromeIcon
+                        name="upload"
+                        fallback={Upload}
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
                 </Button>
                 <span
                     className="editor-floating-bar__divider mx-[2px] h-[18px] w-px shrink-0 bg-[var(--border)]"
@@ -164,7 +177,13 @@ export function EditorImagePopover({
                     title="删除图片"
                     onClick={onDelete}
                 >
-                    <Trash2 size="1em" className="icon-sm" aria-hidden="true" />
+                    <ChromeIcon
+                        name="trash"
+                        fallback={Trash2}
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
                 </Button>
             </div>
 
@@ -218,7 +237,9 @@ export function EditorImagePopover({
                             size="sm"
                             onClick={() => setEditingMeta(false)}
                         >
-                            <X
+                            <ChromeIcon
+                                name="close"
+                                fallback={X}
                                 size="1em"
                                 className="icon-xs"
                                 aria-hidden="true"
@@ -226,7 +247,9 @@ export function EditorImagePopover({
                             <span>取消</span>
                         </Button>
                         <Button type="submit" variant="default" size="sm">
-                            <Check
+                            <ChromeIcon
+                                name="check"
+                                fallback={Check}
                                 size="1em"
                                 className="icon-xs"
                                 aria-hidden="true"

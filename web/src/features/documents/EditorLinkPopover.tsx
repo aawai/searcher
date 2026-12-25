@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, ExternalLink, Pencil, Unlink, X } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
@@ -97,7 +98,9 @@ export function EditorLinkPopover({
                                     className="inline-flex max-w-[200px] items-center gap-1 px-[6px] text-[length:var(--font-metadata-size)] text-[var(--accent)] no-underline hover:underline"
                                     title={href}
                                 >
-                                    <ExternalLink
+                                    <ChromeIcon
+                                        name="external-link"
+                                        fallback={ExternalLink}
                                         size="1em"
                                         className="icon-xs"
                                         aria-hidden="true"
@@ -132,14 +135,18 @@ export function EditorLinkPopover({
                         >
                             {copied
                                 ? (
-                                    <Check
+                                    <ChromeIcon
+                                        name="check"
+                                        fallback={Check}
                                         size="1em"
                                         className="icon-sm"
                                         aria-hidden="true"
                                     />
                                 )
                                 : (
-                                    <Copy
+                                    <ChromeIcon
+                                        name="copy"
+                                        fallback={Copy}
                                         size="1em"
                                         className="icon-sm"
                                         aria-hidden="true"
@@ -155,7 +162,9 @@ export function EditorLinkPopover({
                             title="编辑链接"
                             onClick={onSwitchToEdit}
                         >
-                            <Pencil
+                            <ChromeIcon
+                                name="pencil"
+                                fallback={Pencil}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
@@ -232,7 +241,9 @@ export function EditorLinkPopover({
                             title="取消"
                             onClick={onClose}
                         >
-                            <X
+                            <ChromeIcon
+                                name="close"
+                                fallback={X}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"

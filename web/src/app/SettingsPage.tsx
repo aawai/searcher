@@ -1,6 +1,7 @@
 import type { DockEdge } from "@shared/dock.ts";
 import { type EngineId, SEARCH_ENGINES } from "@shared/engines.ts";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChromeIcon } from "../components/ui/retro-pixel-icons.tsx";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
     SettingsGroup,
@@ -164,7 +165,9 @@ function NavSettingsRow({
                 render={<Link to={to} viewTransition />}
             >
                 打开
-                <ChevronRight
+                <ChromeIcon
+                    name="chevron-right"
+                    fallback={ChevronRight}
                     size="1em"
                     className="icon-sm"
                     aria-hidden="true"
@@ -400,7 +403,9 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                 <span>
                                     {mastheadDetailsOpen ? "收起" : "细调"}
                                 </span>
-                                <ChevronDown
+                                <ChromeIcon
+                                    name="chevron-down"
+                                    fallback={ChevronDown}
                                     size="1em"
                                     className="icon-sm settings-disclosure-chevron"
                                     data-expanded={mastheadDetailsOpen ||
@@ -515,7 +520,9 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                                             ? "收起"
                                             : "展开"}
                                     </span>
-                                    <ChevronDown
+                                    <ChromeIcon
+                                        name="chevron-down"
+                                        fallback={ChevronDown}
                                         size="1em"
                                         className="icon-sm settings-disclosure-chevron"
                                         data-expanded={dockSystemEntriesOpen ||

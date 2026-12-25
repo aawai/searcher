@@ -1570,6 +1570,7 @@
             backdrop-filter: none;
         }
     }
+    /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px chrome, hard B/W invert active button, subtle dither hover. */
     [data-visual-style="retro"] {
         .page-shell .page-header .page-title {
             font-family: var(--font-retro-display);
@@ -1595,7 +1596,7 @@
             font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.05em;
         }
         .settings-row-desc {
             font-size: 12px;
@@ -1604,35 +1605,37 @@
         .accent-swatch-color,
         .appearance-picker-chip-dot {
             border-radius: 0;
-            border: 2px solid var(--retro-ink-border);
+            border: 1px solid var(--retro-ink-border);
         }
         [data-slot="radio-group"][data-variant="swatch"] .radio-item[data-checked]::after,
         [data-slot="radio-group"][data-variant="swatch"] .radio-item[data-checked] .accent-swatch-color {
             border-radius: 0;
         }
         .appearance-picker-contrast-btn {
-            border: 2px solid var(--retro-ink-border);
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
             background: var(--surface-solid);
-            box-shadow: var(--retro-bevel-raised),
-                0 3px 0 0 var(--retro-pedestal-btn);
+            box-shadow: none;
             transition: background var(--retro-motion-press) var(--retro-ease-step),
                 color var(--retro-motion-press) var(--retro-ease-step);
+            @media (hover: hover) {
+                &:hover:not(:disabled, [aria-pressed="true"]) {
+                    background-image: var(--retro-dither-hover);
+                }
+            }
             &[aria-pressed="true"] {
-                background: var(--accent);
-                color: var(--accent-foreground);
-                box-shadow: var(--retro-bevel-accent),
-                    0 3px 0 0 var(--retro-pedestal-btn);
+                background: var(--retro-invert-bg);
+                color: var(--retro-invert-ink);
+                box-shadow: none;
             }
             &:active:not(:disabled) {
-                box-shadow: var(--retro-bevel-pressed);
-                transform: translateY(3px);
+                transform: none;
             }
         }
         :is(.status-banner[data-presentation="floating"], .undo-toast) {
             border-radius: 0;
-            background: var(--surface-solid);
-            border: 0;
+            background: var(--surface-l3);
+            border: 1px solid var(--retro-ink-border);
             box-shadow: var(--retro-stage-shadow);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;

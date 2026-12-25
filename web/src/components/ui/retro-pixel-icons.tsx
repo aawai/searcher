@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "../../lib/utils.ts";
+import type { RetroPixelExtIconName } from "./retro-pixel-icons-ext.tsx";
 
 export type RetroPixelIconName =
     | "settings"
@@ -28,10 +29,13 @@ export type RetroPixelIconName =
     | "send"
     | "folder";
 
+export type AnyRetroPixelIconName = RetroPixelIconName | RetroPixelExtIconName;
+
 /**
  * 24 bespoke single-tone 16×16 integer-grid pixel Chrome glyphs rendered with
- * `shape-rendering="crispEdges"` and `fill-rule="evenodd"` so cutouts stay
- * razor-sharp in retro mode with zero extra icon dependency.
+ * `shape-rendering="crispEdges"` and `fill-rule="evenodd"`.
+ * High-frequency workspace extensions (27 glyphs) live in lazy-loaded
+ * `retro-pixel-icons-ext.tsx` for 0 extra initial JS bytes outside retro.
  * (The 5 dual-tone celestial theme glyphs live in `ThemeCelestialIcon.tsx`.)
  */
 const RETRO_PIXEL_PATHS: Readonly<Record<RetroPixelIconName, string>> = {
@@ -77,6 +81,38 @@ const RETRO_PIXEL_PATHS: Readonly<Record<RetroPixelIconName, string>> = {
 const listeners = new Set<() => void>();
 let observer: MutationObserver | null = null;
 let observedRoot: Element | null = null;
+
+const extListeners = new Set<() => void>();
+let extPathsCache: Readonly<Record<RetroPixelExtIconName, string>> | null = null;
+let extLoadPromise: Promise<void> | null = null;
+
+function notifyExtListeners(): void {
+    for (const fn of extListeners) fn();
+}
+
+function loadExtIcons(): void {
+    if (extPathsCache || extLoadPromise) return;
+    extLoadPromise = import("./retro-pixel-icons-ext.tsx").then((mod) => {
+        extPathsCache = mod.RETRO_PIXEL_EXT_PATHS;
+        extLoadPromise = null;
+        notifyExtListeners();
+    }).catch(() => {
+        extLoadPromise = null;
+    });
+}
+
+function subscribeExtIcons(listener: () => void): () => void {
+    extListeners.add(listener);
+    return () => {
+        extListeners.delete(listener);
+    };
+}
+
+function getExtIconsSnapshot(): Readonly<
+    Record<RetroPixelExtIconName, string>
+> | null {
+    return extPathsCache;
+}
 
 function ensureObserver(): void {
     if (
@@ -126,17 +162,18 @@ export function useRetroStyle(): boolean {
     );
 }
 
-export function RetroPixelIcon({
-    name,
-    size = "1em",
-    className,
-    "aria-hidden": ariaHidden = true,
-}: {
-    name: RetroPixelIconName;
-    size?: string | number;
-    className?: string;
-    "aria-hidden"?: boolean | "true" | "false";
-}) {
+function isCoreIcon(
+    name: AnyRetroPixelIconName,
+): name is RetroPixelIconName {
+    return Object.prototype.hasOwnProperty.call(RETRO_PIXEL_PATHS, name);
+}
+
+function renderPixelSvg(
+    path: string,
+    size: string | number,
+    className?: string,
+    ariaHidden: boolean | "true" | "false" = true,
+) {
     return (
         <svg
             viewBox="0 0 16 16"
@@ -148,9 +185,23 @@ export function RetroPixelIcon({
             className={cn("retro-pixel-icon", className)}
             aria-hidden={ariaHidden}
         >
-            <path d={RETRO_PIXEL_PATHS[name]} />
+            <path d={path} />
         </svg>
     );
+}
+
+export function RetroPixelIcon({
+    name,
+    size = "1em",
+    className,
+    "aria-hidden": ariaHidden = true,
+}: {
+    name: RetroPixelIconName;
+    size?: string | number;
+    className?: string;
+    "aria-hidden"?: boolean | "true" | "false";
+}) {
+    return renderPixelSvg(RETRO_PIXEL_PATHS[name], size, className, ariaHidden);
 }
 
 export function ChromeIcon({
@@ -158,30 +209,45 @@ export function ChromeIcon({
     fallback: Fallback,
     size = "1em",
     className,
+    fill,
     strokeWidth,
     "aria-hidden": ariaHidden = true,
 }: {
-    name: RetroPixelIconName;
+    name: AnyRetroPixelIconName;
     fallback: LucideIcon;
     size?: string | number;
     className?: string;
+    fill?: string;
     strokeWidth?: number;
     "aria-hidden"?: boolean | "true" | "false";
 }) {
-    if (useRetroStyle()) {
-        return (
-            <RetroPixelIcon
-                name={name}
-                size={size}
-                className={className}
-                aria-hidden={ariaHidden}
-            />
-        );
+    const isRetro = useRetroStyle();
+    const isCore = isCoreIcon(name);
+    const extPaths = useSyncExternalStore(
+        subscribeExtIcons,
+        getExtIconsSnapshot,
+        () => null,
+    );
+
+    useEffect(() => {
+        if (isRetro && !isCore && !extPaths) {
+            loadExtIcons();
+        }
+    }, [isRetro, isCore, extPaths]);
+
+    if (isRetro) {
+        const path = isCore
+            ? RETRO_PIXEL_PATHS[name]
+            : extPaths?.[name];
+        if (path) {
+            return renderPixelSvg(path, size, className, ariaHidden);
+        }
     }
     return (
         <Fallback
             size={size}
             className={className}
+            fill={fill}
             strokeWidth={strokeWidth}
             aria-hidden={ariaHidden}
         />

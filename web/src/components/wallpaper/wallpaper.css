@@ -347,7 +347,7 @@
             );
         }
     }
-    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): grid-free morning sky with pixel clouds (light) × starry indigo night with crescent moon (dark). */
+    /* Retro V5 (点阵像素 · Nothing Dot-Matrix): sparse 1px matrix dots + subtle top/bottom 1-bit Bayer fade bands. */
     [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface {
         background: var(--background);
     }
@@ -356,7 +356,10 @@
             opacity: 0;
         }
         &::before {
-            background: var(--retro-sky-bg);
+            image-rendering: pixelated;
+            background:
+                url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1' fill='%230B0C0E' fill-opacity='0.14'/%3E%3C/svg%3E") 0 0 / 16px 16px repeat,
+                var(--background);
         }
         &::after {
             content: "";
@@ -366,90 +369,76 @@
             pointer-events: none;
             image-rendering: pixelated;
             background:
-                var(--retro-sky-art-tr) right 6% top 11% / 144px 56px no-repeat,
-                var(--retro-sky-art-bl) left 5% bottom 14% / 108px 44px no-repeat,
-                var(--retro-sky-art-br) right 10% bottom 18% / 84px 36px no-repeat;
-            @media (prefers-reduced-motion: no-preference) {
-                animation: retro-cloud-drift 10s steps(4, end) infinite alternate;
-            }
+                url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='24' shape-rendering='crispEdges'%3E%3Cpath fill='%230B0C0E' fill-opacity='0.065' d='M0 0h1v1H0zM2 0h1v1H2zM1 1h1v1H1zM3 1h1v1H3zM0 2h1v1H0zM2 2h1v1H2zM1 3h1v1H1zM3 3h1v1H3zM0 4h1v1H0zM2 4h1v1H2zM1 5h1v1H1zM3 5h1v1H3zM0 6h1v1H0zM2 6h1v1H2zM0 8h1v1H0zM2 10h1v1H2zM0 12h1v1H0zM2 14h1v1H2zM0 16h1v1H0zM2 18h1v1H2zM0 21h1v1H0z'/%3E%3C/svg%3E") left top / 8px 48px repeat-x,
+                url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='24' shape-rendering='crispEdges'%3E%3Cpath fill='%230B0C0E' fill-opacity='0.065' d='M0 2h1v1H0zM2 5h1v1H2zM0 7h1v1H0zM2 9h1v1H2zM0 11h1v1H0zM2 13h1v1H2zM0 15h1v1H0zM0 17h1v1H0zM2 17h1v1H2zM1 18h1v1H1zM3 18h1v1H3zM0 19h1v1H0zM2 19h1v1H2zM1 20h1v1H1zM3 20h1v1H3zM0 21h1v1H0zM2 21h1v1H2zM1 22h1v1H1zM3 22h1v1H3zM0 23h1v1H0zM2 23h1v1H2z'/%3E%3C/svg%3E") left bottom / 8px 48px repeat-x;
         }
     }
     [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived) {
         &::before {
             image-rendering: pixelated;
             background:
-                var(--retro-sky-moon) right 6% top 10% / 136px 96px no-repeat,
-                var(--retro-sky-bg);
+                url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1' fill='%23F5F6F8' fill-opacity='0.16'/%3E%3C/svg%3E") 0 0 / 16px 16px repeat,
+                var(--background);
         }
         &::after {
             background:
-                var(--retro-sky-art-tr) right 6% top 10% / 136px 96px no-repeat,
-                var(--retro-sky-art-bl) left 5% bottom 14% / 108px 44px no-repeat,
-                var(--retro-sky-art-br) right 10% bottom 18% / 84px 36px no-repeat;
-            @media (prefers-reduced-motion: no-preference) {
-                animation: retro-star-twinkle 3.4s steps(2, end) infinite;
-            }
+                url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='24' shape-rendering='crispEdges'%3E%3Cpath fill='%23F5F6F8' fill-opacity='0.085' d='M0 0h1v1H0zM2 0h1v1H2zM1 1h1v1H1zM3 1h1v1H3zM0 2h1v1H0zM2 2h1v1H2zM1 3h1v1H1zM3 3h1v1H3zM0 4h1v1H0zM2 4h1v1H2zM1 5h1v1H1zM3 5h1v1H3zM0 6h1v1H0zM2 6h1v1H2zM0 8h1v1H0zM2 10h1v1H2zM0 12h1v1H0zM2 14h1v1H2zM0 16h1v1H0zM2 18h1v1H2zM0 21h1v1H0z'/%3E%3C/svg%3E") left top / 8px 48px repeat-x,
+                url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='24' shape-rendering='crispEdges'%3E%3Cpath fill='%23F5F6F8' fill-opacity='0.085' d='M0 2h1v1H0zM2 5h1v1H2zM0 7h1v1H0zM2 9h1v1H2zM0 11h1v1H0zM2 13h1v1H2zM0 15h1v1H0zM0 17h1v1H0zM2 17h1v1H2zM1 18h1v1H1zM3 18h1v1H3zM0 19h1v1H0zM2 19h1v1H2zM1 20h1v1H1zM3 20h1v1H3zM0 21h1v1H0zM2 21h1v1H2zM1 22h1v1H1zM3 22h1v1H3zM0 23h1v1H0zM2 23h1v1H2z'/%3E%3C/svg%3E") left bottom / 8px 48px repeat-x;
         }
     }
     @media (max-width: 767px) {
         [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived)::after {
-            background: var(--retro-sky-art-tr) right 5% top 10% / 108px 42px no-repeat;
-        }
-        [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived)::before {
-            background:
-                var(--retro-sky-moon) right 5% top 9% / 96px 68px no-repeat,
-                var(--retro-sky-bg);
-        }
-        [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not([data-wallpaper-scene]):not(.wallpaper-surface--derived)::after {
-            background: var(--retro-sky-art-tr) right 5% top 9% / 96px 68px no-repeat;
+            background-size: 8px 28px, 8px 28px;
         }
     }
     [data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"] {
         & .wallpaper-surface__image {
-            filter: contrast(1.06) saturate(1.08);
+            filter: contrast(1.04) saturate(0.96);
             mix-blend-mode: normal;
             opacity: 0.94;
         }
         & .wallpaper-surface__grain {
             opacity: 1;
             mix-blend-mode: normal;
-            background: radial-gradient(circle, rgb(38 58 102 / 0.06) 0.85px, transparent 1.05px) 0 0 / 6px 6px;
+            image-rendering: pixelated;
+            background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1' fill='%230B0C0E' fill-opacity='0.10'/%3E%3C/svg%3E") 0 0 / 16px 16px repeat;
         }
     }
     [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="image"] {
         & .wallpaper-surface__image {
-            filter: contrast(1.08) brightness(0.68) saturate(1.05);
+            filter: contrast(1.06) brightness(0.66) saturate(0.92);
             mix-blend-mode: normal;
-            opacity: 0.82;
+            opacity: 0.84;
         }
         & .wallpaper-surface__grain {
             opacity: 1;
             mix-blend-mode: normal;
-            background: radial-gradient(circle, rgb(142 182 248 / 0.08) 0.85px, transparent 1.05px) 0 0 / 6px 6px;
+            image-rendering: pixelated;
+            background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1' fill='%23F5F6F8' fill-opacity='0.12'/%3E%3C/svg%3E") 0 0 / 16px 16px repeat;
         }
     }
 }
 
-/* Lightweight real-status corner badges for retro home screen (no industrial frame border). */
+/* Minimal frameless corner telemetry strip for dot-matrix home screen. */
 .retro-home-hud {
     position: fixed;
-    inset: max(8px, env(safe-area-inset-top, 8px)) max(8px, env(safe-area-inset-right, 8px)) max(8px, env(safe-area-inset-bottom, 8px)) max(8px, env(safe-area-inset-left, 8px));
+    inset: max(12px, env(safe-area-inset-top, 12px)) max(12px, env(safe-area-inset-right, 12px)) max(12px, env(safe-area-inset-bottom, 12px)) max(12px, env(safe-area-inset-left, 12px));
     z-index: var(--elevation-local-1);
     pointer-events: none;
 }
 .retro-home-hud__plaque {
     position: absolute;
-    bottom: 6px;
+    bottom: 2px;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 7px;
-    background: var(--surface-solid);
+    padding: 2px 4px;
+    background: transparent;
     border: 0;
-    box-shadow: var(--retro-notch-outline), 0 3px 0 0 var(--retro-pedestal);
-    color: var(--foreground);
+    box-shadow: none;
+    color: var(--muted);
     font-family: var(--font-retro-numeric);
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1;
     letter-spacing: 0.06em;
     font-weight: 400;
@@ -457,10 +446,10 @@
     white-space: nowrap;
 }
 .retro-home-hud__plaque--start {
-    inset-inline-start: 10px;
+    inset-inline-start: 6px;
 }
 .retro-home-hud__plaque--end {
-    inset-inline-end: 10px;
+    inset-inline-end: 6px;
 }
 .retro-home-hud[data-dock-edge="left"] .retro-home-hud__plaque--start {
     inset-inline-start: max(76px, calc(var(--dock-inset-left, 0px) + 10px));
@@ -470,7 +459,7 @@
 }
 @media (max-width: 1120px) {
     .retro-home-hud[data-dock-edge="bottom"] .retro-home-hud__plaque {
-        bottom: max(6px, calc(var(--dock-inset-bottom, 0px) + 2px));
+        bottom: max(4px, calc(var(--dock-inset-bottom, 0px) + 2px));
     }
 }
 .retro-home-hud__led {
@@ -479,6 +468,7 @@
     border: 1px solid var(--retro-ink-border);
     background: var(--danger);
     &[data-online="true"] {
+        border-color: var(--accent);
         background: var(--accent);
     }
 }
@@ -487,10 +477,10 @@
     width: 14px;
     height: 6px;
     background:
-        linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) 0 bottom / 2px 3px no-repeat,
-        linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) 4px bottom / 2px 5px no-repeat,
-        linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) 8px bottom / 2px 3px no-repeat,
-        linear-gradient(var(--retro-ink-border), var(--retro-ink-border)) 12px bottom / 2px 6px no-repeat;
+        linear-gradient(var(--muted), var(--muted)) 0 bottom / 2px 2px no-repeat,
+        linear-gradient(var(--muted), var(--muted)) 4px bottom / 2px 4px no-repeat,
+        linear-gradient(var(--muted), var(--muted)) 8px bottom / 2px 2px no-repeat,
+        linear-gradient(var(--muted), var(--muted)) 12px bottom / 2px 6px no-repeat;
 }
 @media (max-width: 767px) {
     .retro-home-hud {
@@ -504,20 +494,4 @@
 }
 [data-contrast="more"] .retro-home-hud {
     display: none;
-}
-@keyframes retro-cloud-drift {
-    from {
-        transform: translateX(0);
-    }
-    to {
-        transform: translateX(6px);
-    }
-}
-@keyframes retro-star-twinkle {
-    0%, 49% {
-        opacity: 1;
-    }
-    50%, 100% {
-        opacity: 0.6;
-    }
 }

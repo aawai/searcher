@@ -215,8 +215,11 @@
         }
     }
     [data-visual-style="retro"] {
+        .admin-spin {
+            animation-timing-function: steps(8, end);
+        }
         :is(.admin-actor-chip, .admin-meta-chip, .admin-inspector-list, .admin-protected-notice, .admin-raw-json) {
-            border: 2px solid var(--retro-ink-border);
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
         }
     }

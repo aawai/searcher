@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, Settings2 } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Slider } from "../../components/ui/slider.tsx";
 import type { UserGenerationConfig } from "@shared/contracts.ts";
@@ -117,7 +118,9 @@ export function GenerationSettings({
                         </span>
                     )}
                 </span>
-                <ChevronDown
+                <ChromeIcon
+                    name="chevron-down"
+                    fallback={ChevronDown}
                     size="1em"
                     className={`icon-sm ask-generation-settings__chevron text-[var(--muted)]${
                         open ? " is-open" : ""

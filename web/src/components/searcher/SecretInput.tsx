@@ -6,6 +6,7 @@ import {
 } from "@ui-sdk/react/password-input";
 import { Eye, EyeOff } from "lucide-react";
 import { Button } from "../ui/button.tsx";
+import { ChromeIcon } from "../ui/retro-pixel-icons.tsx";
 import type { Input } from "../ui/input.tsx";
 import { cn } from "../../lib/utils.ts";
 
@@ -74,7 +75,9 @@ export function SecretInput({
                 {(state) => {
                     const Icon = state.visible ? EyeOff : Eye;
                     return (
-                        <Icon
+                        <ChromeIcon
+                            name={state.visible ? "eye-off" : "eye"}
+                            fallback={Icon}
                             size="1em"
                             className="icon-md"
                             aria-hidden="true"

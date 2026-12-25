@@ -312,7 +312,6 @@
 @media (forced-colors: active) {
     :is(.search-frame, .search-suggestions) {
         outline: 1px solid CanvasText;
-        border-image: none;
     }
     .search-frame:has(input:focus-visible) {
         outline: 2px solid Highlight;
@@ -428,20 +427,17 @@
         background-color: var(--surface-solid);
         box-shadow: none;
     }
-    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): 9-slice GBA stepped-rounded search slot, full-color icon well, candy submit keycap. */
+    /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px precision search bar, full-color icon well, sharp signal submit key. */
     [data-visual-style="retro"] .search-frame {
-        height: auto;
-        min-height: 58px;
-        padding-block: 5px;
+        height: var(--search-height);
+        min-height: 0;
+        padding-block: var(--space-search-inset-block);
         border-radius: 0;
-        background-color: transparent;
+        background-color: var(--surface-solid);
         background-image: none;
         outline: 0;
-        box-shadow: none;
-        border-style: solid;
-        border-color: transparent;
-        border-width: 6px 6px 10px 6px;
-        border-image: var(--retro-frame-shell) 6 6 10 6 fill / 6px 6px 10px 6px stretch;
+        border: 1px solid var(--retro-ink-border);
+        box-shadow: var(--retro-stage-shadow);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
         & input {
@@ -452,29 +448,31 @@
         }
         &:focus-within,
         &:has(input:focus-visible) {
-            background-color: transparent;
+            background-color: var(--surface-solid);
             background-image: none;
+            border-color: var(--accent);
             outline: 0;
-            box-shadow: none;
+            box-shadow: inset 0 0 0 1px var(--accent), var(--retro-stage-shadow);
         }
         &:not(:focus-within):hover {
-            box-shadow: none;
+            border-color: var(--foreground);
+            box-shadow: var(--retro-stage-shadow);
         }
         & .search-engine {
             border-radius: 0;
             background: var(--retro-icon-well-bg);
-            border: 2px solid var(--retro-ink-border);
-            box-shadow: var(--retro-bevel-raised),
-                0 2px 0 0 var(--retro-pedestal-btn);
-            color: #1E2D52;
+            border: 1px solid var(--border-subtle);
+            box-shadow: none;
+            color: #0B0C0E;
             &:hover,
             &:focus-visible,
             &:is([aria-expanded="true"], [data-open], [data-menu-open="true"]) {
                 background: var(--retro-icon-well-bg);
+                border-color: var(--retro-ink-border);
             }
             &:active {
-                box-shadow: var(--retro-bevel-pressed);
-                transform: translateY(2px);
+                box-shadow: inset 0 0 0 1px var(--retro-ink-border);
+                transform: none;
             }
             & :is(.engine-icon, .engine-mark) {
                 filter: none;
@@ -483,7 +481,7 @@
             }
             & .engine-mark {
                 background: transparent;
-                color: #1E2D52;
+                color: #0B0C0E;
             }
         }
         &:is(:focus-within, :hover) .search-engine :is(.engine-icon, .engine-mark) {
@@ -494,9 +492,8 @@
             background: var(--accent);
             color: var(--accent-foreground);
             border-radius: 0;
-            border: 2px solid var(--retro-ink-border);
-            box-shadow: var(--retro-bevel-accent),
-                0 3px 0 0 var(--retro-pedestal-btn);
+            border: 1px solid var(--retro-ink-border);
+            box-shadow: none;
             transition: background var(--retro-motion-press) var(--retro-ease-step),
                 color var(--retro-motion-press) var(--retro-ease-step);
             @media (hover: hover) {
@@ -506,34 +503,24 @@
             }
             &:active {
                 background: var(--accent-active);
-                box-shadow: var(--retro-bevel-pressed);
-                transform: translateY(2px);
+                box-shadow: none;
+                transform: none;
             }
         }
         & [data-slot="button"].search-submit:disabled {
             border-radius: 0;
-            border: 2px solid var(--retro-ink-border);
+            border: 1px solid var(--border-subtle);
             background-color: var(--surface-soft);
             background-image: var(--retro-disabled-pattern);
             color: var(--muted);
             opacity: 0.8;
         }
     }
-    [data-visual-style="retro"]:not([data-contrast="more"]) .search-frame:is(:focus-within, :has(input:focus-visible))::after {
-        content: "";
-        position: absolute;
-        inset: -2px;
-        pointer-events: none;
-        border: 2px solid var(--accent);
-    }
     [data-visual-style="retro"]:not([data-contrast="more"]) .search-suggestions {
         border-radius: 0;
-        background: transparent;
-        box-shadow: none;
-        border-style: solid;
-        border-color: transparent;
-        border-width: 6px 6px 8px 6px;
-        border-image: var(--retro-frame-popover) 6 6 8 6 fill / 6px 6px 8px 6px stretch;
+        background: var(--surface-l3);
+        border: 1px solid var(--retro-ink-border);
+        box-shadow: var(--retro-stage-shadow);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
     }
@@ -542,7 +529,6 @@
         min-height: 0;
         padding-block: var(--space-search-inset-block);
         border: 2px solid var(--border-control);
-        border-image: none;
         background-color: var(--surface-solid);
         box-shadow: none;
         &:focus-within,
@@ -554,7 +540,6 @@
     }
     [data-visual-style="retro"][data-contrast="more"] .search-suggestions {
         border: 2px solid var(--border-control);
-        border-image: none;
         background: var(--surface-solid);
         box-shadow: none;
     }

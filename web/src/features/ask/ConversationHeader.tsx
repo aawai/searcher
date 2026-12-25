@@ -14,6 +14,7 @@ import {
     Trash2,
 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -94,7 +95,9 @@ export function AskHeaderNavControls({
                     onClick={onOpenDrawer}
                     aria-label="打开历史对话"
                 >
-                    <PanelLeftOpen
+                    <ChromeIcon
+                        name="panel-left-open"
+                        fallback={PanelLeftOpen}
                         size="1em"
                         className="icon-md"
                         aria-hidden="true"
@@ -117,7 +120,9 @@ export function AskHeaderNavControls({
                             />
                         }
                     >
-                        <PanelLeftOpen
+                        <ChromeIcon
+                            name="panel-left-open"
+                            fallback={PanelLeftOpen}
                             size="1em"
                             className="icon-md"
                             aria-hidden="true"
@@ -342,7 +347,9 @@ export const ConversationHeader = memo(function ConversationHeader({
                                 />
                             }
                         >
-                            <SlidersHorizontal
+                            <ChromeIcon
+                                name="sliders"
+                                fallback={SlidersHorizontal}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
@@ -409,7 +416,12 @@ export const ConversationHeader = memo(function ConversationHeader({
                                 />
                             }
                         >
-                            <MoreHorizontal size="1em" className="icon-md" />
+                            <ChromeIcon
+                                name="more-horizontal"
+                                fallback={MoreHorizontal}
+                                size="1em"
+                                className="icon-md"
+                            />
                         </TooltipTrigger>
                         <TooltipContent>更多操作</TooltipContent>
                     </Tooltip>
@@ -431,7 +443,9 @@ export const ConversationHeader = memo(function ConversationHeader({
                         <DropdownMenuItem
                             onClick={() => setInstructionOpen(true)}
                         >
-                            <SlidersHorizontal
+                            <ChromeIcon
+                                name="sliders"
+                                fallback={SlidersHorizontal}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"

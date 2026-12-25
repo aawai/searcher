@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import {
     Dialog,
@@ -125,7 +126,9 @@ export function ImagePreviewDialog({
                                 onClick={handleDownload}
                                 aria-label="下载图片"
                             >
-                                <Download
+                                <ChromeIcon
+                                    name="download"
+                                    fallback={Download}
                                     size="1em"
                                     className="icon-md"
                                     aria-hidden="true"
@@ -143,7 +146,9 @@ export function ImagePreviewDialog({
                                 />
                             }
                         >
-                            <X
+                            <ChromeIcon
+                                name="close"
+                                fallback={X}
                                 size="1em"
                                 className="icon-md"
                                 aria-hidden="true"
@@ -162,7 +167,9 @@ export function ImagePreviewDialog({
                             onClick={handlePrev}
                             aria-label="上一张图片"
                         >
-                            <ChevronLeft
+                            <ChromeIcon
+                                name="chevron-left"
+                                fallback={ChevronLeft}
                                 size="1em"
                                 className="icon-md"
                                 aria-hidden="true"
@@ -197,7 +204,9 @@ export function ImagePreviewDialog({
                             onClick={handleNext}
                             aria-label="下一张图片"
                         >
-                            <ChevronRight
+                            <ChromeIcon
+                                name="chevron-right"
+                                fallback={ChevronRight}
                                 size="1em"
                                 className="icon-md"
                                 aria-hidden="true"

@@ -17,7 +17,7 @@ test("appearance presets are orthogonal to theme/shape/darkWallpaperMode and mut
     assertEquals(nocturne.id, "film-nocturne");
     assertEquals(nocturne.label, "银盐画册");
     assertEquals(retro.id, "retro-handheld");
-    assertEquals(retro.label, "像素掌机");
+    assertEquals(retro.label, "点阵像素");
 
     // Default state (theme: "system") matches xuan-ink
     assertEquals(
@@ -69,7 +69,7 @@ test("appearance presets are orthogonal to theme/shape/darkWallpaperMode and mut
     );
     assertEquals(
         matchAppearancePreset({
-            accent: "teal",
+            accent: "rose",
             botanicalScene: null,
             glassIntensity: "clear",
             visualStyle: "retro",
@@ -137,13 +137,13 @@ test("appearance presets expose scheme-aware quadrant swatches", () => {
     assertEquals(nocturne.swatches.dark.canvas, "#110F0E");
     assertEquals(nocturne.swatches.dark.secondary, "#1A1715");
     assertEquals(nocturne.swatches.dark.accent, "#E5985A");
-    assertEquals(retro.subtitle, "晴空 · 星夜 · 16-bit");
-    assertEquals(retro.swatches.light.canvas, "#EDF5FF");
-    assertEquals(retro.swatches.light.secondary, "#E5F2FE");
-    assertEquals(retro.swatches.light.accent, "#0A7A6E");
-    assertEquals(retro.swatches.dark.canvas, "#131B38");
-    assertEquals(retro.swatches.dark.secondary, "#1E2C57");
-    assertEquals(retro.swatches.dark.accent, "#4CE8D2");
+    assertEquals(retro.subtitle, "点阵 · 黑白 · 信号红");
+    assertEquals(retro.swatches.light.canvas, "#F1F2F4");
+    assertEquals(retro.swatches.light.secondary, "#FFFFFF");
+    assertEquals(retro.swatches.light.accent, "#C8161E");
+    assertEquals(retro.swatches.dark.canvas, "#07080A");
+    assertEquals(retro.swatches.dark.secondary, "#111318");
+    assertEquals(retro.swatches.dark.accent, "#FF4D58");
 });
 
 test("applyAppearancePresetPatch preserves botanical species for flora presets and never touches theme/shape/wallpapers", () => {
@@ -197,7 +197,7 @@ test("applyAppearancePresetPatch preserves botanical species for flora presets a
     assertEquals(
         applyAppearancePresetPatch(retro, { botanicalScene: "ginkgo" }),
         {
-            accent: "teal",
+            accent: "rose",
             botanicalScene: null,
             glassIntensity: "clear",
             visualStyle: "retro",

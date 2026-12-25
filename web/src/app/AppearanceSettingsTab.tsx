@@ -25,6 +25,7 @@ import {
     Trash2,
     Upload,
 } from "lucide-react";
+import { ChromeIcon } from "../components/ui/retro-pixel-icons.tsx";
 import {
     type PointerEvent as ReactPointerEvent,
     type ReactNode,
@@ -87,7 +88,7 @@ const VISUAL_STYLE_CHOICES = [
     ["standard", "标准"],
     ["vivid", "鲜明撞色"],
     ["nocturne", "银盐画册"],
-    ["retro", "像素掌机"],
+    ["retro", "点阵像素"],
 ] as const;
 
 const DARK_WALLPAPER_MODE_DESCRIPTIONS: Readonly<
@@ -289,7 +290,12 @@ function WallpaperHistoryCard({
                     className="wallpaper-card__current-badge"
                     data-testid="wallpaper-current-badge"
                 >
-                    <Check size="1em" className="icon-sm shrink-0" />
+                    <ChromeIcon
+                        name="check"
+                        fallback={Check}
+                        size="1em"
+                        className="icon-sm shrink-0"
+                    />
                     <span>{badgeText}</span>
                 </div>
             )}
@@ -300,7 +306,12 @@ function WallpaperHistoryCard({
                         aria-label={`壁纸操作菜单：壁纸 ${index + 1}`}
                         data-testid={`wallpaper-menu-trigger-${record.id}`}
                     >
-                        <MoreHorizontal size="1em" className="icon-md" />
+                        <ChromeIcon
+                            name="more-horizontal"
+                            fallback={MoreHorizontal}
+                            size="1em"
+                            className="icon-md"
+                        />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent>
                         {slotMenuItems.map((item) => (
@@ -310,7 +321,9 @@ function WallpaperHistoryCard({
                                 onClick={item.onClick}
                                 data-testid={item.testId}
                             >
-                                <Check
+                                <ChromeIcon
+                                    name="check"
+                                    fallback={Check}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
@@ -335,7 +348,9 @@ function WallpaperHistoryCard({
                             onClick={onDelete}
                             data-testid="wallpaper-menu-delete"
                         >
-                            <Trash2
+                            <ChromeIcon
+                                name="trash"
+                                fallback={Trash2}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
@@ -1026,7 +1041,9 @@ export function AppearanceSettingsTab({
                         <span>
                             {advancedAppearanceOpen ? "收起" : "展开"}
                         </span>
-                        <ChevronDown
+                        <ChromeIcon
+                            name="chevron-down"
+                            fallback={ChevronDown}
                             size="1em"
                             className="icon-sm settings-disclosure-chevron"
                             data-expanded={advancedAppearanceOpen || undefined}
@@ -1050,7 +1067,7 @@ export function AppearanceSettingsTab({
                                 : appearance.visualStyle === "nocturne"
                                 ? "银盐画册下以哑光实色相纸显示"
                                 : appearance.visualStyle === "retro"
-                                ? "像素掌机下以实色像素面板显示"
+                                ? "点阵像素下以实色面板显示"
                                 : appearance.glassIntensity !== "off"
                                 ? "透出壁纸，文字可读性受壁纸影响"
                                 : undefined}
@@ -1212,7 +1229,12 @@ export function AppearanceSettingsTab({
                             aria-label={user ? "上传本地图片" : "选择本地图片"}
                             data-testid="wallpaper-upload-btn"
                         >
-                            <Upload size="1em" className="icon-md" />
+                            <ChromeIcon
+                                name="upload"
+                                fallback={Upload}
+                                size="1em"
+                                className="icon-md"
+                            />
                         </Button>
                         <Input
                             id="wallpaper-input"

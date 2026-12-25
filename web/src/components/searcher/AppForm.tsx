@@ -1,5 +1,6 @@
 import { useAppSessionContext } from "./AppSessionProvider.tsx";
 import { Check, Loader2, RefreshCw, Upload } from "lucide-react";
+import { ChromeIcon } from "../ui/retro-pixel-icons.tsx";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group.tsx";
@@ -90,7 +91,12 @@ export function AppForm() {
                 : urlFetchStatus === "success"
                 ? (
                     <>
-                        <Check size="1em" className="icon-sm" />
+                        <ChromeIcon
+                            name="check"
+                            fallback={Check}
+                            size="1em"
+                            className="icon-sm"
+                        />
                         <span>{urlFetchMessage}</span>
                     </>
                 )
@@ -333,7 +339,9 @@ export function AppForm() {
                                                     />
                                                 )
                                                 : (
-                                                    <RefreshCw
+                                                    <ChromeIcon
+                                                        name="refresh"
+                                                        fallback={RefreshCw}
                                                         size="1em"
                                                         className="icon-sm"
                                                     />
@@ -352,7 +360,9 @@ export function AppForm() {
                                         className="settings-row--vertical"
                                     >
                                         <label className="app-upload-dropzone relative flex flex-col items-center justify-center gap-1 w-full p-3 border border-dashed border-[var(--field-border)] rounded-[var(--control-radius)] bg-[var(--surface-code-well)] cursor-pointer text-center">
-                                            <Upload
+                                            <ChromeIcon
+                                                name="upload"
+                                                fallback={Upload}
                                                 size="1em"
                                                 className="icon-lg text-[var(--muted)]"
                                             />

@@ -12,6 +12,7 @@ import {
     Users,
 } from "lucide-react";
 import { ActionGroup } from "../components/searcher/semantic.tsx";
+import { ChromeIcon } from "../components/ui/retro-pixel-icons.tsx";
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import { type AdminTab, routes } from "./routes.ts";
 import { useAppState } from "./state.tsx";
@@ -67,7 +68,9 @@ function BackHomeLink({
 }) {
     return (
         <Link to={routes.home} className={className}>
-            <ArrowLeft
+            <ChromeIcon
+                name="arrow-left"
+                fallback={ArrowLeft}
                 size="1em"
                 className={iconClassName}
                 aria-hidden="true"

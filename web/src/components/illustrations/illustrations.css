@@ -238,30 +238,22 @@
             stroke-opacity: 0.5;
         }
     }
-    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): native 16-bit pixel sprites (crispEdges) + 14-color GBA item palette. */
+    /* Retro V5 (点阵像素 · Nothing Dot-Matrix): 2-3 tone monochrome crispEdges glyphs + single signal dot (--accent). */
     [data-visual-style="retro"]:not([data-contrast="more"]) .system-illustration {
-        --px-ink: #1E2D52;
-        --px-paper: #FFFDF8;
-        --px-paper-mid: #E4EEF9;
-        --px-paper-sh: #B7CCE8;
-        --px-sky: #6FA8F5;
-        --px-sky-deep: #3A6BC2;
-        --px-gold: #F7C948;
-        --px-gold-sh: #C98E1B;
-        --px-wood: #D4955A;
-        --px-wood-sh: #8E592C;
-        --px-red: #E85A5A;
-        --px-mint: #3BC7B2;
-        --px-sparkle: #FFEFA8;
-        --px-shadow: rgb(38 58 102 / 0.18);
-        color: #1E2D52;
+        --px-ink: #0B0C0E;
+        --px-paper: #FFFFFF;
+        --px-mid: #D4D8E0;
+        --px-shade: #8C92A0;
+        --px-signal: var(--accent);
+        --px-shadow: rgb(11 12 14 / 0.22);
+        color: #0B0C0E;
         shape-rendering: crispEdges;
         image-rendering: pixelated;
         & .ill-overprint {
             translate: 2px 2px;
             & > :is(path, rect, circle, ellipse, polygon) {
-                fill: #263A66;
-                fill-opacity: 0.16;
+                fill: #0B0C0E;
+                fill-opacity: 0.14;
             }
         }
         & .ill-registration {
@@ -270,24 +262,16 @@
         }
     }
     [data-theme="dark"][data-visual-style="retro"]:not([data-contrast="more"]) .system-illustration {
-        --px-ink: #0F1730;
-        --px-paper: #F7F4EC;
-        --px-paper-mid: #CBD8F0;
-        --px-paper-sh: #8CA5D4;
-        --px-sky: #7CB5FF;
-        --px-sky-deep: #3F76D9;
-        --px-gold: #FFD55C;
-        --px-gold-sh: #CF9523;
-        --px-wood: #E0A268;
-        --px-wood-sh: #9A6032;
-        --px-red: #FF7575;
-        --px-mint: #52EBD6;
-        --px-sparkle: #FFF4BF;
-        --px-shadow: rgb(6 10 26 / 0.42);
-        color: #F7F4EC;
+        --px-ink: #F5F6F8;
+        --px-paper: #111318;
+        --px-mid: #2C313F;
+        --px-shade: #6E7587;
+        --px-signal: var(--accent);
+        --px-shadow: rgb(245 246 248 / 0.22);
+        color: #F5F6F8;
         & .ill-overprint > :is(path, rect, circle, ellipse, polygon) {
-            fill: #8EB6F8;
-            fill-opacity: 0.24;
+            fill: #F5F6F8;
+            fill-opacity: 0.16;
         }
         & .ill-registration {
             stroke: var(--retro-ink-border);
@@ -393,17 +377,9 @@
 [data-contrast="more"] .system-illustration {
     --px-ink: var(--foreground);
     --px-paper: var(--surface);
-    --px-paper-mid: var(--surface-soft);
-    --px-paper-sh: var(--muted);
-    --px-sky: var(--foreground);
-    --px-sky-deep: var(--foreground);
-    --px-gold: var(--surface-soft);
-    --px-gold-sh: var(--foreground);
-    --px-wood: var(--surface-soft);
-    --px-wood-sh: var(--foreground);
-    --px-red: var(--foreground);
-    --px-mint: var(--surface-soft);
-    --px-sparkle: var(--foreground);
+    --px-mid: var(--surface-soft);
+    --px-shade: var(--muted);
+    --px-signal: var(--foreground);
     --px-shadow: transparent;
     & .ill-overprint {
         display: none;
@@ -414,17 +390,9 @@
     .system-illustration {
         --px-ink: CanvasText;
         --px-paper: Canvas;
-        --px-paper-mid: Canvas;
-        --px-paper-sh: CanvasText;
-        --px-sky: CanvasText;
-        --px-sky-deep: CanvasText;
-        --px-gold: Canvas;
-        --px-gold-sh: CanvasText;
-        --px-wood: Canvas;
-        --px-wood-sh: CanvasText;
-        --px-red: CanvasText;
-        --px-mint: Canvas;
-        --px-sparkle: CanvasText;
+        --px-mid: Canvas;
+        --px-shade: CanvasText;
+        --px-signal: Highlight;
         --px-shadow: transparent;
         color: CanvasText;
         & .ill-overprint {

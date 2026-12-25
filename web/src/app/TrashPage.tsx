@@ -1,6 +1,7 @@
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { ChromeIcon } from "../components/ui/retro-pixel-icons.tsx";
 import { api } from "../lib/api.ts";
 import { type PageHost, usePagePresenter } from "./page-host.tsx";
 import { cn } from "../lib/utils.ts";
@@ -94,7 +95,12 @@ function TrashRowActions(
                 onClick={row.onRestore}
                 disabled={row.disabled}
             >
-                <RotateCcw size="1em" className="icon-sm" />
+                <ChromeIcon
+                    name="rotate-ccw"
+                    fallback={RotateCcw}
+                    size="1em"
+                    className="icon-sm"
+                />
                 <span>恢复</span>
             </Button>
             <Button
@@ -104,7 +110,12 @@ function TrashRowActions(
                 onClick={row.onPurge}
                 disabled={row.disabled}
             >
-                <Trash2 size="1em" className="icon-sm" />
+                <ChromeIcon
+                    name="trash"
+                    fallback={Trash2}
+                    size="1em"
+                    className="icon-sm"
+                />
                 <span>彻底删除</span>
             </Button>
         </>
@@ -465,7 +476,9 @@ export function TrashContent({ host }: { host: PageHost }) {
             onClick={() => void loadTrash()}
             disabled={loading}
         >
-            <RefreshCw
+            <ChromeIcon
+                name="refresh"
+                fallback={RefreshCw}
                 size="1em"
                 className={cn(
                     "icon-sm",

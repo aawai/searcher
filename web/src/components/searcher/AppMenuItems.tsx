@@ -18,6 +18,7 @@ import {
     ContextMenuSubContent,
     ContextMenuSubTrigger,
 } from "../ui/context-menu.tsx";
+import { ChromeIcon } from "../ui/retro-pixel-icons.tsx";
 import {
     DropdownMenuItem,
     DropdownMenuLabel,
@@ -75,7 +76,9 @@ export function AppMenuItems(
                 </Label>
             )}
             <Item onClick={() => actions.onOpen(app)}>
-                <ExternalLink
+                <ChromeIcon
+                    name="external-link"
+                    fallback={ExternalLink}
                     size="1em"
                     className="icon-sm"
                     aria-hidden="true"
@@ -86,16 +89,34 @@ export function AppMenuItems(
                 data-apps-action={dockPinned ? "unpin-dock" : "pin-dock"}
                 onClick={() => void dock.setPinned(app.id, !dockPinned)}
             >
-                <DockPinIcon
-                    size="1em"
-                    className="icon-sm"
-                    aria-hidden="true"
-                />
+                {dockPinned
+                    ? (
+                        <DockPinIcon
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                    )
+                    : (
+                        <ChromeIcon
+                            name="pin"
+                            fallback={Pin}
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                    )}
                 <span>{dockPinned ? "取消固定" : "固定到任务栏"}</span>
             </Item>
             <Separator />
             <Item onClick={() => actions.onEdit(app)}>
-                <Pencil size="1em" className="icon-sm" aria-hidden="true" />
+                <ChromeIcon
+                    name="pencil"
+                    fallback={Pencil}
+                    size="1em"
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
                 <span>编辑</span>
             </Item>
             <Item onClick={() => (actions.onChangeIcon ?? actions.onEdit)(app)}>
@@ -146,7 +167,9 @@ export function AppMenuItems(
                         disabled={!reorder.canMoveUp}
                         onClick={() => reorder.move(-1)}
                     >
-                        <ArrowUp
+                        <ChromeIcon
+                            name="arrow-up"
+                            fallback={ArrowUp}
                             size="1em"
                             className="icon-sm"
                             aria-hidden="true"
@@ -158,7 +181,9 @@ export function AppMenuItems(
                         disabled={!reorder.canMoveDown}
                         onClick={() => reorder.move(1)}
                     >
-                        <ArrowDown
+                        <ChromeIcon
+                            name="arrow-down"
+                            fallback={ArrowDown}
                             size="1em"
                             className="icon-sm"
                             aria-hidden="true"

@@ -819,7 +819,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                                         />
                                     }
                                 >
-                                    <Paperclip
+                                    <ChromeIcon
+                                        name="paperclip"
+                                        fallback={Paperclip}
                                         size="1em"
                                         className="icon-md"
                                         aria-hidden="true"
@@ -873,7 +875,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                                         />
                                     }
                                 >
-                                    <SlidersHorizontal
+                                    <ChromeIcon
+                                        name="sliders"
+                                        fallback={SlidersHorizontal}
                                         size="1em"
                                         className="icon-md"
                                         aria-hidden="true"

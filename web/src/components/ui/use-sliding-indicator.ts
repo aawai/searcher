@@ -147,6 +147,26 @@ export function useSlidingIndicator<T extends HTMLElement>(
             });
         }
 
+        const root = typeof document !== "undefined"
+            ? document.documentElement
+            : null;
+        const rootObserver = root && typeof MutationObserver === "function"
+            ? new MutationObserver(scheduleApply)
+            : null;
+        if (root && rootObserver) {
+            rootObserver.observe(root, {
+                attributes: true,
+                attributeFilter: ["data-visual-style", "data-contrast"],
+            });
+        }
+
+        let active = true;
+        if (typeof document !== "undefined" && document.fonts?.ready) {
+            void document.fonts.ready.then(() => {
+                if (active) scheduleApply();
+            });
+        }
+
         const drawer = typeof container.closest === "function"
             ? container.closest<HTMLElement>(".window-drawer-layer")
             : null;
@@ -161,6 +181,7 @@ export function useSlidingIndicator<T extends HTMLElement>(
         }
 
         return () => {
+            active = false;
             if (rafEnable !== null && typeof cancelAnimationFrame === "function") {
                 cancelAnimationFrame(rafEnable);
             }
@@ -170,6 +191,7 @@ export function useSlidingIndicator<T extends HTMLElement>(
             resizeObserver?.disconnect();
             mutationObserver?.disconnect();
             frameObserver?.disconnect();
+            rootObserver?.disconnect();
             drawerObserver?.disconnect();
         };
     }, [ref, targetSelector, enabled, ...deps]);

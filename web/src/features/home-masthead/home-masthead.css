@@ -623,9 +623,8 @@
             border-bottom: 1px solid var(--nocturne-inner-rule);
         }
     }
-    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): crisp Silkscreen day numeral with soft pixel depth + calm dashed rules. */
+    /* Retro V5 (点阵像素 · Nothing Dot-Matrix): Doto >=18px numerals, Fusion Pixel 12px micro-labels, exact dot-matrix dividers. */
     [data-visual-style="retro"] {
-        .home-masthead__day,
         .home-masthead__time,
         .home-masthead__entry-no {
             font-family: var(--font-retro-numeric);
@@ -633,8 +632,21 @@
             font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }
+        .home-masthead__day,
+        .home-masthead__time--solo {
+            font-family: var(--font-retro-dot-display);
+            font-weight: 700;
+            font-variation-settings: "ROND" 100, "wght" 700;
+            font-synthesis-weight: none;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: -0.02em;
+        }
+        .home-masthead__time--solo {
+            font-size: 28px;
+            line-height: 1.1;
+        }
         .home-masthead__date-side {
-            border-inline-start: 2px solid var(--border-subtle);
+            border-inline-start: 1px solid var(--border-subtle);
             padding-inline-start: var(--space-2-5);
             padding-block-end: 0;
             align-self: center;
@@ -667,33 +679,37 @@
             font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.05em;
         }
         .home-masthead__section-head::before {
             border-radius: 0;
+            width: 4px;
+            height: 4px;
             background: var(--accent);
         }
         .home-masthead__section-head::after {
-            height: 0;
-            background: transparent;
-            border-top: 2px dashed var(--border-subtle);
+            height: 1px;
+            border-top: 0;
+            background: var(--retro-dot-rule);
         }
         .home-masthead__section-count {
             display: inline-flex;
             align-items: center;
-            padding: 0 5px;
-            background: var(--accent);
-            color: var(--accent-foreground);
-            border: 2px solid var(--retro-ink-border);
+            padding: 1px 5px;
+            background: var(--retro-invert-bg);
+            color: var(--retro-invert-ink);
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
             font-family: var(--font-retro-numeric);
+            font-size: 12px;
+            line-height: 1;
             font-weight: 400;
             font-synthesis-weight: none;
-            box-shadow: var(--retro-bevel-accent);
+            box-shadow: none;
         }
         .home-masthead__todo-target,
         [data-slot="button"].home-masthead__collapse {
-            border: 2px solid var(--retro-ink-border);
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
             background: var(--surface-solid);
             color: var(--foreground);
@@ -701,7 +717,12 @@
             font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
-            box-shadow: var(--retro-bevel-raised);
+            box-shadow: none;
+            @media (hover: hover) {
+                &:hover:not(:disabled) {
+                    background-image: var(--retro-dither-hover);
+                }
+            }
         }
         .home-masthead__todo-target[data-non-default="true"] {
             background: var(--retro-invert-bg);
@@ -715,7 +736,7 @@
         -webkit-background-clip: border-box;
         background-clip: border-box;
         color: var(--masthead-display-ink);
-        text-shadow: 3px 3px 0 var(--retro-pedestal);
+        text-shadow: none;
     }
     [data-visual-style="retro"][data-contrast="more"] .home-masthead__day {
         text-shadow: none;

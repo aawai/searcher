@@ -24,6 +24,7 @@ import type {
 import { resolveEffectiveCapability } from "@shared/ai/model-capabilities.ts";
 import { Badge } from "../../components/ui/badge.tsx";
 import { Button, buttonVariants } from "../../components/ui/button.tsx";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Switch } from "../../components/ui/switch.tsx";
 import {
     Tooltip,
@@ -204,7 +205,9 @@ export function ProviderModelsSection({
                                             }
                                         }}
                                     >
-                                        <Star
+                                        <ChromeIcon
+                                            name="star"
+                                            fallback={Star}
                                             size="1em"
                                             className="icon-sm"
                                             fill={isDefault
@@ -243,14 +246,18 @@ export function ProviderModelsSection({
                                         >
                                             {model.visibleToUsers
                                                 ? (
-                                                    <Eye
+                                                    <ChromeIcon
+                                                        name="eye"
+                                                        fallback={Eye}
                                                         size="1em"
                                                         className="icon-sm"
                                                         aria-hidden="true"
                                                     />
                                                 )
                                                 : (
-                                                    <EyeOff
+                                                    <ChromeIcon
+                                                        name="eye-off"
+                                                        fallback={EyeOff}
                                                         size="1em"
                                                         className="icon-sm"
                                                         aria-hidden="true"

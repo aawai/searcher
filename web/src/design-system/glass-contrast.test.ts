@@ -560,7 +560,7 @@ for (const scheme of SCHEMES) {
                     `retro ${scheme}/${preset} --danger on --surface`,
                 );
                 const dangerInk = hex(
-                    scheme === "light" ? "#FFFFFF" : "#101730",
+                    scheme === "light" ? "#FFFFFF" : "#07080A",
                 );
                 assertContrastAA(
                     dangerInk,
@@ -585,7 +585,7 @@ for (const scheme of SCHEMES) {
     });
 
     test(`retro ${scheme} high-contrast: --foreground holds AAA (7:1) and --muted holds AA (4.5:1)`, () => {
-        const tokens = cascadeVisualTheme("retro", scheme, "teal", true);
+        const tokens = cascadeVisualTheme("retro", scheme, "rose", true);
         const fg = resolveColorValue(tokens, "var(--foreground)");
         const muted = resolveColorValue(tokens, "var(--muted)");
         for (
@@ -633,6 +633,29 @@ for (const scheme of SCHEMES) {
             dangerInkRatio >= WCAG_AAA_TEXT,
             `retro-hc ${scheme} .button--danger ink on --danger ${
                 dangerInkRatio.toFixed(2)
+            }:1 < ${WCAG_AAA_TEXT}`,
+        );
+        const dockActiveBg = resolveColorValue(tokens, "var(--dock-active-bg)");
+        const dockActiveInk = resolveColorValue(
+            tokens,
+            "var(--dock-active-ink)",
+        );
+        const dockLed = resolveColorValue(
+            tokens,
+            "var(--retro-led-on-invert)",
+        );
+        const dockInkRatio = contrast(dockActiveInk, dockActiveBg);
+        const dockLedRatio = contrast(dockLed, dockActiveBg);
+        assert(
+            dockInkRatio >= WCAG_AAA_TEXT,
+            `retro-hc ${scheme} --dock-active-ink on --dock-active-bg ${
+                dockInkRatio.toFixed(2)
+            }:1 < ${WCAG_AAA_TEXT}`,
+        );
+        assert(
+            dockLedRatio >= WCAG_AAA_TEXT,
+            `retro-hc ${scheme} --retro-led-on-invert on --dock-active-bg ${
+                dockLedRatio.toFixed(2)
             }:1 < ${WCAG_AAA_TEXT}`,
         );
     });

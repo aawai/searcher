@@ -345,7 +345,7 @@
             font-variant-numeric: tabular-nums;
         }
         :is(.admin-kpi-label, .admin-brand-caption, .admin-panel-meta, .admin-activity-time) {
-            font-family: var(--font-mono);
+            font-family: var(--font-retro-numeric);
             font-variant-numeric: tabular-nums;
         }
         .admin-brand-emblem {
@@ -429,14 +429,14 @@
     }
     [data-visual-style="retro"] {
         .admin-sidebar {
-            border-inline-end: 2px solid var(--border-subtle);
+            border-inline-end: 1px solid var(--border-subtle);
         }
         .admin-sidebar-title {
             font-family: var(--font-retro-display);
             font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.05em;
         }
         .admin-panel-title {
             font-family: var(--font-retro-display);
@@ -454,22 +454,23 @@
             }
         }
         :is(.admin-kpi-value, .admin-kpi-dual-value) {
-            font-family: var(--font-retro-numeric);
-            font-weight: 400;
+            font-family: var(--font-retro-dot-display);
+            font-weight: 700;
+            font-variation-settings: "ROND" 100, "wght" 700;
             font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }
         :is(.admin-kpi-label, .admin-brand-caption, .admin-panel-meta, .admin-activity-time) {
-            font-family: var(--font-mono);
+            font-family: var(--font-retro-numeric);
             font-variant-numeric: tabular-nums;
         }
         .admin-brand-emblem {
-            border: 2px solid var(--retro-ink-border);
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
             box-shadow: none;
         }
         .admin-kpi-icon {
-            border: 2px solid var(--retro-ink-border);
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
         }
         .admin-nav {
@@ -511,32 +512,37 @@
             }
         }
         .admin-kpi-card {
-            border: 2px solid var(--border-subtle);
+            border: 1px solid var(--border-subtle);
             border-radius: 0;
-            box-shadow: 0 3px 0 0 var(--retro-pedestal);
+            box-shadow: none;
             background: var(--surface-solid);
         }
         .admin-surface {
             border: 0;
-            border-top: 2px solid var(--retro-ink-border);
+            border-top: 1px solid var(--retro-ink-border);
             border-radius: 0;
             box-shadow: none;
             background: var(--surface-solid);
         }
         .admin-surface-header {
-            border-bottom: 2px dashed var(--retro-ink-border);
+            border-bottom: 0;
+            background-image: var(--retro-dot-rule);
+            background-position: bottom;
+            background-size: 100% 1px;
+            background-repeat: no-repeat;
         }
         .admin-kpi-bar {
-            height: 10px;
-            border: 2px solid var(--retro-ink-border);
+            height: 8px;
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
-            box-shadow: var(--retro-bevel-inset);
+            background-image: repeating-linear-gradient(to right, transparent 0 4px, var(--border-subtle) 4px 6px);
+            box-shadow: none;
         }
         .admin-pill,
         .admin-panel-meta:not(:has(.admin-pill)) {
             border-radius: 0;
-            border: 2px solid var(--retro-ink-border);
-            font-family: var(--font-retro-display);
+            border: 1px solid var(--retro-ink-border);
+            font-family: var(--font-retro-numeric);
             font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
