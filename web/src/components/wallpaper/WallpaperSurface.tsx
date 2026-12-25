@@ -9,7 +9,6 @@ import {
 } from "react";
 import { cn } from "../../lib/utils.ts";
 import { usePresence } from "../ui/presence.ts";
-import { useRetroStyle } from "../ui/retro-pixel-icons.tsx";
 import {
     type BotanicalSpecies,
     normalizeBotanicalSpecies,
@@ -34,64 +33,77 @@ function isThemeSwitching(): boolean {
 const BotanicalSceneCanvas = lazy(() => import("./BotanicalSceneCanvas.tsx"));
 const RetroDitherWallpaper = lazy(() => import("./RetroDitherWallpaper.tsx"));
 
-const retroFlagListeners = new Set<() => void>();
-let retroFlagObserver: MutationObserver | null = null;
-let retroFlagObservedRoot: Element | null = null;
-let cachedRetroFlagsSnapshot = 0;
+const docVisualListeners = new Set<() => void>();
+let docVisualObserver: MutationObserver | null = null;
+let docVisualObservedRoot: Element | null = null;
+let cachedDocVisualKey = "0|standard";
 
-function readRetroFlagsBitmask(): number {
-    if (typeof document === "undefined") return 0;
+function readDocVisualKey(): string {
+    if (typeof document === "undefined") return "0|standard";
     const ds = document.documentElement.dataset;
-    return (ds.contrast === "more" ? 1 : 0) | (ds.theme === "dark" ? 2 : 0);
+    const flags = (ds.contrast === "more" ? 1 : 0) |
+        (ds.theme === "dark" ? 2 : 0);
+    return `${flags}|${ds.visualStyle ?? "standard"}`;
 }
 
-function subscribeRetroFlags(listener: () => void): () => void {
+function subscribeDocVisual(listener: () => void): () => void {
     if (
         typeof document !== "undefined" &&
         typeof MutationObserver !== "undefined"
     ) {
         const root = document.documentElement;
-        if (!retroFlagObserver || retroFlagObservedRoot !== root) {
-            retroFlagObserver?.disconnect();
-            cachedRetroFlagsSnapshot = readRetroFlagsBitmask();
-            retroFlagObserver = new MutationObserver(() => {
-                const next = readRetroFlagsBitmask();
-                if (next !== cachedRetroFlagsSnapshot) {
-                    cachedRetroFlagsSnapshot = next;
-                    for (const fn of retroFlagListeners) fn();
+        if (!docVisualObserver || docVisualObservedRoot !== root) {
+            docVisualObserver?.disconnect();
+            cachedDocVisualKey = readDocVisualKey();
+            docVisualObserver = new MutationObserver(() => {
+                const next = readDocVisualKey();
+                if (next !== cachedDocVisualKey) {
+                    cachedDocVisualKey = next;
+                    for (const fn of docVisualListeners) fn();
                 }
             });
-            retroFlagObserver.observe(root, {
+            docVisualObserver.observe(root, {
                 attributes: true,
-                attributeFilter: ["data-contrast", "data-theme"],
+                attributeFilter: [
+                    "data-contrast",
+                    "data-theme",
+                    "data-visual-style",
+                ],
             });
-            retroFlagObservedRoot = root;
+            docVisualObservedRoot = root;
         }
     }
-    retroFlagListeners.add(listener);
+    docVisualListeners.add(listener);
     return () => {
-        retroFlagListeners.delete(listener);
-        if (retroFlagListeners.size === 0) {
-            retroFlagObserver?.disconnect();
-            retroFlagObserver = null;
-            retroFlagObservedRoot = null;
+        docVisualListeners.delete(listener);
+        if (docVisualListeners.size === 0) {
+            docVisualObserver?.disconnect();
+            docVisualObserver = null;
+            docVisualObservedRoot = null;
         }
     };
 }
 
-function getRetroFlagsSnapshot(): number {
-    return readRetroFlagsBitmask();
+function getDocVisualKeySnapshot(): string {
+    return readDocVisualKey();
 }
 
-function useDocumentRetroFlags(): { highContrast: boolean; dark: boolean } {
-    const mask = useSyncExternalStore(
-        subscribeRetroFlags,
-        getRetroFlagsSnapshot,
-        () => 0,
+function useDocumentVisualState(): {
+    highContrast: boolean;
+    dark: boolean;
+    visualStyle: string;
+} {
+    const key = useSyncExternalStore(
+        subscribeDocVisual,
+        getDocVisualKeySnapshot,
+        () => "0|standard",
     );
+    const [flagsRaw = "0", visualStyle = "standard"] = key.split("|");
+    const flags = Number.parseInt(flagsRaw, 10) || 0;
     return {
-        highContrast: (mask & 1) !== 0,
-        dark: (mask & 2) !== 0,
+        highContrast: (flags & 1) !== 0,
+        dark: (flags & 2) !== 0,
+        visualStyle,
     };
 }
 
@@ -318,13 +330,13 @@ export function WallpaperSurface({
         : mode === "ambient"
         ? "ambient"
         : "image";
-    const isRetro = useRetroStyle();
-    const docFlags = useDocumentRetroFlags();
+    const docVisual = useDocumentVisualState();
     const effectiveScheme: "light" | "dark" = scheme ??
-        (docFlags.dark ? "dark" : "light");
+        (docVisual.dark ? "dark" : "light");
+    const isRetro = docVisual.visualStyle === "retro";
     const shouldRetroDither = isRetro && effectiveMode === "image" &&
         !derived && !embedded && Boolean(wallpaperUrl) &&
-        !docFlags.highContrast;
+        !docVisual.highContrast;
     const [retroDitherReady, setRetroDitherReady] = useState(false);
     useEffect(() => {
         if (!shouldRetroDither) {
@@ -352,6 +364,9 @@ export function WallpaperSurface({
             data-substrate={substrate}
             data-wallpaper-mode={effectiveMode}
             data-wallpaper-image={hasImage ? "true" : undefined}
+            data-backdrop-polarity={hasImage && backdropPolarity
+                ? backdropPolarity
+                : undefined}
             data-retro-dithered={shouldRetroDither && retroDitherReady
                 ? "true"
                 : undefined}

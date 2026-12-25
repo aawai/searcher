@@ -578,6 +578,9 @@ function Layout() {
     const retroPhotoDitherActive = appearance.visualStyle === "retro" &&
         !resolvedTheme.highContrast &&
         effectiveWallpaper.hasImageOverlay;
+    const vividGalleryFrameActive = appearance.visualStyle === "vivid" &&
+        !resolvedTheme.highContrast &&
+        effectiveWallpaper.hasImageOverlay;
     const wallpaperPolarity = effectiveWallpaper.hasImageOverlay
         ? (retroPhotoDitherActive
             ? resolvedScheme
@@ -587,7 +590,7 @@ function Layout() {
             }))
         : undefined;
     const topBarPolarity = effectiveWallpaper.hasImageOverlay
-        ? (retroPhotoDitherActive
+        ? (retroPhotoDitherActive || vividGalleryFrameActive
             ? resolvedScheme
             : resolveBackdropPolarity({
                 scheme: resolvedScheme,
@@ -597,7 +600,8 @@ function Layout() {
     const activeChromeEdgeColor = hasVisibleDesktop &&
             effectiveWallpaper.hasImageOverlay &&
             !resolvedTheme.highContrast &&
-            !retroPhotoDitherActive
+            !retroPhotoDitherActive &&
+            !vividGalleryFrameActive
         ? wallpaperTopEdgeColor
         : null;
     return (

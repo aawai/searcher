@@ -892,9 +892,8 @@
             border: var(--vivid-frame-l1);
             box-shadow: none;
         }
-        .settings-nav-item[aria-current="page"] {
+        .settings-nav-item {
             margin-inline-end: 3px;
-            margin-block-end: 2px;
         }
         .settings-shortcut-keycap {
             background: var(--surface-solid);

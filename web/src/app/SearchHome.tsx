@@ -1399,10 +1399,11 @@ export function DesktopHost(
     const activeMastheadSource = effectiveWallpaper.hasImageOverlay
         ? effectiveWallpaper.source
         : "";
-    const retroPhotoDitherActive = appearance.visualStyle === "retro" &&
+    const schemeLockedWallpaperActive = (appearance.visualStyle === "retro" ||
+        appearance.visualStyle === "vivid") &&
         !resolvedTheme.highContrast &&
         effectiveWallpaper.hasImageOverlay;
-    const retroCleanBand = retroPhotoDitherActive
+    const lockedCleanBand = schemeLockedWallpaperActive
         ? {
             lightness: resolvedScheme === "dark" ? 0.08 : 0.90,
             spread: 0.04,
@@ -1411,15 +1412,15 @@ export function DesktopHost(
     const wallpaper = {
         source: activeMastheadSource,
         mastheadBands: activeMastheadSource
-            ? (retroCleanBand
-                ? { left: retroCleanBand, right: retroCleanBand }
+            ? (lockedCleanBand
+                ? { left: lockedCleanBand, right: lockedCleanBand }
                 : wallpaperMastheadBands)
             : null,
         topBand: activeMastheadSource
-            ? (retroCleanBand ?? wallpaperTopBand)
+            ? (lockedCleanBand ?? wallpaperTopBand)
             : null,
         lightness: activeMastheadSource
-            ? (retroCleanBand ? retroCleanBand.lightness : wallpaperLightness)
+            ? (lockedCleanBand ? lockedCleanBand.lightness : wallpaperLightness)
             : null,
         presentation: activeMastheadSource
             ? wallpaperPresentation(

@@ -360,7 +360,7 @@
         background-image: none;
         border: 2px solid var(--vivid-ink-border);
         outline: 0;
-        box-shadow: var(--vivid-shadow-md);
+        box-shadow: var(--vivid-canvas-shadow-md);
         &:focus-within,
         &:has(input:focus-visible) {
             background-color: var(--surface-solid);
@@ -370,7 +370,26 @@
             box-shadow: var(--vivid-shadow-accent-md);
         }
         &:not(:focus-within):hover {
-            box-shadow: var(--vivid-shadow-md);
+            box-shadow: var(--vivid-canvas-shadow-md);
+        }
+        & .search-engine {
+            position: relative;
+            padding-inline-end: 10px;
+            margin-inline-end: 2px;
+            /* Use ::before so @media (pointer: coarse) keeps ::after for 44px touch target. */
+            &::before {
+                content: "";
+                position: absolute;
+                inset-inline-end: 0;
+                inset-block: 6px;
+                width: 1.5px;
+                background: var(--border-subtle);
+                pointer-events: none;
+            }
+            & :is(.engine-icon, .engine-mark) {
+                filter: none;
+                opacity: 1;
+            }
         }
         & [data-slot="button"].search-submit:not(:disabled) {
             background: var(--vivid-fill);
@@ -392,6 +411,20 @@
                 box-shadow: none;
             }
         }
+    }
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .search-suggestions {
+        background: var(--surface-solid);
+        border: 2px solid var(--vivid-ink-border);
+        box-shadow: var(--vivid-shadow-md);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    [data-visual-style="vivid"][data-contrast="more"] .search-suggestions {
+        background: var(--surface-solid);
+        border: 2px solid var(--border-control);
+        box-shadow: none;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
     }
     /* Nocturne (Silver-Gelatin Album V2): shadowless double-rule paper bar, accent focus tick. */
     [data-visual-style="nocturne"]:not([data-contrast="more"]) .search-frame {

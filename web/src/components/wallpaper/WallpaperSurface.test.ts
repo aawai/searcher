@@ -2,7 +2,10 @@ import { test } from "vitest";
 import { assertEquals, assertMatch, assertNotMatch } from "@std/assert";
 import { type ComponentProps, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { formatWallpaperCss, WallpaperSurface } from "./WallpaperSurface.tsx";
+import {
+    formatWallpaperCss,
+    WallpaperSurface,
+} from "./WallpaperSurface.tsx";
 
 const UPLOADED = "/api/wallpaper/12345678-1234-1234-1234-123456789abc";
 
@@ -117,5 +120,28 @@ test("WallpaperSurface: substrate classifies image and rejected sources", () => 
         },
         [/data-substrate="image"/],
         [/data-native-dark/],
+    );
+});
+
+test("WallpaperSurface: emits data-backdrop-polarity only when rendering image mode", () => {
+    assertSurface(
+        { source: UPLOADED, mode: "image", backdropPolarity: "light" },
+        [/data-backdrop-polarity="light"/],
+        [/data-vivid-halftoned/],
+    );
+    assertSurface(
+        { source: UPLOADED, mode: "image", backdropPolarity: "dark" },
+        [/data-backdrop-polarity="dark"/],
+        [/data-vivid-halftoned/],
+    );
+    assertSurface(
+        { source: UPLOADED, mode: "canvas", backdropPolarity: "light" },
+        [/data-wallpaper-mode="canvas"/],
+        [/data-backdrop-polarity=/, /data-vivid-halftoned/],
+    );
+    assertSurface(
+        { source: null, mode: "image", backdropPolarity: "dark" },
+        [/data-substrate="canvas"/],
+        [/data-backdrop-polarity=/, /data-vivid-halftoned/],
     );
 });
