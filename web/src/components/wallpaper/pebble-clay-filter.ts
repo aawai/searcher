@@ -62,35 +62,35 @@ function buildSaturationMatrix(sat: number): readonly number[] {
 }
 
 export const PEBBLE_CLAY_MATRICES = {
-    light: buildSaturationMatrix(0.74),
-    dark: buildSaturationMatrix(0.70),
-    darkHighkey: buildSaturationMatrix(0.66),
+    light: buildSaturationMatrix(0.90),
+    dark: buildSaturationMatrix(0.86),
+    darkHighkey: buildSaturationMatrix(0.82),
 } as const;
 
 /**
- * 11-step (0..10) sRGB matte storybook tone curves.
- * Light lifts crushed blacks (~0.11) and softens peak white (~0.95) with a
- * subtle warm cream cast (R > G > B). Dark anchors shadows on velvet slate
- * (~0.08) and caps highlights (~0.64). darkHighkey smoothly tames bright
- * source photos (~0.44) without inversion.
+ * 11-step (0..10) sRGB clear gouache tone curves.
+ * Light preserves clean blacks (~0.015) and luminous highlights (~0.985) with a
+ * subtle warm daylight cast (R > G > B). Dark anchors shadows on velvet slate
+ * (~0.018) and softly caps highlights (~0.78). darkHighkey keeps bright source
+ * photos comfortable at night (~0.64 peak, 62% dynamic range) without turning muddy.
  */
 export const PEBBLE_CLAY_CURVES: Readonly<
     Record<keyof typeof PEBBLE_CLAY_FILTER_IDS, PebbleClayCurve>
 > = {
     light: {
-        r: [0.115, 0.175, 0.255, 0.348, 0.448, 0.550, 0.650, 0.742, 0.822, 0.892, 0.952],
-        g: [0.110, 0.169, 0.248, 0.340, 0.439, 0.540, 0.639, 0.730, 0.809, 0.878, 0.937],
-        b: [0.102, 0.159, 0.236, 0.326, 0.423, 0.522, 0.619, 0.708, 0.785, 0.852, 0.910],
+        r: [0.018, 0.112, 0.214, 0.320, 0.428, 0.534, 0.638, 0.736, 0.828, 0.912, 0.988],
+        g: [0.016, 0.109, 0.210, 0.315, 0.422, 0.528, 0.631, 0.728, 0.820, 0.904, 0.980],
+        b: [0.014, 0.104, 0.203, 0.306, 0.412, 0.517, 0.619, 0.715, 0.806, 0.889, 0.964],
     },
     dark: {
-        r: [0.082, 0.118, 0.168, 0.230, 0.300, 0.372, 0.442, 0.506, 0.562, 0.608, 0.646],
-        g: [0.082, 0.117, 0.166, 0.227, 0.296, 0.367, 0.435, 0.498, 0.553, 0.598, 0.635],
-        b: [0.092, 0.128, 0.178, 0.240, 0.310, 0.381, 0.449, 0.511, 0.564, 0.607, 0.642],
+        r: [0.018, 0.088, 0.172, 0.264, 0.358, 0.450, 0.536, 0.614, 0.680, 0.736, 0.782],
+        g: [0.018, 0.087, 0.170, 0.261, 0.354, 0.445, 0.530, 0.607, 0.673, 0.728, 0.774],
+        b: [0.022, 0.094, 0.180, 0.272, 0.366, 0.458, 0.543, 0.620, 0.685, 0.739, 0.784],
     },
     darkHighkey: {
-        r: [0.080, 0.108, 0.145, 0.188, 0.234, 0.280, 0.324, 0.362, 0.394, 0.420, 0.442],
-        g: [0.080, 0.107, 0.143, 0.186, 0.231, 0.276, 0.319, 0.356, 0.388, 0.413, 0.434],
-        b: [0.088, 0.116, 0.152, 0.195, 0.240, 0.285, 0.328, 0.365, 0.396, 0.420, 0.440],
+        r: [0.022, 0.076, 0.140, 0.212, 0.286, 0.360, 0.430, 0.494, 0.550, 0.598, 0.640],
+        g: [0.022, 0.075, 0.138, 0.209, 0.282, 0.355, 0.424, 0.487, 0.542, 0.590, 0.632],
+        b: [0.026, 0.081, 0.146, 0.218, 0.292, 0.365, 0.434, 0.497, 0.551, 0.598, 0.638],
     },
 };
 

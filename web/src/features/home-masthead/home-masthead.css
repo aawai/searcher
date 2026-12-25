@@ -796,6 +796,7 @@
             .home-masthead__sheet[data-open="false"] {
                 -webkit-mask-image: none;
                 mask-image: none;
+                clip-path: none;
                 .home-masthead__scroll {
                     padding: 0;
                     overflow: visible;

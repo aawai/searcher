@@ -48,11 +48,15 @@ test("PEBBLE_CLAY_CURVES are strictly monotonic 11-step tables with darkHighkey 
                 );
             }
             assert(
-                table[0] > 0.05 && table[10] < 0.98,
-                `${name}.${ch} matte bounds out of range`,
+                table[0] <= 0.03 && table[10] <= 0.995,
+                `${name}.${ch} clear gouache bounds out of range (${table[0]}..${table[10]})`,
             );
         }
     }
+    assert(
+        PEBBLE_CLAY_CURVES.darkHighkey.r[10] >= 0.60,
+        "darkHighkey peak should preserve comfortable dynamic range (>= 0.60)",
+    );
     assert(PEBBLE_CLAY_CURVES.darkHighkey.r[10] < PEBBLE_CLAY_CURVES.dark.r[10]);
     assert(PEBBLE_CLAY_CURVES.dark.r[10] < PEBBLE_CLAY_CURVES.light.r[10]);
 });

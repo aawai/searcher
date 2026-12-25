@@ -32,6 +32,9 @@ function isThemeSwitching(): boolean {
 
 const BotanicalSceneCanvas = lazy(() => import("./BotanicalSceneCanvas.tsx"));
 const RetroDitherWallpaper = lazy(() => import("./RetroDitherWallpaper.tsx"));
+const PebbleGouacheWallpaper = lazy(() =>
+    import("./PebbleGouacheWallpaper.tsx")
+);
 
 const docVisualListeners = new Set<() => void>();
 let docVisualObserver: MutationObserver | null = null;
@@ -121,6 +124,7 @@ export interface WallpaperSurfaceProps {
     embedded?: boolean;
     derived?: boolean;
     disableScene?: boolean;
+    disablePainterly?: boolean;
     testId?: string;
     children?: ReactNode;
 }
@@ -186,6 +190,7 @@ export function WallpaperSurface({
     embedded = false,
     derived = false,
     disableScene = false,
+    disablePainterly = false,
     testId,
     children,
 }: WallpaperSurfaceProps) {
@@ -343,6 +348,19 @@ export function WallpaperSurface({
             setRetroDitherReady(false);
         }
     }, [shouldRetroDither]);
+    const isPebble = docVisual.visualStyle === "pebble";
+    const shouldPebbleGouache = isPebble && effectiveMode === "image" &&
+        !derived && !disablePainterly && Boolean(wallpaperUrl) &&
+        !docVisual.highContrast;
+    const pebbleVariant = effectiveScheme === "dark"
+        ? (backdropPolarity === "light" ? "darkHighkey" : "dark")
+        : "light";
+    const [pebblePaintedReady, setPebblePaintedReady] = useState(false);
+    useEffect(() => {
+        if (!shouldPebbleGouache) {
+            setPebblePaintedReady(false);
+        }
+    }, [shouldPebbleGouache]);
     const intent = presentation ?? DEFAULT_WALLPAPER_PRESENTATION;
     const focal = substrate === "canvas"
         ? { focalX: 0.5, focalY: 0.5 }
@@ -368,6 +386,9 @@ export function WallpaperSurface({
                 ? backdropPolarity
                 : undefined}
             data-retro-dithered={shouldRetroDither && retroDitherReady
+                ? "true"
+                : undefined}
+            data-pebble-painted={shouldPebbleGouache && pebblePaintedReady
                 ? "true"
                 : undefined}
             data-wallpaper-scene={botanicalSpecies ?? undefined}
@@ -409,6 +430,20 @@ export function WallpaperSurface({
                         focalX={focal.focalX}
                         focalY={focal.focalY}
                         onReady={setRetroDitherReady}
+                    />
+                </Suspense>
+            )}
+            {shouldPebbleGouache && wallpaperUrl &&
+                typeof window !== "undefined" && (
+                <Suspense fallback={null}>
+                    <PebbleGouacheWallpaper
+                        url={wallpaperUrl}
+                        variant={pebbleVariant}
+                        focalX={focal.focalX}
+                        focalY={focal.focalY}
+                        maxEdge={embedded ? 480 : 1024}
+                        brushRadius={embedded ? 2 : 4}
+                        onReady={setPebblePaintedReady}
                     />
                 </Suspense>
             )}
