@@ -713,7 +713,7 @@ const STYLE_PROFILES: Readonly<Record<AccentVisualStyle, StyleProfile>> = {
         minChroma: 0.085,
         maxChroma: 0.165,
         lightForeground: [0xff, 0xfd, 0xf9],
-        darkForeground: [0x17, 0x18, 0x1e],
+        darkForeground: [0x19, 0x18, 0x16],
         surfaces: {
             light: {
                 background: [0xef, 0xec, 0xe6],
@@ -723,10 +723,10 @@ const STYLE_PROFILES: Readonly<Record<AccentVisualStyle, StyleProfile>> = {
                 softMix: 0.09,
             },
             dark: {
-                background: [0x17, 0x18, 0x1e],
-                surface: [0x23, 0x25, 0x2e],
-                surfaceSoft: [0x13, 0x14, 0x19],
-                extraSurfaces: [[0x15, 0x17, 0x1d]],
+                background: [0x19, 0x18, 0x16],
+                surface: [0x25, 0x23, 0x20],
+                surfaceSoft: [0x14, 0x13, 0x11],
+                extraSurfaces: [[0x17, 0x16, 0x14]],
                 softMix: 0.13,
             },
         },

@@ -1113,6 +1113,28 @@
         }
     }
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
+        /* Modular pebble pill toolbar trays (fits 1 desktop row; preserves outer mobile padding for >= 44px touch targets). */
+        .document-editor-toolbar {
+            gap: var(--space-1);
+            & .document-editor-toolbar-divider {
+                display: none;
+            }
+            & .document-editor-toolbar-group {
+                gap: 2px;
+                padding: 2px;
+                border-radius: var(--radius-pill);
+                background-color: var(--surface-soft);
+                box-shadow: var(--pebble-shadow-recessed);
+            }
+            & :is([data-slot="button"], [data-slot="toolbar-button"]) {
+                border-radius: var(--radius-pill);
+                &[aria-pressed="true"] {
+                    background-color: var(--surface-l3);
+                    color: var(--accent);
+                    box-shadow: var(--pebble-shadow-raised-sm);
+                }
+            }
+        }
         .document-continuous-editor .ProseMirror blockquote {
             border-left: 4px solid var(--pebble-accent-tint-strong);
             border-radius: 0 14px 14px 0;

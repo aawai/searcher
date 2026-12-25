@@ -409,10 +409,11 @@
             }
         }
     }
-    /* Pebble (柔光鹅卵石): plump 3D clay pill dock with glossy accent active pill and contact shadow on wallpapers. */
+    /* Pebble 2.0 (Honed Stone & Ceramic): honed pill dock with glazed accent active pill and tactile press travel. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .dock-bar {
-            background: var(--surface-solid);
+            background-color: var(--surface-solid);
+            background-image: var(--pebble-surface-sheen);
             border: 0;
             border-radius: var(--radius-pill);
             box-shadow: var(--pebble-shadow-raised-lg);
@@ -420,7 +421,8 @@
             backdrop-filter: none;
         }
         .dock-ball {
-            background: var(--surface-solid);
+            background-color: var(--surface-solid);
+            background-image: var(--pebble-surface-sheen);
             border: 0;
             border-radius: var(--radius-pill);
             box-shadow: var(--pebble-shadow-raised-lg);
@@ -437,14 +439,15 @@
                 box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
                 transform var(--pebble-motion-press) var(--pebble-ease-spring);
             &:hover {
-                background: var(--surface-soft);
+                background-color: var(--surface-soft);
                 box-shadow: var(--pebble-shadow-recessed);
             }
             &:hover > :is(svg, .dock-glyph) {
                 transform: scale(1.06);
             }
             &:active {
-                transform: scale(0.94);
+                transform: translateY(1px) scale(0.95);
+                box-shadow: var(--pebble-shadow-pressed);
             }
             @media (prefers-reduced-motion: reduce) {
                 &:hover > :is(svg, .dock-glyph),
@@ -454,7 +457,8 @@
             }
         }
         .dock-item[data-active="true"] {
-            background: var(--dock-active-bg);
+            background-color: var(--dock-active-bg);
+            background-image: var(--pebble-glaze-overlay);
             color: var(--dock-active-ink);
             box-shadow: var(--dock-active-shadow);
             &::after {
@@ -462,8 +466,15 @@
             }
         }
         .dock-item[data-active="true"]:hover {
-            background: var(--dock-active-bg-hover);
+            background-color: var(--dock-active-bg-hover);
             box-shadow: var(--dock-active-shadow);
+        }
+        .dock-item[data-active="true"]:active {
+            transform: translateY(1px) scale(0.95);
+            box-shadow: var(--pebble-shadow-pressed);
+            @media (prefers-reduced-motion: reduce) {
+                transform: none;
+            }
         }
     }
     [data-visual-style="pebble"][data-contrast="more"] :is(.dock-bar, .dock-ball) {

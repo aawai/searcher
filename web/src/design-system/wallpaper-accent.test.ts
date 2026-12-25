@@ -705,7 +705,7 @@ test("resolveStyledWallpaperAccent: adapts chroma/foreground for pebble and retr
                     );
                     assertEquals(
                         palette.foreground.toLowerCase(),
-                        scheme === "light" ? "#fffdf9" : "#17181e",
+                        scheme === "light" ? "#fffdf9" : "#191816",
                     );
                 }
                 if (style === "retro") {

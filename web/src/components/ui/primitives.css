@@ -1719,16 +1719,22 @@
         .button--primary {
             border: 0;
             border-radius: var(--radius-pill);
+            background-color: var(--accent);
+            background-image: var(--pebble-glaze-overlay);
             box-shadow: var(--pebble-shadow-accent-pill);
             transition: background-color var(--motion-fast) var(--ease-standard),
                 box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
                 transform var(--pebble-motion-press) var(--pebble-ease-spring);
             @media (hover: hover) {
                 &:hover:not(:disabled, [data-disabled]) {
+                    background-color: var(--accent-hover);
+                    background-image: var(--pebble-glaze-overlay);
                     transform: translateY(-1px);
                 }
             }
             &:active:not(:disabled, [data-disabled]) {
+                background-color: var(--accent-active);
+                background-image: var(--pebble-glaze-overlay);
                 scale: none;
                 transform: translateY(1px) scale(0.97);
                 box-shadow: var(--pebble-shadow-pressed);
@@ -1758,11 +1764,31 @@
         .button--danger {
             border: 0;
             border-radius: var(--radius-pill);
-            box-shadow: var(--pebble-shadow-accent-pill);
+            box-shadow: var(--pebble-shadow-raised-sm);
             transition: background-color var(--motion-fast) var(--ease-standard),
                 box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
                 transform var(--pebble-motion-press) var(--pebble-ease-spring);
             &:active:not(:disabled, [data-disabled]) {
+                scale: none;
+                transform: translateY(1px) scale(0.97);
+                box-shadow: var(--pebble-shadow-pressed);
+            }
+        }
+        [data-slot="alert-dialog-content"] .button--danger {
+            background-color: var(--danger);
+            background-image: var(--pebble-glaze-overlay);
+            color: var(--surface-solid);
+            box-shadow: var(--pebble-shadow-accent-pill);
+            @media (hover: hover) {
+                &:hover:not(:disabled, [data-disabled]) {
+                    background-color: color-mix(in srgb, var(--danger) 88%, var(--foreground));
+                    background-image: var(--pebble-glaze-overlay);
+                    transform: translateY(-1px);
+                }
+            }
+            &:active:not(:disabled, [data-disabled]) {
+                background-color: color-mix(in srgb, var(--danger) 82%, var(--foreground));
+                background-image: var(--pebble-glaze-overlay);
                 scale: none;
                 transform: translateY(1px) scale(0.97);
                 box-shadow: var(--pebble-shadow-pressed);
@@ -1820,7 +1846,8 @@
             font-variant-numeric: tabular-nums;
         }
         :is(.dialog-panel, [data-slot="alert-dialog-content"], .sheet) {
-            background: var(--surface-l3);
+            background-color: var(--surface-l3);
+            background-image: var(--pebble-surface-sheen);
             border-radius: 28px;
             border: 0;
             box-shadow: var(--pebble-shadow-raised-lg);
@@ -1828,7 +1855,8 @@
             backdrop-filter: none;
         }
         :is([data-slot="popover-content"], .menu-popup, .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel) {
-            background: var(--surface-l3);
+            background-color: var(--surface-l3);
+            background-image: var(--pebble-surface-sheen);
             border-radius: 24px;
             border: 0;
             box-shadow: var(--pebble-shadow-raised-lg);
@@ -2642,7 +2670,8 @@
     .window-popover:is([data-starting-style], [data-ending-style]) {
         transform: none;
     }
-    [data-visual-style="pebble"] :is(.button--primary, .button--subtle, .button--danger, [data-slot="select-trigger"], [data-slot="native-select"]):is(:hover, :active):not(:disabled, [data-disabled]) {
+    [data-visual-style="pebble"]:not([data-contrast="more"]) :is(.button--primary, .button--subtle, .button--danger, [data-slot="select-trigger"], [data-slot="native-select"]):is(:hover, :active):not(:disabled, [data-disabled]),
+    [data-visual-style="pebble"]:not([data-contrast="more"]) [data-slot="alert-dialog-content"] .button--danger:is(:hover, :active):not(:disabled, [data-disabled]) {
         transform: none;
     }
 }

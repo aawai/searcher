@@ -426,11 +426,11 @@
             background: transparent;
         }
     }
-    /* Pebble (柔光鹅卵石): thick 28px rounded soft-clay window shells, glossy pill title controls. */
+    /* Pebble 2.0 (Honed Stone & Ceramic): honed 26px rounded stone shells, diffuse warm title highlight, pill controls. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) .window-frame {
         & .window-frame__titlebar {
             border-bottom: 1px solid var(--border-subtle);
-            box-shadow: inset 0 1.5px 1px rgb(255 255 255 / 0.14);
+            box-shadow: var(--pebble-titlebar-highlight);
         }
         & .window-frame__title {
             font-family: var(--font-pebble-display);
@@ -444,19 +444,25 @@
                 width: 8px;
                 height: 8px;
                 border-radius: var(--radius-pill);
-                background: var(--accent);
+                background-color: var(--accent);
+                background-image: var(--pebble-glaze-overlay);
                 box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.45), inset 0 -1.5px 2px rgb(0 0 0 / 0.22);
             }
         }
         &:not(:has([data-window-fullscreen])) {
             border: 0;
             border-radius: 26px;
+            background-color: var(--window-shell-solid-bg);
+            background-image: var(--pebble-surface-sheen);
             box-shadow: var(--pebble-shadow-raised-lg);
         }
         &:not(:has([data-window-fullscreen]))[data-active="false"] {
+            background-color: var(--window-shell-inactive-bg);
+            background-image: var(--pebble-surface-sheen);
             box-shadow: var(--pebble-shadow-raised-md);
             & .window-frame__title::before {
-                background: var(--muted);
+                background-color: var(--muted);
+                background-image: none;
                 box-shadow: none;
             }
         }

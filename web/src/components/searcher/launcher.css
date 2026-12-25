@@ -676,20 +676,45 @@
             }
         }
     }
-    /* Pebble (柔光鹅卵石): soft pillowy clay tile plates + 4 gentle rounded pebble motifs. */
+    /* Pebble 2.0 (Honed Stone & Ceramic): 36% squircle keycap plates + variant-safe radius (fixes Dock 0px bug) + 4 gentle motifs. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .webapp-glyph {
             corner-shape: round;
-            border-radius: var(--radius-launcher-icon);
+            border-radius: var(
+                --radius-launcher-icon,
+                var(--radius-dock-glyph)
+            );
             box-shadow: var(--icon-plate-edge), var(--icon-plate-shadow);
             transition:
                 box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
                 transform var(--pebble-motion-press) var(--pebble-ease-spring);
+            @supports (corner-shape: squircle) {
+                corner-shape: squircle;
+            }
+            &[data-variant="dock"] {
+                border-radius: var(--radius-dock-glyph);
+            }
+            &[data-variant="command"] {
+                border-radius: var(--radius-sm);
+            }
+            &:is([data-variant="mini"], [data-variant="micro"]) {
+                border-radius: var(--radius-launcher-mini);
+            }
+            &[data-icon-mode="glyph"] img {
+                padding: 5px;
+            }
+            &[data-variant="dock"][data-icon-mode="glyph"] img {
+                padding: 3px;
+            }
             &::after {
                 corner-shape: round;
+                @supports (corner-shape: squircle) {
+                    corner-shape: squircle;
+                }
             }
             &[data-fallback="true"] {
-                background: var(--surface-solid);
+                background-color: var(--surface-solid);
+                background-image: var(--pebble-surface-sheen);
                 color: var(--foreground);
                 border: 0;
                 font-family: var(--font-pebble-display);
@@ -743,6 +768,17 @@
                 pointer-events: none;
             }
         }
+        .launcher-grid--library
+            .launcher-folder-item:not(.is-folder-drop-target)
+            .launcher-folder-surface {
+            background-color: var(--surface-solid);
+            background-image: var(--pebble-surface-sheen);
+            border: 0;
+            box-shadow: var(--pebble-shadow-raised-sm);
+            @supports (corner-shape: squircle) {
+                corner-shape: squircle;
+            }
+        }
         @media (hover: hover) {
             .webapp-icon:hover .webapp-glyph {
                 transform: translateY(-2px) scale(1.03);
@@ -761,6 +797,9 @@
             border-radius: var(--radius-launcher-icon);
             background: var(--surface-soft);
             box-shadow: var(--pebble-shadow-recessed);
+            @supports (corner-shape: squircle) {
+                corner-shape: squircle;
+            }
         }
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px icon wells; dark-mono icons invert into dark graphite well. */

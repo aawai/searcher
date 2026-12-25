@@ -142,11 +142,11 @@ test("WallpaperSurface: emits data-backdrop-polarity only when rendering image m
     assertSurface(
         { source: null, mode: "image", backdropPolarity: "dark" },
         [/data-substrate="canvas"/],
-        [/data-backdrop-polarity=/, /data-vivid-halftoned/, /data-pebble-painted/],
+        [/data-backdrop-polarity=/, /data-vivid-halftoned/],
     );
     assertSurface(
         { source: UPLOADED, mode: "image", backdropPolarity: "light" },
         [/data-backdrop-polarity="light"/],
-        [/data-pebble-painted/],
+        [/data-vivid-halftoned/],
     );
 });

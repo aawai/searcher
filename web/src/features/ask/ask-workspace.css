@@ -671,11 +671,12 @@
         background: color-mix(in srgb, var(--surface-user-note-ink) 26%, transparent);
     }
 }
-/* Pebble (柔光鹅卵石): glossy 3D accent candy user bubble (外饱内静). */
+/* Pebble 2.0 (Honed Stone & Ceramic): glazed accent candy user bubble (外饱内静). */
 [data-visual-style="pebble"]:not([data-contrast="more"]) .ask-user-msg-bubble:not(.is-editing) {
     border: 0;
     border-radius: 22px 22px 6px 22px;
-    background: var(--surface-user-note);
+    background-color: var(--surface-user-note);
+    background-image: var(--pebble-glaze-overlay);
     color: var(--surface-user-note-ink);
     box-shadow: var(--surface-user-note-shadow);
     &::before {
@@ -2304,23 +2305,29 @@
             font-weight: 800;
             letter-spacing: -0.015em;
         }
+        .ask-sidebar__list {
+            padding-inline: 4px;
+        }
         .ask-sidebar__item.is-active {
             border-radius: 14px;
-            background: var(--surface-l3);
+            background-color: var(--surface-l3);
+            background-image: var(--pebble-surface-sheen);
             box-shadow: var(--pebble-shadow-raised-sm);
         }
         .ask-composer-surface {
             border-radius: 26px;
             border: 0;
-            background: var(--surface-solid);
+            background-color: var(--surface-solid);
+            background-image: var(--pebble-surface-sheen);
             box-shadow: var(--pebble-shadow-raised-md);
             &:has(.ask-composer__textarea:focus-visible) {
                 box-shadow: var(--pebble-shadow-raised-md),
-                    0 0 0 2px var(--pebble-accent-glow);
+                    0 0 0 2px var(--pebble-selected-ring);
             }
         }
         &[data-theme="dark"] .ask-composer-surface {
-            background: var(--surface-solid);
+            background-color: var(--surface-solid);
+            background-image: var(--pebble-surface-sheen);
         }
         [data-slot="button"].ask-sidebar__new-btn,
         [data-slot="button"].ask-composer__send-btn,

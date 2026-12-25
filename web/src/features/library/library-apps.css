@@ -101,7 +101,7 @@
         .library-apps-controls .search-field > .cn-input.search-field-input {
             border: 0;
             border-radius: var(--radius-pill);
-            background: var(--surface-soft);
+            background-color: var(--surface-soft);
             box-shadow: var(--pebble-shadow-recessed);
         }
         .library-apps-footer {

@@ -34,7 +34,6 @@ import {
 } from "./app/state.tsx";
 import { UserAvatar } from "./components/searcher/UserAvatar.tsx";
 import { WallpaperSurface } from "./components/wallpaper/WallpaperSurface.tsx";
-import { PebbleClayFilters } from "./components/wallpaper/pebble-clay-filter.ts";
 import { RetroHomeHud } from "./components/wallpaper/RetroHomeHud.tsx";
 import { ChromeIcon } from "./components/ui/retro-pixel-icons.tsx";
 import { resolveBackdropPolarity } from "./design-system/wallpaper-accent.ts";
@@ -617,8 +616,6 @@ function Layout() {
                 wallpaperEdgeColor={activeChromeEdgeColor}
                 visualStyle={appearance.visualStyle}
             />
-            {appearance.visualStyle === "pebble" &&
-                !resolvedTheme.highContrast && <PebbleClayFilters />}
             <div
                 className="app-shell"
                 data-home={hasVisibleDesktop ? "true" : undefined}
