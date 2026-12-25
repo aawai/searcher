@@ -28,7 +28,9 @@ export function RetroHomeHudView({
             </span>
             <span className="retro-home-hud__plaque retro-home-hud__plaque--end">
                 <span>
-                    {scheme === "dark" ? "16-BIT · NIGHT" : "16-BIT · DAY"}
+                    {scheme === "dark"
+                        ? "DOT-MATRIX // NIGHT"
+                        : "DOT-MATRIX // DAY"}
                 </span>
                 <span className="retro-home-hud__ticks" />
             </span>

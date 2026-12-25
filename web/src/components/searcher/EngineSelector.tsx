@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { AlertTriangle, ChevronDown, RotateCw } from "lucide-react";
+import { ChromeIcon } from "../ui/retro-pixel-icons.tsx";
 import { ENGINE_IDS, type EngineId, SEARCH_ENGINES } from "@shared/engines.ts";
 import {
     DropdownMenu,
@@ -157,7 +158,9 @@ export function EngineSelector(
                 }；切换搜索引擎`}
             >
                 <EngineIcon id={engine || "bing"} className="icon-md" />
-                <ChevronDown
+                <ChromeIcon
+                    name="chevron-down"
+                    fallback={ChevronDown}
                     size="1em"
                     className="icon-sm"
                     aria-hidden="true"

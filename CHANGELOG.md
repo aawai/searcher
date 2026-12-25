@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- 将「像素掌机（`retro`）」升级为 V5「点阵像素（Nothing Dot-Matrix）」当代高反差黑白点阵设计体系：
+  - **高反差黑白点阵色板与信号红默认色**：浅色升级为微冷点阵纸 `#F1F2F4` × 净白屏面 `#FFFFFF` × 深炭墨 `#0B0C0E`，深色升级为 OLED 纯黑 `#07080A` × 石墨屏面 `#111318` × 净白墨 `#F5F6F8`；默认强调色切换为 Nothing 信号红 `rose`（`#C8161E` / `#FF4D58`，保留 6 组强调色与壁纸色可选）；确立「92% 纯黑白硬反色 + 5%–8% 信号色高感知热区」分工（仅搜索提交键、AI 发送键、窗口激活 LED、品牌点、Switch 信号芯、Slider 进度、`▸` 光标、流式指示与插画点睛点亮信号色）；同步更新全站命名（「点阵像素」/「像素」/「点阵 · 黑白 · 信号红」）、`theme-color` 查表与 `wallpaper-accent` 表面断言。
+  - **纯平 `1px` 精密框架与防退化点阵工艺**：彻底移除 9-slice `border-image` 粗阶梯框、垂直积木厚底与三色宝石灯；L3 窗口/搜索框/Dock/命令面板/弹窗统一纯平 `1px` 锐线 + 激活顶栏 `4×4px` 单像素微点阵带 + 单枚 `6×6px` 信号 LED + 极轻 `4px` 1-bit Bayer 抖动叠影（零模糊、零 `clip-path`）；内部分隔线改用精确 `2px` 方块点阵渐变线，hover 叠 `2×2` 像素抖动底纹 + `steps(2, end)` 瞬切；首页去除浮云与新月，改用 `16×16` 稀疏 `1px` 矩阵点 + 顶/底 1-bit Bayer 抖动衰减带与无框底角遥测条（`ONLINE` / `DOT-MATRIX // DAY|NIGHT`）；Switch 内嵌 `4×4px` LED 芯、Slider 配像素刻度齿、Checkbox 使用 `crispEdges` 像素勾；深色 OLED 复用 `[data-dark-mono="true"]` 反白落入暗石墨格。
+  - **双轨点阵字体、懒加载像素图标与点阵动效**：以按需 Latin 单切片 `@fontsource-variable/doto`（`6.0 KiB`，`ROND` + `wght` 双轴）替换 `Silkscreen` 专供 `≥ 18px` 大号数字与品牌标，全站 `12/24px` 正文与微小标牌继续锁定 `Fusion Pixel 12px Proportional SC` 并重建 5 级标题/正文结构；像素图标扩充为「24 首包核心 + 27 按 `retro` 懒加载高频 = 51 枚单色 + 5 枚双色天体」（首包增量 `0 B`）；8 枚懒加载空态插画重制为 2–3 色现代精密像素风；AI 思考脉冲、流式光标、侧栏流式点与旋转加载统一升级为点阵步进动效。
+
 - 后端与工程工具链由 Deno 迁移至 Node.js 26 LTS + pnpm（对外 API、SQLite 数据与 59 条迁移 100% 兼容）：
   - **运行时与容器镜像**：生产镜像切换为 `node:26-alpine`（默认非 root 用户由 `deno` 变更为 `node`，保持 UID/GID `1000:1000`），后端通过 Rolldown 打包至 `dist/{main,migrate,admin}.js` 运行；容器内管理员命令更新为 `node dist/admin.js create|reset <username>`，宿主机及管理后台受保护提示命令统一更新为 `pnpm run admin:reset -- <username>`。
   - **无障碍修复**：AI 输入框禁用态发送按钮保留键盘焦点与 `aria-disabled` 语义，确保禁用态 Tooltip 可通过键盘访问且无 `@ui-sdk` 可访问性告警。

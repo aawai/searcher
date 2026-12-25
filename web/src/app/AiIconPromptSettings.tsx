@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { ChromeIcon } from "../components/ui/retro-pixel-icons.tsx";
 import {
     BUILTIN_ICON_STYLES,
     type CustomIconStylePreset,
@@ -98,7 +99,12 @@ function PromptTemplateRow({
                         disabled={disabled}
                         onClick={() => onChange(defaultValue)}
                     >
-                        <RotateCcw size="1em" className="icon-sm" />
+                        <ChromeIcon
+                            name="rotate-ccw"
+                            fallback={RotateCcw}
+                            size="1em"
+                            className="icon-sm"
+                        />
                         <span>恢复默认</span>
                     </Button>
                 </div>
@@ -296,7 +302,9 @@ export function AiIconPromptSettings({
                 data-testid="ai-icon-settings-toggle"
             >
                 <span>配置</span>
-                <ChevronRight
+                <ChromeIcon
+                    name="chevron-right"
+                    fallback={ChevronRight}
                     size="1em"
                     className="icon-sm"
                     aria-hidden="true"
@@ -460,7 +468,12 @@ export function AiIconPromptSettings({
                                             ICON_CUSTOM_STYLES_MAX_COUNT}
                                     onClick={() => openStyleDialog()}
                                 >
-                                    <Plus size="1em" className="icon-sm" />
+                                    <ChromeIcon
+                                        name="plus"
+                                        fallback={Plus}
+                                        size="1em"
+                                        className="icon-sm"
+                                    />
                                     <span>新建风格</span>
                                 </Button>
                             }
@@ -487,7 +500,9 @@ export function AiIconPromptSettings({
                                             onClick={() =>
                                                 openStyleDialog(item)}
                                         >
-                                            <Pencil
+                                            <ChromeIcon
+                                                name="pencil"
+                                                fallback={Pencil}
                                                 size="1em"
                                                 className="icon-sm"
                                             />
@@ -502,7 +517,9 @@ export function AiIconPromptSettings({
                                             onClick={() =>
                                                 setDeleteStyleTarget(item)}
                                         >
-                                            <Trash2
+                                            <ChromeIcon
+                                                name="trash"
+                                                fallback={Trash2}
                                                 size="1em"
                                                 className="icon-sm"
                                             />

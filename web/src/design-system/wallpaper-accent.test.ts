@@ -567,15 +567,15 @@ test("wallpaper accent satisfies WCAG AA across nocturne and retro surfaces", ()
         },
         retro: {
             light: {
-                bg: "#EDF5FF",
-                surface: "#FFFDF8",
-                soft: "#EBF2FC",
+                bg: "#F1F2F4",
+                surface: "#FFFFFF",
+                soft: "#E6E8EC",
                 softMix: 9,
             },
             dark: {
-                bg: "#131B38",
-                surface: "#1E2C57",
-                soft: "#152042",
+                bg: "#07080A",
+                surface: "#111318",
+                soft: "#181B22",
                 softMix: 13,
             },
         },
@@ -636,8 +636,8 @@ test("wallpaper accent satisfies WCAG AA across nocturne and retro surfaces", ()
                 );
                 if (style === "retro") {
                     const extra = scheme === "light"
-                        ? hex("#E5F2FE")
-                        : hex("#243466");
+                        ? hex("#F7F8FA")
+                        : hex("#1A1D24");
                     assert(
                         contrast(accent, extra) >= 4.5,
                         `${style}/${scheme} RGB(${r},${g},${b}) accent on extra surface`,

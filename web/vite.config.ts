@@ -87,11 +87,8 @@ const SPACE_GROTESK_LATIN_WGHT_BLOCK =
 const NEWSREADER_LATIN_WGHT_BLOCK =
     /@font-face\s*\{[^}]*newsreader-latin-wght-normal\.woff2[^}]*\}/;
 
-const SILKSCREEN_LATIN_400_BLOCK =
-    /@font-face\s*\{[^}]*silkscreen-latin-400-normal\.woff2[^}]*\}/;
-
-const SILKSCREEN_LATIN_700_BLOCK =
-    /@font-face\s*\{[^}]*silkscreen-latin-700-normal\.woff2[^}]*\}/;
+const DOTO_LATIN_FULL_BLOCK =
+    /@font-face\s*\{[^}]*doto-latin-full-normal\.woff2[^}]*\}/;
 
 /**
  * Fontsource lists every slice as WOFF2 plus a WOFF fallback. Every browser
@@ -156,31 +153,21 @@ function woff2OnlyFontsPlugin(): Plugin {
                         /\}/,
                         `  size-adjust: 103%;\n  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
                     );
-            } else if (/@fontsource\/silkscreen\/400\.css(?:\?|$)/.test(id)) {
-                const match = next.match(SILKSCREEN_LATIN_400_BLOCK);
+            } else if (
+                /@fontsource-variable\/doto\/full\.css(?:\?|$)/.test(id)
+            ) {
+                const match = next.match(DOTO_LATIN_FULL_BLOCK);
                 if (!match) {
                     throw new Error(
-                        "Expected silkscreen-latin-400-normal @font-face block in @fontsource/silkscreen/400.css",
+                        "Expected doto-latin-full-normal @font-face block in @fontsource-variable/doto/full.css",
                     );
                 }
                 next = match[0]
+                    .replace(/format\(['"]woff2-variations['"]\)/g, "format('woff2')")
                     .replace(/unicode-range:[^;]+;/, "")
                     .replace(
                         /\}/,
-                        `  size-adjust: 86%;\n  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
-                    );
-            } else if (/@fontsource\/silkscreen\/700\.css(?:\?|$)/.test(id)) {
-                const match = next.match(SILKSCREEN_LATIN_700_BLOCK);
-                if (!match) {
-                    throw new Error(
-                        "Expected silkscreen-latin-700-normal @font-face block in @fontsource/silkscreen/700.css",
-                    );
-                }
-                next = match[0]
-                    .replace(/unicode-range:[^;]+;/, "")
-                    .replace(
-                        /\}/,
-                        `  size-adjust: 86%;\n  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
+                        `  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
                     );
             }
             return { code: next, map: null };

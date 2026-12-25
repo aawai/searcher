@@ -514,7 +514,7 @@ test("First frame: applyStoredFirstFrame writes theme-color matching nocturne an
             doc.querySelector('meta[name="theme-color"]')?.getAttribute(
                 "content",
             ),
-            "#131B38",
+            "#07080A",
         );
     } finally {
         Object.defineProperty(globalThis, "localStorage", {

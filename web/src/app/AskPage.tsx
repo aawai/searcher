@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
 import { PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import { Button } from "../components/ui/button.tsx";
+import { ChromeIcon } from "../components/ui/retro-pixel-icons.tsx";
 import {
     Tooltip,
     TooltipContent,
@@ -1040,14 +1041,18 @@ function AskWorkspaceContent(
                     >
                         {sidebarOpen
                             ? (
-                                <PanelLeftClose
+                                <ChromeIcon
+                                    name="panel-left-close"
+                                    fallback={PanelLeftClose}
                                     size="1em"
                                     className="icon-md"
                                     aria-hidden="true"
                                 />
                             )
                             : (
-                                <PanelLeftOpen
+                                <ChromeIcon
+                                    name="panel-left-open"
+                                    fallback={PanelLeftOpen}
                                     size="1em"
                                     className="icon-md"
                                     aria-hidden="true"

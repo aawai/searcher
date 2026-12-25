@@ -20,6 +20,7 @@
     /* Cross-style semantic defaults (overridden per theme in themes/*.css). */
     --font-style-display: var(--font-sans);
     --font-nocturne-display: var(--font-serif), Georgia, serif;
+    --font-retro-dot-display: var(--font-mono), var(--font-sans);
     --font-retro-display: var(--font-mono), var(--font-sans);
     --font-retro-numeric: var(--font-mono), var(--font-sans);
     --style-frame-l1: 1px solid var(--border);
@@ -34,27 +35,19 @@
     --nocturne-window-shadow: none;
     --nocturne-motion: var(--motion-base);
     --nocturne-ease: var(--ease-standard);
-    /* Retro V4 (彩色 16-bit 日系轻快掌机) defaults (inactive outside retro). */
+    /* Retro V5 (点阵像素 · Nothing Dot-Matrix) defaults (inactive outside retro). */
     --retro-ink-border: var(--border);
+    --retro-dot-rule: none;
+    --retro-dither-hover: none;
+    --retro-window-dither: none;
+    --retro-dither-shadow-pattern: none;
+    --retro-stage-shadow: none;
     --retro-invert-bg: var(--foreground);
     --retro-invert-ink: var(--surface);
     --retro-led-on-invert: var(--accent);
-    --retro-bevel-hi: transparent;
-    --retro-bevel-lo: transparent;
-    --retro-bevel-raised: none;
-    --retro-bevel-inset: none;
-    --retro-bevel-pressed: none;
-    --retro-bevel-accent-hi: transparent;
-    --retro-bevel-accent-lo: transparent;
-    --retro-bevel-accent: none;
-    --retro-stage-shadow: none;
-    --retro-pedestal: transparent;
-    --retro-pedestal-btn: transparent;
-    --retro-notch-outline: none;
-    --retro-keycap-shadow: none;
-    --retro-keycap-accent-shadow: none;
-    --retro-keycap-pressed: none;
+    --retro-dot-dim: var(--border-subtle);
     --retro-icon-well-bg: var(--surface-solid);
+    --retro-icon-well-mono-bg: var(--surface-solid);
     --retro-disabled-pattern: none;
     --retro-motion-press: var(--motion-fast);
     --retro-ease-step: var(--ease-standard);

@@ -7,6 +7,7 @@ import {
     useState,
 } from "react";
 import { ChevronDown, ChevronUp, List, Search, X } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { useOptionalEscapeLayerStack } from "../../components/ui/escape-layer-stack.tsx";
@@ -500,7 +501,9 @@ export function ConversationInlineSearch({
                                     disabled={results.length === 0}
                                     onClick={() => stepMatch(-1)}
                                 >
-                                    <ChevronUp
+                                    <ChromeIcon
+                                        name="chevron-up"
+                                        fallback={ChevronUp}
                                         size="1em"
                                         className="icon-sm"
                                         aria-hidden="true"
@@ -515,7 +518,9 @@ export function ConversationInlineSearch({
                                     disabled={results.length === 0}
                                     onClick={() => stepMatch(1)}
                                 >
-                                    <ChevronDown
+                                    <ChromeIcon
+                                        name="chevron-down"
+                                        fallback={ChevronDown}
                                         size="1em"
                                         className="icon-sm"
                                         aria-hidden="true"
@@ -537,7 +542,9 @@ export function ConversationInlineSearch({
                                     inputRef.current?.focus();
                                 }}
                             >
-                                <X
+                                <ChromeIcon
+                                    name="close"
+                                    fallback={X}
                                     size="1em"
                                     className="icon-sm"
                                     aria-hidden="true"
@@ -555,7 +562,9 @@ export function ConversationInlineSearch({
                             aria-label="关闭搜索"
                             onClick={() => closeSearch(true)}
                         >
-                            <X
+                            <ChromeIcon
+                                name="close"
+                                fallback={X}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"

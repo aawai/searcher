@@ -87,22 +87,27 @@
     [data-visual-style="retro"] {
         .auth-panel {
             background: var(--surface-solid);
-            border: 0;
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
             box-shadow: var(--retro-stage-shadow);
         }
         .auth-brand {
-            border-bottom: 2px dashed var(--retro-ink-border);
+            border-bottom: 0;
+            background-image: var(--retro-dot-rule);
+            background-position: bottom;
+            background-size: 100% 1px;
+            background-repeat: no-repeat;
         }
         .auth-brand-mark {
-            font-family: var(--font-retro-numeric);
-            font-weight: 400;
+            font-family: var(--font-retro-dot-display);
+            font-weight: 700;
+            font-variation-settings: "ROND" 0, "wght" 700;
             font-synthesis-weight: none;
         }
         .auth-brand-name {
             font-family: var(--font-retro-numeric);
             font-size: 12px;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.05em;
         }
         .auth-title {
             font-family: var(--font-retro-display);
@@ -122,7 +127,11 @@
             }
         }
         .auth-footer {
-            border-top: 2px dashed var(--retro-ink-border);
+            border-top: 0;
+            background-image: var(--retro-dot-rule);
+            background-position: top;
+            background-size: 100% 1px;
+            background-repeat: no-repeat;
         }
     }
     [data-visual-style="retro"][data-contrast="more"] .auth-panel {

@@ -112,18 +112,21 @@
     }
     [data-visual-style="retro"] {
         .library-apps-controls .search-field > .cn-input.search-field-input {
-            border: 2px solid var(--retro-ink-border);
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
-            box-shadow: var(--retro-bevel-inset);
+            box-shadow: none;
             &:focus-visible {
                 border-color: var(--accent);
                 outline: none;
-                box-shadow: var(--retro-bevel-inset),
-                    inset 0 0 0 1px var(--accent);
+                box-shadow: inset 0 0 0 1px var(--accent);
             }
         }
         .library-apps-footer {
-            border-top: 2px dashed var(--retro-ink-border);
+            border-top: 0;
+            background-image: var(--retro-dot-rule);
+            background-position: top;
+            background-size: 100% 1px;
+            background-repeat: no-repeat;
             font-family: var(--font-retro-numeric);
             font-weight: 400;
             font-synthesis-weight: none;

@@ -336,6 +336,31 @@
         transform: translateX(2px);
     }
 }
+@keyframes retro-dot-wave {
+    0%, 32% {
+        background: var(--accent);
+        box-shadow: 6px 0 0 var(--retro-dot-dim),
+            12px 0 0 var(--retro-dot-dim);
+    }
+    33%, 65% {
+        background: var(--retro-dot-dim);
+        box-shadow: 6px 0 0 var(--accent),
+            12px 0 0 var(--retro-dot-dim);
+    }
+    66%, 100% {
+        background: var(--retro-dot-dim);
+        box-shadow: 6px 0 0 var(--retro-dot-dim),
+            12px 0 0 var(--accent);
+    }
+}
+@keyframes retro-caret-blink {
+    0%, 49% {
+        opacity: 1;
+    }
+    50%, 100% {
+        opacity: 0;
+    }
+}
 ::view-transition-group(root) {
     animation: none;
 }
@@ -486,6 +511,10 @@
     .route-loading-fallback {
         animation: page-crossfade-in 1ms linear 150ms both;
     }
+    .animate-spin,
+    [data-visual-style="retro"] .animate-spin {
+        animation: none;
+    }
     ::view-transition-old(root),
     ::view-transition-new(root),
     :root.shared-element-transition::view-transition-group(*),
@@ -529,14 +558,19 @@
             box-shadow: inset 0 0 0 1px var(--nocturne-outer-rule);
         }
     }
+    /* Retro V5 (点阵像素 · Nothing Dot-Matrix): Doto >=18px wordmark, flat 1px chrome, stepped spinner. */
     [data-visual-style="retro"] {
         body {
             font-synthesis-weight: none;
             letter-spacing: 0.02em;
         }
+        :is(.animate-spin, .motion-safe\:animate-spin) {
+            animation-timing-function: steps(8, end);
+        }
         .wordmark-small {
-            font-family: var(--font-retro-numeric);
-            font-weight: 400;
+            font-family: var(--font-retro-dot-display);
+            font-weight: 700;
+            font-variation-settings: "ROND" 0, "wght" 700;
             font-synthesis-weight: none;
             letter-spacing: 0.02em;
         }
@@ -545,27 +579,27 @@
         }
         .user-avatar-badge {
             border-radius: 50%;
-            border: 2px solid var(--retro-ink-border);
+            border: 1px solid var(--retro-ink-border);
             box-shadow: none;
         }
         .top-actions :is([data-open], .topbar-link--active):not(.user-avatar-trigger, .appearance-picker-trigger) {
-            background: var(--accent);
-            color: var(--accent-foreground);
+            background: var(--retro-invert-bg);
+            color: var(--retro-invert-ink);
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
-            box-shadow: var(--retro-notch-outline),
-                var(--retro-bevel-accent),
-                0 3px 0 0 var(--retro-pedestal-btn);
+            box-shadow: none;
         }
         .top-actions .appearance-picker-trigger[data-open] {
             background: var(--surface-solid);
             color: var(--foreground);
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
-            box-shadow: var(--retro-keycap-shadow);
+            box-shadow: none;
         }
         .top-actions .user-avatar-trigger[data-open] {
             background: var(--surface-solid);
             border-radius: 50%;
-            box-shadow: 0 0 0 2px var(--accent);
+            box-shadow: 0 0 0 1px var(--accent);
         }
     }
     [data-visual-style="retro"][data-contrast="more"] .top-actions :is([data-open], .topbar-link--active):not(.user-avatar-trigger) {

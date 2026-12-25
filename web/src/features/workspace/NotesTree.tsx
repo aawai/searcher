@@ -26,9 +26,9 @@ import {
     useSensor,
     useSensors,
 } from "@dnd-kit/core";
-import { FileText, Folder } from "lucide-react";
+import { FileText, Folder, MoreHorizontal } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import type { TreeDropResult, TreeDropZone } from "./notes-tree-drop.ts";
-import { MoreHorizontal } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
 import {
@@ -315,10 +315,18 @@ export function NotesTree({
                     >
                         {source.kind === "notebook"
                             ? (
-                                <Folder className="icon-md flex-none text-[var(--muted)]" />
+                                <ChromeIcon
+                                    name="folder"
+                                    fallback={Folder}
+                                    className="icon-md flex-none text-[var(--muted)]"
+                                />
                             )
                             : (
-                                <FileText className="icon-md flex-none text-[var(--muted)]" />
+                                <ChromeIcon
+                                    name="file-text"
+                                    fallback={FileText}
+                                    className="icon-md flex-none text-[var(--muted)]"
+                                />
                             )}
                         <span className="min-w-0 flex-1 truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)]">
                             {sourceName}
@@ -507,7 +515,11 @@ export function NotesTreeRow({
                         />
                     }
                 >
-                    <MoreHorizontal className="icon-md" />
+                    <ChromeIcon
+                        name="more-horizontal"
+                        fallback={MoreHorizontal}
+                        className="icon-md"
+                    />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent aria-label={actionLabel}>
                     {menu("dropdown")}

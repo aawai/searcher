@@ -173,7 +173,9 @@ export function SettingsShell(
                                         @{user.username}
                                     </span>
                                 </span>
-                                <ChevronRight
+                                <ChromeIcon
+                                    name="chevron-right"
+                                    fallback={ChevronRight}
                                     size="1em"
                                     className="settings-nav-chevron icon-sm"
                                     aria-hidden="true"
@@ -204,7 +206,9 @@ export function SettingsShell(
                                         <span className="settings-nav-label flex-1 min-w-0 [overflow-wrap:anywhere]">
                                             {label}
                                         </span>
-                                        <ChevronRight
+                                        <ChromeIcon
+                                            name="chevron-right"
+                                            fallback={ChevronRight}
                                             size="1em"
                                             className="settings-nav-chevron icon-sm"
                                             aria-hidden="true"
@@ -231,7 +235,9 @@ export function SettingsShell(
                                 <span className="settings-nav-label flex-1 min-w-0 [overflow-wrap:anywhere]">
                                     管理后台
                                 </span>
-                                <ArrowUpRight
+                                <ChromeIcon
+                                    name="arrow-up-right"
+                                    fallback={ArrowUpRight}
                                     size="1em"
                                     className="settings-nav-external shrink-0 text-[var(--muted)] icon-sm"
                                     aria-hidden="true"
@@ -249,7 +255,9 @@ export function SettingsShell(
                             to={routes.settings()}
                             className="settings-back no-underline"
                         >
-                            <ChevronLeft
+                            <ChromeIcon
+                                name="chevron-left"
+                                fallback={ChevronLeft}
                                 size="1em"
                                 className="icon-md"
                                 aria-hidden="true"

@@ -1,6 +1,18 @@
 import { test } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
-import { Check, Folder, Plus, Search, Send } from "lucide-react";
+import {
+    Check,
+    ChevronDown,
+    Copy,
+    Folder,
+    PanelLeftOpen,
+    Pencil,
+    Plus,
+    Search,
+    Send,
+    Star,
+    Terminal,
+} from "lucide-react";
 import { ThemeCelestialIcon } from "../searcher/ThemeCelestialIcon.tsx";
 import { ChromeIcon } from "./retro-pixel-icons.tsx";
 import { withUi } from "./test-helpers.ts";
@@ -95,7 +107,91 @@ test("ChromeIcon supports plus, check, send, and folder pixel glyphs in retro mo
             assertExists(svg);
             assertEquals(svg.getAttribute("viewBox"), "0 0 16 16");
             assertEquals(svg.getAttribute("shape-rendering"), "crispEdges");
+            if (name === "panel-left-open") {
+                const d = svg.querySelector("path")?.getAttribute("d") ?? "";
+                assertEquals(d.includes("M9 6h2v1h1v2h-1v1H9V9h1V7H9z"), true);
+            }
+            if (name === "pencil") {
+                const d = svg.querySelector("path")?.getAttribute("d") ?? "";
+                assertEquals(d.endsWith("H6v1H2v-4h1V9h1V8h1V7h1V6h1V5h1V4h1V3h1zM9 6h2v1h-1v1H9v1H8v1H7v1H5v-1h1V9h1V8h1V7h1z"), true);
+            }
         }
+    });
+});
+
+test("ChromeIcon lazily loads extended pixel glyphs in retro mode while keeping Lucide fallback outside retro", async () => {
+    await withUi(async ({ document, host, render, actFlush }) => {
+        delete document.documentElement.dataset.visualStyle;
+        await render(
+            <ChromeIcon name="copy" fallback={Copy} size="1em" />,
+        );
+        const initialSvg = host.querySelector("svg");
+        assertExists(initialSvg);
+        assertEquals(initialSvg.classList.contains("lucide"), true);
+
+        await actFlush(() => {
+            document.documentElement.dataset.visualStyle = "retro";
+        }, 5);
+
+        for (
+            const [name, fallback] of [
+                ["copy", Copy],
+                ["chevron-down", ChevronDown],
+                ["terminal", Terminal],
+                ["panel-left-open", PanelLeftOpen],
+                ["pencil", Pencil],
+            ] as const
+        ) {
+            await render(
+                <ChromeIcon name={name} fallback={fallback} size="1em" />,
+            );
+            let svg: SVGElement | null = null;
+            for (let i = 0; i < 40; i++) {
+                svg = host.querySelector("svg.retro-pixel-icon");
+                if (svg) break;
+                await actFlush(() => {}, 10);
+            }
+            assertExists(svg);
+            assertEquals(svg.getAttribute("viewBox"), "0 0 16 16");
+            assertEquals(svg.getAttribute("shape-rendering"), "crispEdges");
+            if (name === "panel-left-open") {
+                const d = svg.querySelector("path")?.getAttribute("d") ?? "";
+                assertEquals(d.includes("M9 6h2v1h1v2h-1v1H9V9h1V7H9z"), true);
+            }
+            if (name === "pencil") {
+                const d = svg.querySelector("path")?.getAttribute("d") ?? "";
+                assertEquals(d.endsWith("H6v1H2v-4h1V9h1V8h1V7h1V6h1V5h1V4h1V3h1zM9 6h2v1h-1v1H9v1H8v1H7v1H5v-1h1V9h1V8h1V7h1z"), true);
+            }
+        }
+    });
+});
+
+test("ChromeIcon forwards fill to Lucide fallback outside retro while keeping currentColor in retro", async () => {
+    await withUi(async ({ document, host, render, actFlush }) => {
+        delete document.documentElement.dataset.visualStyle;
+        await render(
+            <ChromeIcon
+                name="star"
+                fallback={Star}
+                size="1em"
+                fill="currentColor"
+            />,
+        );
+        const lucideSvg = host.querySelector("svg.lucide");
+        assertExists(lucideSvg);
+        assertEquals(lucideSvg.getAttribute("fill"), "currentColor");
+
+        await actFlush(() => {
+            document.documentElement.dataset.visualStyle = "retro";
+        }, 5);
+        let retroSvg: SVGElement | null = null;
+        for (let i = 0; i < 40; i++) {
+            retroSvg = host.querySelector("svg.retro-pixel-icon");
+            if (retroSvg) break;
+            await actFlush(() => {}, 10);
+        }
+        assertExists(retroSvg);
+        assertEquals(retroSvg.getAttribute("fill"), "currentColor");
     });
 });
 
@@ -127,7 +223,7 @@ test("RetroHomeHudView reflects dock edge, online status, and day/night labels w
         );
         assertEquals(
             hudDay.querySelector(".retro-home-hud__plaque--end")?.textContent,
-            "16-BIT · DAY",
+            "DOT-MATRIX // DAY",
         );
 
         await render(
@@ -153,7 +249,7 @@ test("RetroHomeHudView reflects dock edge, online status, and day/night labels w
         );
         assertEquals(
             hudNight.querySelector(".retro-home-hud__plaque--end")?.textContent,
-            "16-BIT · NIGHT",
+            "DOT-MATRIX // NIGHT",
         );
     });
 });

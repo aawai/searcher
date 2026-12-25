@@ -239,7 +239,7 @@ test("theme-color: lookup table matches tokens.css, collapses to single media-le
             const [style, expectedLight, expectedDark] of [
                 ["vivid", "#F5F5F3", "#0E0F13"],
                 ["nocturne", "#E8E2D7", "#110F0E"],
-                ["retro", "#EDF5FF", "#131B38"],
+                ["retro", "#F1F2F4", "#07080A"],
             ] as const
         ) {
             root.dataset.visualStyle = style;
@@ -258,7 +258,7 @@ test("theme-color: lookup table matches tokens.css, collapses to single media-le
             { scheme: "dark", highContrast: false },
             { visualStyle: "retro" },
         );
-        assertEquals(readMetas().map((m) => m.content), ["#131B38"]);
+        assertEquals(readMetas().map((m) => m.content), ["#07080A"]);
         assertEquals(computedStyleCalls, 0);
     } finally {
         win.close();

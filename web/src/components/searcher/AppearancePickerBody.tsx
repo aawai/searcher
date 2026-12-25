@@ -38,6 +38,7 @@ import {
 } from "../wallpaper/solar-terms.ts";
 import { PopoverTitle } from "../ui/popover.tsx";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group.tsx";
+import { ChromeIcon } from "../ui/retro-pixel-icons.tsx";
 import { Switch } from "../ui/switch.tsx";
 import { useSmoothPanelHeight } from "../ui/use-smooth-height.ts";
 
@@ -81,7 +82,7 @@ const VISUAL_STYLE_CHOICES = [
     ["standard", "标准", "标准"],
     ["vivid", "撞色", "鲜明撞色"],
     ["nocturne", "画册", "银盐画册"],
-    ["retro", "像素", "像素掌机"],
+    ["retro", "像素", "点阵像素"],
 ] as const;
 
 export default function AppearancePickerBody({
@@ -540,7 +541,9 @@ export default function AppearancePickerBody({
                             onClick={onClose}
                         >
                             更多外观设置
-                            <ChevronRight
+                            <ChromeIcon
+                                name="chevron-right"
+                                fallback={ChevronRight}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"

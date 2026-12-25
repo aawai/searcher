@@ -7,6 +7,7 @@ import {
     useState,
 } from "react";
 import { Check, Copy, Plus } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import {
     DOCUMENT_PAGE_MAX_LIMIT,
     type DocumentSnippetLangCountDto,
@@ -213,7 +214,12 @@ export default function DocumentSnippetsView({
                     onClick={onNewSnippet}
                     data-snippets-action="create"
                 >
-                    <Plus className="icon-sm" aria-hidden="true" />
+                    <ChromeIcon
+                        name="plus"
+                        fallback={Plus}
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
                     <span>新建片段</span>
                 </Button>
             </header>
@@ -346,13 +352,17 @@ export default function DocumentSnippetsView({
                                                 >
                                                     {isCopied
                                                         ? (
-                                                            <Check
+                                                            <ChromeIcon
+                                                                name="check"
+                                                                fallback={Check}
                                                                 className="icon-sm text-[var(--accent)]"
                                                                 aria-hidden="true"
                                                             />
                                                         )
                                                         : (
-                                                            <Copy
+                                                            <ChromeIcon
+                                                                name="copy"
+                                                                fallback={Copy}
                                                                 className="icon-sm"
                                                                 aria-hidden="true"
                                                             />

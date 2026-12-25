@@ -91,6 +91,34 @@ test("RetroPixelIllustration: renders all 8 scenarios and legacy alias with cris
     }
 });
 
+test("RetroPixelIllustration: all 8 sprites strictly use V5 semantic tokens with zero hardcoded hex fills", () => {
+    const allowedFills = new Set([
+        "var(--px-ink)",
+        "var(--px-paper)",
+        "var(--px-mid)",
+        "var(--px-shade)",
+        "var(--px-signal)",
+        "var(--px-shadow)",
+    ]);
+    for (const name of ILLUSTRATION_NAMES) {
+        const html = ReactDOMServer.renderToString(
+            <RetroPixelIllustration name={name} size="md" />,
+        );
+        assertEquals(/#[0-9a-fA-F]{3,8}/.test(html), false);
+        const fills = [...html.matchAll(/fill="([^"]+)"/g)]
+            .map((m) => m[1])
+            .filter((f) => f !== "none");
+        assertEquals(fills.length > 0, true);
+        for (const fill of fills) {
+            assertEquals(
+                allowedFills.has(fill),
+                true,
+                `${name} uses non-V5 fill: ${fill}`,
+            );
+        }
+    }
+});
+
 test("Illustration: switches between botanical and retro-pixel when data-visual-style toggles", async () => {
     await withMounted(async ({ document, host, render, actFlush }) => {
         const waitForStyle = async (

@@ -318,7 +318,7 @@
 }
 /* Full-window Vibrancy shell: translucent glass behind floating content islands. */
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-    :root:not([data-contrast="more"]):not([data-glass="off"]) .window-frame:not(:has([data-window-fullscreen])) {
+    :root:not([data-contrast="more"]):not([data-glass="off"]):not([data-visual-opaque="true"]) .window-frame:not(:has([data-window-fullscreen])) {
         background: transparent;
         &::before {
             content: "";
@@ -357,7 +357,7 @@
             background: var(--apps-window-canvas);
         }
     }
-    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]) .window-frame:not(:has([data-window-fullscreen])) {
+    :root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-glass="off"]):not([data-visual-opaque="true"]) .window-frame:not(:has([data-window-fullscreen])) {
         border-color: rgb(15 23 42 / 0.09);
     }
 }
@@ -486,37 +486,71 @@
         border-radius: 3px;
         box-shadow: none;
     }
-    /* Retro V4+ (晴空星夜 · 16-bit 精工掌机): 9-slice GBA stepped-rounded pixel frame + vertical pedestal, sky titlebar + 6×6px jewel dots. */
+    /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px precision frame, 1-bit Bayer dithered overlap edge, 4×4 titlebar micro-dither, single signal LED. */
     [data-visual-style="retro"]:not([data-contrast="more"]) .window-frame:not(:has([data-window-fullscreen])) {
         border-radius: 0;
-        background: transparent;
-        box-shadow: none;
-        border-style: solid;
-        border-color: transparent;
-        border-width: 6px 6px 10px 6px;
-        border-image: var(--retro-frame-window) 6 6 10 6 fill / 6px 6px 10px 6px stretch;
+        background: var(--window-shell-solid-bg);
+        border: 1px solid var(--retro-ink-border);
+        box-shadow: var(--retro-stage-shadow);
+        &[data-window-id="apps"] {
+            background: var(--apps-window-canvas);
+        }
         &::before {
-            display: none;
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            pointer-events: none;
+            background: var(--window-shell-solid-bg);
+        }
+        &[data-window-id="apps"]::before {
+            background: var(--apps-window-canvas);
+        }
+        &::after {
+            content: "";
+            position: absolute;
+            inset: 4px -5px -5px 4px;
+            z-index: -2;
+            pointer-events: none;
+            image-rendering: pixelated;
+            background: var(--retro-dither-shadow-pattern) 0 0 / 2px 2px repeat;
         }
         &[data-active="false"] {
-            border-image: var(--retro-frame-window-inactive) 6 6 10 6 fill / 6px 6px 10px 6px stretch;
+            border-color: var(--border-subtle);
+            background: var(--window-shell-inactive-bg);
+            box-shadow: none;
+            &::before,
+            &::after {
+                display: none;
+            }
         }
     }
     [data-visual-style="retro"] .window-frame:has([data-window-fullscreen]) {
-        border-image: none;
+        border: 0;
+        box-shadow: none;
+        &::before,
+        &::after {
+            display: none;
+        }
     }
     [data-visual-style="retro"][data-contrast="more"] .window-frame:not(:has([data-window-fullscreen])) {
         border: 2px solid var(--border-control);
-        border-image: none;
         box-shadow: none;
+        &::before,
+        &::after {
+            display: none;
+        }
     }
     [data-visual-style="retro"] .window-frame {
         & .window-frame__titlebar {
-            border-bottom: 2px solid var(--retro-ink-border);
+            border-bottom: 1px solid var(--retro-ink-border);
             background-color: var(--surface-titlebar);
-            background-image: none;
+            background-image: var(--retro-window-dither);
+            background-size: 4px 4px;
+            image-rendering: pixelated;
         }
         &[data-active="false"] .window-frame__titlebar {
+            border-bottom-color: var(--border-subtle);
             background-color: var(--window-shell-inactive-bg);
             background-image: none;
         }
@@ -527,28 +561,24 @@
             font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.05em;
             &::before {
                 content: "";
                 display: inline-block;
                 vertical-align: -1px;
-                margin-inline-end: 26px;
+                margin-inline-end: 8px;
                 width: 6px;
                 height: 6px;
                 border-radius: 0;
                 border: 0;
-                background: #F25C54;
-                box-shadow:
-                    0 2px 0 rgb(38 58 102 / 0.22),
-                    10px 0 0 #F7B731,
-                    10px 2px 0 rgb(38 58 102 / 0.22),
-                    20px 0 0 var(--accent),
-                    20px 2px 0 rgb(38 58 102 / 0.22);
+                background: var(--accent);
+                box-shadow: none;
             }
         }
         &[data-active="false"] .window-frame__title::before {
-            background: var(--border-subtle);
-            box-shadow: 10px 0 0 var(--border-subtle), 20px 0 0 var(--border-subtle);
+            background: transparent;
+            border: 1px solid var(--border-subtle);
+            box-shadow: none;
         }
         & .window-frame__button {
             border-radius: 0;
@@ -559,7 +589,7 @@
                 }
             }
             &:active:not(:disabled) {
-                transform: translateY(1px);
+                transform: none;
             }
         }
     }
@@ -567,7 +597,6 @@
 @media (forced-colors: active) {
     .window-frame {
         outline: 1px solid CanvasText;
-        border-image: none;
         &:not(:has([data-window-fullscreen])) .window-frame__toolbar > :not(:empty)::after,
         &:not(:has([data-window-fullscreen])) .window-frame__fullscreen::after,
         &:has([data-window-fullscreen])[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__fullscreen::before {

@@ -1,6 +1,6 @@
 # Searcher Phase 2 首页程序化 3D 插画（WebGPU + TSL）设计与实施计划
 
-> **文档状态**：V4 视觉对齐与封顶升格版（`9.7 / 10`）— 待指令启动 M0（已同步工作区视觉风格：标准通透 / 鲜明撞色 / 银盐画册 / 复古掌机 V4）
+> **文档状态**：V5 点阵像素视觉对齐版（`9.7 / 10`）— 待指令启动 M0（已同步工作区视觉风格：标准通透 / 鲜明撞色 / 银盐画册 / 点阵像素 V5）
 > **基线日期**：2026-12-24
 > **技术选型**：`Three.js@0.188.0`（`three/webgpu` + `three/tsl` + `THREE.RenderPipeline`）+ `@types/three@0.188.0`，WebGPU 优先、WebGL 2 自动回退；**「3D 为骨，绘画为魂」——100% 非真实感艺术渲染（NPR：宋元水墨 / 吉卜力水彩赛璐璐动漫 / 诗意绘本 × HD-2D 艺术像素）**，Three.js 仅作为空间纵深、视差、流体与光影引擎，绝不追求写实 PBR 3D 实物感（零外部 glTF、零外部纹理贴图依赖）。
 > **范围定位**：采用「**单一总计划 + 两阶段硬闸口**」推进——`M0–M2` 仅构建渲染引擎底座与独立评审路由 `/design-lab/scenes`，交付 3 个跨画风 PoC（此阶段**不修改首页、不改动 DB Schema、不删除旧 Canvas 2D 代码**），经实屏评审达标（`≥ 8.8 / 10`）作为硬闸口；通过后再进入 `M3–M4`，接入首页、迁移 `preferences.ambient_scene` Schema、升级外观设置与 4 张旗舰预设卡，并彻底删除旧 `BotanicalSceneCanvas` 及 `botanical/` 全部旧代码。
@@ -40,7 +40,7 @@ export const DEFAULT_AMBIENT_SCENE: AmbientSceneId = "auto";
 | `standard`（标准通透 · `#F4F4F6`/`#0B0C10`，**全站唯一保留通透毛玻璃**） | `natural`（唯一全彩原生艺术） | `"plum-mist"`（寒梅烟岚） | 宣纸留白与全彩水墨/吉卜力/绘本原生光影；旗舰卡 `xuan-ink` 默认启用 `"auto"` |
 | `vivid`（鲜明撞色 · `#F5F5F3`/`#0E0F13`，实色零模糊） | `risograph`（实时双墨错版套印） | `null`（纯色画廊纸画布） | 手选任意场景即读取 `--vivid-fill` 主墨 + `--vivid-secondary` 辅墨 + 纸白现场换墨重印；旗舰卡 `vivid-contrast` 默认 `null` |
 | `nocturne`（银盐画册 · `#E8E2D7`/`#110F0E`，100% 哑光实色相纸 + `12px` 装裱内框） | `film-nocturne`（银盐退饱和微暖褐 + 15%–25% 局部暖金留色） | `"ginkgo-courtyard"`（金扇银杏庭） | 显式选 `auto` 时匹配最佳拍档；**旗舰卡 `film-nocturne` 按 Option B 默认设为 `null` 保持纯画布留白** |
-| `retro`（复古掌机 V4 · `#FFFFFF`/`#141C38`，纯白像素微点纸/晴空浅蓝顶栏 × 星夜靛蓝/暖奶白墨 + 有色 `2px` 像素缺角框 + 垂直积木底座） | `hd2d-pixel`（4 阶晴空纯白/星夜靛蓝液晶 + 4×4 Bayer 1-bit 网点 + 10%–15% 16-bit 彩屏微光） | `"aurora-harbor"`（极光潮汐港） | 显式选 `auto` 时匹配最佳拍档；**旗舰卡 `retro-handheld` 按 Option B 默认设为 `null` 保持纯画布留白** |
+| `retro`（点阵像素 V5 · `#F1F2F4`/`#07080A`，微冷点阵纸/净白屏面 × OLED 纯黑/石墨屏面 + 纯平 `1px` 精密框 + 万黑一点红） | `hd2d-pixel`（4 阶黑白 OLED 点阵 + 4×4 Bayer 1-bit 网点 + 10% Nothing 信号红微光） | `"aurora-harbor"`（极光潮汐港） | 显式选 `auto` 时匹配最佳拍档；**旗舰卡 `retro-handheld` 按 Option B 默认设为 `null` 保持纯画布留白** |
 
 ### 1.1.5 艺术渲染宪章（100% NPR · 零写实塑料感）
 
@@ -48,7 +48,7 @@ Phase 2 **不是写实 3D 实物建模**，而是用 GPU 驱动的动态数字�
 
 - **`plum-mist`（寒梅烟岚）＝ 宋元写意水墨卷轴**：会呼吸的动态水墨画，强调中锋墨边、飞白皴法与多层水墨夹心云岚，彻底禁用 3D 塑料高光。
 - **`ginkgo-courtyard`（金扇银杏庭）＝ 吉卜力 / 新海诚手绘水彩赛璐璐动漫**：对标《借东西的小人阿莉埃蒂》原画帧，采用手绘软阶梯明暗、水彩颜料积边（Edge Pooling）、暖金逆光透射、冷暖互补阴影与奶油动漫散景。
-- **`aurora-harbor`（极光潮汐港）＝ 现代诗意绘本彩绘 × HD-2D 艺术像素插画**：对标《Gris》/新海诚绘本海港与《八方旅人》HD-2D，绝非写实海岸或生硬积木；在 `standard` 下呈全彩浪漫水彩绘本海港，在 `nocturne` 下呈银盐暖金显影，在 `retro` 下化为 4 阶晴空纯白 / 星夜靛蓝液晶点阵海港。
+- **`aurora-harbor`（极光潮汐港）＝ 现代诗意绘本彩绘 × HD-2D 艺术像素插画**：对标《Gris》/新海诚绘本海港与《八方旅人》HD-2D，绝非写实海岸或生硬积木；在 `standard` 下呈全彩浪漫水彩绘本海港，在 `nocturne` 下呈银盐暖金显影，在 `retro` 下化为 4 阶黑白 OLED 点阵海港（点缀极克制信号红灯塔/极光微光）。
 
 **反塑料感 4 项美术硬标准**：
 1. **轻量程序化 Sky IBL 色彩融合**：引擎初始化时使用 `PMREMGenerator` 从程序化艺术天穹离线烘焙极轻 `64×32` 环境贴图（零外部 HDR、`< 1ms`），让露珠、水波、叶缘与暗部天然浸润在同一套艺术色调中。
@@ -57,7 +57,7 @@ Phase 2 **不是写实 3D 实物建模**，而是用 GPU 驱动的动态数字�
 4. **风格化 NPR 着色取代默认 PBR**：禁用生硬塑料 GGX 高光，全部采用手绘阶梯色带、水彩边缘加深、飞白墨线等 NPR TSL 节点。
 
 **四套媒介着装 × V2 风格对齐规则（`PaletteMediaMap` + 4 项封顶升级）**：
-1. **统一媒介色板映射节点（`PaletteMediaMap`）**：单一轻量 TSL 节点同时承载 3 套实色风格的物理显影语言——`vivid`（`risograph`）实时映射纸白 + `--vivid-fill` 主墨 + `--vivid-secondary` 辅墨双墨错版套印；`nocturne`（`film-nocturne`）执行 75%–82% 银盐退饱和微暖褐 + 15%–25% 局部暖金/琥珀微光留色并尊重 `12px` 装裱内框；`retro`（`hd2d-pixel`）严格重映射为 4 阶晴空纯白（`#FFFFFF → #E6F1FE → #7B9BD4 → #1E2D52`）/ 星夜靛蓝（`#141C38 → #28386A → #8EB4F5 → #F5F3EC`）液晶色板 + 4×4 Bayer 1-bit 网点 + 10%–15% 16-bit 彩屏 `--accent` 微光；仅 `standard`（`natural`）保留全彩原生光谱。
+1. **统一媒介色板映射节点（`PaletteMediaMap`）**：单一轻量 TSL 节点同时承载 3 套实色风格的物理显影语言——`vivid`（`risograph`）实时映射纸白 + `--vivid-fill` 主墨 + `--vivid-secondary` 辅墨双墨错版套印；`nocturne`（`film-nocturne`）执行 75%–82% 银盐退饱和微暖褐 + 15%–25% 局部暖金/琥珀微光留色并尊重 `12px` 装裱内框；`retro`（`hd2d-pixel`）严格重映射为 4 阶黑白 OLED 点阵（浅 `#FFFFFF → #D4D8E0 → #50535C → #0B0C0E` / 深 `#07080A → #1A1D24 → #9CA1AE → #F5F6F8`）+ 4×4 Bayer 1-bit 网点 + 10% Nothing 信号红 `--accent` 微光；仅 `standard`（`natural`）保留全彩原生光谱。
 2. **按媒介分级的昼夜四时微光**：零新增几何与包体，由连续 uniform 驱动晨曦/正午/鎏金/暮色/深夜演变——`standard` 完整全彩色温演变，`nocturne` 色温偏移限幅 `≤ 30%` 侧重光角/影长/反差，`vivid` 转为双墨光影面积占比与斜射投影角度，`retro` **零色相偏移**仅变光角、影向与 Bayer 网点明暗密度。
 3. **剪影颜料微抖动（Silhouette Pigment Wobble）分档**：`natural` 与 `film-nocturne` 开启 `0.8–1.5px` 宣纸/水彩渗边微扰，`risograph` 用 `0.6px` 粗糙油墨印版边缘，**`hd2d-pixel` 强制归零（`wobble = 0`）** 死守 `crispEdges` 锐利像素格。
 4. **「画作苏醒」确定性 `t = 0` 衔接与弱机抗锯齿**：全场景采用确定性种子与 `t = 0` 静止首帧对齐静态海报 → `320ms` 淡入后 `1.2s` 渐起微风；冷启动复用 6 张基础海报 + [wallpaper.css](file:///home/aawei/searcher/web/src/components/wallpaper/wallpaper.css) 同款银盐/液晶显影层实现零色差衔接；降 DPR 至 `1.0` 时对前三风格自动开启轻柔 FXAA 守住细枝，**`retro` 严禁开启模糊抗锯齿**。
@@ -68,7 +68,7 @@ Phase 2 **不是写实 3D 实物建模**，而是用 GPU 驱动的动态数字�
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `ginkgo-courtyard` | 金扇银杏庭<br>（吉卜力水彩动漫） | `银盐画册` (`nocturne`) / `0.72` | 全彩暖金晨雾原画（`#F6EFE2`）；`nocturne` 显影为亚麻棉纸银盐微褐 + 暖金透光点睛 | 全彩蓝调月光庭院（`#0E1420`）；`nocturne` 显影为暗房炭黑 + 琥珀石灯微光 | 参数曲面银杏叶 + 叶脉 + 苔石/石灯笼 + 露珠；Soft Cel-Ramp 软阶梯 + 水彩积边 Edge Pooling + 逆光 SSS + 冷暖互补暗部与叶间叠影 + 奶油动漫 Bokeh | **WebGPU**：`instancedArray` 模拟 `5,000` 金尘/花粉/流萤与飘叶（卷曲噪声风场 + 鼠标排斥）<br>**WebGL 2**：`400` InstancedMesh 解析涡旋粒子 | 日间偶发振翅草蛉/金龟掠过；夜间流萤呼吸聚散；空白点击掀起微风吹散落叶并激发露珠光斑涟漪 | **横屏**：右侧/右上前景伞盖、左侧留白<br>**竖屏**：顶部/右上银杏伞盖垂落，中下留白 |
 | `plum-mist` | 寒梅烟岚<br>（宋元写意水墨） | `标准通透` (`standard`) / `0.55` | 素宣暖灰白（`#F3F1EC`），淡墨云岚绕枝，朱砂花蕊微绽 | 冷月玄青（`#0C1018`），银雪冷雾沉浮，墨梅剪影含光 | 分形/L-System 古梅苍枝（单合并 `BufferGeometry`）+ 五瓣梅花 `InstancedMesh` + 分段低模栖雀；宣纸纤维天穹 + 视图法线中锋焦墨轮廓 + 纵向皴法飞白 + 前/中/后夹心墨雾（零 PBR 塑料反光） | **WebGPU**：`192×128` 轻量化流体/平流扩散缓冲驱动前后夹心水墨烟岚 + `4,000` 飞雪/梅瓣粒子<br>**WebGL 2**：多层域扭曲（Domain-Warped）TSL FBM 夹心水墨烟雾 + `350` InstancedMesh 飞雪梅瓣 | 枝头栖雀轻颤整理羽翼；空白点击触发墨滴晕染冲击波并惊起栖雀绕枝振翅复落 | **横屏**：右侧斜出主枝、左侧素宣留白<br>**竖屏**：右上斜探入画，左侧与中下宣纸留白 |
-| `aurora-harbor` | 极光潮汐港<br>（诗意绘本 × HD-2D 液晶像素） | `复古掌机` (`retro`) / `0.85` | `standard` 晨雾绘本海港；`retro` 显影为 4 阶晴空纯白 LCD（`#FFFFFF→#E6F1FE→#7B9BD4→#1E2D52`）+ 扫描线 | `standard` 深蓝极光夜幕；`retro` 显影为星夜靛蓝 4 阶 LCD（`#141C38→#28386A→#8EB4F5→#F5F3EC`）+ 极微 16-bit 彩屏极光星光 | 阶梯礁石 + 诗意绘本栈桥 + 柔光灯塔与体积光锥 + 浪漫低模层峦 + 海面 + 系泊渔船；手绘阶梯色带海面 + 星芒高光 + Voronoi 焦散 + 单盏柔和主光 Shadow Map（`1024²`）与岩礁接触 AO | **WebGPU**：Compute Shader 模拟 `6,000` 极光星尘、海雾水沫与光束浮尘<br>**WebGL 2**：`450` InstancedMesh 星尘与海面闪光粒子 | 日间掠海剪影海鸥；夜间随波起伏的渔船暖灯；空白点击在对应海面激起扩散水波纹并触发灯塔扫光脉冲 | **横屏**：右侧礁石灯塔重心、左侧宽阔海天<br>**竖屏**：中下部海平线礁石灯塔，上半极光托举搜索框 |
+| `aurora-harbor` | 极光潮汐港<br>（诗意绘本 × HD-2D 点阵像素） | `点阵像素` (`retro`) / `0.85` | `standard` 晨雾绘本海港；`retro` 显影为 4 阶黑白点阵（`#FFFFFF→#D4D8E0→#50535C→#0B0C0E`）+ 10% 信号红微光 | `standard` 深蓝极光夜幕；`retro` 显影为 OLED 纯黑 4 阶点阵（`#07080A→#1A1D24→#9CA1AE→#F5F6F8`）+ 极微信号红灯塔/星光 | 阶梯礁石 + 诗意绘本栈桥 + 柔光灯塔与体积光锥 + 浪漫低模层峦 + 海面 + 系泊渔船；手绘阶梯色带海面 + 星芒高光 + Voronoi 焦散 + 单盏柔和主光 Shadow Map（`1024²`）与岩礁接触 AO | **WebGPU**：Compute Shader 模拟 `6,000` 极光星尘、海雾水沫与光束浮尘<br>**WebGL 2**：`450` InstancedMesh 星尘与海面闪光粒子 | 日间掠海剪影海鸥；夜间随波起伏的渔船暖灯；空白点击在对应海面激起扩散水波纹并触发灯塔扫光脉冲 | **横屏**：右侧礁石灯塔重心、左侧宽阔海天<br>**竖屏**：中下部海平线礁石灯塔，上半极光托举搜索框 |
 
 > **正交维度**：每个场景独立承载「日景 `light` / 夜景 `dark`」两套完整光照与氛围世界，再叠加 `VISUAL_STYLE_SCENE_DRESS[visualStyle]` 的 4 套可插拔着色/后处理着装层（共 `8` 种视觉态）；高对比度模式（`data-contrast="more"`）下直接隐藏 3D 场景、零下载 Three.js，确保纯高对比实色画布与 WCAG AAA 可读性。
 
@@ -95,7 +95,7 @@ Phase 2 **不是写实 3D 实物建模**，而是用 GPU 驱动的动态数字�
 | 13 | Phase 2 · Q9 | 锁定三大 PoC 右侧光学三分构图与专属灵物规格；新建独立路由 `/design-lab/scenes` 评审台（含场景/昼夜/4 着装/强切 WebGL 2 `forceWebGL`/7 类共振触发器/FPS·DrawCall·DPR HUD/静帧 WebP 海报导出）；M4 再清理 `IllustrationLab.tsx` 旧植物台 | M0 `SceneLab.tsx`、`web/src/App.tsx`、`DesignLab.tsx`、M4 `IllustrationLab.tsx` | `保留` |
 | 14 | Phase 2 · Q10 | 首包 `312 KiB` gzip 零放宽 + `forbiddenPatterns` 隔离 `three`/场景块 + 新增 `maxSceneRuntimeGzipBytes: 260 KiB`；30 帧窗口 `> 22ms` 阶梯降 DPR（`2.0→1.5→1.0`）+ `dormant`/失焦归零休眠；`device.lost` & `webglcontextlost` 静默回退静态海报；单测 + Playwright 零报错/零降级请求校验 + 每场景实屏美学审计 `≥ 8.8 / 10` | M0 `scripts/check-bundle.ts`/`scripts/bundle-budget.json`/`governor.ts`/`device-loss.ts`、M1–M4 验证门禁 | `保留` |
 | 15 | Phase 2 · 评审升格与艺术定调 | 确立「100% 非真实感艺术渲染（NPR）宪章」并合入 5 项高杠杆视觉升级：① 三段式两阶后处理反转（前置 `hd2d-pixel` / `risograph` 轮廓色阶 → 高分辨率丝滑 Bloom & 移轴 DoF → 后置纸感/半调网点/暗角）；② 反塑料感 4 项美术硬标准（`64×32` 程序化 Sky IBL、投影/接触 AO 与冷暖互补暗部、三层纵深与水墨夹心、NPR 着色取代生硬 PBR）；③ 升级 `risograph` 为深度/法线墨线轮廓 + 旋转半调网点 + 纸纹，天穹吸收 `15%–25%` 风格画布色温并耦合移动端 `theme-color`；④ 横竖屏双构图与静帧焦点 `object-position` 适配；⑤ 长周期（`12–28s`）错频耐看运动学与搜索聚焦 **`0.35×` 降速** | M0 `engine.ts` / `dress-pipeline.ts` / `src/shared/ambient-scene.ts`、M1–M2 三大场景与静帧海报、M3 `web/src/pwa/theme-color.ts` / `AmbientSceneCanvas.tsx` | `保留` |
-| 16 | Phase 2 · V2 视觉对齐与 `9.7` 封顶升格 | 按工作区 V2 视觉风格微调并合入 4 项封顶升级：① 统一 `PaletteMediaMap` TSL 节点（`vivid` 实时 `--vivid-fill`/`--vivid-secondary` 双墨错版套印 + `nocturne` 银盐退饱和微暖褐与 15%–25% 暖金留色 + `retro` 4 阶晴空纯白/星夜靛蓝液晶网点与 10%–15% 彩屏 `--accent` 微光 + `standard` 唯一全彩）；② 按媒介分级的昼夜四时微光（`standard` 全彩四时、`nocturne` 色温限幅 `≤ 30%` 重光角影长与反差、`vivid` 变双墨光影占比、`retro` 零色偏仅变光角与 Bayer 密度）+ `/design-lab/scenes` `0–24h` 时辰滑块；③ 剪影颜料微抖动分档（`natural`/`film-nocturne` `0.8–1.5px` 渗边微扰、`risograph` `0.6px` 粗糙墨边、`hd2d-pixel` 强制 `0` 死守 `crispEdges`）；④ 「画作苏醒」确定性种子 `t = 0` 首帧对齐 + `1.2s` 渐起微风 + 6 张海报复用 `wallpaper.css` 银盐/液晶显影层实现零色差衔接 + 弱 GPU 降档柔边抗锯齿排除 `retro` | M0 `engine.ts` / `dress-pipeline.ts` / `governor.ts` / `AmbientSceneCanvas.tsx` / `SceneLab.tsx`、M1–M2 三大场景与静帧、M3 `wallpaper.css` / `appearance-presets.ts` | `保留` |
+| 16 | Phase 2 · V2 视觉对齐与 `9.7` 封顶升格 | 按工作区 V2/V5 视觉风格微调并合入 4 项封顶升级：① 统一 `PaletteMediaMap` TSL 节点（`vivid` 实时 `--vivid-fill`/`--vivid-secondary` 双墨错版套印 + `nocturne` 银盐退饱和微暖褐与 15%–25% 暖金留色 + `retro` 4 阶黑白 OLED 点阵网点与 10% 信号红 `--accent` 微光 + `standard` 唯一全彩）；② 按媒介分级的昼夜四时微光（`standard` 全彩四时、`nocturne` 色温限幅 `≤ 30%` 重光角影长与反差、`vivid` 变双墨光影占比、`retro` 零色偏仅变光角与 Bayer 密度）+ `/design-lab/scenes` `0–24h` 时辰滑块；③ 剪影颜料微抖动分档（`natural`/`film-nocturne` `0.8–1.5px` 渗边微扰、`risograph` `0.6px` 粗糙墨边、`hd2d-pixel` 强制 `0` 死守 `crispEdges`）；④ 「画作苏醒」确定性种子 `t = 0` 首帧对齐 + `1.2s` 渐起微风 + 6 张海报复用 `wallpaper.css` 银盐/点阵显影层实现零色差衔接 + 弱 GPU 降档柔边抗锯齿排除 `retro` | M0 `engine.ts` / `dress-pipeline.ts` / `governor.ts` / `AmbientSceneCanvas.tsx` / `SceneLab.tsx`、M1–M2 三大场景与静帧、M3 `wallpaper.css` / `appearance-presets.ts` | `保留` |
 
 > **核对结论**：全部 **16 项**承诺中 **15 项 `保留`**、**1 项（编号 11：3 张实色旗舰预设卡默认 scene）经用户显式拍板 `调整`（选 B）**，零静默丢项或静默打折。
 
@@ -213,7 +213,7 @@ web/src/design-lab/
      - `standard`（`natural`）：完整全彩色温演变（晨曦薄雾 → 朗润日间 → 落日鎏金 Golden Hour → 蓝调暮色 Blue Hour → 静谧深夜）；
      - `nocturne`（`film-nocturne`）：色温偏移限幅 `≤ 30%`，以太阳倾角、影长与明暗反差呈现高调晨雾银盐 → 硬朗午后 → 暖褐斜影；
      - `vivid`（`risograph`）：转化为双墨主/辅色光影面积占比与斜射投影角度变化；
-     - `retro`（`hd2d-pixel`）：**零色相偏移**（死守晴空纯白 / 星夜靛蓝液晶底色），四时仅表现为光源角度、影向与 4×4 Bayer 网点明暗密度演变。
+     - `retro`（`hd2d-pixel`）：**零色相偏移**（死守黑白 OLED 点阵底色），四时仅表现为光源角度、影向与 4×4 Bayer 网点明暗密度演变。
    - **「画作苏醒」确定性首帧协议**：全部粒子、枝干与波形采用确定性 PRNG 种子挂载，首帧严格锁定 `t = 0` 静止姿态与离线 WebP 海报像素级对齐；`320ms` 淡入完成后在 `1.2s` 内将微风与微动幅度由 `0 → 1` 平滑唤醒（观感如画作自行苏醒，杜绝静图切 Canvas 的跳变重影）。
    - **日常耐看运动学（Ambient Choreography）与统一四件套物理状态机**：
      - 长周期错频自然呼吸：循环律动采用 `12–28s` 非整数倍错频周期，杜绝机械短周期循环感；
@@ -227,7 +227,7 @@ web/src/design-lab/
 5. **`scenes/runtime/dress-pipeline.ts`**：
    - 基于 Three.js r188 `new THREE.RenderPipeline(renderer)`（**禁止**使用已弃用别名 `PostProcessing`）+ `pass(scene, camera)` 构建**三段式两阶着装管线**（统一封装 **`PaletteMediaMap`** 媒介重映射节点与分档 **`Silhouette Pigment Wobble`**），**优先使用精简自定义 TSL 节点实现像素栅格、色板映射、旋转半调网点与轻量化 Bloom/DoF（避免整包拉入重型 addons，利好 `maxSceneRuntimeGzipBytes: 260 KiB` 包体达标）**：
      - **Stage A · 前置造型与媒介重映射层（作用于 `scenePass` 源缓冲）**：
-       - `hd2d-pixel`（复古掌机 V4）：按视口高度自适应像素栅格 + 4 阶亮度量化 + 4×4 Bayer 1-bit 网点，严格映射到晴空纯白四阶（浅 `#FFFFFF → #E6F1FE → #7B9BD4 → #1E2D52`）或星夜靛蓝四阶（深 `#141C38 → #28386A → #8EB4F5 → #F5F3EC`），点缀 `10%–15%` 16-bit 彩屏 `--accent` 高光微光；**强制 `wobble = 0`** 死守 `crispEdges`；
+       - `hd2d-pixel`（点阵像素 V5）：按视口高度自适应像素栅格 + 4 阶亮度量化 + 4×4 Bayer 1-bit 网点，严格映射到黑白点阵四阶（浅 `#FFFFFF → #D4D8E0 → #50535C → #0B0C0E`）或 OLED 纯黑四阶（深 `#07080A → #1A1D24 → #9CA1AE → #F5F6F8`），点缀 `10%` Nothing 信号红 `--accent` 高光微光；**强制 `wobble = 0`** 死守 `crispEdges`；
        - `risograph`（鲜明撞色）：深度/法线暗墨轮廓 + `0.6px` 粗糙油墨印版边 + **真·双墨错版套印**（实时读取 CSS `--vivid-fill` 主墨、`--vivid-secondary` 辅墨与纸白，带 `1.5px` 孔版错位）；
        - `film-nocturne`（银盐画册 V2）：`75%–82%` 银盐退饱和微暖褐显影 + 按发光遮罩保留 `15%–25%` 局部暖金/琥珀微光点睛 + `0.8–1.5px` 宣纸渗边微扰；
        - `natural`（标准通透）：唯一全彩原生水墨/吉卜力/绘本光谱 + `0.8–1.5px` 宣纸/水彩剪影渗边微扰。
@@ -284,7 +284,7 @@ web/src/design-lab/
   - `natural`：唯一全彩清透吉卜力水彩动漫原画（含 `0.8–1.5px` 渗边微扰与完整四时色温演变）；
   - `risograph`：深度墨线轮廓 + 实时联动 `--vivid-fill`/`--vivid-secondary` 双墨错版套印 + 旋转半调网点海报（切换 `vivid` 强调色即现场换墨重印）；
   - `film-nocturne`（银盐画册 V2）：75%–82% 银盐退饱和微暖褐显影 + 15%–25% 石灯/露珠暖金留色点睛 + 宣纸/丝绒颗粒，尊重 `12px` 装裱内框与四时影长变化；
-  - `hd2d-pixel`（复古掌机 V4）：4 阶晴空纯白 / 星夜靛蓝液晶点阵 + Bayer 1-bit 网点 + 细微扫描线 + 极微 16-bit 彩屏露珠微光（`wobble = 0`、零色偏）。
+  - `hd2d-pixel`（点阵像素 V5）：4 阶黑白 OLED 点阵 + Bayer 1-bit 网点 + 极微 10% 信号红露珠微光（`wobble = 0`、零色偏）。
 - **专属灵物与 7 类共振响应**：
   - 灵物：日间偶发振翅草蛉/金龟沿贝塞尔弧线掠过主叶；夜间萤火虫群落异步明灭呼吸。
   - `quick-capture`：近景叶片轻颤抖落露珠微光；`task-completed` / `tasks-cleared`：触发一波金叶微雨；`search-submit` / `ai-thinking`：微尘与流萤向右侧主叶轻柔聚拢律动；`ai-complete`：石灯/露珠单次暖金脉动；`theme-ripple`：`600ms` 平滑过渡暖阳→月庭；空白点击：在点击方向掀起阵风吹散落叶并激发露珠光斑涟漪。
@@ -305,7 +305,7 @@ web/src/design-lab/
   - **WebGPU**：核心技术亮点——维护 `192×128` 轻量化 Ping-Pong 存储缓冲流体网格（平流 + 扩散 + 涡量扰动 + 指针/点击墨滴注入），并以**前 / 中 / 后多层夹心水墨雾幕**穿插于梅枝前后（杜绝单一背景贴片感）；同时以 Compute Shader 驱动 `4,000` 飘雪/梅瓣物理粒子。
   - **WebGL 2**：无缝切换为多层域扭曲（Domain-Warped）TSL FBM 夹心水墨烟雾 + `350` InstancedMesh 飘雪/梅瓣，保证水墨意境与留白构图 `90%+` 一致。
 - **4 套 `SceneDressId` 表现（`dressWeight: 0.55`）**：
-  - 特意压低 `dressWeight` 上限至 `0.55`，防止 `risograph` 或 `hd2d-pixel` 强纹理破坏留白韵味：`natural` 呈唯一全彩素雅宣纸水墨（含 `0.8–1.5px` 宣纸渗边微扰与四时色温）；`film-nocturne`（银盐画册 V2）呈银盐微暖褐墨卷 + 朱砂梅蕊局部留色，尊重 `12px` 装裱内框；`risograph` 实时读取 `--vivid-fill`/`--vivid-secondary` 双墨套印与半调纸纹；`hd2d-pixel`（复古掌机 V4）呈现 4 阶晴空纯白/星夜靛蓝水墨液晶点阵（`wobble = 0`、禁用弱机 FXAA 守住像素锐边）。
+  - 特意压低 `dressWeight` 上限至 `0.55`，防止 `risograph` 或 `hd2d-pixel` 强纹理破坏留白韵味：`natural` 呈唯一全彩素雅宣纸水墨（含 `0.8–1.5px` 宣纸渗边微扰与四时色温）；`film-nocturne`（银盐画册 V2）呈银盐微暖褐墨卷 + 朱砂梅蕊局部留色，尊重 `12px` 装裱内框；`risograph` 实时读取 `--vivid-fill`/`--vivid-secondary` 双墨套印与半调纸纹；`hd2d-pixel`（点阵像素 V5）呈现 4 阶黑白 OLED 水墨点阵（`wobble = 0`、禁用弱机 FXAA 守住像素锐边）。
 - **专属灵物与 7 类共振响应**：
   - 灵物：枝头栖雀间歇微偏头、轻颤尾羽；空白点击在夹心墨雾中注入**墨滴晕染冲击波**，并惊起栖雀沿预设弧线绕枝振翅飞旋后轻盈复落。
   - `quick-capture`：墨雾轻点涟漪；`task-completed` / `tasks-cleared`：梅瓣与飞雪加速轻舞；`search-submit` / `ai-thinking`：背景烟岚轻旋汇流；`ai-complete`：梅梢柔和微亮回落；`theme-ripple`：`600ms` 素宣→冷月平滑转换。
@@ -325,7 +325,7 @@ web/src/design-lab/
   - **WebGPU**：Compute Shader 模拟 `6,000` 极光星尘、海面水沫与光束浮尘。
   - **WebGL 2**：回退 `450` InstancedMesh 星尘与海面闪光粒子。
 - **4 套 `SceneDressId` 表现（`dressWeight: 0.85`）**：
-  - `hd2d-pixel`（复古掌机 V4）：天生契合彩色 16-bit 日系轻快掌机气质——4 阶晴空纯白（浅 `#FFFFFF → #E6F1FE → #7B9BD4 → #1E2D52`）或星夜靛蓝（深 `#141C38 → #28386A → #8EB4F5 → #F5F3EC`）液晶 + 4×4 Bayer 1-bit 网点 + 细微扫描线 + 极克制 `10%–15%` 16-bit 彩屏 `--accent` 灯塔/极光微光（`wobble = 0`、零色相偏移仅变光角与网点密度）；
+  - `hd2d-pixel`（点阵像素 V5）：天生契合当代高反差黑白点阵气质——4 阶黑白点阵（浅 `#FFFFFF → #D4D8E0 → #50535C → #0B0C0E`）或 OLED 纯黑四阶（深 `#07080A → #1A1D24 → #9CA1AE → #F5F6F8`）+ 4×4 Bayer 1-bit 网点 + 极克制 `10%` 信号红 `--accent` 灯塔/极光微光（`wobble = 0`、零色相偏移仅变光角与网点密度）；
   - `natural`：唯一全彩浪漫绘本海港 + 完整晨曦/鎏金/暮色/极光四时演变；
   - `film-nocturne`（银盐画册 V2）：银盐海雾退饱和显影 + 暖琥珀灯塔/渔船灯火留色点睛，尊重 `12px` 装裱内框；
   - `risograph`：深度墨线轮廓 + 实时 `--vivid-fill`/`--vivid-secondary` 双墨套印版画海港海报。
@@ -375,7 +375,7 @@ web/src/design-lab/
      - `xuan-ink`（标签由「水墨节气」更新为「**水墨烟岚**」）：`visualStyle: "standard"`, `ambientScene: "auto"`（→ 寒梅烟岚）, `accent: "wallpaper"`, `glassIntensity: "clear"`
      - `vivid-contrast`（鲜明撞色）：`visualStyle: "vivid"`, `ambientScene: null`（纯画廊纸留白；手选任意场景即呈双墨错版套印海报）, `accent: "rose"`, `glassIntensity: "clear"`
      - `film-nocturne`（银盐画册）：`visualStyle: "nocturne"`, `ambientScene: null`（遵循 Option B 保持 V2 哑光棉纸留白；手选场景即呈银盐退饱和微暖褐 + 暖金点睛显影）, `accent: "orange"`, `glassIntensity: "clear"`
-     - `retro-handheld`（复古掌机）：`visualStyle: "retro"`, `ambientScene: null`（遵循 Option B 保持 V4 纯白像素纸/星夜靛蓝画布留白；手选场景即呈 4 阶晴空纯白/星夜靛蓝液晶点阵显影）, `accent: "teal"`, `glassIntensity: "clear"`
+     - `retro-handheld`（点阵像素）：`visualStyle: "retro"`, `ambientScene: null`（遵循 Option B 保持 V5 微冷点阵纸/OLED 纯黑画布留白；手选场景即呈 4 阶黑白 OLED 点阵 + 10% 信号红微光显影）, `accent: "rose"`, `glassIntensity: "clear"`
 4. **首页宿主、静态预览选择器与全站共振接入**
    - [web/src/components/wallpaper/WallpaperSurface.tsx](file:///home/aawei/searcher/web/src/components/wallpaper/WallpaperSurface.tsx)：将 `BotanicalSceneCanvas` 替换为懒加载 `AmbientSceneCanvas`；当存在激活照片壁纸、处于高对比主题（`high-contrast-light` / `high-contrast-dark`）、或 `disableScene` 时，**完全跳过渲染 `AmbientSceneCanvas`**（零请求 Three.js chunk）。**保留并兼容** V2 [wallpaper.css](file:///home/aawei/searcher/web/src/components/wallpaper/wallpaper.css) 中的银盐 `12px` 装裱内框与液晶点阵显影样式，确保 6 张静态 WebP 海报在 `nocturne` / `retro` 下与实时 3D 显影无缝衔接。
    - 新增 `web/src/components/searcher/AmbientSceneChoices.tsx`：使用 6 张静态 WebP 海报缩略图呈现「自动 / 金扇银杏庭 / 寒梅烟岚 / 极光潮汐港 / 关闭」（零 GPU 上下文）；接入 [AppearanceSettingsTab.tsx](file:///home/aawei/searcher/web/src/app/AppearanceSettingsTab.tsx) 与 [AppearancePickerBody.tsx](file:///home/aawei/searcher/web/src/components/searcher/AppearancePickerBody.tsx)，明确提示与照片壁纸互斥切换且保留历史照片；选场景时无需展示 `darkWallpaperMode` 控件。
@@ -461,4 +461,4 @@ web/src/design-lab/
 4. **`check:arch` 规则 7 硬约束**：严禁在 `web/src/design-system/breakpoints.ts` 之外任何文件中编写带 `px` 数字字面量的 `matchMedia(...)`（如 `(max-width: 768px)`）；移动端与动效探测统一使用 `(pointer: coarse)`、`(prefers-reduced-motion: reduce)` 或导入 `breakpoints.ts` 常量。
 5. **Headless Playwright SwiftShader 帧率局限性**：CI 与本地无头 Chromium 的 SwiftShader 软件渲染无法代表真实核显/独显/移动 GPU 帧率，也不能验证真机 WebGPU 硬件性能；因此自动化测试专注断言「零控制台/着色器报错、非纯黑画布、降级路径零下载 Three.js、互斥不变量」，而真实 `60fps` 目标、WebGPU 流体效果与 `≥ 8.8 / 10` 美学分须通过 `/design-lab/scenes` 实屏评审双轨把关。
 6. **业务硬契约与旧 UI 测试区分**：偏好权限隔离、场景/照片互斥不变量、WCAG 对比度、首包 `312 KiB` 与运行时 `260 KiB` 预算、零下载降级、键盘/Escape、`prefers-reduced-motion` 为不可妥协硬契约；旧 `botanicalScene` 结构测试与 `botanical.test.ts` 在 M3/M4 随新契约同步重构或删除，不为少改旧测试而保留兼容包袱。
-7. **工作区 V2 字体基线首包核验**：工作区 V2 视觉风格改动引入了 `@fontsource/fusion-pixel-12px-proportional-sc`（复古掌机统一中英像素字体，unicode-range 切片零首包下载）；M0 执行 `deno task check:bundle` 时须基于 V2 基线确认首包体积零新增，并严防任何字体切片或 Three.js 场景模块泄漏入首包静态依赖图。
+7. **工作区 V2 字体基线首包核验**：工作区 V2 视觉风格改动引入了 `@fontsource/fusion-pixel-12px-proportional-sc`（点阵像素统一中英像素字体，unicode-range 切片零首包下载）；M0 执行 `pnpm run check:bundle` 时须基于 V2 基线确认首包体积零新增，并严防任何字体切片或 Three.js 场景模块泄漏入首包静态依赖图。

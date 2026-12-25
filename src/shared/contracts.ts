@@ -54,7 +54,7 @@ export const DEFAULT_ACCENT: AccentPreference = "wallpaper";
 export const DEFAULT_GUEST_ACCENT: AccentPreference = "wallpaper";
 export const DEFAULT_BOTANICAL_SCENE: BotanicalSpecies = "auto";
 
-/** 视觉风格偏好：四象限体系（标准通透 / 鲜明撞色 / 银盐画册 / 像素掌机）。 */
+/** 视觉风格偏好：四象限体系（标准通透 / 鲜明撞色 / 银盐画册 / 点阵像素）。 */
 export const VISUAL_STYLE_IDS = [
     "standard",
     "vivid",

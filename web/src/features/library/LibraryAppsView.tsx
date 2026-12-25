@@ -32,6 +32,7 @@ import {
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import {
     ContextMenu,
     ContextMenuContent,
@@ -391,7 +392,9 @@ export function LibraryAppsView({
                                             data-apps-action="more"
                                             aria-label="更多应用操作"
                                         >
-                                            <MoreHorizontal
+                                            <ChromeIcon
+                                                name="more-horizontal"
+                                                fallback={MoreHorizontal}
                                                 size="1em"
                                                 className="icon-md"
                                             />
@@ -444,7 +447,9 @@ export function LibraryAppsView({
                         onKeyDown={() => setRestoredBackFocus(false)}
                         onClick={closeFolder}
                     >
-                        <ArrowLeft
+                        <ChromeIcon
+                            name="arrow-left"
+                            fallback={ArrowLeft}
                             size="1em"
                             className="icon-md"
                         />
@@ -575,7 +580,9 @@ export function LibraryAppsView({
                                                                         size="icon"
                                                                         aria-label={`${app.name} 的更多操作`}
                                                                     >
-                                                                        <MoreHorizontal
+                                                                        <ChromeIcon
+                                                                            name="more-horizontal"
+                                                                            fallback={MoreHorizontal}
                                                                             size="1em"
                                                                             className="icon-md"
                                                                         />

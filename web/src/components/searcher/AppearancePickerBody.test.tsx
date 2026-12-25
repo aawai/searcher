@@ -304,7 +304,7 @@ test("AppearancePickerBody supports four orthogonal visual styles and independen
             );
             assertEquals(
                 [...styleOptions].map((el) => el.getAttribute("aria-label")),
-                ["标准", "鲜明撞色", "银盐画册", "像素掌机"],
+                ["标准", "鲜明撞色", "银盐画册", "点阵像素"],
             );
             assertEquals(styleOptions[0].getAttribute("aria-checked"), "false");
             assertEquals(styleOptions[1].getAttribute("aria-checked"), "true");

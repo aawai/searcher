@@ -10,6 +10,7 @@ import {
     useState,
 } from "react";
 import { Check, Code2, Copy, Download, Eye, Maximize2 } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
@@ -176,7 +177,9 @@ function SvgCodeBlock({
                             disabled={renderFailed}
                             onClick={() => setMode("preview")}
                         >
-                            <Eye
+                            <ChromeIcon
+                                name="eye"
+                                fallback={Eye}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
@@ -207,7 +210,9 @@ function SvgCodeBlock({
                             className="ask-codeblock__copy-btn"
                             aria-label="放大查看 SVG 图像"
                         >
-                            <Maximize2
+                            <ChromeIcon
+                                name="expand"
+                                fallback={Maximize2}
                                 size="1em"
                                 className="icon-sm"
                                 aria-hidden="true"
@@ -223,7 +228,9 @@ function SvgCodeBlock({
                         className="ask-codeblock__copy-btn"
                         aria-label="下载 SVG 图像"
                     >
-                        <Download
+                        <ChromeIcon
+                            name="download"
+                            fallback={Download}
                             size="1em"
                             className="icon-sm"
                             aria-hidden="true"
@@ -237,7 +244,9 @@ function SvgCodeBlock({
                         className="ask-codeblock__copy-btn"
                         aria-label={copied ? "已复制代码" : "复制代码"}
                     >
-                        <CopyIcon
+                        <ChromeIcon
+                            name={copied ? "check" : "copy"}
+                            fallback={CopyIcon}
                             size="1em"
                             className="icon-sm"
                             aria-hidden="true"

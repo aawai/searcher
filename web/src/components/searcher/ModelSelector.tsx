@@ -1,4 +1,5 @@
 import { ChevronDown } from "lucide-react";
+import { ChromeIcon } from "../ui/retro-pixel-icons.tsx";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -36,7 +37,12 @@ export function ModelSelector(
                 <span className="model-pill-label">
                     {current?.label ?? "选择模型"}
                 </span>
-                <ChevronDown size="1em" className="icon-sm" />
+                <ChromeIcon
+                    name="chevron-down"
+                    fallback={ChevronDown}
+                    size="1em"
+                    className="icon-sm"
+                />
             </DropdownMenuTrigger>
             <DropdownMenuContent
                 align={align}

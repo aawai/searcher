@@ -72,14 +72,22 @@
     }
     [data-visual-style="retro"] {
         .account-identity-row {
-            border-bottom: 2px dashed var(--retro-ink-border);
+            border-bottom: 0;
+            background-image: var(--retro-dot-rule);
+            background-position: bottom;
+            background-size: 100% 1px;
+            background-repeat: no-repeat;
         }
         .account-card-footer {
-            border-top: 2px dashed var(--retro-ink-border);
+            border-top: 0;
+            background-image: var(--retro-dot-rule);
+            background-position: top;
+            background-size: 100% 1px;
+            background-repeat: no-repeat;
         }
         .account-avatar {
             border-radius: 50%;
-            border: 2px solid var(--retro-ink-border);
+            border: 1px solid var(--retro-ink-border);
             box-shadow: none;
         }
         .account-identity-name {
@@ -90,7 +98,7 @@
             letter-spacing: 0.04em;
         }
         .account-identity-meta {
-            font-family: var(--font-mono);
+            font-family: var(--font-retro-numeric);
             font-variant-numeric: tabular-nums;
         }
     }

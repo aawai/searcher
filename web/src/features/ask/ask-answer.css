@@ -121,20 +121,25 @@
 
 @media (forced-colors: none) {
     [data-visual-style="retro"] .ask-codeblock {
-        border: 2px solid var(--border-subtle);
+        border: 1px solid var(--border-subtle);
         border-radius: 0;
         box-shadow: none;
         .ask-codeblock__header {
-            border-block-end: 2px dashed var(--border-subtle);
-            background: var(--surface-titlebar);
+            border-block-end: 0;
+            background-color: var(--surface-titlebar);
+            background-image: var(--retro-dot-rule);
+            background-position: bottom;
+            background-size: 100% 1px;
+            background-repeat: no-repeat;
         }
         .ask-codeblock__lang {
             background: var(--retro-invert-bg);
             color: var(--retro-invert-ink);
-            border: 0;
+            border: 1px solid var(--retro-ink-border);
             border-radius: 0;
             padding: 1px 6px;
             font-family: var(--font-retro-numeric);
+            font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
