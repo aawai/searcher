@@ -465,6 +465,9 @@ export async function executeToolCall(
                     ctx.userId,
                     documentId,
                 );
+                if (document.isLocked) {
+                    return toolError("documents", "该文档已锁定，AI 无法读取");
+                }
                 const totalChars = document.body.length;
                 const safeOffset = Math.min(Math.max(0, rawOffset), totalChars);
                 const safeMaxChars = Math.min(
@@ -515,10 +518,12 @@ export async function executeToolCall(
             let remainingBudget = DOC_LOOKUP_TOTAL_MAX_CHARS;
 
             for (const item of matchedItems) {
+                if (item.isLocked) continue;
                 const document = await documentsService.get(
                     ctx.userId,
                     item.id,
                 );
+                if (document.isLocked) continue;
                 const title = document.displayTitle;
                 const snippet = item.snippet;
                 const overhead = title.length + snippet.length;

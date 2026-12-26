@@ -47,7 +47,7 @@ export interface PooledEngineHandle {
     readonly pagination: DocumentPagination;
     readonly hostElement: HTMLElement;
     readonly reused: boolean;
-    release(): void;
+    release(options?: { purge?: boolean }): void;
 }
 
 export interface RawPooledEngine {
@@ -215,7 +215,7 @@ export class MilkdownEnginePool {
             pagination: entry.pagination,
             hostElement: entry.hostElement,
             reused,
-            release: () => {
+            release: (options?: { purge?: boolean }) => {
                 if (state.released) return;
                 state.released = true;
                 entry.bindingRef.current = null;
@@ -226,6 +226,7 @@ export class MilkdownEnginePool {
                 }
                 entry.hostElement.remove();
                 if (
+                    options?.purge ||
                     this.disposed ||
                     this.activeUserId !== entry.userId ||
                     this.idle.length >= this.maxIdle
@@ -303,6 +304,10 @@ export class MilkdownEnginePool {
             hostElement.remove();
             throw err;
         }
+    }
+
+    purgeIdle(): void {
+        this.destroyIdle();
     }
 
     clearUser(userId: string): void {

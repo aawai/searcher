@@ -7,6 +7,7 @@ import { SettingsShell } from "./SettingsShell.tsx";
 import { type PageHost, usePagePresenter } from "./page-host.tsx";
 import { ProfileSection } from "../features/account/ProfileSection.tsx";
 import { SecurityPasswordSection } from "../features/account/SecurityPasswordSection.tsx";
+import { DocumentLockSection } from "../features/account/DocumentLockSection.tsx";
 import { SessionsSection } from "../features/account/SessionsSection.tsx";
 import "./account.css";
 
@@ -89,6 +90,8 @@ export function AccountContent(
                 logout={logout}
                 isCurrent={isCurrent}
             />
+
+            <DocumentLockSection isCurrent={isCurrent} />
 
             <SessionsSection
                 host={host}

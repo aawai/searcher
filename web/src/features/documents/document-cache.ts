@@ -59,6 +59,11 @@ export class DocumentLruCache {
 
     setDocument(userId: string, doc: DocumentDto): void {
         if (!userId || !doc.id) return;
+        // Never cache locked documents in memory to prevent plaintext flashes after relock.
+        if (doc.isLocked) {
+            this.deleteDocument(userId, doc.id);
+            return;
+        }
         const bucket = this.getBucket(userId, true);
         if (!bucket) return;
         const existing = bucket.get(doc.id);

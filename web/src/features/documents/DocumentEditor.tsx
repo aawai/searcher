@@ -86,6 +86,7 @@ import {
     Copy,
     Download,
     History,
+    Lock,
     MoreHorizontal,
     Paperclip,
     Pin,
@@ -96,6 +97,7 @@ import {
     Terminal,
     Trash2,
     Type,
+    Unlock,
 } from "lucide-react";
 import type {
     MarkdownEditorCommand,
@@ -193,6 +195,18 @@ import {
 } from "./EditorAiAssist.tsx";
 import { DocumentToolbar } from "./DocumentToolbar.tsx";
 import { DocumentHistoryDialog } from "./DocumentHistoryDialog.tsx";
+import { DocumentLockGate } from "./DocumentLockGate.tsx";
+import {
+    DocumentLockDialog,
+    type DocumentLockDialogMode,
+} from "./DocumentLockDialog.tsx";
+import {
+    fetchDocumentLockStatus,
+    relockDocumentLockSession,
+    subscribeDocumentLockStatus,
+} from "./document-lock-api.ts";
+import { clearDocumentAssetCache } from "./document-attachments-api.ts";
+import type { DocumentLockStatusDto } from "@shared/documents.ts";
 import { ConflictDialog } from "../../components/searcher/ConflictDialog.tsx";
 import { WorkspaceConfirmDialog } from "../workspace/workspace-dialogs.tsx";
 import { notifyTrashChange } from "../../app/trash-events.ts";
@@ -443,6 +457,7 @@ export interface DocumentEditorProps {
     focusTitleSignal?: number;
     eventSubscriptions?: DocumentEventSubscriptions;
     enginePool?: MilkdownEnginePool;
+    registerBeforeLeaveFlush?: (flush: (() => Promise<void>) | null) => void;
     /** Leads the header row, before the title: the host's navigation toggle. */
     leading?: ReactNode;
     onAskWithNote?: (payload: {
@@ -480,6 +495,7 @@ export function DocumentEditor({
     leading,
     eventSubscriptions,
     enginePool,
+    registerBeforeLeaveFlush,
     onAskWithNote,
 }: DocumentEditorProps) {
     // 1. Session Setup & useSyncExternalStore
@@ -487,6 +503,7 @@ export function DocumentEditor({
     const createdIdRef = useRef<string | undefined>(undefined);
     const callbacksRef = useRef({
         onCreated,
+        onChanged,
         onDocumentUpdated,
         onDraftSync,
         onTaskBridgeChange,
@@ -496,6 +513,7 @@ export function DocumentEditor({
     });
     callbacksRef.current = {
         onCreated,
+        onChanged,
         onDocumentUpdated,
         onDraftSync,
         onTaskBridgeChange,
@@ -530,6 +548,11 @@ export function DocumentEditor({
             restorePendingTasks: (id, toggles) =>
                 callbacksRef.current.onRestorePendingTasks?.(id, toggles),
             onTaskConflict: (doc) => callbacksRef.current.onTaskConflict?.(doc),
+            onSessionLocked: () => {
+                enginePool?.purgeIdle();
+                clearDocumentAssetCache();
+                callbacksRef.current.onChanged?.();
+            },
             events: eventSubscriptions,
             cache: documentLruCache,
             selfEcho: documentSelfEchoRegistry,
@@ -605,7 +628,23 @@ export function DocumentEditor({
     }, [session, documentId]);
 
     useEffect(() => {
+        if (!registerBeforeLeaveFlush) return;
+        const flush = async () => {
+            if (session.getSnapshot().saveStatus === "dirty") {
+                await session.save("manual");
+            }
+        };
+        registerBeforeLeaveFlush(flush);
+        return () => registerBeforeLeaveFlush(null);
+    }, [registerBeforeLeaveFlush, session]);
+
+    useEffect(() => {
         if (snapshot.loading || !snapshot.document) return;
+        // Do not leak encrypted document plaintext into outer shell refs.
+        if (snapshot.document.isLocked) {
+            callbacksRef.current.onDraftSync?.(null);
+            return;
+        }
         callbacksRef.current.onDraftSync?.({
             document: snapshot.document,
             title: snapshot.title.trim() ? snapshot.title : null,
@@ -923,6 +962,120 @@ export function DocumentEditor({
 
     const aiModels = useAiModels(Boolean(userId));
     const [historyOpen, setHistoryOpen] = useState(false);
+    const [lockDialogMode, setLockDialogMode] = useState<
+        DocumentLockDialogMode | null
+    >(null);
+    const [lockStatus, setLockStatus] = useState<DocumentLockStatusDto | null>(
+        null,
+    );
+    const [relocking, setRelocking] = useState(false);
+    const relockingRef = useRef(false);
+    const isLockedDocRef = useRef(false);
+    isLockedDocRef.current = Boolean(snapshot.document?.isLocked);
+
+    useEffect(() => {
+        const unsub = subscribeDocumentLockStatus((next) => {
+            setLockStatus(next);
+        });
+        return unsub;
+    }, []);
+
+    useEffect(() => {
+        if (!snapshot.document?.isLocked) return;
+        void fetchDocumentLockStatus().catch(() => {});
+    }, [snapshot.document?.id, snapshot.document?.isLocked]);
+
+    const purgeUnlockedEditorState = useCallback(() => {
+        pooledEngineRef.current?.release({ purge: true });
+        pooledEngineRef.current = null;
+        paginationRef.current = null;
+        editorHandleRef.current = null;
+        enginePool?.purgeIdle();
+        clearDocumentAssetCache();
+        const id = snapshot.document?.id ?? documentId;
+        if (id) {
+            documentLruCache.deleteDocument(userId, id);
+        }
+    }, [enginePool, snapshot.document?.id, documentId, userId]);
+
+    const handleRelockNow = useCallback(async () => {
+        if (relockingRef.current) return;
+        relockingRef.current = true;
+        setRelocking(true);
+        try {
+            if (session.getSnapshot().saveStatus === "dirty") {
+                await session.save("manual");
+            }
+            await relockDocumentLockSession();
+            purgeUnlockedEditorState();
+            await session.load({ force: true }).catch(() => {});
+            onChanged?.();
+        } finally {
+            relockingRef.current = false;
+            setRelocking(false);
+        }
+    }, [session, purgeUnlockedEditorState, onChanged]);
+
+    useEffect(() => {
+        if (!eventSubscriptions) return;
+        return eventSubscriptions.subscribeLock(() => {
+            if (!isLockedDocRef.current || relockingRef.current) return;
+            purgeUnlockedEditorState();
+            void session.load({ force: true }).catch(() => {});
+            onChanged?.();
+        });
+    }, [eventSubscriptions, purgeUnlockedEditorState, session, onChanged]);
+
+    useEffect(() => {
+        if (
+            !snapshot.document?.isLocked ||
+            snapshot.document.locked ||
+            !lockStatus?.unlocked ||
+            !lockStatus.expiresAt ||
+            lockStatus.autoLockPolicy === "on_leave"
+        ) {
+            return;
+        }
+        let cancelled = false;
+        const delay = Math.max(0, lockStatus.expiresAt - Date.now());
+        const timer = window.setTimeout(() => {
+            void (async () => {
+                try {
+                    const latest = await fetchDocumentLockStatus({
+                        force: true,
+                    });
+                    if (cancelled) return;
+                    // Active typing extends server TTL via touch; only lock if truly expired.
+                    if (
+                        latest.unlocked &&
+                        latest.expiresAt &&
+                        latest.expiresAt > Date.now()
+                    ) {
+                        return;
+                    }
+                    purgeUnlockedEditorState();
+                    await session.load({ force: true }).catch(() => {});
+                    onChanged?.();
+                } catch {
+                    // Ignore transient network errors; server enforces TTL hard boundary.
+                }
+            })();
+        }, delay + 50);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [
+        snapshot.document?.isLocked,
+        snapshot.document?.locked,
+        lockStatus?.unlocked,
+        lockStatus?.expiresAt,
+        lockStatus?.autoLockPolicy,
+        purgeUnlockedEditorState,
+        session,
+        onChanged,
+    ]);
+
     const [aiAssistOpen, setAiAssistOpen] = useState(false);
     const aiAssistButtonRef = useRef<HTMLButtonElement>(null);
     const aiSelectionAnchorRef = useRef<HTMLDivElement>(null);
@@ -1082,11 +1235,12 @@ export function DocumentEditor({
         if (
             (needsPagination || paperOpen) &&
             documentId &&
+            !snapshot.document?.locked &&
             loadedPaperDocIdRef.current !== documentId
         ) {
             void loadPaper(documentId);
         }
-    }, [documentId, loadPaper, needsPagination, paperOpen]);
+    }, [documentId, loadPaper, needsPagination, paperOpen, snapshot.document?.locked]);
 
     // 4. Refs for editor DOM and instances
     const editorRootRef = useRef<HTMLDivElement>(null);
@@ -1299,37 +1453,56 @@ export function DocumentEditor({
     }, [session]);
 
     const attachmentsLoadSeqRef = useRef(0);
-    const loadAttachments = useCallback(async (targetId: string) => {
-        const seq = ++attachmentsLoadSeqRef.current;
-        if (!targetId) {
+    const loadAttachments = useCallback(
+        async (targetId: string, isLockedDoc = false) => {
+            const seq = ++attachmentsLoadSeqRef.current;
+            if (!targetId) {
+                setAttachments([]);
+                setAttachmentsError(null);
+                setAttachmentsLoading(false);
+                return;
+            }
+            setAttachmentsLoading(true);
+            setAttachmentsError(null);
+            try {
+                const items = await listDocumentAssets(targetId, "file");
+                if (seq !== attachmentsLoadSeqRef.current) return;
+                setAttachments(items);
+                if (isLockedDoc) {
+                    documentLruCache.deleteDocument(userId, targetId);
+                } else {
+                    documentLruCache.setAttachments(userId, targetId, items);
+                }
+            } catch (error) {
+                if (seq !== attachmentsLoadSeqRef.current) return;
+                setAttachmentsError(
+                    error instanceof Error ? error.message : "加载失败",
+                );
+            } finally {
+                if (seq === attachmentsLoadSeqRef.current) {
+                    setAttachmentsLoading(false);
+                }
+            }
+        },
+        [],
+    );
+
+    useEffect(() => {
+        const currentId = snapshot.document?.id ?? "";
+        if (!currentId || snapshot.document?.locked) {
+            attachmentsLoadSeqRef.current++;
             setAttachments([]);
             setAttachmentsError(null);
             setAttachmentsLoading(false);
             return;
         }
-        setAttachmentsLoading(true);
-        setAttachmentsError(null);
-        try {
-            const items = await listDocumentAssets(targetId, "file");
-            if (seq !== attachmentsLoadSeqRef.current) return;
-            setAttachments(items);
-            documentLruCache.setAttachments(userId, targetId, items);
-        } catch (error) {
-            if (seq !== attachmentsLoadSeqRef.current) return;
-            setAttachmentsError(
-                error instanceof Error ? error.message : "加载失败",
-            );
-        } finally {
-            if (seq === attachmentsLoadSeqRef.current) {
-                setAttachmentsLoading(false);
-            }
-        }
-    }, []);
-
-    useEffect(() => {
-        const currentId = snapshot.document?.id ?? "";
-        void loadAttachments(currentId);
-    }, [snapshot.document?.id, loadAttachments]);
+        void loadAttachments(currentId, Boolean(snapshot.document?.isLocked));
+    }, [
+        snapshot.document?.id,
+        snapshot.document?.locked,
+        snapshot.document?.isLocked,
+        loadAttachments,
+    ]);
 
     const referencedAssetIds = useMemo(
         () => documentAssetReferences(snapshot.body),
@@ -1361,7 +1534,9 @@ export function DocumentEditor({
                     uploaded,
                     ...prev.filter((a) => a.assetId !== uploaded.assetId),
                 ]);
-                documentLruCache.upsertAttachment(userId, id, uploaded);
+                if (!session.getSnapshot().document?.isLocked) {
+                    documentLruCache.upsertAttachment(userId, id, uploaded);
+                }
                 return uploaded;
             } finally {
                 setUploadingAttachments((prev) =>
@@ -1378,6 +1553,7 @@ export function DocumentEditor({
 
     // 7. Reusable pooled Milkdown mount in rich modes (decoupled from needsPagination).
     const isDocumentReady = !snapshot.loading &&
+        !snapshot.document?.locked &&
         (Boolean(snapshot.document) || isNewSession);
 
     const pooledBindingRef = useRef<PooledEngineBinding>({
@@ -1488,7 +1664,7 @@ export function DocumentEditor({
                 pooledEngineRef.current = null;
                 paginationRef.current = null;
                 editorHandleRef.current = null;
-                reusedHandle.release();
+                reusedHandle.release({ purge: isLockedDocRef.current });
             };
         }
 
@@ -1508,7 +1684,7 @@ export function DocumentEditor({
         ).then((handle) => {
             if (!handle) return;
             if (!isMounted) {
-                handle.release();
+                handle.release({ purge: isLockedDocRef.current });
                 return;
             }
             attachHandle(handle);
@@ -1524,7 +1700,7 @@ export function DocumentEditor({
             pooledEngineRef.current = null;
             paginationRef.current = null;
             editorHandleRef.current = null;
-            handle?.release();
+            handle?.release({ purge: isLockedDocRef.current });
         };
     }, [
         enginePool,
@@ -2655,6 +2831,35 @@ export function DocumentEditor({
         );
     }
 
+    if (snapshot.document?.locked) {
+        return (
+            <div
+                className="document-editor-container relative isolate box-border flex h-full min-h-0 w-full flex-col overflow-hidden bg-transparent text-[var(--foreground)]"
+                data-workspace-editor
+            >
+                {leading && (
+                    <header
+                        key="editor-header"
+                        className="document-editor-header document-editor-header--bare flex items-center gap-[var(--space-control-gap)]"
+                    >
+                        {leading}
+                    </header>
+                )}
+                <DocumentLockGate
+                    documentId={snapshot.document.id}
+                    displayTitle={snapshot.document.displayTitle}
+                    onUnlocked={() => {
+                        void fetchDocumentLockStatus({ force: true }).catch(
+                            () => {},
+                        );
+                        void session.load({ force: true }).catch(() => {});
+                        onChanged?.();
+                    }}
+                />
+            </div>
+        );
+    }
+
     const outlineView = (
         <Suspense
             fallback={<LoadingState density="compact">加载中…</LoadingState>}
@@ -2853,13 +3058,32 @@ export function DocumentEditor({
                                 onClick={toggleToolbar}
                             />
                         )}
-                        <EditorAiAssistTrigger
-                            buttonRef={aiAssistButtonRef}
-                            signedIn={Boolean(userId)}
-                            open={aiAssistOpen}
-                            onOpen={handleOpenAiAssist}
-                            modelsOverride={aiModels}
-                        />
+                        {snapshot.document?.isLocked &&
+                            !snapshot.document.locked && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={relocking}
+                                data-doc-action="relock"
+                                onClick={() => void handleRelockNow()}
+                            >
+                                <Lock
+                                    className="icon-sm"
+                                    aria-hidden="true"
+                                />
+                                <span>立即锁定</span>
+                            </Button>
+                        )}
+                        {!snapshot.document?.isLocked && (
+                            <EditorAiAssistTrigger
+                                buttonRef={aiAssistButtonRef}
+                                signedIn={Boolean(userId)}
+                                open={aiAssistOpen}
+                                onOpen={handleOpenAiAssist}
+                                modelsOverride={aiModels}
+                            />
+                        )}
                         <EditorIconButton
                             buttonRef={outlineButtonRef}
                             label="大纲"
@@ -2984,28 +3208,70 @@ export function DocumentEditor({
                                         </span>
                                     </DropdownMenuItem>
                                 )}
-                                <DropdownMenuItem
-                                    onClick={() => {
-                                        void session.updatePresentation({
-                                            isHomeFixed: !snapshot.document
-                                                ?.isHomeFixed,
-                                        }).then((saved) => {
-                                            if (saved) onChanged?.();
-                                        });
-                                    }}
-                                >
-                                    <ChromeIcon
-                                        name="pin"
-                                        fallback={Pin}
-                                        className="icon-sm"
-                                        aria-hidden="true"
-                                    />
-                                    <span>
-                                        {snapshot.document?.isHomeFixed
-                                            ? "取消固定"
-                                            : "固定到首页"}
-                                    </span>
-                                </DropdownMenuItem>
+                                {!snapshot.document?.isLocked && (
+                                    <DropdownMenuItem
+                                        onClick={() => {
+                                            void session.updatePresentation({
+                                                isHomeFixed: !snapshot.document
+                                                    ?.isHomeFixed,
+                                            }).then((saved) => {
+                                                if (saved) onChanged?.();
+                                            });
+                                        }}
+                                    >
+                                        <ChromeIcon
+                                            name="pin"
+                                            fallback={Pin}
+                                            className="icon-sm"
+                                            aria-hidden="true"
+                                        />
+                                        <span>
+                                            {snapshot.document?.isHomeFixed
+                                                ? "取消固定"
+                                                : "固定到首页"}
+                                        </span>
+                                    </DropdownMenuItem>
+                                )}
+                                {snapshot.document &&
+                                    snapshot.document.kind !== "inbox" && (
+                                    <DropdownMenuItem
+                                        data-doc-action={snapshot.document
+                                                .isLocked
+                                            ? "unlock-permanent"
+                                            : "lock"}
+                                        onClick={async () => {
+                                            if (
+                                                snapshot.saveStatus === "dirty"
+                                            ) {
+                                                await session.save("manual");
+                                            }
+                                            setLockDialogMode(
+                                                snapshot.document?.isLocked
+                                                    ? "unlock-permanent"
+                                                    : "lock",
+                                            );
+                                        }}
+                                    >
+                                        {snapshot.document.isLocked
+                                            ? (
+                                                <Unlock
+                                                    className="icon-sm"
+                                                    aria-hidden="true"
+                                                />
+                                            )
+                                            : (
+                                                <Lock
+                                                    className="icon-sm"
+                                                    aria-hidden="true"
+                                                />
+                                            )}
+                                        <span>
+                                            {snapshot.document.isLocked
+                                                ? "取消锁定"
+                                                : "锁定文档"}
+                                        </span>
+                                    </DropdownMenuItem>
+                                )}
                                 {snapshot.document?.kind !== "inbox" && (
                                     <DropdownMenuItem
                                         data-notes-action="toggle-snippet"
@@ -3789,6 +4055,24 @@ export function DocumentEditor({
                     }
                 }}
             />
+            {snapshot.document && lockDialogMode && (
+                <DocumentLockDialog
+                    open={lockDialogMode !== null}
+                    onOpenChange={(open) => {
+                        if (!open) setLockDialogMode(null);
+                    }}
+                    mode={lockDialogMode}
+                    documentId={snapshot.document.id}
+                    currentTitle={snapshot.document.title}
+                    onCompleted={() => {
+                        void fetchDocumentLockStatus({ force: true }).catch(
+                            () => {},
+                        );
+                        void session.load({ force: true }).catch(() => {});
+                        onChanged?.();
+                    }}
+                />
+            )}
         </div>
     );
 }

@@ -40,6 +40,7 @@ export const suites = {
         "documents-focus",
         "documents-attachments",
         "documents-live-editing",
+        "documents-lock",
     ],
     wallpaper: ["wallpaper"],
     bundle: [
@@ -168,6 +169,7 @@ export const FULL_FILE_WEIGHTS: Readonly<Record<DeclaredFileName, number>> = {
     "pwa": 9,
     "settings-shortcuts": 7,
     "share": 6,
+    "documents-lock": 6,
     "bundle-loading": 6,
     "home-masthead-order": 6,
     "markdown-editor-loading": 5,

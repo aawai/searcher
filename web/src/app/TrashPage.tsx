@@ -1,6 +1,6 @@
 import { PageShell } from "../components/searcher/PageShell.tsx";
 import { useEffect, useRef, useState } from "react";
-import { RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { Lock, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { ChromeIcon } from "../components/ui/retro-pixel-icons.tsx";
 import { api } from "../lib/api.ts";
 import { type PageHost, usePagePresenter } from "./page-host.tsx";
@@ -59,6 +59,7 @@ interface TrashDocument {
     id: string;
     displayTitle: string;
     snippet: string;
+    isLocked?: boolean;
     updatedAt: number;
 }
 
@@ -66,6 +67,7 @@ interface TrashRowData {
     id: string;
     title: string;
     detail: string;
+    isLocked?: boolean;
     deletedAt?: number | null;
     disabled: boolean;
     onRestore: () => void;
@@ -169,12 +171,21 @@ function TrashSection(
                         {rows.map((row) => (
                             <TableRow key={row.id}>
                                 <TableCell>
-                                    <div className="trash-item-name font-medium [overflow-wrap:anywhere]">
-                                        {row.title}
+                                    <div className="trash-item-name min-w-0 font-medium [overflow-wrap:anywhere]">
+                                        <span>{row.title}</span>
+                                        {row.isLocked && (
+                                            <Lock
+                                                className="icon-sm ml-1.5 inline-block align-[-0.125em] text-[var(--muted)]"
+                                                data-doc-locked="true"
+                                                aria-label="已锁定"
+                                            />
+                                        )}
                                     </div>
-                                    <div className="trash-item-sub overflow-hidden text-[var(--muted)] [overflow-wrap:anywhere]">
-                                        {row.detail}
-                                    </div>
+                                    {row.detail && (
+                                        <div className="trash-item-sub overflow-hidden text-[var(--muted)] [overflow-wrap:anywhere]">
+                                            {row.detail}
+                                        </div>
+                                    )}
                                 </TableCell>
                                 <TableCell className="trash-item-date text-[var(--muted)] tabular-nums whitespace-nowrap">
                                     {formatDate(row.deletedAt)}
@@ -195,8 +206,21 @@ function TrashSection(
             <div className="trash-mobile-list px-4">
                 {rows.map((row) => (
                     <div key={row.id} className="trash-mobile-card grid gap-1 py-3">
-                        <div className="trash-item-name font-medium [overflow-wrap:anywhere]">{row.title}</div>
-                        <div className="trash-item-sub overflow-hidden text-[var(--muted)] [overflow-wrap:anywhere]">{row.detail}</div>
+                        <div className="trash-item-name min-w-0 font-medium [overflow-wrap:anywhere]">
+                            <span>{row.title}</span>
+                            {row.isLocked && (
+                                <Lock
+                                    className="icon-sm ml-1.5 inline-block align-[-0.125em] text-[var(--muted)]"
+                                    data-doc-locked="true"
+                                    aria-label="已锁定"
+                                />
+                            )}
+                        </div>
+                        {row.detail && (
+                            <div className="trash-item-sub overflow-hidden text-[var(--muted)] [overflow-wrap:anywhere]">
+                                {row.detail}
+                            </div>
+                        )}
                         <div className="trash-item-date text-[var(--muted)] tabular-nums whitespace-nowrap">
                             删除时间：{formatDate(row.deletedAt)}
                         </div>
@@ -455,7 +479,8 @@ export function TrashContent({ host }: { host: PageHost }) {
     const documentRows: TrashRowData[] = documents.map((document) => ({
         id: document.id,
         title: document.displayTitle,
-        detail: document.snippet,
+        detail: document.isLocked ? "" : document.snippet,
+        isLocked: Boolean(document.isLocked),
         deletedAt: document.updatedAt,
         disabled: actionId === document.id || deleting,
         onRestore: () => void restoreDocument(document.id),

@@ -31,7 +31,7 @@ export interface DocumentSessionSnapshot {
 export interface DocumentSession {
     getSnapshot(): DocumentSessionSnapshot;
     subscribe(listener: () => void): () => void;
-    load(): Promise<void>;
+    load(options?: { force?: boolean }): Promise<void>;
     edit(change: { title?: string; body?: string }): void;
     toggleTask(
         index: number,
@@ -76,6 +76,7 @@ export interface DocumentSessionOptions {
         toggles: readonly PendingTaskToggle[],
     ) => void;
     onTaskConflict?: (document: DocumentDto) => void;
+    onSessionLocked?: (documentId: string) => void;
     request?: <T>(path: string, init?: RequestInit) => Promise<T>;
     events?: DocumentEventSubscriptions;
     cache?: DocumentLruCache;

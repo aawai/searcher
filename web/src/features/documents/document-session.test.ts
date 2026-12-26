@@ -119,6 +119,7 @@ function createMockEvents() {
                 };
             },
             subscribeAll: () => () => {},
+            subscribeLock: () => () => {},
             dispose: () => {},
         },
         emit(id: string, version: number): void {
@@ -1930,4 +1931,148 @@ test("LRU cache hit renders immediately, checks version in background, and recor
     });
     await assertRejects(() => session404.load());
     assertEquals(cache.getDocument("user-1", "doc-1"), undefined);
+});
+
+test("Locked document skips local drafts, handles 423 by locking state, and reloads with force", async () => {
+    const key = "text:document:draft:user-1:secret-doc";
+    const drafts = new MemoryDraftStorage();
+    await drafts.write(key, {
+        userId: "user-1",
+        documentId: "secret-doc",
+        title: "Old",
+        body: "stale plaintext draft",
+        version: 1,
+        updatedAt: 1000,
+    });
+    const writesAfterSeed = drafts.writes;
+    let serverDoc = makeDocumentDto({
+        id: "secret-doc",
+        title: "Secret",
+        body: "",
+        version: 2,
+        isLocked: true,
+        locked: true,
+    });
+    let nextPatchError: ApiError | null = null;
+    const lockedEvents: string[] = [];
+
+    const session = createDocumentSession({
+        userId: "user-1",
+        documentId: "secret-doc",
+        drafts,
+        onSessionLocked: (id) => lockedEvents.push(id),
+        request: <T>(_path: string, init?: RequestInit): Promise<T> => {
+            if (init?.method === "PATCH" && nextPatchError) {
+                return Promise.reject(nextPatchError);
+            }
+            return Promise.resolve(serverDoc as unknown as T);
+        },
+    });
+
+    await session.load();
+    assertEquals(session.getSnapshot().document?.locked, true);
+    assertEquals(session.getSnapshot().body, "");
+    assertEquals(drafts.getDraft(key), undefined);
+
+    // Editing while redacted-locked is ignored.
+    session.edit({ body: "should not stick" });
+    assertEquals(session.getSnapshot().body, "");
+    assertEquals(drafts.writes, writesAfterSeed);
+
+    // Force reload after session unlock transitions cleanly without version bump.
+    serverDoc = makeDocumentDto({
+        id: "secret-doc",
+        title: "Secret",
+        body: "decrypted secret",
+        version: 2,
+        isLocked: true,
+        locked: false,
+    });
+    await session.load({ force: true });
+    assertEquals(session.getSnapshot().document?.locked, false);
+    assertEquals(session.getSnapshot().body, "decrypted secret");
+
+    // Editing an unlocked encrypted document must NOT write local drafts.
+    session.edit({ body: "edited secret" });
+    await flush();
+    assertEquals(drafts.writes, writesAfterSeed);
+    assertEquals(drafts.getDraft(key), undefined);
+
+    // Saving when another tab relocked (423) clears memory body and triggers onSessionLocked.
+    nextPatchError = new ApiError(423, "此文档已锁定");
+    const ok = await session.save("manual");
+    assertEquals(ok, false);
+    assertEquals(session.getSnapshot().document?.locked, true);
+    assertEquals(session.getSnapshot().body, "");
+    assertEquals(drafts.getDraft(key), undefined);
+    assertEquals(lockedEvents, ["secret-doc"]);
+    await session.destroy();
+});
+
+test("Locked state transitions cleanly on refreshRemote locked payload and 423 from updatePresentation/restoreVersion", async () => {
+    const mockEvents = createMockEvents();
+    let mode: "open" | "remote-locked" | "423" = "open";
+    const openDoc = makeDocumentDto({
+        id: "sec-2",
+        title: "Secret 2",
+        body: "plain body",
+        version: 1,
+        isLocked: true,
+        locked: false,
+    });
+    const lockedEvents: string[] = [];
+
+    const session = createDocumentSession({
+        userId: "user-1",
+        documentId: "sec-2",
+        drafts: new MemoryDraftStorage(),
+        events: mockEvents.events,
+        onSessionLocked: (id) => lockedEvents.push(id),
+        request: <T>(path: string, init?: RequestInit): Promise<T> => {
+            if (mode === "423" && (init?.method === "PATCH" || path.includes("/restore"))) {
+                return Promise.reject(new ApiError(423, "此文档已锁定"));
+            }
+            if (mode === "remote-locked") {
+                return Promise.resolve({
+                    ...openDoc,
+                    version: 2,
+                    locked: true,
+                    body: "",
+                    snippet: "",
+                } as unknown as T);
+            }
+            return Promise.resolve(openDoc as unknown as T);
+        },
+    });
+
+    await session.load();
+    assertEquals(session.getSnapshot().body, "plain body");
+
+    // 423 during updatePresentation transitions directly to locked state.
+    mode = "423";
+    assertEquals(await session.updatePresentation({ isFavorite: true }), false);
+    assertEquals(session.getSnapshot().document?.locked, true);
+    assertEquals(session.getSnapshot().body, "");
+
+    // Reload unlocked, then verify 423 during restoreVersion enters locked state.
+    mode = "open";
+    await session.load({ force: true });
+    assertEquals(session.getSnapshot().document?.locked, false);
+    mode = "423";
+    assertEquals(await session.restoreVersion(1), false);
+    assertEquals(session.getSnapshot().document?.locked, true);
+    assertEquals(session.getSnapshot().body, "");
+
+    // Reload unlocked, make dirty edit, then remote SSE update returns locked:true -> clears body instead of conflict.
+    mode = "open";
+    await session.load({ force: true });
+    session.edit({ body: "dirty local secret" });
+    mode = "remote-locked";
+    mockEvents.emit("sec-2", 2);
+    await flush();
+    assertEquals(session.getSnapshot().document?.locked, true);
+    assertEquals(session.getSnapshot().conflict, null);
+    assertEquals(session.getSnapshot().body, "");
+    assertEquals(lockedEvents.length, 3);
+    await session.destroy();
 });

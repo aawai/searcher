@@ -3,6 +3,7 @@ import type { HomeContinueDto } from "@shared/contracts.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import { documents } from "../../db/schema.ts";
 import { aiConversations, aiMessages } from "../../db/ai-schema.ts";
+import { LOCKED_DOCUMENT_FALLBACK_TITLE } from "@shared/documents.ts";
 import { documentDisplayTitle } from "../documents/markdown.ts";
 
 export class HomeService {
@@ -20,9 +21,10 @@ export class HomeService {
                     title: documents.title,
                     displayTitle: documents.displayTitle,
                     metaSynced: documents.metaSynced,
+                    isLocked: documents.isLocked,
                     body: sql<
                         string
-                    >`CASE WHEN ${documents.metaSynced} = 0 AND (${documents.title} IS NULL OR trim(${documents.title}) = '') THEN substr(${documents.currentBody}, 1, 4096) ELSE '' END`,
+                    >`CASE WHEN ${documents.isLocked} = 0 AND ${documents.metaSynced} = 0 AND (${documents.title} IS NULL OR trim(${documents.title}) = '') THEN substr(${documents.currentBody}, 1, 4096) ELSE '' END`,
                     updatedAt: documents.updatedAt,
                 }).from(documents).where(
                     and(
@@ -58,7 +60,10 @@ export class HomeService {
             document: document
                 ? {
                     id: document.id,
-                    displayTitle: document.metaSynced === 1
+                    displayTitle: document.isLocked
+                        ? (document.title?.trim() ||
+                            LOCKED_DOCUMENT_FALLBACK_TITLE)
+                        : document.metaSynced === 1
                         ? document.displayTitle
                         : documentDisplayTitle(document.title, document.body),
                     updatedAt: document.updatedAt,

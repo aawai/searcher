@@ -42,6 +42,13 @@ import type { MentionedNoteItem } from "../ask/NoteMentionPicker.tsx";
 import type { DocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
 import { clearDocumentAssetCache } from "../documents/document-attachments-api.ts";
 import { documentLruCache } from "../documents/document-cache.ts";
+import {
+    clearCachedDocumentLockStatus,
+    fetchDocumentLockStatus,
+    getCachedDocumentLockStatus,
+    relockDocumentLockKeepalive,
+    relockDocumentLockSession,
+} from "../documents/document-lock-api.ts";
 import { documentSelfEchoRegistry } from "../documents/document-self-echo.ts";
 import { MilkdownEnginePool } from "../documents/milkdown-engine-pool.ts";
 import type {
@@ -193,13 +200,54 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         },
         [],
     );
+    const activeLockedDocIdRef = useRef<string | null>(null);
+    const flushBeforeLeaveRef = useRef<(() => Promise<void>) | null>(null);
+    const relockChainRef = useRef<Promise<void>>(Promise.resolve());
+    const registerBeforeLeaveFlush = useCallback(
+        (flush: (() => Promise<void>) | null) => {
+            flushBeforeLeaveRef.current = flush;
+        },
+        [],
+    );
     const handleEditorDocumentUpdated = useCallback((doc: DocumentDto) => {
         if (doc.notebookId !== undefined) {
             noteNotebooks.current.set(doc.id, doc.notebookId);
         }
+        if (doc.isLocked && !doc.locked) {
+            activeLockedDocIdRef.current = doc.id;
+        } else if (activeLockedDocIdRef.current === doc.id) {
+            activeLockedDocIdRef.current = null;
+        }
         sidebarPatcherRef.current?.(doc);
         props.onDocumentUpdated?.(doc);
     }, [props.onDocumentUpdated]);
+    const relockOnLeaveIfNeeded = useCallback(
+        async (nextDocId?: string | null) => {
+            const status = getCachedDocumentLockStatus();
+            const currentLocked = activeLockedDocIdRef.current;
+            if (
+                status?.autoLockPolicy !== "on_leave" ||
+                !currentLocked ||
+                (nextDocId && currentLocked === nextDocId)
+            ) {
+                await relockChainRef.current;
+                return;
+            }
+            activeLockedDocIdRef.current = null;
+            const flush = flushBeforeLeaveRef.current;
+            const run = relockChainRef.current.then(async () => {
+                // Flush pending edits before revoking the grant so debounced changes are not dropped with 423.
+                await flush?.().catch(() => {});
+                enginePoolRef.current?.purgeIdle();
+                clearDocumentAssetCache();
+                await relockDocumentLockSession().catch(() => {});
+                setRevision((value) => value + 1);
+            });
+            relockChainRef.current = run;
+            await run;
+        },
+        [],
+    );
     const enginePoolRef = useRef<MilkdownEnginePool | null>(null);
     if (!enginePoolRef.current) {
         enginePoolRef.current = new MilkdownEnginePool({ maxIdle: 1 });
@@ -213,6 +261,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             documentLruCache.clearUser(prevUserId);
             documentSelfEchoRegistry.clearUser(prevUserId);
             clearDocumentAssetCache();
+            clearCachedDocumentLockStatus();
         }
     }, [props.userId]);
     useEffect(() => () => {
@@ -220,7 +269,49 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         documentLruCache.clear();
         documentSelfEchoRegistry.clear();
         clearDocumentAssetCache();
+        clearCachedDocumentLockStatus();
     }, []);
+    const currentDocId = props.state.view === "documents/edit"
+        ? props.state.id
+        : null;
+    useEffect(() => {
+        if (!props.eventSubscriptions) return;
+        return props.eventSubscriptions.subscribeLock(() => {
+            enginePoolRef.current?.purgeIdle();
+            clearDocumentAssetCache();
+            void fetchDocumentLockStatus({ force: true }).catch(() => {});
+            setRevision((value) => value + 1);
+        });
+    }, [props.eventSubscriptions]);
+    useEffect(() => {
+        const handlePageHide = () => {
+            const status = getCachedDocumentLockStatus();
+            if (
+                status?.autoLockPolicy === "on_leave" &&
+                activeLockedDocIdRef.current
+            ) {
+                activeLockedDocIdRef.current = null;
+                enginePoolRef.current?.purgeIdle();
+                clearDocumentAssetCache();
+                relockDocumentLockKeepalive();
+            }
+        };
+        window.addEventListener("pagehide", handlePageHide);
+        return () => window.removeEventListener("pagehide", handlePageHide);
+    }, []);
+    const prevDocIdRef = useRef<string | null>(currentDocId);
+    useEffect(() => {
+        const prevDocId = prevDocIdRef.current;
+        prevDocIdRef.current = currentDocId;
+        if (prevDocId && prevDocId !== currentDocId) {
+            void relockOnLeaveIfNeeded(currentDocId);
+        }
+    }, [currentDocId, relockOnLeaveIfNeeded]);
+    useEffect(() => {
+        if (!active) {
+            void relockOnLeaveIfNeeded(null);
+        }
+    }, [active, relockOnLeaveIfNeeded]);
     const refresh = () => setRevision((value) => value + 1);
     const collapseRef = useRef<HTMLButtonElement>(null);
     // The collapse and expand buttons replace each other; focus follows the toggle.
@@ -356,6 +447,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         ? "min(308px, 82cqi)"
         : `min(${pcDrawerWidth}px, 82cqi)`;
     const openDocument = async (id: string) => {
+        await relockOnLeaveIfNeeded(id);
         const opened = await props.onOpenDocument(id);
         if (opened) {
             if (
@@ -379,6 +471,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             (props.state.target.kind ?? "doc") !== (target.kind ?? "doc") ||
             props.state.target.notebookId !== target.notebookId
         ) {
+            await relockOnLeaveIfNeeded(null);
             if (!await props.onNewDocument(target)) return;
             setNewSession((value) => value + 1);
         }
@@ -394,6 +487,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             props.state.view !== "documents/root" &&
             props.onNavigateRoot
         ) {
+            await relockOnLeaveIfNeeded(null);
             if (!await props.onNavigateRoot()) return;
         }
         props.onScopeChange(nextScope);
@@ -786,6 +880,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                     : undefined}
                                 eventSubscriptions={props.eventSubscriptions}
                                 enginePool={enginePoolRef.current}
+                                registerBeforeLeaveFlush={registerBeforeLeaveFlush}
                                 onAskWithNote={props.onAskWithNote}
                             />
                         </Suspense>

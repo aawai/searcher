@@ -15,6 +15,9 @@ import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import {
     DOCUMENT_ATTACHMENT_MAX_BYTES,
     DOCUMENT_BODY_MAX_LENGTH,
+    DOCUMENT_LOCK_PASSWORD_MAX_LENGTH,
+    DOCUMENT_LOCK_PASSWORD_MIN_LENGTH,
+    DOCUMENT_LOCK_POLICIES,
     DOCUMENT_PAGE_DEFAULT_LIMIT,
     DOCUMENT_PAGE_MAX_LIMIT,
     DOCUMENT_TITLE_MAX_LENGTH,
@@ -26,15 +29,25 @@ import {
     documentAssets,
     documents as documentsTable,
 } from "../../db/schema.ts";
+import { getClientIp } from "../auth/security.ts";
 import { parseDocumentAssetFsFilename } from "./asset-store.ts";
 import { DocumentAssetsService } from "./assets.ts";
 import {
     DocumentConflictError,
+    DocumentEncryptionUnavailableError,
     DocumentHomeOrderConflictError,
+    DocumentLockConflictError,
+    DocumentLockedError,
+    DocumentLockInvalidPasswordError,
     DocumentNotFoundError,
     DocumentValidationError,
 } from "./errors.ts";
 import { normalizeTag } from "./links-tags.ts";
+import {
+    DocumentLockGrantStore,
+    hashLockSessionToken,
+} from "./lock-grants.ts";
+import { DocumentLockService } from "./lock-service.ts";
 import { DocumentNotebooksService } from "./notebooks.ts";
 import { DocumentsService } from "./service.ts";
 import { DocumentSettingsService } from "./settings.ts";
@@ -118,6 +131,24 @@ const positionFields = {
     afterId: v.optional(Id),
 };
 
+const LockPassword = v.pipe(
+    v.string("私密文档密码必须是字符串"),
+    v.minLength(
+        DOCUMENT_LOCK_PASSWORD_MIN_LENGTH,
+        `私密文档密码长度须为 ${DOCUMENT_LOCK_PASSWORD_MIN_LENGTH}–${DOCUMENT_LOCK_PASSWORD_MAX_LENGTH} 个字符`,
+    ),
+    v.maxLength(
+        DOCUMENT_LOCK_PASSWORD_MAX_LENGTH,
+        `私密文档密码长度须为 ${DOCUMENT_LOCK_PASSWORD_MIN_LENGTH}–${DOCUMENT_LOCK_PASSWORD_MAX_LENGTH} 个字符`,
+    ),
+);
+const LockPasswordInput = v.pipe(
+    v.string("密码必须是字符串"),
+    v.minLength(1, "请输入密码"),
+    v.maxLength(DOCUMENT_LOCK_PASSWORD_MAX_LENGTH, "密码过长"),
+);
+const LockPolicy = v.picklist(DOCUMENT_LOCK_POLICIES, "自动锁定策略无效");
+
 async function documentResponse(
     c: Context<AppEnv>,
     operation: () => Promise<Response>,
@@ -127,6 +158,18 @@ async function documentResponse(
     } catch (error) {
         if (error instanceof DocumentNotFoundError) {
             return c.fail(404, error.message);
+        }
+        if (error instanceof DocumentLockedError) {
+            return c.fail(423, error.message);
+        }
+        if (error instanceof DocumentEncryptionUnavailableError) {
+            return c.fail(503, error.message);
+        }
+        if (error instanceof DocumentLockInvalidPasswordError) {
+            return c.fail(403, error.message);
+        }
+        if (error instanceof DocumentLockConflictError) {
+            return c.fail(409, error.message);
         }
         if (error instanceof DocumentValidationError) {
             return c.fail(400, error.message);
@@ -145,20 +188,21 @@ async function documentResponse(
 
 function ok<T>(
     c: Context<AppEnv>,
-    operation: (userId: string) => Promise<T>,
+    operation: (userId: string, sessionToken?: string) => Promise<T>,
 ): Promise<Response> {
     return documentResponse(
         c,
-        async () => c.success(await operation(c.get("user").id)),
+        async () =>
+            c.success(await operation(c.get("user").id, c.get("sessionToken"))),
     );
 }
 
 function noContent(
     c: Context<AppEnv>,
-    operation: (userId: string) => Promise<void>,
+    operation: (userId: string, sessionToken?: string) => Promise<void>,
 ): Promise<Response> {
-    return ok(c, async (userId) => {
-        await operation(userId);
+    return ok(c, async (userId, sessionToken) => {
+        await operation(userId, sessionToken);
         return null;
     });
 }
@@ -193,20 +237,135 @@ function buildContentDisposition(
     return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
+class FailedAttemptLimiter {
+    readonly #windowMs: number;
+    readonly #maxFailures: number;
+    readonly #now: () => number;
+    readonly #maxEntries: number;
+    readonly #entries = new Map<string, { count: number; resetAt: number }>();
+
+    constructor(
+        windowMs: number,
+        maxFailures: number,
+        now: () => number,
+        maxEntries = 10_000,
+    ) {
+        this.#windowMs = windowMs;
+        this.#maxFailures = maxFailures;
+        this.#now = now;
+        this.#maxEntries = Math.max(1, maxEntries);
+    }
+
+    #cleanup(currentTime: number): void {
+        for (const [key, entry] of this.#entries.entries()) {
+            if (entry.resetAt <= currentTime) {
+                this.#entries.delete(key);
+            }
+        }
+    }
+
+    check(key: string): { ok: boolean; retryAfter: number } {
+        const currentTime = this.#now();
+        const existing = this.#entries.get(key);
+        if (!existing || existing.resetAt <= currentTime) {
+            if (existing) this.#entries.delete(key);
+            return { ok: true, retryAfter: 0 };
+        }
+        if (existing.count >= this.#maxFailures) {
+            return {
+                ok: false,
+                retryAfter: Math.max(
+                    1,
+                    Math.ceil((existing.resetAt - currentTime) / 1000),
+                ),
+            };
+        }
+        return { ok: true, retryAfter: 0 };
+    }
+
+    recordFailure(key: string): void {
+        const currentTime = this.#now();
+        const existing = this.#entries.get(key);
+        if (!existing || existing.resetAt <= currentTime) {
+            this.#entries.delete(key);
+            if (this.#entries.size >= this.#maxEntries) {
+                this.#cleanup(currentTime);
+            }
+            while (this.#entries.size >= this.#maxEntries) {
+                const oldestKey = this.#entries.keys().next().value;
+                if (oldestKey === undefined) break;
+                this.#entries.delete(oldestKey);
+            }
+            this.#entries.set(key, {
+                count: 1,
+                resetAt: currentTime + this.#windowMs,
+            });
+            return;
+        }
+        existing.count += 1;
+    }
+
+    reset(key: string): void {
+        this.#entries.delete(key);
+    }
+}
+
 export function registerDocumentsRoutes(
     routes: Routes<AppEnv>,
     deps: AppDeps,
 ): void {
+    const lockGrants = deps.documentLockGrants ??
+        new DocumentLockGrantStore(deps.now);
     const documents = new DocumentsService(
         deps.store,
         deps.now,
         deps.documentAssets,
+        {
+            lockGrants,
+            events: deps.documentEvents,
+        },
     );
+    const lockService = new DocumentLockService({
+        store: deps.store,
+        grants: lockGrants,
+        auth: deps.auth,
+        events: documents.events,
+        now: deps.now,
+    });
+    const lockFailureLimiter = new FailedAttemptLimiter(
+        5 * 60_000,
+        5,
+        deps.now ?? (() => Date.now()),
+    );
+    const lockAttemptKey = (c: Context<AppEnv>) =>
+        `${c.get("user").id}:${getClientIp(c)}`;
+    const withLockFailureLimit = async (
+        c: Context<AppEnv>,
+        fn: () => Promise<Response>,
+    ): Promise<Response> => {
+        const key = lockAttemptKey(c);
+        const status = lockFailureLimiter.check(key);
+        if (!status.ok) {
+            c.header("Retry-After", String(status.retryAfter));
+            return c.fail(429, "密码尝试过于频繁，请稍后重试");
+        }
+        try {
+            const res = await fn();
+            lockFailureLimiter.reset(key);
+            return res;
+        } catch (error) {
+            if (error instanceof DocumentLockInvalidPasswordError) {
+                lockFailureLimiter.recordFailure(key);
+            }
+            throw error;
+        }
+    };
     const notebooks = new DocumentNotebooksService(deps.store, deps.now);
     const assets = new DocumentAssetsService(
         deps.store,
         deps.now,
         deps.documentAssets,
+        { lockGrants },
     );
     const settings = new DocumentSettingsService(deps.store, deps.now);
 
@@ -215,6 +374,7 @@ export function registerDocumentsRoutes(
         const pingChunk = encoder.encode(": ping\n\n");
         const signal = c.req.raw.signal;
         let off: (() => void) | undefined;
+        let offLock: (() => void) | undefined;
         let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
         let closed = false;
         let streamController:
@@ -232,6 +392,9 @@ export function registerDocumentsRoutes(
             const unsubscribe = off;
             off = undefined;
             unsubscribe?.();
+            const unsubscribeLock = offLock;
+            offLock = undefined;
+            unsubscribeLock?.();
             if (closeController && streamController) {
                 try {
                     streamController.close();
@@ -273,6 +436,17 @@ export function registerDocumentsRoutes(
                         send("document.updated", event);
                     },
                     () => cleanup(true),
+                );
+                const sessionToken = c.get("sessionToken");
+                offLock = documents.events.onLockChanged(
+                    c.get("user").id,
+                    (event) => {
+                        send("document.lock.updated", event);
+                    },
+                    () => cleanup(true),
+                    sessionToken
+                        ? hashLockSessionToken(sessionToken)
+                        : undefined,
                 );
                 heartbeatTimer = setInterval(() => {
                     if (closed) return;
@@ -345,12 +519,16 @@ export function registerDocumentsRoutes(
                     }
                     : { type: data.scope };
                 return c.success(
-                    await documents.list(c.get("user").id, {
-                        scope,
-                        limit: data.limit,
-                        cursor: data.cursor,
-                        includeBody: data.includeBody,
-                    }),
+                    await documents.list(
+                        c.get("user").id,
+                        {
+                            scope,
+                            limit: data.limit,
+                            cursor: data.cursor,
+                            includeBody: data.includeBody,
+                        },
+                        c.get("sessionToken"),
+                    ),
                 );
             }),
     );
@@ -362,12 +540,103 @@ export function registerDocumentsRoutes(
     routes.get(
         "/api/documents/search",
         validator({ ...pageQuery, q: query(v.pipe(v.string(), v.trim())) }),
-        (c, data) => ok(c, (u) => documents.search(u, data.q, data)),
+        (c, data) =>
+            ok(c, (u, token) => documents.search(u, data.q, data, token)),
     );
     routes.get(
         "/api/documents/trash",
         validator(pageQuery),
-        (c, data) => ok(c, (u) => documents.listTrash(u, data)),
+        (c, data) => ok(c, (u, token) => documents.listTrash(u, data, token)),
+    );
+    // Lock routes must be registered before /api/documents/:id.
+    routes.get(
+        "/api/documents/lock/status",
+        (c) => ok(c, (u, token) => lockService.getStatus(u, token)),
+    );
+    routes.post(
+        "/api/documents/lock/setup",
+        validator(
+            jsonFields({
+                password: LockPassword,
+                autoLockPolicy: v.optional(LockPolicy),
+                unlockSession: v.optional(v.boolean()),
+                documentId: v.optional(Id),
+            }),
+        ),
+        (c, data) => ok(c, (u, token) => lockService.setupPassword(u, token, data)),
+    );
+    routes.put(
+        "/api/documents/lock/password",
+        validator(
+            jsonFields({
+                currentPassword: v.optional(LockPasswordInput),
+                accountPassword: v.optional(LockPasswordInput),
+                newPassword: LockPassword,
+            }),
+        ),
+        (c, data) =>
+            documentResponse(c, async () =>
+                withLockFailureLimit(c, async () => {
+                    const userId = c.get("user").id;
+                    const token = c.get("sessionToken");
+                    if (data.accountPassword) {
+                        return c.success(
+                            await lockService.resetPasswordWithAccountPassword(
+                                userId,
+                                token,
+                                {
+                                    accountPassword: data.accountPassword,
+                                    newPassword: data.newPassword,
+                                },
+                            ),
+                        );
+                    }
+                    if (!data.currentPassword) {
+                        return c.fail(400, "请输入原私密文档密码或账号登录密码");
+                    }
+                    return c.success(
+                        await lockService.changePassword(userId, token, {
+                            currentPassword: data.currentPassword,
+                            newPassword: data.newPassword,
+                        }),
+                    );
+                }),
+            ),
+    );
+    routes.patch(
+        "/api/documents/lock/policy",
+        validator(jsonFields({ autoLockPolicy: LockPolicy })),
+        (c, data) =>
+            ok(
+                c,
+                (u, token) =>
+                    lockService.updatePolicy(u, token, data.autoLockPolicy),
+            ),
+    );
+    routes.post(
+        "/api/documents/lock/unlock",
+        validator(
+            jsonFields({
+                password: LockPasswordInput,
+                documentId: v.optional(Id),
+            }),
+        ),
+        (c, data) =>
+            documentResponse(c, async () =>
+                withLockFailureLimit(c, async () =>
+                    c.success(
+                        await lockService.unlock(
+                            c.get("user").id,
+                            c.get("sessionToken"),
+                            data,
+                        ),
+                    ),
+                ),
+            ),
+    );
+    routes.post(
+        "/api/documents/lock/relock",
+        (c) => ok(c, (u, token) => lockService.relock(u, token)),
     );
     routes.post(
         "/api/documents",
@@ -425,7 +694,8 @@ export function registerDocumentsRoutes(
                 targetDocumentId: v.optional(Id),
             }),
         ),
-        (c, data) => ok(c, (u) => documents.quickAddTask(u, data)),
+        (c, data) =>
+            ok(c, (u, token) => documents.quickAddTask(u, data, token)),
     );
     routes.put(
         "/api/documents/:id/opened",
@@ -446,12 +716,126 @@ export function registerDocumentsRoutes(
     routes.get(
         "/api/documents/:id/backlinks",
         validator(entityParam),
-        (c, data) => ok(c, (u) => documents.getBacklinks(u, data.id)),
+        (c, data) =>
+            ok(c, (u, token) => documents.getBacklinks(u, data.id, token)),
+    );
+    routes.post(
+        "/api/documents/:id/lock",
+        validator({
+            ...entityParam,
+            ...jsonFields({
+                password: v.optional(LockPasswordInput),
+                title: v.optional(Title),
+                version: v.optional(Version),
+            }),
+        }),
+        (c, data) =>
+            documentResponse(c, async () => {
+                const userId = c.get("user").id;
+                const token = c.get("sessionToken");
+                // Validate target before verifying password or creating an unlock grant.
+                await documents.assertLockableTarget(userId, data.id, "lock");
+                const status = await lockService.getStatus(userId, token);
+                if (!status.hasPassword) {
+                    return c.fail(400, "请先设置私密文档密码");
+                }
+                const alreadyUnlocked = lockGrants.isUnlocked(
+                    userId,
+                    token,
+                    data.id,
+                    { touch: true },
+                );
+                if (!alreadyUnlocked) {
+                    if (!data.password) {
+                        throw new DocumentLockedError(
+                            "请输入私密文档密码以确认加锁",
+                        );
+                    }
+                    const unlockedRes = await withLockFailureLimit(
+                        c,
+                        async () => {
+                            await lockService.unlock(userId, token, {
+                                password: data.password!,
+                                documentId: data.id,
+                            });
+                            return c.success(
+                                await documents.lockDocument(
+                                    userId,
+                                    data.id,
+                                    { title: data.title, version: data.version },
+                                    token,
+                                ),
+                            );
+                        },
+                    );
+                    return unlockedRes;
+                }
+                return c.success(
+                    await documents.lockDocument(
+                        userId,
+                        data.id,
+                        { title: data.title, version: data.version },
+                        token,
+                    ),
+                );
+            }),
+    );
+    routes.delete(
+        "/api/documents/:id/lock",
+        validator({
+            ...entityParam,
+            ...jsonFields({
+                password: v.optional(LockPasswordInput),
+            }),
+        }),
+        (c, data) =>
+            documentResponse(c, async () => {
+                const userId = c.get("user").id;
+                const token = c.get("sessionToken");
+                await documents.assertLockableTarget(
+                    userId,
+                    data.id,
+                    "unlock-permanent",
+                );
+                const alreadyUnlocked = lockGrants.isUnlocked(
+                    userId,
+                    token,
+                    data.id,
+                    { touch: true },
+                );
+                if (!alreadyUnlocked) {
+                    if (!data.password) {
+                        throw new DocumentLockedError(
+                            "请输入私密文档密码以取消锁定",
+                        );
+                    }
+                    return await withLockFailureLimit(c, async () => {
+                        await lockService.unlock(userId, token, {
+                            password: data.password!,
+                            documentId: data.id,
+                        });
+                        return c.success(
+                            await documents.unlockDocumentPermanently(
+                                userId,
+                                data.id,
+                                token,
+                            ),
+                        );
+                    });
+                }
+                return c.success(
+                    await documents.unlockDocumentPermanently(
+                        userId,
+                        data.id,
+                        token,
+                    ),
+                );
+            }),
     );
     routes.get(
         "/api/documents/:id",
         validator(entityParam),
-        (c, data) => ok(c, (u) => documents.get(u, data.id)),
+        (c, data) => ok(c, (u, token) => documents.get(u, data.id, token)),
     );
     routes.patch(
         "/api/documents/:id",
@@ -471,18 +855,23 @@ export function registerDocumentsRoutes(
                 ),
             }),
         }),
-        (c, data) => ok(c, (u) => documents.update(u, data.id, data)),
+        (c, data) =>
+            ok(c, (u, token) => documents.update(u, data.id, data, token)),
     );
     routes.delete(
         "/api/documents/:id",
         validator({ ...entityParam, version: query(NumericQuery) }),
         (c, data) =>
-            noContent(c, (u) => documents.softDelete(u, data.id, data.version)),
+            noContent(
+                c,
+                (u, token) =>
+                    documents.softDelete(u, data.id, data.version, token),
+            ),
     );
     routes.post(
         "/api/documents/:id/restore",
         validator(entityParam),
-        (c, data) => ok(c, (u) => documents.restore(u, data.id)),
+        (c, data) => ok(c, (u, token) => documents.restore(u, data.id, token)),
     );
     routes.delete(
         "/api/documents/:id/permanent",
@@ -490,13 +879,14 @@ export function registerDocumentsRoutes(
         (c, data) =>
             noContent(
                 c,
-                (u) => documents.permanentDelete(u, data.id, data.version),
+                (u, token) =>
+                    documents.permanentDelete(u, data.id, data.version, token),
             ),
     );
     routes.get(
         "/api/documents/:id/versions",
         validator(entityParam),
-        (c, data) => ok(c, (u) => documents.versions(u, data.id)),
+        (c, data) => ok(c, (u, token) => documents.versions(u, data.id, token)),
     );
     routes.post(
         "/api/documents/:id/versions/:targetVersion/restore",
@@ -508,12 +898,13 @@ export function registerDocumentsRoutes(
         (c, data) =>
             ok(
                 c,
-                (u) =>
+                (u, token) =>
                     documents.restoreVersion(
                         u,
                         data.id,
                         data.targetVersion,
                         data.version,
+                        token,
                     ),
             ),
     );
@@ -554,9 +945,10 @@ export function registerDocumentsRoutes(
             }),
         }),
         (c, data) =>
-            ok(c, async (u) => ({
+            ok(c, async (u, token) => ({
                 items: await assets.list(u, data.id, {
                     kind: data.kind as DocumentAssetKind | undefined,
+                    sessionToken: token,
                 }),
             })),
     );
@@ -579,12 +971,17 @@ export function registerDocumentsRoutes(
                         ? rawKind
                         : undefined;
                 return c.success(
-                    await assets.upload(c.get("user").id, data.id, {
-                        bytes: new Uint8Array(await file.arrayBuffer()),
-                        mimeType: file.type,
-                        originalName: file.name,
-                        kind,
-                    }),
+                    await assets.upload(
+                        c.get("user").id,
+                        data.id,
+                        {
+                            bytes: new Uint8Array(await file.arrayBuffer()),
+                            mimeType: file.type,
+                            originalName: file.name,
+                            kind,
+                        },
+                        c.get("sessionToken"),
+                    ),
                 );
             }),
     );
@@ -599,11 +996,15 @@ export function registerDocumentsRoutes(
         (c, data) =>
             documentResponse(c, async () => {
                 const user = c.get("user");
+                const sessionToken = c.get("sessionToken");
                 const ifNoneMatch = c.req.header("if-none-match");
                 if (ifNoneMatch) {
                     const meta = await deps.store.read(async (db) => {
                         const [liveDoc] = await db
-                            .select({ id: documentsTable.id })
+                            .select({
+                                id: documentsTable.id,
+                                isLocked: documentsTable.isLocked,
+                            })
                             .from(documentsTable)
                             .where(and(
                                 eq(documentsTable.id, data.id),
@@ -613,6 +1014,21 @@ export function registerDocumentsRoutes(
                             .limit(1)
                             .all();
                         if (!liveDoc) return null;
+                        if (
+                            liveDoc.isLocked &&
+                            !lockGrants.isUnlocked(
+                                user.id,
+                                sessionToken,
+                                data.id,
+                                { touch: true },
+                            )
+                        ) {
+                            throw new DocumentLockedError();
+                        }
+                        if (liveDoc.isLocked) {
+                            // Never serve 304 for locked document assets.
+                            return "skip-304" as const;
+                        }
                         const [found] = await db
                             .select({
                                 id: documentAssets.id,
@@ -631,42 +1047,52 @@ export function registerDocumentsRoutes(
                             .all();
                         return found ?? null;
                     });
-                    if (
-                        !meta || !parseDocumentAssetFsFilename(meta.storageRef)
-                    ) {
-                        return c.fail(404, "附件不存在");
-                    }
-                    const etag = `"${meta.sha256 || meta.id}"`;
-                    if (matchesIfNoneMatch(ifNoneMatch, etag)) {
-                        const headers: Record<string, string> = {
-                            "Cache-Control": "private, no-cache",
-                            "ETag": etag,
-                            "X-Content-Type-Options": "nosniff",
-                        };
-                        if (meta.kind === "file") {
-                            const allowInline = data.disposition === "inline" &&
-                                isHttpInlineDispositionAllowed(meta.mimeType);
-                            headers["Content-Security-Policy"] = allowInline &&
-                                    meta.mimeType === "application/pdf"
-                                ? "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
-                                : "sandbox";
+                    if (meta !== "skip-304") {
+                        if (
+                            !meta ||
+                            !parseDocumentAssetFsFilename(meta.storageRef)
+                        ) {
+                            return c.fail(404, "附件不存在");
                         }
-                        return new Response(null, { status: 304, headers });
+                        const etag = `"${meta.sha256 || meta.id}"`;
+                        if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+                            const headers: Record<string, string> = {
+                                "Cache-Control": "private, no-cache",
+                                "ETag": etag,
+                                "X-Content-Type-Options": "nosniff",
+                            };
+                            if (meta.kind === "file") {
+                                const allowInline =
+                                    data.disposition === "inline" &&
+                                    isHttpInlineDispositionAllowed(
+                                        meta.mimeType,
+                                    );
+                                headers["Content-Security-Policy"] =
+                                    allowInline &&
+                                        meta.mimeType === "application/pdf"
+                                        ? "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
+                                        : "sandbox";
+                            }
+                            return new Response(null, { status: 304, headers });
+                        }
                     }
                 }
                 const result = await assets.readStream(
                     user.id,
                     data.id,
                     data.assetId,
+                    sessionToken,
                 );
                 const etag = `"${result.asset.sha256 || result.asset.assetId}"`;
+                const cacheHeaders: Record<string, string> = result.isLocked
+                    ? { "Cache-Control": "no-store" }
+                    : { "Cache-Control": "private, no-cache", "ETag": etag };
                 if (result.asset.kind === "image") {
                     return new Response(result.stream, {
                         headers: {
                             "Content-Type": result.asset.mimeType,
                             "Content-Length": String(result.asset.byteSize),
-                            "Cache-Control": "private, no-cache",
-                            "ETag": etag,
+                            ...cacheHeaders,
                             "X-Content-Type-Options": "nosniff",
                         },
                     });
@@ -688,8 +1114,7 @@ export function registerDocumentsRoutes(
                             disposition,
                             result.asset.originalName,
                         ),
-                        "Cache-Control": "private, no-cache",
-                        "ETag": etag,
+                        ...cacheHeaders,
                         "X-Content-Type-Options": "nosniff",
                         "Content-Security-Policy": csp,
                     },
@@ -700,7 +1125,10 @@ export function registerDocumentsRoutes(
         "/api/documents/:id/assets/:assetId",
         validator(assetParam),
         (c, data) =>
-            noContent(c, (u) => assets.delete(u, data.id, data.assetId)),
+            noContent(
+                c,
+                (u, token) => assets.delete(u, data.id, data.assetId, token),
+            ),
     );
 
     routes.get(

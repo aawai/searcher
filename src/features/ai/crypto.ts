@@ -1,42 +1,20 @@
-import { CryptoVault } from "../../internal/crypto/vault.ts";
+import type { CryptoVault } from "../../internal/crypto/vault.ts";
+import {
+    getAppCryptoVault,
+    resolveEncryptionKey,
+} from "../../internal/crypto/app-vault.ts";
 
-const VAULT_CACHE_MAX_ENTRIES = 16;
-const vaultCache = new Map<string, CryptoVault>();
-
-export function resolveEncryptionKey(explicitKey?: string): string {
-    const key = explicitKey ??
-        process.env.ENCRYPTION_KEY ??
-        process.env.APP_KEY ??
-        process.env.APP_SECRET;
-    if (!key || key.trim().length === 0) {
-        throw new Error("服务器未配置加密密钥，请联系管理员处理");
-    }
-    return key;
-}
+export { resolveEncryptionKey };
 
 export function getCryptoVault(explicitKey?: string): CryptoVault {
-    const key = resolveEncryptionKey(explicitKey);
-    const cached = vaultCache.get(key);
-    if (cached) {
-        vaultCache.delete(key);
-        vaultCache.set(key, cached);
-        return cached;
-    }
-    while (vaultCache.size >= VAULT_CACHE_MAX_ENTRIES) {
-        const oldest = vaultCache.keys().next().value;
-        if (oldest === undefined) break;
-        vaultCache.delete(oldest);
-    }
-    const vault = new CryptoVault({ masterKey: key });
-    vaultCache.set(key, vault);
-    return vault;
+    return getAppCryptoVault(explicitKey);
 }
 
 export async function encryptApiKey(
     apiKey: string,
     explicitKey?: string,
 ): Promise<string> {
-    const vault = getCryptoVault(explicitKey);
+    const vault = getAppCryptoVault(explicitKey);
     const { cipher } = await vault.fields.encrypt(apiKey);
     return cipher;
 }
@@ -45,7 +23,7 @@ export async function decryptApiKey(
     cipher: string,
     explicitKey?: string,
 ): Promise<string> {
-    const vault = getCryptoVault(explicitKey);
+    const vault = getAppCryptoVault(explicitKey);
     return await vault.fields.decrypt(cipher);
 }
 

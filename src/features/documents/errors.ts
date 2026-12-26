@@ -27,3 +27,27 @@ export class DocumentHomeOrderConflictError extends Error {
         this.name = "DocumentHomeOrderConflictError";
     }
 }
+export class DocumentLockedError extends Error {
+    constructor(message = "此文档已锁定，请先输入密码解锁") {
+        super(message);
+        this.name = "DocumentLockedError";
+    }
+}
+export class DocumentEncryptionUnavailableError extends Error {
+    constructor(message = "服务器未配置加密密钥，请联系管理员处理") {
+        super(message);
+        this.name = "DocumentEncryptionUnavailableError";
+    }
+}
+export class DocumentLockInvalidPasswordError extends Error {
+    constructor(message = "密码不正确") {
+        super(message);
+        this.name = "DocumentLockInvalidPasswordError";
+    }
+}
+export class DocumentLockConflictError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "DocumentLockConflictError";
+    }
+}

@@ -86,7 +86,10 @@ export function registerSearchRoutes(
     });
 
     const personal = new PersonalSearchService(
-        new DocumentsService(deps.store, deps.now),
+        new DocumentsService(deps.store, deps.now, undefined, {
+            lockGrants: deps.documentLockGrants,
+            events: deps.documentEvents,
+        }),
         new BookmarksService(deps.store, deps.now),
     );
 
@@ -128,6 +131,7 @@ export function registerSearchRoutes(
                     user.id,
                     data.q,
                     data.limit ?? PERSONAL_SEARCH_DEFAULT_LIMIT,
+                    c.get("sessionToken"),
                 ),
             );
         },

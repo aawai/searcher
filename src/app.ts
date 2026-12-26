@@ -32,6 +32,8 @@ import { isNotFoundError, openFileWebStream } from "@internal/fs/runtime.ts";
 import { WebAppIconService } from "./features/webapp-icons/service.ts";
 import { WallpaperService } from "./features/wallpaper/service.ts";
 import { DocumentAssetStore } from "./features/documents/asset-store.ts";
+import { DocumentsEvents } from "./features/documents/events.ts";
+import { DocumentLockGrantStore } from "./features/documents/lock-grants.ts";
 import {
     AiBlobStore,
     AvatarAssetStore,
@@ -410,11 +412,16 @@ export function createApp(
                 ? ":memory:"
                 : join(dirname(deps.store.storagePath), "ai-blobs"),
         );
+    const documentLockGrants = deps.documentLockGrants ??
+        new DocumentLockGrantStore(deps.now);
+    const documentEvents = deps.documentEvents ?? new DocumentsEvents();
     const sharedDeps: AppDeps = {
         ...deps,
         wallpaper: wallpaperService,
         icons: deps.icons ?? new WebAppIconService(),
         documentAssets: documentAssetStore,
+        documentLockGrants,
+        documentEvents,
         avatarAssets: avatarAssetStore,
         aiBlobs: aiBlobStore,
         settings: settingsStore,
@@ -436,6 +443,7 @@ export function createApp(
         wallpaperService: sharedDeps.wallpaper,
         iconService: sharedDeps.icons,
         documentAssetStore: sharedDeps.documentAssets,
+        documentLockGrants: sharedDeps.documentLockGrants,
         avatarAssetStore: sharedDeps.avatarAssets,
         aiBlobStore: sharedDeps.aiBlobs,
         auth: sharedDeps.auth,

@@ -118,6 +118,7 @@ const ConfigExportImportSchema = v.object({
 import type { WallpaperService } from "../wallpaper/service.ts";
 import type { WebAppIconService } from "../webapp-icons/service.ts";
 import type { DocumentAssetStore } from "../documents/asset-store.ts";
+import type { DocumentLockGrantStore } from "../documents/lock-grants.ts";
 import type { AuthService } from "../auth/service.ts";
 
 export interface SystemServiceDeps {
@@ -126,6 +127,7 @@ export interface SystemServiceDeps {
     wallpaperService?: WallpaperService;
     iconService?: WebAppIconService;
     documentAssetStore?: DocumentAssetStore;
+    documentLockGrants?: DocumentLockGrantStore;
     avatarAssetStore?: AvatarAssetStore;
     aiBlobStore?: AiBlobStore;
     auth?: AuthService;
@@ -161,6 +163,7 @@ export class SystemService {
     readonly #wallpaperService?: WallpaperService;
     readonly #iconService?: WebAppIconService;
     readonly #documentAssetStore?: DocumentAssetStore;
+    readonly #documentLockGrants?: DocumentLockGrantStore;
     readonly #avatarAssetStore: AvatarAssetStore;
     readonly #aiBlobStore: AiBlobStore;
     readonly #auth?: AuthService;
@@ -173,6 +176,7 @@ export class SystemService {
         this.#wallpaperService = deps.wallpaperService;
         this.#iconService = deps.iconService;
         this.#documentAssetStore = deps.documentAssetStore;
+        this.#documentLockGrants = deps.documentLockGrants;
         this.#auth = deps.auth;
         this.#avatarAssetStore = deps.avatarAssetStore ??
             new AvatarAssetStore(
@@ -1058,6 +1062,7 @@ export class SystemService {
             failures.push(cause);
         }
         this.#auth?.clearSessionCache();
+        this.#documentLockGrants?.clearAll();
         for (const item of [...ctx.staged].reverse()) {
             try {
                 if (item.installed) {
@@ -1198,6 +1203,7 @@ export class SystemService {
                         }
                         await replace(files["database.sqlite"]);
                         this.#auth?.clearSessionCache();
+                        this.#documentLockGrants?.clearAll();
                         await this.#settingsStore.update(settings);
                     } catch (error) {
                         for (const item of staged) {

@@ -428,6 +428,13 @@
       "when": 1798199091130,
       "tag": "0060_dizzy_sunfire",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1798293147374,
+      "tag": "0061_massive_smasher",
+      "breakpoints": true
     }
   ]
 }
