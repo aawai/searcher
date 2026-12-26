@@ -114,6 +114,12 @@
         display: block;
     }
 }
+@media (forced-colors: none) and (min-width: 768px) {
+    [data-visual-style="vivid"] .conflict-panel {
+        border: var(--vivid-frame-l1);
+        background: var(--surface-solid);
+    }
+}
 @media (max-width: 639px) {
     [data-slot="dialog-footer"].conflict-actions {
         display: grid;

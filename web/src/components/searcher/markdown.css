@@ -323,13 +323,18 @@
 
 @media (forced-colors: none) {
     [data-visual-style="vivid"] .markdown {
+        :is(h1, h2, h3) {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
         blockquote {
             border-left: 4px solid var(--accent);
             color: var(--foreground);
         }
         pre:not(.ask-codeblock__pre) {
-            border: 2px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-sm);
+            border: var(--vivid-frame-l1);
+            box-shadow: none;
         }
     }
     [data-visual-style="pebble"] .markdown :is(h1, h2, h3) {

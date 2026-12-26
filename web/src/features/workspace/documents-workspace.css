@@ -353,6 +353,9 @@
     }
 }
 @media (forced-colors: none) {
+    [data-visual-style="vivid"] [data-slot="button"].documents-tag-chip {
+        border-radius: var(--radius-sm);
+    }
     [data-visual-style="vivid"] :is([data-slot="button"].documents-entry[aria-pressed="true"], .documents-tree-row[data-current], .documents-summary-row:has([aria-current="page"])) {
         margin-inline-end: 3px;
         margin-block-end: 2px;

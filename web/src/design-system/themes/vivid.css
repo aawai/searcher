@@ -3,15 +3,30 @@
 [data-visual-style="vivid"] [data-accent] {
     /* Unified neutral gallery paper & solid ink boundaries */
     --background: #F5F5F3;
+    --surface-titlebar: #FAF9F6;
+    --surface-soft: #F1F0EB;
     --surface-grouped-canvas: #F5F5F3;
+    --surface-code-well-base: #F2F1EC;
+    --surface-code-well: #F2F1EC;
+    --surface-document-desk: #F1F0EB;
+    --surface-document-paper: #FFFFFF;
+    --apps-window-canvas: #F2F1EC;
+    --surface-stage: #F1F0EB;
+    --surface-chip-base: #ECEAE4;
+    --surface-chip: #ECEAE4;
+    --muted: #575652;
+    --ink-faint: #787670;
     --window-shell-tint-base: #F5F5F3;
     --window-shell-solid-tint-base: #F5F5F3;
     --window-shell-solid-bg: var(--window-shell-solid-tint-base);
     --window-shell-inactive-tint-base: #ECECE9;
     --window-shell-inactive-bg: #ECECE9;
+    --vivid-ink-border-quiet: #18181B;
     --vivid-ink-border: #18181B;
+    --vivid-ink-border-focus: #18181B;
     --border: #18181B;
     --border-subtle: rgb(24 24 27 / 0.28);
+    --border-table-header: #18181B;
     --field-border: #18181B;
     --field-border-hover: #18181B;
     --border-control: #18181B;
@@ -21,8 +36,20 @@
     --window-shell-inner-edge: none;
     --window-shell-inner-edge-inactive: none;
 
+    /* Risograph print syntax tokens (light: WCAG AA >= 4.58:1 on #F2F1EC) */
+    --syntax-keyword: var(--accent);
+    --syntax-title: #18181B;
+    --syntax-string: #0E6B50;
+    --syntax-number: #1A4BB8;
+    --syntax-attr: #A23B0A;
+    --syntax-builtin: #0D6478;
+    --syntax-meta: #5532A8;
+    --syntax-comment: #5E5D58;
+    --syntax-addition: #0E6B42;
+    --syntax-deletion: #B21D2E;
+
     /* Display typography & crisp mechanical timing */
-    --font-vivid-display: "Space Grotesk Variable", var(--font-serif), var(--font-sans);
+    --font-vivid-display: "Space Grotesk Variable", var(--font-sans);
     --font-style-display: var(--font-vivid-display);
     --vivid-motion-press: 75ms;
     --style-motion-press: var(--vivid-motion-press);
@@ -54,9 +81,9 @@
     --window-island-radius: 3px;
 
     /* 3-tier print framing & hard zero-blur offset shadows */
-    --vivid-frame-l1: 1.5px solid var(--vivid-ink-border);
+    --vivid-frame-l1: 1px solid var(--vivid-ink-border-quiet);
     --vivid-frame-l2: 2px solid var(--vivid-ink-border);
-    --vivid-frame-l3: 2px solid var(--vivid-ink-border);
+    --vivid-frame-l3: 2px solid var(--vivid-ink-border-focus);
     --style-frame-l1: var(--vivid-frame-l1);
     --style-frame-l2: var(--vivid-frame-l2);
     --style-frame-l3: var(--vivid-frame-l3);
@@ -111,31 +138,54 @@
     --surface-titlebar: #13151C;
     --surface-soft: #232632;
     --surface-grouped-canvas: #0E0F13;
+    --surface-code-well-base: #111319;
+    --surface-code-well: #111319;
+    --surface-document-desk: #0B0C10;
+    --surface-document-paper: #181A22;
+    --apps-window-canvas: #12141B;
+    --surface-stage: #111319;
+    --surface-chip-base: #20232E;
+    --surface-chip: #20232E;
     --window-shell-tint-base: #13151C;
     --window-shell-solid-tint-base: #13151C;
     --window-shell-solid-bg: var(--window-shell-solid-tint-base);
     --window-shell-inactive-tint-base: #0E0F13;
     --window-shell-inactive-bg: #0E0F13;
-    --vivid-ink-border: #E4E4E7;
-    --border: #E4E4E7;
+    --vivid-ink-border-quiet: #7E8294;
+    --vivid-ink-border: #C4C7D2;
+    --vivid-ink-border-focus: #F4F4F5;
+    --vivid-frame-l1: 1.5px solid var(--vivid-ink-border-quiet);
+    --border: var(--vivid-ink-border);
     --border-subtle: #3F424E;
-    --field-border: #E4E4E7;
-    --field-border-hover: #FFFFFF;
-    --border-control: #E4E4E7;
-    --window-island-border: #E4E4E7;
+    --field-border: var(--vivid-ink-border-quiet);
+    --field-border-hover: var(--vivid-ink-border);
+    --field-border-focus: var(--vivid-ink-border-focus);
+    --border-control: var(--vivid-ink-border);
+    --window-island-border: var(--vivid-ink-border);
     --muted: #A1A1AA;
-    --border-table-header: #E4E4E7;
-    /* Dual-track dark shadows: pure #000 on window chrome, neutral graphite #282C38 on canvas floating chrome, electric accent on active/focus */
-    --vivid-shadow-sm: 2px 2px 0 #000000;
-    --vivid-shadow-md: 4px 4px 0 #000000;
-    --vivid-canvas-shadow-md: 4px 4px 0 #282C38;
-    --vivid-shadow-hover-sm: 3px 3px 0 #000000;
-    --vivid-shadow-hover-md: 5px 5px 0 #000000;
+    --border-table-header: var(--vivid-ink-border);
+    /* Risograph print syntax tokens (dark: WCAG AA >= 6.82:1 on #111319) */
+    --syntax-keyword: var(--accent);
+    --syntax-title: #F4F4F5;
+    --syntax-string: #4DE0B2;
+    --syntax-number: #7AB6FF;
+    --syntax-attr: #FBB04B;
+    --syntax-builtin: #5AD9EC;
+    --syntax-meta: #C0A4FF;
+    --syntax-comment: #9B9FA8;
+    --syntax-addition: #5BE3AE;
+    --syntax-deletion: #FF8095;
+    /* Dual-track dark shadows: neutral graphite #3D414D (hover #474B57) on chrome/canvas, electric accent on active/focus */
+    --vivid-shadow-sm: 2px 2px 0 #3D414D;
+    --vivid-shadow-md: 4px 4px 0 #3D414D;
+    --vivid-canvas-shadow-md: 4px 4px 0 #3D414D;
+    --vivid-shadow-hover-sm: 3px 3px 0 #474B57;
+    --vivid-shadow-hover-md: 5px 5px 0 #474B57;
     --vivid-shadow-accent-sm: 2px 2px 0 var(--vivid-dark-shadow-accent);
     --vivid-shadow-accent-md: 4px 4px 0 var(--vivid-dark-shadow-accent);
     --vivid-shadow-accent-lg: 5px 5px 0 var(--vivid-dark-shadow-accent);
     --vivid-shadow-lg: var(--vivid-shadow-accent-lg);
-    --shadow-l2-framed: 3px 3px 0 #000000;
+    --shadow-l2-framed: 3px 3px 0 #3D414D;
     --shadow-field-focus: 3px 3px 0 var(--vivid-dark-shadow-accent);
     --surface-user-note-shadow: var(--vivid-shadow-accent-md);
     --dock-active-bg-hover: color-mix(in srgb, var(--vivid-fill) 88%, #FFFFFF);
@@ -180,6 +230,14 @@
     --masthead-icon-shadow: none;
 }
 
+@media (forced-colors: none) {
+    [data-visual-style="vivid"]:not([data-contrast="more"]) svg.lucide {
+        stroke-width: 1.9;
+        stroke-linecap: square;
+        stroke-linejoin: miter;
+    }
+}
+
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
     :root:not([data-theme="dark"])[data-visual-style="vivid"]:not([data-glass="off"]):not([data-contrast="more"]) :is(.home-masthead__column, .home-masthead__stamp)[data-ink-polarity="dark"] {
         color-scheme: dark;
@@ -191,7 +249,9 @@
         --masthead-textured-muted: #D4D4D8;
         --masthead-muted: #E4E4E7;
         --masthead-clear-muted: #F4F4F5;
-        --vivid-ink-border: #E4E4E7;
+        --vivid-ink-border-quiet: #7E8294;
+        --vivid-ink-border: #C4C7D2;
+        --vivid-ink-border-focus: #F4F4F5;
         --masthead-border-clean: rgb(244 244 245 / 0.18);
         --masthead-border-textured: rgb(244 244 245 / 0.26);
         --masthead-border-contrast: rgb(244 244 245 / 0.34);
@@ -263,6 +323,14 @@
     --surface-highlight: #E0E0E0;
     --surface-l3: #FFFFFF;
     --surface-grouped-canvas: #F2F2F2;
+    --surface-code-well-base: var(--surface-soft);
+    --surface-code-well: var(--surface-soft);
+    --surface-chip-base: var(--surface-soft);
+    --surface-chip: var(--surface-soft);
+    --surface-document-desk: var(--surface-grouped-canvas);
+    --surface-document-paper: var(--surface);
+    --apps-window-canvas: var(--surface-grouped-canvas);
+    --surface-stage: var(--surface-grouped-canvas);
     --window-shell-tint-base: var(--surface-soft);
     --window-shell-inactive-tint-base: var(--surface-soft);
     --window-shell-solid-tint-base: var(--surface-soft);
@@ -273,11 +341,15 @@
     --ink-faint: var(--muted);
     --border: #6E6E73;
     --border-subtle: #A1A1A6;
+    --border-table-header: var(--border-control);
     --field-border: #6E6E73;
     --field-border-hover: #000000;
     --border-control: #000000;
     --surface-edge-width: 1px;
+    --vivid-ink-border-quiet: var(--border-control);
     --vivid-ink-border: var(--border-control);
+    --vivid-ink-border-focus: var(--border-control);
+    --vivid-frame-l1: 1.5px solid var(--border-control);
     --vivid-shadow-sm: 2px 2px 0 var(--border-control);
     --vivid-shadow-md: 4px 4px 0 var(--border-control);
     --vivid-canvas-shadow-md: var(--vivid-shadow-md);

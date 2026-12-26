@@ -37,10 +37,10 @@
 @media (forced-colors: none) {
     [data-visual-style="vivid"] {
         .account-identity-row {
-            border-bottom: 1.5px solid var(--vivid-ink-border);
+            border-bottom: var(--vivid-frame-l1);
         }
         .account-card-footer {
-            border-top: 1.5px solid var(--vivid-ink-border);
+            border-top: var(--vivid-frame-l1);
         }
         .account-avatar {
             border: 1.5px solid var(--vivid-ink-border);

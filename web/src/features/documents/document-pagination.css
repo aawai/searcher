@@ -282,6 +282,19 @@
         }
     }
 }
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] {
+        .pagination-viewport[data-mode="page"] .ProseMirror :is(h1, h2, h3) {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
+        .pagination-sheet::after {
+            font-weight: 700;
+            color: var(--muted);
+        }
+    }
+}
 @media (prefers-reduced-motion: reduce) {
     .document-editor-scroll-area {
         transition: none;

@@ -69,6 +69,14 @@
     }
 }
 
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] .ask-composer__note-chip {
+        border-radius: 2px;
+        border: 1.5px solid var(--vivid-ink-border);
+        box-shadow: none;
+    }
+}
+
 @media (forced-colors: active) {
     .ask-composer__note-chip {
         border: 1px solid ButtonText;

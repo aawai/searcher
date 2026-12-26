@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- 升级「鲜明撞色（`vivid`）」至 2.0（孔版双墨 × 瑞士现代主义精密工作台，零新增字体、零新 TSX 运行时分支、100% 实色零模糊）：
+  - **暖纸子表面、对称三线表与孔版代码高亮**：统一浅色暖纸子表面温阶与深色炭黑子表面（`--surface-soft`、`--surface-titlebar`、`--surface-code-well`、`--surface-document-desk`/`paper`、`--apps-window-canvas`、`--surface-stage`、`--surface-chip` 与 `--muted`），对称校准浅/深 `--border-table-header`；新增 10 浅 + 10 深孔版 Risograph `--syntax-*` 色板（全 6 强调色 AA 达标）并同步 `wallpaper-accent.ts` 表面采样常量与高对比度重置。
+  - **浅纯黑线宽分级、深三阶墨线与中性冷石墨块影**：浅色严守纯黑印刷墨 `#18181B` 并以线宽（`1px` / `1.5px` / `2px`）区分层级；深色改用三阶亮度墨线（`#7E8294` / `#C4C7D2` / `#F4F4F5`）配中性冷石墨硬影（`#3D414D` / hover `#474B57`）恢复暗室立体层次；窗口外框保持双 `1px` 不缩窄 `960px` 窗内宽。
+  - **排印统一、外硬内净降噪与控件几何收口**：`--font-vivid-display` 移除宋体回退并覆写 Markdown / ProseMirror / Ask / 分页 / 内联 AI 标题（消除 Ask 窗口 `noto-serif-sc` 额外字体下载），修正管理后台误用的 `--font-retro-numeric` 为 `--font-mono`，全站 Lucide 图标切为几何方头折角笔触；窗内次级按钮、Select、输入框、应用库搜索框、AI 新建/禁用发送键、代码块与只读审计 chip 静息态去影降噪（hover/focus 抬影显框）；锐角化 Slider、非弹窗描边危险按钮、`.ask-svg-preview__tabs` 与文档标签筛选芯片（`.documents-tag-chip`），补齐 `inline-ai`、`note-mention-picker`、`editor-ai-assist`、`conflict-dialog` 与 `document-pagination` 适配，并修复照片壁纸开窗后居中搜索框 `.hero` 残留。
+  - **纯画布瑞士印样版心、双墨思考指示与移动端套准标**：桌面纯画布无图无植物态新增极轻 `1px` 瑞士印样版心线框与右缘标尺刻度（有图/植物/移动/高对比自动隐藏）；移动端图片模式保留 `6px` 四角微缩套准标（隐藏试色条）；上线纯 CSS `6×6px` 双墨交替 AI 思考/流式指示器（辅墨白名单 5→6，尊重 `prefers-reduced-motion`）并增强空态插画铜版墨感。
+
 - 精修「鲜明撞色（`vivid`）」画廊装帧与组件细节：桌面及移动端图片壁纸采用联动 `--dock-inset-*` 的「下厚/侧厚卡纸」装帧使 Dock 完整落在净纸边而不切割画框线；深色高调白底壁纸柔和压光调整至 `brightness(0.60)` 并柔化暗角，收紧四角套准标臂长与透明度避让顶栏头像；补齐设置页预览模拟搜索条 `1.5px` 墨框、应用库文件夹 `1.5px` 实框与「+ 添加」瓷片虚线硬影；修复首页刊头中文/数字混排标题负字距碰撞，有图展签卡被窗口遮挡时彻底隐退（`opacity: 0`）；AI 多来源引用卡在普通 `vivid` 下改用柔和边框降噪；壁纸随色（`accent="wallpaper"`）主墨落在暖橙黄区间（`25°–105°`）时自动将 `--vivid-secondary` 切换为钴蓝 `#2563EB` 以避免同色相撞色。
 
 - 修复「点阵像素（`retro`）」浅色、深色及高对比度模式下应用库文件夹背景与边框丢失、大文件夹直角泄漏的问题，并补齐高对比度文件夹拖入态与悬停反馈。

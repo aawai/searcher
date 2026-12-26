@@ -1570,24 +1570,49 @@
             }
         }
         :is(.button--subtle, [data-slot="select-trigger"], [data-slot="native-select"]) {
-            border: 1.5px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-sm);
+            border: 1.5px solid var(--vivid-ink-border-quiet);
+            box-shadow: none;
             transition: background var(--vivid-motion-press) var(--ease-standard),
+                border-color var(--vivid-motion-press) var(--ease-standard),
                 transform var(--vivid-motion-press) var(--ease-standard),
                 box-shadow var(--vivid-motion-press) var(--ease-standard);
             @media (hover: hover) {
                 &:hover:not(:disabled, [data-disabled], [data-popup-open]) {
+                    border-color: var(--vivid-ink-border);
                     transform: translate(-1px, -1px);
-                    box-shadow: var(--vivid-shadow-hover-sm);
+                    box-shadow: var(--vivid-shadow-sm);
                 }
             }
             &:active:not(:disabled, [data-disabled]) {
                 scale: none;
-                transform: translate(2px, 2px);
+                transform: translate(1px, 1px);
                 box-shadow: none;
             }
         }
-        .button--danger {
+        &:not([data-contrast="more"]) .button--danger {
+            background: var(--surface-solid);
+            border: 1.5px solid var(--danger);
+            color: var(--danger);
+            box-shadow: none;
+            transition: background var(--vivid-motion-press) var(--ease-standard),
+                transform var(--vivid-motion-press) var(--ease-standard),
+                box-shadow var(--vivid-motion-press) var(--ease-standard);
+            @media (hover: hover) {
+                &:hover:not(:disabled, [data-disabled]) {
+                    background: var(--danger-soft);
+                    transform: translate(-1px, -1px);
+                    box-shadow: 2px 2px 0 var(--danger);
+                }
+            }
+            &:active:not(:disabled, [data-disabled]) {
+                scale: none;
+                transform: translate(1px, 1px);
+                box-shadow: none;
+            }
+        }
+        [data-slot="alert-dialog-content"] .button--danger {
+            background: var(--danger);
+            color: var(--surface-solid);
             border: 2px solid var(--vivid-ink-border);
             box-shadow: var(--vivid-shadow-sm);
             transition: background var(--vivid-motion-press) var(--ease-standard),
@@ -1595,11 +1620,13 @@
                 box-shadow var(--vivid-motion-press) var(--ease-standard);
             @media (hover: hover) {
                 &:hover:not(:disabled, [data-disabled]) {
+                    background: color-mix(in srgb, var(--danger) 88%, var(--foreground));
                     transform: translate(-1px, -1px);
                     box-shadow: var(--vivid-shadow-hover-sm);
                 }
             }
             &:active:not(:disabled, [data-disabled]) {
+                background: var(--danger);
                 scale: none;
                 transform: translate(2px, 2px);
                 box-shadow: none;
@@ -1647,8 +1674,23 @@
                 border-radius: 1px;
             }
         }
+        .slider-track {
+            height: 6px;
+            border-radius: 2px;
+            border: 1.5px solid var(--vivid-ink-border-quiet);
+            box-shadow: none;
+        }
         .slider-range {
+            border-radius: 0;
             background: var(--vivid-fill);
+        }
+        .slider-thumb {
+            width: 14px;
+            height: 18px;
+            border-radius: 2px;
+            border: 1.5px solid var(--vivid-ink-border);
+            background: var(--surface-solid);
+            box-shadow: var(--vivid-shadow-sm);
         }
         [data-slot="badge"] {
             border-radius: 2px;
@@ -1679,6 +1721,11 @@
         }
         :is(.cn-input, .cn-textarea) {
             border-width: 1.5px;
+            border-color: var(--vivid-ink-border-quiet);
+            box-shadow: none;
+            &:hover:not(:disabled, :focus-visible, [aria-invalid="true"]) {
+                border-color: var(--vivid-ink-border);
+            }
             &:focus-visible:not([aria-invalid="true"]) {
                 border-width: 2px;
                 border-color: var(--field-border-focus);
@@ -1693,6 +1740,10 @@
         }
         :is([data-slot="checkbox"], .switch[data-checked]) {
             border-color: var(--border-control);
+        }
+        .button--danger {
+            border: 2px solid var(--border-control);
+            box-shadow: var(--vivid-shadow-sm);
         }
     }
     /* Pebble (柔光鹅卵石): 3D convex clay buttons/popovers/dialogs + concave recessed input/slider wells + bouncy spring press. */
@@ -2250,7 +2301,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    [data-visual-style="vivid"] :is(.button--primary, .button--subtle, .button--danger, [data-slot="select-trigger"], [data-slot="native-select"]):is(:hover, :active) {
+    [data-visual-style="vivid"] :is(.button--primary, .button--subtle, .button--danger, [data-slot="select-trigger"], [data-slot="native-select"]):is(:hover, :active):not(:disabled, [data-disabled]),
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .button--danger:is(:hover, :active):not(:disabled, [data-disabled]),
+    [data-visual-style="vivid"] [data-slot="alert-dialog-content"] .button--danger:is(:hover, :active):not(:disabled, [data-disabled]) {
         transform: none;
         transition: none;
     }

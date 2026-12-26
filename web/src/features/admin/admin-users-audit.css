@@ -204,7 +204,7 @@
 @media (forced-colors: none) {
     [data-visual-style="vivid"] {
         :is(.admin-actor-chip, .admin-meta-chip, .admin-inspector-list, .admin-protected-notice, .admin-raw-json) {
-            border: 1.5px solid var(--vivid-ink-border);
+            border: var(--vivid-frame-l1);
             border-radius: 2px;
         }
     }

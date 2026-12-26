@@ -2096,6 +2096,12 @@
         }
     }
     [data-visual-style="vivid"] {
+        .ask-thread__messages-inner .ask-assistant-body :is(h1, h2, h3),
+        .ask-empty-hero__title {
+            font-family: var(--font-vivid-display);
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
         .window-frame[data-window-id="ai"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) {
             .ask-page-shell:not([data-host-narrow="true"]) .ask-workspace {
                 margin: 0;
@@ -2117,11 +2123,12 @@
         }
         .ask-page-shell:not([data-host-narrow="true"]) .ask-header[data-has-left-chrome="true"] .ask-header__left {
             border-radius: var(--control-radius);
-            border-color: var(--vivid-ink-border);
+            border-color: var(--vivid-ink-border-quiet);
             background: var(--surface-solid);
         }
         .ask-page-shell:not([data-host-narrow="true"]) .ask-header__right {
             border-radius: var(--control-radius);
+            border-color: var(--vivid-ink-border-quiet);
             background: var(--surface-solid);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
@@ -2137,8 +2144,8 @@
             }
         }
         [data-slot="button"].ask-sidebar__new-btn {
-            border: 1.5px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-sm);
+            border: 1.5px solid var(--vivid-ink-border-quiet);
+            box-shadow: none;
             transition: background var(--vivid-motion-press) var(--ease-standard),
                 border-color var(--vivid-motion-press) var(--ease-standard),
                 transform var(--vivid-motion-press) var(--ease-standard),
@@ -2147,7 +2154,7 @@
                 color: var(--accent);
             }
             &:active:not(:disabled) {
-                transform: translate(2px, 2px);
+                transform: translate(1px, 1px);
                 box-shadow: none;
             }
         }
@@ -2155,7 +2162,7 @@
             [data-slot="button"].ask-sidebar__new-btn:hover {
                 border-color: var(--vivid-ink-border);
                 transform: translate(-1px, -1px);
-                box-shadow: var(--vivid-shadow-hover-sm);
+                box-shadow: var(--vivid-shadow-sm);
                 .ask-sidebar__new-icon {
                     color: var(--accent);
                 }
@@ -2164,14 +2171,17 @@
         [data-slot="button"].ask-composer__send-btn,
         [data-slot="button"].ask-composer__stop-btn {
             border-radius: 2px;
-            border: 1.5px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-sm);
+            border: 1.5px solid var(--vivid-ink-border-quiet);
+            box-shadow: none;
             transition: background var(--vivid-motion-press) var(--ease-standard),
+                border-color var(--vivid-motion-press) var(--ease-standard),
                 transform var(--vivid-motion-press) var(--ease-standard),
                 box-shadow var(--vivid-motion-press) var(--ease-standard);
             &:not(:disabled, [data-empty="true"]) {
+                border-color: var(--vivid-ink-border);
                 background: var(--vivid-fill);
                 color: var(--vivid-fill-ink);
+                box-shadow: var(--vivid-shadow-sm);
                 @media (hover: hover) {
                     &:hover {
                         transform: translate(-1px, -1px);
@@ -2226,6 +2236,55 @@
                 box-shadow: var(--shadow-field-focus);
             }
         }
+    }
+    /* Vivid dual-ink Risograph thinking & streaming indicator (whitelist #6: 6×6px transient pulse). */
+    [data-visual-style="vivid"]:not([data-contrast="more"]) {
+        :is(.ask-sidebar__streaming-dot, .ask-thinking-indicator__pulse) {
+            display: inline-block;
+            width: 6px;
+            height: 6px;
+            border-radius: 1px;
+            background: var(--vivid-fill);
+            border: 1px solid var(--vivid-ink-border);
+            box-shadow: none;
+            &::after {
+                content: "";
+                position: absolute;
+                left: 7px;
+                top: -1px;
+                width: 6px;
+                height: 6px;
+                border-radius: 1px;
+                background: var(--vivid-secondary);
+                border: 1px solid var(--vivid-ink-border);
+            }
+        }
+        .ask-sidebar__streaming-dot {
+            margin-inline-end: 9px;
+            @media (hover: none), (pointer: coarse) {
+                position: relative;
+            }
+        }
+        .ask-thinking-indicator__pulse {
+            position: relative;
+            margin-inline-end: 10px;
+        }
+        @media (prefers-reduced-motion: no-preference) {
+            :is(.ask-sidebar__streaming-dot, .ask-thinking-indicator__pulse) {
+                animation: vivid-ink-register-a 960ms steps(2, end) infinite;
+                &::after {
+                    animation: vivid-ink-register-b 960ms steps(2, end) infinite;
+                }
+            }
+        }
+    }
+    @keyframes vivid-ink-register-a {
+        0%, 49% { transform: translateY(-1px); }
+        50%, 100% { transform: translateY(1px); }
+    }
+    @keyframes vivid-ink-register-b {
+        0%, 49% { transform: translateY(2px); }
+        50%, 100% { transform: translateY(-2px); }
     }
     /* Pebble (柔光鹅卵石): calm warm-clay inner Ask pane (外饱内静), raised pill composer & header, bouncy clay beads. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
@@ -2772,6 +2831,13 @@
         animation: none;
         opacity: 0.72;
         box-shadow: none;
+    }
+    [data-visual-style="vivid"]:not([data-contrast="more"]) :is(.ask-thinking-indicator__pulse, .ask-sidebar__streaming-dot)::after {
+        animation: none;
+    }
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .ask-thinking-indicator__pulse,
+    [data-visual-style="vivid"]:not([data-contrast="more"]) .ask-sidebar__item:not(:hover, :focus-within, [data-menu-open="true"]) .ask-sidebar__streaming-dot {
+        opacity: 1;
     }
     :is(.ask-map-popover, .ask-inline-search__results-panel, .ask-composer__attachment-spinner) {
         animation: none;
