@@ -126,5 +126,35 @@ test("MilkdownEnginePool: reuses engine across doc switches, resets undo history
         );
         assertEquals(pool.idleCount, 0);
 
+        // release({ purge: true }) destroys the engine instead of keeping it idle.
+        const handleD = await pool.createAndAcquire({
+            userId: "u2",
+            mountPoint: mountC,
+            viewport: viewportC,
+            markdown: "Sensitive doc",
+            mode: "continuous",
+            paper: DEFAULT_PAPER_SETTINGS,
+            binding: makeBinding("doc-secret"),
+        });
+        assert(handleD !== null);
+        handleD.release({ purge: true });
+        assertEquals(pool.idleCount, 0);
+
+        // purgeIdle() drops any idle engine kept in the pool.
+        const handleE = await pool.createAndAcquire({
+            userId: "u2",
+            mountPoint: mountC,
+            viewport: viewportC,
+            markdown: "Normal doc",
+            mode: "continuous",
+            paper: DEFAULT_PAPER_SETTINGS,
+            binding: makeBinding("doc-normal"),
+        });
+        assert(handleE !== null);
+        handleE.release();
+        assertEquals(pool.idleCount, 1);
+        pool.purgeIdle();
+        assertEquals(pool.idleCount, 0);
+
         pool.destroyAll();
     }, { url: "https://localhost:3000", raf: true }));

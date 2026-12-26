@@ -5,10 +5,12 @@ import {
     ArrowUp,
     Check,
     FolderInput,
+    Lock,
     Pencil,
     Pin,
     Star,
     Trash2,
+    Unlock,
 } from "lucide-react";
 import {
     DOCUMENT_TITLE_MAX_LENGTH,
@@ -36,6 +38,10 @@ import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import { useAppState } from "../../app/state.tsx";
 import { notifyTrashChange } from "../../app/trash-events.ts";
 import { WorkspaceConfirmDialog } from "./workspace-dialogs.tsx";
+import {
+    DocumentLockDialog,
+    type DocumentLockDialogMode,
+} from "../documents/DocumentLockDialog.tsx";
 
 export interface DocumentLibraryActionsProps {
     item: DocumentSummaryDto;
@@ -65,6 +71,9 @@ export function useDocumentActions({
 }: DocumentLibraryActionsProps) {
     const { authSession } = useAppState();
     const [trashOpen, setTrashOpen] = useState(false);
+    const [lockDialogMode, setLockDialogMode] = useState<
+        DocumentLockDialogMode | null
+    >(null);
     const [pending, setPending] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
     const [isBusy, setIsBusy] = useState(false);
@@ -166,6 +175,18 @@ export function useDocumentActions({
                 agentConfirm="将该文档移入回收站"
                 onConfirm={handleTrashConfirm}
             />
+            {lockDialogMode && (
+                <DocumentLockDialog
+                    open={lockDialogMode !== null}
+                    onOpenChange={(open) => {
+                        if (!open) setLockDialogMode(null);
+                    }}
+                    mode={lockDialogMode}
+                    documentId={item.id}
+                    currentTitle={item.title}
+                    onCompleted={() => onChanged()}
+                />
+            )}
             {actionError && !onError && (
                 <StatusBanner
                     tone="error"
@@ -205,6 +226,8 @@ export function useDocumentActions({
         },
         toggleFavorite: () => void toggleFlag("isFavorite"),
         toggleHomeFixed: () => void toggleFlag("isHomeFixed"),
+        openLockDialog: () =>
+            setLockDialogMode(item.isLocked ? "unlock-permanent" : "lock"),
     };
 }
 
@@ -234,7 +257,7 @@ export function DocumentActionMenuItems(
         <>
             <Item
                 data-notes-action="favorite"
-                disabled={actions.isBusy}
+                disabled={actions.isBusy || Boolean(item.isLocked && item.locked)}
                 onClick={actions.toggleFavorite}
             >
                 <ChromeIcon
@@ -246,22 +269,42 @@ export function DocumentActionMenuItems(
                 />
                 <span>{item.isFavorite ? "取消收藏" : "收藏"}</span>
             </Item>
-            <Item
-                data-notes-action="pin"
-                disabled={actions.isBusy}
-                onClick={actions.toggleHomeFixed}
-            >
-                <ChromeIcon
-                    name="pin"
-                    fallback={Pin}
-                    className={item.isHomeFixed
-                        ? "icon-md documents-pin-icon"
-                        : "icon-md"}
-                />
-                <span>{item.isHomeFixed ? "取消固定" : "固定到首页"}</span>
-            </Item>
+            {!item.isLocked && (
+                <Item
+                    data-notes-action="pin"
+                    disabled={actions.isBusy}
+                    onClick={actions.toggleHomeFixed}
+                >
+                    <ChromeIcon
+                        name="pin"
+                        fallback={Pin}
+                        className={item.isHomeFixed
+                            ? "icon-md documents-pin-icon"
+                            : "icon-md"}
+                    />
+                    <span>{item.isHomeFixed ? "取消固定" : "固定到首页"}</span>
+                </Item>
+            )}
+            {!isInbox && (
+                <Item
+                    data-doc-action={item.isLocked
+                        ? "unlock-permanent"
+                        : "lock"}
+                    disabled={actions.isBusy}
+                    onClick={actions.openLockDialog}
+                >
+                    {item.isLocked
+                        ? <Unlock className="icon-md" aria-hidden="true" />
+                        : <Lock className="icon-md" aria-hidden="true" />}
+                    <span>{item.isLocked ? "取消锁定" : "锁定文档"}</span>
+                </Item>
+            )}
             <Separator />
-            <Item data-notes-action="rename" onClick={actions.rename}>
+            <Item
+                data-notes-action="rename"
+                disabled={Boolean(item.isLocked && item.locked)}
+                onClick={actions.rename}
+            >
                 <ChromeIcon name="pencil" fallback={Pencil} className="icon-md" />
                 <span>重命名</span>
             </Item>
@@ -334,6 +377,7 @@ export function DocumentActionMenuItems(
                     <Item
                         variant="destructive"
                         data-notes-action="trash"
+                        disabled={Boolean(item.isLocked && item.locked)}
                         onClick={actions.trash}
                     >
                         <ChromeIcon name="trash" fallback={Trash2} className="icon-md" />

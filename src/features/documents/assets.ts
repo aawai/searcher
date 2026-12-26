@@ -24,8 +24,18 @@ import {
     DocumentAssetStore,
     parseDocumentAssetFsFilename,
 } from "./asset-store.ts";
-import { DocumentNotFoundError, DocumentValidationError } from "./errors.ts";
+import {
+    getAppCryptoVault,
+    isEncryptionKeyConfigured,
+} from "../../internal/crypto/app-vault.ts";
+import {
+    DocumentEncryptionUnavailableError,
+    DocumentLockedError,
+    DocumentNotFoundError,
+    DocumentValidationError,
+} from "./errors.ts";
 import { documentAssetReferences } from "./markdown.ts";
+import type { DocumentLockGrantStore } from "./lock-grants.ts";
 
 type DbTx = Parameters<Parameters<SearchDatabase["transaction"]>[0]>[0];
 type DbHandle = SearchDatabase | DbTx;
@@ -222,8 +232,21 @@ function toDto(
     };
 }
 
+export interface ReadAssetStreamResult {
+    asset: DocumentAssetDto;
+    stream: ReadableStream<Uint8Array>;
+    isLocked?: boolean;
+}
+
+export interface DocumentAssetsServiceOptions {
+    lockGrants?: DocumentLockGrantStore;
+    encryptionKey?: string;
+}
+
 export class DocumentAssetsService {
     readonly #assetStore: DocumentAssetStore;
+    readonly #lockGrants?: DocumentLockGrantStore;
+    readonly #encryptionKey?: string;
     private readonly store: DatabaseStore;
     private readonly now: () => number;
 
@@ -231,10 +254,40 @@ export class DocumentAssetsService {
         store: DatabaseStore,
         now: () => number = Date.now,
         assetStore?: DocumentAssetStore,
+        options?: DocumentAssetsServiceOptions,
     ) {
         this.store = store;
         this.now = now;
         this.#assetStore = assetStore ?? defaultAssetStoreFor(store);
+        this.#lockGrants = options?.lockGrants;
+        this.#encryptionKey = options?.encryptionKey;
+    }
+
+    #assertUnlocked(
+        userId: string,
+        doc: { id: string; isLocked: boolean },
+        sessionToken?: string,
+        touch = true,
+    ): void {
+        if (!doc.isLocked) return;
+        if (
+            !this.#lockGrants ||
+            !sessionToken ||
+            !this.#lockGrants.isUnlocked(userId, sessionToken, doc.id, {
+                touch,
+            })
+        ) {
+            throw new DocumentLockedError();
+        }
+    }
+
+    async #decryptBody(cipher: string): Promise<string> {
+        if (!isEncryptionKeyConfigured(this.#encryptionKey)) {
+            throw new DocumentEncryptionUnavailableError();
+        }
+        return await getAppCryptoVault(this.#encryptionKey).fields.decrypt(
+            cipher,
+        );
     }
 
     get assetStore(): DocumentAssetStore {
@@ -261,13 +314,21 @@ export class DocumentAssetsService {
         db: DbHandle,
         userId: string,
         documentId: string,
-    ): Promise<void> {
-        const rows = await db
-            .select({ id: documents.id })
+        sessionToken?: string,
+        touch = true,
+    ): Promise<{ id: string; isLocked: boolean; currentBody: string }> {
+        const [row] = await db
+            .select({
+                id: documents.id,
+                isLocked: documents.isLocked,
+                currentBody: documents.currentBody,
+            })
             .from(documents)
             .where(this.#liveDocumentWhere(userId, documentId))
             .limit(1);
-        if (rows.length === 0) throw new DocumentNotFoundError();
+        if (!row) throw new DocumentNotFoundError();
+        this.#assertUnlocked(userId, row, sessionToken, touch);
+        return row;
     }
 
     #resolveKindAndValidate(input: UploadAssetInput): {
@@ -372,8 +433,9 @@ export class DocumentAssetsService {
         documentId: string,
         kind: DocumentAssetKind,
         byteSize: number,
+        sessionToken?: string,
     ): Promise<void> {
-        await this.#assertLiveDocument(db, userId, documentId);
+        await this.#assertLiveDocument(db, userId, documentId, sessionToken);
         if (kind === "file") {
             const [docCount] = await db
                 .select({ count: sql<number>`count(*)` })
@@ -411,6 +473,7 @@ export class DocumentAssetsService {
         userId: string,
         documentId: string,
         input: UploadAssetInput,
+        sessionToken?: string,
     ): Promise<DocumentAssetDto> {
         const validated = this.#resolveKindAndValidate(input);
         const sha256 = await computeSha256(input.bytes);
@@ -425,6 +488,7 @@ export class DocumentAssetsService {
                     documentId,
                     validated.kind,
                     validated.byteSize,
+                    sessionToken,
                 )
             );
 
@@ -440,6 +504,7 @@ export class DocumentAssetsService {
                             documentId,
                             validated.kind,
                             validated.byteSize,
+                            sessionToken,
                         );
                         await tx.insert(documentAssets).values({
                             id,
@@ -475,40 +540,56 @@ export class DocumentAssetsService {
     async list(
         userId: string,
         documentId: string,
-        options?: { kind?: DocumentAssetKind },
+        options?: { kind?: DocumentAssetKind; sessionToken?: string },
     ): Promise<DocumentAssetDto[]> {
-        return await this.store.run(async (db) => {
-            const [doc] = await db
-                .select({ currentBody: documents.currentBody })
+        const { doc, rows } = await this.store.run(async (db) => {
+            const [foundDoc] = await db
+                .select({
+                    id: documents.id,
+                    isLocked: documents.isLocked,
+                    currentBody: documents.currentBody,
+                })
                 .from(documents)
                 .where(this.#liveDocumentWhere(userId, documentId))
                 .limit(1);
-            if (!doc) throw new DocumentNotFoundError();
+            if (!foundDoc) throw new DocumentNotFoundError();
+            this.#assertUnlocked(
+                userId,
+                foundDoc,
+                options?.sessionToken,
+                true,
+            );
 
-            const refs = documentAssetReferences(doc.currentBody);
             const whereClause = and(
                 eq(documentAssets.documentId, documentId),
                 eq(documentAssets.userId, userId),
                 options?.kind ? eq(documentAssets.kind, options.kind) : undefined,
             );
-            const rows = await db
+            const assetRows = await db
                 .select(METADATA_COLUMNS)
                 .from(documentAssets)
                 .where(whereClause)
                 .orderBy(desc(documentAssets.createdAt), desc(documentAssets.id))
                 .all();
 
-            return rows.map((row) => toDto(row, refs.has(row.id)));
+            return { doc: foundDoc, rows: assetRows };
         });
+
+        const plainBody = doc.isLocked
+            ? await this.#decryptBody(doc.currentBody)
+            : doc.currentBody;
+        const refs = documentAssetReferences(plainBody);
+        return rows.map((row) => toDto(row, refs.has(row.id)));
     }
 
     async read(
         userId: string,
         documentId: string,
         assetId: string,
+        sessionToken?: string,
     ): Promise<ReadAssetResult> {
         const row = await this.store.run(async (db) => {
-            await this.#assertLiveDocument(db, userId, documentId);
+            await this.#assertLiveDocument(db, userId, documentId, sessionToken);
             const [found] = await db
                 .select(METADATA_COLUMNS)
                 .from(documentAssets)
@@ -536,16 +617,22 @@ export class DocumentAssetsService {
         userId: string,
         documentId: string,
         assetId: string,
+        sessionToken?: string,
     ): Promise<ReadAssetStreamResult> {
-        const row = await this.store.run(async (db) => {
-            await this.#assertLiveDocument(db, userId, documentId);
+        const { row, isLocked } = await this.store.run(async (db) => {
+            const doc = await this.#assertLiveDocument(
+                db,
+                userId,
+                documentId,
+                sessionToken,
+            );
             const [found] = await db
                 .select(METADATA_COLUMNS)
                 .from(documentAssets)
                 .where(this.#assetWhere(userId, documentId, assetId))
                 .limit(1);
             if (!found) throw new DocumentNotFoundError("附件不存在");
-            return found;
+            return { row: found, isLocked: doc.isLocked };
         });
 
         if (!parseDocumentAssetFsFilename(row.storageRef)) {
@@ -558,6 +645,7 @@ export class DocumentAssetsService {
         return {
             asset: toDto(row),
             stream: opened.stream,
+            isLocked,
         };
     }
 
@@ -565,17 +653,36 @@ export class DocumentAssetsService {
         userId: string,
         documentId: string,
         assetId: string,
+        sessionToken?: string,
     ): Promise<void> {
         await this.#assetStore.withLock(async () => {
+            const docSnapshot = await this.store.read(async (db) => {
+                return await this.#assertLiveDocument(
+                    db,
+                    userId,
+                    documentId,
+                    sessionToken,
+                );
+            });
+            const snapshotPlainBody = docSnapshot.isLocked
+                ? await this.#decryptBody(docSnapshot.currentBody)
+                : docSnapshot.currentBody;
+            const snapshotRefs = documentAssetReferences(snapshotPlainBody);
+
             const storageRef = await this.store.run((db) =>
                 db.transaction(async (tx) => {
                     const [doc] = await tx
-                        .select({ currentBody: documents.currentBody })
+                        .select({
+                            id: documents.id,
+                            isLocked: documents.isLocked,
+                            currentBody: documents.currentBody,
+                        })
                         .from(documents)
                         .where(this.#liveDocumentWhere(userId, documentId))
                         .limit(1);
 
                     if (!doc) throw new DocumentNotFoundError();
+                    this.#assertUnlocked(userId, doc, sessionToken, true);
 
                     const where = this.#assetWhere(userId, documentId, assetId);
                     const [assetRow] = await tx
@@ -590,7 +697,16 @@ export class DocumentAssetsService {
                     if (!assetRow) {
                         throw new DocumentNotFoundError("附件不存在");
                     }
-                    if (documentAssetReferences(doc.currentBody).has(assetId)) {
+                    const refs = doc.isLocked &&
+                            doc.currentBody === docSnapshot.currentBody
+                        ? snapshotRefs
+                        : documentAssetReferences(doc.currentBody);
+                    if (doc.isLocked && doc.currentBody !== docSnapshot.currentBody) {
+                        throw new DocumentValidationError(
+                            "文档内容已变更，请重试",
+                        );
+                    }
+                    if (refs.has(assetId)) {
                         throw new DocumentValidationError(
                             assetRow.kind === "image"
                                 ? "该图片正在被文档引用，无法删除"

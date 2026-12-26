@@ -21,6 +21,7 @@ import {
     FileText,
     FolderInput,
     FolderPlus,
+    Lock,
     MoreHorizontal,
     PanelLeftClose,
     Pencil,
@@ -256,15 +257,26 @@ function SidebarIconButton(p: {
 }
 
 function NoteMarkers({ item }: { item: DocumentSummaryDto }) {
-    if (!item.isFavorite) return null;
+    if (!item.isFavorite && !item.isLocked) return null;
     return (
-        <ChromeIcon
-            name="star"
-            fallback={Star}
-            className="icon-sm documents-favorite-icon flex-none text-[var(--muted)] opacity-70"
-            data-favorite=""
-            aria-hidden="true"
-        />
+        <>
+            {item.isLocked && (
+                <Lock
+                    className="icon-sm flex-none text-[var(--muted)] opacity-80"
+                    data-doc-locked="true"
+                    aria-label={item.locked ? "已锁定" : "已解锁私密文档"}
+                />
+            )}
+            {item.isFavorite && (
+                <ChromeIcon
+                    name="star"
+                    fallback={Star}
+                    className="icon-sm documents-favorite-icon flex-none text-[var(--muted)] opacity-70"
+                    data-favorite=""
+                    aria-hidden="true"
+                />
+            )}
+        </>
     );
 }
 
@@ -435,7 +447,7 @@ function DocumentSummaryRow(p: {
                                 {item.notebookName}
                             </span>
                         )}
-                        {snippet && (
+                        {!item.isLocked && snippet && (
                             <span className="min-w-0 flex-auto truncate">
                                 {snippet}
                             </span>
@@ -1863,7 +1875,9 @@ function TreeNoteRow(p: {
             label={`${item.displayTitle}${item.isFavorite ? "，已收藏" : ""}`}
             actionLabel={`文档操作：${item.displayTitle}`}
             disableDrag={p.renaming}
-            onRenameShortcut={p.onStartRename}
+            onRenameShortcut={item.isLocked && item.locked
+                ? undefined
+                : p.onStartRename}
             menu={(kind) => (
                 <DocumentActionMenuItems actions={actions} menu={kind} />
             )}

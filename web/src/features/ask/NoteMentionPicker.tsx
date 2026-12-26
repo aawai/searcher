@@ -179,7 +179,7 @@ export function NoteMentionPicker({
             void fetcher<DocumentPageDto>(endpoint)
                 .then((page) => {
                     if (requestSeqRef.current !== seq) return;
-                    setItems(page.items ?? []);
+                    setItems((page.items ?? []).filter((item) => !item.isLocked));
                     setLoading(false);
                 })
                 .catch((err: unknown) => {

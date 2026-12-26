@@ -327,6 +327,7 @@ export function registerAuthRoutes(
     // 5. PROTECTED POST /api/auth/logout
     routes.post("/api/auth/logout", async (c) => {
         const token = c.get("sessionToken");
+        deps.documentLockGrants?.revokeSession(token);
         if (token) await auth.revokeSession(token);
         clearSessionCookie(c);
         // Omit "storage" so offline document drafts (IndexedDB) and guest appearance preferences (localStorage) survive logout.
@@ -346,6 +347,7 @@ export function registerAuthRoutes(
     // 7. PROTECTED POST /api/auth/devices/revoke-others
     routes.post("/api/auth/devices/revoke-others", async (c) => {
         const currentToken = c.get("sessionToken");
+        deps.documentLockGrants?.revokeUser(c.get("user").id);
         if (currentToken) {
             await auth.revokeOtherUserSessions(c.get("user").id, currentToken);
         }
@@ -371,6 +373,7 @@ export function registerAuthRoutes(
             if (!revoked) return failResponse(c, 404, "登录设备不存在");
 
             const currentToken = c.get("sessionToken");
+            deps.documentLockGrants?.revokeUser(c.get("user").id);
             if (
                 currentToken &&
                 (await auth.hashToken(currentToken)).startsWith(data.id)
@@ -550,6 +553,7 @@ export function registerAuthRoutes(
             }
 
             auth.invalidateUserSessionsCache(user.id);
+            deps.documentLockGrants?.revokeUser(user.id);
             clearSessionCookie(c);
             return c.success(undefined);
         },

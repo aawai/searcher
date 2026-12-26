@@ -176,3 +176,27 @@ test("documents/document-event-subscriptions: scheduleConnect defers EventSource
     assertEquals(cancelCount, 2);
     assertEquals(sources.length, 1);
 });
+
+test("documents/document-event-subscriptions: subscribeLock delivers valid lock events and ignores malformed payloads", () => {
+    const { sources, subscriptions } = createSubHarness();
+    const events: string[] = [];
+    const unsub = subscriptions.subscribeLock((ev) => events.push(ev.type));
+    assertEquals(sources.length, 1);
+
+    const emitLock = (data: unknown) => {
+        const event = { data } as MessageEvent<unknown>;
+        for (const listener of sources[0].listeners.get("document.lock.updated") ?? []) {
+            listener(event);
+        }
+    };
+    emitLock("not-json");
+    emitLock(JSON.stringify({ type: "unknown", updatedAt: 1 }));
+    emitLock(JSON.stringify({ type: "relocked", updatedAt: "bad" }));
+    emitLock(JSON.stringify({ type: "relocked", updatedAt: 123 }));
+    emitLock(JSON.stringify({ type: "policy_changed", updatedAt: 456 }));
+
+    assertEquals(events, ["relocked", "policy_changed"]);
+    unsub();
+    assertEquals(sources[0].closed, true);
+    subscriptions.dispose();
+});

@@ -22,14 +22,18 @@ export class PersonalSearchService {
         userId: string,
         query: string,
         limit: number,
+        sessionToken?: string,
     ): Promise<PersonalSearchDto> {
         const trimmed = query.trim();
         if (trimmed.length === 0) {
             return { query: trimmed, documents: [], apps: [] };
         }
-        const documents = await this.documents.search(userId, trimmed, {
-            limit,
-        });
+        const documents = await this.documents.search(
+            userId,
+            trimmed,
+            { limit },
+            sessionToken,
+        );
         const apps = await this.apps.searchWebApps(userId, trimmed, limit);
         return {
             query: trimmed,

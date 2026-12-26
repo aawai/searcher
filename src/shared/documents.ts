@@ -9,6 +9,32 @@ export const DOCUMENT_PAGE_DEFAULT_LIMIT = 50;
 export const DOCUMENT_PAGE_MAX_LIMIT = 100;
 export const DOCUMENT_SNAPSHOT_INTERVAL_MS = 10 * 60 * 1000;
 export const DOCUMENT_SNAPSHOT_RETENTION = 100;
+export const DOCUMENT_LOCK_PASSWORD_MIN_LENGTH = 6;
+export const DOCUMENT_LOCK_PASSWORD_MAX_LENGTH = 128;
+export const DOCUMENT_LOCK_POLICIES = [
+    "on_leave",
+    "idle_5m",
+    "idle_10m",
+    "idle_30m",
+] as const;
+export type DocumentAutoLockPolicy = (typeof DOCUMENT_LOCK_POLICIES)[number];
+export const DEFAULT_DOCUMENT_AUTO_LOCK_POLICY: DocumentAutoLockPolicy =
+    "idle_10m";
+export const LOCKED_DOCUMENT_FALLBACK_TITLE = "无标题文档";
+
+export interface DocumentLockStatusDto {
+    hasPassword: boolean;
+    autoLockPolicy: DocumentAutoLockPolicy;
+    unlocked: boolean;
+    expiresAt: number | null;
+    unlockedDocumentId: string | null;
+    encryptionAvailable: boolean;
+}
+
+export interface DocumentLockUpdatedEvent {
+    type: "relocked" | "policy_changed";
+    updatedAt: number;
+}
 
 export interface UpdateHomeOrderInput {
     ids: string[];
@@ -71,6 +97,8 @@ export interface DocumentSummaryDto {
     isFavorite: boolean;
     isHomeFixed: boolean;
     homeSortOrder: number;
+    isLocked?: boolean;
+    locked?: boolean;
     createdAt: number;
     updatedAt: number;
 }

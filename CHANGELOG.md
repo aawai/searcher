@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- 新增文档按篇加密锁定功能（全账号共用私密文档密码，服务端门禁 + 复用 `CryptoVault` AES-GCM 落盘加密正文与历史版本）：
+  - **列表与防侧漏隔离**：未解锁时侧栏/列表/搜索/首页保留可见标题（无标题回退「无标题文档」）与锁图标，隐藏摘要、任务统计、代码片段、标签与双链；SQLite `documents_fts` 触发器与短词扫描排除加密正文；未解锁状态下编辑/删除/历史/反链/附件等接口返回 `423 Locked`；加密文档附件响应强制 `Cache-Control: no-store` 且跳过 `304`；AI 工具与导出 ZIP 默认排除加密文档；前端 LRU 缓存与本地草稿禁存加密文档并在锁定时清空编辑器空闲引擎池。
+  - **解锁会话与账户管理**：默认 10 分钟无操作自动重锁并支持工具栏一键「立即锁定」，账户设置页「私密文档」分组支持设置/修改/通过账号登录密码重置私密密码，以及切换 `5 分钟` / `10 分钟` / `30 分钟` / `每次离开文档立即锁定` 策略；登出、吊销会话、改密与备份恢复自动清锁，连续 5 次密码错误触发 `429` 限流。
+  - **数据库迁移**：新增 `drizzle/0061_massive_smasher.sql`（创建 `user_document_locks` 表，`documents` 新增 `is_locked`、`locked_at` 列，重建 `documents_ai` / `documents_au` FTS 触发器）。
+
 - 优化全站 Web 字体加载体积与首屏预加载（保持 `font-display: swap`、回退字体栈与 Inter `size-adjust: 97%` 不变，Vite 构建不引入字体处理）：
   - 新增手动维护脚本 `scripts/subset-fonts.py`，将全部自托管字体子集化并拆分为核心（预加载）与按需扩展 `.woff2` 文件（输出提交至 `web/src/assets/fonts/`、`web/src/styles/fonts.css` 与 `web/src/styles/fonts-retro.css`），其中 `Fusion Pixel 12px Proportional SC` 子集按 SIL OFL 1.1 规范内部及 CSS 均重命名为 `Searcher Pixel 12px SC`。
   - 在首帧内联脚本中按当前视觉风格与路由精确注入核心字体 `<link rel="preload">`，并将 `Searcher Pixel 12px SC` 的 `@font-face` 独立拆至仅 `retro` 模式下加载的 `fonts-retro.css`；全局 `web-*.css` 由 `675 KB` 降至 `660 KB` raw，各页面字体流量下降 `14%–92%`（游客首页 `−80.7%`，`retro` 首页/登录页 `−92.3%`）。

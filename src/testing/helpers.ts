@@ -289,6 +289,7 @@ export async function createTestApp(
             wallpaper: options.wallpaper,
             icons: options.icons,
             documentAssets,
+            documentLockGrants: options.documentLockGrants,
             settings,
             ai: options.ai,
             now: options.now,

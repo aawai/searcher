@@ -410,6 +410,7 @@ export class PortabilityService {
                         and(
                             eq(documents.userId, userId),
                             isNull(documents.deletedAt),
+                            eq(documents.isLocked, false),
                         ),
                     )
                     .orderBy(asc(documents.sortOrder), asc(documents.createdAt))

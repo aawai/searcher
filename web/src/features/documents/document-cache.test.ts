@@ -69,3 +69,34 @@ test("DocumentLruCache: caches attachments alongside documents and clears on acc
     cache.clearUser("u2");
     assertEquals(cache.size("u2"), 0);
 });
+
+test("DocumentLruCache: never caches locked documents and evicts existing plaintext entries", () => {
+    const cache = new DocumentLruCache(20);
+    cache.setDocument("u1", makeDocumentDto({ id: "secret-1", title: "Secret", body: "plaintext" }));
+    assertEquals(cache.getDocument("u1", "secret-1")?.body, "plaintext");
+
+    // Once locked, caching must evict the old plaintext entry and ignore the new one.
+    cache.setDocument(
+        "u1",
+        makeDocumentDto({
+            id: "secret-1",
+            title: "Secret",
+            body: "plaintext",
+            isLocked: true,
+            locked: false,
+        }),
+    );
+    assertEquals(cache.getDocument("u1", "secret-1"), undefined);
+
+    cache.setDocument(
+        "u1",
+        makeDocumentDto({
+            id: "secret-2",
+            title: "Secret 2",
+            body: "",
+            isLocked: true,
+            locked: true,
+        }),
+    );
+    assertEquals(cache.getDocument("u1", "secret-2"), undefined);
+});

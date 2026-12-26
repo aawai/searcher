@@ -1,0 +1,297 @@
+import { type SubmitEvent, useEffect, useRef, useState } from "react";
+import {
+    DOCUMENT_LOCK_PASSWORD_MAX_LENGTH,
+    DOCUMENT_LOCK_PASSWORD_MIN_LENGTH,
+    type DocumentDto,
+    type DocumentLockStatusDto,
+} from "@shared/documents.ts";
+import { Button } from "../../components/ui/button.tsx";
+import {
+    Dialog,
+    DialogBackdrop,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogPopup,
+    DialogPortal,
+    DialogTitle,
+} from "../../components/ui/dialog.tsx";
+import { Input } from "../../components/ui/input.tsx";
+import { SecretInput } from "../../components/searcher/SecretInput.tsx";
+import {
+    FormField,
+    FormFields,
+    StatusBanner,
+} from "../../components/searcher/semantic.tsx";
+import { errorMessage } from "../../app/state.tsx";
+import {
+    fetchDocumentLockStatus,
+    lockDocument,
+    setupDocumentLockPassword,
+    unlockDocumentPermanently,
+} from "./document-lock-api.ts";
+
+export type DocumentLockDialogMode = "lock" | "unlock-permanent";
+
+export interface DocumentLockDialogProps {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    mode: DocumentLockDialogMode;
+    documentId: string;
+    currentTitle: string | null;
+    currentVersion?: number;
+    onCompleted: (doc: DocumentDto) => void;
+}
+
+export function DocumentLockDialog({
+    open,
+    onOpenChange,
+    mode,
+    documentId,
+    currentTitle,
+    currentVersion,
+    onCompleted,
+}: DocumentLockDialogProps) {
+    const [status, setStatus] = useState<DocumentLockStatusDto | null>(null);
+    const [loadingStatus, setLoadingStatus] = useState(false);
+    const [password, setPassword] = useState("");
+    const [confirmPassword, setConfirmPassword] = useState("");
+    const [titleDraft, setTitleDraft] = useState(currentTitle ?? "");
+    const [submitting, setSubmitting] = useState(false);
+    const [error, setError] = useState("");
+    const inputRef = useRef<HTMLInputElement>(null);
+
+    const needsTitleInput = mode === "lock" && !(currentTitle?.trim());
+
+    const currentTitleRef = useRef(currentTitle);
+    currentTitleRef.current = currentTitle;
+
+    useEffect(() => {
+        if (!open) return;
+        setPassword("");
+        setConfirmPassword("");
+        setTitleDraft(currentTitleRef.current ?? "");
+        setError("");
+        setLoadingStatus(true);
+        let cancelled = false;
+        void fetchDocumentLockStatus({ force: true })
+            .then((next) => {
+                if (!cancelled) {
+                    setStatus(next);
+                    setLoadingStatus(false);
+                    inputRef.current?.focus();
+                }
+            })
+            .catch((err) => {
+                if (!cancelled) {
+                    setError(errorMessage(err));
+                    setLoadingStatus(false);
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [open, documentId, mode]);
+
+    const needsSetup = mode === "lock" && status !== null && !status.hasPassword;
+    const isSessionUnlockedForDoc = status !== null &&
+        status.unlocked &&
+        (status.autoLockPolicy !== "on_leave" ||
+            status.unlockedDocumentId === documentId);
+    const needsVerifyPassword = status !== null &&
+        status.hasPassword &&
+        !isSessionUnlockedForDoc;
+
+    const handleClose = (nextOpen: boolean) => {
+        if (!nextOpen && submitting) return;
+        onOpenChange(nextOpen);
+    };
+
+    const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        if (submitting || loadingStatus || !status) return;
+        setError("");
+
+        if (needsSetup) {
+            if (
+                password.length < DOCUMENT_LOCK_PASSWORD_MIN_LENGTH ||
+                password.length > DOCUMENT_LOCK_PASSWORD_MAX_LENGTH
+            ) {
+                setError(
+                    `密码长度须为 ${DOCUMENT_LOCK_PASSWORD_MIN_LENGTH}–${DOCUMENT_LOCK_PASSWORD_MAX_LENGTH} 位字符`,
+                );
+                return;
+            }
+            if (password !== confirmPassword) {
+                setError("两次输入的密码不一致");
+                return;
+            }
+        } else if (needsVerifyPassword && password.length === 0) {
+            setError("请输入私密文档密码");
+            return;
+        }
+
+        setSubmitting(true);
+        try {
+            if (mode === "lock") {
+                if (needsSetup) {
+                    await setupDocumentLockPassword({
+                        password,
+                        unlockSession: true,
+                        documentId,
+                    });
+                }
+                const nextTitle = needsTitleInput
+                    ? (titleDraft.trim() || null)
+                    : undefined;
+                const doc = await lockDocument(documentId, {
+                    ...(needsVerifyPassword ? { password } : {}),
+                    ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+                    ...(currentVersion !== undefined
+                        ? { version: currentVersion }
+                        : {}),
+                });
+                onCompleted(doc);
+                onOpenChange(false);
+            } else {
+                const doc = await unlockDocumentPermanently(documentId, {
+                    ...(needsVerifyPassword ? { password } : {}),
+                });
+                onCompleted(doc);
+                onOpenChange(false);
+            }
+        } catch (err) {
+            setError(errorMessage(err));
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const heading = mode === "lock"
+        ? (needsSetup ? "设置私密密码并锁定" : "锁定文档")
+        : "取消锁定";
+
+    const description = mode === "lock"
+        ? "加密后正文与历史版本将受密码保护，且不会出现在全文搜索与 AI 引用中。"
+        : "取消后正文与历史版本将还原为明文，并恢复全文搜索。";
+
+    const encryptionUnavailable = status !== null && !status.encryptionAvailable;
+
+    return (
+        <Dialog open={open} onOpenChange={handleClose}>
+            <DialogPortal>
+                <DialogBackdrop />
+                <DialogPopup
+                    className="sm:max-w-md"
+                    data-doc-lock-dialog={mode}
+                >
+                    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+                        <DialogHeader>
+                            <DialogTitle>{heading}</DialogTitle>
+                            <DialogDescription>{description}</DialogDescription>
+                        </DialogHeader>
+
+                        {encryptionUnavailable && (
+                            <StatusBanner tone="warning" role="alert">
+                                服务器未配置加密密钥（ENCRYPTION_KEY），暂无法启用文档加密。
+                            </StatusBanner>
+                        )}
+
+                        {error && (
+                            <StatusBanner tone="error" role="alert">
+                                {error}
+                            </StatusBanner>
+                        )}
+
+                        <FormFields>
+                            {needsTitleInput && (
+                                <FormField label="列表展示标题">
+                                    <Input
+                                        value={titleDraft}
+                                        onChange={(e) =>
+                                            setTitleDraft(e.target.value)}
+                                        placeholder="未填写则显示「无标题文档」"
+                                        disabled={submitting || loadingStatus}
+                                        data-doc-lock-input="title"
+                                    />
+                                </FormField>
+                            )}
+
+                            {needsSetup && (
+                                <>
+                                    <FormField
+                                        label="私密文档密码"
+                                        hint={`${DOCUMENT_LOCK_PASSWORD_MIN_LENGTH}–${DOCUMENT_LOCK_PASSWORD_MAX_LENGTH} 位字符，全账号共用`}
+                                    >
+                                        <SecretInput
+                                            ref={inputRef}
+                                            value={password}
+                                            onChange={(e) =>
+                                                setPassword(e.target.value)}
+                                            autoComplete="new-password"
+                                            disabled={submitting ||
+                                                encryptionUnavailable}
+                                            data-doc-lock-input="new-password"
+                                        />
+                                    </FormField>
+                                    <FormField label="确认密码">
+                                        <SecretInput
+                                            value={confirmPassword}
+                                            onChange={(e) =>
+                                                setConfirmPassword(
+                                                    e.target.value,
+                                                )}
+                                            autoComplete="new-password"
+                                            disabled={submitting ||
+                                                encryptionUnavailable}
+                                            data-doc-lock-input="confirm-password"
+                                        />
+                                    </FormField>
+                                </>
+                            )}
+
+                            {needsVerifyPassword && (
+                                <FormField label="私密文档密码">
+                                    <SecretInput
+                                        ref={inputRef}
+                                        value={password}
+                                        onChange={(e) =>
+                                            setPassword(e.target.value)}
+                                        autoComplete="current-password"
+                                        disabled={submitting ||
+                                            encryptionUnavailable}
+                                        data-doc-lock-input="password"
+                                    />
+                                </FormField>
+                            )}
+                        </FormFields>
+
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => handleClose(false)}
+                                disabled={submitting}
+                            >
+                                取消
+                            </Button>
+                            <Button
+                                type="submit"
+                                variant="default"
+                                disabled={submitting ||
+                                    loadingStatus ||
+                                    encryptionUnavailable ||
+                                    !status}
+                                data-doc-lock-action="confirm"
+                            >
+                                {submitting
+                                    ? "处理中…"
+                                    : (mode === "lock" ? "锁定" : "取消锁定")}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogPopup>
+            </DialogPortal>
+        </Dialog>
+    );
+}

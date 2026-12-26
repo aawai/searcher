@@ -6,6 +6,8 @@ import type { WebAppIconService } from "../features/webapp-icons/service.ts";
 import type { SystemSettingsStore } from "../features/system/settings-store.ts";
 import type { AiService } from "../features/ai/service.ts";
 import type { DocumentAssetStore } from "../features/documents/asset-store.ts";
+import type { DocumentsEvents } from "../features/documents/events.ts";
+import type { DocumentLockGrantStore } from "../features/documents/lock-grants.ts";
 import type {
     AiBlobStore,
     AvatarAssetStore,
@@ -27,6 +29,8 @@ export interface AppDeps {
     wallpaper?: WallpaperService;
     icons?: WebAppIconService;
     documentAssets?: DocumentAssetStore;
+    documentLockGrants?: DocumentLockGrantStore;
+    documentEvents?: DocumentsEvents;
     avatarAssets?: AvatarAssetStore;
     aiBlobs?: AiBlobStore;
     settings?: SystemSettingsStore;

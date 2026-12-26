@@ -29,6 +29,10 @@ import {
     syncDocumentRelations,
 } from "../../db/m4-backfill.ts";
 import {
+    getAppCryptoVault,
+    isEncryptionKeyConfigured,
+} from "../../internal/crypto/app-vault.ts";
+import {
     type CreateDocumentInput,
     DOCUMENT_BODY_MAX_LENGTH,
     DOCUMENT_PAGE_DEFAULT_LIMIT,
@@ -52,6 +56,7 @@ import {
     type DocumentVersionDto,
     type DocumentVersionReason,
     type HomeOrderDto,
+    LOCKED_DOCUMENT_FALLBACK_TITLE,
     type PositionDocumentInput,
     type QuickAddTaskInput,
     type QuickAddTaskResultDto,
@@ -63,7 +68,9 @@ import { remark } from "remark";
 import remarkGfm from "remark-gfm";
 import {
     DocumentConflictError,
+    DocumentEncryptionUnavailableError,
     DocumentHomeOrderConflictError,
+    DocumentLockedError,
     DocumentNotFoundError,
     DocumentValidationError,
 } from "./errors.ts";
@@ -78,6 +85,7 @@ import {
     type DocumentAssetStore,
     parseDocumentAssetFsFilename,
 } from "./asset-store.ts";
+import type { DocumentLockGrantStore } from "./lock-grants.ts";
 
 // SQLite trim defaults to ASCII space; match ECMAScript String.trim for titles.
 const TITLE_WHITESPACE =
@@ -105,6 +113,7 @@ const SUMMARY_COLUMNS = {
     isFavorite: documents.isFavorite,
     isHomeFixed: documents.isHomeFixed,
     homeSortOrder: documents.homeSortOrder,
+    isLocked: documents.isLocked,
     createdAt: documents.createdAt,
     updatedAt: documents.updatedAt,
 } as const;
@@ -298,20 +307,121 @@ function parseSearchTerms(raw: string): SearchTerms {
     };
 }
 
+export interface DocumentsServiceOptions {
+    lockGrants?: DocumentLockGrantStore;
+    events?: DocumentsEvents;
+    encryptionKey?: string;
+}
+
 export class DocumentsService {
-    readonly events = new DocumentsEvents();
+    readonly events: DocumentsEvents;
     private readonly store: DatabaseStore;
     private readonly now: () => number;
     private readonly assetStore?: DocumentAssetStore;
+    private readonly lockGrants?: DocumentLockGrantStore;
+    private readonly encryptionKey?: string;
 
     constructor(
         store: DatabaseStore,
         now: () => number = Date.now,
         assetStore?: DocumentAssetStore,
+        options?: DocumentsServiceOptions,
     ) {
         this.store = store;
         this.now = now;
         this.assetStore = assetStore;
+        this.lockGrants = options?.lockGrants;
+        this.events = options?.events ?? new DocumentsEvents();
+        this.encryptionKey = options?.encryptionKey;
+    }
+
+    #requireVault() {
+        if (!isEncryptionKeyConfigured(this.encryptionKey)) {
+            throw new DocumentEncryptionUnavailableError();
+        }
+        return getAppCryptoVault(this.encryptionKey);
+    }
+
+    #isDocUnlocked(
+        userId: string,
+        docId: string,
+        isLocked: boolean,
+        sessionToken?: string,
+        touch = false,
+    ): boolean {
+        if (!isLocked) return true;
+        if (!this.lockGrants || !sessionToken) return false;
+        return this.lockGrants.isUnlocked(userId, sessionToken, docId, {
+            touch,
+        });
+    }
+
+    #assertDocUnlocked(
+        userId: string,
+        doc: { id: string; isLocked: boolean },
+        sessionToken?: string,
+        touch = true,
+    ): void {
+        if (
+            !this.#isDocUnlocked(
+                userId,
+                doc.id,
+                Boolean(doc.isLocked),
+                sessionToken,
+                touch,
+            )
+        ) {
+            throw new DocumentLockedError();
+        }
+    }
+
+    #lockedMaterializedColumns(title: string | null) {
+        return {
+            displayTitle: title?.trim() || LOCKED_DOCUMENT_FALLBACK_TITLE,
+            snippet: "",
+            metaSynced: 1,
+            openTaskCount: 0,
+            totalTaskCount: 0,
+            primaryCommand: null,
+            primaryCommandLang: null,
+        };
+    }
+
+    async #encryptBody(plain: string): Promise<string> {
+        const vault = this.#requireVault();
+        const { cipher } = await vault.fields.encrypt(plain);
+        return cipher;
+    }
+
+    async #decryptBody(cipher: string): Promise<string> {
+        const vault = this.#requireVault();
+        return await vault.fields.decrypt(cipher);
+    }
+
+    async #buildConflictError(
+        userId: string,
+        existing: DocWithNotebook,
+        sessionToken?: string,
+    ): Promise<DocumentConflictError> {
+        if (existing.doc.isLocked) {
+            this.#assertDocUnlocked(
+                userId,
+                existing.doc,
+                sessionToken,
+                false,
+            );
+            const plainBody = await this.#decryptBody(existing.doc.currentBody);
+            return new DocumentConflictError(
+                this.#toDocumentDto(
+                    existing.doc,
+                    existing.notebookName,
+                    { plainBody, locked: false },
+                ),
+            );
+        }
+        return new DocumentConflictError(
+            this.#toDocumentDto(existing.doc, existing.notebookName),
+        );
     }
 
     #tx<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
@@ -397,6 +507,7 @@ export class DocumentsService {
                         and(
                             eq(documents.userId, userId),
                             isNull(documents.deletedAt),
+                            eq(documents.isLocked, false),
                             or(
                                 isNull(documents.totalTaskCount),
                                 eq(documents.metaSynced, 0),
@@ -429,6 +540,7 @@ export class DocumentsService {
                                 eq(documents.id, item.id),
                                 eq(documents.userId, userId),
                                 isNull(documents.deletedAt),
+                                eq(documents.isLocked, false),
                                 eq(
                                     documents.currentVersion,
                                     item.currentVersion,
@@ -471,6 +583,7 @@ export class DocumentsService {
                 .where(
                     and(
                         docWhere(userId, id, true),
+                        eq(documents.isLocked, false),
                         eq(documents.currentVersion, currentVersion),
                         or(
                             isNull(documents.totalTaskCount),
@@ -515,10 +628,36 @@ export class DocumentsService {
         isFavorite: boolean;
         isHomeFixed: boolean;
         homeSortOrder: number;
+        isLocked?: boolean;
         createdAt: number;
         updatedAt: number;
         bodyPreview?: string;
-    }): DocumentSummaryDto {
+    }, options?: { locked?: boolean }): DocumentSummaryDto {
+        const isLocked = Boolean(row.isLocked);
+        const locked = options?.locked ?? isLocked;
+        if (isLocked) {
+            return {
+                id: row.id,
+                title: row.title,
+                displayTitle: row.title?.trim() ||
+                    LOCKED_DOCUMENT_FALLBACK_TITLE,
+                snippet: "",
+                kind: row.kind,
+                openTaskCount: 0,
+                totalTaskCount: 0,
+                primaryCommand: null,
+                primaryCommandLang: null,
+                notebookId: row.notebookId,
+                ...(row.notebookName ? { notebookName: row.notebookName } : {}),
+                isFavorite: Boolean(row.isFavorite),
+                isHomeFixed: false,
+                homeSortOrder: row.homeSortOrder,
+                isLocked: true,
+                locked,
+                createdAt: row.createdAt,
+                updatedAt: row.updatedAt,
+            };
+        }
         const synced = row.metaSynced === 1;
         const fallbackBody = synced ? "" : (row.bodyPreview ?? "");
         return {
@@ -538,6 +677,8 @@ export class DocumentsService {
             isFavorite: Boolean(row.isFavorite),
             isHomeFixed: Boolean(row.isHomeFixed),
             homeSortOrder: row.homeSortOrder,
+            isLocked: false,
+            locked: false,
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,
         };
@@ -546,14 +687,21 @@ export class DocumentsService {
     #toDocumentDto(
         doc: DocRow,
         notebookName?: string | null,
+        options?: { plainBody?: string; locked?: boolean },
     ): DocumentDto {
+        const isLocked = Boolean(doc.isLocked);
+        const locked = options?.locked ?? isLocked;
         return {
             ...this.#toSummaryDto({
                 ...doc,
                 notebookName,
-                bodyPreview: doc.metaSynced === 1 ? undefined : doc.currentBody,
-            }),
-            body: doc.currentBody,
+                bodyPreview: isLocked || doc.metaSynced === 1
+                    ? undefined
+                    : doc.currentBody,
+            }, { locked }),
+            body: isLocked
+                ? (locked ? "" : (options?.plainBody ?? ""))
+                : doc.currentBody,
             version: doc.currentVersion,
         };
     }
@@ -583,17 +731,6 @@ export class DocumentsService {
                 this.#toDocumentDto(existing.doc, existing.notebookName),
             );
         }
-    }
-
-    async #requireLiveDocForVersion(
-        tx: DbHandle,
-        userId: string,
-        id: string,
-        version: number,
-    ): Promise<DocWithNotebook> {
-        const existing = await this.#findDocWithNotebook(tx, userId, id, true);
-        this.#assertCurrentVersion(existing, version);
-        return existing;
     }
 
     async #findNotebookName(
@@ -719,10 +856,33 @@ export class DocumentsService {
         return payload;
     }
 
-    async get(userId: string, id: string): Promise<DocumentDto> {
+    async get(
+        userId: string,
+        id: string,
+        sessionToken?: string,
+    ): Promise<DocumentDto> {
         const { doc, notebookName } = await this.store.read((db) =>
             this.#findDocWithNotebook(db, userId, id)
         );
+        if (doc.isLocked) {
+            const unlocked = this.#isDocUnlocked(
+                userId,
+                id,
+                true,
+                sessionToken,
+                true,
+            );
+            if (!unlocked) {
+                return this.#toDocumentDto(doc, notebookName, {
+                    locked: true,
+                });
+            }
+            const plainBody = await this.#decryptBody(doc.currentBody);
+            return this.#toDocumentDto(doc, notebookName, {
+                plainBody,
+                locked: false,
+            });
+        }
         if (
             doc.deletedAt === null &&
             (doc.totalTaskCount === null || doc.metaSynced === 0)
@@ -811,6 +971,8 @@ export class DocumentsService {
                     isFavorite: false,
                     isHomeFixed: false,
                     homeSortOrder: 0,
+                    isLocked: false,
+                    lockedAt: null,
                     sortOrder,
                     lastOpenedAt: null,
                     deletedAt: null,
@@ -919,6 +1081,7 @@ export class DocumentsService {
     async quickAddTask(
         userId: string,
         input: QuickAddTaskInput,
+        sessionToken?: string,
     ): Promise<QuickAddTaskResultDto> {
         if (insertTaskIntoMarkdown("", input.text) === null) {
             throw new DocumentValidationError("请输入待办内容");
@@ -930,31 +1093,50 @@ export class DocumentsService {
             const { doc: current } = await this.store.read((db) =>
                 this.#findDocWithNotebook(db, userId, targetId, true)
             );
-            const nextBody = insertTaskIntoMarkdown(
-                current.currentBody,
+            if (current.isLocked) {
+                this.#assertDocUnlocked(userId, current, sessionToken, true);
+            }
+            const currentPlainBody = current.isLocked
+                ? await this.#decryptBody(current.currentBody)
+                : current.currentBody;
+            const nextPlainBody = insertTaskIntoMarkdown(
+                currentPlainBody,
                 input.text,
             );
-            if (nextBody === null) {
+            if (nextPlainBody === null) {
                 throw new DocumentValidationError("请输入待办内容");
             }
-            this.#validateBody(nextBody);
-            const meta = computeDocumentMaterializedMetadata(
-                current.title,
-                nextBody,
-            );
+            this.#validateBody(nextPlainBody);
+            const nextStoredBody = current.isLocked
+                ? await this.#encryptBody(nextPlainBody)
+                : nextPlainBody;
+            const meta = current.isLocked
+                ? null
+                : computeDocumentMaterializedMetadata(
+                    current.title,
+                    nextPlainBody,
+                );
             const outcome = await this.#tx(async (tx) => {
                 const { doc: live, notebookName } = await this
                     .#findDocWithNotebook(tx, userId, targetId, true);
-                if (live.currentVersion !== current.currentVersion) {
+                if (live.isLocked) {
+                    this.#assertDocUnlocked(userId, live, sessionToken, false);
+                }
+                if (
+                    live.currentVersion !== current.currentVersion ||
+                    live.isLocked !== current.isLocked
+                ) {
                     return { retry: true as const };
                 }
                 const currentTime = this.now();
                 const nextVersion = live.currentVersion + 1;
                 const patch = {
-                    currentBody: nextBody,
+                    currentBody: nextStoredBody,
                     currentVersion: nextVersion,
                     updatedAt: currentTime,
-                    ...this.#materializedColumns(meta),
+                    ...(meta
+                        ? this.#materializedColumns(meta)
+                        : this.#lockedMaterializedColumns(live.title)),
                 };
                 const updated = await tx
                     .update(documents)
@@ -963,6 +1145,7 @@ export class DocumentsService {
                         and(
                             docWhere(userId, targetId, true),
                             eq(documents.currentVersion, current.currentVersion),
+                            eq(documents.isLocked, current.isLocked),
                         ),
                     )
                     .returning({ id: documents.id })
@@ -970,18 +1153,26 @@ export class DocumentsService {
                 if (updated.length === 0) {
                     return { retry: true as const };
                 }
-                await syncDocumentRelations(tx, targetId, userId, meta);
+                if (meta) {
+                    await syncDocumentRelations(tx, targetId, userId, meta);
+                }
                 await this.#maybeRecordAutosaveSnapshot(tx, {
                     documentId: targetId,
                     userId,
                     version: nextVersion,
                     title: live.title,
-                    body: nextBody,
+                    body: nextStoredBody,
                     createdAt: currentTime,
                 });
                 return {
                     retry: false as const,
-                    dto: this.#toDocumentDto({ ...live, ...patch }, notebookName),
+                    dto: this.#toDocumentDto(
+                        { ...live, ...patch },
+                        notebookName,
+                        live.isLocked
+                            ? { plainBody: nextPlainBody, locked: false }
+                            : undefined,
+                    ),
                 };
             });
             if (!outcome.retry) {
@@ -994,7 +1185,9 @@ export class DocumentsService {
                 return { document: outcome.dto };
             }
         }
-        throw new DocumentConflictError(await this.get(userId, targetId));
+        throw new DocumentConflictError(
+            await this.get(userId, targetId, sessionToken),
+        );
     }
 
     async clearCompletedInboxTasks(
@@ -1395,6 +1588,8 @@ export class DocumentsService {
                 isFavorite: input.isFavorite ?? false,
                 isHomeFixed,
                 homeSortOrder,
+                isLocked: false,
+                lockedAt: null,
                 sortOrder,
                 lastOpenedAt: null,
                 deletedAt: null,
@@ -1423,14 +1618,26 @@ export class DocumentsService {
         userId: string,
         id: string,
         input: UpdateDocumentInput,
+        sessionToken?: string,
     ): Promise<DocumentDto> {
         this.#assertVersion(input.version);
         this.#validateTitle(input.title);
         this.#validateBody(input.body);
 
         const snapshot = await this.store.read((db) =>
-            this.#requireLiveDocForVersion(db, userId, id, input.version)
+            this.#findDocWithNotebook(db, userId, id, true)
         );
+        // Gate lock before checking version conflict so locked requests always get 423.
+        if (snapshot.doc.isLocked) {
+            this.#assertDocUnlocked(userId, snapshot.doc, sessionToken, true);
+        }
+        if (snapshot.doc.currentVersion !== input.version) {
+            throw await this.#buildConflictError(
+                userId,
+                snapshot,
+                sessionToken,
+            );
+        }
         if (input.kind !== undefined) {
             if (snapshot.doc.kind === "inbox") {
                 if ((input.kind as string) !== "inbox") {
@@ -1440,29 +1647,69 @@ export class DocumentsService {
                 throw new DocumentValidationError("文档类型无效");
             }
         }
+        if (snapshot.doc.isLocked && input.isHomeFixed === true) {
+            throw new DocumentValidationError("已锁定的文档不能固定到首页");
+        }
         const nextTitle = input.title !== undefined
             ? input.title
             : snapshot.doc.title;
-        const nextBody = input.body ?? snapshot.doc.currentBody;
-        const needsFullMeta = input.body !== undefined ||
+
+        // Avoid double-encrypting when updating title/flags without a new body.
+        const isLockedDoc = Boolean(snapshot.doc.isLocked);
+        const bodyChanged = input.body !== undefined;
+        const storedBody = isLockedDoc
+            ? (bodyChanged
+                ? await this.#encryptBody(input.body!)
+                : snapshot.doc.currentBody)
+            : (input.body ?? snapshot.doc.currentBody);
+        const plainBody = isLockedDoc
+            ? (bodyChanged
+                ? input.body!
+                : await this.#decryptBody(snapshot.doc.currentBody))
+            : storedBody;
+
+        const needsFullMeta = !isLockedDoc && (
+            bodyChanged ||
             snapshot.doc.totalTaskCount === null ||
-            snapshot.doc.metaSynced === 0;
+            snapshot.doc.metaSynced === 0
+        );
         const fullMeta = needsFullMeta
-            ? computeDocumentMaterializedMetadata(nextTitle, nextBody)
+            ? computeDocumentMaterializedMetadata(nextTitle, plainBody)
             : null;
-        const nextDisplayTitle = fullMeta
+        const nextDisplayTitle = isLockedDoc
+            ? (nextTitle?.trim() || LOCKED_DOCUMENT_FALLBACK_TITLE)
+            : fullMeta
             ? fullMeta.displayTitle
             : (nextTitle !== snapshot.doc.title
-                ? documentDisplayTitle(nextTitle, nextBody)
+                ? documentDisplayTitle(nextTitle, plainBody)
                 : snapshot.doc.displayTitle);
 
-        const result = await this.#tx(async (tx) => {
-            const { doc: current, notebookName } = await this
-                .#requireLiveDocForVersion(tx, userId, id, input.version);
+        const txResult = await this.#tx(async (tx) => {
+            const existing = await this.#findDocWithNotebook(
+                tx,
+                userId,
+                id,
+                true,
+            );
+            if (existing.doc.isLocked) {
+                this.#assertDocUnlocked(userId, existing.doc, sessionToken, false);
+            }
+            if (
+                existing.doc.currentVersion !== input.version ||
+                existing.doc.isLocked !== snapshot.doc.isLocked
+            ) {
+                return { conflict: true as const, existing };
+            }
+            const current = existing.doc;
+            const notebookName = existing.notebookName;
             const currentTime = this.now();
             const nextVersion = current.currentVersion + 1;
-            const updatedIsHomeFixed = input.isHomeFixed ?? current.isHomeFixed;
-            const derivedCols = fullMeta
+            const updatedIsHomeFixed = isLockedDoc
+                ? false
+                : (input.isHomeFixed ?? current.isHomeFixed);
+            const derivedCols = isLockedDoc
+                ? this.#lockedMaterializedColumns(nextTitle)
+                : fullMeta
                 ? this.#materializedColumns(fullMeta)
                 : {
                     displayTitle: nextDisplayTitle,
@@ -1479,10 +1726,11 @@ export class DocumentsService {
                     ? "inbox" as const
                     : (input.kind ?? current.kind),
                 ...derivedCols,
-                currentBody: nextBody,
+                currentBody: storedBody,
                 isFavorite: input.isFavorite ?? current.isFavorite,
                 isHomeFixed: updatedIsHomeFixed,
-                homeSortOrder: !current.isHomeFixed &&
+                homeSortOrder: !isLockedDoc &&
+                        !current.isHomeFixed &&
                         updatedIsHomeFixed &&
                         input.homeSortOrder === undefined
                     ? await this.#nextHomeSortOrder(tx, userId, id)
@@ -1491,24 +1739,32 @@ export class DocumentsService {
                 updatedAt: currentTime,
             };
 
-            await tx
+            const updatedRows = await tx
                 .update(documents)
                 .set(patch)
                 .where(
                     and(
                         docWhere(userId, id, true),
                         eq(documents.currentVersion, input.version),
+                        eq(documents.isLocked, snapshot.doc.isLocked),
                     ),
                 )
-                .run();
+                .returning({ id: documents.id })
+                .all();
+            if (updatedRows.length === 0) {
+                const latest = await this.#findDocWithNotebook(
+                    tx,
+                    userId,
+                    id,
+                    true,
+                );
+                return { conflict: true as const, existing: latest };
+            }
             if (fullMeta) {
                 await syncDocumentRelations(tx, id, userId, fullMeta);
             }
 
-            if (
-                patch.title !== current.title ||
-                patch.currentBody !== current.currentBody
-            ) {
+            if (patch.title !== current.title || bodyChanged) {
                 const origin = input.origin ?? "autosave";
                 if (origin === "autosave") {
                     await this.#maybeRecordAutosaveSnapshot(tx, {
@@ -1533,10 +1789,350 @@ export class DocumentsService {
                 }
             }
 
-            return this.#toDocumentDto({ ...current, ...patch }, notebookName);
+            return {
+                conflict: false as const,
+                dto: this.#toDocumentDto(
+                    { ...current, ...patch },
+                    notebookName,
+                    isLockedDoc ? { plainBody, locked: false } : undefined,
+                ),
+            };
         });
+        if (txResult.conflict) {
+            throw await this.#buildConflictError(
+                userId,
+                txResult.existing,
+                sessionToken,
+            );
+        }
+        const result = txResult.dto;
         this.#emitUpdated(userId, id, result.version, result.updatedAt);
         return result;
+    }
+
+    async assertLockableTarget(
+        userId: string,
+        id: string,
+        action: "lock" | "unlock-permanent",
+    ): Promise<void> {
+        const row = await this.store.read(async (db) => {
+            const [found] = await db
+                .select({
+                    id: documents.id,
+                    kind: documents.kind,
+                    isLocked: documents.isLocked,
+                })
+                .from(documents)
+                .where(docWhere(userId, id, true))
+                .limit(1)
+                .all();
+            return found ?? null;
+        });
+        if (!row) throw new DocumentNotFoundError();
+        if (action === "lock" && row.kind === "inbox") {
+            throw new DocumentValidationError("待办文档不支持加密锁定");
+        }
+    }
+
+    async lockDocument(
+        userId: string,
+        id: string,
+        input: { title?: string | null; version?: number } = {},
+        sessionToken?: string,
+    ): Promise<DocumentDto> {
+        this.#validateTitle(input.title);
+        if (input.version !== undefined) this.#assertVersion(input.version);
+
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const snapshot = await this.store.read(async (db) => {
+                const found = await this.#findDocWithNotebook(
+                    db,
+                    userId,
+                    id,
+                    true,
+                );
+                const versionRows = await db
+                    .select({
+                        id: documentVersions.id,
+                        body: documentVersions.body,
+                    })
+                    .from(documentVersions)
+                    .where(
+                        and(
+                            eq(documentVersions.documentId, id),
+                            eq(documentVersions.userId, userId),
+                        ),
+                    )
+                    .all();
+                return { ...found, versionRows };
+            });
+
+            if (snapshot.doc.kind === "inbox") {
+                throw new DocumentValidationError("待办文档不支持加密锁定");
+            }
+            if (snapshot.doc.isLocked) {
+                return await this.get(userId, id, sessionToken);
+            }
+            if (
+                input.version !== undefined &&
+                snapshot.doc.currentVersion !== input.version
+            ) {
+                throw await this.#buildConflictError(
+                    userId,
+                    snapshot,
+                    sessionToken,
+                );
+            }
+
+            const vault = this.#requireVault();
+            const nextTitle = input.title !== undefined
+                ? input.title
+                : snapshot.doc.title;
+            const plainBody = snapshot.doc.currentBody;
+            const encryptedBody = (await vault.fields.encrypt(plainBody)).cipher;
+            const encryptedVersions: Array<{ id: string; body: string }> = [];
+            for (const row of snapshot.versionRows) {
+                encryptedVersions.push({
+                    id: row.id,
+                    body: (await vault.fields.encrypt(row.body)).cipher,
+                });
+            }
+
+            const txResult = await this.#tx(async (tx) => {
+                const existing = await this.#findDocWithNotebook(
+                    tx,
+                    userId,
+                    id,
+                    true,
+                );
+                if (existing.doc.isLocked) {
+                    return { retry: false as const, alreadyLocked: true as const };
+                }
+                if (existing.doc.currentVersion !== snapshot.doc.currentVersion) {
+                    return { retry: true as const };
+                }
+                const currentTime = this.now();
+                const nextVersion = existing.doc.currentVersion + 1;
+                const patch = {
+                    title: nextTitle,
+                    currentBody: encryptedBody,
+                    isLocked: true,
+                    lockedAt: currentTime,
+                    isHomeFixed: false,
+                    currentVersion: nextVersion,
+                    updatedAt: currentTime,
+                    ...this.#lockedMaterializedColumns(nextTitle),
+                };
+                const updated = await tx
+                    .update(documents)
+                    .set(patch)
+                    .where(
+                        and(
+                            docWhere(userId, id, true),
+                            eq(
+                                documents.currentVersion,
+                                snapshot.doc.currentVersion,
+                            ),
+                            eq(documents.isLocked, false),
+                        ),
+                    )
+                    .returning({ id: documents.id })
+                    .all();
+                if (updated.length === 0) {
+                    return { retry: true as const };
+                }
+                for (const vRow of encryptedVersions) {
+                    await tx
+                        .update(documentVersions)
+                        .set({ body: vRow.body })
+                        .where(
+                            and(
+                                eq(documentVersions.id, vRow.id),
+                                eq(documentVersions.documentId, id),
+                                eq(documentVersions.userId, userId),
+                            ),
+                        )
+                        .run();
+                }
+                await clearDocumentRelations(tx, id);
+                const unlocked = this.#isDocUnlocked(
+                    userId,
+                    id,
+                    true,
+                    sessionToken,
+                    false,
+                );
+                return {
+                    retry: false as const,
+                    alreadyLocked: false as const,
+                    dto: this.#toDocumentDto(
+                        { ...existing.doc, ...patch },
+                        existing.notebookName,
+                        unlocked
+                            ? { plainBody, locked: false }
+                            : { locked: true },
+                    ),
+                };
+            });
+
+            if (txResult.retry) continue;
+            if (txResult.alreadyLocked) {
+                return await this.get(userId, id, sessionToken);
+            }
+            this.#emitUpdated(
+                userId,
+                id,
+                txResult.dto.version,
+                txResult.dto.updatedAt,
+            );
+            return txResult.dto;
+        }
+        throw await this.#buildConflictError(
+            userId,
+            await this.store.read((db) =>
+                this.#findDocWithNotebook(db, userId, id, true)
+            ),
+            sessionToken,
+        );
+    }
+
+    async unlockDocumentPermanently(
+        userId: string,
+        id: string,
+        sessionToken?: string,
+    ): Promise<DocumentDto> {
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const snapshot = await this.store.read(async (db) => {
+                const found = await this.#findDocWithNotebook(
+                    db,
+                    userId,
+                    id,
+                    true,
+                );
+                const versionRows = await db
+                    .select({
+                        id: documentVersions.id,
+                        body: documentVersions.body,
+                    })
+                    .from(documentVersions)
+                    .where(
+                        and(
+                            eq(documentVersions.documentId, id),
+                            eq(documentVersions.userId, userId),
+                        ),
+                    )
+                    .all();
+                return { ...found, versionRows };
+            });
+
+            if (!snapshot.doc.isLocked) {
+                return await this.get(userId, id, sessionToken);
+            }
+            this.#assertDocUnlocked(userId, snapshot.doc, sessionToken, true);
+
+            const vault = this.#requireVault();
+            const plainBody = await vault.fields.decrypt(
+                snapshot.doc.currentBody,
+            );
+            const decryptedVersions: Array<{ id: string; body: string }> = [];
+            for (const row of snapshot.versionRows) {
+                decryptedVersions.push({
+                    id: row.id,
+                    body: await vault.fields.decrypt(row.body),
+                });
+            }
+            const meta = computeDocumentMaterializedMetadata(
+                snapshot.doc.title,
+                plainBody,
+            );
+
+            const txResult = await this.#tx(async (tx) => {
+                const existing = await this.#findDocWithNotebook(
+                    tx,
+                    userId,
+                    id,
+                    true,
+                );
+                if (!existing.doc.isLocked) {
+                    return {
+                        retry: false as const,
+                        alreadyUnlocked: true as const,
+                    };
+                }
+                if (existing.doc.currentVersion !== snapshot.doc.currentVersion) {
+                    return { retry: true as const };
+                }
+                const currentTime = this.now();
+                const nextVersion = existing.doc.currentVersion + 1;
+                const patch = {
+                    currentBody: plainBody,
+                    isLocked: false,
+                    lockedAt: null,
+                    currentVersion: nextVersion,
+                    updatedAt: currentTime,
+                    ...this.#materializedColumns(meta),
+                };
+                const updated = await tx
+                    .update(documents)
+                    .set(patch)
+                    .where(
+                        and(
+                            docWhere(userId, id, true),
+                            eq(
+                                documents.currentVersion,
+                                snapshot.doc.currentVersion,
+                            ),
+                            eq(documents.isLocked, true),
+                        ),
+                    )
+                    .returning({ id: documents.id })
+                    .all();
+                if (updated.length === 0) {
+                    return { retry: true as const };
+                }
+                for (const vRow of decryptedVersions) {
+                    await tx
+                        .update(documentVersions)
+                        .set({ body: vRow.body })
+                        .where(
+                            and(
+                                eq(documentVersions.id, vRow.id),
+                                eq(documentVersions.documentId, id),
+                                eq(documentVersions.userId, userId),
+                            ),
+                        )
+                        .run();
+                }
+                await syncDocumentRelations(tx, id, userId, meta);
+                return {
+                    retry: false as const,
+                    alreadyUnlocked: false as const,
+                    dto: this.#toDocumentDto(
+                        { ...existing.doc, ...patch },
+                        existing.notebookName,
+                    ),
+                };
+            });
+
+            if (txResult.retry) continue;
+            if (txResult.alreadyUnlocked) {
+                return await this.get(userId, id, sessionToken);
+            }
+            this.#emitUpdated(
+                userId,
+                id,
+                txResult.dto.version,
+                txResult.dto.updatedAt,
+            );
+            return txResult.dto;
+        }
+        throw await this.#buildConflictError(
+            userId,
+            await this.store.read((db) =>
+                this.#findDocWithNotebook(db, userId, id, true)
+            ),
+            sessionToken,
+        );
     }
 
     async updateHomeOrder(
@@ -1624,16 +2220,23 @@ export class DocumentsService {
         userId: string,
         id: string,
         version: number,
+        sessionToken?: string,
     ): Promise<void> {
         this.#assertVersion(version);
 
-        const event = await this.#tx(async (tx) => {
-            const existing = await this.#requireLiveDocForVersion(
+        const txResult = await this.#tx(async (tx) => {
+            const existing = await this.#findDocWithNotebook(
                 tx,
                 userId,
                 id,
-                version,
+                true,
             );
+            if (existing.doc.isLocked) {
+                this.#assertDocUnlocked(userId, existing.doc, sessionToken, true);
+            }
+            if (existing.doc.currentVersion !== version) {
+                return { conflict: true as const, existing };
+            }
             if (existing.doc.kind === "inbox") {
                 throw new DocumentValidationError("待办文档不可删除");
             }
@@ -1654,52 +2257,58 @@ export class DocumentsService {
                 )
                 .run();
             await clearDocumentRelations(tx, id);
-            return { version: nextVersion, updatedAt: currentTime };
+            return {
+                conflict: false as const,
+                version: nextVersion,
+                updatedAt: currentTime,
+            };
         });
-        this.#emitUpdated(userId, id, event.version, event.updatedAt);
+        if (txResult.conflict) {
+            throw await this.#buildConflictError(
+                userId,
+                txResult.existing,
+                sessionToken,
+            );
+        }
+        this.#emitUpdated(userId, id, txResult.version, txResult.updatedAt);
     }
 
-    async restore(userId: string, id: string): Promise<DocumentDto> {
+    async restore(
+        userId: string,
+        id: string,
+        sessionToken?: string,
+    ): Promise<DocumentDto> {
         for (let attempt = 0; attempt < 3; attempt++) {
             const snapshot = await this.store.read((db) =>
                 this.#findDocWithNotebook(db, userId, id)
             );
             if (snapshot.doc.deletedAt === null) {
-                if (
-                    snapshot.doc.totalTaskCount === null ||
-                    snapshot.doc.metaSynced === 0
-                ) {
-                    const updated = await this.#backfillDerivedMetadata(
-                        userId,
-                        id,
-                        snapshot.doc.title,
-                        snapshot.doc.currentBody,
-                        snapshot.doc.currentVersion,
-                    );
-                    if (updated) {
-                        return this.#toDocumentDto(
-                            updated.doc,
-                            updated.notebookName,
-                        );
-                    }
-                }
-                return this.#toDocumentDto(snapshot.doc, snapshot.notebookName);
+                return await this.get(userId, id, sessionToken);
             }
-            const meta = computeDocumentMaterializedMetadata(
-                snapshot.doc.title,
-                snapshot.doc.currentBody,
-            );
+            const isLockedDoc = Boolean(snapshot.doc.isLocked);
+            const meta = isLockedDoc
+                ? null
+                : computeDocumentMaterializedMetadata(
+                    snapshot.doc.title,
+                    snapshot.doc.currentBody,
+                );
             const outcome = await this.#tx(async (tx) => {
                 const { doc: current, notebookName } = await this
                     .#findDocWithNotebook(tx, userId, id);
                 if (current.deletedAt === null) {
                     return {
                         retry: false as const,
-                        dto: this.#toDocumentDto(current, notebookName),
+                        needsRead: current.isLocked,
+                        dto: this.#toDocumentDto(current, notebookName, {
+                            locked: Boolean(current.isLocked),
+                        }),
                         changed: false,
                     };
                 }
-                if (current.currentVersion !== snapshot.doc.currentVersion) {
+                if (
+                    current.currentVersion !== snapshot.doc.currentVersion ||
+                    current.isLocked !== snapshot.doc.isLocked
+                ) {
                     return { retry: true as const };
                 }
                 let finalNotebookId = current.notebookId;
@@ -1729,7 +2338,9 @@ export class DocumentsService {
                     ),
                     updatedAt: this.now(),
                     currentVersion: current.currentVersion + 1,
-                    ...this.#materializedColumns(meta),
+                    ...(meta
+                        ? this.#materializedColumns(meta)
+                        : this.#lockedMaterializedColumns(current.title)),
                 };
 
                 await tx
@@ -1737,13 +2348,17 @@ export class DocumentsService {
                     .set(patch)
                     .where(docWhere(userId, id))
                     .run();
-                await syncDocumentRelations(tx, id, userId, meta);
+                if (meta) {
+                    await syncDocumentRelations(tx, id, userId, meta);
+                }
 
                 return {
                     retry: false as const,
+                    needsRead: Boolean(current.isLocked),
                     dto: this.#toDocumentDto(
                         { ...current, ...patch },
                         finalNotebookName,
+                        { locked: Boolean(current.isLocked) },
                     ),
                     changed: true,
                 };
@@ -1757,31 +2372,46 @@ export class DocumentsService {
                         outcome.dto.updatedAt,
                     );
                 }
+                if (outcome.needsRead) {
+                    return await this.get(userId, id, sessionToken);
+                }
                 return outcome.dto;
             }
         }
-        return await this.get(userId, id);
+        return await this.get(userId, id, sessionToken);
     }
 
     async permanentDelete(
         userId: string,
         id: string,
         version?: number,
+        sessionToken?: string,
     ): Promise<void> {
         if (version !== undefined) this.#assertVersion(version);
 
         const runDelete = async () => {
-            const { event, fsRefs } = await this.#tx(async (tx) => {
+            const result = await this.#tx(async (tx) => {
                 const existing = await this.#findDocWithNotebook(
                     tx,
                     userId,
                     id,
                 );
+                if (existing.doc.isLocked) {
+                    this.#assertDocUnlocked(
+                        userId,
+                        existing.doc,
+                        sessionToken,
+                        true,
+                    );
+                }
                 if (existing.doc.kind === "inbox") {
                     throw new DocumentValidationError("待办文档不可删除");
                 }
-                if (version !== undefined) {
-                    this.#assertCurrentVersion(existing, version);
+                if (
+                    version !== undefined &&
+                    existing.doc.currentVersion !== version
+                ) {
+                    return { conflict: true as const, existing };
                 }
                 const assetRows = await tx
                     .select({ storageRef: documentAssets.storageRef })
@@ -1800,6 +2430,7 @@ export class DocumentsService {
                     );
                 await tx.delete(documents).where(docWhere(userId, id)).run();
                 return {
+                    conflict: false as const,
                     event: {
                         version: existing.doc.currentVersion + 1,
                         updatedAt: this.now(),
@@ -1807,12 +2438,19 @@ export class DocumentsService {
                     fsRefs,
                 };
             });
+            if (result.conflict) {
+                throw await this.#buildConflictError(
+                    userId,
+                    result.existing,
+                    sessionToken,
+                );
+            }
             if (this.assetStore) {
-                for (const ref of fsRefs) {
+                for (const ref of result.fsRefs) {
                     await this.assetStore.remove(ref).catch(() => {});
                 }
             }
-            return event;
+            return result.event;
         };
         const event = this.assetStore
             ? await this.assetStore.withLock(runDelete)
@@ -1820,16 +2458,26 @@ export class DocumentsService {
         this.#emitUpdated(userId, id, event.version, event.updatedAt);
     }
 
-    async versions(userId: string, id: string): Promise<DocumentVersionDto[]> {
-        const rows = await this.store.read(async (db) => {
-            const docExists = await db
-                .select({ id: documents.id })
+    async versions(
+        userId: string,
+        id: string,
+        sessionToken?: string,
+    ): Promise<DocumentVersionDto[]> {
+        const { isLocked, rows } = await this.store.read(async (db) => {
+            const [docRow] = await db
+                .select({
+                    id: documents.id,
+                    isLocked: documents.isLocked,
+                })
                 .from(documents)
                 .where(docWhere(userId, id))
                 .limit(1);
-            if (docExists.length === 0) throw new DocumentNotFoundError();
+            if (!docRow) throw new DocumentNotFoundError();
+            if (docRow.isLocked) {
+                this.#assertDocUnlocked(userId, docRow, sessionToken, true);
+            }
 
-            return await db
+            const versionRows = await db
                 .select()
                 .from(documentVersions)
                 .where(
@@ -1840,17 +2488,35 @@ export class DocumentsService {
                 )
                 .orderBy(desc(documentVersions.version))
                 .all();
+            return { isLocked: Boolean(docRow.isLocked), rows: versionRows };
         });
 
-        return rows.map((r) => ({
-            id: r.id,
-            documentId: r.documentId,
-            version: r.version,
-            title: r.title,
-            body: r.body,
-            reason: r.reason as DocumentVersionReason,
-            createdAt: r.createdAt,
-        }));
+        if (!isLocked) {
+            return rows.map((r) => ({
+                id: r.id,
+                documentId: r.documentId,
+                version: r.version,
+                title: r.title,
+                body: r.body,
+                reason: r.reason as DocumentVersionReason,
+                createdAt: r.createdAt,
+            }));
+        }
+
+        const vault = this.#requireVault();
+        const result: DocumentVersionDto[] = [];
+        for (const r of rows) {
+            result.push({
+                id: r.id,
+                documentId: r.documentId,
+                version: r.version,
+                title: r.title,
+                body: await vault.fields.decrypt(r.body),
+                reason: r.reason as DocumentVersionReason,
+                createdAt: r.createdAt,
+            });
+        }
+        return result;
     }
 
     async restoreVersion(
@@ -1858,36 +2524,86 @@ export class DocumentsService {
         id: string,
         targetVersion: number,
         version: number,
+        sessionToken?: string,
     ): Promise<DocumentDto> {
         this.#assertVersion(version);
         this.#assertVersion(targetVersion, "目标版本号");
 
-        const initialTarget = await this.store.read(async (db) => {
-            await this.#requireLiveDocForVersion(db, userId, id, version);
-            const [target] = await db
-                .select()
-                .from(documentVersions)
-                .where(
-                    and(
-                        eq(documentVersions.documentId, id),
-                        eq(documentVersions.userId, userId),
-                        eq(documentVersions.version, targetVersion),
-                    ),
-                )
-                .limit(1);
-            if (!target) {
-                throw new DocumentNotFoundError("指定历史版本不存在");
-            }
-            return target;
-        });
-        const meta = computeDocumentMaterializedMetadata(
-            initialTarget.title,
-            initialTarget.body,
+        const { snapshot, initialTarget } = await this.store.read(
+            async (db) => {
+                const found = await this.#findDocWithNotebook(
+                    db,
+                    userId,
+                    id,
+                    true,
+                );
+                if (found.doc.isLocked) {
+                    this.#assertDocUnlocked(
+                        userId,
+                        found.doc,
+                        sessionToken,
+                        true,
+                    );
+                }
+                if (found.doc.currentVersion !== version) {
+                    return { snapshot: found, initialTarget: null };
+                }
+                const [target] = await db
+                    .select()
+                    .from(documentVersions)
+                    .where(
+                        and(
+                            eq(documentVersions.documentId, id),
+                            eq(documentVersions.userId, userId),
+                            eq(documentVersions.version, targetVersion),
+                        ),
+                    )
+                    .limit(1);
+                if (!target) {
+                    throw new DocumentNotFoundError("指定历史版本不存在");
+                }
+                return { snapshot: found, initialTarget: target };
+            },
         );
+        if (!initialTarget) {
+            throw await this.#buildConflictError(
+                userId,
+                snapshot,
+                sessionToken,
+            );
+        }
+        const isLockedDoc = Boolean(snapshot.doc.isLocked);
+        const plainBody = isLockedDoc
+            ? await this.#decryptBody(initialTarget.body)
+            : initialTarget.body;
+        const meta = isLockedDoc
+            ? null
+            : computeDocumentMaterializedMetadata(
+                initialTarget.title,
+                plainBody,
+            );
 
-        const result = await this.#tx(async (tx) => {
-            const { doc: current, notebookName } = await this
-                .#requireLiveDocForVersion(tx, userId, id, version);
+        const txResult = await this.#tx(async (tx) => {
+            const existing = await this.#findDocWithNotebook(
+                tx,
+                userId,
+                id,
+                true,
+            );
+            if (existing.doc.isLocked) {
+                this.#assertDocUnlocked(
+                    userId,
+                    existing.doc,
+                    sessionToken,
+                    false,
+                );
+            }
+            if (
+                existing.doc.currentVersion !== version ||
+                existing.doc.isLocked !== snapshot.doc.isLocked
+            ) {
+                return { conflict: true as const, existing };
+            }
 
             const [target] = await tx
                 .select()
@@ -1907,22 +2623,37 @@ export class DocumentsService {
             const patch = {
                 title: target.title,
                 currentBody: target.body,
-                ...this.#materializedColumns(meta),
-                currentVersion: current.currentVersion + 1,
+                ...(meta
+                    ? this.#materializedColumns(meta)
+                    : this.#lockedMaterializedColumns(target.title)),
+                currentVersion: existing.doc.currentVersion + 1,
                 updatedAt: this.now(),
             };
 
-            await tx
+            const updated = await tx
                 .update(documents)
                 .set(patch)
                 .where(
                     and(
                         docWhere(userId, id),
                         eq(documents.currentVersion, version),
+                        eq(documents.isLocked, snapshot.doc.isLocked),
                     ),
                 )
-                .run();
-            await syncDocumentRelations(tx, id, userId, meta);
+                .returning({ id: documents.id })
+                .all();
+            if (updated.length === 0) {
+                const latest = await this.#findDocWithNotebook(
+                    tx,
+                    userId,
+                    id,
+                    true,
+                );
+                return { conflict: true as const, existing: latest };
+            }
+            if (meta) {
+                await syncDocumentRelations(tx, id, userId, meta);
+            }
 
             await this.#insertVersion(tx, {
                 documentId: id,
@@ -1934,8 +2665,23 @@ export class DocumentsService {
                 createdAt: patch.updatedAt,
             });
 
-            return this.#toDocumentDto({ ...current, ...patch }, notebookName);
+            return {
+                conflict: false as const,
+                dto: this.#toDocumentDto(
+                    { ...existing.doc, ...patch },
+                    existing.notebookName,
+                    isLockedDoc ? { plainBody, locked: false } : undefined,
+                ),
+            };
         });
+        if (txResult.conflict) {
+            throw await this.#buildConflictError(
+                userId,
+                txResult.existing,
+                sessionToken,
+            );
+        }
+        const result = txResult.dto;
         this.#emitUpdated(userId, id, result.version, result.updatedAt);
         return result;
     }
@@ -1943,24 +2689,32 @@ export class DocumentsService {
     async list(
         userId: string,
         input: DocumentListInput & { includeBody: true },
+        sessionToken?: string,
     ): Promise<{ items: DocumentDto[]; nextCursor: string | null }>;
     async list(
         userId: string,
         input?: DocumentListInput,
+        sessionToken?: string,
     ): Promise<DocumentPageDto>;
     async list(
         userId: string,
         input: DocumentListInput = {},
+        sessionToken?: string,
     ): Promise<
         DocumentPageDto | { items: DocumentDto[]; nextCursor: string | null }
     > {
         const limit = this.#validateLimit(input.limit);
         const scope = input.scope ?? { type: "all" };
         if (scope.type === "tag") {
-            return await this.#listByTag(userId, scope.tag, {
-                limit,
-                cursor: input.cursor,
-            });
+            return await this.#listByTag(
+                userId,
+                scope.tag,
+                {
+                    limit,
+                    cursor: input.cursor,
+                },
+                sessionToken,
+            );
         }
         const scopeKey = scopeToKey(scope);
         const includeBody = Boolean(input.includeBody);
@@ -2135,16 +2889,39 @@ export class DocumentsService {
 
         if (includeBody) {
             return {
-                items: items.map((r): DocumentDto => ({
-                    ...this.#toSummaryDto(r),
-                    body: "currentBody" in r ? String(r.currentBody) : "",
-                    version: r.currentVersion,
-                })),
+                items: items.map((r): DocumentDto => {
+                    const isLocked = Boolean(r.isLocked);
+                    const locked = !this.#isDocUnlocked(
+                        userId,
+                        r.id,
+                        isLocked,
+                        sessionToken,
+                        false,
+                    );
+                    return {
+                        ...this.#toSummaryDto(r, { locked }),
+                        // Never return locked bodies in list responses.
+                        body: isLocked
+                            ? ""
+                            : ("currentBody" in r ? String(r.currentBody) : ""),
+                        version: r.currentVersion,
+                    };
+                }),
                 nextCursor,
             };
         }
         return {
-            items: items.map((r) => this.#toSummaryDto(r)),
+            items: items.map((r) =>
+                this.#toSummaryDto(r, {
+                    locked: !this.#isDocUnlocked(
+                        userId,
+                        r.id,
+                        Boolean(r.isLocked),
+                        sessionToken,
+                        false,
+                    ),
+                })
+            ),
             nextCursor,
         };
     }
@@ -2152,6 +2929,7 @@ export class DocumentsService {
     async listTrash(
         userId: string,
         input: { limit?: number; cursor?: string } = {},
+        sessionToken?: string,
     ): Promise<DocumentPageDto> {
         const limit = this.#validateLimit(input.limit);
         const scopeKey = "trash";
@@ -2199,7 +2977,17 @@ export class DocumentsService {
             }),
         );
         return {
-            items: items.map((r) => this.#toSummaryDto(r)),
+            items: items.map((r) =>
+                this.#toSummaryDto(r, {
+                    locked: !this.#isDocUnlocked(
+                        userId,
+                        r.id,
+                        Boolean(r.isLocked),
+                        sessionToken,
+                        false,
+                    ),
+                })
+            ),
             nextCursor,
         };
     }
@@ -2208,6 +2996,7 @@ export class DocumentsService {
         userId: string,
         q: string,
         input: { limit?: number; cursor?: string } = {},
+        sessionToken?: string,
     ): Promise<DocumentPageDto> {
         const limit = this.#validateLimit(input.limit);
         const cleanQuery = q.trim();
@@ -2237,7 +3026,7 @@ export class DocumentsService {
         const scanHit = (term: string) =>
             sql`(${
                 scanTitleHit(term)
-            } OR instr(lower(d.current_body), lower(${term})) > 0)`;
+            } OR (d.is_locked = 0 AND instr(lower(d.current_body), lower(${term})) > 0))`;
         const scanTitleBonus = terms.scan.length > 0
             ? sql`CASE WHEN ${
                 sql.join(terms.scan.map(scanTitleHit), sql` AND `)
@@ -2280,6 +3069,7 @@ export class DocumentsService {
             number,
             number,
             number,
+            number,
             string | null,
             number,
         ];
@@ -2291,7 +3081,7 @@ export class DocumentsService {
                     d.kind, d.open_task_count, d.total_task_count,
                     d.primary_command, d.primary_command_lang,
                     d.notebook_id, d.is_favorite, d.is_home_fixed,
-                    d.home_sort_order, d.created_at, d.updated_at,
+                    d.home_sort_order, d.is_locked, d.created_at, d.updated_at,
                     nb.name AS notebook_name,
                     ${rankExpr} AS rank
                 ${sourceSql}
@@ -2320,10 +3110,11 @@ export class DocumentsService {
             isFavorite: Boolean(r[11]),
             isHomeFixed: Boolean(r[12]),
             homeSortOrder: Number(r[13]),
-            createdAt: Number(r[14]),
-            updatedAt: Number(r[15]),
-            notebookName: r[16] ? String(r[16]) : null,
-            rank: Number(r[17]),
+            isLocked: Boolean(r[14]),
+            createdAt: Number(r[15]),
+            updatedAt: Number(r[16]),
+            notebookName: r[17] ? String(r[17]) : null,
+            rank: Number(r[18]),
         }));
 
         const { items, nextCursor } = paginate(
@@ -2336,7 +3127,17 @@ export class DocumentsService {
             }),
         );
         return {
-            items: items.map((r) => this.#toSummaryDto(r)),
+            items: items.map((r) =>
+                this.#toSummaryDto(r, {
+                    locked: !this.#isDocUnlocked(
+                        userId,
+                        r.id,
+                        Boolean(r.isLocked),
+                        sessionToken,
+                        false,
+                    ),
+                })
+            ),
             nextCursor,
         };
     }
@@ -2345,6 +3146,7 @@ export class DocumentsService {
         userId: string,
         rawTag: string,
         input: { limit: number; cursor?: string },
+        sessionToken?: string,
     ): Promise<DocumentPageDto> {
         const normalizedTag = normalizeTag(rawTag);
         if (!normalizedTag) {
@@ -2401,7 +3203,17 @@ export class DocumentsService {
             }),
         );
         return {
-            items: items.map((row) => this.#toSummaryDto(row)),
+            items: items.map((row) =>
+                this.#toSummaryDto(row, {
+                    locked: !this.#isDocUnlocked(
+                        userId,
+                        row.id,
+                        Boolean(row.isLocked),
+                        sessionToken,
+                        false,
+                    ),
+                })
+            ),
             nextCursor,
         };
     }
@@ -2429,6 +3241,7 @@ export class DocumentsService {
     async getBacklinks(
         userId: string,
         id: string,
+        sessionToken?: string,
     ): Promise<DocumentBacklinksDto> {
         await this.#ensureDerivedMetadataForUser(userId);
         const { current, tags, outlinks, backlinkRows } = await this.store.read(
@@ -2437,6 +3250,7 @@ export class DocumentsService {
                     .select({
                         id: documents.id,
                         displayTitle: documents.displayTitle,
+                        isLocked: documents.isLocked,
                     })
                     .from(documents)
                     .where(docWhere(userId, id, true))
@@ -2444,6 +3258,14 @@ export class DocumentsService {
                     .all();
                 if (!currentDoc) {
                     throw new DocumentNotFoundError();
+                }
+                if (currentDoc.isLocked) {
+                    this.#assertDocUnlocked(
+                        userId,
+                        currentDoc,
+                        sessionToken,
+                        true,
+                    );
                 }
 
                 const tagRows = await db

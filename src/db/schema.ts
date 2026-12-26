@@ -316,6 +316,10 @@ export const documents = sqliteTable("documents", {
     isHomeFixed: integer("is_home_fixed", { mode: "boolean" }).notNull()
         .default(false),
     homeSortOrder: integer("home_sort_order").notNull().default(0),
+    isLocked: integer("is_locked", { mode: "boolean" }).notNull().default(
+        false,
+    ),
+    lockedAt: integer("locked_at"),
     sortOrder: integer("sort_order").notNull().default(0),
     lastOpenedAt: integer("last_opened_at"),
     deletedAt: integer("deleted_at"),
@@ -581,4 +585,21 @@ export const documentLinks = sqliteTable("document_links", {
     }),
     index("document_links_user_target_idx").on(t.userId, t.targetNorm),
     index("document_links_source_idx").on(t.sourceDocumentId),
+]);
+
+export const userDocumentLocks = sqliteTable("user_document_locks", {
+    userId: text("user_id").primaryKey().references(() => users.id, {
+        onDelete: "cascade",
+    }),
+    passwordHash: text("password_hash").notNull(),
+    autoLockPolicy: text("auto_lock_policy", {
+        enum: ["on_leave", "idle_5m", "idle_10m", "idle_30m"],
+    }).notNull().default("idle_10m"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+}, (t) => [
+    check(
+        "user_document_locks_policy_check",
+        sql`${t.autoLockPolicy} in ('on_leave','idle_5m','idle_10m','idle_30m')`,
+    ),
 ]);

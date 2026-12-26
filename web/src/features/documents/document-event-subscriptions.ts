@@ -7,6 +7,10 @@ export interface DocumentUpdatedNotification {
     version: number;
     updatedAt: number;
 }
+export interface DocumentLockChangedNotification {
+    type: "relocked" | "policy_changed";
+    updatedAt: number;
+}
 export interface DocumentEventSubscriptions {
     subscribe(
         documentId: string,
@@ -14,6 +18,9 @@ export interface DocumentEventSubscriptions {
     ): () => void;
     subscribeAll(
         handler: (event: DocumentUpdatedNotification) => void,
+    ): () => void;
+    subscribeLock(
+        handler: (event: DocumentLockChangedNotification) => void,
     ): () => void;
     dispose(): void;
 }
@@ -56,11 +63,15 @@ export function createDocumentEventSubscriptions(
     const allSubscribers = new Set<
         (event: DocumentUpdatedNotification) => void
     >();
+    const lockSubscribers = new Set<
+        (event: DocumentLockChangedNotification) => void
+    >();
     let source: DocumentEventSource | null = null;
     let cancelScheduledConnect: (() => void) | null = null;
     let disposed = false;
     function hasSubscribers(): boolean {
-        return subscribers.size > 0 || allSubscribers.size > 0;
+        return subscribers.size > 0 || allSubscribers.size > 0 ||
+            lockSubscribers.size > 0;
     }
     function receive(event: Event): void {
         if (disposed || !("data" in event) || typeof event.data !== "string") {
@@ -91,6 +102,29 @@ export function createDocumentEventSubscriptions(
         }
         for (const handler of allSubscribers) handler(notification);
     }
+    function receiveLock(event: Event): void {
+        if (disposed || !("data" in event) || typeof event.data !== "string") {
+            return;
+        }
+        let value: unknown;
+        try {
+            value = JSON.parse(event.data);
+        } catch {
+            return;
+        }
+        if (
+            !value || typeof value !== "object" ||
+            !("type" in value) ||
+            (value.type !== "relocked" && value.type !== "policy_changed") ||
+            !("updatedAt" in value) || typeof value.updatedAt !== "number" ||
+            !Number.isFinite(value.updatedAt)
+        ) return;
+        const notification: DocumentLockChangedNotification = {
+            type: value.type,
+            updatedAt: value.updatedAt,
+        };
+        for (const handler of lockSubscribers) handler(notification);
+    }
     function cancelPendingConnect(): void {
         cancelScheduledConnect?.();
         cancelScheduledConnect = null;
@@ -105,6 +139,7 @@ export function createDocumentEventSubscriptions(
         const next = createEventSource("/api/documents/events");
         try {
             next.addEventListener("document.updated", receive);
+            next.addEventListener("document.lock.updated", receiveLock);
         } catch (error) {
             next.close();
             throw error;
@@ -151,10 +186,22 @@ export function createDocumentEventSubscriptions(
                 closeWhenUnused();
             };
         },
+        subscribeLock(handler) {
+            if (disposed) return () => {};
+            const subscription = (event: DocumentLockChangedNotification) =>
+                handler(event);
+            lockSubscribers.add(subscription);
+            ensureConnected();
+            return () => {
+                lockSubscribers.delete(subscription);
+                closeWhenUnused();
+            };
+        },
         dispose() {
             disposed = true;
             subscribers.clear();
             allSubscribers.clear();
+            lockSubscribers.clear();
             close();
         },
     };

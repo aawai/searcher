@@ -245,8 +245,15 @@ export function createDocumentSession(
                         await awaitInFlightSave();
                         continue;
                     }
+                    if (current.locked) {
+                        enterLockedState();
+                        break;
+                    }
                     if (current.version <= (snapshot.document?.version ?? 0)) {
                         break;
+                    }
+                    if (current.isLocked && !snapshot.document?.isLocked) {
+                        void clearDraft();
                     }
                     if (snapshot.saveStatus === "saved" && !snapshot.draft) {
                         options.cache?.setDocument(userId, current);
@@ -316,8 +323,14 @@ export function createDocumentSession(
         }
     }
 
-    const persistDraft = (title: string, body: string, version: number) =>
-        runDraftStorage(() =>
+    const isLockedDocument = () => Boolean(snapshot.document?.isLocked);
+    const isRedactedLocked = () => Boolean(snapshot.document?.locked);
+
+    const persistDraft = (title: string, body: string, version: number) => {
+        if (isLockedDocument()) {
+            return Promise.resolve();
+        }
+        return runDraftStorage(() =>
             drafts.write(draftKey(), {
                 userId,
                 documentId,
@@ -327,11 +340,43 @@ export function createDocumentSession(
                 updatedAt: Date.now(),
             })
         );
+    };
 
     const clearDraft = () => runDraftStorage(() => drafts.delete(draftKey()));
 
     const persistCurrentDraft = (version: number) =>
         persistDraft(snapshot.title, snapshot.body, version);
+
+    function enterLockedState(message?: string): void {
+        clearAutosaveTimer();
+        hasPendingAutosave = false;
+        userEditedSinceLoad = false;
+        if (documentId) options.cache?.deleteDocument(userId, documentId);
+        const prev = snapshot.document;
+        const lockedDoc: DocumentDto | null = prev
+            ? {
+                ...prev,
+                isLocked: true,
+                locked: true,
+                snippet: "",
+                body: "",
+            }
+            : null;
+        snapshot = {
+            ...snapshot,
+            loading: false,
+            document: lockedDoc,
+            body: "",
+            saveStatus: "saved",
+            conflict: null,
+            draft: null,
+            error: message ?? null,
+        };
+        void clearDraft();
+        if (lockedDoc) options.onDocumentUpdated?.(lockedDoc);
+        if (documentId) options.onSessionLocked?.(documentId);
+        notify();
+    }
 
     async function applyCleanDocument(doc: DocumentDto): Promise<void> {
         clearAutosaveTimer();
@@ -401,7 +446,11 @@ export function createDocumentSession(
     async function executeSave(
         origin: "autosave" | "manual",
     ): Promise<boolean> {
-        if ((!snapshot.document && documentId) || snapshot.conflict !== null) {
+        if (
+            (!snapshot.document && documentId) ||
+            snapshot.conflict !== null ||
+            isRedactedLocked()
+        ) {
             return false;
         }
         const savingTitle = snapshot.title;
@@ -449,6 +498,10 @@ export function createDocumentSession(
             options.onDocumentUpdated?.(updated);
             return true;
         } catch (err) {
+            if (documentId && err instanceof ApiError && err.code === 423) {
+                enterLockedState();
+                return false;
+            }
             if (documentId && err instanceof ApiError && err.code === 409) {
                 snapshot = {
                     ...snapshot,
@@ -534,15 +587,20 @@ export function createDocumentSession(
             };
         },
 
-        async load(): Promise<void> {
+        async load(loadOptions?: { force?: boolean }): Promise<void> {
             if (!documentId) return;
             subscribeEvents();
-            if (snapshot.document !== null && verifiedWithServer) return;
+            const force = Boolean(loadOptions?.force);
+            if (!force && snapshot.document !== null && verifiedWithServer) {
+                return;
+            }
             if (loadPromise !== null) return await loadPromise;
 
-            const hadCachedDoc = snapshot.document !== null;
+            const hadCachedDoc = !force && snapshot.document !== null;
             const cachedVersion = snapshot.document?.version ?? 0;
-            if (!hadCachedDoc) update({ loading: true, error: null });
+            if (!hadCachedDoc && !snapshot.document) {
+                update({ loading: true, error: null });
+            }
 
             loadPromise = (async () => {
                 try {
@@ -571,7 +629,12 @@ export function createDocumentSession(
                     const serverDoc = await request<DocumentDto>(docUrl());
                     verifiedWithServer = true;
                     options.cache?.setDocument(userId, serverDoc);
-                    const parsed = parseDraft(draftRaw, userId, documentId);
+                    if (serverDoc.isLocked) {
+                        await clearDraft();
+                    }
+                    const parsed = serverDoc.isLocked
+                        ? null
+                        : parseDraft(draftRaw, userId, documentId);
                     let offerDraft: DocumentLocalDraft | null = null;
                     if (
                         parsed !== null &&
@@ -579,7 +642,7 @@ export function createDocumentSession(
                             parsed.body !== serverDoc.body)
                     ) {
                         offerDraft = parsed;
-                    } else {
+                    } else if (!serverDoc.isLocked) {
                         // Clean up identical, invalid, or corrupt draft storage entry.
                         await clearDraft();
                     }
@@ -587,8 +650,14 @@ export function createDocumentSession(
                     await takeTasks();
                     const pendingTasks = retainedPendingTasks.splice(0);
 
+                    const lockStateChanged =
+                        Boolean(snapshot.document?.isLocked) !==
+                            Boolean(serverDoc.isLocked) ||
+                        Boolean(snapshot.document?.locked) !==
+                            Boolean(serverDoc.locked);
                     if (
                         hadCachedDoc &&
+                        !lockStateChanged &&
                         serverDoc.version === cachedVersion &&
                         pendingTasks.length === 0 &&
                         offerDraft === snapshot.draft &&
@@ -618,19 +687,27 @@ export function createDocumentSession(
                     snapshot = {
                         ...snapshot,
                         document: serverDoc,
-                        title: userEditedSinceLoad
+                        title: userEditedSinceLoad && !serverDoc.locked && !force
                             ? snapshot.title
                             : serverDoc.title ?? "",
-                        body: userEditedSinceLoad
-                            ? snapshot.body
-                            : serverDoc.body,
+                        body: serverDoc.locked
+                            ? ""
+                            : (userEditedSinceLoad && !force
+                                ? snapshot.body
+                                : serverDoc.body),
                         loading: false,
                         error: null,
-                        saveStatus: userEditedSinceLoad ? "dirty" : "saved",
+                        saveStatus: userEditedSinceLoad && !serverDoc.locked &&
+                                !force
+                            ? "dirty"
+                            : "saved",
                         draft: offerDraft,
                     };
+                    if (force || serverDoc.locked) {
+                        userEditedSinceLoad = false;
+                    }
 
-                    if (pendingTasks.length > 0) {
+                    if (pendingTasks.length > 0 && !serverDoc.locked) {
                         const appliedServer = applyPendingTaskToggles(
                             snapshot.body,
                             pendingTasks,
@@ -695,7 +772,7 @@ export function createDocumentSession(
         },
 
         edit(change: { title?: string; body?: string }): void {
-            if (isDestroyed) return;
+            if (isDestroyed || isRedactedLocked()) return;
             const nextTitle = change.title ?? snapshot.title;
             const nextBody = change.body ?? snapshot.body;
             if (nextTitle === snapshot.title && nextBody === snapshot.body) {
@@ -810,6 +887,10 @@ export function createDocumentSession(
                     options.onDocumentUpdated?.(updated);
                     return true;
                 } catch (error) {
+                    if (error instanceof ApiError && error.code === 423) {
+                        enterLockedState();
+                        return false;
+                    }
                     const conflict = extractConflictDocument(error);
                     if (conflict !== null) {
                         snapshot = {
@@ -1094,6 +1175,10 @@ export function createDocumentSession(
                     await applyCleanDocument(restored);
                     return true;
                 } catch (err) {
+                    if (err instanceof ApiError && err.code === 423) {
+                        enterLockedState();
+                        return false;
+                    }
                     if (err instanceof ApiError && err.code === 409) {
                         snapshot = {
                             ...snapshot,

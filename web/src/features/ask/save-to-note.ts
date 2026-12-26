@@ -157,7 +157,7 @@ export async function fetchRecentNotes(
     const page = await api<DocumentPageDto>(
         `/api/documents?scope=recent&limit=${limit}`,
     );
-    return page.items;
+    return page.items.filter((item) => !item.isLocked);
 }
 
 export async function createNoteFromAiAnswer(params: {
