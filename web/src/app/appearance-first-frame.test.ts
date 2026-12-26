@@ -8,12 +8,14 @@ import {
     applyStyleAttributes,
     clearFirstFrameUser,
     compactWallpaperAccent,
+    type CoreFontPreloads,
     type FirstFrameUser,
     type FirstFrameWallpaperAccent,
     normalizeFirstFrameWallpaperAccent,
     readFirstFrame,
     readFirstFrameOwner,
     readFirstFrameUser,
+    resolveCoreFontPreloads,
     vividSecondaryForSeed,
     writeFirstFrame,
     writeFirstFrameOwner,
@@ -420,25 +422,23 @@ test("First frame user: allowlists display fields, rejects invalid payloads, and
     });
 
     // Invalid payloads are rejected.
-    for (
-        const invalid of [
-            "{",
-            "[]",
-            JSON.stringify({
-                id: "",
-                username: "bob",
-                displayName: "Bob",
-                role: "user",
-            }),
-            JSON.stringify({
-                id: "u",
-                username: "bob",
-                displayName: "Bob",
-                role: "owner",
-            }),
-            JSON.stringify({ id: "u", username: "bob", role: "user" }),
-        ]
-    ) {
+    for (const invalid of [
+        "{",
+        "[]",
+        JSON.stringify({
+            id: "",
+            username: "bob",
+            displayName: "Bob",
+            role: "user",
+        }),
+        JSON.stringify({
+            id: "u",
+            username: "bob",
+            displayName: "Bob",
+            role: "owner",
+        }),
+        JSON.stringify({ id: "u", username: "bob", role: "user" }),
+    ]) {
         storage.setItem("first-frame:user", invalid);
         assertEquals(readFirstFrameUser(storage), null);
     }
@@ -569,9 +569,9 @@ test("First frame: applyStoredFirstFrame writes theme-color matching pebble and 
         assertEquals(doc.documentElement.dataset.visualStyle, "pebble");
         assertEquals(doc.documentElement.dataset.visualOpaque, "true");
         assertEquals(
-            doc.querySelector('meta[name="theme-color"]')?.getAttribute(
-                "content",
-            ),
+            doc
+                .querySelector('meta[name="theme-color"]')
+                ?.getAttribute("content"),
             "#EFECE6",
         );
 
@@ -588,9 +588,9 @@ test("First frame: applyStoredFirstFrame writes theme-color matching pebble and 
         assertEquals(doc.documentElement.dataset.visualStyle, "retro");
         assertEquals(doc.documentElement.dataset.visualOpaque, "true");
         assertEquals(
-            doc.querySelector('meta[name="theme-color"]')?.getAttribute(
-                "content",
-            ),
+            doc
+                .querySelector('meta[name="theme-color"]')
+                ?.getAttribute("content"),
             "#07080A",
         );
     } finally {
@@ -603,5 +603,198 @@ test("First frame: applyStoredFirstFrame writes theme-color matching pebble and 
             configurable: true,
         });
         win.close();
+    }
+});
+
+test("First frame: resolveCoreFontPreloads and applyStoredFirstFrame inject style-scoped font preloads", () => {
+    const preloads: CoreFontPreloads = {
+        inter: "/assets/inter-core-11111111.woff2",
+        spaceGrotesk: "/assets/space-grotesk-core-22222222.woff2",
+        nunito: "/assets/nunito-core-33333333.woff2",
+        pixel: "/assets/searcher-pixel-core-44444444.woff2",
+        noto400: "/assets/noto-serif-sc-400-core-55555555.woff2",
+        noto600: "/assets/noto-serif-sc-600-core-66666666.woff2",
+        noto600CjkUi: "/assets/noto-serif-sc-600-cjk-ui-77777777.woff2",
+        retroFontsCss: "/assets/fonts-retro-88888888.css",
+    };
+
+    assertEquals(
+        resolveCoreFontPreloads(
+            { visualStyle: "standard" },
+            { highContrast: false },
+            "/",
+            preloads,
+        ),
+        [preloads.inter, preloads.noto400, preloads.noto600CjkUi],
+    );
+    assertEquals(
+        resolveCoreFontPreloads(
+            { visualStyle: "standard" },
+            { highContrast: false },
+            "/login",
+            preloads,
+        ),
+        [preloads.inter, preloads.noto600],
+    );
+    assertEquals(
+        resolveCoreFontPreloads(
+            { visualStyle: "standard" },
+            { highContrast: false },
+            "/register",
+            preloads,
+        ),
+        [preloads.inter, preloads.noto600],
+    );
+    assertEquals(
+        resolveCoreFontPreloads(
+            { visualStyle: "standard" },
+            { highContrast: false },
+            "/admin",
+            preloads,
+        ),
+        [preloads.inter],
+    );
+    assertEquals(
+        resolveCoreFontPreloads(
+            { visualStyle: "vivid" },
+            { highContrast: false },
+            "/",
+            preloads,
+        ),
+        [preloads.inter, preloads.spaceGrotesk],
+    );
+    assertEquals(
+        resolveCoreFontPreloads(
+            { visualStyle: "pebble" },
+            { highContrast: false },
+            "/",
+            preloads,
+        ),
+        [preloads.inter, preloads.nunito],
+    );
+    assertEquals(
+        resolveCoreFontPreloads(
+            { visualStyle: "pebble" },
+            { highContrast: true },
+            "/",
+            preloads,
+        ),
+        [preloads.inter],
+    );
+    assertEquals(
+        resolveCoreFontPreloads(
+            { visualStyle: "retro" },
+            { highContrast: false },
+            "/",
+            preloads,
+        ),
+        [preloads.pixel],
+    );
+
+    const win = new Window({ url: "http://localhost/" });
+    const prevStorage = globalThis.localStorage;
+    const prevMatchMedia = globalThis.matchMedia;
+    try {
+        const doc = win.document as unknown as Document;
+        const storage = new MemoryStorage();
+        Object.defineProperty(globalThis, "localStorage", {
+            value: storage,
+            configurable: true,
+        });
+        Object.defineProperty(globalThis, "matchMedia", {
+            value: () => ({ matches: false }),
+            configurable: true,
+        });
+        writeFirstFrameOwner(storage, null);
+        writeFirstFrame(storage, null, {
+            theme: "light",
+            accent: "blue",
+            shape: "rounded",
+            glassIntensity: "clear",
+            visualStyle: "retro",
+            tabIcon: "editorial",
+        });
+
+        applyStoredFirstFrame(doc, preloads);
+        applyStoredFirstFrame(doc, preloads); // idempotent: no duplicate links
+
+        const links = [
+            ...doc.head.querySelectorAll('link[rel="preload"][as="font"]'),
+        ];
+        assertEquals(links.length, 1);
+        assertEquals(links[0].getAttribute("href"), preloads.pixel);
+        assertEquals(links[0].getAttribute("type"), "font/woff2");
+        assert(links[0].hasAttribute("crossorigin"));
+
+        const retroSheets = [
+            ...doc.head.querySelectorAll(
+                'link[rel="stylesheet"][data-retro-fonts="true"]',
+            ),
+        ];
+        assertEquals(retroSheets.length, 1);
+        assertEquals(
+            retroSheets[0].getAttribute("href"),
+            preloads.retroFontsCss,
+        );
+        assert(retroSheets[0].hasAttribute("crossorigin"));
+    } finally {
+        Object.defineProperty(globalThis, "localStorage", {
+            value: prevStorage,
+            configurable: true,
+        });
+        Object.defineProperty(globalThis, "matchMedia", {
+            value: prevMatchMedia,
+            configurable: true,
+        });
+        win.close();
+    }
+
+    const stdWin = new Window({ url: "http://localhost/" });
+    try {
+        const doc = stdWin.document as unknown as Document;
+        const storage = new MemoryStorage();
+        Object.defineProperty(globalThis, "localStorage", {
+            value: storage,
+            configurable: true,
+        });
+        Object.defineProperty(globalThis, "matchMedia", {
+            value: () => ({ matches: false }),
+            configurable: true,
+        });
+        writeFirstFrameOwner(storage, null);
+        writeFirstFrame(storage, null, {
+            theme: "light",
+            accent: "blue",
+            shape: "rounded",
+            glassIntensity: "clear",
+            visualStyle: "standard",
+            tabIcon: "editorial",
+        });
+
+        applyStoredFirstFrame(doc, preloads);
+
+        const links = [
+            ...doc.head.querySelectorAll('link[rel="preload"][as="font"]'),
+        ];
+        assertEquals(
+            links.map((el) => el.getAttribute("href") ?? undefined),
+            [preloads.inter, preloads.noto400, preloads.noto600CjkUi],
+        );
+        assertEquals(
+            doc.head.querySelectorAll(
+                'link[rel="stylesheet"][data-retro-fonts="true"]',
+            ).length,
+            0,
+        );
+    } finally {
+        Object.defineProperty(globalThis, "localStorage", {
+            value: prevStorage,
+            configurable: true,
+        });
+        Object.defineProperty(globalThis, "matchMedia", {
+            value: prevMatchMedia,
+            configurable: true,
+        });
+        stdWin.close();
     }
 });

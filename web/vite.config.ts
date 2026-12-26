@@ -24,19 +24,22 @@ function bundleReportPlugin(): Plugin {
     return {
         name: "bundle-report",
         generateBundle(_options, bundle) {
-            const report: Record<string, {
-                file: string;
-                name?: string;
-                isEntry?: boolean;
-                isDynamicEntry?: boolean;
-                imports?: string[];
-                dynamicImports?: string[];
-                renderedLength: number;
-                modules: Array<{
-                    id: string;
+            const report: Record<
+                string,
+                {
+                    file: string;
+                    name?: string;
+                    isEntry?: boolean;
+                    isDynamicEntry?: boolean;
+                    imports?: string[];
+                    dynamicImports?: string[];
                     renderedLength: number;
-                }>;
-            }> = {};
+                    modules: Array<{
+                        id: string;
+                        renderedLength: number;
+                    }>;
+                }
+            > = {};
 
             for (const [_fileName, chunk] of Object.entries(bundle)) {
                 if (chunk.type === "chunk") {
@@ -50,16 +53,16 @@ function bundleReportPlugin(): Plugin {
                         renderedLength: chunk.code
                             ? Buffer.byteLength(chunk.code)
                             : 0,
-                        modules: Object.entries(chunk.modules).map((
-                            [id, mod],
-                        ) => ({
-                            id: id
-                                .replaceAll(`file://${rootPath}/`, "")
-                                .replaceAll(`file://${rootPath}`, "")
-                                .replaceAll(`${rootPath}/`, "")
-                                .replaceAll(rootPath, ""),
-                            renderedLength: mod.renderedLength,
-                        })),
+                        modules: Object.entries(chunk.modules).map(
+                            ([id, mod]) => ({
+                                id: id
+                                    .replaceAll(`file://${rootPath}/`, "")
+                                    .replaceAll(`file://${rootPath}`, "")
+                                    .replaceAll(`${rootPath}/`, "")
+                                    .replaceAll(rootPath, ""),
+                                renderedLength: mod.renderedLength,
+                            }),
+                        ),
                     };
                 }
             }
@@ -68,90 +71,6 @@ function bundleReportPlugin(): Plugin {
                 fileName: "bundle-report.json",
                 source: JSON.stringify(report, null, 2),
             });
-        },
-    };
-}
-
-/** A Fontsource `src` fallback entry for the legacy WOFF format. */
-const LEGACY_WOFF_SOURCE = /,\s*url\([^)]+\.woff\)\s*format\(['"]woff['"]\)/g;
-
-const INTER_LATIN_UNICODE_RANGE =
-    "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD";
-
-const INTER_LATIN_WGHT_BLOCK =
-    /@font-face\s*\{[^}]*inter-latin-wght-normal\.woff2[^}]*\}/;
-
-const SPACE_GROTESK_LATIN_WGHT_BLOCK =
-    /@font-face\s*\{[^}]*space-grotesk-latin-wght-normal\.woff2[^}]*\}/;
-
-const NUNITO_LATIN_WGHT_BLOCK =
-    /@font-face\s*\{[^}]*nunito-latin-wght-normal\.woff2[^}]*\}/;
-
-/**
- * Fontsource lists every slice as WOFF2 plus a WOFF fallback. Every browser
- * the app supports loads WOFF2, so the fallbacks would only add unused files
- * to dist; dropping them before url() resolution keeps them out of the build.
- * For Inter Variable, retain only the single Latin wght-normal slice with
- * normalized format('woff2'), unicode-range, and size-adjust so it pairs
- * seamlessly with system CJK fonts without baseline shift, CLS, or extra assets.
- */
-function woff2OnlyFontsPlugin(): Plugin {
-    return {
-        name: "woff2-only-fonts",
-        enforce: "pre",
-        transform(code, id) {
-            if (!/@fontsource(?:-variable)?\/[^/]+\/[^/?]+\.css(?:\?|$)/.test(id)) {
-                return;
-            }
-            let next = code.replace(LEGACY_WOFF_SOURCE, "");
-            if (/@fontsource-variable\/inter\/wght\.css(?:\?|$)/.test(id)) {
-                const match = next.match(INTER_LATIN_WGHT_BLOCK);
-                if (!match) {
-                    throw new Error(
-                        "Expected inter-latin-wght-normal @font-face block in @fontsource-variable/inter/wght.css",
-                    );
-                }
-                next = match[0]
-                    .replace(/format\(['"]woff2-variations['"]\)/g, "format('woff2')")
-                    .replace(/unicode-range:[^;]+;/, "")
-                    .replace(
-                        /\}/,
-                        `  size-adjust: 97%;\n  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
-                    );
-            } else if (
-                /@fontsource-variable\/space-grotesk\/wght\.css(?:\?|$)/.test(id)
-            ) {
-                const match = next.match(SPACE_GROTESK_LATIN_WGHT_BLOCK);
-                if (!match) {
-                    throw new Error(
-                        "Expected space-grotesk-latin-wght-normal @font-face block in @fontsource-variable/space-grotesk/wght.css",
-                    );
-                }
-                next = match[0]
-                    .replace(/format\(['"]woff2-variations['"]\)/g, "format('woff2')")
-                    .replace(/unicode-range:[^;]+;/, "")
-                    .replace(
-                        /\}/,
-                        `  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
-                    );
-            } else if (
-                /@fontsource-variable\/nunito\/wght\.css(?:\?|$)/.test(id)
-            ) {
-                const match = next.match(NUNITO_LATIN_WGHT_BLOCK);
-                if (!match) {
-                    throw new Error(
-                        "Expected nunito-latin-wght-normal @font-face block in @fontsource-variable/nunito/wght.css",
-                    );
-                }
-                next = match[0]
-                    .replace(/format\(['"]woff2-variations['"]\)/g, "format('woff2')")
-                    .replace(/unicode-range:[^;]+;/, "")
-                    .replace(
-                        /\}/,
-                        `  unicode-range: ${INTER_LATIN_UNICODE_RANGE};\n}`,
-                    );
-            }
-            return { code: next, map: null };
         },
     };
 }
@@ -243,7 +162,6 @@ export default defineConfig({
         react(),
         tailwindcss(),
         bundleReportPlugin(),
-        woff2OnlyFontsPlugin(),
         firstFramePlugin(),
         serviceWorkerPlugin(),
         precompressAssetsPlugin(),
@@ -252,6 +170,12 @@ export default defineConfig({
         outDir: "dist",
         emptyOutDir: true,
         manifest: "manifest.json",
+        // Keep all subsetted .woff2 files as cacheable standalone assets so small
+        // cores (e.g. searcher-pixel-core.woff2) are never base64-inlined into CSS.
+        assetsInlineLimit(filePath) {
+            if (filePath.endsWith(".woff2")) return false;
+            return undefined;
+        },
         target: ["chrome114", "edge114", "firefox125", "safari17"],
         rolldownOptions: {
             output: {
@@ -270,11 +194,14 @@ export default defineConfig({
                                 );
                                 let pkg: string;
                                 if (rest.startsWith(".deno/")) {
-                                    const denoRest = rest.slice(".deno/".length);
+                                    const denoRest = rest.slice(
+                                        ".deno/".length,
+                                    );
                                     const slashIdx = denoRest.indexOf("/");
-                                    pkg = slashIdx === -1
-                                        ? denoRest
-                                        : denoRest.slice(0, slashIdx);
+                                    pkg =
+                                        slashIdx === -1
+                                            ? denoRest
+                                            : denoRest.slice(0, slashIdx);
                                     if (
                                         pkg.startsWith("@") &&
                                         pkg.includes("+")
@@ -287,10 +214,11 @@ export default defineConfig({
                                     }
                                 } else {
                                     const parts = rest.split("/");
-                                    pkg = parts[0].startsWith("@") &&
-                                            parts.length >= 2
-                                        ? `${parts[0]}/${parts[1]}`
-                                        : parts[0];
+                                    pkg =
+                                        parts[0].startsWith("@") &&
+                                        parts.length >= 2
+                                            ? `${parts[0]}/${parts[1]}`
+                                            : parts[0];
                                 }
 
                                 if (
@@ -308,9 +236,7 @@ export default defineConfig({
                                 ) {
                                     return "assistant-vendor";
                                 }
-                                if (
-                                    pkg === "highlight.js"
-                                ) {
+                                if (pkg === "highlight.js") {
                                     return "syntax-highlight-vendor";
                                 }
                                 if (
@@ -355,7 +281,8 @@ export default defineConfig({
                                     pkg === "markdown-table" ||
                                     pkg === "longest-streak" ||
                                     pkg === "zwitch" ||
-                                    pkg === "decode-named-character-reference" ||
+                                    pkg ===
+                                        "decode-named-character-reference" ||
                                     pkg === "character-entities"
                                 ) {
                                     return "markdown-vendor";

@@ -76,11 +76,11 @@
     --danger-soft: rgb(143 20 34 / 0.10);
 
     /* Unified pixel typography:
-     * Fusion Pixel 12px Proportional SC across display, numeric, and body roles (exact 12px multiples). */
-    --font-retro-display: "Fusion Pixel 12px Proportional SC", var(--font-mono), var(--font-sans);
-    --font-retro-numeric: "Fusion Pixel 12px Proportional SC", var(--font-mono);
+     * Searcher Pixel 12px SC (OFL-renamed Fusion Pixel subset) across display, numeric, and body roles (exact 12px multiples). */
+    --font-retro-display: "Searcher Pixel 12px SC", var(--font-mono), var(--font-sans);
+    --font-retro-numeric: "Searcher Pixel 12px SC", var(--font-mono);
     --font-style-display: var(--font-retro-display);
-    --font-sans: "Fusion Pixel 12px Proportional SC", "Inter Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    --font-sans: "Searcher Pixel 12px SC", "Inter Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
     --font-body-size: 12px;
     --font-body-line-height: 22px;
     --font-metadata-size: 12px;
