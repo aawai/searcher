@@ -6,17 +6,9 @@ import { installFocusRecovery } from "./components/ui/focus-recovery.ts";
 import { installScrollActivity } from "./design-system/scroll-activity.ts";
 import "./features/home-layouts/home-layouts.css";
 import "./styles/global.css";
-// Self-hosted Noto Serif SC 600 for `--font-serif`: @font-face declarations only,
-// each unicode-range slice downloads when a registered serif role first uses it.
-import "@fontsource/noto-serif-sc/600.css";
-// Self-hosted Inter Variable Latin (single woff2, weight 100-900, unicode-range & size-adjust scoped in Vite).
-import "@fontsource-variable/inter/wght.css";
-// Self-hosted Space Grotesk Variable Latin for vivid display headings only (no preload; zero download in standard mode).
-import "@fontsource-variable/space-grotesk/wght.css";
-// Self-hosted Nunito Variable Latin for pebble display headings & numerals (no preload; zero download outside pebble).
-import "@fontsource-variable/nunito/wght.css";
-// Self-hosted Fusion Pixel 12px Proportional SC (single on-demand woff2; zero download outside retro).
-import "@fontsource/fusion-pixel-12px-proportional-sc/400.css";
+// Subsetted self-hosted web fonts generated manually by scripts/subset-fonts.py.
+// Keep `fonts.css` after `global.css` and before component stylesheets.
+import "./styles/fonts.css";
 import "./components/ui/primitives.css";
 import "./components/wallpaper/wallpaper.css";
 import "./components/searcher/search.css";

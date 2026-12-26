@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- 优化全站 Web 字体加载体积与首屏预加载（保持 `font-display: swap`、回退字体栈与 Inter `size-adjust: 97%` 不变，Vite 构建不引入字体处理）：
+  - 新增手动维护脚本 `scripts/subset-fonts.py`，将全部自托管字体子集化并拆分为核心（预加载）与按需扩展 `.woff2` 文件（输出提交至 `web/src/assets/fonts/`、`web/src/styles/fonts.css` 与 `web/src/styles/fonts-retro.css`），其中 `Fusion Pixel 12px Proportional SC` 子集按 SIL OFL 1.1 规范内部及 CSS 均重命名为 `Searcher Pixel 12px SC`。
+  - 在首帧内联脚本中按当前视觉风格与路由精确注入核心字体 `<link rel="preload">`，并将 `Searcher Pixel 12px SC` 的 `@font-face` 独立拆至仅 `retro` 模式下加载的 `fonts-retro.css`；全局 `web-*.css` 由 `675 KB` 降至 `660 KB` raw，各页面字体流量下降 `14%–92%`（游客首页 `−80.7%`，`retro` 首页/登录页 `−92.3%`）。
+  - 通过改造前后 2880×1800 像素对比验证：10/12 页面 0 像素差异，`vivid` 主题 2 页仅存在 `Space Grotesk` 静态 `700` 量化引起的 18–41 px 亚像素抗锯齿舍入（0 布局位移）。
+
 - 升级「鲜明撞色（`vivid`）」至 2.0（孔版双墨 × 瑞士现代主义精密工作台，零新增字体、零新 TSX 运行时分支、100% 实色零模糊）：
   - **暖纸子表面、对称三线表与孔版代码高亮**：统一浅色暖纸子表面温阶与深色炭黑子表面（`--surface-soft`、`--surface-titlebar`、`--surface-code-well`、`--surface-document-desk`/`paper`、`--apps-window-canvas`、`--surface-stage`、`--surface-chip` 与 `--muted`），对称校准浅/深 `--border-table-header`；新增 10 浅 + 10 深孔版 Risograph `--syntax-*` 色板（全 6 强调色 AA 达标）并同步 `wallpaper-accent.ts` 表面采样常量与高对比度重置。
   - **浅纯黑线宽分级、深三阶墨线与中性冷石墨块影**：浅色严守纯黑印刷墨 `#18181B` 并以线宽（`1px` / `1.5px` / `2px`）区分层级；深色改用三阶亮度墨线（`#7E8294` / `#C4C7D2` / `#F4F4F5`）配中性冷石墨硬影（`#3D414D` / hover `#474B57`）恢复暗室立体层次；窗口外框保持双 `1px` 不缩窄 `960px` 窗内宽。

@@ -1174,6 +1174,14 @@ export function AppState({ children }: { children: ReactNode }) {
         appearance.visualStyle,
     ]);
     useEffect(() => {
+        if (
+            appearance.visualStyle === "retro" &&
+            !document.querySelector('link[data-retro-fonts="true"]')
+        ) {
+            void import("../styles/fonts-retro.css");
+        }
+    }, [appearance.visualStyle]);
+    useEffect(() => {
         if (typeof globalThis.matchMedia !== "function") return;
         const media = globalThis.matchMedia("(prefers-color-scheme: dark)");
         const onChange = () => {

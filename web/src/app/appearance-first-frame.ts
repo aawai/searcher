@@ -14,10 +14,7 @@ import {
     type UserDto,
     type VisualStyle,
 } from "@shared/contracts.ts";
-import {
-    applyResolvedTheme,
-    resolveTheme,
-} from "../design-system/theme.ts";
+import { applyResolvedTheme, resolveTheme } from "../design-system/theme.ts";
 import type { WallpaperAccent } from "../design-system/wallpaper-accent.ts";
 import { syncThemeColor } from "../pwa/theme-color.ts";
 import { appearanceStorageKey } from "./appearance-sync.ts";
@@ -57,9 +54,10 @@ export type FirstFrameWallpaperAccent = {
  * 为壁纸派生的主墨选择避免撞色的鲜明撞色（vivid）辅墨：
  * 主色落在暖橙/琥珀/暖黄区间（25°–105°）时切至钴蓝，其余使用琥珀黄。
  */
-export function vividSecondaryForSeed(
-    seed: { readonly hue: number; readonly chroma: number },
-): readonly [string, string] {
+export function vividSecondaryForSeed(seed: {
+    readonly hue: number;
+    readonly chroma: number;
+}): readonly [string, string] {
     const hue = ((seed.hue % 360) + 360) % 360;
     if (seed.chroma > 0 && hue >= 25 && hue <= 105) {
         return ["#2563EB", "#FFFFFF"];
@@ -112,11 +110,13 @@ function snapshotKey(userId: string | null): string {
 
 function hexTuple(value: unknown, length: number): string[] | undefined {
     if (
-        !Array.isArray(value) || value.length !== length ||
-        !value.every((item) =>
-            typeof item === "string" && HEX_COLOR_RE.test(item)
+        !Array.isArray(value) ||
+        value.length !== length ||
+        !value.every(
+            (item) => typeof item === "string" && HEX_COLOR_RE.test(item),
         )
-    ) return undefined;
+    )
+        return undefined;
     return value.slice();
 }
 
@@ -149,37 +149,39 @@ export function compactWallpaperAccent(
     accent: WallpaperAccent | null,
 ): FirstFrameWallpaperAccent | null {
     if (!accent) return null;
-    return normalizeFirstFrameWallpaperAccent({
-        l: [
-            accent.light.accent,
-            accent.light.hover,
-            accent.light.active,
-            accent.light.foreground,
-            accent.light.masthead,
-        ],
-        d: [
-            accent.dark.accent,
-            accent.dark.hover,
-            accent.dark.active,
-            accent.dark.foreground,
-            accent.dark.masthead,
-        ],
-        hl: [
-            accent.highContrast.light.accent,
-            accent.highContrast.light.hover,
-            accent.highContrast.light.active,
-        ],
-        hd: [
-            accent.highContrast.dark.accent,
-            accent.highContrast.dark.hover,
-            accent.highContrast.dark.active,
-        ],
-        a: [
-            accent.darkTone.ambientPrimary,
-            accent.darkTone.ambientSecondary,
-        ],
-        vs: vividSecondaryForSeed(accent.seed),
-    }) ?? null;
+    return (
+        normalizeFirstFrameWallpaperAccent({
+            l: [
+                accent.light.accent,
+                accent.light.hover,
+                accent.light.active,
+                accent.light.foreground,
+                accent.light.masthead,
+            ],
+            d: [
+                accent.dark.accent,
+                accent.dark.hover,
+                accent.dark.active,
+                accent.dark.foreground,
+                accent.dark.masthead,
+            ],
+            hl: [
+                accent.highContrast.light.accent,
+                accent.highContrast.light.hover,
+                accent.highContrast.light.active,
+            ],
+            hd: [
+                accent.highContrast.dark.accent,
+                accent.highContrast.dark.hover,
+                accent.highContrast.dark.active,
+            ],
+            a: [
+                accent.darkTone.ambientPrimary,
+                accent.darkTone.ambientSecondary,
+            ],
+            vs: vividSecondaryForSeed(accent.seed),
+        }) ?? null
+    );
 }
 
 export function normalizeFirstFrame(
@@ -237,7 +239,7 @@ export function readFirstFrame(
     const saved = readJson(storage, snapshotKey(userId));
     return normalizeFirstFrame(
         saved && typeof saved === "object" && !Array.isArray(saved)
-            ? saved as Record<string, unknown>
+            ? (saved as Record<string, unknown>)
             : {},
         userId === null ? DEFAULT_GUEST_ACCENT : DEFAULT_ACCENT,
     );
@@ -262,12 +264,12 @@ export function writeFirstFrame(
     };
     if (appearance.wallpaperAccent === undefined) {
         const existing = readJson(storage, key);
-        const preserved = existing && typeof existing === "object" &&
-                !Array.isArray(existing)
-            ? normalizeFirstFrameWallpaperAccent(
-                (existing as Record<string, unknown>).wallpaperAccent,
-            )
-            : undefined;
+        const preserved =
+            existing && typeof existing === "object" && !Array.isArray(existing)
+                ? normalizeFirstFrameWallpaperAccent(
+                      (existing as Record<string, unknown>).wallpaperAccent,
+                  )
+                : undefined;
         if (preserved) payload.wallpaperAccent = preserved;
     } else if (appearance.wallpaperAccent !== null) {
         const normalized = normalizeFirstFrameWallpaperAccent(
@@ -310,11 +312,14 @@ function pickFirstFrameUser(raw: unknown): FirstFrameUser | null {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const r = raw as Record<string, unknown>;
     if (
-        typeof r.id !== "string" || !r.id ||
-        typeof r.username !== "string" || !r.username ||
+        typeof r.id !== "string" ||
+        !r.id ||
+        typeof r.username !== "string" ||
+        !r.username ||
         typeof r.displayName !== "string" ||
         (r.role !== "user" && r.role !== "admin")
-    ) return null;
+    )
+        return null;
     const out: FirstFrameUser = {
         id: r.id,
         username: r.username,
@@ -358,11 +363,7 @@ export function applyTheme(
 ): void {
     const resolved = resolveTheme(theme, prefersDark);
     applyResolvedTheme(root, resolved);
-    syncThemeColor(
-        root,
-        resolved,
-        visualStyle ? { visualStyle } : undefined,
-    );
+    syncThemeColor(root, resolved, visualStyle ? { visualStyle } : undefined);
 }
 
 export function applyStyleAttributes(
@@ -424,20 +425,129 @@ export function applyTabIcon(doc: Document, tabIcon: TabIcon): void {
     if (link) link.href = `/icons/favicon-${tabIcon}.svg`;
 }
 
+export interface CoreFontPreloads {
+    inter?: string;
+    spaceGrotesk?: string;
+    nunito?: string;
+    pixel?: string;
+    noto400?: string;
+    noto600?: string;
+    noto600CjkUi?: string;
+    retroFontsCss?: string;
+}
+
+/**
+ * Resolves the minimal core `.woff2` files to preload before CSS arrives,
+ * scoped to the stored visual style and initial route so inactive themes
+ * download zero extra font bytes.
+ */
+export function resolveCoreFontPreloads(
+    appearance: Pick<FirstFrameAppearance, "visualStyle">,
+    resolved: Pick<ReturnType<typeof resolveTheme>, "highContrast">,
+    pathname: string,
+    preloads: CoreFontPreloads,
+): string[] {
+    const style = normalizeVisualStyle(appearance.visualStyle);
+    const candidates: Array<string | undefined> = [];
+    if (style === "retro") {
+        candidates.push(preloads.pixel);
+    } else if (style === "vivid") {
+        candidates.push(preloads.inter, preloads.spaceGrotesk);
+    } else if (style === "pebble") {
+        candidates.push(preloads.inter);
+        if (!resolved.highContrast) {
+            candidates.push(preloads.nunito);
+        }
+    } else {
+        candidates.push(preloads.inter);
+        if (pathname === "/") {
+            candidates.push(preloads.noto400, preloads.noto600CjkUi);
+        } else if (pathname === "/login" || pathname === "/register") {
+            candidates.push(preloads.noto600);
+        }
+    }
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const url of candidates) {
+        if (url && !seen.has(url)) {
+            seen.add(url);
+            out.push(url);
+        }
+    }
+    return out;
+}
+
+export function injectCoreFontPreloads(
+    doc: Document,
+    urls: readonly string[],
+): void {
+    const head = doc.head;
+    if (!head) return;
+    for (const href of urls) {
+        if (
+            head.querySelector(`link[rel="preload"][as="font"][href="${href}"]`)
+        ) {
+            continue;
+        }
+        const link = doc.createElement("link");
+        link.rel = "preload";
+        link.as = "font";
+        link.type = "font/woff2";
+        link.crossOrigin = "";
+        link.href = href;
+        head.appendChild(link);
+    }
+}
+
+export function injectRetroFontsStylesheet(doc: Document, href: string): void {
+    const head = doc.head;
+    if (!head) return;
+    if (
+        head.querySelector(
+            `link[rel="stylesheet"][href="${href}"], link[data-retro-fonts="true"]`,
+        )
+    ) {
+        return;
+    }
+    const link = doc.createElement("link");
+    link.rel = "stylesheet";
+    link.crossOrigin = "";
+    link.dataset.retroFonts = "true";
+    link.href = href;
+    head.appendChild(link);
+}
+
 /** 首次绘制前按最近 owner 的快照呈现外观。 */
-export function applyStoredFirstFrame(doc: Document): void {
+export function applyStoredFirstFrame(
+    doc: Document,
+    preloads?: CoreFontPreloads,
+): void {
     const storage = firstFrameStorage();
     const appearance = readFirstFrame(storage, readFirstFrameOwner(storage));
     const root = doc.documentElement;
     applyStyleAttributes(root, appearance);
-    applyTheme(
-        root,
+    const resolved = resolveTheme(
         appearance.theme,
         matchMedia("(prefers-color-scheme: dark)").matches,
-        appearance.visualStyle,
     );
+    applyResolvedTheme(root, resolved);
+    syncThemeColor(root, resolved, { visualStyle: appearance.visualStyle });
     if (appearance.wallpaperAccent) {
         applyFirstFrameWallpaperAccent(root, appearance.wallpaperAccent);
     }
     applyTabIcon(doc, appearance.tabIcon);
+    if (preloads) {
+        const pathname =
+            doc.location?.pathname ?? globalThis.location?.pathname ?? "/";
+        injectCoreFontPreloads(
+            doc,
+            resolveCoreFontPreloads(appearance, resolved, pathname, preloads),
+        );
+        if (
+            normalizeVisualStyle(appearance.visualStyle) === "retro" &&
+            preloads.retroFontsCss
+        ) {
+            injectRetroFontsStylesheet(doc, preloads.retroFontsCss);
+        }
+    }
 }
