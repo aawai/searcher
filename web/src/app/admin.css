@@ -345,7 +345,7 @@
             font-variant-numeric: tabular-nums;
         }
         :is(.admin-kpi-label, .admin-brand-caption, .admin-panel-meta, .admin-activity-time) {
-            font-family: var(--font-retro-numeric);
+            font-family: var(--font-mono);
             font-variant-numeric: tabular-nums;
         }
         .admin-brand-emblem {

@@ -696,15 +696,15 @@ const STYLE_PROFILES: Readonly<Record<AccentVisualStyle, StyleProfile>> = {
             light: {
                 background: [0xf5, 0xf5, 0xf3],
                 surface: [0xff, 0xff, 0xff],
-                surfaceSoft: [0xf1, 0xf2, 0xf5],
-                extraSurfaces: [],
+                surfaceSoft: [0xf1, 0xf0, 0xeb],
+                extraSurfaces: [[0xf2, 0xf1, 0xec]],
                 softMix: 0.09,
             },
             dark: {
                 background: [0x0e, 0x0f, 0x13],
                 surface: [0x18, 0x1a, 0x22],
                 surfaceSoft: [0x23, 0x26, 0x32],
-                extraSurfaces: [],
+                extraSurfaces: [[0x11, 0x13, 0x19]],
                 softMix: 0.13,
             },
         },

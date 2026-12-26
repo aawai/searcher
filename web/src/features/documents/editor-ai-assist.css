@@ -70,6 +70,21 @@
 .editor-ai-assist__actions {
     border-top: var(--space-hairline) solid var(--border-subtle);
 }
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] {
+        .editor-ai-assist__panel {
+            border: var(--vivid-frame-l3);
+            border-radius: var(--radius);
+            box-shadow: var(--vivid-shadow-accent-lg);
+        }
+        :is(.editor-ai-assist__preview, .editor-ai-assist__structured-box) {
+            border: var(--vivid-frame-l1);
+        }
+        .editor-ai-assist__actions {
+            border-top: var(--vivid-frame-l1);
+        }
+    }
+}
 @media (forced-colors: active) {
     .editor-ai-assist__panel {
         border: 1px solid CanvasText;

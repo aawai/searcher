@@ -1100,7 +1100,7 @@ test("vivid light [data-ink-polarity=dark] keeps all 6 accents and neutrals read
         );
     }
 
-    // Dark canvas stationary block shadow (#282C38) stays neutral and perceptually distinct from #0E0F13.
+    // Dark canvas stationary block shadow (#3D414D) stays neutral graphite and perceptually distinct from #0E0F13.
     const darkTokens = cascadeVisualTheme("vivid", "dark", "rose");
     const canvasShadowMatch = (darkTokens.get("--vivid-canvas-shadow-md") ?? "")
         .match(/#([0-9a-fA-F]{6})/);
@@ -1119,6 +1119,39 @@ test("vivid light [data-ink-polarity=dark] keeps all 6 accents and neutrals read
             contrast(shadowRgb, bgRgb).toFixed(2)
         }:1 < 1.25:1`,
     );
+    const smShadowMatch = (darkTokens.get("--vivid-shadow-sm") ?? "").match(
+        /#([0-9a-fA-F]{6})/,
+    );
+    assert(smShadowMatch, "missing dark --vivid-shadow-sm hex");
+    const smShadowRgb = hex(`#${smShadowMatch![1]}`);
+    const surfaceRgb = resolveColorValue(darkTokens, "var(--surface)");
+    assert(
+        contrast(smShadowRgb, surfaceRgb) >= 1.5,
+        `dark --vivid-shadow-sm on --surface contrast ${
+            contrast(smShadowRgb, surfaceRgb).toFixed(2)
+        }:1 < 1.5:1`,
+    );
+    const quietBorder = resolveColorValue(
+        darkTokens,
+        "var(--vivid-ink-border-quiet)",
+    );
+    for (
+        const surfaceToken of [
+            "--background",
+            "--surface",
+            "--surface-l3",
+            "--surface-soft",
+        ] as const
+    ) {
+        const bg = resolveColorValue(darkTokens, `var(${surfaceToken})`);
+        const ratio = contrast(quietBorder, bg);
+        assert(
+            ratio >= WCAG_GRAPHIC,
+            `vivid dark --vivid-ink-border-quiet on ${surfaceToken} ${
+                ratio.toFixed(2)
+            }:1 < ${WCAG_GRAPHIC}`,
+        );
+    }
 });
 
 test("all visual styles keep rose accent perceptually distinct from --danger in light and dark schemes", () => {
@@ -1176,6 +1209,38 @@ test("anti-regression guardrails: wallpaper fallback ink-blue vs blue swatch and
                 dist.toFixed(3)
             } < ${ROSE_DANGER_OKLAB_MIN}`,
         );
+    }
+});
+
+test("vivid Risograph --syntax-* tokens meet WCAG AA on --surface-code-well across all static accents", () => {
+    const syntaxTokens = [
+        "--syntax-keyword",
+        "--syntax-title",
+        "--syntax-string",
+        "--syntax-number",
+        "--syntax-attr",
+        "--syntax-builtin",
+        "--syntax-meta",
+        "--syntax-comment",
+        "--syntax-addition",
+        "--syntax-deletion",
+    ] as const;
+    for (const scheme of SCHEMES) {
+        for (const preset of STATIC_PRESETS) {
+            const tokens = cascadeVisualTheme("vivid", scheme, preset);
+            const wellBg = resolveColorValue(
+                tokens,
+                "var(--surface-code-well)",
+            );
+            for (const token of syntaxTokens) {
+                const fg = resolveColorValue(tokens, `var(${token})`);
+                assertContrastAA(
+                    fg,
+                    wellBg,
+                    `vivid/${scheme}/${preset} ${token} on --surface-code-well`,
+                );
+            }
+        }
     }
 });
 

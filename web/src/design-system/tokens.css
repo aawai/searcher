@@ -64,7 +64,9 @@
     --retro-motion-press: var(--motion-fast);
     --retro-ease-step: var(--ease-standard);
     /* Vivid / Neo-Brutalist defaults (inactive in standard mode). */
+    --vivid-ink-border-quiet: var(--border);
     --vivid-ink-border: var(--border);
+    --vivid-ink-border-focus: var(--border-control);
     --vivid-shadow-sm: none;
     --vivid-shadow-md: none;
     --vivid-canvas-shadow-md: none;

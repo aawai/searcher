@@ -212,7 +212,13 @@
         }
         & .ill-registration {
             stroke: var(--vivid-ink-border);
-            stroke-opacity: 0.55;
+            stroke-opacity: 0.72;
+        }
+        & .ill-calligraphy {
+            stroke-opacity: 1;
+        }
+        & .ill-hatching {
+            opacity: 0.92;
         }
     }
     /* Pebble (柔光鹅卵石): warm soft-clay pastel illustration tint. */

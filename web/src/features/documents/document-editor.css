@@ -1069,7 +1069,8 @@
 @media (forced-colors: none) {
     /* Vivid Neo-Brutalist document editor chrome (orthogonal to high contrast). */
     [data-visual-style="vivid"] {
-        .document-title-input {
+        .document-title-input,
+        .document-continuous-editor .ProseMirror :is(h1, h2, h3) {
             font-family: var(--font-vivid-display);
             font-weight: 700;
             letter-spacing: -0.025em;
@@ -1086,10 +1087,10 @@
             color: var(--foreground);
         }
         .document-continuous-editor .document-code-block {
-            border: 2px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-sm);
+            border: var(--vivid-frame-l1);
+            box-shadow: none;
             & .document-code-block__header {
-                border-bottom: 1.5px solid var(--vivid-ink-border);
+                border-bottom: var(--vivid-frame-l1);
             }
             & .document-code-block__lang-select {
                 background: var(--vivid-secondary);

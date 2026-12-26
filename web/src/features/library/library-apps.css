@@ -83,8 +83,11 @@
 @media (forced-colors: none) {
     [data-visual-style="vivid"] {
         .library-apps-controls .search-field > .cn-input.search-field-input {
-            border: 1.5px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-sm);
+            border: 1.5px solid var(--vivid-ink-border-quiet);
+            box-shadow: none;
+            &:hover:not(:disabled, :focus-visible) {
+                border-color: var(--vivid-ink-border);
+            }
             &:focus-visible {
                 border-width: 2px;
                 border-color: var(--field-border-focus);

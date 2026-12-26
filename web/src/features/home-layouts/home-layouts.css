@@ -15,7 +15,7 @@
 .app-shell[data-home="true"][data-hero-occluded="true"] .hero:not(:focus-within) {
     opacity: 0.12;
 }
-[data-visual-style="pebble"]:not([data-contrast="more"]) .app-shell[data-home="true"][data-wallpaper-image="true"][data-hero-occluded="true"] .hero:not(:focus-within) {
+:is([data-visual-style="pebble"], [data-visual-style="vivid"]):not([data-contrast="more"]) .app-shell[data-home="true"][data-wallpaper-image="true"][data-hero-occluded="true"] .hero:not(:focus-within) {
     opacity: 0;
 }
 @media (max-width: 767px) {
