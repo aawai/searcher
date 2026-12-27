@@ -26,10 +26,12 @@
     --style-frame-l2: 1px solid var(--border);
     --style-frame-l3: 1px solid var(--border-control);
     --style-motion-press: var(--motion-fast);
-    /* Pebble (柔光鹅卵石 · Soft Clay) defaults (inactive outside pebble). */
+    /* Pebble 3.0 (温润素陶 · Honed Ceramic & Hearth Basalt) defaults (inactive outside pebble). */
     --pebble-ease-spring: var(--ease-standard);
     --pebble-motion-press: var(--motion-fast);
     --pebble-edge: transparent;
+    --pebble-control-rim: var(--border-control);
+    --pebble-shadow-card: none;
     --pebble-shadow-raised-sm: none;
     --pebble-shadow-raised-md: none;
     --pebble-shadow-raised-lg: none;

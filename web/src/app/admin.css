@@ -403,7 +403,7 @@
         }
         :is(.admin-sidebar-title, .admin-panel-title, .admin-kpi-value, .admin-kpi-dual-value) {
             font-family: var(--font-pebble-display);
-            font-weight: 800;
+            font-weight: 600;
             letter-spacing: -0.015em;
             font-variant-numeric: tabular-nums;
         }
@@ -411,8 +411,8 @@
         .admin-surface {
             background: var(--surface-solid);
             border: 0;
-            border-radius: 22px;
-            box-shadow: var(--pebble-shadow-raised-md);
+            border-radius: 20px;
+            box-shadow: var(--pebble-shadow-card);
         }
         .admin-surface-header {
             border-bottom: 1px solid var(--border-subtle);
@@ -422,7 +422,7 @@
             border-radius: var(--radius-pill);
             border: 0;
             background: var(--surface-soft);
-            box-shadow: var(--pebble-shadow-recessed);
+            box-shadow: inset 0 0 0 1px var(--border-subtle);
             font-variant-numeric: tabular-nums;
         }
     }

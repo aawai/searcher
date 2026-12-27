@@ -428,7 +428,6 @@ export function applyTabIcon(doc: Document, tabIcon: TabIcon): void {
 export interface CoreFontPreloads {
     inter?: string;
     spaceGrotesk?: string;
-    nunito?: string;
     pixel?: string;
     noto400?: string;
     noto600?: string;
@@ -443,7 +442,6 @@ export interface CoreFontPreloads {
  */
 export function resolveCoreFontPreloads(
     appearance: Pick<FirstFrameAppearance, "visualStyle">,
-    resolved: Pick<ReturnType<typeof resolveTheme>, "highContrast">,
     pathname: string,
     preloads: CoreFontPreloads,
 ): string[] {
@@ -453,12 +451,8 @@ export function resolveCoreFontPreloads(
         candidates.push(preloads.pixel);
     } else if (style === "vivid") {
         candidates.push(preloads.inter, preloads.spaceGrotesk);
-    } else if (style === "pebble") {
-        candidates.push(preloads.inter);
-        if (!resolved.highContrast) {
-            candidates.push(preloads.nunito);
-        }
     } else {
+        // Both standard and pebble 3.0 (A2 editorial serif) share Noto Serif SC preloads per route.
         candidates.push(preloads.inter);
         if (pathname === "/") {
             candidates.push(preloads.noto400, preloads.noto600CjkUi);
@@ -541,7 +535,7 @@ export function applyStoredFirstFrame(
             doc.location?.pathname ?? globalThis.location?.pathname ?? "/";
         injectCoreFontPreloads(
             doc,
-            resolveCoreFontPreloads(appearance, resolved, pathname, preloads),
+            resolveCoreFontPreloads(appearance, pathname, preloads),
         );
         if (
             normalizeVisualStyle(appearance.visualStyle) === "retro" &&

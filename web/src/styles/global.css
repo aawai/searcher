@@ -592,8 +592,8 @@
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .wordmark-small {
             font-family: var(--font-pebble-display);
-            font-weight: 800;
-            letter-spacing: -0.02em;
+            font-weight: 600;
+            letter-spacing: -0.015em;
         }
         .user-avatar-badge {
             box-shadow: var(--pebble-shadow-raised-sm);
@@ -612,14 +612,14 @@
                 margin-inline-start: 0;
                 padding-inline: 14px;
                 background-color: var(--surface-solid);
-                background-image: var(--pebble-surface-sheen);
+                background-image: none;
                 border-radius: var(--radius-pill);
                 box-shadow: var(--pebble-island-contact-shadow);
             }
             & .top-actions {
                 padding: 3px 5px;
                 background-color: var(--surface-solid);
-                background-image: var(--pebble-surface-sheen);
+                background-image: none;
                 border-radius: var(--radius-pill);
                 box-shadow: var(--pebble-island-contact-shadow);
             }

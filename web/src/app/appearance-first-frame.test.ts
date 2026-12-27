@@ -610,7 +610,6 @@ test("First frame: resolveCoreFontPreloads and applyStoredFirstFrame inject styl
     const preloads: CoreFontPreloads = {
         inter: "/assets/inter-core-11111111.woff2",
         spaceGrotesk: "/assets/space-grotesk-core-22222222.woff2",
-        nunito: "/assets/nunito-core-33333333.woff2",
         pixel: "/assets/searcher-pixel-core-44444444.woff2",
         noto400: "/assets/noto-serif-sc-400-core-55555555.woff2",
         noto600: "/assets/noto-serif-sc-600-core-66666666.woff2",
@@ -621,7 +620,6 @@ test("First frame: resolveCoreFontPreloads and applyStoredFirstFrame inject styl
     assertEquals(
         resolveCoreFontPreloads(
             { visualStyle: "standard" },
-            { highContrast: false },
             "/",
             preloads,
         ),
@@ -630,7 +628,6 @@ test("First frame: resolveCoreFontPreloads and applyStoredFirstFrame inject styl
     assertEquals(
         resolveCoreFontPreloads(
             { visualStyle: "standard" },
-            { highContrast: false },
             "/login",
             preloads,
         ),
@@ -639,7 +636,6 @@ test("First frame: resolveCoreFontPreloads and applyStoredFirstFrame inject styl
     assertEquals(
         resolveCoreFontPreloads(
             { visualStyle: "standard" },
-            { highContrast: false },
             "/register",
             preloads,
         ),
@@ -648,7 +644,6 @@ test("First frame: resolveCoreFontPreloads and applyStoredFirstFrame inject styl
     assertEquals(
         resolveCoreFontPreloads(
             { visualStyle: "standard" },
-            { highContrast: false },
             "/admin",
             preloads,
         ),
@@ -657,7 +652,6 @@ test("First frame: resolveCoreFontPreloads and applyStoredFirstFrame inject styl
     assertEquals(
         resolveCoreFontPreloads(
             { visualStyle: "vivid" },
-            { highContrast: false },
             "/",
             preloads,
         ),
@@ -666,25 +660,22 @@ test("First frame: resolveCoreFontPreloads and applyStoredFirstFrame inject styl
     assertEquals(
         resolveCoreFontPreloads(
             { visualStyle: "pebble" },
-            { highContrast: false },
             "/",
             preloads,
         ),
-        [preloads.inter, preloads.nunito],
+        [preloads.inter, preloads.noto400, preloads.noto600CjkUi],
     );
     assertEquals(
         resolveCoreFontPreloads(
             { visualStyle: "pebble" },
-            { highContrast: true },
-            "/",
+            "/login",
             preloads,
         ),
-        [preloads.inter],
+        [preloads.inter, preloads.noto600],
     );
     assertEquals(
         resolveCoreFontPreloads(
             { visualStyle: "retro" },
-            { highContrast: false },
             "/",
             preloads,
         ),
