@@ -113,8 +113,8 @@
     }
 }
 [data-visual-style="pebble"] .ask-codeblock__lang {
-    font-family: var(--font-pebble-display);
-    font-weight: 700;
+    font-family: var(--font-sans);
+    font-weight: 600;
     letter-spacing: 0.02em;
     font-variant-numeric: tabular-nums;
 }

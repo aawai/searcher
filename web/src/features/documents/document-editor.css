@@ -1104,17 +1104,17 @@
             }
         }
     }
-    /* Pebble (柔光鹅卵石): rounded Nunito headings (preserved in HC), calm paper surface (外饱内静), recessed soft-clay code wells. */
+    /* Pebble 3.0 (Honed Ceramic & Hearth Basalt): A2 editorial serif headings (600), quiet toolbar trays, rounded-cap quote bar. */
     [data-visual-style="pebble"] {
         .document-title-input,
         .document-continuous-editor .ProseMirror :is(h1, h2, h3) {
             font-family: var(--font-pebble-display);
-            font-weight: 800;
+            font-weight: 600;
             letter-spacing: -0.015em;
         }
     }
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
-        /* Modular pebble pill toolbar trays (fits 1 desktop row; preserves outer mobile padding for >= 44px touch targets). */
+        /* Quiet matte-porcelain pill toolbar trays (fits 1 desktop row; preserves outer mobile padding for >= 44px touch targets). */
         .document-editor-toolbar {
             gap: var(--space-1);
             & .document-editor-toolbar-divider {
@@ -1123,9 +1123,10 @@
             & .document-editor-toolbar-group {
                 gap: 2px;
                 padding: 2px;
+                border: 1px solid var(--border-subtle);
                 border-radius: var(--radius-pill);
-                background-color: var(--surface-soft);
-                box-shadow: var(--pebble-shadow-recessed);
+                background-color: var(--surface-titlebar);
+                box-shadow: none;
             }
             & :is([data-slot="button"], [data-slot="toolbar-button"]) {
                 border-radius: var(--radius-pill);
@@ -1137,11 +1138,21 @@
             }
         }
         .document-continuous-editor .ProseMirror blockquote {
-            border-left: 4px solid var(--pebble-accent-tint-strong);
-            border-radius: 0 14px 14px 0;
-            padding: var(--space-2) var(--space-4);
-            background: var(--surface-soft);
+            position: relative;
+            border-left: 0;
+            border-radius: 0;
+            padding: var(--space-1) 0 var(--space-1) var(--space-4);
+            background: transparent;
             color: var(--muted);
+            &::before {
+                content: "";
+                position: absolute;
+                inset-inline-start: 0;
+                inset-block: 3px;
+                width: 3px;
+                border-radius: var(--radius-pill);
+                background: var(--pebble-accent-tint-mid);
+            }
         }
         .document-continuous-editor .document-code-block {
             border: 0;
@@ -1151,8 +1162,8 @@
                 border-bottom: 1px solid var(--border-subtle);
             }
             & .document-code-block__lang-select {
-                font-family: var(--font-pebble-display);
-                font-weight: 700;
+                font-family: var(--font-sans);
+                font-weight: 600;
                 border-radius: var(--radius-pill);
                 font-variant-numeric: tabular-nums;
             }

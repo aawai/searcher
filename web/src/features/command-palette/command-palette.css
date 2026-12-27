@@ -160,7 +160,7 @@
         }
         .command-palette-panel {
             background: var(--surface-l3);
-            border-radius: 28px;
+            border-radius: 24px;
             border: 0;
             box-shadow: var(--pebble-shadow-raised-lg);
         }
@@ -168,8 +168,8 @@
             border-radius: 8px;
             border: 0;
             background: var(--surface-soft);
-            box-shadow: var(--shadow-kbd);
-            font-family: var(--font-pebble-display);
+            box-shadow: inset 0 0 0 1px var(--border-subtle);
+            font-family: var(--font-mono);
             font-variant-numeric: tabular-nums;
         }
         .command-palette-option {

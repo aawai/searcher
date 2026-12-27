@@ -714,12 +714,12 @@
             }
             &[data-fallback="true"] {
                 background-color: var(--surface-solid);
-                background-image: var(--pebble-surface-sheen);
+                background-image: none;
                 color: var(--foreground);
                 border: 0;
                 font-family: var(--font-pebble-display);
-                font-weight: 800;
-                box-shadow: var(--pebble-shadow-raised-sm);
+                font-weight: 600;
+                box-shadow: var(--pebble-shadow-card);
             }
             &[data-fallback="true"][data-variant="default"] {
                 font-size: 22px;
@@ -792,15 +792,23 @@
                 transform: none;
             }
         }
-        .launcher-action-glyph {
-            border: 0;
+        .launcher-action-glyph,
+        .launcher-grid--library .launcher-action-cell .launcher-action-glyph {
+            corner-shape: round;
+            border: 1.5px dashed
+                color-mix(in srgb, var(--pebble-control-rim) 72%, transparent);
             border-radius: var(--radius-launcher-icon);
             background: var(--surface-soft);
-            box-shadow: var(--pebble-shadow-recessed);
+            box-shadow: none;
             @supports (corner-shape: squircle) {
                 corner-shape: squircle;
             }
         }
+    }
+    [data-theme="dark"][data-visual-style="pebble"]:not([data-contrast="more"])
+        .webapp-glyph:not([data-fallback="true"]):not([data-dark-mono="true"])
+        img {
+        filter: brightness(0.92) contrast(0.98);
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px icon wells; dark-mono icons invert into dark graphite well. */
     [data-visual-style="retro"] {

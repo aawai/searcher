@@ -55,7 +55,7 @@
         }
     }
     [data-visual-style="pebble"] .trash-item-date {
-        font-family: var(--font-pebble-display);
+        font-family: var(--font-sans);
         font-variant-numeric: tabular-nums;
     }
     [data-visual-style="retro"] {

@@ -109,7 +109,7 @@
         }
         .library-apps-footer {
             border-top: 1px solid var(--border-subtle);
-            font-family: var(--font-pebble-display);
+            font-family: var(--font-sans);
             font-variant-numeric: tabular-nums;
         }
     }

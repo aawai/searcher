@@ -339,15 +339,26 @@
     }
     [data-visual-style="pebble"] .markdown :is(h1, h2, h3) {
         font-family: var(--font-pebble-display);
-        font-weight: 800;
+        font-weight: 600;
+        letter-spacing: -0.015em;
     }
     [data-visual-style="pebble"]:not([data-contrast="more"]) .markdown {
         blockquote {
-            border-left: 4px solid var(--pebble-accent-tint-strong);
-            border-radius: 0 14px 14px 0;
-            padding: var(--space-2) var(--space-4);
-            background: var(--surface-soft);
+            position: relative;
+            border-left: 0;
+            border-radius: 0;
+            padding: var(--space-1) 0 var(--space-1) var(--space-4);
+            background: transparent;
             color: var(--muted);
+            &::before {
+                content: "";
+                position: absolute;
+                inset-inline-start: 0;
+                inset-block: 3px;
+                width: 3px;
+                border-radius: var(--radius-pill);
+                background: var(--pebble-accent-tint-mid);
+            }
         }
         pre:not(.ask-codeblock__pre) {
             border: 0;

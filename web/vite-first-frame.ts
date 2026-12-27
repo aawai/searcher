@@ -10,7 +10,6 @@ const shared = fileURLToPath(new URL("../src/shared", import.meta.url));
 const CORE_FONT_PATTERNS = {
     inter: /^assets\/inter-core-[^/]+\.woff2$/,
     spaceGrotesk: /^assets\/space-grotesk-core-[^/]+\.woff2$/,
-    nunito: /^assets\/nunito-core-[^/]+\.woff2$/,
     pixel: /^assets\/searcher-pixel-core-[^/]+\.woff2$/,
     noto400: /^assets\/noto-serif-sc-400-core-[^/]+\.woff2$/,
     noto600: /^assets\/noto-serif-sc-600-core-[^/]+\.woff2$/,

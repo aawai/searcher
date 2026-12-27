@@ -67,10 +67,6 @@ SPACE_GROTESK_SRC = (
     REPO_ROOT
     / "node_modules/@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2"
 )
-NUNITO_SRC = (
-    REPO_ROOT
-    / "node_modules/@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2"
-)
 NOTO_400_LATIN_SRC = (
     REPO_ROOT
     / "node_modules/@fontsource/noto-serif-sc/files/noto-serif-sc-latin-400-normal.woff2"
@@ -121,7 +117,6 @@ KEEP_NAME_IDS = [0, 1, 2, 3, 4, 5, 6, 13, 14, 16, 17]
 
 INTER_FEATURES = ["kern", "tnum", "calt", "ccmp", "locl", "mark", "mkmk"]
 SPACE_GROTESK_FEATURES = ["kern", "tnum", "liga", "ccmp", "locl", "mark", "mkmk"]
-NUNITO_FEATURES = ["kern", "calt", "liga", "ccmp", "locl", "mark", "mkmk"]
 NOTO_FEATURES = ["kern", "palt", "liga", "ccmp", "locl"]
 
 RENAMED_PIXEL_FAMILY = "Searcher Pixel 12px SC"
@@ -767,61 +762,7 @@ def main() -> int:
         )
     )
 
-    # 3. Nunito Variable (keep native 200..1000 masters for 0 pixel diff)
-    nu_orig_sz = NUNITO_SRC.stat().st_size
-    nu_cps, _, _, _ = read_font_info(NUNITO_SRC)
-    nu_core = nu_cps & CORE_CODEPOINTS
-    nu_ext = nu_cps - nu_core
-    subset_font_to_woff2(
-        NUNITO_SRC,
-        OUT_FONTS_DIR / "nunito-core.woff2",
-        nu_core,
-        layout_features=NUNITO_FEATURES,
-    )
-    subset_font_to_woff2(
-        NUNITO_SRC,
-        OUT_FONTS_DIR / "nunito-ext.woff2",
-        nu_ext,
-        layout_features=NUNITO_FEATURES,
-    )
-    r_nc = record_generated(
-        records,
-        "nunito-core.woff2",
-        "Nunito Variable",
-        "200 1000",
-        nu_orig_sz,
-        NUNITO_FEATURES,
-        ["dnom", "frac", "numr"],
-    )
-    r_ne = record_generated(
-        records,
-        "nunito-ext.woff2",
-        "Nunito Variable",
-        "200 1000",
-        nu_orig_sz,
-        NUNITO_FEATURES,
-        ["dnom", "frac", "numr"],
-    )
-    css_blocks.append(
-        font_face_block(
-            comment="Nunito Variable — core (preloaded for pebble)",
-            family="Nunito Variable",
-            weight="200 1000",
-            src_url="../assets/fonts/nunito-core.woff2",
-            unicode_range=format_unicode_range(r_nc.cmap_cps),
-        )
-    )
-    css_blocks.append(
-        font_face_block(
-            comment="Nunito Variable — extended (on-demand)",
-            family="Nunito Variable",
-            weight="200 1000",
-            src_url="../assets/fonts/nunito-ext.woff2",
-            unicode_range=format_unicode_range(r_ne.cmap_cps),
-        )
-    )
-
-    # 4. Noto Serif SC 400 (HomeMasthead day number)
+    # 3. Noto Serif SC 400 (HomeMasthead day number)
     n4_orig_sz = NOTO_400_LATIN_SRC.stat().st_size
     n4_cps, _, _, _ = read_font_info(NOTO_400_LATIN_SRC)
     n4_core = n4_cps & CORE_CODEPOINTS
@@ -862,7 +803,7 @@ def main() -> int:
     )
     css_blocks.append(
         font_face_block(
-            comment="Noto Serif SC 400 — core (preloaded on / in standard)",
+            comment="Noto Serif SC 400 — core (preloaded on / in standard/pebble)",
             family="Noto Serif SC",
             weight="400",
             src_url="../assets/fonts/noto-serif-sc-400-core.woff2",
@@ -879,7 +820,7 @@ def main() -> int:
         )
     )
 
-    # 5. Noto Serif SC 600: core + ext (Latin-1 + Ext-A) + cjk-ui + lazy CJK slices
+    # 4. Noto Serif SC 600: core + ext (Latin-1 + Ext-A) + cjk-ui + lazy CJK slices
     n6_latin_sz = NOTO_600_LATIN_SRC.stat().st_size
     n6_latin_ext_sz = NOTO_600_LATIN_EXT_SRC.stat().st_size
     n6_latin_cps, _, _, _ = read_font_info(NOTO_600_LATIN_SRC)
@@ -959,7 +900,7 @@ def main() -> int:
     )
     css_blocks.append(
         font_face_block(
-            comment="Noto Serif SC 600 — core (preloaded on /login & /register in standard)",
+            comment="Noto Serif SC 600 — core (preloaded on /login & /register in standard/pebble)",
             family="Noto Serif SC",
             weight="600",
             src_url="../assets/fonts/noto-serif-sc-600-core.woff2",
@@ -977,7 +918,7 @@ def main() -> int:
     )
     css_blocks.append(
         font_face_block(
-            comment="Noto Serif SC 600 — static serif UI CJK (preloaded on / in standard)",
+            comment="Noto Serif SC 600 — static serif UI CJK (preloaded on / in standard/pebble)",
             family="Noto Serif SC",
             weight="600",
             src_url="../assets/fonts/noto-serif-sc-600-cjk-ui.woff2",
@@ -1003,7 +944,7 @@ def main() -> int:
             )
         )
 
-    # 6. Searcher Pixel 12px SC (subset & renamed from Fusion Pixel 12px Proportional SC)
+    # 5. Searcher Pixel 12px SC (subset & renamed from Fusion Pixel 12px Proportional SC)
     fp_orig_sz = FUSION_PIXEL_SRC.stat().st_size
     fp_cps, _, _, _ = read_font_info(FUSION_PIXEL_SRC)
     px_core = fp_cps & CORE_CODEPOINTS

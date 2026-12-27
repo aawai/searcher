@@ -132,11 +132,11 @@ test("appearance presets expose scheme-aware quadrant swatches", () => {
     assertEquals(vivid.subtitle, "硬边 · 双墨 · 复古印刷");
     assertEquals(pebble.subtitle, "琢石 · 温润 · 器物");
     assertEquals(pebble.swatches.light.canvas, "#EFECE6");
-    assertEquals(pebble.swatches.light.secondary, "#FBF9F5");
-    assertEquals(pebble.swatches.light.accent, "#A43E0E");
-    assertEquals(pebble.swatches.dark.canvas, "#191816");
-    assertEquals(pebble.swatches.dark.secondary, "#252320");
-    assertEquals(pebble.swatches.dark.accent, "#FFA16B");
+    assertEquals(pebble.swatches.light.secondary, "#FAF7F1");
+    assertEquals(pebble.swatches.light.accent, "#A44318");
+    assertEquals(pebble.swatches.dark.canvas, "#181614");
+    assertEquals(pebble.swatches.dark.secondary, "#22201D");
+    assertEquals(pebble.swatches.dark.accent, "#F2A072");
     assertEquals(retro.subtitle, "点阵 · 黑白 · 信号红");
     assertEquals(retro.swatches.light.canvas, "#F1F2F4");
     assertEquals(retro.swatches.light.secondary, "#FFFFFF");

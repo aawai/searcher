@@ -443,7 +443,7 @@
         &:has(input:focus-visible) {
             background-color: var(--surface-l3);
             outline: 0;
-            box-shadow: var(--pebble-shadow-raised-lg), 0 0 0 2.5px var(--pebble-selected-ring);
+            box-shadow: var(--pebble-shadow-raised-lg), 0 0 0 1.5px var(--pebble-selected-ring);
         }
         & .search-engine {
             border-radius: var(--radius-pill);
@@ -479,7 +479,7 @@
         box-shadow: var(--pebble-island-contact-shadow);
         &:focus-within,
         &:has(input:focus-visible) {
-            box-shadow: var(--pebble-island-contact-shadow), 0 0 0 2.5px var(--pebble-selected-ring);
+            box-shadow: var(--pebble-island-contact-shadow), 0 0 0 1.5px var(--pebble-selected-ring);
         }
     }
     [data-visual-style="pebble"]:not([data-contrast="more"]) .search-suggestions {

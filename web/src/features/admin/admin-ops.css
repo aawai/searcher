@@ -351,8 +351,8 @@
         .admin-ops-card {
             background: var(--surface-solid);
             border: 0;
-            border-radius: 22px;
-            box-shadow: var(--pebble-shadow-raised-md);
+            border-radius: 20px;
+            box-shadow: var(--pebble-shadow-card);
         }
         .admin-ops-card-head {
             border-bottom: 1px solid var(--border-subtle);
