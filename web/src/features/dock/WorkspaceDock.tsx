@@ -125,13 +125,15 @@ const BALL_Y_OPTIONS: ReadonlyArray<readonly [string, string]> = [
     ["1", "下"],
 ];
 
-function MenuIcon(
-    { icon: Icon, className = "icon-sm", strokeWidth }: {
-        icon: typeof Home;
-        className?: string;
-        strokeWidth?: number;
-    },
-) {
+function MenuIcon({
+    icon: Icon,
+    className = "icon-sm",
+    strokeWidth,
+}: {
+    icon: typeof Home;
+    className?: string;
+    strokeWidth?: number;
+}) {
     return (
         <Icon
             size="1em"
@@ -203,7 +205,9 @@ function useDockGroupOverflow(
     useLayoutEffect(() => {
         const group = ref.current;
         if (
-            !group || !enabled || itemCount === 0 ||
+            !group ||
+            !enabled ||
+            itemCount === 0 ||
             (vertical && !trackVertical)
         ) {
             if (group && !trackVertical) {
@@ -293,12 +297,14 @@ function DockMoveMenuItems({
 }
 
 function mayComeFromTouch(event: MouseEvent): boolean {
-    const capabilities = "sourceCapabilities" in event
-        ? event.sourceCapabilities
-        : null;
-    return !capabilities || typeof capabilities !== "object" ||
+    const capabilities =
+        "sourceCapabilities" in event ? event.sourceCapabilities : null;
+    return (
+        !capabilities ||
+        typeof capabilities !== "object" ||
         !("firesTouchEvents" in capabilities) ||
-        capabilities.firesTouchEvents !== false;
+        capabilities.firesTouchEvents !== false
+    );
 }
 
 type DockItem =
@@ -362,17 +368,18 @@ function DockSystemItem({
     onContextMenu: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
     const { label, icon, pixelIcon } = DOCK_SYSTEM_ITEMS[id];
-    const tooltipText = id === "ai" && aiDisabled
-        ? "AI（未配置模型）"
-        : windowStatus
-        ? `${label}（${
-            isActive
-                ? "当前窗口"
-                : windowStatus === "minimized"
-                ? "已最小化"
-                : "已打开"
-        }）`
-        : label;
+    const tooltipText =
+        id === "ai" && aiDisabled
+            ? "AI（未配置模型）"
+            : windowStatus
+              ? `${label}（${
+                    isActive
+                        ? "当前窗口"
+                        : windowStatus === "minimized"
+                          ? "已最小化"
+                          : "已打开"
+                }）`
+              : label;
     const className =
         "dock-item dock-item--system ui-focus-ring relative flex flex-col items-center justify-center p-0 border-0 bg-transparent cursor-pointer no-underline box-border w-[var(--dock-item-size)] h-[var(--dock-item-size)] min-w-[var(--dock-item-size)] min-h-[var(--dock-item-size)] rounded-[var(--shape-dock-inner-radius)]";
     const buttonProps: DockItemButtonProps = {
@@ -480,15 +487,13 @@ function DockAppItem({
     );
 }
 
-export function WorkspaceDock(
-    {
-        aiAvailable = true,
-        dndLoader = defaultDockDndLoader,
-    }: {
-        aiAvailable?: boolean;
-        dndLoader?: LazyChunkLoader<WorkspaceDockDndPrimitives>;
-    },
-): ReactNode {
+export function WorkspaceDock({
+    aiAvailable = true,
+    dndLoader = defaultDockDndLoader,
+}: {
+    aiAvailable?: boolean;
+    dndLoader?: LazyChunkLoader<WorkspaceDockDndPrimitives>;
+}): ReactNode {
     const { user, appearance } = useAppState();
     const location = useLocation();
     const navigate = useNavigate();
@@ -510,9 +515,8 @@ export function WorkspaceDock(
     const modalActive = useEscapeLayerActive("overlay");
     const [keyboardOpen, setKeyboardOpen] = useState(false);
     const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
-    const [optionsMenuAnchor, setOptionsMenuAnchor] = useState<
-        OptionsMenuAnchor
-    >(null);
+    const [optionsMenuAnchor, setOptionsMenuAnchor] =
+        useState<OptionsMenuAnchor>(null);
     const [isDraggingItem, setIsDraggingItem] = useState(false);
     const [appsOverflowing, setAppsOverflowing] = useState(false);
     const [systemOverflowing, setSystemOverflowing] = useState(false);
@@ -520,9 +524,10 @@ export function WorkspaceDock(
     const [ballMenuOpen, setBallMenuOpen] = useState(false);
     const [autoHidden, setAutoHidden] = useState(false);
     const [notesCapturePulse, setNotesCapturePulse] = useState(0);
-    const [loadedDnd, setLoadedDnd] = useState<
-        WorkspaceDockDndPrimitives | null
-    >(() => dndLoader.getCached());
+    const [loadedDnd, setLoadedDnd] =
+        useState<WorkspaceDockDndPrimitives | null>(() =>
+            dndLoader.getCached(),
+        );
     const [dndActive, setDndActive] = useState<boolean>(
         () => dndLoader.getCached() !== null,
     );
@@ -553,24 +558,28 @@ export function WorkspaceDock(
     const suppressTouchMouseRef = useRef(false);
     const touchMovedRef = useRef(false);
 
-    const isTouchCompatMouse = useCallback((event: Event | undefined): boolean => {
-        const release = touchReleaseRef.current;
-        return event instanceof MouseEvent &&
-            release !== null &&
-            Date.now() < touchContextDeadlineRef.current &&
-            mayComeFromTouch(event) &&
-            Math.hypot(
+    const isTouchCompatMouse = useCallback(
+        (event: Event | undefined): boolean => {
+            const release = touchReleaseRef.current;
+            return (
+                event instanceof MouseEvent &&
+                release !== null &&
+                Date.now() < touchContextDeadlineRef.current &&
+                mayComeFromTouch(event) &&
+                Math.hypot(
                     event.clientX - release.x,
                     event.clientY - release.y,
-                ) < TOUCH_TOLERANCE;
-    }, []);
+                ) < TOUCH_TOLERANCE
+            );
+        },
+        [],
+    );
 
     // The browser may synthesize mouse events on the menu backdrop after a touch drag.
     useEffect(() => {
         const suppressCompatibilityMouse = (event: MouseEvent) => {
-            if (
-                !suppressTouchMouseRef.current || !isTouchCompatMouse(event)
-            ) return;
+            if (!suppressTouchMouseRef.current || !isTouchCompatMouse(event))
+                return;
             event.preventDefault();
             event.stopImmediatePropagation();
             if (event.type === "click") suppressTouchMouseRef.current = false;
@@ -593,7 +602,7 @@ export function WorkspaceDock(
     const [isMobile, setIsMobile] = useState(() =>
         typeof globalThis.matchMedia !== "undefined"
             ? globalThis.matchMedia(MEDIA_QUERIES.belowMedium).matches
-            : false
+            : false,
     );
 
     useEffect(() => {
@@ -629,9 +638,10 @@ export function WorkspaceDock(
 
     // Mobile visualViewport keyboard detection
     useEffect(() => {
-        const vv = typeof globalThis.window !== "undefined"
-            ? globalThis.visualViewport
-            : null;
+        const vv =
+            typeof globalThis.window !== "undefined"
+                ? globalThis.visualViewport
+                : null;
         if (!vv) return;
         const checkKeyboard = () =>
             setKeyboardOpen(
@@ -649,11 +659,8 @@ export function WorkspaceDock(
     const { isHomePage, isAiPage, isDockRoute } = resolveDockRouteFlags(
         location.pathname,
     );
-    const isMounted = Boolean(user) &&
-        isDockRoute &&
-        !suppressed &&
-        !keyboardOpen &&
-        ready;
+    const isMounted =
+        Boolean(user) && isDockRoute && !suppressed && !keyboardOpen && ready;
 
     // The focused window, else the page the pathname shows.
     const activeSystemId: DockSystemId | null = useMemo(() => {
@@ -665,8 +672,11 @@ export function WorkspaceDock(
     const effectiveEdge: DockEdge = isMobile ? "bottom" : layout.edge;
     const isCollapsed = layout.collapsed;
     const effectiveAutoHide = !isMobile && layout.autoHide && !isCollapsed;
-    const keepDockRevealed = optionsMenuOpen || Boolean(itemMenu) ||
-        isDraggingItem || Boolean(error);
+    const keepDockRevealed =
+        optionsMenuOpen ||
+        Boolean(itemMenu) ||
+        isDraggingItem ||
+        Boolean(error);
     useEffect(() => {
         mountedRef.current = true;
         return () => {
@@ -728,19 +738,24 @@ export function WorkspaceDock(
 
     const canAutoHide = useCallback(
         () =>
-            effectiveAutoHide && !keepDockRevealed &&
-            !dockHoveredRef.current && !dockFocusedRef.current,
+            effectiveAutoHide &&
+            !keepDockRevealed &&
+            !dockHoveredRef.current &&
+            !dockFocusedRef.current,
         [effectiveAutoHide, keepDockRevealed],
     );
 
-    const scheduleHide = useCallback((delay = 320) => {
-        clearHideTimer();
-        if (!canAutoHide()) return;
-        hideTimerRef.current = setTimeout(() => {
-            hideTimerRef.current = null;
-            if (canAutoHide()) setAutoHidden(true);
-        }, delay);
-    }, [clearHideTimer, canAutoHide]);
+    const scheduleHide = useCallback(
+        (delay = 320) => {
+            clearHideTimer();
+            if (!canAutoHide()) return;
+            hideTimerRef.current = setTimeout(() => {
+                hideTimerRef.current = null;
+                if (canAutoHide()) setAutoHidden(true);
+            }, delay);
+        },
+        [clearHideTimer, canAutoHide],
+    );
 
     useEffect(() => {
         if (!effectiveAutoHide) {
@@ -804,9 +819,10 @@ export function WorkspaceDock(
 
     useEffect(() => {
         if (!itemMenu) return;
-        const available = itemMenu.kind === "system"
-            ? visibleSystemIds.includes(itemMenu.id)
-            : pinnedApps.some((app) => app.id === itemMenu.id);
+        const available =
+            itemMenu.kind === "system"
+                ? visibleSystemIds.includes(itemMenu.id)
+                : pinnedApps.some((app) => app.id === itemMenu.id);
         if (!isMounted || isCollapsed || !available) {
             setItemMenu(null);
         }
@@ -822,7 +838,9 @@ export function WorkspaceDock(
             if (systemGroup.style.flexShrink) systemGroup.style.flexShrink = "";
         };
         if (
-            !barPresence.mounted || !isMobile || vertical ||
+            !barPresence.mounted ||
+            !isMobile ||
+            vertical ||
             visibleSystemIds.length === 0
         ) {
             reset();
@@ -838,25 +856,28 @@ export function WorkspaceDock(
             const containerMax = parseFloat(
                 getComputedStyle(container).maxWidth,
             );
-            const maxBarWidth = Number.isFinite(containerMax) &&
-                    containerMax > 0
-                ? Math.floor(containerMax)
-                : Math.max(0, globalThis.innerWidth - 16);
+            const maxBarWidth =
+                Number.isFinite(containerMax) && containerMax > 0
+                    ? Math.floor(containerMax)
+                    : Math.max(0, globalThis.innerWidth - 16);
             const barStyle = getComputedStyle(bar);
-            const barPadding = (parseFloat(barStyle.paddingLeft) || 0) +
+            const barPadding =
+                (parseFloat(barStyle.paddingLeft) || 0) +
                 (parseFloat(barStyle.paddingRight) || 0);
-            const barGap = parseFloat(barStyle.columnGap) ||
-                parseFloat(barStyle.gap) || 0;
+            const barGap =
+                parseFloat(barStyle.columnGap) || parseFloat(barStyle.gap) || 0;
             let fixedChildrenWidth = 0;
             for (const child of bar.children) {
                 if (
-                    child === systemGroup || child === appsGroupRef.current ||
+                    child === systemGroup ||
+                    child === appsGroupRef.current ||
                     !(child instanceof HTMLElement)
                 ) {
                     continue;
                 }
                 const cs = getComputedStyle(child);
-                fixedChildrenWidth += child.offsetWidth +
+                fixedChildrenWidth +=
+                    child.offsetWidth +
                     (parseFloat(cs.marginLeft) || 0) +
                     (parseFloat(cs.marginRight) || 0);
             }
@@ -864,13 +885,12 @@ export function WorkspaceDock(
             const availableWidth = Math.floor(
                 maxBarWidth - barPadding - fixedChildrenWidth - totalGaps,
             );
-            const firstSys = systemGroup.querySelector<HTMLElement>(
-                ".dock-item--system",
-            );
+            const firstSys =
+                systemGroup.querySelector<HTMLElement>(".dock-item--system");
             const itemSize = firstSys?.offsetWidth || 44;
             const sysStyle = getComputedStyle(systemGroup);
-            const groupGap = parseFloat(sysStyle.columnGap) ||
-                parseFloat(sysStyle.gap) || 4;
+            const groupGap =
+                parseFloat(sysStyle.columnGap) || parseFloat(sysStyle.gap) || 4;
             const snapped = computeMobileSystemGroupWidth({
                 availableWidth,
                 systemCount: visibleSystemIds.length,
@@ -888,9 +908,10 @@ export function WorkspaceDock(
             }
         };
         syncSystemWidth();
-        const observer = typeof ResizeObserver !== "undefined"
-            ? new ResizeObserver(syncSystemWidth)
-            : null;
+        const observer =
+            typeof ResizeObserver !== "undefined"
+                ? new ResizeObserver(syncSystemWidth)
+                : null;
         observer?.observe(container);
         globalThis.addEventListener("resize", syncSystemWidth);
         return () => {
@@ -911,7 +932,9 @@ export function WorkspaceDock(
         itemCount: visibleSystemIds.length,
         vertical,
         trackVertical: false,
-        remountKey: dndActive,
+        remountKey: Boolean(
+            dndActive && loadedDnd && systemGroupEl?.isConnected,
+        ),
         onOverflowChange: setSystemOverflowing,
     });
     useDockGroupOverflow(appsGroupRef, {
@@ -919,7 +942,7 @@ export function WorkspaceDock(
         itemCount: pinnedApps.length,
         vertical,
         trackVertical: true,
-        remountKey: dndActive,
+        remountKey: Boolean(dndActive && loadedDnd && appsGroupEl?.isConnected),
         onOverflowChange: setAppsOverflowing,
     });
 
@@ -946,9 +969,12 @@ export function WorkspaceDock(
             targetLeft = group.scrollLeft + (elRect.right - groupRect.right);
         }
         if (targetLeft === null) return;
-        const reducedMotion = typeof globalThis.matchMedia !== "undefined" &&
+        const reducedMotion =
+            typeof globalThis.matchMedia !== "undefined" &&
             globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        const shouldSmooth = !reducedMotion && prevActive !== null &&
+        const shouldSmooth =
+            !reducedMotion &&
+            prevActive !== null &&
             prevActive !== activeSystemId;
         group.scrollTo({
             left: Math.max(0, targetLeft),
@@ -980,9 +1006,8 @@ export function WorkspaceDock(
             clear();
             return clear;
         }
-        const container = document.querySelector<HTMLElement>(
-            ".dock-container",
-        );
+        const container =
+            document.querySelector<HTMLElement>(".dock-container");
         if (!container) return clear;
         const measure = () => {
             const rect = effectiveAutoHide
@@ -990,16 +1015,17 @@ export function WorkspaceDock(
                 : container.getBoundingClientRect();
             const insets = rect
                 ? {
-                    top: rect.bottom,
-                    right: globalThis.innerWidth - rect.left,
-                    bottom: globalThis.innerHeight - rect.top,
-                    left: rect.right,
-                }
+                      top: rect.bottom,
+                      right: globalThis.innerWidth - rect.left,
+                      bottom: globalThis.innerHeight - rect.top,
+                      left: rect.right,
+                  }
                 : null;
             for (const edge of edges) {
-                const px = insets && edge === effectiveEdge
-                    ? Math.max(0, insets[edge])
-                    : 0;
+                const px =
+                    insets && edge === effectiveEdge
+                        ? Math.max(0, insets[edge])
+                        : 0;
                 root.style.setProperty(`--dock-inset-${edge}`, `${px}px`);
             }
             shell?.setAttribute("data-dock-edge", effectiveEdge);
@@ -1036,7 +1062,8 @@ export function WorkspaceDock(
                     keyboardOpen,
                     ready,
                 })
-            ) return;
+            )
+                return;
 
             // Guard: not editing inside form controls or contenteditable
             const activeEl = document.activeElement as HTMLElement | null;
@@ -1062,9 +1089,10 @@ export function WorkspaceDock(
                     "nav[aria-label='任务栏']",
                 );
                 if (dockNav) {
-                    const target = dockNav.querySelector<HTMLElement>(
-                        "[data-active='true']",
-                    ) ??
+                    const target =
+                        dockNav.querySelector<HTMLElement>(
+                            "[data-active='true']",
+                        ) ??
                         dockNav.querySelector<HTMLElement>(
                             "button, [tabindex='0']",
                         );
@@ -1088,13 +1116,16 @@ export function WorkspaceDock(
     ]);
 
     // Navigation handler
-    const handleSystemNavigate = useCallback((id: DockSystemId) => {
-        if (id === "home") {
-            windowManager?.showDesktop();
-        } else {
-            windowManager?.open(id);
-        }
-    }, [windowManager]);
+    const handleSystemNavigate = useCallback(
+        (id: DockSystemId) => {
+            if (id === "home") {
+                windowManager?.showDesktop();
+            } else {
+                windowManager?.open(id);
+            }
+        },
+        [windowManager],
+    );
 
     // App open handler
     const handleOpenApp = useCallback(
@@ -1114,7 +1145,8 @@ export function WorkspaceDock(
             touchActiveRef.current ||
             Date.now() < touchContextDeadlineRef.current ||
             ("pointerType" in native && native.pointerType === "touch")
-        ) return;
+        )
+            return;
         setItemMenu({ ...item, anchor: event.currentTarget, touch: false });
     };
 
@@ -1153,55 +1185,58 @@ export function WorkspaceDock(
         [visibleSystemIds, preferences.systemOrder, setSystemOrder],
     );
 
-    const handleDragEnd = useCallback((detail: DockDragEndDetail) => {
-        const activeItem = parseDockSortableId(detail.activeId);
-        const isTouch = detail.activatorEventType === "touchstart";
-        if (isTouch) suppressTouchMouseRef.current = true;
-        if (
-            isTouch &&
-            !multipleTouchRef.current &&
-            !touchMovedRef.current &&
-            Math.hypot(detail.delta.x, detail.delta.y) < TOUCH_TOLERANCE
-        ) {
-            const target = detail.activatorEventTarget;
-            const anchor = target instanceof Element
-                ? target.closest("button")
-                : null;
-            if (anchor && activeItem) {
-                setItemMenu({ ...activeItem, anchor, touch: true });
+    const handleDragEnd = useCallback(
+        (detail: DockDragEndDetail) => {
+            const activeItem = parseDockSortableId(detail.activeId);
+            const isTouch = detail.activatorEventType === "touchstart";
+            if (isTouch) suppressTouchMouseRef.current = true;
+            if (
+                isTouch &&
+                !multipleTouchRef.current &&
+                !touchMovedRef.current &&
+                Math.hypot(detail.delta.x, detail.delta.y) < TOUCH_TOLERANCE
+            ) {
+                const target = detail.activatorEventTarget;
+                const anchor =
+                    target instanceof Element ? target.closest("button") : null;
+                if (anchor && activeItem) {
+                    setItemMenu({ ...activeItem, anchor, touch: true });
+                }
+                return;
             }
-            return;
-        }
-        if (
-            (isTouch && multipleTouchRef.current) ||
-            !detail.overId ||
-            detail.activeId === detail.overId ||
-            !activeItem
-        ) return;
-        const overItem = parseDockSortableId(detail.overId);
-        if (!overItem || overItem.kind !== activeItem.kind) return;
+            if (
+                (isTouch && multipleTouchRef.current) ||
+                !detail.overId ||
+                detail.activeId === detail.overId ||
+                !activeItem
+            )
+                return;
+            const overItem = parseDockSortableId(detail.overId);
+            if (!overItem || overItem.kind !== activeItem.kind) return;
 
-        if (activeItem.kind === "system" && overItem.kind === "system") {
-            reorderInOrder(
-                preferences.systemOrder,
-                activeItem.id,
-                overItem.id,
-                setSystemOrder,
-            );
-        } else if (activeItem.kind === "app" && overItem.kind === "app") {
-            reorderInOrder(
-                preferences.appIds,
-                activeItem.id,
-                overItem.id,
-                setAppOrder,
-            );
-        }
-    }, [
-        preferences.systemOrder,
-        preferences.appIds,
-        setSystemOrder,
-        setAppOrder,
-    ]);
+            if (activeItem.kind === "system" && overItem.kind === "system") {
+                reorderInOrder(
+                    preferences.systemOrder,
+                    activeItem.id,
+                    overItem.id,
+                    setSystemOrder,
+                );
+            } else if (activeItem.kind === "app" && overItem.kind === "app") {
+                reorderInOrder(
+                    preferences.appIds,
+                    activeItem.id,
+                    overItem.id,
+                    setAppOrder,
+                );
+            }
+        },
+        [
+            preferences.systemOrder,
+            preferences.appIds,
+            setSystemOrder,
+            setAppOrder,
+        ],
+    );
 
     const handleDndStart = useCallback(() => {
         touchMovedRef.current = false;
@@ -1218,30 +1253,29 @@ export function WorkspaceDock(
         setIsDraggingItem(false);
     }, []);
 
-    const handleDndEnd = useCallback((detail: DockDragEndDetail) => {
-        setIsDraggingItem(false);
-        handleDragEnd(detail);
-    }, [handleDragEnd]);
+    const handleDndEnd = useCallback(
+        (detail: DockDragEndDetail) => {
+            setIsDraggingItem(false);
+            handleDragEnd(detail);
+        },
+        [handleDragEnd],
+    );
 
     // Collapsed floating ball real-time drag state
-    const [ballDragState, setBallDragState] = useState<
-        {
-            isDragging: boolean;
-            currentX: number;
-            currentY: number;
-        } | null
-    >(null);
+    const [ballDragState, setBallDragState] = useState<{
+        isDragging: boolean;
+        currentX: number;
+        currentY: number;
+    } | null>(null);
 
-    const ballDragRef = useRef<
-        {
-            startX: number;
-            startY: number;
-            pointerId: number;
-            dragged: boolean;
-            startedAt: number;
-            touch: boolean;
-        } | null
-    >(null);
+    const ballDragRef = useRef<{
+        startX: number;
+        startY: number;
+        pointerId: number;
+        dragged: boolean;
+        startedAt: number;
+        touch: boolean;
+    } | null>(null);
     const ballJustDraggedRef = useRef(false);
 
     const handleBallPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -1282,7 +1316,8 @@ export function WorkspaceDock(
             // ignore if capture was lost
         }
         const wasDragging = ballDragRef.current.dragged;
-        const held = ballDragRef.current.touch &&
+        const held =
+            ballDragRef.current.touch &&
             Date.now() - ballDragRef.current.startedAt >= TOUCH_HOLD_MS &&
             !wasDragging;
         ballJustDraggedRef.current = wasDragging || held;
@@ -1290,8 +1325,8 @@ export function WorkspaceDock(
         setBallDragState(null);
         if (held) {
             touchReleaseRef.current = { x: e.clientX, y: e.clientY };
-            touchContextDeadlineRef.current = Date.now() +
-                COMPAT_MOUSE_WINDOW_MS;
+            touchContextDeadlineRef.current =
+                Date.now() + COMPAT_MOUSE_WINDOW_MS;
             suppressTouchMouseRef.current = true;
             setBallMenuOpen(true);
             return;
@@ -1301,9 +1336,8 @@ export function WorkspaceDock(
         // then land on whatever lies beneath (e.g. a home note).
         if (!wasDragging) return;
 
-        const side: DockBallSide = e.clientX < globalThis.innerWidth / 2
-            ? "left"
-            : "right";
+        const side: DockBallSide =
+            e.clientX < globalThis.innerWidth / 2 ? "left" : "right";
         const ballSize = e.currentTarget.offsetHeight || 44;
         const computed = globalThis.getComputedStyle(e.currentTarget);
         const cssPx = (prop: string, fallback: number) =>
@@ -1314,8 +1348,8 @@ export function WorkspaceDock(
             globalThis.innerHeight -
                 cssPx("--dock-ball-inset-bottom", ballSize + 12),
         );
-        const normalizedY = (e.clientY - ballSize / 2 - minTop) /
-            (maxTop - minTop);
+        const normalizedY =
+            (e.clientY - ballSize / 2 - minTop) / (maxTop - minTop);
         setLayout({
             ballSide: side,
             ballY: Math.max(0, Math.min(1, normalizedY)),
@@ -1336,15 +1370,16 @@ export function WorkspaceDock(
             return;
         }
         const y = layout.ballY ?? 0.5;
-        const next = e.key === "ArrowLeft"
-            ? { ballSide: "left" as const }
-            : e.key === "ArrowRight"
-            ? { ballSide: "right" as const }
-            : e.key === "ArrowUp"
-            ? { ballY: Math.max(0, y - BALL_KEY_STEP) }
-            : e.key === "ArrowDown"
-            ? { ballY: Math.min(1, y + BALL_KEY_STEP) }
-            : null;
+        const next =
+            e.key === "ArrowLeft"
+                ? { ballSide: "left" as const }
+                : e.key === "ArrowRight"
+                  ? { ballSide: "right" as const }
+                  : e.key === "ArrowUp"
+                    ? { ballY: Math.max(0, y - BALL_KEY_STEP) }
+                    : e.key === "ArrowDown"
+                      ? { ballY: Math.min(1, y + BALL_KEY_STEP) }
+                      : null;
         if (!next) return;
         e.preventDefault();
         setLayout(next);
@@ -1365,7 +1400,8 @@ export function WorkspaceDock(
     }, [barPresence.mounted, loadedDnd, requestDockDnd]);
 
     const swapBlockedRef = useRef(false);
-    swapBlockedRef.current = !barPresence.mounted ||
+    swapBlockedRef.current =
+        !barPresence.mounted ||
         barPresence.ending ||
         itemMenu !== null ||
         optionsMenuOpen ||
@@ -1378,7 +1414,8 @@ export function WorkspaceDock(
             dndActiveRef.current ||
             swapBlockedRef.current ||
             touchActiveRef.current
-        ) return;
+        )
+            return;
         pendingFocusTargetRef.current = captureDockFocusTarget(
             barPresence.ref.current,
             document.activeElement,
@@ -1423,41 +1460,49 @@ export function WorkspaceDock(
     const topRatio = Math.max(0, Math.min(1, layout.ballY ?? 0.5));
     const ballStyle: CSSProperties = ballDragState?.isDragging
         ? {
-            left:
-                `calc(${ballDragState.currentX}px - var(--dock-ball-size) / 2)`,
-            top: `calc(${ballDragState.currentY}px - var(--dock-ball-size) / 2)`,
-        }
+              left: `calc(${ballDragState.currentX}px - var(--dock-ball-size) / 2)`,
+              top: `calc(${ballDragState.currentY}px - var(--dock-ball-size) / 2)`,
+          }
         : {
-            top: `calc(var(--dock-ball-inset-top) + (100dvh - var(--dock-ball-inset-top) - var(--dock-ball-inset-bottom)) * ${topRatio})`,
-        };
+              top: `calc(var(--dock-ball-inset-top) + (100dvh - var(--dock-ball-inset-top) - var(--dock-ball-inset-bottom)) * ${topRatio})`,
+          };
 
     const activeDnd = dndActive && loadedDnd ? loadedDnd : null;
     const SortableGroup = activeDnd?.SortableGroup ?? null;
     const SortableItem = activeDnd?.SortableItem ?? null;
     const DndWrapper = activeDnd?.DndWrapper ?? null;
     const useSystemPortal = Boolean(
-        DndWrapper && SortableGroup && systemGroupEl &&
-            visibleSystemIds.length > 0,
+        DndWrapper &&
+        SortableGroup &&
+        systemGroupEl?.isConnected &&
+        visibleSystemIds.length > 0,
     );
     const useAppsPortal = Boolean(
-        DndWrapper && SortableGroup && appsGroupEl && pinnedApps.length > 0,
+        DndWrapper &&
+        SortableGroup &&
+        appsGroupEl?.isConnected &&
+        pinnedApps.length > 0,
     );
-    const menuApp = itemMenu?.kind === "app"
-        ? pinnedApps.find((app) => app.id === itemMenu.id)
-        : undefined;
-    const menuLabel = itemMenu?.kind === "system"
-        ? DOCK_SYSTEM_ITEMS[itemMenu.id].label
-        : menuApp?.name;
-    const menuIndex = itemMenu?.kind === "system"
-        ? visibleSystemIds.indexOf(itemMenu.id)
-        : pinnedApps.findIndex((app) => app.id === itemMenu?.id);
-    const menuCount = itemMenu?.kind === "system"
-        ? visibleSystemIds.length
-        : pinnedApps.length;
+    const menuApp =
+        itemMenu?.kind === "app"
+            ? pinnedApps.find((app) => app.id === itemMenu.id)
+            : undefined;
+    const menuLabel =
+        itemMenu?.kind === "system"
+            ? DOCK_SYSTEM_ITEMS[itemMenu.id].label
+            : menuApp?.name;
+    const menuIndex =
+        itemMenu?.kind === "system"
+            ? visibleSystemIds.indexOf(itemMenu.id)
+            : pinnedApps.findIndex((app) => app.id === itemMenu?.id);
+    const menuCount =
+        itemMenu?.kind === "system"
+            ? visibleSystemIds.length
+            : pinnedApps.length;
     const menuSide = OPPOSITE_SIDE[effectiveEdge];
     const activeEdgeOption =
         DOCK_EDGE_OPTIONS.find((item) => item.edge === layout.edge) ??
-            DOCK_EDGE_OPTIONS[0];
+        DOCK_EDGE_OPTIONS[0];
     const moveMenuItem = (delta: -1 | 1) => {
         if (!itemMenu) return;
         if (itemMenu.kind === "system") handleMoveSystem(itemMenu.id, delta);
@@ -1488,7 +1533,8 @@ export function WorkspaceDock(
                 if (
                     ballDragRef.current?.touch ||
                     Date.now() < touchContextDeadlineRef.current
-                ) return;
+                )
+                    return;
                 setBallMenuOpen(true);
             }}
             onClick={() => {
@@ -1544,7 +1590,8 @@ export function WorkspaceDock(
                     aria-label="纵向位置"
                     value={String(layout.ballY ?? 0.5)}
                     onValueChange={(value) =>
-                        setLayout({ ballY: Number(value) })}
+                        setLayout({ ballY: Number(value) })
+                    }
                 >
                     {BALL_Y_OPTIONS.map(([value, label]) => (
                         <DropdownMenuRadioItem
@@ -1561,27 +1608,31 @@ export function WorkspaceDock(
         </DropdownMenu>
     );
 
-    const notesCapturePhase: "a" | "b" | undefined = notesCapturePulse === 0
-        ? undefined
-        : notesCapturePulse % 2 === 1
-        ? "a"
-        : "b";
+    const notesCapturePhase: "a" | "b" | undefined =
+        notesCapturePulse === 0
+            ? undefined
+            : notesCapturePulse % 2 === 1
+              ? "a"
+              : "b";
 
     const systemItemNodes = visibleSystemIds.map((id) => (
         <DockSystemItem
             key={id}
             id={id}
             isActive={activeSystemId === id}
-            windowStatus={id !== "home"
-                ? windowManager?.windows.find((w) => w.id === id)?.status
-                : undefined}
+            windowStatus={
+                id !== "home"
+                    ? windowManager?.windows.find((w) => w.id === id)?.status
+                    : undefined
+            }
             aiDisabled={id === "ai" && !aiAvailable}
             tooltipSide={menuSide}
             capturePulse={id === "notes" ? notesCapturePhase : undefined}
             SortableItem={SortableItem}
             onClick={() => handleSystemNavigate(id)}
             onContextMenu={(event) =>
-                openItemContextMenu(event, { kind: "system", id })}
+                openItemContextMenu(event, { kind: "system", id })
+            }
         />
     ));
 
@@ -1607,7 +1658,8 @@ export function WorkspaceDock(
                 openItemContextMenu(event, {
                     kind: "app",
                     id: app.id,
-                })}
+                })
+            }
         />
     ));
 
@@ -1618,16 +1670,16 @@ export function WorkspaceDock(
                 vertical
                     ? "flex-col min-w-0 shrink overflow-x-hidden overflow-y-auto max-h-[min(45vh,400px)] max-w-none"
                     : effectiveEdge === "top"
-                    ? "flex-row flex-[0_1_auto] min-w-[var(--dock-item-size)] overflow-x-auto overflow-y-hidden max-w-[min(52vw,480px)]"
-                    : "flex-row min-w-0 shrink overflow-x-auto overflow-y-hidden max-w-[min(52vw,480px)]"
+                      ? "flex-row flex-[0_1_auto] min-w-[var(--dock-item-size)] overflow-x-auto overflow-y-hidden max-w-[min(52vw,480px)]"
+                      : "flex-row min-w-0 shrink overflow-x-auto overflow-y-hidden max-w-[min(52vw,480px)]"
             }`}
         >
             {!useAppsPortal && appItemNodes}
         </div>
     );
 
-    const isEmptyDock = visibleSystemIds.length === 0 &&
-        pinnedApps.length === 0;
+    const isEmptyDock =
+        visibleSystemIds.length === 0 && pinnedApps.length === 0;
     const hasDivider = visibleSystemIds.length > 0 && pinnedApps.length > 0;
 
     const handleBarContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
@@ -1639,7 +1691,8 @@ export function WorkspaceDock(
             touchActiveRef.current ||
             Date.now() < touchContextDeadlineRef.current ||
             ("pointerType" in native && native.pointerType === "touch")
-        ) return;
+        )
+            return;
         setItemMenu(null);
         setOptionsMenuAnchor({ x: event.clientX, y: event.clientY });
         setOptionsMenuOpen(true);
@@ -1654,9 +1707,9 @@ export function WorkspaceDock(
             }`}
             data-edge={effectiveEdge}
             data-auto-hide={effectiveAutoHide ? "true" : undefined}
-            data-auto-hidden={effectiveAutoHide && autoHidden
-                ? "true"
-                : undefined}
+            data-auto-hidden={
+                effectiveAutoHide && autoHidden ? "true" : undefined
+            }
             data-modal-active={modalActive ? "true" : undefined}
             aria-hidden={modalActive ? "true" : undefined}
             inert={barPresence.ending || undefined}
@@ -1678,7 +1731,8 @@ export function WorkspaceDock(
                 if (
                     event.relatedTarget instanceof Node &&
                     event.currentTarget.contains(event.relatedTarget)
-                ) return;
+                )
+                    return;
                 dockFocusedRef.current = false;
                 if (effectiveAutoHide) scheduleHide();
             }}
@@ -1696,16 +1750,16 @@ export function WorkspaceDock(
                 touchReleaseRef.current = touch
                     ? { x: touch.clientX, y: touch.clientY }
                     : null;
-                touchContextDeadlineRef.current = Date.now() +
-                    COMPAT_MOUSE_WINDOW_MS;
+                touchContextDeadlineRef.current =
+                    Date.now() + COMPAT_MOUSE_WINDOW_MS;
                 if (event.touches.length === 0) {
                     scheduleDndSwapAfterTouch();
                 }
             }}
             onTouchCancelCapture={() => {
                 touchActiveRef.current = false;
-                touchContextDeadlineRef.current = Date.now() +
-                    COMPAT_MOUSE_WINDOW_MS;
+                touchContextDeadlineRef.current =
+                    Date.now() + COMPAT_MOUSE_WINDOW_MS;
                 scheduleDndSwapAfterTouch();
             }}
         >
@@ -1719,10 +1773,10 @@ export function WorkspaceDock(
                         effectiveEdge === "right"
                             ? "right-0"
                             : effectiveEdge === "left"
-                            ? "left-0"
-                            : effectiveEdge === "top"
-                            ? "top-0"
-                            : "bottom-0"
+                              ? "left-0"
+                              : effectiveEdge === "top"
+                                ? "top-0"
+                                : "bottom-0"
                     }`}
                     data-visible={autoHidden ? "true" : undefined}
                     onPointerEnter={revealDock}
@@ -1750,9 +1804,8 @@ export function WorkspaceDock(
                     requestDockDnd();
                     clearHoldTimers();
                     if (event.touches.length !== 1) return;
-                    const target = event.target instanceof Element
-                        ? event.target
-                        : null;
+                    const target =
+                        event.target instanceof Element ? event.target : null;
                     const touch = event.touches[0];
                     if (!touch) return;
                     const start = { x: touch.clientX, y: touch.clientY };
@@ -1762,17 +1815,16 @@ export function WorkspaceDock(
                     if (itemBtn) {
                         if (!dndActiveRef.current) {
                             const sysId = itemBtn.getAttribute("data-dock-id");
-                            const appId = itemBtn.getAttribute(
-                                "data-dock-app-id",
-                            );
+                            const appId =
+                                itemBtn.getAttribute("data-dock-app-id");
                             const item: DockItem | null = sysId
                                 ? {
-                                    kind: "system",
-                                    id: sysId as DockSystemId,
-                                }
+                                      kind: "system",
+                                      id: sysId as DockSystemId,
+                                  }
                                 : appId
-                                ? { kind: "app", id: appId }
-                                : null;
+                                  ? { kind: "app", id: appId }
+                                  : null;
                             if (item) {
                                 itemHoldStartRef.current = start;
                                 itemHoldTimerRef.current = setTimeout(() => {
@@ -1799,8 +1851,8 @@ export function WorkspaceDock(
                         barHoldTimerRef.current = null;
                         barHoldStartRef.current = null;
                         touchReleaseRef.current = start;
-                        touchContextDeadlineRef.current = Date.now() +
-                            COMPAT_MOUSE_WINDOW_MS;
+                        touchContextDeadlineRef.current =
+                            Date.now() + COMPAT_MOUSE_WINDOW_MS;
                         suppressTouchMouseRef.current = true;
                         swapBlockedRef.current = true;
                         setItemMenu(null);
@@ -1818,9 +1870,9 @@ export function WorkspaceDock(
                         if (
                             !touch ||
                             Math.hypot(
-                                    touch.clientX - itemHoldStartRef.current.x,
-                                    touch.clientY - itemHoldStartRef.current.y,
-                                ) >= TOUCH_TOLERANCE
+                                touch.clientX - itemHoldStartRef.current.x,
+                                touch.clientY - itemHoldStartRef.current.y,
+                            ) >= TOUCH_TOLERANCE
                         ) {
                             clearItemHoldTimer();
                         }
@@ -1829,9 +1881,9 @@ export function WorkspaceDock(
                         if (
                             !touch ||
                             Math.hypot(
-                                    touch.clientX - barHoldStartRef.current.x,
-                                    touch.clientY - barHoldStartRef.current.y,
-                                ) >= TOUCH_TOLERANCE
+                                touch.clientX - barHoldStartRef.current.x,
+                                touch.clientY - barHoldStartRef.current.y,
+                            ) >= TOUCH_TOLERANCE
                         ) {
                             clearBarHoldTimer();
                         }
@@ -1841,14 +1893,13 @@ export function WorkspaceDock(
                 onTouchCancel={clearHoldTimers}
             >
                 {dockSystemGroup}
-                {hasDivider && (isMobile
-                    ? (
+                {hasDivider &&
+                    (isMobile ? (
                         <div
                             className="dock-divider shrink-0 rounded-full w-px h-[18px] mx-1"
                             aria-hidden="true"
                         />
-                    )
-                    : (
+                    ) : (
                         <Tooltip>
                             <TooltipTrigger
                                 render={
@@ -1864,9 +1915,9 @@ export function WorkspaceDock(
                                         aria-haspopup="menu"
                                         aria-expanded={optionsMenuOpen}
                                         data-dock-action="menu"
-                                        data-open={optionsMenuOpen
-                                            ? ""
-                                            : undefined}
+                                        data-open={
+                                            optionsMenuOpen ? "" : undefined
+                                        }
                                         onClick={(event) => {
                                             setItemMenu(null);
                                             setOptionsMenuAnchor(
@@ -1878,17 +1929,14 @@ export function WorkspaceDock(
                                             event.preventDefault();
                                             const native = event.nativeEvent;
                                             if (
-                                                touchActiveRef
-                                                    .current ||
+                                                touchActiveRef.current ||
                                                 Date.now() <
-                                                    touchContextDeadlineRef
-                                                        .current ||
-                                                ("pointerType" in
-                                                        native &&
-                                                    native
-                                                            .pointerType ===
+                                                    touchContextDeadlineRef.current ||
+                                                ("pointerType" in native &&
+                                                    native.pointerType ===
                                                         "touch")
-                                            ) return;
+                                            )
+                                                return;
                                             setItemMenu(null);
                                             setOptionsMenuAnchor(
                                                 event.currentTarget,
@@ -1898,10 +1946,7 @@ export function WorkspaceDock(
                                     />
                                 }
                             />
-                            <TooltipContent
-                                side={menuSide}
-                                sideOffset={10}
-                            >
+                            <TooltipContent side={menuSide} sideOffset={10}>
                                 任务栏选项
                             </TooltipContent>
                         </Tooltip>
@@ -1952,40 +1997,43 @@ export function WorkspaceDock(
                     </Tooltip>
                 )}
             </nav>
-            {(useSystemPortal || useAppsPortal) && DndWrapper &&
+            {(useSystemPortal || useAppsPortal) &&
+                DndWrapper &&
                 SortableGroup && (
-                <DndWrapper
-                    touchHoldMs={TOUCH_HOLD_MS}
-                    touchTolerance={TOUCH_TOLERANCE}
-                    onDragStart={handleDndStart}
-                    onDragMove={handleDndMove}
-                    onDragCancel={handleDndCancel}
-                    onDragEnd={handleDndEnd}
-                >
-                    {useSystemPortal && systemGroupEl &&
-                        createPortal(
-                            <SortableGroup
-                                items={visibleSystemIds.map((id) =>
-                                    `system:${id}`
-                                )}
-                                vertical={vertical}
-                            >
-                                {systemItemNodes}
-                            </SortableGroup>,
-                            systemGroupEl,
-                        )}
-                    {useAppsPortal && appsGroupEl &&
-                        createPortal(
-                            <SortableGroup
-                                items={pinnedApps.map((a) => `app:${a.id}`)}
-                                vertical={vertical}
-                            >
-                                {appItemNodes}
-                            </SortableGroup>,
-                            appsGroupEl,
-                        )}
-                </DndWrapper>
-            )}
+                    <DndWrapper
+                        touchHoldMs={TOUCH_HOLD_MS}
+                        touchTolerance={TOUCH_TOLERANCE}
+                        onDragStart={handleDndStart}
+                        onDragMove={handleDndMove}
+                        onDragCancel={handleDndCancel}
+                        onDragEnd={handleDndEnd}
+                    >
+                        {useSystemPortal &&
+                            systemGroupEl &&
+                            createPortal(
+                                <SortableGroup
+                                    items={visibleSystemIds.map(
+                                        (id) => `system:${id}`,
+                                    )}
+                                    vertical={vertical}
+                                >
+                                    {systemItemNodes}
+                                </SortableGroup>,
+                                systemGroupEl,
+                            )}
+                        {useAppsPortal &&
+                            appsGroupEl &&
+                            createPortal(
+                                <SortableGroup
+                                    items={pinnedApps.map((a) => `app:${a.id}`)}
+                                    vertical={vertical}
+                                >
+                                    {appItemNodes}
+                                </SortableGroup>,
+                                appsGroupEl,
+                            )}
+                    </DndWrapper>
+                )}
         </aside>
     );
 
@@ -2019,29 +2067,31 @@ export function WorkspaceDock(
                                 role="group"
                                 aria-label="停靠位置"
                             >
-                                {DOCK_EDGE_OPTIONS.map((
-                                    { edge, label, icon },
-                                ) => (
-                                    <button
-                                        key={edge}
-                                        type="button"
-                                        className="dock-edge-btn flex items-center justify-center h-8 p-0 border-0 bg-transparent cursor-pointer"
-                                        data-active={layout.edge === edge
-                                            ? "true"
-                                            : undefined}
-                                        data-dock-quick-edge={edge}
-                                        aria-label={`停靠${label}`}
-                                        aria-pressed={layout.edge === edge}
-                                        title={label}
-                                        onClick={() => setLayout({ edge })}
-                                    >
-                                        <MenuIcon
-                                            icon={icon}
-                                            className="icon-md"
-                                            strokeWidth={1.75}
-                                        />
-                                    </button>
-                                ))}
+                                {DOCK_EDGE_OPTIONS.map(
+                                    ({ edge, label, icon }) => (
+                                        <button
+                                            key={edge}
+                                            type="button"
+                                            className="dock-edge-btn flex items-center justify-center h-8 p-0 border-0 bg-transparent cursor-pointer"
+                                            data-active={
+                                                layout.edge === edge
+                                                    ? "true"
+                                                    : undefined
+                                            }
+                                            data-dock-quick-edge={edge}
+                                            aria-label={`停靠${label}`}
+                                            aria-pressed={layout.edge === edge}
+                                            title={label}
+                                            onClick={() => setLayout({ edge })}
+                                        >
+                                            <MenuIcon
+                                                icon={icon}
+                                                className="icon-md"
+                                                strokeWidth={1.75}
+                                            />
+                                        </button>
+                                    ),
+                                )}
                             </div>
                             <div className="flex items-center justify-between gap-2 min-h-8 px-1">
                                 <span className="inline-flex items-center gap-2 text-[var(--foreground)] text-[length:var(--font-body-size)]">
@@ -2055,7 +2105,8 @@ export function WorkspaceDock(
                                     size="sm"
                                     checked={layout.autoHide}
                                     onCheckedChange={(autoHide) =>
-                                        setLayout({ autoHide })}
+                                        setLayout({ autoHide })
+                                    }
                                     aria-label="自动隐藏任务栏"
                                     data-dock-quick-auto-hide
                                 />
@@ -2109,8 +2160,7 @@ export function WorkspaceDock(
                                     </DropdownMenuSubTrigger>
                                     <DropdownMenuSubContent>
                                         <DropdownMenuItem
-                                            onClick={() =>
-                                                handleOpenApp(app)}
+                                            onClick={() => handleOpenApp(app)}
                                         >
                                             <MenuIcon icon={ExternalLink} />
                                             打开
@@ -2118,18 +2168,23 @@ export function WorkspaceDock(
                                         <DockMoveMenuItems
                                             vertical={vertical}
                                             disablePrev={appIndex === 0}
-                                            disableNext={appIndex ===
-                                                pinnedApps.length - 1}
+                                            disableNext={
+                                                appIndex ===
+                                                pinnedApps.length - 1
+                                            }
                                             onMovePrev={() =>
-                                                handleMoveApp(app.id, -1)}
+                                                handleMoveApp(app.id, -1)
+                                            }
                                             onMoveNext={() =>
-                                                handleMoveApp(app.id, 1)}
+                                                handleMoveApp(app.id, 1)
+                                            }
                                         />
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
                                             data-dock-action="unpin"
                                             onClick={() =>
-                                                void setPinned(app.id, false)}
+                                                void setPinned(app.id, false)
+                                            }
                                         >
                                             <MenuIcon icon={PinOff} />
                                             取消固定
@@ -2148,8 +2203,8 @@ export function WorkspaceDock(
         <DropdownMenu
             open
             onOpenChange={(open, details) => {
-                const fromRelease = itemMenu.touch &&
-                    isTouchCompatMouse(details.event);
+                const fromRelease =
+                    itemMenu.touch && isTouchCompatMouse(details.event);
                 if (!open && !fromRelease) closeItemMenu();
             }}
         >

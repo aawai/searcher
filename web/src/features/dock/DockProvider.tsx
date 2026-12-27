@@ -25,7 +25,7 @@ import type { PreferencesDto } from "@shared/contracts.ts";
 import { errorMessage, useAppState } from "../../app/state.tsx";
 import type { ExtendedWebApp } from "../app-library/library-types.ts";
 import { api, ApiError, json } from "../../lib/api.ts";
-import { getLocal, setLocal } from "../../lib/local.ts";
+import { deleteLocal, getLocal, setLocal } from "../../lib/local.ts";
 import {
     OFFLINE_SNAPSHOT_KEYS,
     readSnapshot,
@@ -79,27 +79,25 @@ export interface DockSessionProps {
     userId: string | null;
     authConfirmed?: boolean;
     awaitSessionConfirmed?: () => Promise<boolean>;
-    loadPreferences?: (
-        options?: { force?: boolean },
-    ) => Promise<PreferencesDto | null>;
+    loadPreferences?: (options?: {
+        force?: boolean;
+    }) => Promise<PreferencesDto | null>;
     updatePreferencesCache?: (prefs: PreferencesDto) => void;
     loadWebApps?: (options?: { force?: boolean }) => Promise<ExtendedWebApp[]>;
     deviceLocalOverride?: boolean;
     children: ReactNode;
 }
 
-export function DockProviderSession(
-    {
-        userId,
-        authConfirmed = true,
-        awaitSessionConfirmed,
-        loadPreferences,
-        updatePreferencesCache,
-        loadWebApps,
-        deviceLocalOverride = false,
-        children,
-    }: DockSessionProps,
-) {
+export function DockProviderSession({
+    userId,
+    authConfirmed = true,
+    awaitSessionConfirmed,
+    loadPreferences,
+    updatePreferencesCache,
+    loadWebApps,
+    deviceLocalOverride = false,
+    children,
+}: DockSessionProps) {
     const ownerRef = useRef<string | null>(userId);
     ownerRef.current = userId;
     const authConfirmedRef = useRef(authConfirmed);
@@ -109,6 +107,9 @@ export function DockProviderSession(
     const deviceLocalOverrideRef = useRef(deviceLocalOverride);
     deviceLocalOverrideRef.current = deviceLocalOverride;
     const prevDeviceLocalOverrideRef = useRef(deviceLocalOverride);
+    const prevOverrideOwnerRef = useRef<string | null>(userId);
+    const prefsLoadedRef = useRef(false);
+    const localPrefsLoadedRef = useRef(false);
     const sessionRef = useRef(0);
     const isActive = (s: number) =>
         sessionRef.current === s && ownerRef.current === userId;
@@ -140,6 +141,52 @@ export function DockProviderSession(
     const lastRefreshAtRef = useRef(0);
 
     const layoutKey = `dock_layout:${userId ?? "guest"}`;
+    const localPrefsKey = `dock_local_prefs:${userId ?? "guest"}`;
+
+    const persistLocalOverridePrefs = useCallback(
+        (
+            prefs: DockPreferences,
+            revision: number,
+            currentSession: number,
+            options: {
+                writeSnapshotCopy: boolean;
+                requireNoPending: boolean;
+                confirmPromise?: Promise<boolean> | null;
+            },
+        ) => {
+            if (!userId) return;
+            const writeIfValid = () => {
+                if (
+                    !isActive(currentSession) ||
+                    !deviceLocalOverrideRef.current ||
+                    mutationRevisionRef.current !== revision ||
+                    (options.requireNoPending &&
+                        pendingMutationsRef.current !== 0)
+                ) {
+                    return;
+                }
+                if (options.writeSnapshotCopy) {
+                    void writeSnapshot(userId, "dock-prefs", prefs);
+                }
+                void setLocal(localPrefsKey, prefs).catch(() => {});
+            };
+            const confirmPromise =
+                options.confirmPromise !== undefined
+                    ? options.confirmPromise
+                    : authConfirmedRef.current
+                      ? null
+                      : (awaitSessionConfirmedRef.current?.() ??
+                        Promise.resolve(false));
+            if (!confirmPromise) {
+                writeIfValid();
+            } else {
+                void confirmPromise.then((ok) => {
+                    if (ok) writeIfValid();
+                });
+            }
+        },
+        [userId, localPrefsKey],
+    );
 
     // 1. Initial layout load per session with revision guard against early setLayout
     useEffect(() => {
@@ -151,6 +198,8 @@ export function DockProviderSession(
         setLayoutState({ ...DEFAULT_DOCK_LAYOUT });
         setSuppressed(false);
         layoutLoadedRef.current = false;
+        prefsLoadedRef.current = false;
+        localPrefsLoadedRef.current = false;
         confirmedPreferencesRef.current = { ...DEFAULT_DOCK_PREFERENCES };
         latestPreferencesRef.current = { ...DEFAULT_DOCK_PREFERENCES };
         mutationRevisionRef.current = 0;
@@ -194,115 +243,232 @@ export function DockProviderSession(
     }, [layout, layoutKey]);
 
     // 3. Refresh apps and preferences with revision and pending mutation barrier
-    const runRefresh = useCallback(async (force: boolean): Promise<void> => {
-        if (!userId) {
-            setReady(true);
-            return;
-        }
-
-        const currentSession = sessionRef.current;
-        const epoch = ++refreshEpochRef.current;
-        const startRevision = mutationRevisionRef.current;
-        const isCurrent = () =>
-            isActive(currentSession) && refreshEpochRef.current === epoch;
-
-        if (!isActive(currentSession)) return;
-        const confirmPromise = authConfirmedRef.current
-            ? null
-            : (awaitSessionConfirmedRef.current?.() ?? Promise.resolve(false));
-        lastRefreshAtRef.current = Date.now();
-        let networkSettled = false;
-        const cachedAppsPromise = !force
-            ? readSnapshot<{ apps: ExtendedWebApp[] }>(
-                userId,
-                OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
-            )
-            : Promise.resolve(null);
-        if (!force) {
-            void cachedAppsPromise.then((cached) => {
-                if (
-                    !isCurrent() || networkSettled || !cached ||
-                    !Array.isArray(cached.apps)
-                ) return;
-                setApps(cached.apps);
+    const runRefresh = useCallback(
+        async (force: boolean): Promise<void> => {
+            if (!userId) {
                 setReady(true);
-            });
-            void readSnapshot<DockPreferences>(userId, "dock-prefs").then(
-                (cached) => {
-                    if (
-                        !isCurrent() || networkSettled || !cached ||
-                        mutationRevisionRef.current !== startRevision ||
-                        pendingMutationsRef.current !== 0
-                    ) return;
-                    const normalized = normalizeDockPreferences(cached);
+                return;
+            }
+
+            const currentSession = sessionRef.current;
+            const epoch = ++refreshEpochRef.current;
+            const startRevision = mutationRevisionRef.current;
+            const isCurrent = () =>
+                isActive(currentSession) && refreshEpochRef.current === epoch;
+
+            if (!isActive(currentSession)) return;
+            const confirmPromise = authConfirmedRef.current
+                ? null
+                : (awaitSessionConfirmedRef.current?.() ??
+                  Promise.resolve(false));
+            lastRefreshAtRef.current = Date.now();
+            let networkAppsSettled = false;
+            let serverPrefsApplied = false;
+            const shouldReadLocalOverridePrefs =
+                deviceLocalOverrideRef.current && !localPrefsLoadedRef.current;
+            const shouldReadCachedPrefs =
+                !force || shouldReadLocalOverridePrefs;
+            const readLocalPrefs =
+                async (): Promise<DockPreferences | null> => {
+                    if (deviceLocalOverrideRef.current) {
+                        const [localSaved, snapshotSaved] = await Promise.all([
+                            getLocal<unknown>(localPrefsKey).catch(
+                                () => undefined,
+                            ),
+                            readSnapshot<DockPreferences>(userId, "dock-prefs"),
+                        ]);
+                        if (
+                            localSaved &&
+                            typeof localSaved === "object" &&
+                            !Array.isArray(localSaved)
+                        ) {
+                            return normalizeDockPreferences(localSaved);
+                        }
+                        if (snapshotSaved) {
+                            const normalized =
+                                normalizeDockPreferences(snapshotSaved);
+                            persistLocalOverridePrefs(
+                                normalized,
+                                startRevision,
+                                currentSession,
+                                {
+                                    writeSnapshotCopy: false,
+                                    requireNoPending: true,
+                                    confirmPromise,
+                                },
+                            );
+                            return normalized;
+                        }
+                        return null;
+                    }
+                    const snapshotSaved = await readSnapshot<DockPreferences>(
+                        userId,
+                        "dock-prefs",
+                    );
+                    return snapshotSaved
+                        ? normalizeDockPreferences(snapshotSaved)
+                        : null;
+                };
+            const applyCachedPrefs = (
+                cached: DockPreferences | null,
+            ): boolean => {
+                if (
+                    !isCurrent() ||
+                    serverPrefsApplied ||
+                    mutationRevisionRef.current !== startRevision ||
+                    pendingMutationsRef.current !== 0
+                ) {
+                    return false;
+                }
+                if (deviceLocalOverrideRef.current) {
+                    localPrefsLoadedRef.current = true;
+                }
+                if (!cached) return false;
+                confirmedPreferencesRef.current = cached;
+                latestPreferencesRef.current = cached;
+                prefsLoadedRef.current = true;
+                setPreferences(cached);
+                return true;
+            };
+            const hydrateLocalOverridePrefs = async (): Promise<void> => {
+                if (
+                    !deviceLocalOverrideRef.current ||
+                    localPrefsLoadedRef.current
+                ) {
+                    return;
+                }
+                const cachedPrefs = shouldReadLocalOverridePrefs
+                    ? await cachedPrefsPromise
+                    : await readLocalPrefs();
+                if (!isCurrent()) return;
+                applyCachedPrefs(cachedPrefs);
+            };
+            const cachedAppsPromise = !force
+                ? readSnapshot<{ apps: ExtendedWebApp[] }>(
+                      userId,
+                      OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
+                  )
+                : Promise.resolve(null);
+            const cachedPrefsPromise = shouldReadCachedPrefs
+                ? readLocalPrefs()
+                : Promise.resolve(null);
+            if (!force) {
+                void Promise.all([cachedAppsPromise, cachedPrefsPromise]).then(
+                    ([cachedApps, cachedPrefs]) => {
+                        if (!isCurrent()) return;
+                        const appliedPrefs = applyCachedPrefs(cachedPrefs);
+                        if (
+                            !networkAppsSettled &&
+                            cachedApps &&
+                            Array.isArray(cachedApps.apps)
+                        ) {
+                            setApps(cachedApps.apps);
+                            if (
+                                appliedPrefs ||
+                                deviceLocalOverrideRef.current
+                            ) {
+                                setReady(true);
+                            }
+                        }
+                    },
+                );
+            }
+            try {
+                const [prefs, webappsList] = await Promise.all([
+                    loadPreferences
+                        ? loadPreferences({ force })
+                        : api<PreferencesDto>("/api/preferences"),
+                    loadWebApps
+                        ? loadWebApps({ force })
+                        : api<ExtendedWebApp[]>("/api/webapps"),
+                ]);
+                networkAppsSettled = true;
+                if (!isCurrent()) return;
+
+                // Only apply server dock preferences if no mutations occurred while or before GET was in flight
+                // and device-local appearance/layout override is disabled.
+                if (
+                    !deviceLocalOverrideRef.current &&
+                    mutationRevisionRef.current === startRevision &&
+                    pendingMutationsRef.current === 0 &&
+                    prefs?.dock
+                ) {
+                    serverPrefsApplied = true;
+                    prefsLoadedRef.current = true;
+                    const normalized = normalizeDockPreferences(prefs.dock);
                     confirmedPreferencesRef.current = normalized;
                     latestPreferencesRef.current = normalized;
                     setPreferences(normalized);
-                },
-            );
-        }
-        try {
-            const [prefs, webappsList] = await Promise.all([
-                loadPreferences
-                    ? loadPreferences({ force })
-                    : api<PreferencesDto>("/api/preferences"),
-                loadWebApps
-                    ? loadWebApps({ force })
-                    : api<ExtendedWebApp[]>("/api/webapps"),
-            ]);
-            networkSettled = true;
-            if (!isCurrent()) return;
-
-            // Only apply server dock preferences if no mutations occurred while or before GET was in flight
-            // and device-local appearance/layout override is disabled.
-            if (
-                !deviceLocalOverrideRef.current &&
-                mutationRevisionRef.current === startRevision &&
-                pendingMutationsRef.current === 0 &&
-                prefs?.dock
-            ) {
-                const normalized = normalizeDockPreferences(prefs.dock);
-                confirmedPreferencesRef.current = normalized;
-                latestPreferencesRef.current = normalized;
-                setPreferences(normalized);
-                if (!confirmPromise) {
-                    void writeSnapshot(userId, "dock-prefs", normalized);
+                    if (!confirmPromise) {
+                        void writeSnapshot(userId, "dock-prefs", normalized);
+                    } else {
+                        void confirmPromise.then((ok) => {
+                            if (
+                                ok &&
+                                isCurrent() &&
+                                !deviceLocalOverrideRef.current &&
+                                mutationRevisionRef.current === startRevision &&
+                                pendingMutationsRef.current === 0
+                            ) {
+                                void writeSnapshot(
+                                    userId,
+                                    "dock-prefs",
+                                    normalized,
+                                );
+                            }
+                        });
+                    }
                 } else {
-                    void confirmPromise.then((ok) => {
-                        if (
-                            ok && isCurrent() &&
-                            mutationRevisionRef.current === startRevision &&
-                            pendingMutationsRef.current === 0
-                        ) {
-                            void writeSnapshot(
-                                userId,
-                                "dock-prefs",
-                                normalized,
-                            );
-                        }
-                    });
+                    await hydrateLocalOverridePrefs();
                 }
-            }
-            if (Array.isArray(webappsList)) setApps(webappsList);
-            setError("");
-        } catch (err) {
-            networkSettled = true;
-            if (!isCurrent()) return;
-            if (!(err instanceof ApiError)) {
-                const cached = !force
-                    ? await cachedAppsPromise
-                    : await readSnapshot<{ apps: ExtendedWebApp[] }>(
-                        userId,
-                        OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
-                    );
+                if (Array.isArray(webappsList)) setApps(webappsList);
+                setError("");
+            } catch (err) {
+                networkAppsSettled = true;
                 if (!isCurrent()) return;
-                if (cached && Array.isArray(cached.apps)) setApps(cached.apps);
+                if (!(err instanceof ApiError)) {
+                    const shouldFallbackPrefs =
+                        !prefsLoadedRef.current ||
+                        (deviceLocalOverrideRef.current &&
+                            !localPrefsLoadedRef.current);
+                    const [cachedApps, cachedPrefs] = await Promise.all([
+                        !force
+                            ? cachedAppsPromise
+                            : readSnapshot<{ apps: ExtendedWebApp[] }>(
+                                  userId,
+                                  OFFLINE_SNAPSHOT_KEYS.WEBAPPS,
+                              ),
+                        shouldFallbackPrefs
+                            ? shouldReadCachedPrefs &&
+                              (!deviceLocalOverrideRef.current ||
+                                  shouldReadLocalOverridePrefs)
+                                ? cachedPrefsPromise
+                                : readLocalPrefs()
+                            : Promise.resolve(null),
+                    ]);
+                    if (!isCurrent()) return;
+                    if (cachedApps && Array.isArray(cachedApps.apps)) {
+                        setApps(cachedApps.apps);
+                    }
+                    if (shouldFallbackPrefs) {
+                        applyCachedPrefs(cachedPrefs);
+                    }
+                } else {
+                    await hydrateLocalOverridePrefs();
+                }
+                setError(errorMessage(err));
+            } finally {
+                if (isCurrent()) setReady(true);
             }
-            setError(errorMessage(err));
-        } finally {
-            if (isCurrent()) setReady(true);
-        }
-    }, [userId, loadPreferences, loadWebApps]);
+        },
+        [
+            userId,
+            localPrefsKey,
+            loadPreferences,
+            loadWebApps,
+            persistLocalOverridePrefs,
+        ],
+    );
 
     const refreshApps = useCallback(
         (): Promise<void> => runRefresh(true),
@@ -320,7 +486,7 @@ export function DockProviderSession(
             if (!userId || ownerRef.current !== userId) return;
             if (
                 Date.now() - lastRefreshAtRef.current <
-                    FOCUS_REFRESH_COOLDOWN_MS
+                FOCUS_REFRESH_COOLDOWN_MS
             ) {
                 return;
             }
@@ -332,14 +498,42 @@ export function DockProviderSession(
         };
     }, [userId, runRefresh]);
 
-    // 5.5 When turning device-local override off, pull cloud dock and overwrite local snapshot
+    // 5.5 Sync local override storage when toggling device-local override for the same user
     useEffect(() => {
         const wasLocal = prevDeviceLocalOverrideRef.current;
+        const prevUser = prevOverrideOwnerRef.current;
         prevDeviceLocalOverrideRef.current = deviceLocalOverride;
-        if (wasLocal && !deviceLocalOverride && userId) {
+        prevOverrideOwnerRef.current = userId;
+        if (!userId || prevUser !== userId) return;
+
+        if (wasLocal && !deviceLocalOverride) {
+            localPrefsLoadedRef.current = false;
+            void deleteLocal(localPrefsKey).catch(() => {});
             void runRefresh(true);
+        } else if (!wasLocal && deviceLocalOverride) {
+            if (prefsLoadedRef.current || mutationRevisionRef.current > 0) {
+                const snapshot = latestPreferencesRef.current;
+                const startRevision = mutationRevisionRef.current;
+                const currentSession = sessionRef.current;
+                localPrefsLoadedRef.current = true;
+                persistLocalOverridePrefs(
+                    snapshot,
+                    startRevision,
+                    currentSession,
+                    {
+                        writeSnapshotCopy: true,
+                        requireNoPending: false,
+                    },
+                );
+            }
         }
-    }, [deviceLocalOverride, userId, runRefresh]);
+    }, [
+        deviceLocalOverride,
+        userId,
+        localPrefsKey,
+        runRefresh,
+        persistLocalOverridePrefs,
+    ]);
 
     // 6. Sequential preferences mutations with barrier, synchronous ref chaining and rollback
     const mutatePreferences = useCallback(
@@ -354,13 +548,18 @@ export function DockProviderSession(
             }
 
             if (deviceLocalOverrideRef.current) {
-                mutationRevisionRef.current++;
+                const revision = ++mutationRevisionRef.current;
+                localPrefsLoadedRef.current = true;
+                prefsLoadedRef.current = true;
                 const next = updater(latestPreferencesRef.current);
                 latestPreferencesRef.current = next;
                 confirmedPreferencesRef.current = next;
                 setPreferences(next);
                 setError("");
-                void writeSnapshot(userId, "dock-prefs", next);
+                persistLocalOverridePrefs(next, revision, sessionRef.current, {
+                    writeSnapshotCopy: true,
+                    requireNoPending: false,
+                });
                 return;
             }
 
@@ -377,7 +576,7 @@ export function DockProviderSession(
             const confirmPromise = authConfirmedRef.current
                 ? null
                 : (awaitSessionConfirmedRef.current?.() ??
-                    Promise.resolve(false));
+                  Promise.resolve(false));
             const task = async () => {
                 if (!isActive(currentSession)) return;
                 try {
@@ -392,6 +591,7 @@ export function DockProviderSession(
                         updatePreferencesCache?.(res);
                     }
                     if (res?.dock && !deviceLocalOverrideRef.current) {
+                        prefsLoadedRef.current = true;
                         const normalized = normalizeDockPreferences(res.dock);
                         confirmedPreferencesRef.current = normalized;
                         if (!confirmPromise) {
@@ -403,7 +603,8 @@ export function DockProviderSession(
                         } else {
                             void confirmPromise.then((ok) => {
                                 if (
-                                    ok && isActive(currentSession) &&
+                                    ok &&
+                                    isActive(currentSession) &&
                                     !deviceLocalOverrideRef.current
                                 ) {
                                     void writeSnapshot(
@@ -439,7 +640,7 @@ export function DockProviderSession(
             syncQueueRef.current = syncQueueRef.current.then(task, task);
             await syncQueueRef.current;
         },
-        [userId, updatePreferencesCache],
+        [userId, updatePreferencesCache, persistLocalOverridePrefs],
     );
 
     const setPinned = useCallback(
@@ -496,8 +697,8 @@ export function DockProviderSession(
             }
             const validIds = Array.from(
                 new Set(
-                    ids.filter((id) =>
-                        typeof id === "string" && id.trim().length > 0
+                    ids.filter(
+                        (id) => typeof id === "string" && id.trim().length > 0,
                     ),
                 ),
             );
@@ -515,38 +716,42 @@ export function DockProviderSession(
         setLayoutState((prev) => normalizeDockLayout({ ...prev, ...patch }));
     }, []);
 
-    const value = useMemo<DockContextValue>(() => ({
-        preferences,
-        apps,
-        ready,
-        error,
-        layout,
-        setLayout,
-        setSystemOrder,
-        setSystemVisible,
-        setAppOrder,
-        setPinned,
-        refreshApps,
-        suppressed,
-        setSuppressed,
-    }), [
-        preferences,
-        apps,
-        ready,
-        error,
-        layout,
-        setLayout,
-        setSystemOrder,
-        setSystemVisible,
-        setAppOrder,
-        setPinned,
-        refreshApps,
-        suppressed,
-        setSuppressed,
-    ]);
+    const value = useMemo<DockContextValue>(
+        () => ({
+            preferences,
+            apps,
+            ready,
+            error,
+            layout,
+            setLayout,
+            setSystemOrder,
+            setSystemVisible,
+            setAppOrder,
+            setPinned,
+            refreshApps,
+            suppressed,
+            setSuppressed,
+        }),
+        [
+            preferences,
+            apps,
+            ready,
+            error,
+            layout,
+            setLayout,
+            setSystemOrder,
+            setSystemVisible,
+            setAppOrder,
+            setPinned,
+            refreshApps,
+            suppressed,
+            setSuppressed,
+        ],
+    );
 
-    return <DockContext.Provider value={value}>{children}
-    </DockContext.Provider>;
+    return (
+        <DockContext.Provider value={value}>{children}</DockContext.Provider>
+    );
 }
 
 export interface DockProviderProps {
