@@ -141,12 +141,21 @@ async function checkSegments(group: Locator, fullNames = false) {
         const radios = Array.from(
             node.querySelectorAll<HTMLElement>('[role="radio"]'),
         );
+        const row = node.closest(".settings-style-row");
         const sample = () => {
+            // The query uses the row's content box, not the intrinsic grid width.
+            const style = row && getComputedStyle(row);
+            const containerWidth = row && style
+                ? row.getBoundingClientRect().width -
+                    parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) -
+                    parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)
+                : null;
             const box = node.getBoundingClientRect();
             const thumb = getComputedStyle(node, "::before");
             const position = new DOMMatrix(thumb.transform);
             return {
                 width: box.width,
+                containerWidth,
                 breakpoint: 17 * parseFloat(getComputedStyle(document.documentElement).fontSize),
                 thumb: [
                     position.m41,
@@ -202,7 +211,10 @@ async function checkSegments(group: Locator, fullNames = false) {
         thumb.every((value, i) => Math.abs(value - checked[0].rect[i]) <= 1),
         evidence,
     );
-    const columns = fullNames && layout.width < layout.breakpoint ? 2 : options.length;
+    if (fullNames) assert(layout.containerWidth !== null, evidence);
+    const columns = layout.containerWidth !== null && layout.containerWidth < layout.breakpoint
+        ? 2
+        : options.length;
     for (const [
         i,
         {
@@ -237,7 +249,7 @@ async function checkSegments(group: Locator, fullNames = false) {
             ["standard", "vivid", "pebble", "retro"],
         );
     }
-    return { width: layout.width, breakpoint: layout.breakpoint, selected: checked[0] };
+    return { containerWidth: layout.containerWidth, breakpoint: layout.breakpoint, selected: checked[0] };
 }
 
 test("settings: full style names reflow without losing selection, focus or touch slots", async () => {
@@ -311,11 +323,12 @@ test("settings: full style names reflow without losing selection, focus or touch
     );
     const initial = await checkSegments(styles, true);
     const threshold = Math.ceil(initial.breakpoint);
-    const boundary = 320 + threshold - initial.width;
+    assert(initial.containerWidth !== null);
+    const boundary = 320 + threshold - initial.containerWidth;
     for (const delta of [-1, 0, 1, 0, -1]) {
         await page.setViewportSize({ width: boundary + delta, height: 844 });
-        const { selected, width } = await checkSegments(styles, true);
-        assertEquals(width, threshold + delta);
+        const { selected, containerWidth } = await checkSegments(styles, true);
+        assertEquals(containerWidth, threshold + delta);
         assertEquals(selected.id, "pebble");
         assert(selected.focused);
     }
