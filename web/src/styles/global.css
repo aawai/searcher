@@ -477,6 +477,9 @@
 }
 
 @media (pointer: coarse) {
+    .top-actions {
+        gap: var(--space-2);
+    }
     .wordmark-small,
     .top-actions :is(a, button) {
         position: relative;
