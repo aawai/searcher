@@ -8,8 +8,13 @@
     min-height: 0;
     padding-block-end: calc(max(var(--space-7), var(--dock-inset-bottom, 0px) - var(--space-6)) + env(safe-area-inset-bottom, 0px));
 }
+.hero-anchor {
+    flex: none;
+    height: var(--space-home-hero-inset);
+    pointer-events: none;
+}
 .hero {
-    padding: var(--space-home-hero-inset) max(var(--space-4), env(safe-area-inset-right, 0px)) 0 max(var(--space-4), env(safe-area-inset-left, 0px));
+    padding-inline: max(var(--space-4), env(safe-area-inset-left, 0px)) max(var(--space-4), env(safe-area-inset-right, 0px));
     pointer-events: none;
     & > :is(.search-form-wrap, .inline-ai-card) {
         pointer-events: auto;
@@ -28,11 +33,13 @@
     opacity: 0;
 }
 @media (max-width: 767px) {
+    .hero-anchor {
+        height: var(--home-hero-inset-engaged);
+    }
     .hero {
         /* Keep the raised box in flow, so keyboard and viewport resizes move it
            immediately. Only the extra space down to rest is animated. */
         --hero-rest-shift: max(0px, calc(var(--home-hero-inset-zen) - var(--home-hero-inset-engaged)));
-        padding-block-start: var(--home-hero-inset-engaged);
         margin-block-end: var(--hero-rest-shift);
         &:not([data-masthead-sheet="open"], [data-raised]) {
             transform: translate3d(0, var(--hero-rest-shift), 0);

@@ -158,6 +158,13 @@ test("narrow search, masthead and first suggestion survive viewport and input ch
             visualStyle,
         );
         await assertNarrowMasthead(page);
+        for (const width of [769, 768, 767, 768, 769, 767]) {
+            await page.setViewportSize({ width, height: 400 });
+            assert(!(await isFocused(search)));
+            await assertNarrowMasthead(page);
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
+        await assertNarrowMasthead(page);
         await search.fill("123+456");
         const first = page.getByRole("option").first();
         await first.waitFor();

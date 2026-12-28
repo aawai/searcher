@@ -60,6 +60,8 @@ export function ZenLayout(props: HomeLayoutProps) {
     const [anchor, setAnchor] = useState<
         (SafeRect & { restShift: number }) | null
     >(null);
+    const anchorRef = useRef<HTMLDivElement>(null);
+    const phoneLayout = useRef<boolean | null>(null);
     // While the narrow masthead sheet is open the search box docks to this rect.
     const [searchDock, setSearchDock] = useState<SafeRect | null>(null);
     useLayoutEffect(() => {
@@ -67,7 +69,8 @@ export function ZenLayout(props: HomeLayoutProps) {
         const searchElement = hero?.querySelector<HTMLElement>(
             ".search-form-wrap",
         );
-        if (!hero || !searchElement) return;
+        const spacer = anchorRef.current;
+        if (!hero || !searchElement || !spacer) return;
         const onFocus = () => setSearchFocused(true);
         const onBlur = (event: FocusEvent) => {
             if (!(event.relatedTarget instanceof Node && searchElement.contains(event.relatedTarget))) {
@@ -78,20 +81,27 @@ export function ZenLayout(props: HomeLayoutProps) {
         searchElement.addEventListener("focusin", onFocus);
         searchElement.addEventListener("focusout", onBlur);
         const measure = () => {
+            const style = getComputedStyle(hero);
+            const restShift = parseFloat(style.marginBottom);
+            const phone = restShift > 0;
+            // The spacer switches immediately. Never interpolate the old layout's
+            // translation on top of the new padding at the phone breakpoint.
+            if (phoneLayout.current !== null && phoneLayout.current !== phone) {
+                for (const motion of hero.getAnimations()) {
+                    if (motion instanceof CSSTransition && motion.transitionProperty === "transform") {
+                        motion.cancel();
+                    }
+                }
+            }
+            phoneLayout.current = phone;
             const box = searchElement.getBoundingClientRect();
             if (!box.width || !box.height) {
                 setAnchor(null);
                 return;
             }
-            // Strip both rest and sheet translations, including mid-transition
-            // values, to recover the untransformed layout anchor.
-            const style = getComputedStyle(hero);
-            const shift = style.transform === "none"
-                ? 0
-                : new DOMMatrixReadOnly(style.transform).m42;
+            // Serialized transform matrices lose precision during transitions.
+            const y = spacer.getBoundingClientRect().bottom;
             const x = box.left;
-            const y = box.top - shift;
-            const restShift = parseFloat(style.marginBottom);
             const { width, height } = box;
             setAnchor((previous) =>
                 previous && previous.x === x && previous.y === y &&
@@ -103,7 +113,7 @@ export function ZenLayout(props: HomeLayoutProps) {
         };
         measure();
         const observer = new ResizeObserver(measure);
-        observer.observe(hero, { box: "border-box" });
+        observer.observe(spacer);
         observer.observe(searchElement);
         addEventListener("resize", measure);
         return () => {
@@ -128,6 +138,7 @@ export function ZenLayout(props: HomeLayoutProps) {
 
     return (
         <>
+            <div ref={anchorRef} className="hero-anchor" aria-hidden="true" />
             <section
                 className="hero w-full flex flex-col items-center"
                 aria-label="搜索"
