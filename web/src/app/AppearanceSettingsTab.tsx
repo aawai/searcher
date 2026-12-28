@@ -945,7 +945,7 @@ export function AppearanceSettingsTab({
                         ))}
                     </RadioGroup>
                 </SettingsRow>
-                <SettingsRow title="视觉风格">
+                <SettingsRow title="视觉风格" className="settings-style-row">
                     <RadioGroup
                         variant="segmented"
                         aria-label="视觉风格"

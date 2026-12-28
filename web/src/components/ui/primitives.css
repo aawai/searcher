@@ -429,7 +429,10 @@
                 }
             }
             &:focus-visible {
-                outline-offset: -1px;
+                outline-offset: -3px;
+                &[data-checked] {
+                    outline-color: var(--surface-control-thumb-ink);
+                }
             }
         }
     }
@@ -1436,6 +1439,9 @@
                 outline-color: var(--foreground);
             }
         }
+        & [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked]:focus-visible {
+            outline-color: var(--accent-foreground);
+        }
         & .slider-track {
             background: var(--border);
             box-shadow: none;
@@ -1493,8 +1499,11 @@
         background: Highlight;
         color: HighlightText;
         &:focus-visible {
-            outline: 2px solid CanvasText;
+            outline: 2px solid var(--forced-focus-color, CanvasText);
         }
+    }
+    [data-slot="radio-group"][data-variant="segmented"] .radio-item[data-checked] {
+        --forced-focus-color: HighlightText;
     }
     [data-slot="radio-group"][data-variant="swatch"] .radio-item[data-checked] > :last-child {
         outline: 2px solid Highlight;

@@ -260,11 +260,13 @@ test("useSlidingIndicator snaps ready state on mount and clears attributes when 
         const root = createRoot(host);
         let containerEl: HTMLDivElement | null = null;
 
+        let secondRow = false;
         function Harness({ active, enabled }: { active: number | null; enabled: boolean }) {
             const ref = useRef<HTMLDivElement>(null);
             useSlidingIndicator(ref, "[data-checked='true']", enabled, [active]);
             return (
                 <div
+                    data-variant="segmented"
                     ref={(node) => {
                         ref.current = node;
                         containerEl = node;
@@ -273,7 +275,7 @@ test("useSlidingIndicator snaps ready state on mount and clears attributes when 
                             node.querySelectorAll("button").forEach((btn, idx) => {
                                 mockRect(btn, {
                                     left: 14 + idx * 96,
-                                    top: 14,
+                                    top: secondRow && idx === 1 ? 46 : 14,
                                     width: 92,
                                     height: 24,
                                 });
@@ -299,6 +301,17 @@ test("useSlidingIndicator snaps ready state on mount and clears attributes when 
                 root.render(<Harness active={1} enabled />);
             });
             assertEquals(containerEl!.style.getPropertyValue("--indicator-x"), "100px");
+
+            secondRow = true;
+            act(() => {
+                root.render(<Harness active={0} enabled />);
+            });
+            assertEquals(containerEl!.dataset.indicatorAnimated, "true");
+            act(() => {
+                root.render(<Harness active={1} enabled />);
+            });
+            assertEquals(containerEl!.style.getPropertyValue("--indicator-y"), "36px");
+            assertEquals(containerEl!.dataset.indicatorAnimated, undefined);
 
             act(() => {
                 root.render(<Harness active={null} enabled />);

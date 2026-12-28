@@ -1,3 +1,8 @@
+import {
+    assertNoHorizontalOverflow,
+    settlePresentation,
+} from "./helpers/browser.ts";
+import { assertTouchSlot } from "./helpers/touch-target.ts";
 import { runE2eStep } from "./helpers/step.ts";
 import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
@@ -125,6 +130,373 @@ async function patchDockPrefs(
     });
     assert(res.ok(), await res.text());
 }
+
+const styleGroup = '[role="radiogroup"]:has([data-visual-style-option])';
+
+async function checkSegments(group: Locator, fullNames = false) {
+    await group.waitFor();
+    await group.scrollIntoViewIfNeeded();
+    await settlePresentation(group.page());
+    const layout = await group.evaluate(async (node) => {
+        const radios = Array.from(
+            node.querySelectorAll<HTMLElement>('[role="radio"]'),
+        );
+        const sample = () => {
+            const box = node.getBoundingClientRect();
+            const thumb = getComputedStyle(node, "::before");
+            const position = new DOMMatrix(thumb.transform);
+            return {
+                width: box.width,
+                thumb: [
+                    position.m41,
+                    position.m42,
+                    parseFloat(thumb.width),
+                    parseFloat(thumb.height),
+                ],
+                options: radios.map((radio) => {
+                    const rect = radio.getBoundingClientRect();
+                    const range = document.createRange();
+                    range.selectNodeContents(radio);
+                    const text = range.getBoundingClientRect();
+                    return {
+                        id: radio.dataset.visualStyleOption,
+                        checked: radio.getAttribute("aria-checked") === "true",
+                        focused: radio === document.activeElement,
+                        gap: Math.min(
+                            text.left - rect.left,
+                            rect.right - text.right,
+                        ),
+                        rect: [
+                            rect.left - box.left - node.clientLeft,
+                            rect.top - box.top - node.clientTop,
+                            rect.width,
+                            rect.height,
+                        ],
+                    };
+                }),
+            };
+        };
+        const deadline = performance.now() + 5000;
+        let previous = sample();
+        while (true) {
+            await new Promise(requestAnimationFrame);
+            const current = sample();
+            if (JSON.stringify(previous) === JSON.stringify(current))
+                return current;
+            if (performance.now() > deadline)
+                throw new Error(JSON.stringify({ previous, current }));
+            previous = current;
+        }
+    });
+    const { options, thumb } = layout;
+    const evidence = JSON.stringify(layout);
+    assert(
+        options.length > 1 &&
+            options.every((item) => item.gap >= (fullNames ? 4 : 0)),
+        evidence,
+    );
+    const checked = options.filter((item) => item.checked);
+    assertEquals(checked.length, 1, evidence);
+    assert(
+        thumb.every((value, i) => Math.abs(value - checked[0].rect[i]) <= 1),
+        evidence,
+    );
+    const columns = fullNames && layout.width < 272 ? 2 : options.length;
+    for (const [
+        i,
+        {
+            rect: [x, y, w, h],
+        },
+    ] of options.entries()) {
+        const first = options[0].rect;
+        assertEquals(h, first[3], evidence);
+        assert(x >= 0 && x + w <= layout.width, evidence);
+        if (i % columns) {
+            const [left, top, width] = options[i - 1].rect;
+            assert(y === top && x >= left + width, evidence);
+        } else if (i) {
+            assert(x === first[0] && y >= first[1] + h, evidence);
+        }
+    }
+    if (
+        await group
+            .page()
+            .evaluate(() => matchMedia("(pointer: coarse)").matches)
+    ) {
+        for (const [index, option] of options.entries()) {
+            await assertTouchSlot(
+                group.getByRole("radio").nth(index),
+                option.rect[2],
+            );
+        }
+    }
+    if (fullNames) {
+        assertEquals(
+            options.map((item) => item.id),
+            ["standard", "vivid", "pebble", "retro"],
+        );
+    }
+    return { width: layout.width, selected: checked[0] };
+}
+
+test("settings: full style names reflow without losing selection, focus or touch slots", async () => {
+    await using harness = await openE2eHarness();
+    await using session = await openAuthenticatedPage(harness, {
+        username: "style_layout_user",
+        path: "/settings/appearance",
+        contextOptions: {
+            ...MOBILE_TOUCH,
+            viewport: { width: 320, height: 844 },
+        },
+        beforeGoto: async ({ context }) => {
+            const response = await context.request.patch(
+                `${harness.origin}/api/preferences`,
+                {
+                    headers: { Origin: harness.origin },
+                    data: { darkWallpaperMode: "custom" },
+                },
+            );
+            assert(response.ok(), await response.text());
+        },
+    });
+    const { page } = session;
+    const styles = page.locator(styleGroup);
+    await checkSegments(styles, true);
+    const names = await styles.getByRole("radio").allTextContents();
+    await styles.getByRole("radio").first().tap();
+    for (const id of ["standard", "vivid", "pebble", "retro"]) {
+        if (id !== "standard") await page.keyboard.press("ArrowRight");
+        for (const width of [320, 360, 390, 320]) {
+            await page.setViewportSize({ width, height: 844 });
+            const { selected } = await checkSegments(styles, true);
+            assertEquals(selected.id, id);
+            assert(selected.focused);
+            await assertNoHorizontalOverflow(page);
+        }
+    }
+    await page.keyboard.press("ArrowRight");
+    await checkSegments(styles, true);
+    await page.keyboard.press("ArrowRight");
+    await styles.evaluate((node) => {
+        const slide = node
+            .getAnimations({ subtree: true })
+            .find(
+                (motion) =>
+                    motion instanceof CSSTransition &&
+                    motion.transitionProperty === "transform",
+            );
+        if (!slide) throw new Error("Expected an in-progress horizontal slide");
+    });
+    await page.keyboard.press("ArrowRight");
+    await styles
+        .locator('[data-visual-style-option="pebble"][aria-checked="true"]')
+        .waitFor();
+    const crossing = await styles.evaluate((node) => {
+        const target = node
+            .querySelector('[aria-checked="true"]')!
+            .getBoundingClientRect();
+        const position = new DOMMatrix(
+            getComputedStyle(node, "::before").transform,
+        );
+        const box = node.getBoundingClientRect();
+        return {
+            dx: position.m41 - (target.left - box.left - node.clientLeft),
+            dy: position.m42 - (target.top - box.top - node.clientTop),
+        };
+    });
+    assert(
+        Math.abs(crossing.dx) <= 1 && Math.abs(crossing.dy) <= 1,
+        JSON.stringify(crossing),
+    );
+    const boundary = 320 + 272 - (await checkSegments(styles, true)).width;
+    for (const delta of [-1, 0, 1, 0, -1]) {
+        await page.setViewportSize({ width: boundary + delta, height: 844 });
+        const { selected, width } = await checkSegments(styles, true);
+        assertEquals(width, 272 + delta);
+        assertEquals(selected.id, "pebble");
+        assert(selected.focused);
+    }
+    await page.setViewportSize({ width: 320, height: 844 });
+    for (const group of [
+        page.locator('[role="radiogroup"]:has([data-theme-option])'),
+        page.getByTestId("wallpaper-dark-mode-group"),
+        page.getByTestId("wallpaper-slot-group"),
+    ])
+        await checkSegments(group);
+    await page.goto(`${harness.origin}/settings/general`);
+    const general = page.locator('.settings-panel [data-variant="segmented"]');
+    await checkSegments(general.first());
+    await checkSegments(page.getByTestId("home-masthead-preset-group"));
+    await page.goto(`${harness.origin}/?view=apps`);
+    const apps = page.locator("[data-library-apps]");
+    // e2e-copy-ok: the empty library action has no data hook.
+    await apps.getByRole("button", { name: "添加应用", exact: true }).tap();
+    await checkSegments(
+        page.locator('form.app-dialog-form [data-variant="segmented"]').first(),
+    );
+    await page.keyboard.press("Escape");
+    await page.locator("form.app-dialog-form").waitFor({ state: "hidden" });
+    assert(
+        await page.locator("[data-library-apps] :focus-visible").isVisible(),
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator(".appearance-picker-trigger").tap();
+    await checkSegments(
+        page.locator(".appearance-picker-mode:not(.appearance-picker-style)"),
+    );
+    const quickStyles = page.locator(".appearance-picker-style");
+    await checkSegments(quickStyles);
+    assertEquals(
+        await quickStyles
+            .getByRole("radio")
+            .evaluateAll((items) =>
+                items.map((item) => item.getAttribute("aria-label")),
+            ),
+        names,
+    );
+    await page.keyboard.press("Escape");
+    await page.locator(".appearance-picker-trigger:focus-visible").waitFor();
+});
+
+test("settings: late or failed retro fonts keep the selected full name aligned", async () => {
+    await using harness = await openE2eHarness();
+    for (const fail of [false, true]) {
+        await using session = await openAuthenticatedPage(harness, {
+            username: fail ? "style_font_error" : "style_font_late",
+            path: "/settings/appearance",
+            contextOptions: { ...MOBILE_TOUCH, reducedMotion: "reduce" },
+        });
+        const { page } = session;
+        const styles = page.locator(styleGroup);
+        const gate = Promise.withResolvers<void>();
+        await page.route("**/searcher-pixel-*.woff2", async (route) => {
+            await gate.promise;
+            if (fail) await route.abort();
+            else await route.continue();
+        });
+        try {
+            await styles.locator('[data-visual-style-option="retro"]').tap();
+            await page.waitForFunction(() =>
+                Array.from(document.fonts).some(
+                    (font) =>
+                        font.family.includes("Searcher Pixel") &&
+                        font.status === "loading",
+                ),
+            );
+            await page.keyboard.press("ArrowLeft");
+            await page.keyboard.press("ArrowRight");
+            await styles
+                .locator(
+                    '[data-visual-style-option="retro"][aria-checked="true"]',
+                )
+                .waitFor();
+        } finally {
+            gate.resolve();
+        }
+        const { selected } = await checkSegments(styles, true);
+        assert(selected.focused && selected.id === "retro");
+        assert(
+            await page.evaluate(
+                (status) =>
+                    Array.from(document.fonts).some(
+                        (font) =>
+                            font.family.includes("Searcher Pixel") &&
+                            font.status === status,
+                    ),
+                fail ? "error" : "loaded",
+            ),
+        );
+    }
+});
+
+test("settings: drag across the navigation boundary and restore the selected style", async () => {
+    await using harness = await openE2eHarness();
+    await using session = await openAuthenticatedPage(harness, {
+        username: "style_resize_user",
+        path: "/settings/appearance",
+        contextOptions: { ...DESKTOP_1280, reducedMotion: "reduce" },
+    });
+    const { page } = session;
+    const frame = page.locator('[data-window-id="settings"]');
+    const styles = page.locator(styleGroup);
+    await checkSegments(styles, true);
+    await styles.locator('[data-visual-style-option="pebble"]').click();
+    await page.keyboard.press("ArrowRight");
+    const start = await checkSegments(styles, true);
+    assertEquals(start.selected.id, "retro");
+    assert(start.selected.focused);
+    const edge = await centerOf(frame.locator(".window-frame__resize--e"));
+    const original = await frame.evaluate((node) => node.clientWidth);
+    await page.mouse.move(edge.x, edge.y);
+    await page.mouse.down();
+    try {
+        for (const width of [769, 768, 767, 768, 769, original]) {
+            await page.mouse.move(edge.x + width - original, edge.y);
+            const narrow = width < 768;
+            await frame
+                .locator(narrow ? ".settings-back" : ".settings-nav")
+                .waitFor();
+            const { selected } = await checkSegments(styles, true);
+            assertEquals(
+                await frame.evaluate((node) => node.clientWidth),
+                width,
+            );
+            assertEquals(
+                await frame.locator(".settings-back").isVisible(),
+                narrow,
+            );
+            assertEquals(
+                await frame.locator(".settings-nav").isVisible(),
+                !narrow,
+            );
+            assertEquals(selected.id, "retro");
+            assert(selected.focused);
+        }
+    } finally {
+        await page.mouse.up();
+    }
+    await frame.locator('[data-window-action="close"]').click();
+    await frame.waitFor({ state: "hidden" });
+    await dockItem(page, "settings").click();
+    await frame
+        .locator('.settings-nav-item[href="/settings/appearance"]')
+        .click();
+    assertEquals((await checkSegments(styles, true)).selected.id, "retro");
+    const current = frame.locator('.settings-nav-item[aria-current="page"]');
+    await current.click();
+    await page.keyboard.press("Tab");
+    await frame
+        .locator(".settings-nav-item:not([aria-current]):focus-visible")
+        .waitFor();
+    const mode = frame.locator('[data-theme-option][aria-checked="true"]');
+    await mode.click();
+    await page.keyboard.press("Tab");
+    await styles.locator('[aria-checked="true"]:focus-visible').waitFor();
+    await page.keyboard.press("Shift+Tab");
+    assert(await mode.evaluate((node) => node.matches(":focus-visible")));
+    const swatches = frame.locator('[data-variant="swatch"]');
+    await swatches.getByRole("radio").first().click();
+    await page.keyboard.press("ArrowRight");
+    assert(
+        await swatches
+            .getByRole("radio")
+            .nth(1)
+            .evaluate((node) =>
+                node.matches(':focus-visible[aria-checked="true"]'),
+            ),
+    );
+    await dockItem(page, "trash").click();
+    const tabs = page.locator('[data-window-id="trash"]').getByRole("tab");
+    await tabs.first().click();
+    await page.keyboard.press("ArrowRight");
+    assert(
+        await tabs
+            .nth(1)
+            .evaluate((node) =>
+                node.matches(':focus-visible[aria-selected="true"]'),
+            ),
+    );
+});
 
 test("workspace dock layout and touch contracts", async () => {
     await using harness = await openE2eHarness();
