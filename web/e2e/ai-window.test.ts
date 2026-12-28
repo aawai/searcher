@@ -1,9 +1,15 @@
 import { runE2eStep } from "./helpers/step.ts";
+import { settlePresentation } from "./helpers/browser.ts";
+import { assertTouchSlot } from "./helpers/touch-target.ts";
 import { test } from "vitest";
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
 import { eq } from "drizzle-orm";
 import type { BrowserContext, CDPSession, Page } from "playwright";
-import { aiModels } from "../../src/db/ai-schema.ts";
+import {
+    aiConversations,
+    aiMessages,
+    aiModels,
+} from "../../src/db/ai-schema.ts";
 import { dockItem, userMenuTrigger, windowFrame } from "./helpers/dock.ts";
 import { scopedEnv, startFakeAiProvider } from "./helpers/fake-ai.ts";
 import { highlightMenuItemBySelector } from "./helpers/menu.ts";
@@ -668,6 +674,226 @@ test("AI 输入框聚焦环上缘不被消息区渐隐遮挡", async () => {
             assertEquals(hcPixels, [ring]);
         },
     );
+});
+
+test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async () => {
+    await using harness = await openE2eHarness();
+    const user = await harness.app.seedAskFixtureUser();
+    // The second turn adds a map button beside New and More.
+    const name = "多轮对话的完整标题".repeat(8);
+    await harness.app.store.run(async (db) => {
+        const next = {
+            conversationId: user.conversationId,
+            providerId: user.providerId,
+            modelId: "mock-model-standard",
+            status: "complete" as const,
+            createdAt: Date.now(),
+        };
+        await db.insert(aiMessages).values([
+            {
+                ...next,
+                id: "second-question",
+                parentMessageId: user.assistantMessageId,
+                role: "user",
+                content: "第二个问题",
+            },
+            {
+                ...next,
+                id: "second-answer",
+                parentMessageId: "second-question",
+                role: "assistant",
+                content: "第二个回答",
+            },
+        ]);
+        await db
+            .update(aiConversations)
+            .set({
+                activeLeafMessageId: "second-answer",
+                title: name,
+            })
+            .where(eq(aiConversations.id, user.conversationId));
+    });
+    const { page } = await harness.newPage({
+        viewport: { width: 320, height: 568 },
+        hasTouch: true,
+        deviceScaleFactor: 1.5,
+    });
+    const path = `/ask/${user.conversationId}`;
+    await loginAndVisit(page, harness.origin, path, user);
+    const frame = aiWindow(page);
+    const fullscreen = frame.locator('[data-window-action="fullscreen"]');
+    const history = frame.locator('[data-ask-action="history"]');
+    const menu = frame.locator('[data-ask-action="menu"]');
+    const title = frame.getByRole("button", { name, exact: true });
+    const map = frame.locator(".ask-header__map-trigger");
+    await map.waitFor();
+    for (const [width, height] of [
+        [320, 568],
+        [320, 844],
+        [360, 844],
+        [375, 667],
+        [390, 844],
+        [767, 844],
+        [768, 844],
+        [769, 844],
+        [768, 844],
+        [767, 844],
+    ] as const) {
+        await page.setViewportSize({ width, height });
+        await settlePresentation(page);
+        for (const button of [
+            history,
+            map,
+            menu,
+            fullscreen,
+            closeAiBtn(page),
+        ]) {
+            await assertTouchSlot(button);
+        }
+        if (width > 390) continue;
+        await assertTouchSlot(title);
+        await assertTouchSlot(
+            frame.locator('.ask-header [data-ask-action="new"]:visible'),
+        );
+        for (const offset of [0, 16]) {
+            const box = await fullscreen.boundingBox();
+            assert(box);
+            await page.touchscreen.tap(
+                box.x + box.width / 2 + offset,
+                box.y + box.height / 2,
+            );
+            await frame.locator("[data-window-fullscreen]").waitFor();
+            await settlePresentation(page);
+            await assertTouchSlot(fullscreen);
+            await assertTouchSlot(history);
+            await assertTouchSlot(menu);
+            assertEquals(await closeAiBtn(page).isVisible(), false);
+            await fullscreen.tap();
+            await closeAiBtn(page).waitFor();
+            await settlePresentation(page);
+            assertEquals(
+                await fullscreen.getAttribute("aria-pressed"),
+                "false",
+            );
+            assertEquals(await title.textContent(), name);
+            assertEquals(conversationId(page), user.conversationId);
+        }
+    }
+    await menu.tap();
+    await page.getByRole("menu").waitFor();
+    await menu.tap();
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+    assertEquals(conversationId(page), user.conversationId);
+    await closeAiBtn(page).tap();
+    await frame.waitFor({ state: "hidden" });
+    await dockItem(page, "ai").tap();
+    const locked = await page.waitForFunction(() => {
+        const shell = document.querySelector(
+            '[data-window-id="ai"][data-origin-motion="true"]',
+        );
+        const close = shell?.querySelector('[data-window-action="close"]');
+        if (!shell || !close) return null;
+        const box = close.getBoundingClientRect();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        const events: string[] = [];
+        const record = (event: Event) => {
+            const target = event.target as Element;
+            if (target === shell && shell.hasAttribute("data-origin-motion")) {
+                events.push(event.type + ":locked");
+            } else {
+                events.push(event.type + ":" + target.outerHTML.slice(0, 120));
+            }
+        };
+        for (const type of ["pointerdown", "pointerup", "click"]) {
+            document.addEventListener(type, record, true);
+        }
+        return {
+            x, y, events, url: location.href, length: history.length,
+            stop() {
+                for (const type of ["pointerdown", "pointerup", "click"]) {
+                    document.removeEventListener(type, record, true);
+                }
+            },
+        };
+    });
+    const press = await locked.evaluate(({ x, y }) => ({ x, y }));
+    await page.touchscreen.tap(press.x, press.y);
+    await settlePresentation(page, frame);
+    const result = await locked.evaluate((trace) => {
+        trace.stop();
+        return {
+            events: trace.events,
+            sameRoute: location.href === trace.url && history.length === trace.length,
+            active: document.querySelector('[data-window-id="ai"]')?.getAttribute("data-active"),
+        };
+    });
+    await locked.dispose();
+    assertEquals(result.events[0], "pointerdown:locked");
+    assert(result.events.every((event) => event.endsWith(":locked")), JSON.stringify(result));
+    assert(result.sameRoute);
+    assertEquals(result.active, "true");
+    await composer(page).waitFor();
+    await assertTouchSlot(closeAiBtn(page));
+    await closeAiBtn(page).tap();
+    await frame.waitFor({ state: "hidden" });
+});
+
+test("AI 触屏拖窗：全屏键边缘不启动拖动，标题空白可拖回原位", async () => {
+    await using harness = await openE2eHarness();
+    const user = await harness.app.seedAskFixtureUser();
+    const { page, context } = await harness.newPage({
+        viewport: { width: 1280, height: 800 },
+        hasTouch: true,
+    });
+    await loginAndVisit(page, harness.origin, "/ask", user);
+    await composer(page).waitFor();
+    await settlePresentation(page);
+    const frame = aiWindow(page);
+    const fullscreen = frame.locator('[data-window-action="fullscreen"]');
+    const title = frame.locator(".window-frame__title");
+    const initial = await frame.boundingBox();
+    const button = await fullscreen.boundingBox();
+    const label = await title.boundingBox();
+    assert(initial && button && label);
+    await assertTouchSlot(fullscreen);
+    await assertTouchSlot(closeAiBtn(page));
+    const cdp = await context.newCDPSession(page);
+    const y = button.y + button.height / 2;
+    const touch = (
+        type: "touchStart" | "touchMove" | "touchCancel" | "touchEnd",
+        x?: number,
+    ) =>
+        cdp.send("Input.dispatchTouchEvent", {
+            type,
+            touchPoints: x === undefined ? [] : [{ x, y }],
+        });
+    const edge = button.x + button.width / 2 + 16;
+    await touch("touchStart", edge);
+    await touch("touchMove", edge - 48);
+    await touch("touchCancel");
+    assertEquals(await frame.boundingBox(), initial);
+    assertEquals(await fullscreen.getAttribute("aria-pressed"), "false");
+
+    const start = label.x + label.width / 2;
+    const at = (x: number) =>
+        page.waitForFunction(
+            (left) =>
+                document
+                    .querySelector('[data-window-id="ai"]')
+                    ?.getBoundingClientRect().left === left,
+            x,
+        );
+    await touch("touchStart", start);
+    await touch("touchMove", start + 48);
+    await at(initial.x + 48);
+    await touch("touchMove", start);
+    await at(initial.x);
+    await touch("touchCancel");
+    await cdp.detach();
+    assertEquals(await frame.getAttribute("data-interacting"), null);
+    await fullscreen.tap();
+    await frame.locator("[data-window-fullscreen]").waitFor();
 });
 
 test("窄屏生成参数弹层可滚动，操作不会被视口裁切", async () => {

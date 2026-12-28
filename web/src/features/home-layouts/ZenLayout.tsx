@@ -9,6 +9,7 @@ import {
     useState,
 } from "react";
 import { usePageHost } from "../../app/page-host.tsx";
+import { usePresence } from "../../components/ui/presence.ts";
 import type { SafeRect } from "./home-viewport.ts";
 import type { HomeLayoutProps } from "./types.ts";
 import { SearcherSearchInput } from "../../components/searcher/SearcherSearchInput.tsx";
@@ -35,7 +36,10 @@ export function ZenLayout(props: HomeLayoutProps) {
     } = props;
     const { active } = usePageHost();
     const { viewportWidth, availableRect } = viewport;
-    const heroRef = useRef<HTMLElement>(null);
+    const [searchFocused, setSearchFocused] = useState(false);
+    const raised = searchFocused || inlineAnswer.open;
+    // Hold the smaller peek clearance until the returning hero settles.
+    const { ref: heroRef, mounted: reserveLift } = usePresence<HTMLElement>(raised);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const [inlineAnswerEverOpened, setInlineAnswerEverOpened] = useState(
         () => inlineAnswer.view !== null,
@@ -53,7 +57,11 @@ export function ZenLayout(props: HomeLayoutProps) {
         }
         answerWasOpen.current = inlineAnswer.open;
     }, [active, inlineAnswer.open]);
-    const [searchRect, setSearchRect] = useState<SafeRect | null>(null);
+    const [anchor, setAnchor] = useState<
+        (SafeRect & { restShift: number }) | null
+    >(null);
+    const anchorRef = useRef<HTMLDivElement>(null);
+    const phoneLayout = useRef<boolean | null>(null);
     // While the narrow masthead sheet is open the search box docks to this rect.
     const [searchDock, setSearchDock] = useState<SafeRect | null>(null);
     useLayoutEffect(() => {
@@ -61,65 +69,82 @@ export function ZenLayout(props: HomeLayoutProps) {
         const searchElement = hero?.querySelector<HTMLElement>(
             ".search-form-wrap",
         );
-        if (!hero || !searchElement) return;
+        const spacer = anchorRef.current;
+        if (!hero || !searchElement || !spacer) return;
+        const onFocus = () => setSearchFocused(true);
+        const onBlur = (event: FocusEvent) => {
+            if (!(event.relatedTarget instanceof Node && searchElement.contains(event.relatedTarget))) {
+                setSearchFocused(false);
+            }
+        };
+        setSearchFocused(searchElement.matches(":focus-within"));
+        searchElement.addEventListener("focusin", onFocus);
+        searchElement.addEventListener("focusout", onBlur);
         const measure = () => {
-            // While the sheet is open the box is translated toward its dock;
-            // subtract the live translation so the rect stays the layout
-            // anchor even when the anchor moves (viewport height, keyboard).
+            const style = getComputedStyle(hero);
+            const restShift = parseFloat(style.marginBottom);
+            const phone = restShift > 0;
+            // The spacer switches immediately. Never interpolate the old layout's
+            // translation on top of the new padding at the phone breakpoint.
+            if (phoneLayout.current !== null && phoneLayout.current !== phone) {
+                for (const motion of hero.getAnimations()) {
+                    if (motion instanceof CSSTransition && motion.transitionProperty === "transform") {
+                        motion.cancel();
+                    }
+                }
+            }
+            phoneLayout.current = phone;
             const box = searchElement.getBoundingClientRect();
-            const transform = getComputedStyle(searchElement).transform;
-            const shiftY = transform === "none"
-                ? 0
-                : new DOMMatrixReadOnly(transform).m42;
-            const next = box.width > 0 && box.height > 0
-                ? {
-                    x: Math.round(box.left),
-                    y: Math.round(box.top - shiftY),
-                    width: Math.round(box.width),
-                    height: Math.round(box.height),
-                }
-                : null;
-            setSearchRect((previous) => {
-                if (!previous || !next) {
-                    return previous === next ? previous : next;
-                }
-                return previous.x === next.x &&
-                        previous.y === next.y &&
-                        previous.width === next.width &&
-                        previous.height === next.height
+            if (!box.width || !box.height) {
+                setAnchor(null);
+                return;
+            }
+            // Serialized transform matrices lose precision during transitions.
+            const y = spacer.getBoundingClientRect().bottom;
+            const x = box.left;
+            const { width, height } = box;
+            setAnchor((previous) =>
+                previous && previous.x === x && previous.y === y &&
+                        previous.width === width && previous.height === height &&
+                        previous.restShift === restShift
                     ? previous
-                    : next;
-            });
+                    : { x, y, width, height, restShift }
+            );
         };
         measure();
         const observer = new ResizeObserver(measure);
-        // The border box: the anchor is the hero's top padding, which moves
-        // (and on phones animates) without changing the content box.
-        observer.observe(hero, { box: "border-box" });
+        observer.observe(spacer);
         observer.observe(searchElement);
         addEventListener("resize", measure);
         return () => {
+            searchElement.removeEventListener("focusin", onFocus);
+            searchElement.removeEventListener("focusout", onBlur);
             observer.disconnect();
             removeEventListener("resize", measure);
         };
-    }, [availableRect, viewportWidth]);
+    }, [availableRect, viewportWidth, heroRef]);
 
     const webFolders = useMemo(
         () => groups.map((group) => ({ id: group.id, name: group.name })),
         [groups],
     );
-    // Distance from the search box's anchor to its dock above the open sheet.
-    const dockShift = searchDock && searchRect
-        ? searchDock.y - searchRect.y
-        : null;
+    const dockShift = searchDock && anchor ? searchDock.y - anchor.y : null;
+    const searchRect = useMemo(
+        () => anchor && !reserveLift && anchor.restShift
+            ? { ...anchor, y: anchor.y + anchor.restShift }
+            : anchor,
+        [anchor, reserveLift],
+    );
 
     return (
         <>
+            <div ref={anchorRef} className="hero-anchor" aria-hidden="true" />
             <section
                 className="hero w-full flex flex-col items-center"
                 aria-label="搜索"
                 ref={heroRef}
                 data-masthead-sheet={dockShift === null ? undefined : "open"}
+                data-raised={raised ? "" : undefined}
                 data-inline-answer={inlineAnswer.open ? "open" : undefined}
                 style={dockShift === null ? undefined : {
                     "--masthead-dock-shift": `${dockShift}px`,

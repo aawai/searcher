@@ -13,7 +13,8 @@ import {
     loginAndVisit,
     openE2eHarness,
 } from "./helpers/production-app.ts";
-import { hitSize } from "./helpers/touch-target.ts";
+import { settlePresentation } from "./helpers/browser.ts";
+import { assertTouchSlot, hitSize } from "./helpers/touch-target.ts";
 
 interface AskDocumentCitation {
     type: "document";
@@ -362,7 +363,19 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
                 }`,
             );
 
-            const toolbarFits = await page.locator(".ask-composer__toolbar")
+            await settlePresentation(page);
+            await assertTouchSlot(historyBtn);
+            const tools = page.locator(
+                ".ask-composer__tools-left .ask-composer__icon-btn",
+            );
+            assertEquals(await tools.count(), 3);
+            for (const tool of await tools.all()) {
+                await assertTouchSlot(tool, 36);
+            }
+            await assertTouchSlot(page.locator('[data-ask-action="send"]'));
+
+            const toolbarFits = await page
+                .locator(".ask-composer__toolbar")
                 .evaluate((toolbar) => {
                     const bounds = toolbar.getBoundingClientRect();
                     return toolbar.scrollWidth <= toolbar.clientWidth &&
@@ -464,7 +477,9 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
                 }`,
             );
             await waitLiveStatus(page, "回答生成失败", "includes");
-            await retryButton.click();
+            await settlePresentation(page);
+            await assertTouchSlot(retryButton);
+            await retryButton.tap();
             await assertCompletedNoAlert(page, "重试成功的回答");
             await waitLiveStatus(page, "回答生成完成。");
             assertEquals(requests.length, 2);

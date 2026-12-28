@@ -8,9 +8,22 @@
     min-height: 0;
     padding-block-end: calc(max(var(--space-7), var(--dock-inset-bottom, 0px) - var(--space-6)) + env(safe-area-inset-bottom, 0px));
 }
+.hero-anchor {
+    flex: none;
+    height: var(--space-home-hero-inset);
+    pointer-events: none;
+}
 .hero {
-    padding: var(--space-home-hero-inset) max(var(--space-4), env(safe-area-inset-right, 0px)) 0 max(var(--space-4), env(safe-area-inset-left, 0px));
-    transition: opacity var(--motion-base) var(--ease-standard);
+    padding-inline: max(var(--space-4), env(safe-area-inset-left, 0px)) max(var(--space-4), env(safe-area-inset-right, 0px));
+    pointer-events: none;
+    & > :is(.search-form-wrap, .inline-ai-card) {
+        pointer-events: auto;
+    }
+    &[data-masthead-sheet="open"] {
+        transform: translate3d(0, var(--masthead-dock-shift), 0);
+    }
+    transition: transform var(--motion-panel) var(--ease-out-expo),
+        opacity var(--motion-base) var(--ease-standard);
 }
 .app-shell[data-home="true"][data-hero-occluded="true"] .hero:not(:focus-within) {
     opacity: 0.12;
@@ -20,15 +33,16 @@
     opacity: 0;
 }
 @media (max-width: 767px) {
+    .hero-anchor {
+        height: var(--home-hero-inset-engaged);
+    }
     .hero {
-        --hero-rest-inset: var(--home-hero-inset-zen);
-        --hero-engaged-shift: min(0px, calc(var(--home-hero-inset-engaged) - var(--hero-rest-inset)));
-        padding-block-start: var(--hero-rest-inset);
-        transform: translate3d(0, 0, 0);
-        transition: transform var(--motion-panel) var(--ease-out-expo),
-            opacity var(--motion-base) var(--ease-standard);
-        &:not([data-masthead-sheet="open"]):is(:has(.search-form-wrap:focus-within), [data-inline-answer="open"]) {
-            transform: translate3d(0, var(--hero-engaged-shift), 0);
+        /* Keep the raised box in flow, so keyboard and viewport resizes move it
+           immediately. Only the extra space down to rest is animated. */
+        --hero-rest-shift: max(0px, calc(var(--home-hero-inset-zen) - var(--home-hero-inset-engaged)));
+        margin-block-end: var(--hero-rest-shift);
+        &:not([data-masthead-sheet="open"], [data-raised]) {
+            transform: translate3d(0, var(--hero-rest-shift), 0);
         }
     }
 }

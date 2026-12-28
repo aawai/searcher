@@ -318,6 +318,15 @@ test("Phase 1 controls: RadioGroup and Tabs keyboard navigation and state attrib
         assertEquals(radioLog, ["week"]);
         assertEquals(radios[1].hasAttribute("data-checked"), true);
         assertEquals(radios[1].getAttribute("aria-checked"), "true");
+        await actFlush(() => {
+            keyDown(radios[1], "ArrowRight");
+        });
+        await actFlush(() => {
+            keyDown(radios[2], "ArrowLeft");
+        });
+        assertEquals(radioLog, ["week", "month", "week"]);
+        assertEquals(radios[1].ownerDocument.activeElement === radios[1], true);
+        assertEquals(radios[2].getAttribute("aria-checked"), "false");
 
         const tabs = host.querySelectorAll<HTMLButtonElement>(
             '[data-slot="tabs-tab"]',

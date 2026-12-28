@@ -55,7 +55,7 @@ function clearIndicator(container: HTMLElement): void {
 /**
  * Syncs `--indicator-x/y/w/h` on `ref.current` to track the element matching
  * `targetSelector`. Initial placement snaps immediately without sliding from
- * (0, 0); transitions unlock one animation frame later unless reduced motion.
+ * (0, 0); later updates can slide unless changing segment rows or reducing motion.
  */
 export function useSlidingIndicator<T extends HTMLElement>(
     ref: RefObject<T | null>,
@@ -69,36 +69,31 @@ export function useSlidingIndicator<T extends HTMLElement>(
             if (container) clearIndicator(container);
             return;
         }
-        let rafEnable: number | null = null;
         let rafSync: number | null = null;
-        let hasMeasured = container.dataset.indicatorReady === "true";
+        const segmented = container.dataset.variant === "segmented";
 
         const apply = () => {
             const rect = measureIndicator(container, targetSelector);
             if (!rect) {
                 clearIndicator(container);
-                hasMeasured = false;
                 return;
+            }
+            // A new row snaps both axes. Ignore tiny shifts from theme borders
+            // and don't unlock the transition on a duplicate observer callback.
+            const ready = container.dataset.indicatorReady === "true";
+            const previousY = container.style.getPropertyValue("--indicator-y");
+            const changedRow = segmented && Math.abs(parseFloat(previousY) - rect.y) >= rect.h / 2;
+            if (!ready || changedRow || prefersReducedMotion()) {
+                delete container.dataset.indicatorAnimated;
+            } else if (!segmented || container.style.getPropertyValue("--indicator-x") !== `${rect.x}px`) {
+                container.dataset.indicatorAnimated = "true";
             }
             container.style.setProperty("--indicator-x", `${rect.x}px`);
             container.style.setProperty("--indicator-y", `${rect.y}px`);
             container.style.setProperty("--indicator-w", `${rect.w}px`);
             container.style.setProperty("--indicator-h", `${rect.h}px`);
-            if (container.dataset.indicatorReady !== "true") {
+            if (!ready) {
                 container.dataset.indicatorReady = "true";
-            }
-            if (!hasMeasured) {
-                hasMeasured = true;
-                if (!prefersReducedMotion() && typeof requestAnimationFrame === "function") {
-                    rafEnable = requestAnimationFrame(() => {
-                        rafEnable = null;
-                        if (container.dataset.indicatorReady === "true") {
-                            container.dataset.indicatorAnimated = "true";
-                        }
-                    });
-                }
-            } else if (prefersReducedMotion()) {
-                delete container.dataset.indicatorAnimated;
             }
         };
 
@@ -119,6 +114,12 @@ export function useSlidingIndicator<T extends HTMLElement>(
             ? new ResizeObserver(scheduleApply)
             : null;
         resizeObserver?.observe(container);
+        if (segmented && resizeObserver) {
+            // Font swaps can redistribute columns without resizing the group.
+            for (const item of container.querySelectorAll('[data-slot="radio"]')) {
+                resizeObserver.observe(item);
+            }
+        }
         const mutationObserver = typeof MutationObserver === "function"
             ? new MutationObserver(scheduleApply)
             : null;
@@ -182,9 +183,6 @@ export function useSlidingIndicator<T extends HTMLElement>(
 
         return () => {
             active = false;
-            if (rafEnable !== null && typeof cancelAnimationFrame === "function") {
-                cancelAnimationFrame(rafEnable);
-            }
             if (rafSync !== null && typeof cancelAnimationFrame === "function") {
                 cancelAnimationFrame(rafSync);
             }

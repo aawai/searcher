@@ -2,7 +2,8 @@ import { runE2eStep } from "./helpers/step.ts";
 import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { BrowserContextOptions, Locator, Page } from "playwright";
-import { settleAnimations } from "./helpers/browser.ts";
+import { assertTouchSlot } from "./helpers/touch-target.ts";
+import { assertNoHorizontalOverflow, settleAnimations, settlePresentation } from "./helpers/browser.ts";
 import { dockItem, windowFrame } from "./helpers/dock.ts";
 import { ensureSidebarOpen, openNoteRows } from "./helpers/library.ts";
 import {
@@ -56,6 +57,42 @@ async function openUser(
     return { context, page, [Symbol.asyncDispose]: () => context.close() };
 }
 
+test("添加应用打开方式：触屏可滚动至完整选项并单独选择", async () => {
+    await using harness = await openE2eHarness();
+    await using session = await openUser(harness, "apps_touch", "/?view=apps", {
+        viewport: { width: 320, height: 568 },
+        hasTouch: true,
+    });
+    const { page } = session;
+    const apps = windowFrame(page, "apps");
+    // e2e-copy-ok: the empty library action has no data hook.
+    await apps.getByRole("button", { name: "添加应用", exact: true }).tap();
+    await page.locator("#app-url-input").fill("https://example.com/".padEnd(240, "u"));
+    await page.locator("#app-name-input").fill("应".repeat(173));
+    await assertNoHorizontalOverflow(page, "long app form");
+    const choices = page.getByRole("dialog").getByRole("radiogroup");
+    await choices.scrollIntoViewIfNeeded();
+    await settlePresentation(page);
+    const options = choices.getByRole("radio");
+    assertEquals(await options.count(), 3);
+    for (const option of await options.all()) {
+        const width = await option.evaluate((button) => {
+            const range = document.createRange();
+            range.selectNodeContents(button);
+            const text = range.getBoundingClientRect();
+            const box = button.getBoundingClientRect();
+            return text.left >= box.left && text.right <= box.right
+                ? box.width
+                : 0;
+        });
+        assert(width > 0);
+        await assertTouchSlot(option, width);
+        await option.tap();
+        await settlePresentation(page);
+        assertEquals(await option.getAttribute("aria-checked"), "true");
+    }
+});
+
 test("library windows contracts", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
@@ -107,11 +144,12 @@ test("library windows contracts", async () => {
             await page.evaluate(() =>
                 globalThis.dispatchEvent(new Event("blur"))
             );
-            await page.waitForTimeout(150);
+            await settlePresentation(page, frame);
             assert(await frame.isVisible());
 
             await dockItem(page, "settings").click();
             await page.waitForURL(/\/settings/);
+            await page.locator('[data-window-id="settings"][data-active="true"]').waitFor();
             assertEquals(
                 await icon.getAttribute("data-window-status"),
                 "visible",

@@ -185,6 +185,11 @@
     outline: 2px solid var(--ring);
     outline-offset: -2px;
 }
+/* Clear the selection bar and inset frame, including on inverted surfaces. */
+.settings-nav-item[aria-current="page"]:focus-visible {
+    outline-offset: -5px;
+    outline-color: var(--window-sidebar-active-ink);
+}
 :is(.settings-back, .wallpaper-card__menu-trigger):focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
@@ -202,6 +207,28 @@
     clip-path: inset(50%);
     white-space: nowrap;
     border: 0;
+}
+.settings-style-row {
+    container: settings-style / inline-size;
+    & [data-slot="radio-group"][data-variant="segmented"] {
+        grid-auto-columns: auto;
+    }
+    @container settings-style (width < 18rem) {
+        &.settings-row .settings-row-control [data-slot="radio-group"][data-variant="segmented"] .radio-item {
+            padding-inline: var(--space-1-5);
+        }
+    }
+}
+/* Fifteen full-width characters, four padded labels and the segment frame. */
+@container settings-style (width < 17rem) {
+    .settings-style-row [data-slot="radio-group"][data-variant="segmented"] {
+        grid-auto-flow: row;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-auto-rows: 1fr;
+        @media (pointer: coarse) {
+            row-gap: calc(var(--space-3) + var(--space-half));
+        }
+    }
 }
 .settings-nav-avatar {
     width: var(--space-7);
@@ -292,9 +319,7 @@
         forced-color-adjust: none;
         background: Highlight;
         color: HighlightText;
-        &:focus-visible {
-            outline-color: HighlightText;
-        }
+        --forced-focus-color: HighlightText;
         > svg:first-child {
             color: HighlightText;
         }

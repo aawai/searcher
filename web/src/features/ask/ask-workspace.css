@@ -1572,6 +1572,9 @@
             inset: calc((100% - var(--touch-target-size)) / 2);
         }
     }
+    .ask-composer__tools-left .button.ask-composer__icon-btn::after {
+        inset-inline: calc((100% - var(--control-height)) / 2);
+    }
     :is(
         [data-slot="button"].ask-composer__attachment-remove,
         [data-slot="button"].ask-composer__attachment-error-close,

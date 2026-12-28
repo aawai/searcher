@@ -13,6 +13,8 @@ import {
     MASTHEAD_MAX_WIDTH,
     MASTHEAD_MIN_WIDTH,
     MASTHEAD_PEEK_FADE_MAX,
+    MASTHEAD_PEEK_SEARCH_GAP,
+    MASTHEAD_SHEET_SEARCH_GAP,
     MASTHEAD_STAMP_MAX_WIDTH,
     MASTHEAD_VW_RATIO,
     mastheadColumnWidth,
@@ -231,6 +233,33 @@ test("mastheadPlacement: narrow fallback boundaries, mobile defaultSearchRect, a
         }).mode,
         "narrow",
     );
+});
+
+test("narrow peek fits at the first block boundary independently of the sheet dock", () => {
+    const availableRect = { x: 16, y: 68, width: 358, height: 520 };
+    const block = 84.3125;
+    for (const delta of [-1, 0, 1, 0, -1]) {
+        const placement = mastheadPlacement({
+            viewportWidth: 390,
+            availableRect,
+            searchRect: {
+                x: 16,
+                y: availableRect.y + block + MASTHEAD_PEEK_SEARCH_GAP + delta,
+                width: 358,
+                height: 50,
+            },
+        });
+        if (placement.mode !== "narrow") throw new Error("expected narrow sheet");
+        assertEquals(mastheadPeekMetrics(placement.peek.height, block), {
+            hidden: delta < 0,
+            height: block + delta,
+            fadeTail: 0,
+        });
+        assertEquals(
+            placement.searchDock.y - placement.sheet.y - placement.sheet.height,
+            MASTHEAD_SHEET_SEARCH_GAP,
+        );
+    }
 });
 
 test("mastheadPeekMetrics, date parts, and side collapse storage", () => {

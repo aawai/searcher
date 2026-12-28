@@ -9,10 +9,13 @@ import {
 import { mockWebSearch, SUGGESTIONS_ROUTE } from "./helpers/fake-ai.ts";
 import {
     apiRequest,
+    openAuthenticatedPage,
     openE2eHarness,
     registerUser,
 } from "./helpers/production-app.ts";
-import { hitSize } from "./helpers/touch-target.ts";
+import { dockItem, windowFrame } from "./helpers/dock.ts";
+import { assertNarrowMasthead } from "./helpers/home-search.ts";
+import { assertTouchSlot, hitSize } from "./helpers/touch-target.ts";
 
 const isFocused = (locator: Locator) =>
     locator.evaluate((el) => document.activeElement === el);
@@ -44,6 +47,300 @@ async function withSuggestionsRoute(
         await search.fill("");
     }
 }
+
+async function tapAtCenter(target: Locator, dx = 0) {
+    const box = await target.boundingBox();
+    assert(box);
+    await target
+        .page()
+        .touchscreen.tap(box.x + box.width / 2 + dx, box.y + box.height / 2);
+}
+
+test("phone search leaves each topbar touch slot usable on the first tap", async () => {
+    await using harness = await openE2eHarness();
+    const contextOptions = {
+        hasTouch: true,
+        isMobile: true,
+        viewport: { width: 390, height: 844 },
+        reducedMotion: "reduce" as const,
+    };
+    const guest = await harness.newPage(contextOptions);
+    await guest.page.goto(harness.origin);
+    await using account = await openAuthenticatedPage(harness, {
+        username: "search_topbar",
+        contextOptions,
+    });
+    for (const { page } of [guest, account]) {
+        const search = page.locator("#search-query");
+        const appearance = page.locator(".appearance-picker-trigger");
+        const panel = page.locator(".appearance-picker-body");
+        const theme = page.locator(".appearance-toggle");
+        const identity = page.locator(".user-link, .user-avatar-trigger");
+        const settings = page.locator('[data-topbar-action="settings"]');
+        const slots =
+            page === guest.page
+                ? [theme, appearance, settings, identity]
+                : [theme, appearance, identity];
+        await search.waitFor();
+        for (const width of [320, 360, 390]) {
+            await page.setViewportSize({ width, height: 844 });
+            for (const focused of [false, true]) {
+                if (focused) {
+                    await search.fill("123+456");
+                    await page.getByRole("option").filter({ hasText: "579" }).first().waitFor();
+                    await search.press("Escape");
+                    await expectExpanded(search, "false");
+                    assert(await isFocused(search));
+                    assertEquals(await search.inputValue(), "123+456");
+                }
+                await assertNarrowMasthead(page);
+                for (const target of slots) {
+                    await assertTouchSlot(target);
+                }
+                await tapAtCenter(appearance, focused ? 0 : 21);
+                await panel.waitFor();
+                assert(!(await isFocused(search)));
+                await tapAtCenter(appearance, -21);
+                await panel.waitFor({ state: "hidden" });
+            }
+            await assertNoHorizontalOverflow(page, "phone topbar");
+        }
+        await search.fill("123+4567");
+        await page.getByRole("option").first().waitFor();
+        const scheme = await page.locator("html").getAttribute("data-theme");
+        await tapAtCenter(theme, 21);
+        await page.waitForFunction(
+            (previous) =>
+                document.documentElement.getAttribute("data-theme") !==
+                previous,
+            scheme,
+        );
+        assert(!(await isFocused(search)));
+        await search.tap();
+        await tapAtCenter(identity, -21);
+        if (page === guest.page) {
+            await page.waitForURL(/\/login/);
+            await page.goto(harness.origin);
+            await search.tap();
+            await tapAtCenter(settings, -21);
+            await page.waitForURL(/\/settings/);
+        } else {
+            await page.getByRole("menu").waitFor();
+            await page.keyboard.press("Escape");
+        }
+    }
+});
+
+test("narrow search, masthead and first suggestion survive viewport and input changes", async () => {
+    await using harness = await openE2eHarness();
+    await using account = await openAuthenticatedPage(harness, {
+        username: "search_geometry",
+        contextOptions: {
+            hasTouch: true,
+            viewport: { width: 390, height: 844 },
+        },
+    });
+    const { page } = account;
+    const search = page.locator("#search-query");
+    const peek = page.locator(".home-masthead__peek");
+    const appearance = page.locator(".appearance-picker-trigger");
+    for (const visualStyle of ["standard", "vivid", "pebble", "retro"]) {
+        await apiRequest(page, "/api/preferences", "PATCH", {
+            visualStyle,
+            accent: "rose",
+        });
+        await page.reload();
+        await search.waitFor();
+        await page.waitForFunction(
+            (style) =>
+                (document.documentElement.dataset.visualStyle ?? "standard") ===
+                style,
+            visualStyle,
+        );
+        await assertNarrowMasthead(page);
+        for (const width of [769, 768, 767, 768, 769, 767]) {
+            await page.setViewportSize({ width, height: 400 });
+            assert(!(await isFocused(search)));
+            await assertNarrowMasthead(page);
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
+        await assertNarrowMasthead(page);
+        await search.fill("123+456");
+        const first = page.getByRole("option").first();
+        await first.waitFor();
+        await search.press("Escape");
+        await assertNarrowMasthead(page);
+        await tapAtCenter(appearance);
+        await page.locator(".appearance-picker-body").waitFor();
+        await page.keyboard.press("Escape");
+        await page
+            .locator(".appearance-picker-body")
+            .waitFor({ state: "hidden" });
+        await search.fill("123+4567");
+        await first.waitFor();
+        // In the linear part of the phone inset (15dvh), derive the viewport
+        // threshold from the rendered first block rather than a device model.
+        const { top, chromeBottom, block } = await assertNarrowMasthead(page);
+        const threshold = Math.ceil((top - chromeBottom + block + 8) / 0.15);
+        for (const delta of [-1, 0, 1, 0, -1]) {
+            await page.setViewportSize({
+                width: 390,
+                height: threshold + delta,
+            });
+            const { visible } = await assertNarrowMasthead(page);
+            assertEquals(
+                visible,
+                delta >= 0,
+                `${visualStyle} height=${threshold + delta}`,
+            );
+        }
+        for (const [width, height] of [
+            [320, 568],
+            [640, 400],
+            [390, 844],
+        ]) {
+            await page.setViewportSize({ width, height });
+            await assertNarrowMasthead(page);
+            assert(await isFocused(search));
+            const box = await first.boundingBox();
+            assert(
+                box && box.y >= 0 && box.y + box.height <= height,
+                JSON.stringify(box),
+            );
+        }
+    }
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", {
+        text: "中文",
+        selectionStart: 2,
+        selectionEnd: 2,
+    });
+    for (const [width, height] of [
+        [390, 400],
+        [767, 400],
+        [768, 400],
+        [769, 400],
+        [375, 667],
+        [390, 844],
+    ]) {
+        await page.setViewportSize({ width, height });
+        await assertNarrowMasthead(page);
+        assert(await isFocused(search));
+    }
+    await cdp.send("Input.insertText", { text: "中文" });
+    assertEquals(await search.inputValue(), "123+4567中文");
+    await cdp.detach();
+    await search.press("Escape");
+    await appearance.tap();
+    await page.locator(".appearance-picker-body").waitFor();
+    await page.keyboard.press("Escape");
+    await assertNarrowMasthead(page);
+    await page.setViewportSize({ width: 640, height: 400 });
+    await peek.tap();
+    await assertNarrowMasthead(page, true);
+    await page.keyboard.press("Escape");
+    await assertNarrowMasthead(page);
+    assert(await isFocused(peek));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertNarrowMasthead(page);
+    await peek.tap();
+    await assertNarrowMasthead(page, true);
+    await search.tap();
+    await assertNarrowMasthead(page);
+    assert(await isFocused(search));
+    assertEquals(await search.inputValue(), "123+4567中文");
+
+    for (const showHomeTime of [true, false]) {
+        await apiRequest(page, "/api/preferences", "PATCH", {
+            showHomeDate: false,
+            showHomeTime,
+        });
+        await page.reload();
+        const block = showHomeTime
+            ? ".home-masthead__header"
+            : ".home-masthead__dek";
+        await page.locator(block).waitFor();
+        await page.setViewportSize({ width: 640, height: 400 });
+        await search.tap();
+        await assertNarrowMasthead(page);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await assertNarrowMasthead(page);
+    }
+});
+
+test("moving phone search and sheet accept the first tap without bypassing modal layers", async () => {
+    await using harness = await openE2eHarness();
+    await using account = await openAuthenticatedPage(harness, {
+        username: "search_motion",
+        contextOptions: {
+            hasTouch: true,
+            viewport: { width: 390, height: 844 },
+        },
+    });
+    const { page } = account;
+    const search = page.locator("#search-query");
+    const appearance = page.locator(".appearance-picker-trigger");
+    const panel = page.locator(".appearance-picker-body");
+    const peek = page.locator(".home-masthead__peek");
+    const palette = page.locator(".command-palette-panel");
+    await assertNarrowMasthead(page);
+    await search.tap();
+    await page.waitForFunction(() =>
+        document
+            .querySelector(".hero")
+            ?.getAnimations()
+            .some(
+                (motion) =>
+                    motion instanceof CSSTransition &&
+                    motion.transitionProperty === "transform" &&
+                    motion.playState === "running" &&
+                    Number(motion.currentTime) > 60,
+            ),
+    );
+    await tapAtCenter(page.locator(".search-engine"));
+    const menu = page.getByRole("menu");
+    await menu.waitFor();
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    assertEquals(await search.inputValue(), "");
+    await peek.tap();
+    await assertNarrowMasthead(page, true);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() =>
+        document
+            .querySelector(".home-masthead__sheet")
+            ?.getAnimations()
+            .some((motion) => motion.playState === "running"),
+    );
+    await tapAtCenter(appearance);
+    await panel.waitFor();
+    await tapAtCenter(appearance);
+    await panel.waitFor({ state: "hidden" });
+    await page.keyboard.press("Control+k");
+    await palette.waitFor();
+    await tapAtCenter(appearance);
+    await palette.waitFor({ state: "hidden" });
+    assertEquals(await panel.count(), 0);
+    await assertTouchSlot(appearance);
+    await tapAtCenter(appearance);
+    await panel.waitFor();
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+
+    await search.tap();
+    await search.fill("123+456");
+    await page.getByRole("option").first().waitFor();
+    await search.press("Shift+Enter");
+    const undo = page.locator('[data-toast-kind="undo"] [data-toast-action="undo"]');
+    await undo.waitFor();
+    await peek.tap();
+    await assertNarrowMasthead(page, true);
+    await undo.tap();
+    await undo.waitFor({ state: "hidden" });
+    await assertNarrowMasthead(page, true);
+    await dockItem(page, "apps").tap();
+    await windowFrame(page, "apps").waitFor();
+});
 
 test("production search shortcuts respect editable focus and submit command targets", async () => {
     await using harness = await openE2eHarness();
@@ -594,7 +891,7 @@ test("production search shortcuts respect editable focus and submit command targ
                         frameBox.x + frameBox.width / 2,
                         frameBox.y + frameBox.height / 2,
                     );
-                    await mobile.waitForTimeout(150);
+                    await assertNarrowMasthead(mobile);
 
                     assertEquals(
                         popupCount,

@@ -4,6 +4,7 @@ import { assert, assertEquals } from "@std/assert";
 import { eq } from "drizzle-orm";
 import type { Page } from "playwright";
 import { aiModels } from "../../src/db/ai-schema.ts";
+import { assertNarrowMasthead } from "./helpers/home-search.ts";
 import { visitAsk } from "./helpers/ask.ts";
 import { dockItem, windowFrame } from "./helpers/dock.ts";
 import { createEvidenceDirectory, layoutThemes } from "./helpers/evidence.ts";
@@ -790,6 +791,14 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                                         return box !== undefined &&
                                             Math.abs(box.top - top) < 1;
                                     }, raisedTop);
+                                    await assertNarrowMasthead(page);
+                                    await page.setViewportSize({
+                                        width: 640,
+                                        height: 400,
+                                    });
+                                    await assertNarrowMasthead(page);
+                                    await page.setViewportSize(viewport);
+                                    await assertNarrowMasthead(page);
                                 }
                                 await page.screenshot({
                                     path: `${evidence}/card-done-${tag}.png`,

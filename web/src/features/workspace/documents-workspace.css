@@ -81,11 +81,16 @@
                 .documents-sidebar-alerts,
                 .documents-fixed-entries,
                 .documents-tags-section,
-                .documents-notebooks-row,
                 .documents-sidebar-scroll,
                 .documents-sidebar-footer
             ) {
                 padding-inline-end: var(--space-1);
+            }
+            & .documents-notebooks-row {
+                padding-inline-end: var(--space-1);
+                @media (pointer: coarse) {
+                    padding-inline-end: var(--space-3);
+                }
             }
         }
         & > .documents-editor-pane {
@@ -620,8 +625,18 @@
     :is(.documents-fixed-entries, .documents-notebook-area) :is([data-slot="button"].documents-summary-open, [data-slot="button"].documents-entry, .documents-tree-row) {
         min-height: 38px;
     }
+    /* When the search, filters and footer leave less than one tree row,
+       scroll the sidebar instead of clipping its actions or the focused note. */
+    .documents-workspace {
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+    }
+    .documents-notebook-area {
+        min-height: calc(2 * var(--space-9) + var(--space-3));
+    }
     .documents-notebooks-row {
-        column-gap: var(--space-2);
+        min-height: var(--space-9);
+        column-gap: var(--space-4);
     }
 }
 @media (hover: hover) and (pointer: fine) and (min-width: 640px) {

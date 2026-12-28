@@ -86,7 +86,7 @@ export interface HomeMastheadProps {
     wallpaper: MastheadWallpaper;
     viewportWidth: number;
     availableRect: SafeRect;
-    /** Measured search box rect in viewport px; null before first measure. */
+    /** Undocked search target in viewport px; null before first measure. */
     searchRect: SafeRect | null;
     onOpenNote: (note: HomeNoteItem, origin?: HTMLElement | null) => void;
     onOpenDocument: (id: string, origin?: HTMLElement | null) => void;
@@ -377,12 +377,12 @@ export function HomeMasthead({
             return;
         }
         const measure = () =>
-            setPeekBlockHeight(Math.ceil(block.getBoundingClientRect().height));
+            setPeekBlockHeight(block.getBoundingClientRect().height);
         measure();
         const observer = new ResizeObserver(measure);
         observer.observe(block);
         return () => observer.disconnect();
-    }, [isNarrow, showDate, showTime, showContinue, notes.length]);
+    }, [isNarrow, effectiveCollapsed, showDate, showTime, showContinue, notes.length]);
 
     const peekMetrics = placement.mode === "narrow"
         ? mastheadPeekMetrics(placement.peek.height, peekBlockHeight)
@@ -419,7 +419,7 @@ export function HomeMasthead({
         }
     }, [isNarrow, effectiveCollapsed, peekFadeTail]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         onSearchDockChange(searchDock);
     }, [onSearchDockChange, searchDock]);
 
@@ -432,7 +432,9 @@ export function HomeMasthead({
         scrollRef.current?.scrollTo({ top: 0 });
         if (!focusPeekOnCollapse.current) return;
         focusPeekOnCollapse.current = false;
-        peekRef.current?.focus();
+        const target = peekRef.current ??
+            sheetRef.current?.closest(".home")?.querySelector<HTMLInputElement>("#search-query");
+        target?.focus({ preventScroll: true });
     }, [effectiveCollapsed]);
 
     // Focusing the docked search box closes the sheet; the box returns to its

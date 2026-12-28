@@ -1,6 +1,8 @@
 import { runE2eStep } from "./helpers/step.ts";
 import { test } from "vitest";
-import { assertEquals, assertRejects } from "@std/assert";
+import { settlePresentation } from "./helpers/browser.ts";
+import { assertTouchSlot } from "./helpers/touch-target.ts";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import { errors, type Locator, type Page } from "playwright";
 import {
     createHomeNote,
@@ -19,6 +21,102 @@ const isFocused = (locator: Locator) =>
 
 const titleInput = (scope: Page | Locator) =>
     scope.locator('[data-notes-field="title"]');
+
+test("文档触屏标题栏、侧栏和格式工具栏的热区与取消手势", async () => {
+    await using harness = await openE2eHarness();
+    const user = await harness.app.seedAskFixtureUser();
+    const { page, context } = await harness.newPage({
+        viewport: { width: 320, height: 568 },
+        hasTouch: true,
+        reducedMotion: "reduce",
+    });
+    await loginAndVisit(page, harness.origin, "/", user);
+    const name = "文档触屏测试";
+    await createHomeNote(page, { title: name, body: "正文" });
+    await page.goto(harness.origin + "/?view=notes");
+    const frame = libraryWindow(page);
+    const fullscreen = frame.locator('[data-window-action="fullscreen"]');
+    const close = frame.locator('[data-window-action="close"]');
+    // e2e-copy-ok: explicit a11y/label contract assertion
+    const toggle = frame.getByRole("button", { name: "文档侧栏", exact: true });
+    const current = frame.getByRole("treeitem", { name });
+    await current.tap();
+    await titleInput(frame).waitFor();
+    await settlePresentation(page);
+    for (const button of [toggle, fullscreen, close])
+        await assertTouchSlot(button);
+    await fullscreen.tap();
+    await frame.locator("[data-window-fullscreen]").waitFor();
+    await settlePresentation(page);
+    await assertTouchSlot(fullscreen);
+    await assertTouchSlot(toggle);
+    await fullscreen.tap();
+    await close.waitFor();
+    await toggle.tap();
+    await current.waitFor();
+    await settlePresentation(page);
+    const visibleRow = await current.evaluate((row) => {
+        const bounds = row.getBoundingClientRect();
+        const pane = row
+            .closest(".documents-sidebar-scroll")!
+            .getBoundingClientRect();
+        return bounds.top >= pane.top && bounds.bottom <= pane.bottom;
+    });
+    assert(visibleRow);
+    for (const action of ["create", "create-notebook"]) {
+        await assertTouchSlot(frame.locator(`[data-notes-action="${action}"]`));
+    }
+    await current.tap();
+    await current.waitFor({ state: "hidden" });
+    await titleInput(frame).waitFor();
+    const toolbar = frame.locator(".document-editor-toolbar");
+    if (!(await toolbar.isVisible())) {
+        // e2e-copy-ok: legacy UI control pending dedicated hook
+        await frame.getByRole("button", { name: "显示工具栏" }).tap();
+    }
+    await toolbar.waitFor();
+    await settlePresentation(page);
+    const buttons = toolbar.locator("button:enabled");
+    await assertTouchSlot(buttons.first(), 32);
+    const before = await buttons.evaluateAll((items) =>
+        items.map((button) => button.ariaPressed),
+    );
+    const box = await toolbar.boundingBox();
+    assert(box);
+    const cdp = await context.newCDPSession(page);
+    const y = box.y + box.height / 2;
+    const start = box.x + box.width * 0.8;
+    await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: start, y }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: box.x + box.width * 0.2, y }],
+    });
+    await page.waitForFunction(
+        () =>
+            (document.querySelector(".document-editor-toolbar")?.scrollLeft ??
+                0) > 0,
+    );
+    await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchCancel",
+        touchPoints: [],
+    });
+    await cdp.detach();
+    await buttons.last().scrollIntoViewIfNeeded();
+    await settlePresentation(page);
+    await assertTouchSlot(buttons.last(), 32);
+    assertEquals(
+        await buttons.evaluateAll((items) =>
+            items.map((button) => button.ariaPressed),
+        ),
+        before,
+    );
+    assertEquals(await titleInput(frame).inputValue(), name);
+    await close.tap();
+    await frame.waitFor({ state: "hidden" });
+});
 
 test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", async () => {
     await using harness = await openE2eHarness();
