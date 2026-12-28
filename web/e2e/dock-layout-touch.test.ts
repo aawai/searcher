@@ -147,6 +147,7 @@ async function checkSegments(group: Locator, fullNames = false) {
             const position = new DOMMatrix(thumb.transform);
             return {
                 width: box.width,
+                breakpoint: 17 * parseFloat(getComputedStyle(document.documentElement).fontSize),
                 thumb: [
                     position.m41,
                     position.m42,
@@ -201,7 +202,7 @@ async function checkSegments(group: Locator, fullNames = false) {
         thumb.every((value, i) => Math.abs(value - checked[0].rect[i]) <= 1),
         evidence,
     );
-    const columns = fullNames && layout.width < 272 ? 2 : options.length;
+    const columns = fullNames && layout.width < layout.breakpoint ? 2 : options.length;
     for (const [
         i,
         {
@@ -236,7 +237,7 @@ async function checkSegments(group: Locator, fullNames = false) {
             ["standard", "vivid", "pebble", "retro"],
         );
     }
-    return { width: layout.width, selected: checked[0] };
+    return { width: layout.width, breakpoint: layout.breakpoint, selected: checked[0] };
 }
 
 test("settings: full style names reflow without losing selection, focus or touch slots", async () => {
@@ -308,11 +309,13 @@ test("settings: full style names reflow without losing selection, focus or touch
         Math.abs(crossing.dx) <= 1 && Math.abs(crossing.dy) <= 1,
         JSON.stringify(crossing),
     );
-    const boundary = 320 + 272 - (await checkSegments(styles, true)).width;
+    const initial = await checkSegments(styles, true);
+    const threshold = Math.ceil(initial.breakpoint);
+    const boundary = 320 + threshold - initial.width;
     for (const delta of [-1, 0, 1, 0, -1]) {
         await page.setViewportSize({ width: boundary + delta, height: 844 });
         const { selected, width } = await checkSegments(styles, true);
-        assertEquals(width, 272 + delta);
+        assertEquals(width, threshold + delta);
         assertEquals(selected.id, "pebble");
         assert(selected.focused);
     }

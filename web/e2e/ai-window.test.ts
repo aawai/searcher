@@ -796,13 +796,44 @@ test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async ()
         const box = close.getBoundingClientRect();
         const x = box.x + box.width / 2;
         const y = box.y + box.height / 2;
-        return { x, y, absorbed: document.elementFromPoint(x, y) === shell };
+        const events: string[] = [];
+        const record = (event: Event) => {
+            const target = event.target as Element;
+            if (target === shell && shell.hasAttribute("data-origin-motion")) {
+                events.push(event.type + ":locked");
+            } else {
+                events.push(event.type + ":" + target.outerHTML.slice(0, 120));
+            }
+        };
+        for (const type of ["pointerdown", "pointerup", "click"]) {
+            document.addEventListener(type, record, true);
+        }
+        return {
+            x, y, events, url: location.href, length: history.length,
+            stop() {
+                for (const type of ["pointerdown", "pointerup", "click"]) {
+                    document.removeEventListener(type, record, true);
+                }
+            },
+        };
     });
-    const press = await locked.jsonValue();
-    assert(press?.absorbed);
+    const press = await locked.evaluate(({ x, y }) => ({ x, y }));
     await page.touchscreen.tap(press.x, press.y);
+    await settlePresentation(page, frame);
+    const result = await locked.evaluate((trace) => {
+        trace.stop();
+        return {
+            events: trace.events,
+            sameRoute: location.href === trace.url && history.length === trace.length,
+            active: document.querySelector('[data-window-id="ai"]')?.getAttribute("data-active"),
+        };
+    });
+    await locked.dispose();
+    assertEquals(result.events[0], "pointerdown:locked");
+    assert(result.events.every((event) => event.endsWith(":locked")), JSON.stringify(result));
+    assert(result.sameRoute);
+    assertEquals(result.active, "true");
     await composer(page).waitFor();
-    await settlePresentation(page);
     await assertTouchSlot(closeAiBtn(page));
     await closeAiBtn(page).tap();
     await frame.waitFor({ state: "hidden" });

@@ -1544,33 +1544,70 @@ test("selected settings navigation has an independent keyboard outline", async (
     await checkSelectedFocus(page, "forced colors");
 });
 
-test("settings titlebar controls stay readable in both window roles", async () => {
-    await using harness = await openE2eHarness();
-    await using session = await openAuthenticatedPage(harness, {
-        username: "settings_ink",
-        path: "/settings/appearance",
-        contextOptions: {
-            viewport: { width: 1600, height: 900 },
-            reducedMotion: "reduce",
-        },
-    });
-    const { page } = session;
-    const settings = windowFrame(page, "settings");
-    await choosePreset(page, settings, "left");
-    await dockItem(page, "apps").click();
-    await choosePreset(page, windowFrame(page, "apps"), "right");
-    await dockItem(page, "settings").click();
-    for (const style of VISUAL_STYLE_IDS) {
+for (const style of VISUAL_STYLE_IDS) {
+    test(`settings titlebar contrast: ${style} in both window roles and interaction states`, async () => {
+        await using harness = await openE2eHarness();
+        await using session = await openAuthenticatedPage(harness, {
+            username: "settings_ink",
+            path: "/settings/appearance",
+            contextOptions: {
+                viewport: { width: 1600, height: 900 },
+                reducedMotion: "reduce",
+            },
+        });
+        const { page } = session;
+        const settings = windowFrame(page, "settings");
+        await choosePreset(page, settings, "left");
+        await dockItem(page, "apps").click();
+        await choosePreset(page, windowFrame(page, "apps"), "right");
+        await dockItem(page, "settings").click();
+        const controls = settings.locator(".window-frame__actions button:visible");
+        const menu = settings.locator("[data-window-menu]");
         await page.locator(`[data-visual-style-option="${style}"]`).click();
         for (const theme of ["light", "dark"]) {
             await page.locator(`[data-theme-option="${theme}"]`).click();
             await page.mouse.move(1, 1);
             await checkWindowControls(settings, true);
-            await dockItem(page, "apps").click();
-            await page.mouse.move(1, 1);
-            await checkWindowControls(settings, false);
+            await settings.locator(".window-frame__titlebar").focus();
+            for (let i = 0; i < 8 && !(await isFocused(menu)); i++) {
+                await page.keyboard.press("Tab");
+            }
+            const buttons = await controls.all();
+            for (const button of buttons) {
+                assert(await button.evaluate((el) => el.matches(":focus-visible")));
+                await checkWindowControls(settings, true);
+                await page.keyboard.press("Tab");
+            }
+            await menu.click();
+            await page.getByRole("menu").waitFor();
+            await checkWindowControls(settings, true);
+            await page.keyboard.press("Escape");
+            await page.getByRole("menu").waitFor({ state: "hidden" });
+            for (const active of [true, false]) {
+                if (!active) {
+                    await dockItem(page, "apps").click();
+                    await page.mouse.move(1, 1);
+                    await checkWindowControls(settings, false);
+                }
+                for (const button of buttons) {
+                    await button.hover();
+                    await checkWindowControls(settings, active);
+                    // The menu opens on down; other non-dismiss actions activate
+                    // the background window on down rather than staying inactive.
+                    if (await button.getAttribute("data-window-menu") !== null ||
+                        (!active && await button.getAttribute("data-window-dismiss") === null)) continue;
+                    await page.mouse.down();
+                    try {
+                        assert(await button.evaluate((el) => el.matches(":active")));
+                        await checkWindowControls(settings, active);
+                    } finally {
+                        await page.mouse.move(1, 1);
+                        await page.mouse.up();
+                    }
+                }
+            }
             await dockItem(page, "settings").click();
             await settings.and(page.locator('[data-active="true"]')).waitFor();
         }
-    }
-});
+    });
+}

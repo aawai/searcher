@@ -192,6 +192,9 @@ export async function checkSelectedFocus(page: Page, label: string) {
         };
     });
     let weakest = Infinity;
+    // The strip just inside the ring must remain the selected surface, not
+    // invert along with it. Avoid the label and the selection bar.
+    const inner = inset + 0.5;
     for (const vertical of [false, true]) {
         const size = vertical ? box.height : box.width;
         const cross = vertical ? box.width : box.height;
@@ -208,10 +211,37 @@ export async function checkSelectedFocus(page: Page, label: string) {
                     weakest = Math.min(
                         weakest,
                         ratio(before.luminance(x, y), focused.luminance(x, y)),
+                        ratio(
+                            focused.luminance(x, y),
+                            focused.luminance(
+                                vertical ? box.x - clip.x + (v === depth ? inner : cross - inner) : x,
+                                vertical ? y : box.y - clip.y + (v === depth ? inner : cross - inner),
+                            ),
+                        ),
                     );
                 }
             }
         }
+    }
+    for (const left of [true, false]) {
+        for (const top of [true, false]) {
+            const corner = Math.max(inset, Math.ceil(radius));
+            let visible = false;
+            for (let d = 0.5; d <= corner; d++) {
+                const x = box.x - clip.x + (left ? d : box.width - d);
+                const y = box.y - clip.y + (top ? d : box.height - d);
+                if (ratio(before.luminance(x, y), focused.luminance(x, y)) >= 3) {
+                    visible = true;
+                    break;
+                }
+            }
+            if (!visible) await fail(label + " missing focus corner", before.png, focused.png);
+        }
+    }
+    const interiorX = box.x - clip.x + box.width - inset - 4;
+    const interiorY = box.y - clip.y + box.height / 2;
+    if (ratio(before.luminance(interiorX, interiorY), focused.luminance(interiorX, interiorY)) >= 3) {
+        await fail(label + " selection inverted", before.png, focused.png);
     }
     if (!(weakest >= 3))
         await fail(

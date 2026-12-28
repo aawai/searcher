@@ -133,8 +133,17 @@ export async function settlePresentation(
     await page.evaluate(async () => {
         await document.fonts.ready;
     });
-    await settleAnimations(page);
     await (target ?? page.locator("body")).evaluate(async (element) => {
+        const moving = (animation: Animation) =>
+            Number.isFinite(animation.effect?.getComputedTiming().endTime) &&
+            (animation.pending || animation.playState === "running");
+        const inMotion = () => {
+            if (element.getAnimations({ subtree: true }).some(moving)) return true;
+            for (let node = element.parentElement; node; node = node.parentElement) {
+                if (node.getAnimations().some(moving)) return true;
+            }
+            return false;
+        };
         const deadline = performance.now() + 5000;
         let previous = "";
         let focus: Element | null = null;
@@ -142,7 +151,8 @@ export async function settlePresentation(
             await new Promise(requestAnimationFrame);
             const rect = element.getBoundingClientRect();
             const current = JSON.stringify(rect);
-            if (current === previous && focus === document.activeElement)
+            const animating = inMotion();
+            if (!animating && current === previous && focus === document.activeElement)
                 return;
             if (performance.now() >= deadline) {
                 const hit = document.elementFromPoint(
@@ -153,7 +163,7 @@ export async function settlePresentation(
                     `Unstable: ${previous} → ${current}; focus=${document.activeElement?.outerHTML.slice(0, 120)}; hit=${hit?.outerHTML.slice(0, 120)}`,
                 );
             }
-            previous = current;
+            previous = animating ? "" : current;
             focus = document.activeElement;
         }
     });
