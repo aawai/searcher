@@ -144,6 +144,11 @@
             border: 0;
         }
         & .window-frame__toolbar {
+            /* Portal events follow the React tree. Let empty space hit the titlebar itself. */
+            pointer-events: none;
+            & :is(button, a, input, textarea, select, [role="button"], [role="menuitem"]) {
+                pointer-events: auto;
+            }
             display: flex;
             flex: 1;
             min-width: 0;
@@ -572,7 +577,7 @@
             font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
-            letter-spacing: 0.05em;
+            letter-spacing: 0;
             &::before {
                 content: "";
                 display: inline-block;
@@ -588,18 +593,26 @@
         }
         &[data-active="false"] .window-frame__title::before {
             background: transparent;
-            border: 1px solid var(--border-subtle);
-            box-shadow: none;
+            border: 1px solid currentColor;
         }
-        & .window-frame__button {
+        & .window-frame__button:not(:disabled, [data-disabled]) {
             border-radius: 0;
+            transition: background-color var(--retro-motion-press) var(--retro-ease-step),
+                color var(--retro-motion-press) var(--retro-ease-step);
+            &:focus-visible {
+                /* Keep the inset ring legible on both the grid and inverted keycap. */
+                outline-color: currentColor;
+            }
             @media (hover: hover) {
-                &:hover:not(:disabled) {
+                &:hover {
                     background: var(--retro-invert-bg);
                     color: var(--retro-invert-ink);
                 }
             }
-            &:active:not(:disabled) {
+            &:active {
+                background: var(--retro-invert-bg);
+                color: var(--retro-invert-ink);
+                scale: none;
                 transform: none;
             }
         }

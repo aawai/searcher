@@ -157,9 +157,10 @@ async function checkSegments(group: Locator, fullNames = false) {
                 width: box.width,
                 containerWidth,
                 breakpoint: 17 * parseFloat(getComputedStyle(document.documentElement).fontSize),
+                thumbOpacity: parseFloat(thumb.opacity),
                 thumb: [
-                    position.m41,
-                    position.m42,
+                    parseFloat(thumb.left) + position.m41,
+                    parseFloat(thumb.top) + position.m42,
                     parseFloat(thumb.width),
                     parseFloat(thumb.height),
                 ],
@@ -169,7 +170,7 @@ async function checkSegments(group: Locator, fullNames = false) {
                     range.selectNodeContents(radio);
                     const text = range.getBoundingClientRect();
                     return {
-                        id: radio.dataset.visualStyleOption,
+                        id: radio.dataset.visualStyleOption ?? radio.dataset.pickerStyle,
                         checked: radio.getAttribute("aria-checked") === "true",
                         focused: radio === document.activeElement,
                         gap: Math.min(
@@ -202,11 +203,12 @@ async function checkSegments(group: Locator, fullNames = false) {
     const evidence = JSON.stringify(layout);
     assert(
         options.length > 1 &&
-            options.every((item) => item.gap >= (fullNames ? 4 : 0)),
+            options.every((item) => item.gap >= (fullNames || item.id ? 4 : 0)),
         evidence,
     );
     const checked = options.filter((item) => item.checked);
     assertEquals(checked.length, 1, evidence);
+    assert(layout.thumbOpacity > 0, evidence);
     assert(
         thumb.every((value, i) => Math.abs(value - checked[0].rect[i]) <= 1),
         evidence,
@@ -362,6 +364,8 @@ test("settings: full style names reflow without losing selection, focus or touch
     );
     const quickStyles = page.locator(".appearance-picker-style");
     await checkSegments(quickStyles);
+    await quickStyles.locator('[data-picker-style="retro"]').tap();
+    assertEquals((await checkSegments(quickStyles)).selected.id, "retro");
     assertEquals(
         await quickStyles
             .getByRole("radio")

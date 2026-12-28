@@ -1606,6 +1606,9 @@
             font-size: 12px;
             line-height: 1.65;
         }
+        [data-slot="radio-group"][data-variant="segmented"] .radio-item:is([data-visual-style-option], [data-picker-style]) {
+            letter-spacing: normal;
+        }
         [data-slot="radio-group"][data-variant="segmented"].appearance-picker-mode .radio-item,
         [data-slot="radio-group"][data-variant="segmented"].appearance-picker-dark-mode .radio-item,
         .appearance-picker-more {

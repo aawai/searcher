@@ -2202,9 +2202,16 @@
             background: var(--surface-l3);
             border: 1px solid var(--retro-ink-border);
             border-radius: 0;
-            box-shadow: var(--retro-stage-shadow);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
+        }
+        &:not([data-contrast="more"]) :is(.dialog-panel, [data-slot="alert-dialog-content"], .sheet, .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel) {
+            box-shadow: var(--retro-stage-shadow);
+        }
+        /* A single dotted edge also works on scrolling menus without clipping. */
+        &:not([data-contrast="more"]) :is(.menu-popup, [data-slot="popover-content"]) {
+            box-shadow: none;
+            outline: 1px dotted color-mix(in srgb, var(--retro-ink-border) 30%, transparent);
         }
         :is([data-slot="dialog-title"], [data-slot="alert-dialog-title"], .sheet-title) {
             display: inline-flex;
@@ -2260,6 +2267,9 @@
             :is(.dialog-backdrop, [data-slot="alert-dialog-backdrop"], .dialog-panel, [data-slot="alert-dialog-content"], [data-slot="popover-content"], .menu-popup, .window-popover) {
                 transition-duration: 90ms;
                 transition-timing-function: var(--retro-ease-step);
+            }
+            :is(.menu-popup, [data-slot="popover-content"]):is([data-starting-style], [data-ending-style]) {
+                transform: none;
             }
             .dialog-panel[data-placement="top"]:is([data-starting-style], [data-ending-style]) {
                 transform: translate(-50%, -2px);
