@@ -1,5 +1,6 @@
 import { runE2eStep } from "./helpers/step.ts";
 import { test } from "vitest";
+import sharp from "sharp";
 import { assert, assertEquals } from "@std/assert";
 import type {
     BrowserContext,
@@ -7,6 +8,12 @@ import type {
     Locator,
     Page,
 } from "playwright";
+import { ACCENT_IDS, VISUAL_STYLE_IDS } from "../../src/shared/contracts.ts";
+import {
+    checkSelectedFocus,
+    checkWindowControls,
+    frameEdge,
+} from "./helpers/rendered-contrast.ts";
 import { settleAnimations } from "./helpers/browser.ts";
 import {
     dockItem,
@@ -946,40 +953,41 @@ test("desktop windows geometry contracts", async () => {
                         document.documentElement.dataset.glass = "regular";
                     });
 
-                    // Active window titlebar action opacity (apps is last opened/active, notes is inactive).
-                    await page.mouse.move(10, 10);
-                    const actionOpacities = await page.evaluate(() => {
-                        const activeBtn = document.querySelector<HTMLElement>(
-                            '[data-window-id="apps"] .window-frame__actions .window-frame__button',
+                    {
+                        const apps = windowFrame(page, "apps");
+                        const notes = windowFrame(page, "notes");
+                        assertEquals(
+                            await apps.getAttribute("data-active"),
+                            "true",
                         );
-                        const inactiveBtn = document.querySelector<HTMLElement>(
-                            '[data-window-id="notes"] .window-frame__actions .window-frame__button',
+                        assertEquals(
+                            await notes.getAttribute("data-active"),
+                            "false",
                         );
-                        return {
-                            activeState: activeBtn?.closest(".window-frame")
-                                ?.getAttribute("data-active"),
-                            inactiveState: inactiveBtn?.closest(".window-frame")
-                                ?.getAttribute("data-active"),
-                            activeOpacity: activeBtn
-                                ? parseFloat(
-                                    getComputedStyle(activeBtn).opacity,
-                                )
-                                : NaN,
-                            inactiveOpacity: inactiveBtn
-                                ? parseFloat(
-                                    getComputedStyle(inactiveBtn).opacity,
-                                )
-                                : NaN,
-                        };
-                    });
-                    assertEquals(actionOpacities.activeState, "true");
-                    assertEquals(actionOpacities.inactiveState, "false");
-                    assert(
-                        actionOpacities.inactiveOpacity <
-                            actionOpacities.activeOpacity,
-                        `expected inactive titlebar action opacity (${actionOpacities.inactiveOpacity}) < active (${actionOpacities.activeOpacity})`,
-                    );
-
+                        await choosePreset(page, apps, "right");
+                        await dockItem(page, "notes").click();
+                        await choosePreset(page, notes, "left");
+                        await page.mouse.move(1, 1);
+                        await checkWindowControls(notes, true);
+                        await checkWindowControls(apps, false);
+                        const activeEdge = await frameEdge(notes);
+                        await dockItem(page, "apps").click();
+                        await page.mouse.move(1, 1);
+                        await checkWindowControls(notes, false);
+                        await checkWindowControls(apps, true);
+                        const inactiveEdge = await frameEdge(notes);
+                        assert(
+                            activeEdge.some(
+                                (value, i) =>
+                                    Math.abs(value - inactiveEdge[i]) > 0.01,
+                            ),
+                            "frame edge must distinguish the active window",
+                        );
+                        await choosePreset(page, apps, "default");
+                        await dockItem(page, "notes").click();
+                        await choosePreset(page, notes, "default");
+                        await dockItem(page, "apps").click();
+                    }
                     // Titlebar leading sidebar toggle stability for notes and ai.
                     const verifyToggleStability = async (
                         id: "notes" | "ai",
@@ -1263,8 +1271,11 @@ test("desktop windows geometry contracts", async () => {
                     // AI desktop fullscreen: single-row merged titlebar + floating sidebar drawer + Escape layering.
                     const ai = windowFrame(page, "ai");
                     await dockItem(page, "ai").click();
-                    await ai.waitFor({ state: "visible" });
-                    await ai.locator('[data-window-action="fullscreen"]')
+                    await ai
+                        .and(page.locator('[data-active="true"]'))
+                        .waitFor();
+                    await ai
+                        .locator('[data-window-action="fullscreen"]')
                         .click();
                     await ai.locator("[data-window-fullscreen]").waitFor({
                         state: "attached",
@@ -1481,4 +1492,85 @@ test("desktop windows geometry contracts", async () => {
                 { withAiFixture: true },
             ),
     );
+});
+
+test("selected settings navigation has an independent keyboard outline", async () => {
+    await using harness = await openE2eHarness();
+    await using session = await openAuthenticatedPage(harness, {
+        username: "settings_focus",
+        path: "/settings/appearance",
+        contextOptions: {
+            viewport: { width: 1280, height: 800 },
+            reducedMotion: "reduce",
+        },
+    });
+    const { page } = session;
+    for (const style of VISUAL_STYLE_IDS) {
+        await page.locator(`[data-visual-style-option="${style}"]`).click();
+        for (const theme of ["light", "dark"]) {
+            await page.locator(`[data-theme-option="${theme}"]`).click();
+            for (const accent of ACCENT_IDS) {
+                const swatch = page.locator(
+                    `.accent-swatch-color[data-accent="${accent}"]`,
+                );
+                await swatch.click();
+                await page
+                    .locator(
+                        `html[data-theme="${theme}"][data-accent="${accent}"]`,
+                    )
+                    .waitFor();
+                await checkSelectedFocus(
+                    page,
+                    `${style}/${theme}/${accent}/DPR1`,
+                );
+            }
+        }
+    }
+    await page.locator('.accent-swatch-color[data-accent="wallpaper"]').click();
+    await page.getByTestId("wallpaper-file-input").setInputFiles({
+        name: "teal.png",
+        mimeType: "image/png",
+        buffer: await sharp({
+            create: { width: 640, height: 360, channels: 3, background: "#147c78" },
+        }).png().toBuffer(),
+    });
+    await page.waitForFunction(() =>
+        Boolean(document.documentElement.style.getPropertyValue("--wallpaper-accent"))
+    );
+    await checkSelectedFocus(page, "wallpaper");
+    await page.locator("[data-high-contrast-toggle]").click();
+    await checkSelectedFocus(page, "high contrast");
+    await page.emulateMedia({ forcedColors: "active" });
+    await checkSelectedFocus(page, "forced colors");
+});
+
+test("settings titlebar controls stay readable in both window roles", async () => {
+    await using harness = await openE2eHarness();
+    await using session = await openAuthenticatedPage(harness, {
+        username: "settings_ink",
+        path: "/settings/appearance",
+        contextOptions: {
+            viewport: { width: 1600, height: 900 },
+            reducedMotion: "reduce",
+        },
+    });
+    const { page } = session;
+    const settings = windowFrame(page, "settings");
+    await choosePreset(page, settings, "left");
+    await dockItem(page, "apps").click();
+    await choosePreset(page, windowFrame(page, "apps"), "right");
+    await dockItem(page, "settings").click();
+    for (const style of VISUAL_STYLE_IDS) {
+        await page.locator(`[data-visual-style-option="${style}"]`).click();
+        for (const theme of ["light", "dark"]) {
+            await page.locator(`[data-theme-option="${theme}"]`).click();
+            await page.mouse.move(1, 1);
+            await checkWindowControls(settings, true);
+            await dockItem(page, "apps").click();
+            await page.mouse.move(1, 1);
+            await checkWindowControls(settings, false);
+            await dockItem(page, "settings").click();
+            await settings.and(page.locator('[data-active="true"]')).waitFor();
+        }
+    }
 });
