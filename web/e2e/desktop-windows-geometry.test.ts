@@ -650,6 +650,9 @@ test("desktop windows geometry contracts", async () => {
                                     args.firstControlSel,
                                 )
                                 : null;
+                            const content = el.querySelector<HTMLElement>(
+                                ".window-frame__content",
+                            );
                             return {
                                 frameRect: {
                                     left: frameRect.left,
@@ -672,9 +675,24 @@ test("desktop windows geometry contracts", async () => {
                                 borderTopLeftRadius: parseFloat(
                                     islandStyle.borderTopLeftRadius,
                                 ),
+                                borderTopRightRadius: parseFloat(
+                                    islandStyle.borderTopRightRadius,
+                                ),
                                 borderBottomRightRadius: parseFloat(
                                     islandStyle.borderBottomRightRadius,
                                 ),
+                                borderBottomLeftRadius: parseFloat(
+                                    islandStyle.borderBottomLeftRadius,
+                                ),
+                                frameBottomRightRadius: parseFloat(
+                                    frameStyle.borderBottomRightRadius,
+                                ),
+                                contentBottomRightRadius: content
+                                    ? parseFloat(
+                                        getComputedStyle(content)
+                                            .borderBottomRightRadius,
+                                    )
+                                    : NaN,
                                 backgroundColor: islandStyle.backgroundColor,
                                 sidebarBorderEnd: sidebar
                                     ? getComputedStyle(sidebar)
@@ -1044,10 +1062,169 @@ test("desktop windows geometry contracts", async () => {
                         '.ask-page-shell:not([data-sidebar-collapsed="true"])',
                     );
 
+                    const ensureWindowActive = async (
+                        id: "settings" | "ai" | "notes",
+                    ) => {
+                        const frame = windowFrame(page, id);
+                        const active = await frame.isVisible() &&
+                            await frame.getAttribute("data-active") === "true";
+                        if (!active) {
+                            await dockItem(page, id).click();
+                            await frame.waitFor({ state: "visible" });
+                        }
+                        return frame;
+                    };
+
+                    // Pebble visual style: concentric 26px outer/inner shell and uniform 20px floating islands (including collapsed sidebar).
+                    const prevVisualAttrs = await page.evaluate(() => {
+                        const root = document.documentElement;
+                        const prev = {
+                            visualStyle: root.dataset.visualStyle ?? null,
+                            visualOpaque: root.dataset.visualOpaque ?? null,
+                        };
+                        root.dataset.visualStyle = "pebble";
+                        root.dataset.visualOpaque = "true";
+                        return prev;
+                    });
+                    try {
+                        const pebbleSpecs: ReadonlyArray<{
+                            id: "settings" | "ai" | "notes";
+                            islandSel: string;
+                            collapsedSel?: string;
+                            expandedSel?: string;
+                        }> = [
+                            { id: "settings", islandSel: ".settings-panel" },
+                            {
+                                id: "notes",
+                                islandSel: ".documents-editor-pane",
+                                collapsedSel: ".documents-sidebar[hidden]",
+                                expandedSel: ".documents-sidebar:not([hidden])",
+                            },
+                            {
+                                id: "ai",
+                                islandSel: ".ask-workspace",
+                                collapsedSel:
+                                    '.ask-page-shell[data-sidebar-collapsed="true"]',
+                                expandedSel:
+                                    '.ask-page-shell:not([data-sidebar-collapsed="true"])',
+                            },
+                        ];
+                        for (const pSpec of pebbleSpecs) {
+                            const frame = await ensureWindowActive(pSpec.id);
+                            await settleAnimations(
+                                page,
+                                `[data-window-id="${pSpec.id}"]`,
+                            );
+                            const m = await measureIsland(
+                                frame,
+                                pSpec.islandSel,
+                            );
+                            assertEquals(
+                                m.frameBottomRightRadius,
+                                26,
+                                `pebble ${pSpec.id} frameBottomRightRadius`,
+                            );
+                            assertEquals(
+                                m.contentBottomRightRadius,
+                                26,
+                                `pebble ${pSpec.id} contentBottomRightRadius`,
+                            );
+                            assert(
+                                m.rightInset >= 5 && m.rightInset <= 7,
+                                `pebble ${pSpec.id} rightInset expected 5..7px, got ${m.rightInset}`,
+                            );
+                            assert(
+                                m.bottomInset >= 5 && m.bottomInset <= 7,
+                                `pebble ${pSpec.id} bottomInset expected 5..7px, got ${m.bottomInset}`,
+                            );
+                            for (
+                                const [corner, val] of [
+                                    ["topLeft", m.borderTopLeftRadius],
+                                    ["topRight", m.borderTopRightRadius],
+                                    ["bottomRight", m.borderBottomRightRadius],
+                                    ["bottomLeft", m.borderBottomLeftRadius],
+                                ] as const
+                            ) {
+                                assertEquals(
+                                    val,
+                                    20,
+                                    `pebble ${pSpec.id} ${corner} radius`,
+                                );
+                            }
+                            if (pSpec.collapsedSel && pSpec.expandedSel) {
+                                const toggle = frame.locator(
+                                    ".window-frame__leading button",
+                                ).first();
+                                await toggle.click();
+                                await frame.locator(pSpec.collapsedSel)
+                                    .waitFor({ state: "attached" });
+                                await settleAnimations(
+                                    page,
+                                    `[data-window-id="${pSpec.id}"]`,
+                                );
+                                const cm = await measureIsland(
+                                    frame,
+                                    pSpec.islandSel,
+                                );
+                                assert(
+                                    cm.leftInset >= 5 && cm.leftInset <= 7,
+                                    `pebble ${pSpec.id} collapsed leftInset expected 5..7px, got ${cm.leftInset}`,
+                                );
+                                assert(
+                                    cm.rightInset >= 5 && cm.rightInset <= 7,
+                                    `pebble ${pSpec.id} collapsed rightInset expected 5..7px, got ${cm.rightInset}`,
+                                );
+                                assert(
+                                    cm.bottomInset >= 5 && cm.bottomInset <= 7,
+                                    `pebble ${pSpec.id} collapsed bottomInset expected 5..7px, got ${cm.bottomInset}`,
+                                );
+                                for (
+                                    const [corner, val] of [
+                                        ["topLeft", cm.borderTopLeftRadius],
+                                        ["topRight", cm.borderTopRightRadius],
+                                        [
+                                            "bottomRight",
+                                            cm.borderBottomRightRadius,
+                                        ],
+                                        [
+                                            "bottomLeft",
+                                            cm.borderBottomLeftRadius,
+                                        ],
+                                    ] as const
+                                ) {
+                                    assertEquals(
+                                        val,
+                                        20,
+                                        `pebble ${pSpec.id} collapsed ${corner} radius`,
+                                    );
+                                }
+                                await toggle.click();
+                                await frame.locator(pSpec.expandedSel)
+                                    .waitFor({ state: "attached" });
+                                await settleAnimations(
+                                    page,
+                                    `[data-window-id="${pSpec.id}"]`,
+                                );
+                            }
+                        }
+                    } finally {
+                        await page.evaluate((prev) => {
+                            const root = document.documentElement;
+                            if (prev.visualStyle === null) {
+                                delete root.dataset.visualStyle;
+                            } else {
+                                root.dataset.visualStyle = prev.visualStyle;
+                            }
+                            if (prev.visualOpaque === null) {
+                                delete root.dataset.visualOpaque;
+                            } else {
+                                root.dataset.visualOpaque = prev.visualOpaque;
+                            }
+                        }, prevVisualAttrs);
+                    }
+
                     // Fullscreen degradation for notes: margin & radius drop to 0px, leading toggle stays visible.
-                    const notes = windowFrame(page, "notes");
-                    await dockItem(page, "notes").click();
-                    await notes.waitFor({ state: "visible" });
+                    const notes = await ensureWindowActive("notes");
                     await notes.locator('[data-notes-action="create"]').click();
                     // e2e-copy-ok: explicit a11y/label contract assertion
                     await notes.getByRole("button", { name: "全屏编辑" })

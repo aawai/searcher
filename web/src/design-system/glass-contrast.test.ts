@@ -30,6 +30,10 @@ const documentsWorkspaceCss = await readFile(
     new URL("../features/workspace/documents-workspace.css", import.meta.url),
     "utf8",
 );
+const askWorkspaceCss = await readFile(
+    new URL("../features/ask/ask-workspace.css", import.meta.url),
+    "utf8",
+);
 const launcherCss = await readFile(
     new URL("../components/searcher/launcher.css", import.meta.url),
     "utf8",
@@ -1557,5 +1561,137 @@ test("vivid gallery matte framing links dock insets, keeps preview search framed
                 ':root:not([data-theme="dark"]):not([data-contrast="more"]):not([data-visual-style="vivid"]) .wallpaper-stage[data-wallpaper-polarity="dark"] .wallpaper-stage-context-preview__search-bar',
             ),
         "polarity preview search-bar overrides must exclude vivid so --vivid-canvas-shadow-md wins",
+    );
+});
+
+function extractStyleBlocks(css: string, selectorToken: string): string[] {
+    const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const blocks: string[] = [];
+    let searchFrom = 0;
+    while (searchFrom < clean.length) {
+        const idx = clean.indexOf(selectorToken, searchFrom);
+        if (idx === -1) break;
+        const openBrace = clean.indexOf("{", idx);
+        if (openBrace === -1) break;
+        let headerStart = idx;
+        while (
+            headerStart > 0 &&
+            clean[headerStart - 1] !== "{" &&
+            clean[headerStart - 1] !== "}" &&
+            clean[headerStart - 1] !== ";"
+        ) {
+            headerStart--;
+        }
+        let depth = 0;
+        let pos = openBrace;
+        for (; pos < clean.length; pos++) {
+            if (clean[pos] === "{") depth++;
+            else if (clean[pos] === "}") {
+                depth--;
+                if (depth === 0) break;
+            }
+        }
+        if (depth === 0) {
+            blocks.push(clean.slice(headerStart, pos + 1));
+            searchFrom = pos + 1;
+        } else {
+            break;
+        }
+    }
+    return blocks;
+}
+
+test("pebble desktop windows keep concentric 26px outer/inner shell radii and 20px floating-island corners", () => {
+    assert(
+        !documentsWorkspaceCss.includes("border-radius: 20px 0 0 20px"),
+        "documents-workspace.css must not force asymmetric 20px 0 0 20px corners on .documents-editor-pane",
+    );
+    assert(
+        !askWorkspaceCss.includes("border-radius: 20px 0 0 20px"),
+        "ask-workspace.css must not force asymmetric 20px 0 0 20px corners on .ask-workspace",
+    );
+    const pebbleNotesBlocks = extractStyleBlocks(
+        documentsWorkspaceCss,
+        '[data-visual-style="pebble"]',
+    );
+    for (const block of pebbleNotesBlocks) {
+        assert(
+            !block.includes('.window-frame[data-window-id="notes"]'),
+            "documents-workspace.css must not override desktop notes floating-island geometry for pebble",
+        );
+    }
+    const pebbleAskBlocks = extractStyleBlocks(
+        askWorkspaceCss,
+        '[data-visual-style="pebble"]',
+    );
+    assert(
+        pebbleAskBlocks.length > 0,
+        "ask-workspace.css must contain at least one pebble style block",
+    );
+    for (const block of pebbleAskBlocks) {
+        assert(
+            !block.includes('.window-frame[data-window-id="ai"]'),
+            "ask-workspace.css must not override desktop ai floating-island geometry for pebble",
+        );
+    }
+
+    for (const scheme of SCHEMES) {
+        const tokens = cascadeVisualTheme("pebble", scheme, "orange");
+        assert(
+            resolveToken(tokens, "--window-island-radius") === "20px",
+            `pebble/${scheme} --window-island-radius must stay 20px`,
+        );
+        assert(
+            resolveToken(tokens, "--window-island-inset") === "6px",
+            `pebble/${scheme} --window-island-inset must resolve to 6px`,
+        );
+    }
+
+    assert(
+        !windowFrameCss.includes("calc(var(--radius-lg) - 1px)"),
+        "window-frame.css must use --window-frame-inner-radius instead of hardcoded calc(var(--radius-lg) - 1px)",
+    );
+
+    assert(
+        /\.window-frame\s*\{[\s\S]*?--window-frame-radius:\s*var\(--radius-lg\);[\s\S]*?--window-frame-inner-radius:\s*calc\(var\(--window-frame-radius\)\s*-\s*1px\);[\s\S]*?border-radius:\s*var\(--window-frame-radius\);/.test(
+            windowFrameCss,
+        ),
+        "window-frame.css must define --window-frame-radius and --window-frame-inner-radius on .window-frame",
+    );
+    assert(
+        /&:has\(\[data-window-fullscreen\]\)\s*\{[\s\S]*?--window-frame-radius:\s*0px;[\s\S]*?--window-frame-inner-radius:\s*0px;/.test(
+            windowFrameCss,
+        ),
+        "window-frame.css must reset --window-frame-radius and --window-frame-inner-radius to 0px in fullscreen",
+    );
+    assert(
+        /\.window-frame__titlebar\s*\{[\s\S]*?border-radius:\s*var\(--window-frame-inner-radius\)\s+var\(--window-frame-inner-radius\)\s+0\s+0;/.test(
+            windowFrameCss,
+        ),
+        "window-frame.css must use --window-frame-inner-radius for .window-frame__titlebar",
+    );
+    assert(
+        /\.window-frame__content\s*\{[\s\S]*?border-radius:\s*0\s+0\s+var\(--window-frame-inner-radius\)\s+var\(--window-frame-inner-radius\);/.test(
+            windowFrameCss,
+        ),
+        "window-frame.css must use --window-frame-inner-radius for .window-frame__content",
+    );
+    assert(
+        /\.window-frame__overlays\s*\{[\s\S]*?border-radius:\s*var\(--window-frame-inner-radius\);/.test(
+            windowFrameCss,
+        ),
+        "window-frame.css must use --window-frame-inner-radius for .window-frame__overlays",
+    );
+    assert(
+        /\[data-visual-style="pebble"\]:not\(\[data-contrast="more"\]\)\s+\.window-frame\s*\{[\s\S]*?&:not\(:has\(\[data-window-fullscreen\]\)\)\s*\{[\s\S]*?--window-frame-radius:\s*26px;[\s\S]*?--window-frame-inner-radius:\s*26px;[\s\S]*?border-radius:\s*var\(--window-frame-radius\);/.test(
+            windowFrameCss,
+        ),
+        "window-frame.css must set 26px outer and inner radius for normal pebble windows",
+    );
+    assert(
+        /\[data-visual-style="pebble"\]\[data-contrast="more"\]\s+\.window-frame:not\(:has\(\[data-window-fullscreen\]\)\)\s*\{[\s\S]*?--window-frame-radius:\s*26px;[\s\S]*?--window-frame-inner-radius:\s*calc\(26px\s*-\s*1\.5px\);[\s\S]*?border-radius:\s*var\(--window-frame-radius\);/.test(
+            windowFrameCss,
+        ),
+        "window-frame.css must set 26px outer and calc(26px - 1.5px) inner radius for pebble high-contrast windows",
     );
 });

@@ -4,11 +4,13 @@
 .window-frame {
     --window-stack-index: 0;
     --window-titlebar-height: 36px;
+    --window-frame-radius: var(--radius-lg);
+    --window-frame-inner-radius: calc(var(--window-frame-radius) - 1px);
     contain: style;
     z-index: calc(var(--elevation-workspace) + var(--window-stack-index));
     background: var(--window-shell-solid-bg);
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
+    border-radius: var(--window-frame-radius);
     box-shadow: var(--shadow-l3);
     opacity: 1;
     transform: none;
@@ -69,6 +71,8 @@
         background: var(--border);
     }
     &:has([data-window-fullscreen]) {
+        --window-frame-radius: 0px;
+        --window-frame-inner-radius: 0px;
         inset: 0 !important;
         width: 100vw !important;
         max-width: 100vw !important;
@@ -202,7 +206,7 @@
     gap: var(--space-window-title-gap);
     padding-inline: var(--space-3) var(--space-2);
     background: transparent;
-    border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+    border-radius: var(--window-frame-inner-radius) var(--window-frame-inner-radius) 0 0;
     border-bottom: 0;
     touch-action: none;
     &:has(.window-frame__leading > *) {
@@ -210,7 +214,7 @@
     }
     &:focus-visible {
         outline-offset: calc(-1 * var(--space-half));
-        border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+        border-radius: var(--window-frame-radius) var(--window-frame-radius) 0 0;
     }
     &[data-focus-origin="restore"]:focus-visible {
         outline: none;
@@ -277,12 +281,12 @@
     }
 }
 .window-frame__content {
-    border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+    border-radius: 0 0 var(--window-frame-inner-radius) var(--window-frame-inner-radius);
 }
 .window-frame__overlays {
     position: absolute;
     inset: 0;
-    border-radius: calc(var(--radius-lg) - 1px);
+    border-radius: var(--window-frame-inner-radius);
     overflow: hidden;
     pointer-events: none;
     z-index: var(--elevation-local-25);
@@ -293,7 +297,7 @@
         margin: 0;
         background: transparent;
         border: 0;
-        border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+        border-radius: 0 0 var(--window-frame-inner-radius) var(--window-frame-inner-radius);
         box-shadow: none;
     }
 }
@@ -304,7 +308,7 @@
     margin: 0;
     background: var(--surface-grouped-canvas);
     border: 0;
-    border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+    border-radius: 0 0 var(--window-frame-inner-radius) var(--window-frame-inner-radius);
     box-shadow: none;
 }
 @media (max-width: 767px) {
@@ -312,7 +316,7 @@
         margin: 0;
         background: var(--surface-grouped-canvas);
         border: 0;
-        border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+        border-radius: 0 0 var(--window-frame-inner-radius) var(--window-frame-inner-radius);
         box-shadow: none;
     }
 }
@@ -325,7 +329,7 @@
             position: absolute;
             inset: 0;
             box-sizing: border-box;
-            border-radius: calc(var(--radius-lg) - 1px);
+            border-radius: var(--window-frame-inner-radius);
             background: var(--window-shell-glass-bg);
             -webkit-backdrop-filter: var(--window-shell-glass-filter);
             backdrop-filter: var(--window-shell-glass-filter);
@@ -450,8 +454,10 @@
             }
         }
         &:not(:has([data-window-fullscreen])) {
+            --window-frame-radius: 26px;
+            --window-frame-inner-radius: 26px;
             border: 0;
-            border-radius: 26px;
+            border-radius: var(--window-frame-radius);
             background-color: var(--window-shell-solid-bg);
             background-image: none;
             box-shadow: var(--pebble-shadow-raised-lg);
@@ -488,8 +494,10 @@
         font-weight: 600;
     }
     [data-visual-style="pebble"][data-contrast="more"] .window-frame:not(:has([data-window-fullscreen])) {
+        --window-frame-radius: 26px;
+        --window-frame-inner-radius: calc(26px - 1.5px);
         border: 1.5px solid var(--border-control);
-        border-radius: 26px;
+        border-radius: var(--window-frame-radius);
         box-shadow: none;
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px precision frame, 1-bit Bayer dithered overlap edge, 4×4 titlebar micro-dither, single signal LED. */
