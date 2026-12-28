@@ -977,6 +977,10 @@
 @media (pointer: coarse) {
     .document-editor-toolbar {
         padding-block: var(--space-2);
+        row-gap: var(--space-3);
+    }
+    .document-toolbar-collapse {
+        margin: var(--space-2) var(--space-2) 0;
     }
     .document-mode-trigger.button {
         --touch-target-size: var(--touch-hit-size);
@@ -996,12 +1000,12 @@
         }
     }
     .document-editor-toolbar :is(button, [role="button"])::after {
-        inset-inline: 0;
+        inset-inline: calc((100% - var(--document-mode-target)) / 2);
     }
     .document-editor-toolbar :is(.button--icon, [data-slot="toolbar-button"]),
     .document-toolbar-collapse {
-        width: 32px;
-        height: 32px;
+        width: var(--document-mode-target);
+        height: var(--document-mode-target);
     }
     .document-view-switch--inline .document-view-switch__item {
         position: relative;
@@ -1116,7 +1120,7 @@
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
         /* Quiet matte-porcelain pill toolbar trays (fits 1 desktop row; preserves outer mobile padding for >= 44px touch targets). */
         .document-editor-toolbar {
-            gap: var(--space-1);
+            column-gap: var(--space-1);
             & .document-editor-toolbar-divider {
                 display: none;
             }

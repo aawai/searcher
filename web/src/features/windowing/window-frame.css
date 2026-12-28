@@ -39,7 +39,8 @@
         transition: none;
         will-change: transform;
     }
-    &[data-origin-motion="true"],
+    /* The entering shell absorbs presses; only its controls are locked. */
+    &[data-origin-motion="true"][data-ending-style],
     &[data-origin-motion="true"] * {
         pointer-events: none !important;
     }
@@ -88,7 +89,7 @@
         & .window-frame__titlebar {
             border-radius: 0;
             cursor: default;
-            min-height: calc(var(--row-min-height) + env(safe-area-inset-top, 0px));
+            min-height: calc(var(--space-9) + env(safe-area-inset-top, 0px));
             padding-block-start: env(safe-area-inset-top, 0px);
             padding-inline-start: max(var(--space-2), env(safe-area-inset-left, 0px));
             padding-inline-end: max(var(--space-2), env(safe-area-inset-right, 0px));
@@ -120,21 +121,15 @@
                 background: var(--border);
             }
         }
-        @media (hover: hover) and (pointer: fine) {
-            & :is(.window-frame__leading, .window-frame__fullscreen) :is(.window-frame__button, [data-slot="button"]) {
-                opacity: 0.62;
-                &:is(:hover, :focus-visible, :active, [aria-expanded="true"], [data-open]) {
-                    opacity: 1;
-                }
-            }
-        }
         & > .window-frame__overlays {
             border-radius: 0;
         }
     }
     &[data-window-id="ai"]:has(.ask-header--in-titlebar) {
         & .window-frame__titlebar {
-            padding-inline: var(--space-1-5) var(--space-1);
+            @media not (pointer: coarse) {
+                padding-inline: var(--space-1-5) var(--space-1);
+            }
             gap: var(--space-window-title-gap);
         }
         & .window-frame__title {
@@ -161,8 +156,10 @@
             display: none;
         }
         & .window-frame__actions {
-            gap: 0;
             flex-shrink: 0;
+            @media not (pointer: coarse) {
+                gap: 0;
+            }
         }
         & .ask-header--in-titlebar {
             flex: 1;
@@ -171,15 +168,30 @@
             min-height: 0;
             padding: 0;
             margin: 0;
-            gap: var(--space-1);
+            gap: var(--ask-action-gap, var(--space-1));
+            @media (pointer: coarse) {
+                --ask-action-gap: var(--space-2-5);
+                /* Keep a rename target even when the conversation map appears. */
+                flex-wrap: wrap;
+                padding-block: var(--space-1);
+                & .ask-header__left:has(.ask-header__heading, input) {
+                    flex-basis: calc(var(--control-height) + var(--space-2));
+                    &:has(.ask-header__temp-badge) {
+                        flex-basis: 100%;
+                    }
+                }
+                & .ask-header__right {
+                    margin-inline-start: auto;
+                }
+            }
             & .ask-header__left {
                 flex: 1;
                 min-width: 0;
                 max-width: none;
-                gap: 2px;
+                gap: var(--ask-action-gap, 2px);
             }
             & .ask-header__right {
-                gap: 0;
+                gap: var(--ask-action-gap, 0px);
                 flex-shrink: 0;
             }
             & [data-slot="button"].ask-header__title {
@@ -231,8 +243,15 @@
     }
     @media (pointer: coarse) {
         --window-title-button-size: var(--control-compact-height);
-        --space-window-title-gap: var(--space-2);
-        padding-inline-end: var(--space-2);
+        --space-window-title-gap: var(--space-4);
+        min-height: var(--space-9);
+        padding-inline: var(--space-2);
+        /* Keep the top and corner resize handles outside the button slots. */
+        .window-frame:has(> .window-frame__resize) & {
+            min-height: calc(var(--space-9) + var(--space-1));
+            padding-top: var(--space-1);
+            padding-inline: var(--space-5);
+        }
     }
 }
 .window-frame__title {
@@ -247,13 +266,9 @@
     min-width: var(--window-title-button-size);
     height: var(--window-title-button-size);
     min-height: var(--window-title-button-size);
-    color: var(--muted);
-    transition: opacity var(--motion-fast) var(--ease-standard),
-        background var(--motion-fast) var(--ease-standard),
+    color: var(--foreground);
+    transition: background var(--motion-fast) var(--ease-standard),
         color var(--motion-fast) var(--ease-standard);
-    &:is(:active, [data-open]) {
-        color: var(--foreground);
-    }
     &[aria-pressed="true"] {
         background: var(--accent-soft);
         color: var(--accent);
@@ -264,6 +279,10 @@
             color: var(--foreground);
         }
     }
+}
+.window-frame .window-frame__actions .window-frame__button > svg.lucide {
+    /* Keep the core of diagonal and half-pixel strokes visible at DPR 1. */
+    stroke-width: 2.25;
 }
 :is([data-slot="button"], [data-slot="menu-trigger"]).window-frame__button:focus-visible,
 .window-frame__leading :is(.button--icon, [data-slot="button"]):focus-visible {
@@ -366,29 +385,6 @@
     }
 }
 @media (forced-colors: none) {
-    :root:not([data-contrast="more"]) .window-frame[data-active="false"] {
-        & :is(.window-frame__button, .window-frame__leading :is(.button--icon, [data-slot="button"]), .window-frame__toolbar .button--icon) {
-            opacity: 0.68;
-            &:is(:hover, :focus-visible, :active, [data-open]) {
-                opacity: 1;
-            }
-        }
-        & .window-frame__titlebar:hover :is(.window-frame__button, .window-frame__leading :is(.button--icon, [data-slot="button"]), .window-frame__toolbar .button--icon) {
-            opacity: 1;
-        }
-    }
-    @media (hover: hover) {
-        :root:not([data-contrast="more"]) .window-frame .window-frame__actions :is(.window-frame__button, [data-slot="menu-trigger"]) {
-            opacity: 0.58;
-        }
-        :root:not([data-contrast="more"]) .window-frame[data-active="false"] .window-frame__actions :is(.window-frame__button, [data-slot="menu-trigger"]) {
-            opacity: 0.42;
-        }
-        :root:not([data-contrast="more"]) .window-frame .window-frame__titlebar:hover .window-frame__actions :is(.window-frame__button, [data-slot="menu-trigger"]),
-        :root:not([data-contrast="more"]) .window-frame .window-frame__actions :is(.window-frame__button, [data-slot="menu-trigger"]):is(:hover, :focus-visible, :active, [data-open]) {
-            opacity: 1;
-        }
-    }
     [data-contrast="more"] .window-frame {
         border-color: var(--border-control);
     }

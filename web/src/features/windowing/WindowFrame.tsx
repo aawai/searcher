@@ -137,6 +137,8 @@ function applyFrameDelta(
     dy: number,
     geometry: Geometry,
 ): Rect {
+    // Pointer deltas are absolute from drag start. Returning there undoes the preview.
+    if (!dx && !dy) return base;
     return direction === "move"
         ? project({ ...base, x: base.x + dx, y: base.y + dy }, geometry.area)
         : resize(base, direction, dx, dy, geometry);
@@ -697,7 +699,6 @@ export function WindowFrame(
             if (!current || !g) return;
             const dx = current.lastX - current.x;
             const dy = current.lastY - current.y;
-            if (!dx && !dy) return;
             const next = applyFrameDelta(
                 current.before,
                 current.direction,
@@ -764,10 +765,7 @@ export function WindowFrame(
                 if (changed) setBounds(finalRect);
                 if (!willLayout) clearInteracting(frame.current);
             } else {
-                if (
-                    g &&
-                    (current.lastX !== current.x || current.lastY !== current.y)
-                ) {
+                if (g) {
                     setBounds(
                         applyFrameDelta(
                             current.before,

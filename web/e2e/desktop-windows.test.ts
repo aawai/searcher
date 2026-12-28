@@ -61,6 +61,7 @@ test("desktop windows contracts", async () => {
                 await settings.locator('a[href="/settings/appearance"]')
                     .click();
                 await page.waitForURL(`${origin}/settings/appearance`);
+                await settings.locator('a[href="/settings/appearance"][aria-current="page"]').waitFor();
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
                 // e2e-copy-ok: legacy UI control pending dedicated hook
@@ -368,8 +369,11 @@ test("desktop windows contracts", async () => {
 
                 await dockItem(page, "settings").click();
                 await page.waitForURL(`${origin}/settings`);
+                await settings.and(page.locator('[data-active="true"]')).waitFor();
                 await dockItem(page, "trash").click();
                 await page.waitForURL(`${origin}/trash`);
+                await trash.and(page.locator('[data-active="true"]')).waitFor();
+                await focused.focus();
                 historyLength = await page.evaluate(() => history.length);
                 await settings.locator('[data-window-action="minimize"]')
                     .click();
@@ -379,6 +383,7 @@ test("desktop windows contracts", async () => {
                     await page.evaluate(() => history.length),
                     historyLength,
                 );
+                assertEquals(await isFocused(focused), true);
                 assertEquals(
                     await settings.locator(".settings-layout").count(),
                     1,
@@ -479,16 +484,7 @@ test("desktop windows contracts", async () => {
                         )
                     );
 
-                await icon.hover();
-                const iconBox = await icon.boundingBox();
-                assert(iconBox);
-                const clickIcon = () =>
-                    page.mouse.click(
-                        iconBox.x + iconBox.width / 2,
-                        iconBox.y + iconBox.height / 2,
-                    );
-
-                await clickIcon();
+                await icon.click();
                 await settled();
                 const byMouse = await ring(titlebar);
                 assertEquals(byMouse.focused, true);
@@ -499,7 +495,7 @@ test("desktop windows contracts", async () => {
                 );
                 assertEquals(byMouse.outline, "none", JSON.stringify(byMouse));
 
-                await clickIcon();
+                await icon.click();
                 await titlebar.waitFor({ state: "hidden" });
                 await icon.focus();
                 await page.keyboard.press("Tab");
