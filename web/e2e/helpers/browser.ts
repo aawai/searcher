@@ -5,6 +5,7 @@ import {
     type BrowserContextOptions,
     chromium as playwrightChromium,
     type LaunchOptions,
+    type Locator,
     type Page,
 } from "playwright";
 
@@ -125,16 +126,35 @@ export async function settleAnimations(
 }
 
 /** Waits for fonts, finite animations, and two layout frames to settle. */
-export async function settlePresentation(page: Page): Promise<void> {
+export async function settlePresentation(
+    page: Page,
+    target?: Locator,
+): Promise<void> {
     await page.evaluate(async () => {
         await document.fonts.ready;
     });
     await settleAnimations(page);
-    await page.evaluate(async () => {
-        for (let frame = 0; frame < 2; frame++) {
-            const { promise, resolve } = Promise.withResolvers<number>();
-            requestAnimationFrame(resolve);
-            await promise;
+    await (target ?? page.locator("body")).evaluate(async (element) => {
+        const deadline = performance.now() + 5000;
+        let previous = "";
+        let focus: Element | null = null;
+        for (;;) {
+            await new Promise(requestAnimationFrame);
+            const rect = element.getBoundingClientRect();
+            const current = JSON.stringify(rect);
+            if (current === previous && focus === document.activeElement)
+                return;
+            if (performance.now() >= deadline) {
+                const hit = document.elementFromPoint(
+                    rect.x + rect.width / 2,
+                    rect.y + rect.height / 2,
+                );
+                throw new Error(
+                    `Unstable: ${previous} → ${current}; focus=${document.activeElement?.outerHTML.slice(0, 120)}; hit=${hit?.outerHTML.slice(0, 120)}`,
+                );
+            }
+            previous = current;
+            focus = document.activeElement;
         }
     });
 }
