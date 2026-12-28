@@ -839,6 +839,56 @@ test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async ()
     await frame.waitFor({ state: "hidden" });
 });
 
+test("AI 折叠侧栏后可从对话标题与操作之间拖窗，标题仍可重命名", async () => {
+    await using harness = await openE2eHarness();
+    const user = await harness.app.seedAskFixtureUser();
+    const { page } = await harness.newPage({
+        viewport: { width: 1280, height: 800 },
+    });
+    await loginAndVisit(
+        page,
+        harness.origin,
+        `/ask/${user.conversationId}`,
+        user,
+    );
+    const frame = aiWindow(page);
+    await composer(page).waitFor();
+    await settlePresentation(page);
+    // A narrow floating window folds the sidebar and merges the conversation header.
+    const corner = await frame.locator(".window-frame__resize--se").boundingBox();
+    assert(corner);
+    const right = corner.x + corner.width / 2;
+    const bottom = corner.y + corner.height / 2;
+    await page.mouse.move(right, bottom);
+    await page.mouse.down();
+    await page.mouse.move(right - 320, bottom - 100, { steps: 4 });
+    await page.mouse.up();
+    const bar = frame.locator(".ask-header--in-titlebar");
+    const title = bar.locator(".ask-header__title");
+    await title.waitFor();
+    await settlePresentation(page);
+    const before = await frame.boundingBox();
+    const label = await title.boundingBox();
+    const actions = await bar.locator(".ask-header__right").boundingBox();
+    assert(before && label && actions);
+    const x = (label.x + label.width + actions.x) / 2;
+    const y = label.y + label.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 48, y + 24, { steps: 4 });
+    await page.mouse.up();
+    await settlePresentation(page);
+    const after = await frame.boundingBox();
+    assert(after);
+    assertEquals(after.x, before.x + 48);
+    assertEquals(after.y, before.y + 24);
+    await title.click();
+    await bar.locator("[data-inline-rename-input]").waitFor();
+    await page.keyboard.press("Escape");
+    await title.waitFor();
+    assertEquals(await frame.boundingBox(), after);
+});
+
 test("AI 触屏拖窗：全屏键边缘不启动拖动，标题空白可拖回原位", async () => {
     await using harness = await openE2eHarness();
     const user = await harness.app.seedAskFixtureUser();

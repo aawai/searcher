@@ -77,10 +77,12 @@
 
     /* Unified pixel typography:
      * Searcher Pixel 12px SC (OFL-renamed Fusion Pixel subset) across display, numeric, and body roles (exact 12px multiples). */
-    --font-retro-display: "Searcher Pixel 12px SC", var(--font-mono), var(--font-sans);
-    --font-retro-numeric: "Searcher Pixel 12px SC", var(--font-mono);
-    --font-style-display: var(--font-retro-display);
     --font-sans: "Searcher Pixel 12px SC", "Inter Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    --font-serif: var(--font-sans);
+    --font-mono: "Searcher Pixel 12px SC", ui-monospace, monospace;
+    --font-retro-display: var(--font-sans);
+    --font-retro-numeric: var(--font-mono);
+    --font-style-display: var(--font-retro-display);
     --font-body-size: 12px;
     --font-body-line-height: 22px;
     --font-metadata-size: 12px;

@@ -213,7 +213,7 @@
             &::after {
                 content: "";
                 position: absolute;
-                inset: 4px -5px -5px 4px;
+                inset: 2px -3px -3px 2px;
                 z-index: -2;
                 pointer-events: none;
                 image-rendering: pixelated;

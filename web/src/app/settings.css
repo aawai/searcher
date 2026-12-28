@@ -1060,7 +1060,7 @@
         line-height: 32px;
         font-weight: 400;
         font-synthesis-weight: none;
-        letter-spacing: 0.02em;
+        letter-spacing: normal;
     }
     [data-visual-style="retro"][data-contrast="more"] .settings-nav-avatar {
         border-color: var(--border-control);
@@ -1095,22 +1095,26 @@
         .settings-commands-grid .settings-row:nth-child(even) {
             border-color: var(--border-subtle);
         }
+        .settings-group-header,
+        .settings-group-footer {
+            padding-inline: var(--space-card-padding);
+        }
         .settings-group-title {
+            position: relative;
             display: inline-flex;
             align-items: center;
-            gap: 6px;
             font-family: var(--font-retro-display);
             font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
-            letter-spacing: 0.04em;
+            letter-spacing: normal;
             &::before {
                 content: "";
-                display: inline-block;
+                position: absolute;
+                inset-inline-end: calc(100% + var(--space-1-5));
                 width: 4px;
                 height: 4px;
-                background: var(--accent);
-                flex-shrink: 0;
+                background: currentColor;
             }
         }
         .settings-panel .settings-row-label > span:first-child,
@@ -1119,7 +1123,11 @@
             font-size: 12px;
             font-weight: 400;
             font-synthesis-weight: none;
-            letter-spacing: 0.04em;
+            letter-spacing: normal;
+        }
+        .settings-panel .settings-row-desc {
+            line-height: var(--font-metadata-line-height);
+            letter-spacing: normal;
         }
         .settings-nav {
             --indicator-bg: var(--retro-invert-bg);
@@ -1160,7 +1168,7 @@
                     font-size: 12px;
                     line-height: 1;
                     @media (prefers-reduced-motion: no-preference) {
-                        animation: retro-cursor-nudge 1.1s steps(2, end) infinite;
+                        animation: retro-cursor-nudge var(--retro-motion-press) var(--retro-ease-step);
                     }
                 }
             }

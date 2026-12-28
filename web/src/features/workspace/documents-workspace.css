@@ -424,7 +424,7 @@
     }
     [data-visual-style="retro"]:not([data-contrast="more"]) :is([data-slot="button"].documents-entry[aria-pressed="true"], .documents-tree-row[data-current], .documents-summary-row:has([aria-current="page"]))::before {
         @media (prefers-reduced-motion: no-preference) {
-            animation: retro-cursor-nudge 1.1s steps(2, end) infinite;
+            animation: retro-cursor-nudge var(--retro-motion-press) var(--retro-ease-step);
         }
     }
     [data-visual-style="retro"] :is(.window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden]), .documents-sidebar-drawer, .documents-overview__header, .documents-overview__filters) [data-slot="button"].documents-tag-chip[aria-pressed="true"] {

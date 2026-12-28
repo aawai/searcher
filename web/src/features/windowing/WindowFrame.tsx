@@ -1047,11 +1047,7 @@ export function WindowFrame(
                         const target = event.target as HTMLElement;
                         if (
                             event.target === event.currentTarget ||
-                            target.closest(".window-frame__title") ||
-                            (target.closest(".ask-header--in-titlebar") &&
-                                !target.closest(
-                                    "button, a, input, textarea, select, [role='button'], [role='menuitem']",
-                                ))
+                            target.closest(".window-frame__title")
                         ) {
                             beginPointer(
                                 event,

@@ -179,6 +179,81 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
                 },
             );
 
+            async function delaySuggestions(
+                query: string,
+                whilePending: (search: Locator) => Promise<void>,
+            ) {
+                await openHome(guest, origin);
+                const search = guest.locator("#search-query");
+                const release = Promise.withResolvers<void>();
+                await guest.route(SUGGESTIONS_ROUTE, async (route) => {
+                    await release.promise;
+                    await route.fulfill({
+                        json: {
+                            status: true,
+                            data: [{ text: "迟到候选", source: "engine" }],
+                        },
+                    });
+                }, { times: 1 });
+                const pending = guest.waitForRequest(SUGGESTIONS_ROUTE);
+                await search.fill(query);
+                const request = await pending;
+                try {
+                    await whilePending(search);
+                } finally {
+                    release.resolve();
+                }
+                // Changing the query may abort the request; Escape leaves it in flight.
+                const response = await request.response();
+                await response?.finished();
+                await guest.evaluate(() => {
+                    const frame = Promise.withResolvers<void>();
+                    requestAnimationFrame(() =>
+                        requestAnimationFrame(() => frame.resolve())
+                    );
+                    return frame.promise;
+                });
+                assert(await isFocused(search));
+                return { search, response };
+            }
+
+            await runE2eStep(
+                "late suggestions cannot replace a newer query",
+                async () => {
+                    const { search } = await delaySuggestions("旧查询", async (input) => {
+                        await input.fill("新查询");
+                        // e2e-copy-ok: dynamic fixture entity text
+                        await guest.getByRole("option", { name: /灵感网页/ }).waitFor();
+                        await input.press("ArrowDown");
+                    });
+                    assertEquals(await search.inputValue(), "新查询");
+                    await expectExpanded(search, "true");
+                    const options = guest.getByRole("option");
+                    assertEquals(await options.count(), 1);
+                    assert((await options.innerText()).includes("灵感网页"));
+                },
+            );
+
+            await runE2eStep(
+                "Escape keeps the current query closed when its suggestions arrive",
+                async () => {
+                    const query = "123+456";
+                    const { search, response } = await delaySuggestions(query, async (input) => {
+                        // The local result opens the list before the network responds.
+                        await guest.locator('[data-omnibox-group="calculator"]').waitFor();
+                        await expectExpanded(input, "true");
+                        await input.press("ArrowDown");
+                        await input.press("Escape");
+                        await expectExpanded(input, "false");
+                    });
+                    assert(response?.ok());
+                    assertEquals(await search.inputValue(), query);
+                    await expectExpanded(search, "false");
+                    assertEquals(await search.getAttribute("aria-activedescendant"), null);
+                    await guest.getByRole("listbox").waitFor({ state: "hidden" });
+                },
+            );
+
             await runE2eStep(
                 "guest Shift+Enter neither captures nor submits",
                 async () => {
@@ -549,14 +624,14 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
                 );
                 assertEquals(await search.inputValue(), "/");
                 assertEquals(new URL(page.url()).pathname, "/");
-                await search.evaluate((el) => {
+                const safariEnter = await search.evaluate((el) => {
                     el.dispatchEvent(
                         new CompositionEvent("compositionend", {
                             bubbles: true,
                             data: "/",
                         }),
                     );
-                    el.dispatchEvent(
+                    return el.dispatchEvent(
                         new KeyboardEvent("keydown", {
                             key: "Enter",
                             shiftKey: true,
@@ -566,6 +641,13 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
                         }),
                     );
                 });
+                assertEquals(safariEnter, false);
+                assert(await isFocused(search));
+                await expectExpanded(search, "true");
+                assertEquals(
+                    await search.getAttribute("aria-activedescendant"),
+                    null,
+                );
                 assertEquals(await search.inputValue(), "/");
                 assertEquals(
                     (await documentTotals(page, origin)).active.length,
@@ -583,10 +665,27 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
                 "Escape dismisses suggestions; notes leave home interactive and return focus",
                 async () => {
                     await openAndQuery(page, origin, "灵感", /灵感网页/);
+                    await search.press("ArrowDown");
+                    assert(await search.getAttribute("aria-activedescendant"));
                     await search.press("Escape");
                     await expectExpanded(search, "false");
                     assert(await isFocused(search));
+                    assertEquals(await search.inputValue(), "灵感");
+                    assertEquals(
+                        await search.getAttribute("aria-activedescendant"),
+                        null,
+                    );
                     assertEquals(await libraryPanel(page).count(), 0);
+                    const engine = page.locator(".search-engine");
+                    await search.press("Shift+Tab");
+                    assert(await isFocused(engine));
+                    await engine.press("Enter");
+                    await page.getByRole("menu").waitFor();
+                    await page.keyboard.press("Escape");
+                    await page.getByRole("menu").waitFor({ state: "hidden" });
+                    assert(await isFocused(engine));
+                    await engine.press("Tab");
+                    assert(await isFocused(search));
                     await runCommand(page, search, "/notes");
                     await libraryWindow(page, "notes").locator(
                         ".window-frame__title",
