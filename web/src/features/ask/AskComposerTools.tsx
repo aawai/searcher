@@ -295,7 +295,7 @@ export function AskComposerTools({ session: s }: Props) {
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                onClick={s.makeIndependent}
+                                onClick={() => s.makeIndependent()}
                             >
                                 改为独立对话
                             </Button>
@@ -392,24 +392,13 @@ export function SessionNavigation({ session: s }: Props) {
                 </Button>
             )}
             {!view.loading && view.reading.next && (
-                <>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => view.locate(view.reading.next!)}
-                    >
-                        下一段
-                    </Button>
-                    {view.leaf && (
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => view.locate(view.leaf!)}
-                        >
-                            返回续写位置
-                        </Button>
-                    )}
-                </>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => view.locate(view.reading.next!)}
+                >
+                    下一段
+                </Button>
             )}
             {view.loading ? (
                 <span role="status">正在载入…</span>

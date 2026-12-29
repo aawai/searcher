@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { readFileAsDataUrl } from "../../lib/wallpaper-file.ts";
 import type { DocumentPageDto, DocumentDto } from "@shared/documents.ts";
 import { api, json, ApiError } from "../../lib/api.ts";
 import { useAppState } from "../../app/state.tsx";
@@ -50,6 +51,11 @@ export function ImageSave({
     const canSaveSource = canSave && can("spaces", "write") && can("knowledge", "write");
     const app = useAppState();
     const { loadWebApps } = app;
+    const localWallpaper = !app.user || app.deviceLocalAppearanceOverride;
+    const localRef = useRef(localWallpaper);
+    useLayoutEffect(() => {
+        localRef.current = localWallpaper;
+    }, [localWallpaper]);
     const [kind, setKind] = useState<keyof typeof choices>("wallpaper");
     const [options, setOptions] = useState<Option[]>([]);
     const [id, setId] = useState("");
@@ -145,6 +151,11 @@ export function ImageSave({
                             await deleteDocumentAsset(id, asset.assetId);
                         throw e;
                     }
+                } else if (kind === "wallpaper" && localWallpaper) {
+                    const wallpaper = await readFileAsDataUrl(file);
+                    if (!active.current) return;
+                    if (!localRef.current) throw new Error("壁纸存储设置已更改，请重新确认");
+                    await app.setAppearance({ wallpaper });
                 } else {
                     const form = new FormData();
                     form.append(kind === "icon" ? "icon" : "image", file);
@@ -165,12 +176,14 @@ export function ImageSave({
                     } else {
                         await app.settleAppearanceSync();
                         if (!active.current) return;
+                        if (localRef.current) throw new Error("壁纸存储设置已更改，请重新确认");
                         const result = await api<{ url: string }>(
                             "/api/wallpaper",
                             { method: "POST", body: form },
                         );
-                        if (active.current)
-                            await app.setAppearance({ wallpaper: result.url });
+                        if (!active.current) return;
+                        if (localRef.current) throw new Error("壁纸存储设置已更改，请重新确认");
+                        await app.setAppearance({ wallpaper: result.url });
                     }
                 }
             }

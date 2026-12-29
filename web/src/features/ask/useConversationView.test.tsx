@@ -146,7 +146,11 @@ test("加载公共祖先时对端更改活动叶，保护本地原分支草稿",
         } finally { fetcher.mockRestore(); }
     }));
 
-test.each([false, true])("迟到的续写响应不覆盖新阅读选择或较新修订，已刷新=%s", (refresh) =>
+test.each([
+    { target: "a", refresh: false },
+    { target: "c", refresh: false },
+    { target: "c", refresh: true },
+])("迟到的续写响应不覆盖新阅读选择 $target 或较新修订，已刷新=$refresh", ({ target, refresh }) =>
     withMounted(async ({ render, actFlush, host }) => {
         const { Reader, current } = reader({ conversation: base, messages: rows });
         const patch = Promise.withResolvers<Response>();
@@ -155,7 +159,7 @@ test.each([false, true])("迟到的续写响应不覆盖新阅读选择或较新
             await render(<Reader />);
             await actFlush(() => current().readLeaf("end"));
             const accepting = current().accept();
-            await actFlush(() => current().locate("c"));
+            await actFlush(() => current().locate(target));
             if (refresh) {
                 fetcher.mockResolvedValueOnce(response({
                     conversation: { ...base, revision: 3, branchRevision: 3 }, messages: rows,
@@ -166,7 +170,35 @@ test.each([false, true])("迟到的续写响应不覆盖新阅读选择或较新
                 patch.resolve(response({ ...base, activeLeafMessageId: "end", branchRevision: 2, revision: 2 }));
                 await accepting;
             });
-            expect(current().leaf).toBe("c");
+            expect(current().leaf).toBe(target);
             expect(host.textContent).toBe(refresh ? "a" : "end");
+        } finally { fetcher.mockRestore(); }
+    }));
+
+test("跨段定位撞上迟到的续写确认时，以新修订重读同一锚点", () =>
+    withMounted(async ({ render, actFlush, host }) => {
+        const { Reader, current } = reader({ conversation: base, messages: unloaded("c") });
+        const patch = Promise.withResolvers<Response>();
+        const window = Promise.withResolvers<Response>();
+        const accepted = { ...base, activeLeafMessageId: "end", branchRevision: 2, revision: 2 };
+        const fetcher = vi.spyOn(globalThis, "fetch")
+            .mockReturnValueOnce(patch.promise)
+            .mockReturnValueOnce(window.promise)
+            .mockResolvedValueOnce(response({ conversation: accepted, messages: rows }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().readLeaf("end"));
+            const accepting = current().accept();
+            await actFlush(() => current().locate("c"));
+            await actFlush(async () => {
+                patch.resolve(response(accepted));
+                await accepting;
+            });
+            await actFlush(() => window.resolve(response({ conversation: base, messages: rows })));
+            expect(fetcher.mock.calls.at(-1)?.[0]).toContain("anchor=c");
+            expect(current().focus?.messageId).toBe("c");
+            expect(current().leaf).toBe("c");
+            expect(current().loading).toBe(false);
+            expect(host.textContent).toBe("end");
         } finally { fetcher.mockRestore(); }
     }));

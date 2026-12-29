@@ -10,6 +10,7 @@ import {
     makeDocumentDto,
     okEnvelopeResponse,
     sseResponse,
+    requestPath,
     withMockFetch,
 } from "../../testing/helpers.ts";
 import { type MountedDomContext, withMounted } from "../../testing/react.ts";
@@ -514,7 +515,7 @@ test.each(["reopen", "submit"])("撤权后清除目标正文并保留草稿: %s"
     let locked = false;
     const { handler, requests } = createFetchRecorder((req) => {
         if (req.url.includes("scope=recent"))
-            return okEnvelopeResponse({ items: locked ? [] : [doc], nextCursor: null });
+            return okEnvelopeResponse({ items: locked ? [] : [{ ...doc, snippet: "私密摘要" }], nextCursor: null });
         if (locked) return jsonResponse({ status: false, message: "已锁定" }, 423);
         return okEnvelopeResponse(doc);
     });
@@ -536,6 +537,7 @@ test.each(["reopen", "submit"])("撤权后清除目标正文并保留草稿: %s"
         await clickButton(ctx, "追加到文档", '[role="tab"]');
         await ctx.actFlush(() => ctx.mustQuery('[role="radio"]').click());
         assertStringIncludes(ctx.document.body.textContent ?? "", "旧文档私密内容");
+        assertStringIncludes(ctx.document.body.textContent ?? "", "私密摘要");
         locked = true;
         if (stage === "reopen") {
             await render(false);
@@ -543,6 +545,7 @@ test.each(["reopen", "submit"])("撤权后清除目标正文并保留草稿: %s"
             assertEquals(requests.filter((r) => r.url === "/api/documents/d").length, 2);
         } else await clickButton(ctx, "追加", 'button[type="submit"]');
         assertEquals(ctx.document.body.textContent?.includes("旧文档私密内容"), false);
+        assertEquals(ctx.document.body.textContent?.includes("私密摘要"), false);
         assertEquals(ctx.mustQuery<HTMLTextAreaElement>("textarea").value, "用户草稿");
         assertEquals(ctx.mustQuery<HTMLButtonElement>('button[type="submit"]').disabled, true);
     }));
@@ -553,13 +556,13 @@ test("改写等待期间编辑后可以重选，按 LF 坐标发送和写回", a
     let loading = true;
     let sent = "";
     await withMockFetch(async (url, init) => {
-        if (String(url) === "/api/ai/models") {
+        if (requestPath(url) === "/api/ai/models") {
             if (loading) return first.promise;
             return okEnvelopeResponse([{ id: "m", modelId: "m", displayName: "模型", providerId: "p",
                 configurationId: "v", enabled: true, visibleToUsers: true, supportsText: true }]);
         }
-        if (String(url) === "/api/ai/chat/stream") {
-            sent = JSON.parse(String(init?.body)).message;
+        if (requestPath(url) === "/api/ai/chat/stream") {
+            sent = (await new Response(init?.body).json()).message;
             return sseResponse([{ event: "token", data: "XYZ" }, { event: "done", data: {} }]);
         }
         return okEnvelopeResponse({});

@@ -1,4 +1,4 @@
-import { projectMessage } from "@shared/ai/projection.ts";
+import { visibleMessageText } from "@shared/ai/projection.ts";
 import type { AiMessageDto } from "./types.ts";
 import { groupMessagesBy } from "./tree-utils.ts";
 import { parseReferencedNotesMessage } from "@shared/ai/referenced-notes.ts";
@@ -22,7 +22,7 @@ const PREVIEW_MAX_CHARS = 60;
 
 function extractTurnPreview(message: AiMessageDto): string {
     if (message.unloaded) return "载入此轮";
-    const firstNonEmptyLine = projectMessage("user", message.content)
+    const firstNonEmptyLine = visibleMessageText(message)
         .trimStart()
         .split(/\r?\n/, 1)[0]
         .replace(/\s+/g, " ")
@@ -70,8 +70,8 @@ function indexBranches(messages: readonly AiMessageDto[]) {
     return branches;
 }
 
-function answerPreview(content: string) {
-    const visible = projectMessage("assistant", content);
+function answerPreview(message: AiMessageDto) {
+    const visible = visibleMessageText(message);
     const explicit =
         /^(?:#{1,6}\s*|\*\*)?(?:结论|总结|决定|最终答案)(?:\*\*)?[:：\s]+(?:\*\*)?([^\r\n]+)/mu.exec(
             visible,
@@ -116,7 +116,7 @@ export function buildConversationMapTurns(
                 : {}),
             ...(!assistant?.unloaded && assistant?.status === "complete"
                 ? {
-                      conclusion: answerPreview(assistant.content),
+                      conclusion: answerPreview(assistant),
                   }
                 : {}),
             branchCount: branch.count,

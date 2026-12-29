@@ -454,7 +454,7 @@ export class AuthService {
     async #authenticateHash(
         tokenHash: string,
         options: { updateActivity?: boolean },
-    ): Promise<UserDto | null> {
+    ) {
         const currentTime = this.#now();
         const cached = this.#getCachedSession(tokenHash, currentTime);
         if (cached) {

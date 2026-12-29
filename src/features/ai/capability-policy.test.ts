@@ -629,6 +629,47 @@ it("automatic chat skips non-streaming models without redirecting explicit targe
             .rejects.toThrow("流式");
     }));
 
+it("automatic chat skips a failed default without redirecting explicit requests", () =>
+    withAiTestStore(async (store) => {
+        const { providers, tasks, provider } = await setup(store, createOpenAIMockFetch({
+            models: ["bad", "good"],
+            onChat: async () => sseResponse([sseContent(" "), SSE_DONE]),
+        }));
+        const models = await providers.listModels(user);
+        const bad = models.find((m) => m.isDefault)!;
+        const task = await tasks.submit(user, {
+            kind: "capability.probe", requestKey: "failed-default", confirmUnknownCost: true,
+            payload: { purpose: "chat", modelPk: bad.id, configurationId: bad.configurationId, confirmCall: true },
+        });
+        expect((await tasks.wait(user, task.taskId)).status).toBe("failed");
+        expect((await providers.resolveTargetModel(user)).model.modelId).toBe("good");
+        await expect(providers.resolveTargetModel(user, provider.id, bad.modelId))
+            .rejects.toThrow("未返回内容");
+    }));
+
+it("auto discovery keeps consulting the extension after a discriminator disappears", () =>
+    withAiTestStore(async (store) => {
+        let first = true;
+        let extensions = 0;
+        const { providers, provider } = await setup(store, createOpenAIMockFetch({
+            onRequest(url) {
+                if (url.endsWith("/user/models")) {
+                    extensions++;
+                    return Response.json({ models: [{ id: "extended" }] });
+                }
+                return Response.json({ data: [{ id: "standard", provider: first ? "cliproxyapi" : undefined }] });
+            },
+        }));
+        const ext = (await providers.listModels(user)).find((m) => m.modelId === "extended")!;
+        await providers.updateModel(user, ext.id, { isDefault: true });
+        first = false;
+        const refreshed = await providers.refreshProviderModels(user, provider.id);
+        expect(extensions).toBe(2);
+        expect(refreshed.find((m) => m.id === ext.id)).toMatchObject({
+            enabled: true, visibleToUsers: true, isDefault: true,
+        });
+    }));
+
 it("failed extension refresh preserves model preferences until withdrawal is confirmed", () =>
     withAiTestStore(async (store) => {
         let mode = "full";

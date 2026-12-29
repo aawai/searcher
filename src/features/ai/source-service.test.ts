@@ -237,6 +237,23 @@ test("独立对话解析同一原件时保留不同空间各自的关联修订�
         }
     }));
 
+test("共享原件删除预览及提交均不能丢弃另一空间的待索引版本", () =>
+    fixture(async ({ store, index }) => {
+        const a = await index("A", { kind: "text", title: "期限", text: "三年" });
+        await store.nativeTransaction((db) => {
+            const b = stageSource(db, owner, "B", { kind: "reuse", title: "期限", reuse: a }, 1);
+            const { token } = sourceImpact(db, owner, a);
+            const pending = stageSource(db, owner, "B", {
+                kind: "text", title: "期限", text: "五年", replace: b,
+            }, 2);
+            expect(() => sourceImpact(db, owner, a)).toThrow("待索引版本");
+            expect(() => deleteOriginal(db, owner, "A", a, token)).toThrow("待索引版本");
+            expect(listSources(db, owner, "B").items[0]?.pending?.versionId).toBe(pending.versionId);
+            expect(freezeSources(db, owner, null, [a, b]).versions.map((v) => v.sourceId))
+                .toEqual([a.sourceId, b.sourceId]);
+        });
+    }));
+
 test("跨空间复用按正文去重，固定快照另存不跟随当前版本", () =>
     fixture(async ({ store, index }) => {
         const input = { kind: "text", title: "期限", text: "有效期三年" } as const;

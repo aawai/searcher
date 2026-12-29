@@ -39,6 +39,15 @@ export function projectMessage(role: string, content: string): string {
     return parsed.userText;
 }
 
+/** Preserve a stored redaction, including an explicitly empty one. */
+export function visibleMessageText(message: {
+    role: string;
+    content: string;
+    projection?: string | null;
+}): string {
+    return message.projection ?? projectMessage(message.role, message.content);
+}
+
 export function questionTitle(question: string): string {
     return question.trim().replace(/\s+/gu, " ").slice(0, 30) || "新对话";
 }

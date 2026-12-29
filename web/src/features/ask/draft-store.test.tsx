@@ -6,6 +6,7 @@ import {
 import { test, expect, vi } from "vitest";
 import { withDom } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
+import { needsConfirmation } from "./leave-loss.ts";
 import { DraftStore, type DraftScope } from "./draft-store.ts";
 import { useConversationDraft } from "./useConversationDraft.ts";
 import {
@@ -226,7 +227,13 @@ test("independent new windows recover explicitly, and storage denial leaves a co
             return null;
         }
         await render(<Editor />);
+        await actFlush(() => d.change("password=secret"));
+        await actFlush(d.newDraft);
+        expect(d.current).toBeUndefined();
+        expect(needsConfirmation({ streaming: false, temporary: false, attachments: false, draft: d.hasMemoryDrafts }, "close")).toBe(true);
+        await actFlush(() => d.choose(d.alternatives[0]));
         await actFlush(() => d.change("first"));
+        expect(d.hasMemoryDrafts).toBe(false);
         await actFlush(d.newDraft);
         expect(d.current).toBeUndefined();
         await actFlush(() => d.change("second"));
@@ -249,6 +256,7 @@ test("independent new windows recover explicitly, and storage denial leaves a co
             await actFlush(() => d.change("copy me"));
             expect(d.failed).toBe(true);
             expect(d.current?.text).toBe("copy me");
+            expect(d.hasMemoryDrafts).toBe(true);
             await actFlush(() => d.change("copy me too"));
             expect(d.current?.text).toBe("copy me too");
             await render(<Editor />);
@@ -266,6 +274,7 @@ test("independent new windows recover explicitly, and storage denial leaves a co
         expect(persisted()).toEqual(["first", "second"]);
         await actFlush(() => d.change("recovered"));
         expect(persisted()).toEqual(["recovered", "second"]);
+        expect(d.hasMemoryDrafts).toBe(false);
     });
 });
 

@@ -237,6 +237,7 @@ export function ConversationWorkspace({
         },
         [scrollToMessage],
     );
+    const latest = view?.reading.next ? branchMessages.at(-1)?.id : undefined;
     const latestAssistantMessage = branchMessages.findLast(
         (message) => message.role === "assistant",
     );
@@ -332,6 +333,7 @@ export function ConversationWorkspace({
                 {navigation}
                 <SearcherThread
                     viewport={view?.viewport}
+                    onJumpToLatest={view && latest ? () => view.locate(latest, "end") : undefined}
                     {...composerProps}
                     draftKey={draftKey}
                     conversationId={conversation?.id ?? null}

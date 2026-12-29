@@ -8,9 +8,15 @@ export function reserveAiFile(db: DatabaseSync, ref: string) {
     db.prepare("INSERT INTO ai_asset_deletions(storage_ref) VALUES(?)").run(ref);
 }
 
+// A stage can span multiple store instances. The second journal key is the
+// right to commit: recovery revokes it atomically before unlinking, even
+// if a writer in another process is still alive.
+const activeStages = new Set<string>();
+
 export function claimAiFile(db: DatabaseSync, ref: string) {
-    const result = db.prepare("DELETE FROM ai_asset_deletions WHERE storage_ref=?").run(ref);
-    if (!result.changes) throw new Error("AI file reservation lost");
+    const result = db.prepare("DELETE FROM ai_asset_deletions WHERE storage_ref IN (?,?)")
+        .run(ref, `stage:${ref}`);
+    if (result.changes !== 2) throw new Error("AI file reservation lost");
 }
 
 // Caller holds the file lock. A crash before claim leaves a startup tombstone.
@@ -21,13 +27,25 @@ export async function stageAiFile(
     bytes: Uint8Array,
 ) {
     const ref = `fs:${id}.bin`;
-    await store.nativeTransaction((db) => reserveAiFile(db, ref));
+    if (activeStages.has(ref)) throw new Error("AI file already staged");
+    activeStages.add(ref);
+    const release = () => activeStages.delete(ref);
     try {
-        return await blobs.write(id, bytes, true);
+        await store.nativeTransaction((db) => {
+            reserveAiFile(db, ref);
+            reserveAiFile(db, `stage:${ref}`);
+        });
+        try {
+            await blobs.write(id, bytes, true);
+        } catch (error) {
+            // Failed exclusive creation never grants ownership of an existing path.
+            if ((error as NodeJS.ErrnoException).code === "EEXIST")
+                await store.nativeTransaction((db) => claimAiFile(db, ref));
+            throw error;
+        }
+        return { ref, release };
     } catch (error) {
-        // Failed exclusive creation never grants ownership of an existing path.
-        if ((error as NodeJS.ErrnoException).code === "EEXIST")
-            await store.nativeTransaction((db) => claimAiFile(db, ref));
+        release();
         throw error;
     }
 }
@@ -52,15 +70,21 @@ export async function collectAiAssets(
             db.exec(
                 `DELETE FROM ai_blobs WHERE state='deleting' AND NOT EXISTS(SELECT 1 FROM ai_asset_holds WHERE asset_id=ai_blobs.id)`,
             );
-            return db
-                .prepare(
-                    `SELECT storage_ref FROM ai_asset_deletions d WHERE NOT EXISTS(SELECT 1 FROM ai_blobs WHERE storage_ref=d.storage_ref)`,
-                )
-                .all();
+            const revoke = db.prepare("DELETE FROM ai_asset_deletions WHERE storage_ref=?");
+            const paths: string[] = [];
+            for (const row of db.prepare(
+                `SELECT storage_ref FROM ai_asset_deletions d WHERE storage_ref GLOB 'fs:*'
+                 AND NOT EXISTS(SELECT 1 FROM ai_blobs WHERE storage_ref=d.storage_ref)`,
+            ).all()) {
+                const ref = String(row.storage_ref);
+                if (activeStages.has(ref)) continue;
+                revoke.run(`stage:${ref}`);
+                paths.push(ref);
+            }
+            return paths;
         });
         const done: string[] = [];
-        for (const row of paths) {
-            const ref = String(row.storage_ref);
+        for (const ref of paths) {
             try {
                 await blobs.remove(ref);
                 done.push(ref);

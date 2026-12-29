@@ -1,5 +1,17 @@
 import type { Node } from "@milkdown/prose/model";
 
+// Textarea offsets count CRLF as one UTF-16 unit. Keep all downstream
+// operations (including note references) in the original body coordinates.
+export function sourceAiRange(body: string, start: number, end: number) {
+    let cr = body.indexOf("\r\n");
+    while (cr !== -1 && cr < end) {
+        if (cr < start) start++;
+        end++;
+        cr = body.indexOf("\r\n", cr + 2);
+    }
+    return { start, end, bodySnapshot: body };
+}
+
 // In a sequence of plain paragraphs each pair of paragraph boundaries
 // corresponds to exactly two newlines. Reject other Markdown layouts.
 export function plainParagraphRange(doc: Node, from: number, to: number, body: string) {

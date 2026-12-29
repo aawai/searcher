@@ -23,6 +23,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { eq } from "drizzle-orm";
 import { DatabaseStore } from "../../db/database.ts";
+import { migrateInlineBlobsToDisk } from "../../db/blob-migrator.ts";
 import { aiBlobs, aiConversations, aiMessages } from "../../db/ai-schema.ts";
 import { documents, preferences, userAvatars, users } from "../../db/schema.ts";
 import {
@@ -2264,15 +2265,77 @@ test("restore keeps damaged local AI bytes in a rescue snapshot without weakenin
     }, { fileDb: true });
 });
 
+test("upgraded databases take private copies of the same legacy disk original", async () => {
+    await withBackupEnv("searcher_shared_ai_", async (env) => {
+        const empty = await env.systemService.createFullBackupZip();
+        const bytes = new Uint8Array([1, 2, 3]);
+        const sha = await computeSha256Hex(bytes);
+        await env.aiBlobStore.write("old", bytes);
+        await withTestStore(async (sibling) => {
+            for (const store of [env.store, sibling]) {
+                const user = await insertTestUser(store, { username: "legacy" });
+                await store.nativeTransaction((db) => db.prepare(
+                    "INSERT INTO ai_blobs(id,user_id,mime_type,storage_ref,sha256,size,created_at) VALUES('old',?,'image/png','fs:old.bin',?,3,1)",
+                ).run(user, sha));
+                await migrateInlineBlobsToDisk(store, {
+                    aiBlobStore: new AiBlobStore(env.aiBlobDir),
+                    avatarStore: env.avatarAssetStore,
+                });
+                assertEquals(await env.aiBlobStore.readBytes("fs:old.bin"), bytes);
+            }
+            await env.systemService.restoreFromBackupZip(empty);
+            const [other] = await sibling.read((db) => db.select().from(aiBlobs).all());
+            const retained = await env.aiBlobStore.readBytes(other.storageRef!);
+            assertEquals(retained, bytes);
+            assertEquals(await computeSha256Hex(retained!), sha);
+        }, env.dir + "/sibling.sqlite");
+    }, { fileDb: true });
+});
+
+test("restore defers a failed deletion acknowledgement without failing the commit", async () => {
+    await withBackupEnv("searcher_ai_ack_", async (env) => {
+        const empty = await env.systemService.createFullBackupZip();
+        const seeded = await seedDiskAvatarAndAiBlob(env, await env.addUser("retired"));
+        const remove = env.aiBlobStore.remove.bind(env.aiBlobStore);
+        env.aiBlobStore.remove = async (ref) => {
+            await remove(ref);
+            await env.store.nativeTransaction((db) => db.exec(
+                "CREATE TEMP TRIGGER reject_ack BEFORE DELETE ON ai_asset_deletions BEGIN SELECT raise(ABORT,'ack failed'); END",
+            ));
+        };
+        const result = await env.systemService.restoreFromBackupZip(empty);
+        assertMatch(result.warnings.join(""), /清理未完成/);
+        assertEquals(await env.store.read((db) => db.select().from(users).all()), []);
+        assertEquals(await env.aiBlobStore.readBytes(seeded.blobRef), null);
+        await env.store.nativeTransaction((db) => db.exec("DROP TRIGGER reject_ack"));
+        const reopened = new AiBlobStore(env.aiBlobDir);
+        assertEquals(await collectAiAssets(env.store, reopened), 1);
+        assertEquals(await collectAiAssets(env.store, reopened), 0);
+    }, { fileDb: true });
+});
+
 test("installed AI corruption rolls back both the DB and the original files", async () => {
     await withBackupEnv("searcher_strict_ai_", async (env) => {
         const seeded = await seedDiskAvatarAndAiBlob(env, await env.addUser("restoreowner"));
         const good = await env.systemService.createFullBackupZip();
         const newer = await env.addUser("newer");
         const read = env.aiBlobStore.readBytes.bind(env.aiBlobStore);
-        env.aiBlobStore.readBytes = (ref) => ref === seeded.blobRef
-            ? read(ref) : Promise.resolve(new Uint8Array(seeded.blobBytes.length));
-        await assertRejects(() => env.systemService.restoreFromBackupZip(good), Error, "已自动回滚");
+        const verifying = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        env.aiBlobStore.readBytes = async (ref) => {
+            if (ref === seeded.blobRef) return await read(ref);
+            verifying.resolve();
+            await resume.promise;
+            return new Uint8Array(seeded.blobBytes.length);
+        };
+        const restore = env.systemService.restoreFromBackupZip(good);
+        await verifying.promise;
+        const queued = env.addUser("duringrestore");
+        resume.resolve();
+        await assertRejects(() => restore, Error, "已自动回滚");
+        const queuedId = await queued;
+        const retained = await env.store.read((db) => db.select().from(users).where(eq(users.id, queuedId)).all());
+        assertEquals(retained[0]?.username, "duringrestore");
         assertEquals(await env.aiBlobStore.listFiles(), [seeded.blobId + ".bin"]);
         assertEquals(await read(seeded.blobRef), seeded.blobBytes);
         const rows = await env.store.read((db) => db.select().from(users).where(eq(users.id, newer)).all());

@@ -11,9 +11,12 @@ import {
     ADMIN_USER,
     TEST_KEY,
 } from "./test-helpers.ts";
+import { DocumentsService } from "../documents/service.ts";
+import { requireBranch } from "./branch.ts";
+import { resolveReference, saveBackground } from "./context-references.ts";
 import { sourceDigest } from "./source-service.ts";
 import { ReplayAccess } from "./replay-access.ts";
-import type { MessageContext } from "@shared/ai/context.ts";
+import type { ContextReference, MessageContext } from "@shared/ai/context.ts";
 import { AiService } from "./service.ts";
 import { registerSpaceRoutes } from "./space.route.ts";
 import {
@@ -65,6 +68,34 @@ async function setup(store: DatabaseStore) {
     });
     return { service, space, other };
 }
+
+test("逐项移除失效固定背景时保留其他快照，但不能使用或改写失效项", () =>
+    withAiTestStore(async (store) => {
+        await setup(store);
+        const docs = new DocumentsService(store);
+        const pins: ContextReference[] = [];
+        for (const title of ["甲", "乙", "丙"]) {
+            const doc = await docs.create(owner, { title, body: title + "条款" });
+            pins.push({ type: "document" as const, id: doc.id, version: doc.version, policy: "snapshot" as const });
+        }
+        await store.nativeTransaction((db) => {
+            const save = (references: typeof pins) => {
+                const branch = requireBranch(db, owner, "second");
+                return saveBackground(db, owner, "second", {
+                    references, expectedRevision: branch.revision,
+                    expectedBranchRevision: branch.branchRevision,
+                }, Date.now());
+            };
+            save(pins);
+            db.prepare("UPDATE documents SET is_locked=1 WHERE id IN (?,?)").run(pins[0].id, pins[1].id);
+            expect(() => save([{ ...pins[1], policy: "snapshot", version: 99 }, pins[2]])).toThrow();
+            expect(save(pins.slice(1)).references).toEqual(pins.slice(1));
+            expect(() => resolveReference(db, owner, "second", pins[1])).toThrow();
+            expect(save(pins.slice(2)).references).toEqual([pins[2]]);
+            expect(db.prepare("SELECT document_id FROM ai_document_snapshots WHERE conversation_id='second'").all())
+                .toEqual([{ document_id: pins[2].id }]);
+        });
+    }));
 
 test("private spaces check owner before revisions and counts; stale delete rolls back and detaches without rewriting messages", () =>
     withAiTestStore(async (store) => {
@@ -521,6 +552,9 @@ test("space HTTP validators reject missing revisions and empty names; scope come
                 })
             ).status,
         ).toBe(200);
+        const preview = await request("POST", path + "/memories", { topic: "饮食", preview: true });
+        expect((await preview.json()).data).toEqual({ conflict: { id: expect.any(String), revision: 1 } });
+        expect((await request("POST", path + "/memories", { topic: "新主题" })).status).toBe(400);
         const memories = await (
             await request("GET", path + "/memories")
         ).json();
@@ -782,6 +816,10 @@ test("空间记忆依赖链在原对话移出后整体失效；不能用派生�
         expect(await active()).toHaveLength(2);
         await store.nativeTransaction((db) => db.prepare("UPDATE ai_conversations SET space_id=? WHERE id='first'").run(other.id));
         expect(await active()).toEqual([]);
+        expect(await service.memoryConflict(owner, draft.topic, space.id, null)).toEqual({ conflict: replace });
+        expect(await service.memoryConflict(owner, draft.topic, other.id, null)).toEqual({ conflict: null });
+        expect((await service.listMemories(owner, space.id)).find((item) => item.id === original.id))
+            .toMatchObject({ status: "unavailable", content: "", topic: "来源失效" });
         const independent = await service.remember(owner, { ...draft, replace, sourceMessageId: "second-m" });
         expect(await active()).toEqual([{ id: independent.id, revision: 1 }]);
     }));

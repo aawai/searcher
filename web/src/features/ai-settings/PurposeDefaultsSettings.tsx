@@ -118,7 +118,7 @@ function DefaultSelectors({
                         const fallback = spaceId ? "沿用个人设置" : "未设置";
                         return (
                             <SettingsRow key={purpose} title={purposeNames[purpose]}>
-                                {current ? selected && available(selected)
+                                {current !== undefined ? selected && available(selected)
                                     ? selected.displayName : "已失效" : fallback}
                             </SettingsRow>
                         );

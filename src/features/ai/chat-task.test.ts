@@ -136,6 +136,10 @@ test("旧自动标题在实时与同键重连均隔离引用，重放版本可�
             expect(replay.meta).toMatchObject({ ...current, title: "原问题" });
             expect(replay.done).toMatchObject(current);
             expect(JSON.stringify(replay)).not.toContain("机密");
+            await store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_messages SET projection='' WHERE id=?").run(first.userMessageId);
+            });
+            expect((await send(request)).meta.title).toBe("新对话");
             const next = await send({
                 ...request,
                 requestKey: "reuse-follow",
@@ -777,7 +781,7 @@ test("空的截断回答不保留结果锚点，也不推进主线", async () =>
     );
 });
 
-test("未知工具、空查询与被拦截网页不记尝试，外部搜索和公开网页按真实派发分开计量", async () => {
+test.each([false, true])("未知工具、空查询与被拦截网页不记尝试，外部搜索和公开网页按真实派发分开计量（派发前停用 %s）", async (disable) => {
     let searches = 0;
     const calls = [
         "unknown_tool",
@@ -835,7 +839,19 @@ test("未知工具、空查询与被拦截网页不记尝试，外部搜索和�
                         : reply("完成"),
             },
         },
-        async ({ service, providerId }) => {
+        async ({ service, providerId, store }) => {
+            if (disable) {
+                const authorize = service.chat.authorize.bind(service.chat);
+                let dispatches = 0;
+                vi.spyOn(service.chat, "authorize").mockImplementation(async (input, phase) => {
+                    const target = await authorize(input, phase);
+                    if (phase === "dispatch" && ++dispatches === 2)
+                        await store.nativeTransaction((db) => {
+                            db.prepare("UPDATE ai_web_search_configs SET enabled=0").run();
+                        });
+                    return target;
+                });
+            }
             await service.saveWebSearchConfig(ADMIN_USER.id, {
                 providerType: "serper",
                 enabled: true,
@@ -848,6 +864,12 @@ test("未知工具、空查询与被拦截网页不记尝试，外部搜索和�
                 payload: { message: "请搜索", tools: { webSearch: true } },
             });
             const result = await service.tasks.wait(owner, task.taskId);
+            if (disable) {
+                expect(result.status).not.toBe("succeeded");
+                expect(searches).toBe(0);
+                expect(pages).toBe(0);
+                return;
+            }
             expect(result.status).toBe("succeeded");
             expect(searches).toBe(1);
             expect(pages).toBe(1);
@@ -1025,12 +1047,13 @@ test.each([400, 408, 502, 504])(
 );
 
 test.each([
-    [false, false],
-    [true, false],
-    [false, true],
+    [false, false, false],
+    [true, false, false],
+    [false, true, false],
+    [false, false, true],
 ])(
-    "真实聊天执行器：暂存后断电（已预占 %s，恢复暂存授权失败 %s）保留提问和附件",
-    async (reserved, denied) => {
+    "真实聊天执行器：暂存后断电（已预占 %s，恢复暂存授权失败 %s，首次旁支 %s）保留提问和附件",
+    async (reserved, denied, side) => {
         const calls: string[] = [];
         await withAiService(
             {
@@ -1069,11 +1092,23 @@ test.each([
                 });
                 restart.register("chat", chat);
                 try {
+                    const main = side ? (await collectChatStream(
+                        service.streamChat(owner, { message: "主线" }),
+                    )).meta : undefined;
+                    calls.length = 0;
                     const first = await old.submit(owner, {
                         kind: "chat",
                         requestKey: "once",
                         confirmUnknownCost: true,
                         payload: {
+                            ...(main && {
+                                conversationId: main.conversationId,
+                                expectedActiveLeafMessageId: main.messageId,
+                                expectedRevision: 0,
+                                expectedBranchRevision: 1,
+                                parentMessageId: main.messageId,
+                                sideThreadId: "first-side-thread",
+                            }),
                             message: "唯一提问",
                             attachments: [
                                 {
@@ -1148,6 +1183,16 @@ test.each([
                     ]);
                     expect(staged.assets).toHaveLength(1);
                     expect(await state()).toEqual(staged);
+                    if (main) {
+                        expect((await service.getConversation(owner, main.conversationId)).conversation)
+                            .toMatchObject({ activeLeafMessageId: main.messageId, branchRevision: 1 });
+                        await expect(service.chat.preview(owner, {
+                            conversationId: main.conversationId,
+                            parentMessageId: main.messageId,
+                            sideThreadId: "first-side-thread",
+                            message: "不能占用",
+                        })).rejects.toThrow("该旁支已经存在");
+                    }
                     expect(calls).toHaveLength(1);
                     expect(calls[0]).toContain(PNG_1X1_DATA_URL);
                 } finally {

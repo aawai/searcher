@@ -84,6 +84,7 @@ import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
 import { resolveBackdropPolarity } from "../design-system/wallpaper-accent.ts";
 import { useCalmClock } from "../features/home-calm/useHomeCalm.ts";
 import { api, ApiError } from "../lib/api.ts";
+import { readFileAsDataUrl } from "../lib/wallpaper-file.ts";
 import { ConfirmAlertDialog } from "./shared-ui.tsx";
 import { type Appearance, useAppState } from "./state.tsx";
 
@@ -178,18 +179,6 @@ function SwitchRow({
             />
         </SettingsRow>
     );
-}
-
-function readFileAsDataUrl(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () =>
-            typeof reader.result === "string"
-                ? resolve(reader.result)
-                : reject(new Error("读取本地壁纸文件失败"));
-        reader.onerror = () => reject(new Error("读取本地壁纸文件失败"));
-        reader.readAsDataURL(file);
-    });
 }
 
 function toastErrorMessage(error: unknown, fallback: string): string {

@@ -36,7 +36,13 @@ export async function installAiBackup(
         const fileId = crypto.randomUUID();
         const ref = `fs:${fileId}.bin`;
         reserveAiFile(live, ref);
-        await blobs.write(fileId, bytes, true);
+        try {
+            await blobs.write(fileId, bytes, true);
+        } catch (error) {
+            // A partial exclusive write also belongs to the rollback journal.
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") installed.push(ref);
+            throw error;
+        }
         installed.push(ref);
         update.run(ref, sha256, id);
     }

@@ -18,7 +18,7 @@ import {
 import { createCapabilityExecutor } from "./capability-probe.ts";
 import { publishAiChange } from "./ai-events.ts";
 import { requireSpace } from "./space-service.ts";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
 import { aiModels, aiProviders } from "../../db/ai-schema.ts";
 import { auditLogs, preferences, users } from "../../db/schema.ts";
@@ -85,8 +85,10 @@ function sanitizePublicMetadataObject(
     return JSON.stringify(sanitized);
 }
 
-function discoveredFields(model: DiscoveredModelWithCapabilities) {
+function discoveredFields(model: DiscoveredModelWithCapabilities, extended?: boolean) {
+    const discoveryMode: DiscoveryMode = extended ? "cliproxyapi" : "openai-compatible";
     return {
+        discoveryMode,
         capacity: capacityFields(model.rawMetadata),
         chat: model.supportsText,
         tools: model.supportsTools,
@@ -263,6 +265,22 @@ export class AiProviderService {
         return current;
     }
 
+    // Auto detection may disappear from /models while /user/models is still authoritative.
+    async #catalogMode(provider: ProviderRow): Promise<DiscoveryMode> {
+        const mode = (provider.discoveryMode as DiscoveryMode) ?? "auto";
+        if (mode !== "auto") return mode;
+        const previous = await this.#store.read((db) => db
+            .select({ id: aiModels.id })
+            .from(aiModels)
+            .where(and(
+                eq(aiModels.providerId, provider.id),
+                sql`CASE WHEN json_valid(${aiModels.metadataJson}) THEN json_extract(${aiModels.metadataJson}, '$.discoveryMode') END = 'cliproxyapi'`,
+            ))
+            .limit(1)
+            .all());
+        return previous.length ? "cliproxyapi" : "auto";
+    }
+
     async #discoverModels(
         baseUrl: string,
         apiKey: string,
@@ -336,7 +354,7 @@ export class AiProviderService {
     async #syncDiscoveredModels(
         db: ProviderDb,
         provider: ProviderRow,
-        { models: discovered, complete }: ProviderCatalog,
+        { models: discovered, complete, extended }: ProviderCatalog,
         now: number,
         isCreate = false,
     ): Promise<void> {
@@ -374,7 +392,7 @@ export class AiProviderService {
                     metadataJson: mergeModelMetadata(
                         existing.metadataJson,
                         model.reasoningCapability,
-                        discoveredFields(model),
+                        discoveredFields(model, extended),
                     ),
                     supportsText: overrides?.chat ?? model.supportsText,
                     supportsVision: visionOverride ?? model.supportsVision,
@@ -409,7 +427,7 @@ export class AiProviderService {
                     metadataJson: mergeModelMetadata(
                         null,
                         model.reasoningCapability,
-                        discoveredFields(model),
+                        discoveredFields(model, extended),
                     ),
                     updatedAt: now,
                 })
@@ -423,6 +441,7 @@ export class AiProviderService {
                     enabled: false,
                     visibleToUsers: false,
                     isDefault: false,
+                    metadataJson: sql`CASE WHEN json_valid(${aiModels.metadataJson}) THEN json_remove(${aiModels.metadataJson}, '$.discoveryMode') ELSE ${aiModels.metadataJson} END`,
                     updatedAt: now,
                 })
                 .where(
@@ -594,7 +613,10 @@ export class AiProviderService {
             discovered = await this.#discoverModels(
                 baseUrl,
                 effectiveKey,
-                discoveryMode,
+                discoveryMode === "auto" && baseUrl === existing.baseUrl &&
+                    (existing.discoveryMode ?? "auto") === "auto"
+                    ? await this.#catalogMode(existing)
+                    : discoveryMode,
             );
             if (input.apiKey !== undefined) {
                 encryptedApiKey = await encryptApiKey(
@@ -747,8 +769,7 @@ export class AiProviderService {
             apiKey,
             {
                 fetchFn: this.#fetchFn,
-                discoveryMode:
-                    (existing.discoveryMode as DiscoveryMode) ?? "auto",
+                discoveryMode: await this.#catalogMode(existing),
             },
         );
         await this.#writeConfiguration(async (db) => {
@@ -856,14 +877,14 @@ export class AiProviderService {
             const catalog = await this.#discoverModels(
                 provider.baseUrl,
                 await decryptApiKey(provider.encryptedApiKey, this.#encryptionKey),
-                (provider.discoveryMode as DiscoveryMode) ?? "auto",
+                await this.#catalogMode(provider),
             );
             const current = catalog.models.find((item) => item.id === model.modelId);
             if (!catalog.complete || !current)
                 throw new AiServiceError("未能获取完整模型配置，请稍后重试", 503);
             supportsStreaming = current.supportsStreaming;
             metadataJson = mergeModelMetadata(
-                metadataJson, current.reasoningCapability, discoveredFields(current),
+                metadataJson, current.reasoningCapability, discoveredFields(current, catalog.extended),
             );
         }
         return { metadataJson, supportsStreaming, configuration: configurationId(provider, model) };
@@ -1210,7 +1231,7 @@ export class AiProviderService {
                 : undefined);
         if (!modelId && !providerId && !modelPk && purpose !== "chat")
             throw new AiServiceError("请先为此用途选择模型", 400);
-        const candidates = await db
+        let candidates = await db
             .select({ provider: aiProviders, model: aiModels })
             .from(aiModels)
             .innerJoin(aiProviders, eq(aiModels.providerId, aiProviders.id))
@@ -1249,6 +1270,16 @@ export class AiProviderService {
                 "多个服务商提供同名模型，请明确选择服务商",
                 400,
             );
+        const automatic = !modelId && modelPk === undefined && purpose === "chat";
+        const checksByModel = automatic
+            ? await this.#modelChecks(db, candidates.map(({ model }) => model.id))
+            : undefined;
+        if (checksByModel) {
+            candidates = candidates.filter(({ model, provider }) => {
+                const checks = checksByModel.get(model.id);
+                return !checks || this.#toModelDto(model, provider, checks).capabilityStates!.chat.effective;
+            });
+        }
         const selected =
             candidates.find((c) => c.model.id === modelId) ??
             candidates.find(
@@ -1268,7 +1299,7 @@ export class AiProviderService {
             );
         }
         const { model, provider } = selected;
-        const checks = await db
+        const checks = checksByModel ? checksByModel.get(model.id) ?? [] : await db
             .select()
             .from(aiCapabilityChecks)
             .where(eq(aiCapabilityChecks.modelPk, model.id))

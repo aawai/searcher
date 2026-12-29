@@ -1,5 +1,5 @@
 import { memo, useRef, useState } from "react";
-import { projectMessage } from "@shared/ai/projection.ts";
+import { visibleMessageText } from "@shared/ai/projection.ts";
 import { readConversation } from "./useConversationView.ts";
 import {
     AlertDialog,
@@ -78,10 +78,10 @@ export async function prepareBranchExport(
             message.parentMessageId !== row.parentMessageId ||
             (message.parentMessageId && message.parentMessageId !== branch[index - 1]?.id))
             throw new Error("分支正文不完整");
-        const { id, parentMessageId, role, createdAt, status, content } = message;
+        const { id, parentMessageId, role, createdAt, status } = message;
         return {
             id, parentMessageId, role, createdAt, status,
-            content: projectMessage(role, content),
+            content: visibleMessageText(message),
         };
     }).filter((message) => message.role !== "system");
     const { id, title, createdAt, updatedAt } = conversation;

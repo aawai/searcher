@@ -90,6 +90,8 @@ export function useConversationView({
         anchor?: string;
         full?: boolean;
         selectLeaf?: boolean;
+        block?: ScrollLogicalPosition;
+        accepted?: ConversationFullData["conversation"];
         restore?: SideThread;
     }>({});
     function cancelNavigation() {
@@ -178,6 +180,7 @@ export function useConversationView({
         messageId: string,
         scroll = true,
         preferred = current,
+        block: ScrollLogicalPosition = "center",
     ) {
         const row = thread.messages.find((m) => m.id === messageId);
         if (!row) {
@@ -187,7 +190,7 @@ export function useConversationView({
         if (scroll && preferred && getActiveBranchMessages(thread.messages, preferred.leaf)
             .some((m) => m.id === messageId)) {
             setView(preferred);
-            setFocus({ messageId, block: "center" });
+            setFocus({ messageId, block });
             return;
         }
         const branch = getActiveBranchMessages(
@@ -217,7 +220,7 @@ export function useConversationView({
                       side: openedSide,
                   },
         );
-        setFocus(scroll ? { messageId, block: "center" } : undefined);
+        setFocus(scroll ? { messageId, block } : undefined);
     }
     async function refresh(
         options: {
@@ -225,6 +228,7 @@ export function useConversationView({
             full?: boolean;
             selectLeaf?: boolean;
             locate?: boolean;
+            block?: ScrollLogicalPosition;
             restore?: SideThread;
             replaceWindow?: boolean;
             afterTask?: boolean;
@@ -237,26 +241,38 @@ export function useConversationView({
         if (options.locate || options.restore) {
             navigation.current++;
             pending.current.restore = options.restore;
+            pending.current.block = options.block;
             pending.current.anchor = options.anchor;
             pending.current.selectLeaf = options.selectLeaf;
         }
         if (options.full) pending.current.full = true;
-        const { anchor, selectLeaf, restore, full: loadFull } = pending.current;
+        const { anchor, selectLeaf, restore, block, full: loadFull } = pending.current;
         if (loadFull || anchor) setLoading(true);
         try {
-            const next = await readConversation(
-                requested,
-                anchor ?? options.anchor ??
-                    (options.afterTask
-                        ? undefined
-                        : (focus?.messageId ?? current?.leaf ?? undefined)),
-                full || loadFull,
-            );
-            if (ticket.current !== seq) return;
-            const previous = live.current;
-            if (previous && previous.conversation.id !== requested) return;
-            if (!previous && !options.conversationId) return;
-            if (previous && olderThan(next.conversation, previous.conversation)) return;
+            const target = anchor ?? options.anchor ??
+                (options.afterTask ? undefined : (focus?.messageId ?? current?.leaf ?? undefined));
+            let previous: ConversationFullData | null;
+            let next: ConversationFullData;
+            // A PATCH can finish between the server read and its delivery, even
+            // before React commits it. Retry only when our revision advanced.
+            for (;;) {
+                const baseline = pending.current.accepted ?? live.current?.conversation;
+                next = await readConversation(requested, target, full || loadFull);
+                if (ticket.current !== seq) return;
+                previous = live.current;
+                if (previous && previous.conversation.id !== requested) return;
+                if (!previous && !options.conversationId) return;
+                const accepted = pending.current.accepted;
+                const latest = accepted && (!previous || olderThan(previous.conversation, accepted))
+                    ? accepted : previous?.conversation;
+                if (!latest || !olderThan(next.conversation, latest)) break;
+                if (!anchor && !restore && !loadFull) return;
+                if (!baseline || !olderThan(baseline, latest)) {
+                    onError("对话已更新，请重新定位。");
+                    return;
+                }
+                pending.current.accepted = latest;
+            }
             const sameScope =
                 previous?.conversation.revision === next.conversation.revision;
             if (
@@ -306,7 +322,7 @@ export function useConversationView({
                 setNotice("其他窗口已更改续写位置。草稿仍在原分支，请选择继续位置。");
             }
             if (restore) restoreSide(restore, next);
-            else if (anchor) choose(next, anchor, !selectLeaf, preferred);
+            else if (anchor) choose(next, anchor, !selectLeaf, preferred, block);
             else if (options.afterTask) {
                 if (followed.current === requested) {
                     const result = followedLeaf.current;
@@ -344,13 +360,13 @@ export function useConversationView({
             }
         }
     }
-    function locate(messageId: string) {
+    function locate(messageId: string, block: ScrollLogicalPosition = "center") {
         followed.current = null;
         if (!data) return;
         if (data.messages.some((m) => m.id === messageId && !m.unloaded)) {
             cancelNavigation();
-            choose(data, messageId);
-        } else void refresh({ anchor: messageId, locate: true });
+            choose(data, messageId, true, current, block);
+        } else void refresh({ anchor: messageId, locate: true, block });
     }
     useEffect(() => {
         if (id && id === routeId && routeMessage) locate(routeMessage);
@@ -421,7 +437,18 @@ export function useConversationView({
                     ? { ...old, conversation: row }
                     : old,
             );
-            if (intent !== navigation.current) return;
+            if (intent !== navigation.current) {
+                if (pending.current.anchor || pending.current.full || pending.current.restore)
+                    pending.current.accepted = row;
+                // Returning to the old active branch normally clears the cursor.
+                // Pin it before the successful PATCH changes what “active” means.
+                if (latest.activeLeafMessageId !== row.activeLeafMessageId)
+                    setView((selected) => selected ?? {
+                        conversationId: row.id,
+                        leaf: latest.activeLeafMessageId ?? null,
+                    });
+                return;
+            }
             setView(undefined);
             setNotice("");
         } catch (error) {

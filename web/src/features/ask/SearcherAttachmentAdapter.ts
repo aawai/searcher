@@ -137,7 +137,7 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
         };
     }
 
-    send(attachment: PendingAttachment): Promise<CompleteAttachment> {
+    send(this: void, attachment: PendingAttachment): Promise<CompleteAttachment> {
         return Promise.resolve({
             id: attachment.id,
             type: attachment.type,

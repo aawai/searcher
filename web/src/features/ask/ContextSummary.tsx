@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { AiConversationDto, AiMessageDto } from "@shared/ai/types.ts";
 import type { ConversationSummary } from "@shared/ai/context.ts";
-import { projectMessage } from "@shared/ai/projection.ts";
+import { visibleMessageText } from "@shared/ai/projection.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Textarea } from "../../components/ui/textarea.tsx";
 import {
@@ -57,7 +57,7 @@ export function summaryCandidate(path: AiMessageDto[], throughId: string) {
                 m.context.verification !== "verified")
         )
             continue;
-        const text = projectMessage(m.role, m.content)
+        const text = visibleMessageText(m)
             .trim()
             .replace(/\s+/gu, " ");
         if (text)

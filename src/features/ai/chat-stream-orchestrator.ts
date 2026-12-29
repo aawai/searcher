@@ -43,7 +43,7 @@ import {
 import { streamOpenAIResponses } from "./responses-client.ts";
 import { streamGeminiSearch } from "./gemini-search-client.ts";
 import type { AiStreamDonePayload } from "@shared/contracts.ts";
-import { defaultAiBlobStore } from "./attachments.ts";
+import { attachmentText, defaultAiBlobStore } from "./attachments.ts";
 import {
     executeToolCall,
     resolveCanonicalToolName,
@@ -272,7 +272,7 @@ export class AiChatStreamOrchestrator {
                     } else if (p.type === "attachment" && p.data) {
                         blocks.push({
                             type: "text",
-                            text: `[Attached file: ${p.name}]\n${p.data}\n`,
+                            text: attachmentText(p.name, p.data),
                         });
                     } else if (p.type === "text" && p.text) {
                         blocks.push({ type: "text", text: p.text });
@@ -317,7 +317,7 @@ export class AiChatStreamOrchestrator {
                     } else if (att.data) {
                         blocks.push({
                             type: "text",
-                            text: `[Attached file: ${att.name}]\n${att.data}\n`,
+                            text: attachmentText(att.name, att.data),
                         });
                     }
                 }
@@ -332,7 +332,7 @@ export class AiChatStreamOrchestrator {
                 );
                 if (textAtts.length > 0) {
                     const prefix = textAtts
-                        .map((a) => `[Attached file: ${a.name}]\n${a.data}\n`)
+                        .map((a) => attachmentText(a.name, a.data!))
                         .join("\n");
                     userText = `${prefix}\n${userText}`;
                 }
@@ -526,7 +526,13 @@ export class AiChatStreamOrchestrator {
                 recipient: typeof publicWebRecipient,
                 onAccepted?: (attempt: string) => void,
             ): typeof fetch => {
-                if (!task) return this.#fetchFn;
+                if (!task)
+                    return async (input, init) => {
+                        await this.#store.nativeTransaction((db) =>
+                            plan.guard(db, false),
+                        );
+                        return this.#fetchFn(input, init);
+                    };
                 return async (input, init) => {
                     init?.signal?.throwIfAborted();
                     try {

@@ -1,6 +1,6 @@
 import type { SourceScope } from "../../shared/ai/sources.ts";
 import type { DatabaseSync } from "node:sqlite";
-import { projectMessage } from "../../shared/ai/projection.ts";
+import { visibleMessageText } from "../../shared/ai/projection.ts";
 import type {
     ComparisonAnswer,
     ComparisonProgress,
@@ -24,22 +24,30 @@ export function comparisonConflict(): never {
 function question(db: DatabaseSync, conversationId: string, id: string) {
     const row = db
         .prepare(
-            `SELECT content FROM ai_messages WHERE conversation_id=? AND id=? AND role='user' AND status='complete' AND excluded=0 AND side_thread_id IS NULL`,
+            `SELECT content,projection FROM ai_messages WHERE conversation_id=? AND id=? AND role='user' AND status='complete' AND excluded=0 AND side_thread_id IS NULL`,
         )
         .get(conversationId, id);
     if (!row) missing();
-    const text = projectMessage("user", String(row.content));
+    const text = visibleMessageText({
+        role: "user",
+        content: String(row.content),
+        projection: row.projection as string | null,
+    });
     if (!text.trim()) throw new AiServiceError("请选择有文字的问题");
     return { id, text, digest: digest(text) };
 }
-const answerSql = `SELECT m.id,m.provider_id providerId,m.model_id modelId,p.name providerName,m.content,m.input_tokens inputTokens,m.output_tokens outputTokens,m.context_json contextJson,m.task_id taskId FROM ai_messages m LEFT JOIN ai_providers p ON p.id=m.provider_id AND (p.scope='system' OR p.owner_user_id=?) WHERE m.conversation_id=? AND m.parent_message_id=? AND m.role='assistant' AND m.status='complete' AND m.side_thread_id IS NULL AND m.excluded=0`;
+const answerSql = `SELECT m.id,m.provider_id providerId,m.model_id modelId,p.name providerName,m.content,m.projection,m.input_tokens inputTokens,m.output_tokens outputTokens,m.context_json contextJson,m.task_id taskId FROM ai_messages m LEFT JOIN ai_providers p ON p.id=m.provider_id AND (p.scope='system' OR p.owner_user_id=?) WHERE m.conversation_id=? AND m.parent_message_id=? AND m.role='assistant' AND m.status='complete' AND m.side_thread_id IS NULL AND m.excluded=0`;
 function answer(row: Record<string, unknown>): ComparisonAnswer | null {
     const context = row.contextJson
         ? JSON.parse(row.contextJson as string)
         : null;
     if (context?.mode === "strict" && context.verification !== "verified")
         return null;
-    const text = projectMessage("assistant", String(row.content));
+    const text = visibleMessageText({
+        role: "assistant",
+        content: String(row.content),
+        projection: row.projection as string | null,
+    });
     if (!text) return null;
     return {
         id: String(row.id),

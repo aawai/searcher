@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { withMounted } from "../../testing/react.ts";
+import { setInputValue } from "../ask/test-helpers.ts";
 import { defaultSubmitAction } from "./omnibox-model.ts";
 import { AiHandoff } from "../inline-ai/ai-handoff.ts";
 import {
@@ -365,4 +366,47 @@ test("explicit scope retains the selected duplicate, its exact range and additio
         } finally {
             fetch.mockRestore();
         }
+    }));
+
+test("自定义片段里的内容与画面描述可分别填写，预览与带入的文本一致", () =>
+    withMounted(async ({ render, document, actFlush, mustQuery, env }) => {
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        const { default: WorkbenchDialog } = await import("../ask/WorkbenchActions.tsx");
+        const snippet = {
+            id: "s1", displayTitle: "文图组合", version: 1, kind: "snippet",
+            body: "题目：{{内容}}；插图：{{画面描述}}；落款：{{内容}}",
+        };
+        const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => {
+            const data = path === "/api/ai/spaces" ? [] : path === "/api/documents/s1"
+                ? snippet : { items: [snippet] };
+            return Response.json({ status: true, data });
+        });
+        const apply = vi.fn();
+        try {
+            await render(
+                <EscapeLayerProvider>
+                    <WorkbenchDialog draft="春游" onApply={apply} onClose={() => {}} />
+                </EscapeLayerProvider>,
+            );
+            const click = (label: string) => actFlush(() => {
+                const target = Array.from(document.querySelectorAll("button"))
+                    .find((button) => button.textContent?.includes(label));
+                if (!target) throw Error("未找到 " + label);
+                target.click();
+            });
+            await click("/ 片段");
+            await click("文图组合");
+            await click("使用片段");
+            const area = mustQuery<HTMLTextAreaElement>("label textarea");
+            expect(area.closest("label")?.textContent).toContain("画面描述");
+            await actFlush(() => {
+                area.focus();
+                setInputValue(area, "山间小路", env.win);
+            });
+            const expected = "题目：春游；插图：山间小路；落款：春游";
+            expect(mustQuery('[aria-label="填入预览"]').textContent).toBe(expected);
+            await click("填入草稿");
+            await click("带入对话");
+            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ draft: expected, image: false }));
+        } finally { fetcher.mockRestore(); }
     }));

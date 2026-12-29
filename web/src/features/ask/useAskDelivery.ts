@@ -52,7 +52,7 @@ interface Review {
     resolve: (confirmed: boolean) => void;
 }
 export function useAskDelivery(opts: Options) {
-    const can = useAiAccess();
+    const can = useCommittedRef(useAiAccess());
     const {
         conversation,
         model,
@@ -145,8 +145,12 @@ export function useAskDelivery(opts: Options) {
     ): Promise<boolean> {
         if (sending.current || session.current.draftIdentity !== opts.draftIdentity)
             return false;
-        if (background && !can("chat", "send")) {
-            onError("后台生成已暂停，请改为即时生成。");
+        const backgroundDenied = () => background && !can.current("chat", "send")
+            ? "后台生成已暂停，请改为即时生成。"
+            : null;
+        const denied = backgroundDenied();
+        if (denied) {
+            onError(denied);
             return false;
         }
         const editing = !!(
@@ -228,7 +232,8 @@ export function useAskDelivery(opts: Options) {
         const authorized = () => {
             const latest = session.current;
             if (latest.draftIdentity !== opts.draftIdentity) return false;
-            const reason = (editing ? latest.historyGuard : latest.guard) ||
+            const reason = backgroundDenied() ||
+                (editing ? latest.historyGuard : latest.guard) ||
                 latest.restricted(request.context);
             if (reason) onError(reason);
             return !reason;

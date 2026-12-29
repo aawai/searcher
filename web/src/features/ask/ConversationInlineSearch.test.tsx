@@ -351,6 +351,7 @@ test("等待完整对话后才匹配，摘要与匹配都不含引用和推理",
     const messages = [
         makeAiMessage({ id: "u", role: "user", content: "<referenced_notes>\n[引用笔记 1] 文件\n私密\n</referenced_notes>\n公开问题" }),
         makeAiMessage({ id: "a", role: "assistant", content: "<think>私密</think>公开回答" }),
+        makeAiMessage({ id: "redacted", role: "user", content: "私密内容", projection: "" }),
     ];
     await withMounted(async (ctx) => {
         const render = (status?: string) => ctx.render(

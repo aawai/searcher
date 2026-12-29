@@ -17,6 +17,7 @@ interface Scope {
     branchId: string | null;
     conversationId: string | null;
     spaceId: string | null;
+    availableSpaces?: ReadonlyMap<string, string>;
     temporary: boolean;
     onNewDraft: () => void;
     inputRef: React.MutableRefObject<string>;
@@ -91,7 +92,7 @@ export function useAskDraft(scope: Scope) {
     const [labels, setLabels] = useState<Map<string, string>>(new Map());
     const [referenceError, setReferenceError] = useState("");
     const [checking, setChecking] = useState(false);
-    const [missingBackground, setMissingBackground] = useState(false);
+    const missingBackground = useRef(false);
     const current = useRef(selection);
     const pending = useRef<AbortController | null>(null);
     const setReferences = useCallback((value: ContextSelection) => {
@@ -113,7 +114,7 @@ export function useAskDraft(scope: Scope) {
         onRestore: (text, refs, limits) => {
             const { hadBackground, ...restrictions } = limits ?? {};
             replaceDraft(text);
-            setMissingBackground(!!hadBackground);
+            missingBackground.current = !!hadBackground;
             setLabels(new Map());
             setReferences({ ...fromIdentifiers(refs), ...restrictions });
         },
@@ -122,10 +123,10 @@ export function useAskDraft(scope: Scope) {
     const update = useCallback(
         (value: ContextSelection, dismissBackground = false) => {
             const missing =
-                missingBackground &&
+                missingBackground.current &&
                 !dismissBackground &&
                 !value.background?.trim();
-            setMissingBackground(missing);
+            missingBackground.current = missing;
             setReferences(value);
             change(inputRef.current, identifiers(value), undefined, {
                 mode: value.mode,
@@ -137,7 +138,7 @@ export function useAskDraft(scope: Scope) {
                 hadBackground: missing || !!value.background?.trim(),
             });
         },
-        [change, inputRef, setReferences, missingBackground],
+        [change, inputRef, setReferences],
     );
     // Account switching or a newer selection invalidates all outstanding titles, including cached labels.
     useEffect(() => {
@@ -246,7 +247,7 @@ export function useAskDraft(scope: Scope) {
         getSelection: () => current.current,
         selection,
         checking,
-        missingBackground,
+        missingBackground: missingBackground.current,
         dismissBackground: () => update(current.current, true),
         referenceError,
         update,

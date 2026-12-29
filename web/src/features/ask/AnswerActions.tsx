@@ -74,10 +74,12 @@ function referenceFor(
     };
     if (!selection) return ref;
     // Rendered offsets do not identify Markdown source positions.
-    const { text } = selection;
-    const offset = message.content.indexOf(text);
-    if (offset < 0 || message.content.lastIndexOf(text) !== offset) return null;
-    return { ...ref, start: offset, end: offset + text.length };
+    const { text, start, end } = selection;
+    if (
+        message.content.indexOf(text) !== start ||
+        message.content.lastIndexOf(text) !== start
+    ) return null;
+    return { ...ref, start, end };
 }
 function answerSources(message: AiMessageDto) {
     return message.parts?.flatMap((part) =>
@@ -99,6 +101,7 @@ export function AnswerActions({
     children: React.ReactNode;
 }) {
     const [save, setSave] = useState<SelectionSave>();
+    const [documentDraft, setDocumentDraft] = useState<SelectionSave>();
     const [documentOpen, setDocumentOpen] = useState(false);
     const current = useCommittedRef(session);
     const {
@@ -162,7 +165,8 @@ export function AnswerActions({
                     action === "todo"
                 ) {
                     setDocumentOpen(action === "document");
-                    setSave({
+                    const setSelection = action === "document" ? setDocumentDraft : setSave;
+                    setSelection({
                         start: selection?.start,
                         end: selection?.end,
                         message,
@@ -210,6 +214,9 @@ export function AnswerActions({
         };
     }, [epoch, spaceId, historyEnabled]);
     const close = () => setSave(undefined);
+    const draft = documentDraft?.message.conversationId === conversation?.id
+        ? documentDraft
+        : undefined;
     const selected =
         save && conversation?.id === save.message.conversationId
             ? save
@@ -226,21 +233,22 @@ export function AnswerActions({
                         actions.select(action, message, selection);
                 }}
             />
+            {draft && (
+                <SaveToNoteDialog
+                    key={JSON.stringify([draft.message.id, draft.start, draft.end, draft.text])}
+                    open={documentOpen}
+                    onOpenChange={setDocumentOpen}
+                    sources={answerSources(draft.message)}
+                    messageId={draft.message.id}
+                    context={draft.message.context}
+                    content={draft.message.content}
+                    selectedText={draft.text}
+                    onOpenDocument={session.openDocument}
+                />
+            )}
             {selected &&
                 conversation &&
-                (selected.kind === "document" ? (
-                    <SaveToNoteDialog
-                        key={JSON.stringify([selected.message.id, selected.start, selected.end, selected.text])}
-                        open={documentOpen}
-                        onOpenChange={setDocumentOpen}
-                        sources={answerSources(selected.message)}
-                        messageId={selected.message.id}
-                        context={selected.message.context}
-                        content={selected.message.content}
-                        selectedText={selected.text}
-                        onOpenDocument={session.openDocument}
-                    />
-                ) : selected.kind === "material" ? (
+                (selected.kind === "material" ? (
                     <SaveAnswerSource
                         messageId={selected.message.id}
                         text={selected.text}

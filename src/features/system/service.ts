@@ -1309,6 +1309,16 @@ export class SystemService {
                         try {
                             incoming.deserialize(files["database.sqlite"]);
                             await installAiBackup(native, incoming, files, this.#aiBlobStore, installedAi);
+                            // Finish verification before any reader or queued write
+                            // can see the candidate database.
+                            const candidate = new DatabaseStore(incoming);
+                            await migrateDatabase(candidate);
+                            await backfillDocumentMaterializedData(candidate);
+                            await migrateInlineBlobsToDisk(candidate, {
+                                avatarStore: this.#avatarAssetStore,
+                                aiBlobStore: this.#aiBlobStore,
+                                restoring: true,
+                            });
                             await replace(incoming.serialize());
                         } finally {
                             incoming.close();
@@ -1341,47 +1351,24 @@ export class SystemService {
                             }).catch(() => {});
                         }
                     }
-                    return {
-                        currentBytes,
-                        previousSettings,
-                        snapshotPath,
-                        staged,
-                        installedAi,
-                        memSnapshots,
-                    };
+                    return { snapshotPath, staged };
                 },
             );
 
-            let postRestoreOk = false;
-            try {
-                // Run migrations outside exclusiveNative to avoid nested store.run().
-                await migrateDatabase(this.#store);
-                await backfillDocumentMaterializedData(this.#store);
-                await migrateInlineBlobsToDisk(this.#store, {
-                    avatarStore: this.#avatarAssetStore,
-                    aiBlobStore: this.#aiBlobStore,
-                    restoring: true,
-                });
-                postRestoreOk = true;
-            } catch (error) {
-                await this.#store.exclusiveNative((_native, replace) =>
-                    this.#rollbackRestore(error, replace, committed),
-                );
-            } finally {
-                this.#wallpaperService?.invalidateCache();
-                this.#iconService?.invalidateCache();
-                if (postRestoreOk) {
-                    for (const item of committed.staged) {
-                        if (item.moved) {
-                            await rm(item.old, {
-                                recursive: true,
-                                force: true,
-                            }).catch(() => {});
-                        }
-                    }
+            for (const item of committed.staged) {
+                if (item.moved) {
+                    await rm(item.old, {
+                        recursive: true,
+                        force: true,
+                    }).catch(() => {});
                 }
             }
-            await collectAiAssets(this.#store, this.#aiBlobStore);
+            try {
+                await collectAiAssets(this.#store, this.#aiBlobStore);
+            } catch (error) {
+                logger.warn({ event: "backup-restore-ai-cleanup-deferred", error: String(error) });
+                warnings.push("数据已还原，旧 AI 文件清理未完成，将在后续清理时重试。");
+            }
             return {
                 manifest,
                 snapshotCreated: true,

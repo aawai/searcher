@@ -22,20 +22,12 @@ export function makeAiMessage(
 }
 
 export function setInputValue(
-    input: HTMLInputElement,
+    input: HTMLInputElement | HTMLTextAreaElement,
     value: string,
     win: Window,
 ): void {
-    const setter =
-        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")
-            ?.set ??
-        Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")
-            ?.set;
-    if (setter) {
-        setter.call(input, value);
-    } else {
-        input.value = value;
-    }
+    // Bypass React's instance value tracker, just like a native edit.
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
     input.dispatchEvent(
         new win.Event("input", { bubbles: true }) as unknown as Event,
     );

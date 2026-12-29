@@ -12,20 +12,24 @@ import {
 import { subscribeAiEvents } from "./useAiEvents.ts";
 import "./sources.css";
 
-const listeners = new Set<() => void>();
+const listeners = new Map<() => void, boolean>();
 let close: (() => void) | undefined;
-export function useSourceEpoch() {
+export function useSourceEpoch(includeConversations = false) {
     const [epoch, setEpoch] = useState(0);
     useEffect(() => {
         const refresh = () => setEpoch((x) => x + 1);
-        listeners.add(refresh);
+        listeners.set(refresh, includeConversations);
         if (!close && typeof EventSource !== "undefined") {
             const notifyAll = () => {
-                for (const notify of listeners) notify();
+                for (const notify of listeners.keys()) notify();
             };
             const unsubscribe = subscribeAiEvents((event) => {
                 if (["source", "reset", "space"].includes(event.kind))
                     notifyAll();
+                else if (event.kind === "conversation") {
+                    for (const [notify, subscribed] of listeners)
+                        if (subscribed) notify();
+                }
             });
             const documents = createDocumentEventSubscriptions(undefined, {
                 scheduleConnect: scheduleIdleConnect,
@@ -46,7 +50,7 @@ export function useSourceEpoch() {
                 close = undefined;
             }
         };
-    }, []);
+    }, [includeConversations]);
     return epoch;
 }
 export function asSelection({

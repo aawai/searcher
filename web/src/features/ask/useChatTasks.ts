@@ -195,7 +195,7 @@ export function createChatObserver(callbacks: Callbacks) {
                 if (
                     read.mode === "dirty" &&
                     task.kind === "chat" &&
-                    isTaskActive(task.status)
+                    !revoked.has(id)
                 )
                     schedule(id, 100);
                 sync();
@@ -245,6 +245,7 @@ export function createChatObserver(callbacks: Callbacks) {
                 sync();
             } else {
                 // A native EventSource error can also be an HTTP authorization failure.
+                revoked.add(id);
                 tasks.delete(id);
                 reconnect(id);
             }

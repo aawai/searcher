@@ -981,6 +981,80 @@ test("同一原件在两个空间复用时，预览沿用原件标题、保留�
     });
 });
 
+test("临界容量的重新生成不重复计费，附件按外发包装预估且不能追加到重新生成", async () => {
+    const sent: unknown[] = [];
+    await withAiService({
+        mock: {
+            models: [{ id: "o3", context_length: 4096 }],
+            onChat({ body }) {
+                sent.push(body.messages);
+                return answer("答复");
+            },
+        },
+    }, async ({ service }) => {
+        const question = { message: "测".repeat(3880), maxTokens: 200 };
+        const preview = await service.chat.preview(user, question);
+        expect(preview.problems).toEqual([]);
+        const first = (await collectChatStream(service.streamChat(user, question))).meta!;
+        const regenerate = {
+            conversationId: first.conversationId,
+            regenerateMessageId: first.messageId,
+            message: "",
+            maxTokens: 200,
+        };
+        const replay = await service.chat.preview(user, regenerate);
+        expect(replay.problems).toEqual([]);
+        expect(replay.estimatedTokens).toBe(preview.estimatedTokens);
+        await collectChatStream(service.streamChat(user, regenerate));
+        expect(sent).toHaveLength(2);
+        expect(sent[1]).toEqual(sent[0]);
+        const attachments = [{
+            id: "file", type: "text" as const, name: "a".repeat(120) + ".txt",
+            mimeType: "text/plain", data: "marker",
+        }];
+        const large = { message: "测".repeat(3870), attachments, maxTokens: 200 };
+        expect((await service.chat.preview(user, large)).problems.join()).toContain("超出容量");
+        await expect(collectChatStream(service.streamChat(user, large)))
+            .rejects.toMatchObject({ statusCode: 409 });
+        await expect(service.chat.preview(user, { ...regenerate, attachments }))
+            .rejects.toThrow("重新生成不能新增附件");
+        expect(sent).toHaveLength(2);
+    });
+});
+
+test("全文核对综合轮只有 DSML 时不超过用户确认的调用次数", async () => {
+    let calls = 0, expected = 0;
+    await withAiService({
+        mock: {
+            models: ["o3"],
+            onChat({ body }) {
+                calls++;
+                return answer(calls >= expected
+                    ? '<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="web_search"></｜｜DSML｜｜ calls>'
+                    : checkedRecords(body.messages as { content: string }[]).text);
+            },
+        },
+    }, async (fixture) => {
+        const { service } = fixture;
+        const index = await sourceFixture(fixture);
+        const source = await index("保修三年。" + "服务约定与补充条款。".repeat(1800));
+        const request: ChatStreamRequest = {
+            message: "核对全部条款", spaceId: "p", maxTokens: 1100,
+            context: { sources: [source], mode: "strict", reading: "analyze" },
+        };
+        const preview = await service.chat.preview(user, request);
+        expected = preview.expectedCalls;
+        expect(expected).toBeGreaterThanOrEqual(3);
+        const submitted = await service.tasks.submit(user, {
+            kind: "chat", requestKey: "dsml-budget", confirmUnknownCost: true,
+            payload: { ...request, previewId: preview.previewId },
+        });
+        const done = await service.tasks.wait(user, submitted.taskId);
+        expect(done.attempts).toHaveLength(expected);
+        expect(calls).toBe(expected);
+    });
+});
+
 test("发现的容量既约束预览也阻断超额外发，严格推理端只收到对应输出参数", async () => {
     const sent: Record<string, unknown>[] = [];
     await withAiService(

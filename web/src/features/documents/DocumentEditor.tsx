@@ -172,7 +172,7 @@ import {
 } from "./slash-menu.ts";
 import { EditorBlockHandle } from "./EditorBlockHandle.tsx";
 import { useWindowManager } from "../windowing/window-context.tsx";
-import { plainParagraphRange } from "./editor-ai-range.ts";
+import { plainParagraphRange, sourceAiRange } from "./editor-ai-range.ts";
 import { SELECTION_SURROUNDING_CHARS } from "./editor-ai-helpers.ts";
 import { useAiModels } from "../omnibox/useAiModels.ts";
 import { matchesShortcut, SHORTCUTS } from "../shortcuts/shortcut-catalog.ts";
@@ -2540,8 +2540,10 @@ export function DocumentEditor({
                 docRef: state.doc,
             };
         } else if (viewMode === "source" && sourceTextareaRef.current) {
-            const { selectionStart: start, selectionEnd: end, value } =
-                sourceTextareaRef.current;
+            const { selectionStart, selectionEnd } = sourceTextareaRef.current;
+            const value = snapshot.body;
+            const range = sourceAiRange(value, selectionStart, selectionEnd);
+            const { start, end } = range;
             const hasSelection = end > start;
             if (hasSelection) {
                 selectedText = value.slice(start, end).trim();
@@ -2558,10 +2560,8 @@ export function DocumentEditor({
             }
             nextTarget = {
                 mode: "source",
-                start,
-                end,
+                ...range,
                 hasSelection: Boolean(selectedText),
-                bodySnapshot: value,
             };
         }
 
@@ -2644,8 +2644,9 @@ export function DocumentEditor({
             }
         } else if (range?.mode === "source" && viewMode === "source") {
             const current = session.getSnapshot().body;
-            const lineEndIdx = current.indexOf("\n", range.end);
-            const insertAt = lineEndIdx === -1 ? current.length : lineEndIdx;
+            const lineEnd = /[\r\n]/g;
+            lineEnd.lastIndex = range.end;
+            const insertAt = lineEnd.exec(current)?.index ?? current.length;
             spliceSource(insertAt, insertAt, `\n\n${text}`, current);
             return;
         }

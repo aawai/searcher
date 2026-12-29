@@ -130,22 +130,6 @@ export function useAskSession(options: Options) {
             ),
     });
     const branchId = view.side ? `side:${view.side.id}` : view.leaf;
-    const editor = useAskDraft({
-        accountId,
-        conversationId: id,
-        branchId,
-        spaceId,
-        temporary: !historyEnabled,
-        inputRef,
-        replaceDraft: options.replaceDraft,
-        onNewDraft() {
-            detach();
-            options.onDraftSwitch();
-            setImage(undefined);
-            onError(null);
-        },
-    });
-    const { draft } = editor;
     const refreshSeq = useRef(0);
     const refreshHistory = useCallback(() => {
         if (!accountId) return;
@@ -191,6 +175,23 @@ export function useAskSession(options: Options) {
         () => new Map(spaces.spaces.map((s) => [s.id, s.name])),
         [spaces.spaces],
     );
+    const editor = useAskDraft({
+        accountId,
+        conversationId: id,
+        branchId,
+        spaceId,
+        availableSpaces: spaces.loading || spaces.error ? undefined : names,
+        temporary: !historyEnabled,
+        inputRef,
+        replaceDraft: options.replaceDraft,
+        onNewDraft() {
+            detach();
+            options.onDraftSwitch();
+            setImage(undefined);
+            onError(null);
+        },
+    });
+    const { draft } = editor;
     const tasks = useChatTasks({
         accountId,
         conversationId: id,

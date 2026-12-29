@@ -280,7 +280,7 @@ export function createCapabilityExecutor(
                             reason = "未正确识别测试图片";
                         else if (
                             purpose === "reasoning" &&
-                            !text.includes("1507")
+                            text.trim() !== "1507"
                         )
                             reason = "推理测试未返回正确结果";
                         else if (!text.trim()) reason = "服务商未返回内容";

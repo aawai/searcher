@@ -1,10 +1,11 @@
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { expect, test } from "vitest";
 import { withMounted } from "../../testing/react.ts";
-import { okEnvelopeResponse, withMockFetch } from "../../testing/helpers.ts";
+import { okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
 import { makeAiMessage } from "./test-helpers.ts";
 
 test("并排查看不外发，切分支仅提交选中回答与预期修订", async () => {
+    let excluded = false;
     const writes: unknown[] = [];
     const opened: string[] = [];
     await withMockFetch(
@@ -20,7 +21,7 @@ test("并排查看不外发，切分支仅提交选中回答与预期修订", as
                 revision: 2,
                 tasks: [],
                 answers: [
-                    { id: "a", text: "第一条", modelId: "M1" },
+                    ...(excluded ? [] : [{ id: "a", text: "第一条", modelId: "M1" }]),
                     { id: "b", text: "第二条", modelId: "M2" },
                 ],
             });
@@ -30,16 +31,18 @@ test("并排查看不外发，切分支仅提交选中回答与预期修订", as
                 // DOM-sensitive UI primitives must initialize after withMounted installs the browser globals.
                 const { ComparisonPanel } =
                     await import("./ComparisonPanel.tsx");
-                await ctx.render(
+                const render = () => ctx.render(
                     <EscapeLayerProvider>
                         <ComparisonPanel
                             models={[]}
                             sources={[]}
                             messages={[
-                                makeAiMessage({ id: "q", role: "user" }),
+                                makeAiMessage({ id: "q", role: "user", content: "原始问题", projection: "安全问题" }),
+                                makeAiMessage({ id: "a", role: "assistant", parentMessageId: "q", excluded }),
                             ]}
                             conversation={{
                                 id: "c-1",
+                                revision: excluded ? 3 : 2,
                                 userId: "u",
                                 historyEnabled: true,
                                 title: "比较",
@@ -50,7 +53,17 @@ test("并排查看不外发，切分支仅提交选中回答与预期修订", as
                         />
                     </EscapeLayerProvider>,
                 );
+                await render();
                 await ctx.actFlush(() => ctx.mustQuery("button").click());
+                expect(ctx.document.body.textContent).toContain("安全问题");
+                expect(ctx.document.body.textContent).not.toContain("原始问题");
+                expect(ctx.document.body.textContent).toContain("第一条");
+                excluded = true;
+                await render();
+                expect(ctx.document.body.textContent).not.toContain("第一条");
+                expect(ctx.document.body.textContent).toContain("第二条");
+                excluded = false;
+                await render();
 
                 expect(ctx.document.body.textContent).toContain("第一条");
                 expect(ctx.document.body.textContent).toContain("第二条");
@@ -181,7 +194,7 @@ test("消息迟到后选择活动问题，排除该问题时忽略旧分支响�
     const opened: string[] = [];
     await withMockFetch(async (url, init) => {
         if (init?.method === "PATCH") return patch.promise;
-        const id = String(url).split("/").at(-1);
+        const id = requestPath(url).split("/").at(-1);
         return okEnvelopeResponse({
             question: { id, text: id, digest: "d" }, branchRevision: 1, revision: 1,
             tasks: [], answers: [{ id: "a", text: "回答-" + id, modelId: "m" }],

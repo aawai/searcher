@@ -170,7 +170,10 @@ export class DraftStore {
     private transient = new Map<string, DraftRecord>();
     private protectedRevisions = new Set<string>();
     // Failed successors replace their predecessor in memory, not on disk.
-    private recoveryKeys = new Map<string, string>();
+    private recoveryKeys = new Map<string, string | undefined>();
+    get hasMemoryDrafts() {
+        return this.transient.size > 0 || this.protectedDrafts || this.recoveryKeys.size > 0;
+    }
     get protectedDrafts() {
         return this.protectedRevisions.size > 0;
     }
@@ -225,6 +228,12 @@ export class DraftStore {
             draftSessions.delete(this);
             window.removeEventListener("storage", sync);
         };
+    }
+    // Browsers do not send storage events to the same document.
+    dropStoredKey(key: string) {
+        if (!key.startsWith(this.dataPrefix)) return;
+        const revision = key.slice(key.lastIndexOf(":") + 1);
+        if (this.records.delete(revision)) this.notify?.();
     }
     invalidate() {
         if (this.revoked) return;
@@ -299,8 +308,13 @@ export class DraftStore {
         if (!temporary) {
             try {
                 const recovery = this.recoveryKeys.get(record.revision);
-                this.storage?.removeItem(recovery ?? this.key(record));
                 this.recoveryKeys.delete(record.revision);
+                const key = recovery ?? this.key(record);
+                this.storage?.removeItem(key);
+                if (!this.notify && this.storage) {
+                    for (const store of draftSessions)
+                        if (store.accountId === this.accountId) store.dropStoredKey(key);
+                }
             } catch {
                 this.failed = true;
             }
@@ -381,6 +395,7 @@ export class DraftStore {
                 }
             } catch {
                 this.failed = true;
+                this.recoveryKeys.set(record.revision, undefined);
                 if (previous) {
                     this.records.delete(previous.revision);
                     if (!this.protectedRevisions.delete(previous.revision)) {
@@ -394,7 +409,7 @@ export class DraftStore {
                 }
                 return record;
             }
-        }
+        } else if (!temporary) this.recoveryKeys.set(record.revision, undefined);
         if (previous) this.remove(previous, temporary);
         return record;
     }

@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { expect, test } from "vitest";
 import { unzipSync } from "fflate";
 import { migrateInlineBlobsToDisk } from "../../db/blob-migrator.ts";
@@ -233,6 +234,23 @@ test("storage cap applies to new bytes, not extra holders, and failed staging le
     });
 });
 
+test("a second store cannot sweep an active stage, including a post-commit exception", async () => {
+    await withTempDir("stage_race_", async (dir) => {
+        await withAiTestStore(async (store) => {
+            const blobs = new AiBlobStore(dir);
+            const other = new AiBlobStore(dir);
+            let committed = "";
+            await expect(withStagedAsset(store, blobs, PNG_1X1_BYTES, "image/png", async (asset) => {
+                expect(await collectAiAssets(store, other)).toBe(0);
+                await store.nativeTransaction((db) => insertAsset(db, owner, asset, saved));
+                committed = asset.id;
+                throw new Error("after commit");
+            })).rejects.toThrow("after commit");
+            expect((await readAiAsset(store, other, owner, committed, saved))?.bytes).toEqual(PNG_1X1_BYTES);
+        });
+    });
+});
+
 test("failed staging survives an unlink error and restart without touching sibling files", async () => {
     await withTempDir("stage_restart_", async (dir) => {
         const dbPath = dir + "/store.sqlite";
@@ -267,6 +285,7 @@ test("failed staging survives an unlink error and restart without touching sibli
                 avatarStore: new AvatarAssetStore(":memory:"),
             });
             expect(await reopened.listFiles()).toEqual(["sibling.bin"]);
+            expect(await readdir(blobDir)).toEqual(["sibling.bin"]);
             expect(await reopened.readBytes(sibling)).toEqual(PNG_1X1_BYTES);
         }, dbPath);
     });

@@ -168,7 +168,10 @@ function Workspace(props: Saved) {
                 !error && "读取中…"
             ) : current ? (
                 <Run
-                    key={current}
+                    key={JSON.stringify([
+                        current,
+                        props.sources.map((s) => [s.versionId, s.revision, s.available, s.current]),
+                    ])}
                     {...props}
                     taskId={current}
                     restart={(record) => {

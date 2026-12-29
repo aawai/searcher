@@ -27,6 +27,7 @@ interface Options {
     ) => void;
     validateReference: (ref: DraftReference) => boolean;
     onNewDraft?: () => void;
+    availableSpaces?: ReadonlyMap<string, string>;
 }
 interface Editor {
     store: DraftStore;
@@ -80,11 +81,10 @@ export function useConversationDraft(options: Options) {
                 (!store.active ||
                     (!e.temporary &&
                         e.record &&
-                        !store.get(e.record.revision) &&
-                        !store.list().some((r) => matches(r, e.scope))))
+                        !store.get(e.record.revision)))
             ) {
                 resetComposer();
-                restore(e);
+                restore(e, store.list().find((r) => matches(r, e.scope)));
             } else refresh();
         });
         return () => {
@@ -200,7 +200,7 @@ export function useConversationDraft(options: Options) {
         return (accepted = true) => {
             if (!record || !e || e.pending !== record) return;
             e.pending = undefined;
-            if (owner.current !== e.store || !e.store.active) return;
+            if (!e.store.active || (owner.current && owner.current !== e.store)) return;
             if (!accepted) {
                 if (editor.current === e && e.record === record && record.attachments) {
                     e.missing = true;
@@ -209,6 +209,7 @@ export function useConversationDraft(options: Options) {
                 return;
             }
             e.store.remove(record, e.temporary);
+            if (owner.current !== e.store) return;
             const current = editor.current;
             if (current?.record?.revision === record.revision) restore(current);
             else refresh();
@@ -248,11 +249,15 @@ export function useConversationDraft(options: Options) {
             ? e.store.list(temporary)
             : [];
     const versions = records.filter((r) => e && matches(r, e.scope));
+    function orphanedSpace(record: DraftRecord) {
+        const branch = record.scope.branchId;
+        return branchId === null && branch?.startsWith("space:") &&
+            options.availableSpaces && !options.availableSpaces.has(branch.slice(6));
+    }
     const alternatives = records.filter(
         (r) =>
             r.scope.conversationId === null &&
-            r.scope.newId !== newId &&
-            r.scope.branchId === branchId,
+            ((r.scope.newId !== newId && r.scope.branchId === branchId) || orphanedSpace(r)),
     );
     function choose(record: DraftRecord) {
         if (
@@ -261,6 +266,10 @@ export function useConversationDraft(options: Options) {
             !e.store.get(record.revision, temporary)
         )
             return;
+        if (orphanedSpace(record)) {
+            makeIndependent(record);
+            return;
+        }
         if (!matches(record, e.scope)) {
             switchDraft(record.scope.newId);
             return;
@@ -273,10 +282,9 @@ export function useConversationDraft(options: Options) {
             restore(e, record);
         } else refresh();
     }
-    function makeIndependent() {
+    function makeIndependent(original = e?.record) {
         if (!e || e !== editor.current || !e.store.active || conversationId) return;
         const id = createRandomId();
-        const original = e.record;
         if (original) {
             const saved = e.store.save(
                 { conversationId: null, branchId: null, newId: id },
@@ -289,7 +297,11 @@ export function useConversationDraft(options: Options) {
         switchDraft(id);
     }
     return {
-        makeIndependent,
+        makeIndependent: () => makeIndependent(),
+        orphanedSpace,
+        get hasMemoryDrafts() {
+            return owner.current?.hasMemoryDrafts ?? false;
+        },
         revoked: !!e && !e.store.active,
         identity: JSON.stringify([accountId, temporary, scopeKey({ conversationId, branchId, newId }), resetId]),
         newDraft,

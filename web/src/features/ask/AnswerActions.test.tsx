@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { PageHostProvider } from "../../app/page-host.tsx";
 import { expect, test } from "vitest";
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { withMockFetch } from "../../testing/helpers.ts";
@@ -30,22 +32,31 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
                 ] }],
             }, {
                 id: "repeat", conversationId: "thread", status: "complete", content: "**a**testtest",
+            }, {
+                id: "split", conversationId: "thread", status: "complete", content: "**ab**cd abcd",
             }],
         } as unknown as AskSession;
         await ctx.render(
-            <EscapeLayerProvider>
+            <PageHostProvider host={{
+                location: { pathname: "/", hash: "", search: "", state: null, key: "test" },
+                navigate: () => { throw new Error("取消不应导航"); },
+                active: true, narrow: false, Link,
+            }}>
+                <EscapeLayerProvider>
                 <section>
                     <AnswerActions session={session}>
                         <p data-answer-id="reply">原始回答</p>
                         <p data-answer-id="repeat"><strong>a</strong>testtest</p>
+                        <p data-answer-id="split"><strong>ab</strong>cd abcd</p>
                     </AnswerActions>
                 </section>
-            </EscapeLayerProvider>,
+                </EscapeLayerProvider>
+            </PageHostProvider>,
         );
         const click = (label: string) => ctx.actFlush(() =>
             Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent === label)!.click(),
         );
-        const open = async (start: number) => {
+        const open = async (start: number, action = "存文档") => {
             await ctx.actFlush(() => {
                 const text = ctx.mustQuery("[data-answer-id]").firstChild!;
                 const range = ctx.document.createRange();
@@ -56,7 +67,7 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
                 selection.addRange(range);
                 ctx.document.dispatchEvent(new window.Event("selectionchange"));
             });
-            await click("存文档");
+            await click(action);
         };
         await open(2);
         const field = () => ctx.mustQuery<HTMLTextAreaElement>("textarea");
@@ -68,6 +79,8 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
         });
         await click("创建");
         await click("返回对话");
+        await open(2, "提取待办");
+        await click("取消");
         await open(2);
         expect(field().value).toBe("编辑过的回答");
         await click("创建");
@@ -92,5 +105,15 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
         });
         await click("追问");
         expect(context).toEqual({ background: "test" });
+        await ctx.actFlush(() => {
+            const p = ctx.mustQuery('[data-answer-id="split"]');
+            const range = ctx.document.createRange();
+            range.setStart(p.firstChild!.firstChild!, 0);
+            range.setEnd(p.lastChild!, 2);
+            ctx.document.getSelection()!.addRange(range);
+            ctx.document.dispatchEvent(new window.Event("selectionchange"));
+        });
+        await click("追问");
+        expect(context).toEqual({ background: "abcd" });
     }));
 });

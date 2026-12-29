@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { DatabaseSync } from "node:sqlite";
 import type {
     ContextEntry,
@@ -5,7 +6,7 @@ import type {
     ConversationBackground,
     ConversationSummary,
 } from "@shared/ai/context.ts";
-import { projectMessage, projectTitle } from "@shared/ai/projection.ts";
+import { visibleMessageText, projectTitle } from "@shared/ai/projection.ts";
 import { AiServiceError } from "./errors.ts";
 import { requireBranch, type BranchState } from "./branch.ts";
 import { digest } from "./task-state.ts";
@@ -16,6 +17,14 @@ import {
     messageVersion,
 } from "./replay-access.ts";
 import { freezeSources, savedSource } from "./source-read.ts";
+
+function messageText(row: Record<string, unknown>) {
+    return visibleMessageText({
+        role: String(row.role),
+        content: String(row.content),
+        projection: row.projection as string | null,
+    });
+}
 
 export interface ReferenceData {
     entry: ContextEntry;
@@ -160,10 +169,7 @@ function loadDiscussion(
             continue;
         access.check(String(row.id));
         used.push(String(row.id));
-        const text =
-            row.projection === null
-                ? projectMessage(String(row.role), String(row.content))
-                : String(row.projection);
+        const text = messageText(row);
         if (text) inputs.push(text);
     }
     if (!inputs.length) throw missing();
@@ -321,12 +327,7 @@ export function summarySignature(
     for (const row of rows) {
         if (row.role === "assistant") access.check(String(row.id));
     }
-    return digest(
-        rows.map((r) => [
-            r.id,
-            r.projection ?? projectMessage(String(r.role), String(r.content)),
-        ]),
-    );
+    return digest(rows.map((r) => [r.id, messageText(r)]));
 }
 
 export function readBackground(
@@ -370,6 +371,18 @@ export function readBackground(
     };
 }
 
+// Only an unchanged subsequence may bypass resolution. Using retained
+// references still requires live access, as do additions and edits.
+function removalOnly(saved: ContextReference[], next: ContextReference[]) {
+    if (next.length >= saved.length) return false;
+    let index = 0;
+    for (const ref of saved) {
+        if (isDeepStrictEqual(ref, next[index])) index++;
+        if (index === next.length) return true;
+    }
+    return false;
+}
+
 export function saveBackground(
     db: DatabaseSync,
     userId: string,
@@ -391,7 +404,7 @@ export function saveBackground(
     const saved = loadBackground(db, branch);
     let refs = saved.references;
     if (patch.references) {
-        refs = patch.references.map((ref) => {
+        refs = removalOnly(saved.references, patch.references) ? patch.references : patch.references.map((ref) => {
             if (ref.type === "source") {
                 if (!ref.versionId || ref.revision === undefined)
                     throw missing();

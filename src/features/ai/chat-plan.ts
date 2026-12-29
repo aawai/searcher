@@ -22,8 +22,8 @@ import type {
 import type { SourceSelection } from "@shared/ai/sources.ts";
 import type { SpaceContext } from "@shared/ai/spaces.ts";
 import { parseReferencedNotesMessage } from "@shared/ai/referenced-notes.ts";
-import { projectMessage } from "@shared/ai/projection.ts";
-import { validateAttachments } from "./attachments.ts";
+import { visibleMessageText } from "@shared/ai/projection.ts";
+import { attachmentText, validateAttachments } from "./attachments.ts";
 import { AiServiceError } from "./errors.ts";
 import {
     checkExpectedBranch,
@@ -139,6 +139,7 @@ async function generationPath(
     store: DatabaseStore,
     userId: string,
     request: ChatStreamRequest,
+    recoveredTaskId?: string,
 ) {
     if (!request.conversationId) {
         if (
@@ -211,9 +212,7 @@ async function generationPath(
                     .all();
                 if (!question || question.excluded)
                     throw new AiServiceError("原提问不可用，请重新提问。", 409);
-                request.message =
-                    question.projection ??
-                    projectMessage("user", question.content);
+                request.message = visibleMessageText(question);
             } else if (request.editMessageId) {
                 if (target?.role !== "user")
                     throw new AiServiceError("原消息不存在，无法编辑", 404);
@@ -244,6 +243,9 @@ async function generationPath(
                     .where(
                         and(
                             eq(aiMessages.sideThreadId, request.sideThreadId),
+                            recoveredTaskId
+                                ? sql`${aiMessages.taskId} IS NOT ${recoveredTaskId}`
+                                : undefined,
                             eq(aiMessages.conversationId, id),
                         ),
                     )
@@ -439,7 +441,7 @@ function visibleHistory(
                 continue;
             }
         }
-        const content = m.projection ?? projectMessage(m.role, m.content);
+        const content = visibleMessageText(m);
         const attachments: AttachmentPart[] = [];
         if (m.partsJson && m.role === "user") {
             let parts: MessageContentPart[] = [];
@@ -458,7 +460,8 @@ function visibleHistory(
                     }
                     historicalImage ??= part.name;
                     tokens += 1024;
-                } else if (part.data) tokens += estimateTokens(part.data);
+                } else if (part.data)
+                    tokens += estimateTokens(attachmentText(part.name, part.data));
                 attachments.push(part);
             }
         }
@@ -488,6 +491,7 @@ interface SearchPlan {
     channel: "none" | "external" | "gemini_native" | "openai_responses";
     recipient?: string;
     configuration?: string;
+    current?: (db: DatabaseSync) => boolean;
 }
 async function searchPlan(
     service: AiWebSearchService,
@@ -509,15 +513,18 @@ async function searchPlan(
     if (!mixed && native !== "disabled" && (!external || summary.preferNative))
         return { channel: native, recipient: target.provider.name };
     if (external) {
-        const config = await service.resolveActiveExternalConfig();
-        if (config)
+        const snapshot = await service.externalSnapshot();
+        if (snapshot) {
+            const { config, current } = snapshot;
             return {
+                current,
                 channel: "external",
                 recipient: config.baseUrl
                     ? new URL(config.baseUrl).host
                     : config.providerType,
                 configuration: digest(config),
             };
+        }
     }
     return { channel: "none" };
 }
@@ -553,7 +560,9 @@ export async function prepareChat(
             "请通过引用选择器重新添加文档，不能从旧消息正文确认授权。",
             409,
         );
-    const path = await generationPath(store, userId, request);
+    if (request.regenerateMessageId && request.attachments?.length)
+        throw new AiServiceError("重新生成不能新增附件，请编辑原提问或重新提问。");
+    const path = await generationPath(store, userId, request, opts?.recoveredTaskId);
     const { branch } = path;
     const history = branch?.historyEnabled ?? request.historyEnabled ?? true;
     const spaceId = branch ? branch.spaceId : (request.spaceId ?? null);
@@ -849,16 +858,24 @@ export async function prepareChat(
     const toolTokens = toolDefinitions.length
         ? estimateTokens(JSON.stringify(toolDefinitions))
         : 0;
+    const instruction = instructions.join("\n\n");
+    // The envelope already includes the question's message overhead, even
+    // when the question is the last message in the replayed branch.
+    let questionTokens = replayQuestion ? -6 : estimateTokens(request.message);
+    for (const a of request.attachments ?? []) {
+        if (a.type === "image" || a.mimeType.toLowerCase().startsWith("image/"))
+            questionTokens += 1024;
+        else {
+            const text = attachmentText(a.name, a.data);
+            questionTokens += estimateTokens(currentImage ? text : text + "\n");
+        }
+    }
     const used =
         tokens +
-        estimateTokens(instructions.join("\n")) +
-        estimateTokens(contextText.join("\n")) +
+        estimateTokens(instruction) +
+        estimateTokens(contextText.join("\n\n")) +
         toolTokens +
-        (replayQuestion ? 0 : estimateTokens(request.message)) +
-        (request.attachments ?? []).reduce(
-            (n, a) => n + (a.type === "image" ? 1024 : estimateTokens(a.data)),
-            0,
-        ) +
+        questionTokens +
         16;
     const evidence = await store.nativeTransaction((db) =>
         selectEvidence(
@@ -989,6 +1006,7 @@ export async function prepareChat(
             );
     }
     function guard(db: DatabaseSync, beforeDispatch: boolean) {
+        if (search.current && !search.current(db)) throw scopeConflict();
         if (branch) {
             const live = requireBranch(db, userId, branch.id);
             if (
@@ -1114,7 +1132,7 @@ export async function prepareChat(
         evidenceText,
         synthesisBaseTokens: used,
         contextText,
-        instruction: instructions.join("\n\n"),
+        instruction,
         chain: visible,
         parent: path.parent,
         variantGroupId: path.variantGroupId,

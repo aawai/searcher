@@ -1,4 +1,5 @@
 import { test } from "vitest";
+import { DraftStore } from "../features/ask/draft-store.ts";
 import { epochKey, ownerPrefix } from "./session-drafts.ts";
 import { assertEquals, assertRejects } from "@std/assert";
 import { act, createElement } from "react";
@@ -1144,15 +1145,16 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
     }
 });
 
-test("confirmed retries retain the workspace and late logout clears only the departing owner", async () => {
+for (const sameAccount of [false, true]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + (sameAccount ? "renewed" : "switched"), async () => {
     if (typeof globalThis.indexedDB === "undefined") setupMockIndexedDB();
     const alice: UserDto = { id: "first", username: "alice", displayName: "Alice", role: "user" };
-    const bob = { ...alice, id: "second", username: "bob" };
+    const bob = sameAccount ? alice : { ...alice, id: "second", username: "bob" };
     let retries = 0;
     const logout = Promise.withResolvers<Response>();
     await withMockFetch((input) => {
-        if (String(input) === "/api/auth/logout") return logout.promise;
-        if (String(input) === "/api/auth/session") {
+        const url = typeof input === "string" ? input : "url" in input ? input.url : input.href;
+        if (url === "/api/auth/logout") return logout.promise;
+        if (url === "/api/auth/session") {
             if (++retries === 2) return Promise.resolve(new Response(JSON.stringify({ status: false }), { status: 503 }));
             return Promise.resolve(okEnvelopeResponse({ user: alice }));
         }
@@ -1174,7 +1176,7 @@ test("confirmed retries retain the workspace and late logout clears only the dep
             assertEquals(state.connectionError, false);
             assertEquals(state.aiHandoff === handoff, true);
             const first = ownerPrefix(alice.id) + "data:question";
-            const second = ownerPrefix(bob.id) + "data:question";
+            const second = ownerPrefix(bob.id) + "data:new-question";
             localStorage.setItem(first, "draft");
             const pending = state.logout({ force: true });
             await ctx.actFlush(() => {
@@ -1182,6 +1184,10 @@ test("confirmed retries retain the workspace and late logout clears only the dep
             });
             assertEquals(state.user, null);
             await ctx.actFlush(() => state.login(bob));
+            const store = new DraftStore(bob.id);
+            const disconnect = store.connect(() => {});
+            const scope = { conversationId: null, branchId: null, newId: "new" };
+            const draft = store.save(scope, false, undefined, { text: "new", attachments: false, refs: [] });
             localStorage.setItem(second, "new");
             await ctx.actFlush(async () => {
                 logout.resolve(okEnvelopeResponse({ ok: true }));
@@ -1189,6 +1195,10 @@ test("confirmed retries retain the workspace and late logout clears only the dep
             });
             assertEquals(localStorage.getItem(first), null);
             assertEquals(localStorage.getItem(second), "new");
+            assertEquals(store.active, true);
+            assertEquals(store.get(draft!.revision)?.text, "new");
+            assertEquals(store.save(scope, false, draft, { text: "edited", attachments: false, refs: [] })?.text, "edited");
+            disconnect();
             assertEquals(state.aiHandoff?.owner, bob.id);
             await ctx.actFlush(() => {
                 window.dispatchEvent(Object.assign(new window.Event("storage"), { key: epochKey(bob.id) }));

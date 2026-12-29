@@ -1,6 +1,16 @@
 import { Schema } from "@milkdown/prose/model";
 import { expect, test } from "vitest";
-import { plainParagraphRange } from "./editor-ai-range.ts";
+import { plainParagraphRange, sourceAiRange } from "./editor-ai-range.ts";
+
+test("源码模式将 LF 选区与光标映射回原始 CRLF 正文", () => {
+    const body = "甲\r\nabcdef\r\n乙";
+    const range = sourceAiRange(body, 3, 6);
+    expect(range.bodySnapshot).toBe(body);
+    expect(body.slice(range.start, range.end)).toBe("bcd");
+    expect(body.slice(0, range.start) + "新" + body.slice(range.end)).toBe("甲\r\na新ef\r\n乙");
+    expect(sourceAiRange(body, 9, 9)).toMatchObject({ start: 11, end: 11 });
+    expect(sourceAiRange(body, 1, 9)).toMatchObject({ start: 1, end: 11 });
+});
 
 const schema = new Schema({
     nodes: {

@@ -1,5 +1,5 @@
 import { Checkbox } from "../../components/ui/checkbox.tsx";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useAiAccess } from "./ai-access.tsx";
 import {
     SOURCE_LIMITS as limits,
@@ -60,6 +60,10 @@ interface Draft {
     error?: string;
 }
 
+function attachmentPreview(a: SourceCandidates["attachments"][number]) {
+    return `${a.conversation} · ${a.preview ? "仅保留文字：" + a.preview : "参考图"}`;
+}
+
 function ImportPanel({
     spaceId,
     list,
@@ -76,10 +80,10 @@ function ImportPanel({
     const [error, setError] = useState("");
     const [title, setTitle] = useState("");
     const [text, setText] = useState("");
-    const epoch = useSourceEpoch();
+    const epoch = useSourceEpoch(true);
     const candidates = useSpaceResource<SourceCandidates>(
         mode === "document" || mode === "attachment" ||
-        drafts.some((d) => d.input.kind === "document")
+        drafts.some((d) => d.input.kind === "document" || d.input.kind === "attachment")
             ? "/api/ai/sources/candidates"
             : null,
         epoch,
@@ -96,7 +100,16 @@ function ImportPanel({
         mode === "reuse" ? "/api/ai/spaces" : null,
         epoch,
     );
+    function attachment(input: SourceImport) {
+        return candidates.data?.attachments.find((a) =>
+            a.messageId === input.messageId &&
+            a.attachmentIndex === input.attachmentIndex &&
+            a.title === input.title,
+        );
+    }
     function authorized({ input }: Draft) {
+        if (input.kind === "attachment")
+            return candidates.data && !!attachment(input);
         if (input.kind === "document")
             return candidates.data?.documents.some((doc) =>
                 doc.documentId === input.documentId &&
@@ -119,17 +132,6 @@ function ImportPanel({
             for (const c of controllers.values()) c.abort();
         };
     }, []);
-    useEffect(() => {
-        for (const d of drafts) {
-            if (d.state !== "queued") continue;
-            if ((d.input.kind === "document" && !candidates.data) ||
-                (d.input.kind === "reuse" && !reusable.data)) {
-                sending.current.get(d.id)?.abort();
-                setDrafts((prev) => prev.map((item) => item === d
-                    ? { ...item, state: "ready" } : item));
-            }
-        }
-    }, [drafts, candidates.data, reusable.data]);
     const folders = new Map(
         candidates.data?.documents
             .filter((d) => d.folderId)
@@ -144,6 +146,7 @@ function ImportPanel({
     function remove(id: string) {
         cancelled.current.add(id);
         sending.current.get(id)?.abort();
+        sending.current.delete(id);
         setDrafts((prev) => prev.filter((d) => d.id !== id));
     }
     async function parse(d: Draft) {
@@ -187,41 +190,46 @@ function ImportPanel({
         }));
         if (add(rows)) for (const row of rows) await parse(row);
     }
-    async function submit(rows: Draft[]) {
-        const queue = rows.filter(
-            (d) => authorized(d) && !sending.current.has(d.id) && d.state !== "parsing",
-        );
-        for (const d of queue) {
-            sending.current.set(d.id, new AbortController());
-            update(d.id, { state: "queued" });
-        }
-        for (const d of queue) {
-            const controller = sending.current.get(d.id);
-            if (!controller || controller.signal.aborted) {
-                sending.current.delete(d.id);
-                continue;
-            }
-            if (d.file && !d.input.text) {
-                await parse(d);
-                sending.current.delete(d.id);
-                continue;
-            }
-            update(d.id, { state: "sending", error: undefined });
-            try {
-                await sendSource(base, d.input, d.file, controller.signal);
-                setDrafts((prev) => prev.filter((item) => item.id !== d.id));
-                onSaved();
-            } catch (e) {
-                if (!controller.signal.aborted)
-                    update(d.id, {
-                        state: "error",
-                        error: e instanceof Error ? e.message : "添加失败",
-                    });
-            } finally {
-                sending.current.delete(d.id);
-            }
+    function submit(rows: Draft[]) {
+        if (!list) return;
+        for (const d of rows) {
+            if (!authorized(d) || sending.current.has(d.id)) continue;
+            if (d.file && !d.input.text) void parse(d);
+            else update(d.id, { state: "queued" });
         }
     }
+    const sendNext = useEffectEvent(async (d: Draft) => {
+        const valid = authorized(d);
+        if (valid === undefined || sending.current.size) return;
+        if (!valid) {
+            update(d.id, { state: "ready" });
+            return;
+        }
+        const controller = new AbortController();
+        sending.current.set(d.id, controller);
+        update(d.id, { state: "sending", error: undefined });
+        try {
+            await sendSource(base, d.input, d.file, controller.signal);
+            if (!controller.signal.aborted) {
+                setDrafts((prev) => prev.filter((item) => item.id !== d.id));
+                onSaved();
+            }
+        } catch (e) {
+            if (!controller.signal.aborted)
+                update(d.id, {
+                    state: "error",
+                    error: e instanceof Error ? e.message : "添加失败",
+                });
+        } finally {
+            if (sending.current.get(d.id) === controller)
+                sending.current.delete(d.id);
+        }
+    });
+    useEffect(() => {
+        if (!list || drafts.some((d) => d.state === "sending")) return;
+        const next = drafts.find((d) => d.state === "queued");
+        if (next) void sendNext(next);
+    }, [drafts, list, candidates.data, reusable.data]);
     function candidate(
         input: SourceImport,
         size: number,
@@ -241,7 +249,7 @@ function ImportPanel({
                                       id: key,
                                       input,
                                       size,
-                                      preview,
+                                      preview: input.kind === "attachment" ? undefined : preview,
                                       state: "ready",
                                   },
                               ])
@@ -420,7 +428,7 @@ function ImportPanel({
                                 attachmentIndex: a.attachmentIndex,
                             },
                             a.size,
-                            `${a.conversation} · ${a.preview ? "仅保留文字：" + a.preview : "参考图"}`,
+                            attachmentPreview(a),
                             `${a.messageId}:${a.attachmentIndex}`,
                         ),
                     )}
@@ -461,6 +469,9 @@ function ImportPanel({
                         <Button onClick={() => remove(d.id)}>移除</Button>
                     </section>
                 );
+                const preview = d.input.kind === "attachment"
+                    ? attachmentPreview(attachment(d.input)!)
+                    : d.input.text ?? d.preview;
                 const duplicate = d.fingerprint
                     ? reusable.data?.find(
                           (v) => v.fingerprint === d.fingerprint,
@@ -483,11 +494,7 @@ function ImportPanel({
                                 }
                             </small>
                         </div>
-                        {(d.input.text || d.preview) && (
-                            <pre>
-                                {(d.input.text ?? d.preview)?.slice(0, 360)}
-                            </pre>
-                        )}
+                        {preview && <pre>{preview.slice(0, 360)}</pre>}
                         {d.error && <p role="alert">{d.error}</p>}
                         {duplicate && (
                             <div className="source-line">
@@ -572,7 +579,7 @@ function ImportPanel({
                                     </select>
                                 )}
                             {d.state === "error" && (
-                                <Button onClick={() => void submit([d])}>
+                                <Button disabled={!list} onClick={() => submit([d])}>
                                     {d.file && !d.input.text
                                         ? "重新解析"
                                         : "确认重试"}
@@ -602,10 +609,10 @@ function ImportPanel({
                         duplicate ||
                         reusable.loading ||
                         !drafts.some((d) => d.state === "ready") ||
-                        drafts.some((d) => d.state === "sending")
+                        drafts.some((d) => d.state === "sending" || d.state === "queued")
                     }
                     onClick={() =>
-                        void submit(drafts.filter((d) => d.state === "ready"))
+                        submit(drafts.filter((d) => d.state === "ready"))
                     }
                 >
                     确认添加 {drafts.filter((d) => d.state === "ready").length}{" "}
@@ -678,7 +685,7 @@ export function SpaceSources({ spaceId }: { spaceId: string }) {
                     </a>
                 )}
             </div>
-            {!resource.error && adding && (
+            {adding && (
                 <ImportPanel
                     key={spaceId}
                     spaceId={spaceId}
@@ -821,7 +828,7 @@ export function SpaceSources({ spaceId }: { spaceId: string }) {
                     <AlertDialogContent>
                         <AlertDialogHeader>
                             <AlertDialogTitle>
-                                解除「{unlink.title}」关联？
+                                解除「{list?.items.find((i) => i.id === unlink.id)?.title ?? "资料不可用"}」关联？
                             </AlertDialogTitle>
                             <AlertDialogDescription>
                                 这个空间将无法再读取任何版本。没有其他持有者的原件会被清理，其他空间和独立文档不受影响。

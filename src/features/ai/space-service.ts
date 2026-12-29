@@ -205,7 +205,7 @@ function topicConflict(
     const key = memoryTopicKey(topic);
     return db
         .prepare(
-            "SELECT id,topic FROM ai_memories WHERE user_id=? AND space_id IS ? AND conversation_id IS ? AND enabled=1 AND (expires_at IS NULL OR expires_at>?)",
+            "SELECT id,topic,revision FROM ai_memories WHERE user_id=? AND space_id IS ? AND conversation_id IS ? AND enabled=1 AND (expires_at IS NULL OR expires_at>?)",
         )
         .iterate(userId, spaceId, conversationId, now)
         .find((row) => row.id !== exceptId && memoryTopicKey(String(row.topic)) === key);
@@ -516,6 +516,24 @@ export class AiSpaceService {
                                 : [],
                     ),
                 );
+        });
+    }
+    async memoryConflict(
+        userId: string,
+        topic: string,
+        spaceId: string | null,
+        conversationId: string | null,
+    ) {
+        return this.store.nativeTransaction((db) => {
+            if (spaceId) requireSpaceNative(db, userId, spaceId);
+            if (conversationId) requireConversationNative(db, userId, conversationId);
+            const row = topicConflict(
+                db, userId, spaceId, conversationId, topic, this.now(),
+            );
+            // Never return the original topic or any source-derived fields.
+            return {
+                conflict: row ? { id: String(row.id), revision: Number(row.revision) } : null,
+            };
         });
     }
     async remember(userId: string, input: MemoryDraft) {

@@ -13,7 +13,7 @@ import {
     type ComparisonProgress,
     type ComparisonView,
 } from "@shared/ai/comparison.ts";
-import { projectMessage } from "@shared/ai/projection.ts";
+import { visibleMessageText } from "@shared/ai/projection.ts";
 import { isTaskActive, type TaskSnapshot } from "@shared/ai/tasks.ts";
 import { api, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
@@ -97,9 +97,14 @@ function Questions(props: Props) {
         questions.at(-1)?.id;
     if (id !== selected) setId(id);
     if (!id) return <p>先在对话中提出一个问题，再选择模型比较回答。</p>;
+    const snapshotKey = JSON.stringify([
+        id, props.conversation.revision, props.conversation.branchRevision,
+        props.messages.filter((m) => m.parentMessageId === id && m.excluded).map((m) => m.id),
+        props.sources.map((s) => [s.versionId, s.revision, s.available, s.current]),
+    ]);
     const items = questions.map((q, i) => ({
         value: q.id,
-        label: `第 ${i + 1} 问 · ${projectMessage("user", q.content).slice(0, 56) || new Date(q.createdAt).toLocaleString()}`,
+        label: `第 ${i + 1} 问 · ${visibleMessageText(q).slice(0, 56) || new Date(q.createdAt).toLocaleString()}`,
     }));
     return (
         <>
@@ -121,7 +126,7 @@ function Questions(props: Props) {
                     ))}
                 </SelectContent>
             </Select>
-            <Comparison key={id} {...props} questionId={id} />
+            <Comparison key={snapshotKey} {...props} questionId={id} />
         </>
     );
 }

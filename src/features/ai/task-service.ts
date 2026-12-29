@@ -501,7 +501,7 @@ export class AiTaskService {
             (db) =>
                 db
                     .prepare(
-                        `select * from ai_tasks where payload_json is not null and id in (
+                        `select * from ai_tasks where target_json is not null and id in (
                             select task_id from ai_task_attempts where status='unknown' and upstream_id is not null
                         )`,
                     )
@@ -521,7 +521,10 @@ export class AiTaskService {
         );
         for (const a of ids) {
             try {
-                const input = identity(row);
+                // Expired tasks retain only billing authorization, never the request.
+                const input = row.payload_json === null
+                    ? { taskId: row.id, userId: row.user_id, payload: null }
+                    : identity(row);
                 compatible(
                     JSON.parse(row.target_json),
                     await executor.authorize(input, "dispatch"),
@@ -542,6 +545,12 @@ export class AiTaskService {
             if (!settleAttempt(db, row.id, attemptId, usage, this.#now()))
                 return false;
             this.#resolved(db, row.id);
+            db.prepare(
+                `update ai_tasks set kind='',target_json=null
+                 where id=? and payload_json is null and not exists(
+                     select 1 from ai_task_attempts where task_id=? and status='unknown'
+                 )`,
+            ).run(row.id, row.id);
             return true;
         });
         if (saved) this.#notify(row.user_id, row.id);
@@ -593,8 +602,17 @@ export class AiTaskService {
     usage(userId: string) {
         return this.#store.nativeTransaction((db) => usageReport(db, userId));
     }
-    async setLimits(scope: string, limits: UsageLimits, revision: number) {
+    async setLimits(scope: string, limits: UsageLimits, revision: number, actorId?: string) {
         const settings = await this.#store.nativeTransaction((db) => {
+            if (actorId !== undefined) {
+                if (!requestSessionValid(db, actorId))
+                    throw new AiServiceError("未登录或登录已失效", 401);
+                if (
+                    scope !== `user:${actorId}` &&
+                    !db.prepare("select 1 from users where id=? and role='admin'").get(actorId)
+                )
+                    throw new AiServiceError("权限不足，仅管理员可访问", 403);
+            }
             updateLimits(db, scope, limits, revision);
             return readLimits(db, scope);
         });
@@ -885,16 +903,22 @@ export class AiTaskService {
                     }
                 },
                 accepted: async (attemptId, upstreamId) => {
-                    await mutate((db) => {
+                    // Like receipts, acceptance may arrive after cancellation or abandonment.
+                    await this.#store.nativeTransaction((db) => {
                         if (
                             !db
                                 .prepare(
-                                    `update ai_task_attempts set upstream_id=? where id=? and task_id=? and status='dispatching' and upstream_id is null`,
+                                    `update ai_task_attempts set upstream_id=? where id=? and task_id=? and status in ('dispatching','unknown') and upstream_id is null`,
                                 )
                                 .run(upstreamId, attemptId, id).changes
                         )
                             throw new AiServiceError("尝试已失效", 409);
+                        db.prepare(
+                            "update ai_tasks set seq=seq+1,updated_at=? where id=? and payload_json is not null",
+                        ).run(this.#now(), id);
                     });
+                    if (row.kind === "chat") this.#wake(id);
+                    else this.#notify(userId, id);
                 },
                 settle: async (attemptId, usage, commit) => {
                     const saved = await receipt(attemptId, usage);

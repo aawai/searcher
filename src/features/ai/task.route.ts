@@ -201,7 +201,7 @@ export function registerTaskRoutes(
     routes.put("/api/ai/usage", account, (c, data) =>
         aiResponse(c, async () => {
             const userId = c.get("user").id;
-            await tasks.setLimits(`user:${userId}`, data.limits, data.revision);
+            await tasks.setLimits(`user:${userId}`, data.limits, data.revision, userId);
             return tasks.usage(userId);
         }),
     );
@@ -220,7 +220,7 @@ export function registerTaskRoutes(
         (c, data) =>
             withAdmin(c, () =>
                 aiResponse(c, () =>
-                    tasks.setLimits(data.scope, data.limits, data.revision),
+                    tasks.setLimits(data.scope, data.limits, data.revision, c.get("user").id),
                 ),
             ),
     );

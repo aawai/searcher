@@ -412,9 +412,7 @@ function AskWorkspaceContent({
                     live.editor.draft.current
                 ),
             attachments: attachmentsRef.current > 0,
-            draft:
-                !!inputRef.current.trim() &&
-                (live.editor.draft.failed || !live.historyEnabled),
+            draft: live.editor.draft.hasMemoryDrafts,
         };
     }
     // Only replacing the shown conversation or signing out destroys this
@@ -695,11 +693,16 @@ function AskWorkspaceContent({
 
     async function handleChangeToolsConfig(next: ToolsConfig) {
         const normalized: ToolsConfig = {
-            documents: Boolean(next.documents),
-            apps: Boolean(next.apps),
+            documents: Boolean(capabilities?.tools.documents === false
+                ? toolsConfig.documents : next.documents),
+            apps: Boolean(capabilities?.tools.apps === false
+                ? toolsConfig.apps : next.apps),
             webSearch: Boolean(next.webSearch),
         };
-        setToolsConfig({ ...normalized, images: Boolean(next.images) });
+        setToolsConfig({
+            ...normalized,
+            images: Boolean(can("images", "send") ? next.images : toolsConfig.images),
+        });
         if (!user) return;
         const seq = ++toolsSaveSeqRef.current;
         try {
@@ -1230,7 +1233,7 @@ function AskWorkspaceContent({
                                         userDefaults.models?.[m.modelId],
                                 ),
                             )}
-                            toolsConfig={toolsConfig}
+                            toolsConfig={effectiveToolsConfig}
                             onChangeToolsConfig={(cfg) =>
                                 void handleChangeToolsConfig(cfg)
                             }

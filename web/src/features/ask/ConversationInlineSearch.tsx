@@ -6,7 +6,7 @@ import {
     useRef,
     useState,
 } from "react";
-import { projectMessage } from "@shared/ai/projection.ts";
+import { visibleMessageText } from "@shared/ai/projection.ts";
 import { ChevronDown, ChevronUp, List, Search, X } from "lucide-react";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -157,8 +157,11 @@ export function ConversationInlineSearch({
     const searchable = !!trimmed && !status;
     const visible = useMemo(
         () => searchable
-            ? messages.map(({ id, role, content, createdAt }) => ({
-                id, role, createdAt, content: projectMessage(role, content),
+            ? messages.map((message) => ({
+                id: message.id,
+                role: message.role,
+                createdAt: message.createdAt,
+                content: visibleMessageText(message),
             }))
             : [],
         [messages, searchable],

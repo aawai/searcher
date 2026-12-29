@@ -171,6 +171,12 @@ export class BinaryAssetStore {
             }
             await mkdir(this.#storageDir, { recursive: true });
             const targetPath = this.#resolveFilePath(filename);
+            // AI stages journal the final path before writing. No second,
+            // unjournaled link may survive a crash before publication.
+            if (exclusive && this instanceof AiBlobStore) {
+                await writeFile(targetPath, bytes, { flag: "wx" });
+                return storageRef;
+            }
             const tempPath = join(
                 this.#storageDir,
                 `.tmp-${crypto.randomUUID()}`,

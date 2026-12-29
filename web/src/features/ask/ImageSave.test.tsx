@@ -2,12 +2,15 @@ import { expect, test, vi } from "vitest";
 import { withMounted } from "../../testing/react.ts";
 import {
     flushMicrotasks,
+    requestPath,
     withMockFetch,
     okEnvelopeResponse,
 } from "../../testing/helpers.ts";
 import { clearDocumentAssetCache } from "../documents/document-attachments-api.ts";
 import type { ImageResultPart } from "@shared/ai/image-studio.ts";
 const appearance = vi.hoisted(() => ({
+    user: { id: "owner" },
+    deviceLocalAppearanceOverride: false,
     setAppearance: vi.fn(),
     settleAppearanceSync: vi.fn(),
     loadWebApps: async () => [{ id: "app", name: "site" }],
@@ -28,6 +31,33 @@ const part: ImageResultPart = {
     providerName: "paint",
     prompt: "river",
 };
+test("device-only wallpaper applies the original without uploading it", async () => {
+    appearance.deviceLocalAppearanceOverride = true;
+    const writes: string[] = [];
+    try {
+        await withMockFetch(async (url, init) => {
+            if (init?.method === "POST") writes.push(requestPath(url));
+            return new Response("sample", { headers: { "Content-Type": "image/png" } });
+        }, () => withMounted(async (ctx) => {
+            // UI primitives need the DOM installed by withMounted.
+            const { ImageSave } = await import("./ImageSave.tsx");
+            const done = vi.fn();
+            await ctx.render(<ImageSave part={part} done={done} />);
+            await ctx.actFlush(async () => {
+                ctx.host.querySelector<HTMLButtonElement>("button[data-agent-confirm]")!.click();
+                await flushMicrotasks(36);
+            });
+            expect(writes).toEqual([]);
+            expect(appearance.setAppearance).toHaveBeenLastCalledWith({
+                wallpaper: "data:image/png;base64,c2FtcGxl",
+            });
+            expect(done).toHaveBeenCalledOnce();
+        }));
+    } finally {
+        appearance.deviceLocalAppearanceOverride = false;
+    }
+});
+
 test("save previews do not mutate targets, confirmation copies the selected original or its icon derivative", async () => {
     const reads: string[] = [];
     const changes: { url: string; body: unknown }[] = [];

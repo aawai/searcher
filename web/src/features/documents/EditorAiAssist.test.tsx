@@ -621,7 +621,7 @@ test("EditorAiAssistPanel: external open=false aborts active stream, releases te
     });
 });
 
-test.each([false, true])("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerateMessageId, Diff view, and stale target fallback (partial error: %s)", (partialError) => {
+test.each([false, true, "initial"] as const)("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerateMessageId, Diff view, and stale target fallback (partial error: %s)", (partialError) => {
     const streamPayloads: Record<string, unknown>[] = [];
     const replies = [
         "润色后的第一版文本",
@@ -653,7 +653,7 @@ test.each([false, true])("EditorAiAssistPanel: supports multi-turn refinement, r
                     },
                 },
                 { event: "token", data: replies[idx] ?? "fallback" },
-                partialError && idx === 1
+                (partialError === true && idx === 1) || (partialError === "initial" && idx === 0)
                     ? { event: "error", data: { message: "生成中断" } }
                     : { event: "done", data: {} },
             ]));
@@ -689,6 +689,12 @@ test.each([false, true])("EditorAiAssistPanel: supports multi-turn refinement, r
                 (b) => b.textContent?.trim() === label,
             );
 
+        const draft = mustQuery<HTMLInputElement>(".editor-ai-assist__custom-input", host);
+        await actFlush(() => {
+            Object.getOwnPropertyDescriptor(env.win.HTMLInputElement.prototype, "value")!
+                .set!.call(draft, "尚未提交的指令");
+            draft.dispatchEvent(new Event("input", { bubbles: true }));
+        });
         // Turn 1: Polish preset
         await actFlush(() => findBtn("润色")!.click(), 40);
         await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
@@ -698,6 +704,21 @@ test.each([false, true])("EditorAiAssistPanel: supports multi-turn refinement, r
             String(streamPayloads[0].message),
             "<note_context>",
         );
+
+        const draftValue = () => mustQuery<HTMLInputElement>(".editor-ai-assist__custom-input", host).value;
+        assertEquals(draftValue(), "尚未提交的指令");
+        if (partialError === "initial") {
+            await actFlush(() => findBtn("重试")!.click());
+            await actFlush(() => host.querySelector<HTMLButtonElement>("[data-editor-ai-confirm]")!.click());
+            assertEquals(streamPayloads[1].regenerateMessageId, "a-0");
+            assertEquals(draftValue(), "尚未提交的指令");
+            await actFlush(() => findBtn("微调")!.click());
+            await actFlush(() => host.querySelector<HTMLButtonElement>("[data-editor-ai-confirm]")!.click());
+            assertEquals(streamPayloads[2].conversationId, "temp-multi-1");
+            assertEquals(streamPayloads[2].message, "尚未提交的指令");
+            assertEquals(draftValue(), "");
+            return;
+        }
 
         // Switch to Diff view
         const diffBtn = findBtn("对比");

@@ -52,6 +52,38 @@ test("会话通过认证后、解析参数前退出，不允许旧请求入队",
         expect(sent).toBe(0);
     }));
 
+test.each(["logout", "demote"])("额度写入前重新验证管理员会话及角色：%s", (action) =>
+    withAiTestStore(async (store) => {
+        const service = new AiService({ store });
+        const auth = new AuthService({ store, origin: "http://localhost" });
+        const { token } = await auth.createSession(ADMIN_USER.id, 1);
+        const authenticated = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const app = new Hono<AppEnv>();
+        app.use("*", responseMiddleware);
+        const routes = new Routes<AppEnv>();
+        registerTaskRoutes(routes, { store } as AppDeps, service);
+        routes.mount(app, [createSessionMiddleware(auth), async (_, next) => {
+            authenticated.resolve();
+            await resume.promise;
+            await next();
+        }]);
+        const before = await service.tasks.limits("system");
+        const pending = app.request("/api/ai/usage/system", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", Cookie: SESSION_COOKIE_NAME + "=" + token },
+            body: JSON.stringify({ revision: before.revision, limits: { ...before.limits, maxCalls: 0 } }),
+        });
+        await authenticated.promise;
+        if (action === "logout") await auth.revokeSession(token);
+        else await store.nativeTransaction((db) => db.prepare(
+            "update users set role='user' where id=?",
+        ).run(ADMIN_USER.id));
+        resume.resolve();
+        expect((await pending).status).toBe(action === "logout" ? 401 : 403);
+        expect(await service.tasks.limits("system")).toEqual(before);
+    }));
+
 test("观察关闭不取消任务，重连只返回权威快照，管理员不可代读", () =>
     withAiTestStore(async (store) => {
         const service = new AiService({ store });

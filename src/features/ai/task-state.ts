@@ -121,11 +121,20 @@ export function abandon(db: DatabaseSync, id: string) {
         )
         .get(id);
 }
-function redact(db: DatabaseSync, id: string) {
+function redact(db: DatabaseSync, id: string, keepBilling = false) {
     db.prepare("delete from ai_research where task_id=?").run(id);
     db.prepare(
-        `update ai_tasks set request_hash=null,payload_json=null,target_json=null,progress_json=null,predecessor_id=null,conversation_id=null,result_id=null,reason=null,kind='',provider_id='',model_id='',budget_json='{}',confirmed=0,seq=seq+1,generation=generation+1,status=case when status in ('queued','running','cancel_requested') then 'cancelled' else status end where id=?`,
-    ).run(id);
+        `update ai_tasks set request_hash=null,payload_json=null,
+         target_json=case when ? then json_object(
+             'providerId',provider_id,'modelId',model_id,
+             'authorizationVersion',json_extract(target_json,'$.authorizationVersion'),
+             'conversationId',json_extract(target_json,'$.conversationId'),
+             'recipients',json_extract(target_json,'$.recipients')
+         ) end,kind=case when ? then kind else '' end,
+         progress_json=null,predecessor_id=null,conversation_id=null,result_id=null,reason=null,
+         provider_id='',model_id='',budget_json='{}',confirmed=0,seq=seq+1,generation=generation+1,
+         status=case when status in ('queued','running','cancel_requested') then 'cancelled' else status end where id=?`,
+    ).run(Number(keepBilling), Number(keepBilling), id);
 }
 export function purgeConversationTasks(
     db: DatabaseSync,
@@ -141,13 +150,15 @@ export function purgeConversationTasks(
 export function expire(db: DatabaseSync, now: number) {
     for (const row of db
         .prepare(
-            `select id from ai_tasks t where payload_json is not null and status in ('succeeded','failed','partial','cancelled') and updated_at<=? and not exists(
+            `select id,exists(
+                select 1 from ai_task_attempts a where a.task_id=t.id and a.status='unknown'
+            ) as keep_billing from ai_tasks t where payload_json is not null and status in ('succeeded','failed','partial','cancelled') and updated_at<=? and not exists(
                 select 1 from ai_task_attempts a where a.task_id=t.id
                 and a.status in ('unknown','settled') and a.cost_micros is null and a.personal_cost_micros is null
             )`,
         )
         .all(now - retentionMs))
-        redact(db, String(row.id));
+        redact(db, String(row.id), !!row.keep_billing);
     for (const row of db
         .prepare(
             `select distinct conversation_id from ai_tasks t where conversation_id is not null and not exists(select 1 from ai_conversations c where c.id=t.conversation_id and c.user_id=t.user_id and (c.history_enabled=1 or exists(select 1 from ai_temporary_leases l where l.conversation_id=c.id and l.user_id=c.user_id and l.released=0 and l.expires_at>?)))`,

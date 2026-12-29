@@ -9,35 +9,18 @@ import {
     SearcherUserMessage,
     USER_PROMPT_COLLAPSE_HEIGHT,
 } from "./SearcherUserMessage.tsx";
-import { makeAiMessage } from "./test-helpers.ts";
-
-function setTextareaValue(
-    textarea: HTMLTextAreaElement,
-    value: string,
-    win: {
-        HTMLTextAreaElement: { prototype: object };
-    },
-) {
-    const setter = Object.getOwnPropertyDescriptor(
-        win.HTMLTextAreaElement.prototype,
-        "value",
-    )?.set;
-    if (setter) {
-        setter.call(textarea, value);
-    } else {
-        textarea.value = value;
-    }
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
-}
+import { makeAiMessage, setInputValue } from "./test-helpers.ts";
 
 function renderUserThread(
     messageContent: string,
     onEditMessage: (editMessageId: string, newText: string) => Promise<void>,
+    projection?: string,
 ) {
     const userMsg = makeAiMessage({
         id: "u-1",
         role: "user",
         content: messageContent,
+        projection,
         createdAt: 100,
     });
     return (
@@ -147,7 +130,7 @@ test("SearcherUserMessage: M3.5 renders collapsible referenced note chips and ke
             "旧引用仍保留在原消息",
         );
         await ctx.actFlush(() => {
-            setTextareaValue(textarea, "只列 3 条行动建议", ctx.env.win);
+            setInputValue(textarea, "只列 3 条行动建议", ctx.env.win);
         });
         const saveBtn = ctx.mustQuery<HTMLButtonElement>(
             'button[type="submit"]',
@@ -374,3 +357,9 @@ test.each([
         if (!expected) assertStringIncludes(ctx.host.textContent ?? "", "请重新输入");
     });
 });
+
+test("编辑提问只回填存储的安全摘录", () => withMounted(async (ctx) => {
+    await ctx.render(renderUserThread("敏感原文", async () => {}, "公开问题"));
+    await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('button[aria-label="编辑提问"]').click());
+    assertEquals(ctx.mustQuery<HTMLTextAreaElement>("textarea").value, "公开问题");
+}));

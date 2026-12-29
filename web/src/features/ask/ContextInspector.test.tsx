@@ -4,9 +4,9 @@ import { ContextInspector } from "./ContextInspector.tsx";
 import { ContextManifest, MessageEvidence } from "./MessageEvidence.tsx";
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { withMounted } from "../../testing/react.ts";
-import { okEnvelopeResponse, withMockFetch } from "../../testing/helpers.ts";
+import { okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
 import type { ContextPreview } from "@shared/ai/context.ts";
-import { makeAiMessage } from "./test-helpers.ts";
+import { makeAiMessage, setInputValue } from "./test-helpers.ts";
 import { summaryPath, summaryCandidate } from "./ContextSummary.tsx";
 
 const conversation = {
@@ -77,6 +77,10 @@ test("摘要只摘录已加载的活动链可见消息，拒绝未知叶、断�
     const path = summaryPath(conversation, messages)!;
     expect(summaryCandidate(path, "a")).toBe("提问：公开问题\n回答：公开答案");
     expect(summaryCandidate(path, "q")).toBe("提问：公开问题");
+    expect(summaryCandidate([
+        { ...path[0], content: "敏感原文", projection: "预算 first" },
+        { ...path.at(-1)!, content: "隐藏正文", projection: "" },
+    ], "a")).toBe("提问：预算 first");
     expect(
         summaryPath(
             { ...conversation, activeLeafMessageId: "unknown" },
@@ -152,8 +156,8 @@ test("关闭不请求，草稿变化废弃过时预览，未授权时不擅自�
     const publish = vi.fn();
     await withMockFetch(
         async (path, init) => {
-            calls.push(String(path));
-            const body = JSON.parse(String(init?.body));
+            calls.push(requestPath(path));
+            const body = (await new Response(init?.body).json());
             expect(body.tools.webSearch).toBe(false);
             return body.message === "old"
                 ? first.promise
@@ -208,7 +212,7 @@ test("固定文档快照沿用审核版本和两个对话修订，不自动调�
     const background = { revision: 3, references: [], summary: null };
     await withMockFetch(
         async (path, init) => {
-            if (String(path) === "/api/ai/context/preview")
+            if (requestPath(path) === "/api/ai/context/preview")
                 return okEnvelopeResponse({
                     ...preview,
                     references: [
@@ -220,9 +224,9 @@ test("固定文档快照沿用审核版本和两个对话修订，不自动调�
                         },
                     ],
                 });
-            expect(String(path)).toBe("/api/ai/conversations/c-1/context");
+            expect(requestPath(path)).toBe("/api/ai/conversations/c-1/context");
             if (init?.method === "PATCH")
-                writes.push(JSON.parse(String(init.body)));
+                writes.push((await new Response(init.body).json()));
             return okEnvelopeResponse(background);
         },
         () =>
@@ -284,7 +288,7 @@ test("同名文档、消息与原始证据按独立 ID、版本定位，未打�
         doc = vi.fn();
     await withMockFetch(
         async (url) => {
-            paths.push(String(url));
+            paths.push(requestPath(url));
             return okEnvelopeResponse(null);
         },
         () =>
@@ -437,7 +441,7 @@ test("同一文档的快照不替代本次勾选的新版，跟随资料使用�
 });
 
 test("刷新核对保留手工摘要，分支变化要求重新核对", async () => {
-    await withMockFetch(async (input) => okEnvelopeResponse(String(input).endsWith("/context")
+    await withMockFetch(async (input) => okEnvelopeResponse(requestPath(input).endsWith("/context")
         ? { revision: 3, references: [], summary: null } : preview), () => withMounted(async (ctx) => {
         const render = (branchRevision: number) => ctx.render(
             <EscapeLayerProvider>
@@ -456,11 +460,14 @@ test("刷新核对保留手工摘要，分支变化要求重新核对", async ()
             details.dispatchEvent(new Event("toggle"));
         });
         const textarea = details.querySelector<HTMLTextAreaElement>('textarea[aria-label="审阅阶段摘要"]')!;
-        await ctx.actFlush(() => {
-            const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(textarea), "value")!.set!;
-            setter.call(textarea, "手工摘要");
-            textarea.dispatchEvent(new Event("input", { bubbles: true }));
-        });
+        await ctx.actFlush(() => setInputValue(textarea, "手工摘要", ctx.env.win));
+        for (const open of [false, true]) {
+            await ctx.actFlush(() => {
+                details.open = open;
+                details.dispatchEvent(new Event("toggle"));
+            });
+        }
+        expect(details.querySelector<HTMLTextAreaElement>('textarea[aria-label="审阅阶段摘要"]')?.value).toBe("手工摘要");
         await ctx.actFlush(() => [...ctx.document.querySelectorAll("button")].find((b) => b.textContent === "刷新核对")!.click());
         expect(details.querySelector<HTMLTextAreaElement>('textarea[aria-label="审阅阶段摘要"]')?.value).toBe("手工摘要");
         await render(6);

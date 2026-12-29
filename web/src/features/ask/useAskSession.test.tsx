@@ -91,6 +91,93 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
     };
 }
 
+test("background confirmation rechecks chat permission even without references", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const permission = vi.spyOn(access, "useAiAccess").mockReturnValue(() => true);
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => {
+            f.session.editor.update({ reading: "analyze" });
+            f.session.delivery.setBackground(true);
+        });
+        f.read.mockResolvedValueOnce({ problems: [], previewId: "review" });
+        let sent!: Promise<boolean>;
+        await actFlush(() => { sent = f.session.delivery.send("question"); });
+        expect(f.session.delivery.review?.previewId).toBe("review");
+        permission.mockReturnValue((name) => name !== "chat");
+        await render(<f.Editor />);
+        await actFlush(() => f.session.delivery.decide(true));
+        expect(await sent).toBe(false);
+        expect(f.submit).not.toHaveBeenCalled();
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+    });
+});
+
+test("late acceptance after unmount removes only the submitted revision", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        const pending = Promise.withResolvers<typeof task>();
+        f.submit.mockReturnValueOnce(pending.promise);
+        await render(<f.Editor />);
+        await actFlush(() => {
+            f.session.editor.onDraftChange("sent");
+            f.session.delivery.setBackground(true);
+        });
+        let sent!: Promise<boolean>;
+        await actFlush(() => { sent = f.session.delivery.send("sent"); });
+        expect(f.submit).toHaveBeenCalledOnce();
+        await actFlush(() => f.session.editor.onDraftChange("next"));
+        await render(null);
+        pending.resolve(task);
+        expect(await sent).toBe(true);
+        await render(<f.Editor />);
+        expect(f.session.editor.draft.alternatives.map((r) => r.text)).toEqual(["next"]);
+    });
+});
+
+test("bringing back a conclusion keeps the missing main background restriction", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.replace("main", { background: "private" }));
+        await actFlush(() => f.session.view.startSide("answer"));
+        expect(f.session.editor.missingBackground).toBe(false);
+        await actFlush(() => {
+            f.session.view.back();
+            f.session.setBring(["conclusion"]);
+        });
+        expect(f.session.editor.draft.current?.limits?.hadBackground).toBe(true);
+        expect(f.session.editor.selection.references?.[0].id).toBe("conclusion");
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(f.session.editor.dismissBackground);
+        expect(f.session.editor.missingBackground).toBe(false);
+        expect(f.session.delivery.disabled).toBe(false);
+    });
+});
+
+test("an unopened orphan space draft can be moved explicitly without replacing the independent draft", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => f.session.setNewSpace("space"));
+        await actFlush(() => f.session.editor.replace("recover", { mode: "strict" }));
+        await render(null);
+        await render(<f.Editor />);
+        expect(f.session.editor.draft.alternatives).toEqual([]);
+        await render(null);
+        vi.mocked(spaces.useSpaces).mockReturnValue({ spaces: [], epoch: 1 } as unknown as ReturnType<typeof spaces.useSpaces>);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.onDraftChange("independent"));
+        const draft = f.session.editor.draft;
+        expect(draft.alternatives[0]?.text).toBe("recover");
+        await actFlush(() => draft.choose(draft.alternatives[0]));
+        expect(f.session.editor.draft.current?.scope.branchId).toBeNull();
+        expect(f.session.editor.draft.current?.text).toBe("recover");
+        expect(f.session.editor.selection.mode).toBe("strict");
+        expect(f.session.editor.draft.alternatives.map((r) => r.text)).toEqual(["independent"]);
+    });
+});
+
 test("failed submission keeps the sent revision and edits; restoring requires the actual file", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const f = fixture();

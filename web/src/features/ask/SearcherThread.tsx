@@ -33,6 +33,7 @@ export interface SearcherThreadProps extends SearcherComposerProps {
     streamingTextLength: number;
     terminalMessageStatus: AiMessageDto["status"] | null;
     viewport?: React.RefObject<HTMLDivElement | null>;
+    onJumpToLatest?: () => void;
     modelsLoaded?: boolean;
 }
 
@@ -65,6 +66,7 @@ export function SearcherThread({
     activeTurnId = null,
     onActiveTurnChange,
     onSelectTurn,
+    onJumpToLatest,
     isStreaming,
     isAwaitingMeta = false,
     streamingTextLength,
@@ -276,6 +278,24 @@ export function SearcherThread({
     }, [hasConversationMap, mapTurns, onActiveTurnChange]);
 
     const hasModels = composerProps.models.length > 0;
+    const jumpToLatest = (
+        <Button
+            variant="outline"
+            className="ask-jump-latest"
+            data-streaming={isStreaming ? "true" : undefined}
+            onClick={onJumpToLatest}
+            aria-label="跳到最新内容"
+        >
+            {isStreaming && (
+                <span
+                    className="ask-jump-latest__pulse h-1.5 w-1.5 shrink-0 rounded-[var(--radius-pill)] bg-[var(--accent)]"
+                    aria-hidden="true"
+                />
+            )}
+            <ArrowDown size="1em" className="icon-sm" />
+            <span>{isStreaming ? "生成中" : "跳到最新"}</span>
+        </Button>
+    );
     const emptyComposer = (
         <SearcherComposer {...composerProps} layoutMode="full" />
     );
@@ -383,23 +403,11 @@ export function SearcherThread({
                 )}
 
                 <div className="ask-thread__dock pointer-events-none relative shrink-0">
-                    <ThreadPrimitive.ScrollToBottom asChild>
-                        <Button
-                            variant="outline"
-                            className="ask-jump-latest"
-                            data-streaming={isStreaming ? "true" : undefined}
-                            aria-label="跳到最新内容"
-                        >
-                            {isStreaming && (
-                                <span
-                                    className="ask-jump-latest__pulse h-1.5 w-1.5 shrink-0 rounded-[var(--radius-pill)] bg-[var(--accent)]"
-                                    aria-hidden="true"
-                                />
-                            )}
-                            <ArrowDown size="1em" className="icon-sm" />
-                            <span>{isStreaming ? "生成中" : "跳到最新"}</span>
-                        </Button>
-                    </ThreadPrimitive.ScrollToBottom>
+                    {onJumpToLatest ? jumpToLatest : (
+                        <ThreadPrimitive.ScrollToBottom asChild>
+                            {jumpToLatest}
+                        </ThreadPrimitive.ScrollToBottom>
+                    )}
                     <div className="ask-thread__dock-gradient" />
                     <div className="ask-thread__dock-inner pointer-events-auto relative">
                         {dockComposer}

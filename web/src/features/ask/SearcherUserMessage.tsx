@@ -21,7 +21,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { Textarea } from "../../components/ui/textarea.tsx";
 import type { AiMessageDto } from "./types.ts";
 import { parseReferencedNotesMessage } from "@shared/ai/referenced-notes.ts";
-import { projectMessage } from "@shared/ai/projection.ts";
+import { visibleMessageText } from "@shared/ai/projection.ts";
 import {
     ImagePreviewDialog,
     type ImagePreviewItem,
@@ -181,8 +181,10 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
 
     const messageText = rawMessage?.content ?? contentText;
     const projected = useMemo(
-        () => editing ? projectMessage("user", messageText) : messageText,
-        [editing, messageText],
+        () => editing
+            ? visibleMessageText(rawMessage ?? { role: "user", content: messageText })
+            : messageText,
+        [editing, messageText, rawMessage],
     );
     const parsed = useMemo(
         () => parseReferencedNotesMessage(messageText),

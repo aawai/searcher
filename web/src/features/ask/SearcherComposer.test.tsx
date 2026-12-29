@@ -165,7 +165,7 @@ test("incompatible tools stay visibly enabled until switched off", async () => {
     });
 });
 
-for (const action of ["clear", "choose", "logout", "localLogout"]) test(action + " removes real composer attachments without restoring their marker", async () => {
+for (const action of ["clear", "choose", "remote", "logout", "localLogout"]) test(action + " removes real composer attachments without restoring their marker", async () => {
     await withMounted(async (ctx) => {
         let draft!: ReturnType<typeof useConversationDraft>;
         let add!: (file: File) => Promise<void>;
@@ -204,7 +204,7 @@ for (const action of ["clear", "choose", "logout", "localLogout"]) test(action +
         const selector = 'button[aria-label="预览图片：private.png"]';
         ctx.mustQuery(selector);
         expect(draft.current?.attachments).toBe(true);
-        if (action === "choose") {
+        if (action === "choose" || action === "remote") {
             const store = new DraftStore("clear-owner");
             const close = store.connect(() => {});
             const other = store.save(draft.current!.scope, false, undefined, {
@@ -215,7 +215,14 @@ for (const action of ["clear", "choose", "logout", "localLogout"]) test(action +
             await ctx.actFlush(() => {
                 window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue: JSON.stringify(other) }));
             });
-            await ctx.actFlush(() => draft.choose(other));
+            if (action === "remote") {
+                const removed = draft.current!;
+                const removedKey = key.slice(0, -other.revision.length) + removed.revision;
+                await ctx.actFlush(() => {
+                    localStorage.removeItem(removedKey);
+                    window.dispatchEvent(Object.assign(new window.Event("storage"), { key: removedKey, newValue: null }));
+                });
+            } else await ctx.actFlush(() => draft.choose(other));
             expect(draft.current?.text).toBe("no files");
             expect(draft.current?.attachments).toBe(false);
         } else if (action === "logout" || action === "localLogout") {
@@ -233,7 +240,7 @@ for (const action of ["clear", "choose", "logout", "localLogout"]) test(action +
     });
 });
 
-for (const change of ["edit", "switch", "prepare", "restore"]) test("pending composer rollback respects " + change, async () => {
+for (const change of ["edit", "switch", "prepare", "restore", "erase"]) test("pending composer rollback respects " + change, async () => {
     await withMounted(async (ctx) => {
         const result = Promise.withResolvers<boolean>();
         let aui!: ReturnType<typeof useAui>;
@@ -273,9 +280,9 @@ for (const change of ["edit", "switch", "prepare", "restore"]) test("pending com
             const wait = Promise.withResolvers<void>();
             const send = SearcherAttachmentAdapter.prototype.send;
             const spy = vi.spyOn(SearcherAttachmentAdapter.prototype, "send").mockImplementationOnce(
-                async function (this: SearcherAttachmentAdapter, attachment) {
+                async (attachment) => {
                     await wait.promise;
-                    return send.call(this, attachment);
+                    return send(attachment);
                 },
             );
             try {
@@ -293,6 +300,15 @@ for (const change of ["edit", "switch", "prepare", "restore"]) test("pending com
         }
         await ctx.actFlush(() => { aui.composer.send(); });
         expect(submitted).toBe(true);
+        if (change === "erase") {
+            await ctx.actFlush(() => aui.composer.setText("next"));
+            await ctx.actFlush(() => aui.composer.setText(""));
+            await ctx.actFlush(() => result.resolve(true));
+            await ctx.render(null);
+            await ctx.render(<Editor />);
+            expect(draft.alternatives).toEqual([]);
+            return;
+        }
         if (change === "restore") {
             await ctx.actFlush(() => result.resolve(false));
             expect(aui.composer.getState().text).toBe("original");

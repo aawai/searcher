@@ -147,3 +147,12 @@ test("没有 Map.groupBy 的浏览器仍可显示地图和分段正文", () => {
         if (original) Object.defineProperty(Map, "groupBy", original);
     }
 });
+
+test("会话地图预览尊重持久化摘录和空投影", () => {
+    const [turn] = buildConversationMapTurns([
+        makeMsg("u", "user", "敏感提问", { projection: "公开问题" }),
+        makeMsg("a", "assistant", "敏感回答", { projection: "", parentMessageId: "u" }),
+    ]);
+    assertEquals(turn.preview, "公开问题");
+    assertEquals(turn.conclusion, "");
+});

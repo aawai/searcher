@@ -158,7 +158,7 @@ it("quarantines terminal snapshots delayed beyond their lease and rechecks once"
     expect(observer.getSnapshot().tasks).toEqual([]);
     await vi.advanceTimersByTimeAsync(1000);
     expect(request).toHaveBeenCalledTimes(2);
-    expect(String(request.mock.calls[1][0])).toContain("/api/ai/tasks/t");
+    expect(request.mock.calls[1][0]).toContain("/api/ai/tasks/t");
     expect(observer.getSnapshot().tasks).toEqual([]);
     expect(lease).not.toHaveBeenCalled();
     expect(settled).not.toHaveBeenCalled();
@@ -243,6 +243,47 @@ it("recovers a cancellation race once and discards inaccessible task data", asyn
     await tick();
     streams[1]!.onerror({ data: "inaccessible" });
     expect(observer.getSnapshot().tasks).toEqual([]);
+});
+
+it("keeps late terminal mutations quarantined until native stream errors are reauthorized", async () => {
+    request.mockResolvedValueOnce(reply([base]));
+    await tick();
+    const pending = Promise.withResolvers<Response>();
+    request.mockReturnValueOnce(pending.promise);
+    const cancelling = observer.cancel("t");
+    streams[0]!.onerror({});
+    pending.resolve(reply({ ...base, seq: 2, status: "cancelled" }));
+    await cancelling;
+    expect(observer.getSnapshot().tasks).toEqual([]);
+    expect(settled).not.toHaveBeenCalled();
+    const current = { ...base, seq: 3, status: "cancelled", progress: null };
+    request.mockResolvedValueOnce(reply(current));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(observer.getSnapshot().tasks).toEqual([current]);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(current);
+});
+
+it("rechecks a cancelled snapshot when a receipt arrives during the read", async () => {
+    const cancelled = {
+        ...base, status: "cancelled", seq: 2,
+        attempts: [{ attemptId: "a", status: "unknown", costMicros: null }],
+    };
+    request.mockResolvedValueOnce(reply([cancelled]));
+    await tick();
+    const pending = Promise.withResolvers<Response>();
+    request.mockReturnValueOnce(pending.promise);
+    observer.invalidateTask("t");
+    await vi.advanceTimersByTimeAsync(100);
+    observer.invalidateTask("t");
+    const current = {
+        ...cancelled, seq: 3,
+        attempts: [{ attemptId: "a", status: "settled", costMicros: 42 }],
+    };
+    request.mockResolvedValueOnce(reply(current));
+    pending.resolve(reply(cancelled));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(observer.getSnapshot().tasks).toEqual([current]);
+    expect(settled).not.toHaveBeenCalled();
 });
 
 it("bounds failing stream retries even when snapshot reads keep succeeding", async () => {

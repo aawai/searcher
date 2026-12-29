@@ -77,6 +77,19 @@ async function fixture(service: AiService, store: DatabaseStore) {
         });
     return { p, view, submit };
 }
+test("比较使用已存投影，不恢复脱敏问题或空白回答", async () => {
+    await withAiService({ mock: { models: ["gpt-4o"] } }, async ({ store, service }) => {
+        const { view } = await fixture(service, store);
+        await store.nativeTransaction((db) => {
+            db.exec(`UPDATE ai_messages SET projection=CASE id
+                WHEN 'q' THEN '安全问题' WHEN 'original' THEN '安全回答' ELSE '' END
+                WHERE conversation_id='c'`);
+        });
+        const snapshot = await view();
+        expect(snapshot.question.text).toBe("安全问题");
+        expect(snapshot.answers.map((a) => a.text)).toEqual(["安全回答"]);
+    });
+});
 test("并行计量；一条 HTTP 失败保留兄弟分支，审阅与综合需另行授权且不混入历史", async () => {
     const sent: string[] = [];
     let release!: () => void;

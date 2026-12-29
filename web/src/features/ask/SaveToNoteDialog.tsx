@@ -86,6 +86,7 @@ function SaveEditor({
     const [mode, setMode] = useState<SaveToNoteMode>("create");
     const [target, setTarget] = useState<DocumentDto>();
     const [targetId, setTargetId] = useState("");
+    const [targetEpoch, setTargetEpoch] = useState(0);
     const [refresh, setRefresh] = useState(0);
     const [replaceSelection, setReplaceSelection] = useState(false);
     const [view, setView] = useState<"edit" | "preview" | "diff">("edit");
@@ -188,6 +189,7 @@ function SaveEditor({
     }
     function clearRevokedTarget(err: unknown) {
         if (err instanceof ApiError && [401, 403, 404, 423].includes(err.code)) {
+            setTargetEpoch((n) => n + 1);
             setTarget(undefined);
             setTargetId("");
             setView("edit");
@@ -204,14 +206,17 @@ function SaveEditor({
         api<DocumentDto>("/api/documents/" + encodeURIComponent(targetId), { signal })
             .then((latest) => {
                 if (signal.aborted) return;
-                if (latest.isLocked || latest.kind !== "doc")
+                if (latest.isLocked || latest.kind !== "doc") {
+                    setTargetEpoch((n) => n + 1);
                     throw new Error("此文档无法写入");
+                }
                 setTarget(latest);
                 setView("diff");
                 setConflict(false);
             })
             .catch((err) => {
                 if (signal.aborted) return;
+                clearRevokedTarget(err);
                 setTargetId("");
                 setView("edit");
                 setError(formatSaveToNoteError(err, mode));
@@ -464,6 +469,7 @@ function SaveEditor({
                                     ) : (
                                         <>
                                             <ArtifactTarget
+                                                key={targetEpoch}
                                                 onChoose={choose}
                                                 value={target?.id ?? ""}
                                                 disabled={busy}
@@ -515,7 +521,7 @@ function SaveEditor({
                                                             variant="outline"
                                                             data-ask-action="refresh-document"
                                                             onClick={() =>
-                                                                void choose(
+                                                                choose(
                                                                     target.id,
                                                                 )
                                                             }

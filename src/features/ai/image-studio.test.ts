@@ -36,7 +36,6 @@ import {
     withAiTestStore,
     createOpenAIMockFetch,
     openaiImageResponse,
-    geminiImageResponse,
     type OpenAIMockOptions,
 } from "./test-helpers.ts";
 const owner = TEST_USER.id;
@@ -245,10 +244,16 @@ test("G3: proposal is inert, direct calls preserve originals, a second-item edit
 test("G3/G4: explicit Gemini reference saved before temporary cleanup remains readable only via its space holder", () =>
     withAiTestStore(async (store) => {
         const generated = await png("green");
+        const thought = await png("red");
         let sent = "";
         const { service, payload, run } = await setup(store, (_url, init) => {
             sent = typeof init?.body === "string" ? init.body : "";
-            return geminiImageResponse(generated.toBase64());
+            return Response.json({
+                candidates: [{ content: { parts: [
+                    { thought: true, inlineData: { data: thought.toBase64() } },
+                    { inlineData: { data: generated.toBase64() } },
+                ] } }],
+            });
         });
         try {
             await service.updateModel(owner, payload.modelPk, {
@@ -283,6 +288,9 @@ test("G3/G4: explicit Gemini reference saved before temporary cleanup remains re
             const { assetId } = await store.nativeTransaction((db) =>
                 requireImage(db, owner, image, Date.now()),
             );
+            expect(task.attempts[0].images).toBe(1);
+            expect((await readAiAsset(store, service.aiBlobs, owner, assetId))?.bytes)
+                .toEqual(generated);
             const save = () =>
                 saveVerifiedImageSource(
                     store,
@@ -576,6 +584,7 @@ test.each([
     [202, { task_id: "async-1" }],
     [200, { status: "queued", task_id: "async-1" }],
     [200, { data: { state: "processing", id: "async-1" } }],
+    [200, { status: "success", id: "wrapper", data: { status: "processing", id: "async-1" } }],
     [200, { data: { accepted: true, id: "async-1" } }],
     [200, { data: { queued: true, id: "async-1" } }],
 ] as const)("%i async receipt %j stops the batch and prevents replay", (status, body) =>

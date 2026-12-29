@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { withMounted } from "../../testing/react.ts";
 import {
+    requestPath,
     withMockFetch,
     okEnvelopeResponse,
     flushMicrotasks,
@@ -107,8 +108,8 @@ test("gallery directs attachment regeneration to its original conversation", asy
         messageId: "message", position: 1, prompt: "sky", mimeType: "image/png", bytes: 20 };
     const cursors: (string | null)[] = [];
     await withMockFetch(async (input) => {
-        if (!String(input).includes("/images?")) return okEnvelopeResponse([]);
-        const cursor = new URL(String(input), "https://example.com").searchParams.get("cursor");
+        if (!requestPath(input).includes("/images?")) return okEnvelopeResponse([]);
+        const cursor = new URL(requestPath(input), "https://example.com").searchParams.get("cursor");
         cursors.push(cursor);
         if (cursors.length === 2) throw new Error("offline");
         return okEnvelopeResponse({

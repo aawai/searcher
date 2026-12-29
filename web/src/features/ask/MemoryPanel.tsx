@@ -86,7 +86,10 @@ function ScopedMemoryPanel({
         id: string;
         revision: number;
     } | null>(null);
-    const [reviewed, setReviewed] = useState<string>();
+    const [reviewed, setReviewed] = useState<{
+        key: string;
+        hidden?: Pick<AiMemory, "id" | "revision">;
+    }>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [deleting, setDeleting] = useState<Pick<
@@ -105,10 +108,7 @@ function ScopedMemoryPanel({
     const { data, refresh } = list;
     const liveEdit = editing && data?.find((item) => item.id === editing.id);
     const editConflict = !!liveEdit && liveEdit.revision !== editing?.revision;
-    const preview = !!data && list.key === reviewed;
-    function setPreview(value: boolean) {
-        setReviewed(value ? list.key : undefined);
-    }
+    const preview = !!data && list.key === reviewed?.key;
     useEffect(() => {
         if (!data) return;
         let next = Infinity;
@@ -141,10 +141,48 @@ function ScopedMemoryPanel({
                 item.status === "active" &&
                 memoryTopicKey(item.topic) === normalized,
         ) ?? [];
-    const conflict = matches.find((item) => item.scope === scope);
+    const visibleConflict = matches.find((item) => item.scope === scope);
+    const conflict = visibleConflict ?? (preview ? reviewed?.hidden : undefined);
+    const root = url(scope === "space" ? spaceId : null);
+    const target = {
+        scope,
+        topic,
+        conversationId: scope === "conversation" ? conversationId : null,
+    };
+    async function review() {
+        if (busy || !data || editConflict) return;
+        const key = list.key;
+        const hidden = data.filter((item) =>
+            item.scope === scope && item.status === "unavailable" && item.enabled,
+        );
+        if (editing || visibleConflict || !hidden.length) {
+            setReviewed({ key });
+            return;
+        }
+        setBusy(true);
+        setError("");
+        try {
+            const result = await api<{
+                conflict: Pick<AiMemory, "id" | "revision"> | null;
+            }>(root, json("POST", { ...target, preview: true }));
+            const match = result.conflict;
+            if (match && !hidden.some((item) =>
+                item.id === match.id && item.revision === match.revision,
+            )) {
+                setError("记忆已更新，请重新核对。");
+                refresh();
+                return;
+            }
+            setReviewed({ key, hidden: match ?? undefined });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "核对失败，请重试");
+        } finally {
+            setBusy(false);
+        }
+    }
     function reset() {
         setEditing(null);
-        setPreview(false);
+        setReviewed(undefined);
         setContent("");
         setTopic("");
         setExpires("");
@@ -164,7 +202,7 @@ function ScopedMemoryPanel({
             refresh();
         } catch (e) {
             setError(e instanceof Error ? e.message : "操作失败");
-            setPreview(false);
+            setReviewed(undefined);
             refresh();
         } finally {
             setBusy(false);
@@ -172,7 +210,6 @@ function ScopedMemoryPanel({
     }
     function save() {
         const expiresAt = expires ? new Date(expires).getTime() : null;
-        const root = url(scope === "space" ? spaceId : null);
         if (editing)
             return mutate(
                 root + "/" + editing.id,
@@ -184,13 +221,10 @@ function ScopedMemoryPanel({
             root,
             "POST",
             {
-                scope,
-                topic,
+                ...target,
                 content,
                 expiresAt,
                 sourceMessageId,
-                conversationId:
-                    scope === "conversation" ? conversationId : null,
                 replace: conflict
                     ? { id: conflict.id, revision: conflict.revision }
                     : undefined,
@@ -205,7 +239,7 @@ function ScopedMemoryPanel({
                     className="ask-space-stack"
                     onSubmit={(event) => {
                         event.preventDefault();
-                        if (!editConflict) setPreview(true);
+                        void review();
                     }}
                 >
                     <div className="ask-space-actions">
@@ -219,12 +253,12 @@ function ScopedMemoryPanel({
                                 <Button
                                     type="button"
                                     key={key}
-                                    disabled={!!editing}
+                                    disabled={busy || !!editing}
                                     variant={key === scope ? "default" : "ghost"}
                                     aria-pressed={key === scope}
                                     onClick={() => {
                                         setScope(key);
-                                        setPreview(false);
+                                        setReviewed(undefined);
                                     }}
                                 >
                                     {labels[key]}
@@ -235,12 +269,12 @@ function ScopedMemoryPanel({
                         主题
                         <Input
                             required
-                            disabled={!!editing}
+                            disabled={busy || !!editing}
                             maxLength={120}
                             value={topic}
                             onValueChange={(value) => {
                                 setTopic(value);
-                                setPreview(false);
+                                setReviewed(undefined);
                             }}
                             placeholder="例如：饮食偏好"
                         />
@@ -250,22 +284,24 @@ function ScopedMemoryPanel({
                         <Textarea
                             required
                             maxLength={4000}
+                            disabled={busy}
                             rows={3}
                             value={content}
                             onValueChange={(value) => {
                                 setContent(value);
-                                setPreview(false);
+                                setReviewed(undefined);
                             }}
                         />
                     </label>
                     <label>
                         有效期（可选）
                         <Input
+                            disabled={busy}
                             type="datetime-local"
                             value={expires}
                             onValueChange={(value) => {
                                 setExpires(value);
-                                setPreview(false);
+                                setReviewed(undefined);
                             }}
                         />
                     </label>
@@ -286,6 +322,11 @@ function ScopedMemoryPanel({
                                       : "手动添加"}
                                 {scope === "global" ? " · 适用于所有普通对话" : ""}
                             </small>
+                            {reviewed?.hidden && (
+                                <p role="alert">
+                                    同主题旧记忆的来源已失效，无法显示内容。确认替换将删除这条旧记忆。
+                                </p>
+                            )}
                             {matches.map((match) => (
                                 <div key={match.id}>
                                     <strong>
@@ -337,7 +378,7 @@ function ScopedMemoryPanel({
                             </Button>
                         )}
                         {(editing || preview) && (
-                            <Button type="button" onClick={reset}>
+                            <Button type="button" disabled={busy} onClick={reset}>
                                 放弃
                             </Button>
                         )}
@@ -416,7 +457,7 @@ function ScopedMemoryPanel({
                                         id: item.id,
                                         revision: item.revision,
                                     });
-                                    setPreview(false);
+                                    setReviewed(undefined);
                                     setTopic(item.topic);
                                     setContent(item.content);
                                     setExpires(dateInput(item.expiresAt));

@@ -279,7 +279,7 @@ export function SearcherAssistantRuntimeProvider({
     }, [messageCache, messages, activeLeafMessageId]);
 
     const scope = useCommittedRef(draftKey);
-    const submitting = useRef(false);
+    const submitting = useRef<false | "sent" | "edited">(false);
     const runtime = useExternalStoreRuntime<ThreadMessage>({
         isRunning,
         messageRepository,
@@ -295,7 +295,7 @@ export function SearcherAssistantRuntimeProvider({
             const text = extractAppendText(msg.content);
             const attachments = toAttachmentInputs(msg.attachments ?? []);
             const ticket = scope.current;
-            submitting.current = true;
+            submitting.current = "sent";
             // Files added after this point belong to the next revision.
             attachmentAdapter.reset();
             setAttachmentError(null);
@@ -400,11 +400,12 @@ export function SearcherAssistantRuntimeProvider({
                     )
                         return;
                     if (
-                        submitting.current &&
+                        submitting.current === "sent" &&
                         !state.text &&
                         !state.attachments.length
                     )
                         return;
+                    if (submitting.current) submitting.current = "edited";
                     onDraftChangeRef.current(state.text);
                     onAttachmentCountChangeRef.current?.(
                         state.attachments.length,

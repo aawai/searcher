@@ -468,6 +468,7 @@ export function resolveProviderAdapter(
  * Explicit mode (options.discoveryMode === 'cliproxyapi') serves as fallback for local non-descriptive hosts.
  */
 export interface ProviderCatalog {
+    extended?: boolean;
     models: DiscoveredModelWithCapabilities[];
     complete: boolean;
 }
@@ -494,12 +495,14 @@ export async function discoverProviderCatalog(
         mode === "cliproxyapi" ||
         (mode === "auto" && hasCLIProxyDiscriminator(baseUrl, standardModels))
     ) {
-        return await new CLIProxyAPIHomeAdapter().enrichWithUserModels(
+        const catalog = await new CLIProxyAPIHomeAdapter().enrichWithUserModels(
             baseUrl,
             apiKey,
             standardModels,
             options?.fetchFn,
         );
+        catalog.extended = true;
+        return catalog;
     }
 
     return standard;

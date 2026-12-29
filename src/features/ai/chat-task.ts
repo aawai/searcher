@@ -135,7 +135,9 @@ export class ChatTaskExecutor implements TaskExecutor {
             conversationId: request.conversationId,
             authorizationVersion: plan.authorizationVersion,
             budget: {
-                maxCalls: Math.max(12, plan.preview.expectedCalls),
+                maxCalls: plan.evidence.batches.length
+                    ? plan.preview.expectedCalls
+                    : 12,
                 maxImages: 0,
             },
         };

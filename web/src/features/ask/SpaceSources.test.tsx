@@ -4,6 +4,8 @@ import { expect, test } from "vitest";
 import { withMounted } from "../../testing/react.ts";
 import {
     okEnvelopeResponse,
+    errorEnvelopeResponse,
+    requestPath,
     withMockFetch,
     flushMicrotasks,
 } from "../../testing/helpers.ts";
@@ -12,8 +14,6 @@ import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx"
 import { SpaceSources } from "./SpaceSources.tsx";
 import { SourcePicker } from "./SourcePicker.tsx";
 import type { SourceSelection } from "@shared/ai/sources.ts";
-
-const requestPath = (input: RequestInfo | URL) => input instanceof Request ? input.url : input.toString();
 
 test("source: folder candidates stay local until confirmation; unselected document is never submitted", async () => {
     const writes: unknown[] = [];
@@ -247,11 +247,12 @@ test.each([
     },
 );
 
-test("切换导入方式后文档撤权，旧版预览和提交入口同步失效", async () => {
+test.each(["document", "attachment"])("切换导入方式后 %s 撤权，旧版预览和提交入口同步失效", async (kind) => {
     let version = 1;
     await withMockFetch(async (input) => okEnvelopeResponse(
         requestPath(input).endsWith("/candidates")
-            ? { documents: [{ documentId: "d", documentVersion: version, title: "私有标题", preview: "私有正文", size: 10 }], attachments: [] }
+            ? { documents: [{ documentId: "d", documentVersion: version, title: "私有标题", preview: "私有正文", size: 10 }],
+                attachments: version === 1 ? [{ messageId: "m", attachmentIndex: 0, title: "私有标题", conversation: "私有对话", preview: "私有正文", size: 10 }] : [] }
             : { items: [], used: 0, name: "工作" },
     ), () => withMounted(async (ctx) => {
         await ctx.render(<SpaceSources spaceId="a" />);
@@ -261,7 +262,7 @@ test("切换导入方式后文档撤权，旧版预览和提交入口同步失�
             mode.value = value;
             mode.dispatchEvent(new Event("change", { bubbles: true }));
         });
-        await choose("document");
+        await choose(kind);
         await ctx.actFlush(() => ctx.mustQuery('[role="checkbox"]').click());
         await choose("file");
         expect(ctx.host.textContent).toContain("私有正文");
@@ -269,6 +270,7 @@ test("切换导入方式后文档撤权，旧版预览和提交入口同步失�
         await ctx.actFlush(() => { window.dispatchEvent(new Event("searcher:auth-expired")); });
         expect(ctx.host.textContent).not.toContain("私有正文");
         expect(ctx.host.textContent).not.toContain("私有标题");
+        expect(ctx.host.textContent).not.toContain("私有对话");
         expect(ctx.mustQuery<HTMLButtonElement>('[data-ask-action="import-source"]').disabled).toBe(true);
     }));
 });
@@ -294,15 +296,83 @@ test.each([null, "pending"])("解除关联使用打开确认时的待索引版�
     let pending: string | null = pendingId;
     const writes: unknown[] = [];
     await withMockFetch(async (_input, init) => {
-        if (init?.method === "DELETE") writes.push(JSON.parse(String(init.body)));
-        return okEnvelopeResponse({ items: [{ id: "s", title: "资料", revision: 2,
+        if (init?.method === "DELETE") writes.push((await new Response(init.body).json()));
+        return okEnvelopeResponse({ items: [{ id: "s", title: pending === "another" ? "资料不可用" : "保密名称", revision: 2,
             pending: pending ? { versionId: pending, status: "failed" } : null }] });
     }, () => withMounted(async (ctx) => {
         await ctx.render(<EscapeLayerProvider><SpaceSources spaceId="a" /></EscapeLayerProvider>);
         await ctx.actFlush(() => [...ctx.host.querySelectorAll("button")].find((b) => b.textContent === "解除关联")!.click());
+        expect(ctx.document.querySelector('[role="alertdialog"]')?.textContent).toContain("保密名称");
         pending = "another";
         await ctx.actFlush(() => { window.dispatchEvent(new Event("searcher:auth-expired")); });
+        expect(ctx.document.querySelector('[role="alertdialog"]')?.textContent).not.toContain("保密名称");
         await ctx.actFlush(() => [...ctx.document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((b) => b.textContent === "解除关联")!.click());
         expect(writes).toEqual([{ revision: 2, pendingId }]);
+    }));
+});
+
+test.each([true, false])("首项上传期间刷新，第二项等待候选重新核验：授权 %s", async (allowed) => {
+    const first = Promise.withResolvers<void>();
+    const reload = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    let refreshing = false;
+    const documents = ["甲", "乙"].map((title) => ({
+        documentId: title, documentVersion: 1, title, size: 1, preview: title,
+    }));
+    await withMockFetch(async (input, init) => {
+        if (init?.method === "POST") {
+            writes.push((await new Response(init.body).json()).documentId);
+            if (writes.length === 1) await first.promise;
+            return okEnvelopeResponse({ sourceId: "s", versionId: "v", revision: 1 });
+        }
+        if (requestPath(input).endsWith("/candidates")) {
+            if (refreshing) await reload.promise;
+            return okEnvelopeResponse({ documents: refreshing && !allowed ? [] : documents, attachments: [] });
+        }
+        return okEnvelopeResponse({ items: [], used: 0, name: "工作" });
+    }, () => withMounted(async (ctx) => {
+        await ctx.render(<SpaceSources spaceId="a" />);
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="add-source"]').click());
+        const mode = ctx.mustQuery<HTMLSelectElement>('[data-ask-field="source-kind"]');
+        await ctx.actFlush(() => {
+            mode.value = "document";
+            mode.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        for (const box of ctx.host.querySelectorAll<HTMLElement>('[role="checkbox"]'))
+            await ctx.actFlush(() => box.click());
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="import-source"]').click());
+        refreshing = true;
+        await ctx.actFlush(() => { window.dispatchEvent(new Event("searcher:auth-expired")); });
+        await ctx.actFlush(() => first.resolve());
+        expect(writes).toEqual(["甲"]);
+        await ctx.actFlush(() => reload.resolve());
+        expect(writes).toEqual(allowed ? ["甲", "乙"] : ["甲"]);
+        if (!allowed) expect(ctx.host.textContent).toContain("资料已变更或不可用");
+    }));
+});
+
+test("资料列表刷新失败和重试均保留未提交的选择", async () => {
+    let failed = false;
+    await withMockFetch(async (input) => {
+        if (requestPath(input).endsWith("/candidates"))
+            return okEnvelopeResponse({ documents: [{ documentId: "d", documentVersion: 1, title: "草稿", size: 1, preview: "内容" }], attachments: [] });
+        return failed ? errorEnvelopeResponse("暂不可用") : okEnvelopeResponse({ items: [], used: 0, name: "工作" });
+    }, () => withMounted(async (ctx) => {
+        await ctx.render(<SpaceSources spaceId="a" />);
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="add-source"]').click());
+        const mode = ctx.mustQuery<HTMLSelectElement>('[data-ask-field="source-kind"]');
+        await ctx.actFlush(() => {
+            mode.value = "document";
+            mode.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        await ctx.actFlush(() => ctx.mustQuery('[role="checkbox"]').click());
+        failed = true;
+        await ctx.actFlush(() => { window.dispatchEvent(new Event("searcher:auth-expired")); });
+        const confirm = () => ctx.mustQuery<HTMLButtonElement>('[data-ask-action="import-source"]');
+        expect(confirm().disabled).toBe(true);
+        failed = false;
+        await ctx.actFlush(() => [...ctx.host.querySelectorAll("button")].find((b) => b.textContent === "加载失败，重试")!.click());
+        expect(confirm().disabled).toBe(false);
+        expect(ctx.host.querySelector("pre")?.textContent).toContain("内容");
     }));
 });

@@ -17,7 +17,7 @@ import type {
     MessageContentPart,
     ConversationPatch,
 } from "./types.ts";
-import { projectMessage, projectTitle } from "@shared/ai/projection.ts";
+import { projectMessage, projectTitle, visibleMessageText } from "@shared/ai/projection.ts";
 import { AiServiceError } from "./errors.ts";
 import { TEMP_LEASE_TTL_MS } from "./temporary-lease-service.ts";
 import { publishAiChange } from "./ai-events.ts";
@@ -88,11 +88,13 @@ function messageDto(row: MessageRow): AiMessageDto {
     const {
         partsJson,
         contextJson,
-        projection: _,
+        projection,
         taskId: _taskId,
         ...message
     } = row;
     const dto: AiMessageDto = message;
+    if (projection != null && projection !== message.content)
+        dto.projection = projection;
     if (partsJson) {
         let parsed: unknown;
         try {
@@ -620,7 +622,7 @@ export class AiConversationService {
                 .orderBy(createdAt)
                 .all();
             return rows.flatMap((m) => {
-                const text = m.projection ?? projectMessage(m.role, m.content);
+                const text = visibleMessageText(m);
                 const i = text.toLowerCase().indexOf(term);
                 if (i < 0) return [];
                 const start = Math.max(0, i - 40),
@@ -655,7 +657,8 @@ export class AiConversationService {
             "conversation";
         // Never export raw tool responses, inline attachments or revoked reference snapshots.
         for (const m of messages) {
-            m.content = projectMessage(m.role, m.content);
+            m.content = visibleMessageText(m);
+            delete m.projection;
             if (m.parts)
                 m.parts = m.parts.filter(
                     (p) =>

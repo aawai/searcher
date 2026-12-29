@@ -105,6 +105,10 @@ export class AttachmentValidationError extends Error {
     }
 }
 
+export function attachmentText(name: string | undefined, data: string) {
+    return `[Attached file: ${name}]\n${data}\n`;
+}
+
 /**
  * Validate incoming attachments against system limits and MIME policies.
  */

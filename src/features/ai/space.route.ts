@@ -9,6 +9,8 @@ import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import * as v from "valibot";
 import { aiResponse } from "./ai-response.ts";
 import type { AiService } from "./service.ts";
+import type { MemoryDraft } from "@shared/ai/spaces.ts";
+import { AiServiceError } from "./errors.ts";
 import { AiSpaceService } from "./space-service.ts";
 import { collectAiAssets } from "./asset-service.ts";
 import { aiEventStream } from "./ai-events.ts";
@@ -39,7 +41,8 @@ const content = text(4000);
 const sourceMessageId = v.optional(v.nullable(id));
 const draft = {
     topic: text(120),
-    content,
+    preview: v.optional(v.boolean()),
+    content: v.optional(content),
     expiresAt,
     sourceMessageId,
     replace: v.optional(v.object({ id, revision: expectedRevision })),
@@ -58,6 +61,17 @@ export function registerSpaceRoutes(
     service: AiService,
 ) {
     const spaces = new AiSpaceService(deps.store);
+    async function saveMemory(
+        userId: string,
+        input: Omit<MemoryDraft, "content"> & { content?: string; preview?: boolean },
+    ) {
+        if (input.preview)
+            return spaces.memoryConflict(
+                userId, input.topic, input.spaceId ?? null, input.conversationId ?? null,
+            );
+        if (!input.content) throw new AiServiceError("不能为空");
+        return spaces.remember(userId, { ...input, content: input.content });
+    }
     routes.get("/api/ai/events", (c) =>
         aiEventStream(c.get("user").id, c.req.raw.signal, deps.store),
     );
@@ -165,7 +179,7 @@ export function registerSpaceRoutes(
         validator({ spaceId, ...jsonFields(draft) }),
         (c, data) =>
             privateResponse(c, () =>
-                spaces.remember(c.get("user").id, { ...data, scope: "space" }),
+                saveMemory(c.get("user").id, { ...data, scope: "space" }),
             ),
     );
     routes.post(
@@ -178,7 +192,7 @@ export function registerSpaceRoutes(
             }),
         ),
         (c, data) =>
-            privateResponse(c, () => spaces.remember(c.get("user").id, data)),
+            privateResponse(c, () => saveMemory(c.get("user").id, data)),
     );
     routes.patch(
         "/api/ai/spaces/:spaceId/memories/:memoryId",

@@ -215,7 +215,7 @@ function Inspector({
     const [history, setHistory] = useState(false);
     const [memory, setMemory] = useState(false);
     const [sourcesOpen, setSourcesOpen] = useState(false);
-    const [summaryOpen, setSummaryOpen] = useState(false);
+    const [summaryMounted, setSummaryMounted] = useState(false);
     const [summaryCommit, setSummaryCommit] = useState(0);
     const context = request.context ?? {};
     const refs = context.references ?? [];
@@ -545,7 +545,9 @@ function Inspector({
                         更改固定背景会撤销已有摘要。历史正文仍可能包含相关内容，请排除对应消息或另开对话。
                     </small>
                     <details
-                        onToggle={(e) => setSummaryOpen(e.currentTarget.open)}
+                        onToggle={(e) => {
+                            if (e.currentTarget.open) setSummaryMounted(true);
+                        }}
                     >
                         <summary>
                             阶段摘要
@@ -555,7 +557,7 @@ function Inspector({
                                     : " · 已失效"
                                 : ""}
                         </summary>
-                        {summaryOpen && (
+                        {summaryMounted && (
                             <ContextSummary
                                 key={summaryCommit}
                                 conversation={conversation}

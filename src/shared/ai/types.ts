@@ -273,6 +273,8 @@ export interface AiMessageDto {
     parentMessageId: string | null;
     role: MessageRole;
     content: string;
+    /** Persisted visible text when it differs from the original message. */
+    projection?: string;
     parts?: MessageContentPart[];
     favoriteAt?: number | null;
     excluded?: boolean;

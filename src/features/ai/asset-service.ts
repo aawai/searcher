@@ -49,7 +49,7 @@ export async function withStagedAsset<T>(
     const id = crypto.randomUUID();
     const sha256 = await computeSha256Hex(bytes);
     return await blobs.withLock(async () => {
-        const storageRef = await stageAiFile(store, blobs, id, bytes);
+        const { ref: storageRef, release } = await stageAiFile(store, blobs, id, bytes);
         try {
             const stored = await blobs.readBytes(storageRef);
             if (
@@ -67,9 +67,15 @@ export async function withStagedAsset<T>(
                 mimeType,
             });
         } catch (error) {
-            // Startup reconciliation also handles a crash or unlink failure here.
-            await blobs.remove(storageRef).catch(() => {});
+            // A callback can throw after its transaction has committed.
+            const unclaimed = await store.nativeTransaction((db) =>
+                db.prepare("SELECT 1 FROM ai_asset_deletions WHERE storage_ref=?")
+                    .get(`stage:${storageRef}`),
+            );
+            if (unclaimed) await blobs.remove(storageRef).catch(() => {});
             throw error;
+        } finally {
+            release();
         }
     });
 }

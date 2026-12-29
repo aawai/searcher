@@ -7,6 +7,7 @@ import {
     createOpenAIMockFetch,
     openaiImageResponse,
     sseContent,
+    SSE_DONE,
     sseResponse,
     TEST_KEY,
     TEST_USER,
@@ -18,6 +19,7 @@ async function setup(
     store: DatabaseStore,
     onRequest: OpenAIMockOptions["onRequest"],
     nativeWebSearchMode?: "openai_responses",
+    reasoning = false,
 ) {
     const user = TEST_USER.id;
     const providers = new AiProviderService({
@@ -31,7 +33,11 @@ async function setup(
         name: "Probe", baseUrl: "https://example.com/v1", apiKey: "fake-test-only-key",
     });
     const [model] = await providers.listModels(user);
-    const configured = await providers.updateModel(user, model.id, { supportsImageGeneration: true, nativeWebSearchMode });
+    const configured = await providers.updateModel(user, model.id, {
+        supportsImageGeneration: true,
+        nativeWebSearchMode,
+        reasoningOverride: reasoning ? { enabled: true, levels: ["high"] } : undefined,
+    });
     const tasks = new AiTaskService({ store });
     tasks.register("capability.probe", providers.capabilityExecutor());
     return async (purpose: string, requestKey: string) => {
@@ -42,6 +48,17 @@ async function setup(
         return tasks.wait(user, task.taskId);
     };
 }
+
+test("reasoning probe requires the complete numeric answer", () =>
+    withAiTestStore(async (store) => {
+        let answer = "";
+        const run = await setup(store, () => sseResponse([sseContent(answer), SSE_DONE]), undefined, true);
+        for (answer of ["15070", "11507", "-1507", "1507.1", "1507"]) {
+            const result = await run("reasoning", "answer-" + answer);
+            expect(result.status).toBe(answer === "1507" ? "succeeded" : "failed");
+        }
+    }));
+
 
 test("incomplete Responses probe charges reported tokens without passing validation", () =>
     withAiTestStore(async (store) => {

@@ -191,6 +191,54 @@ it.each([true, false])("恢复按未知尝试核账，保留原终态：取消=%
         expect((await restart.usage(owner)).totals[0]).toMatchObject({ settledMicros: 42, reservedMicros: 0 });
     }));
 
+it.each([false, true])("取消后迟到受理编号仍能核账，个人申报并过期=%s", (expired) =>
+    withAiTestStore(async (store) => {
+        let now = 1000;
+        const tasks = new AiTaskService({ store, now: () => now });
+        const dispatched = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const commit = vi.fn();
+        register(tasks, async (ctx) => {
+            const id = await ctx.reserve(quote);
+            await ctx.dispatch(id);
+            dispatched.resolve();
+            await resume.promise;
+            await ctx.accepted(id, "late-id");
+            return { commit, resultId: "forbidden" };
+        });
+        const { taskId } = await tasks.submit(owner, request);
+        await dispatched.promise;
+        await tasks.cancel(owner, taskId);
+        resume.resolve();
+        const stopped = await tasks.wait(owner, taskId);
+        expect(stopped).toMatchObject({ status: "cancelled", resultId: null });
+        expect(commit).not.toHaveBeenCalled();
+        const id = stopped.attempts[0].attemptId;
+        if (expired) {
+            await tasks.reconcile(owner, taskId, id, 0, "个人申报");
+            now += retentionMs + 1;
+        }
+        const restart = new AiTaskService({ store, now: () => now });
+        const execute = vi.fn<TaskExecutor["execute"]>();
+        const reconcile = vi.fn<NonNullable<TaskExecutor["reconcile"]>>().mockResolvedValue({ costMicros: 42 });
+        restart.register("test", { async authorize() { return target; }, execute, reconcile });
+        await restart.recover();
+        await restart.recover();
+        expect(reconcile).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ taskId, payload: expired ? null : request.payload }), id, "late-id",
+        );
+        expect(execute).not.toHaveBeenCalled();
+        expect((await restart.usage(owner)).totals[0]).toMatchObject({ settledMicros: 42, reservedMicros: 0 });
+        if (expired) {
+            await expect(restart.get(owner, taskId)).rejects.toMatchObject({ statusCode: 404 });
+            expect(await store.nativeTransaction((db) => db.prepare(
+                "select payload_json,target_json,progress_json,result_id from ai_tasks where id=?",
+            ).get(taskId))).toMatchObject({ payload_json: null, target_json: null, progress_json: null, result_id: null });
+        } else {
+            expect(await restart.get(owner, taskId)).toMatchObject({ status: "cancelled", resultId: null });
+        }
+    }));
+
 it("最终授权达到截止时刻时只中断，保留已结算回执", () =>
     withAiTestStore(async (store) => {
         let now = 100;

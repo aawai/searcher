@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import {
     flushMicrotasks,
     okEnvelopeResponse,
+    requestPath,
     withMockFetch,
 } from "../../testing/helpers.ts";
 import { withMounted, type MountedDomContext } from "../../testing/react.ts";
@@ -74,6 +75,71 @@ test.each([["行程", "行程"], ["École", "école"]])("memory replacement %s i
             ]);
         }),
     );
+});
+
+test("失效记忆仅按主题核对，确认后绑定原修订号并锁定提交中的表单", () => {
+    const pending = Promise.withResolvers<Response>();
+    const writes: unknown[] = [];
+    return withMockFetch(async (_input, init) => {
+        if (typeof init?.body === "string") {
+            const body = JSON.parse(init.body);
+            if (body.preview) {
+                expect(body).not.toHaveProperty("content");
+                return okEnvelopeResponse({ conflict: { id: "old", revision: 7 } });
+            }
+            writes.push(body);
+            return pending.promise;
+        }
+        return okEnvelopeResponse([{
+            id: "old", scope: "space", enabled: true, status: "unavailable",
+            topic: "来源失效", content: "", revision: 7, confirmedAt: 123,
+        }]);
+    }, () => withMounted(async (ctx) => {
+        const { MemoryPanel } = await import("./MemoryPanel.tsx");
+        await ctx.render(<MemoryPanel spaceId="s" epoch={1} initialContent="新决定" />);
+        const form = ctx.document.querySelector("form")!;
+        const input = form.querySelector("input")!;
+        await ctx.actFlush(() => setInputValue(input, "预算", ctx.env.win));
+        await click(ctx, 'button[type="submit"]');
+        expect(form.textContent).toContain("同主题旧记忆的来源已失效");
+        expect(writes).toEqual([]);
+        await click(ctx, '[data-ask-action="confirm-memory"]');
+        expect(writes).toMatchObject([{ topic: "预算", replace: { id: "old", revision: 7 } }]);
+        expect(input.disabled).toBe(true);
+        expect(form.querySelector("textarea")?.disabled).toBe(true);
+        await ctx.actFlush(() => pending.resolve(okEnvelopeResponse({ id: "new" })));
+        expect(input.value).toBe("");
+    }));
+});
+
+test("空间设置等待保存时禁止继续修改，完成后恢复编辑", () => {
+    const pending = Promise.withResolvers<Response>();
+    const space = {
+        id: "s", name: "旅行", instruction: "说明", revision: 1, createdAt: 1, updatedAt: 1,
+        historySearch: false, toolPreference: "ask" as const, conversationCount: 0, memoryCount: 0, sourceCount: 0,
+    };
+    return withMockFetch(async (input, init) => {
+        if (init?.method === "PATCH") return pending.promise;
+        if (requestPath(input).includes("/model-defaults"))
+            return okEnvelopeResponse({ defaults: {}, models: [] });
+        return okEnvelopeResponse([]);
+    },
+        () => withMounted(async (ctx) => {
+            const { SpaceHome } = await import("./SpaceHome.tsx");
+            await ctx.render(<SpaceHome spaceId="s" state={{ userId: "u", spaces: [space], epoch: 1, loading: false, error: undefined, refresh: vi.fn() }}
+                onOpenConversation={vi.fn()} onNewConversation={vi.fn()} onClose={vi.fn()} />);
+            const details = [...ctx.host.querySelectorAll("details")].find((d) => d.textContent?.includes("空间设置"))!;
+            await ctx.actFlush(() => {
+                details.open = true;
+                details.dispatchEvent(new Event("toggle"));
+            });
+            const field = details.querySelector("textarea")!;
+            await ctx.actFlush(() => details.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+            expect(field.disabled).toBe(true);
+            expect(details.querySelector("input")?.disabled).toBe(true);
+            await ctx.actFlush(() => pending.resolve(okEnvelopeResponse({ ...space, revision: 2 })));
+            expect(field.disabled).toBe(false);
+        }));
 });
 
 test("account notifications drop old events, reset on gaps and reconnect, disconnect on dispose", () =>
@@ -327,7 +393,7 @@ test("home search stays inside the chosen space and opens the exact message with
 test("来源撤权后空间决定、记忆及纠正草稿同步失效", async () => {
     let locked = false;
     await withMockFetch(async (input) => {
-        const path = String(input);
+        const path = requestPath(input);
         if (!locked && path.endsWith("/decisions"))
             return okEnvelopeResponse([{ id: "d", topic: "决定", content: "私有决定" }]);
         if (!locked && path.endsWith("/memories"))

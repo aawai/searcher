@@ -246,14 +246,12 @@ function TemplateEditor({
         ["目标语言", "中文"],
         ["对比维度", "共同点、差异和适用条件"],
     ]));
-    // The workbench textarea is the single editable source for the prompt.
-    const parameters = keys.filter((key) => key !== "内容" && key !== "画面描述");
-    const values = new Map(fields).set("内容", input).set("画面描述", input);
+    // Only one variable can use the workbench draft; a custom snippet may use both.
+    const primary = keys.includes("内容") ? "内容" : keys.find((key) => key === "画面描述");
+    const parameters = keys.filter((key) => key !== primary);
+    const values = primary ? new Map(fields).set(primary, input) : fields;
     const result = fillTemplate(template.body, values);
-    const draft =
-        parameters.length !== keys.length
-            ? result
-            : [result, input].filter(Boolean).join("\n");
+    const draft = primary ? result : [result, input].filter(Boolean).join("\n");
     return (
         <div className={column}>
             <strong className="break-all">/{template.name}</strong>

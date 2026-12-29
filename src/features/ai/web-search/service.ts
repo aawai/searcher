@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import { eq } from "drizzle-orm";
 import type { DatabaseStore, SearchDatabase } from "../../../db/database.ts";
 import { aiWebSearchConfigs } from "../../../db/ai-schema.ts";
@@ -320,8 +321,36 @@ export class AiWebSearchService {
         return await this.getAdminConfig();
     }
 
-    async resolveActiveExternalConfig(): Promise<ResolvedExternalWebSearchConfig | null> {
+    async resolveActiveExternalConfig() {
+        return this.#resolveExternal(await this.#readSystemRow());
+    }
+
+    async externalSnapshot() {
         const row = await this.#readSystemRow();
+        const config = await this.#resolveExternal(row);
+        if (!config) return null;
+        // Compare the row captured before asynchronous key decryption. An
+        // in-place replacement can have the same millisecond timestamp.
+        return {
+            config,
+            current: (db: DatabaseSync) => {
+                if (!row)
+                    return process.env.SEARXNG_URL?.trim() === config.baseUrl &&
+                        !db.prepare("SELECT 1 FROM ai_web_search_configs WHERE id=?")
+                            .get(SYSTEM_CONFIG_ID);
+                return !!db.prepare(
+                    `SELECT 1 FROM ai_web_search_configs WHERE id=? AND enabled=1
+                       AND updated_at=? AND provider_type=? AND base_url IS ?
+                       AND encrypted_api_key IS ? AND extra_config_json IS ? AND prefer_native=?`,
+                ).get(SYSTEM_CONFIG_ID, row.updatedAt, row.providerType, row.baseUrl,
+                    row.encryptedApiKey, row.extraConfigJson, Number(row.preferNative));
+            },
+        };
+    }
+
+    async #resolveExternal(
+        row: typeof aiWebSearchConfigs.$inferSelect | null,
+    ): Promise<ResolvedExternalWebSearchConfig | null> {
         if (row) {
             if (!row.enabled) {
                 return null;

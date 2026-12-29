@@ -297,3 +297,12 @@ test("放大镜触发与菜单相同的完整搜索入口", async () => {
         expect(open).toHaveBeenCalledOnce();
     });
 });
+
+test.each(["markdown", "json"] as const)("%s 分支导出按持久化摘录脱敏", async (format) => {
+    const output = await prepareBranchExport(sampleConversation, [
+        { ...sampleMessages[0], content: "敏感原文", projection: "公开问题" },
+        { ...sampleMessages[0], id: "answer", role: "assistant", parentMessageId: "m-1", content: "敏感回答", projection: "" },
+    ], "answer", format);
+    expect(output).not.toContain("敏感");
+    expect(output).toContain("公开问题");
+});

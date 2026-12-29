@@ -1063,3 +1063,54 @@ test("仅用选定版本做本地资料研究：改计划须重新同意，回�
         },
     );
 });
+
+test("会话地图跳到早期区段后，跳到最新跨过未载入区段且不更改续写位置", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using harness = await openE2eHarness();
+    const user = await seedAiSessionUser(harness.app, "ai_long_reader", { plainAppearance: true });
+    const tail = "FINAL-REPLY-382";
+    const store = harness.app.store;
+    await store.nativeTransaction((db) => {
+        const insert = db.prepare(
+            "INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,created_at) VALUES(?,?,?,?,?,?)",
+        );
+        let parent: string | null = null;
+        for (let i = 0; i < 120; i++) {
+            const id = "earlier-" + i;
+            insert.run(id, user.conversationId, parent, i % 2 ? "assistant" : "user", "MARK-" + i, i + 1);
+            parent = id;
+        }
+        db.prepare("UPDATE ai_messages SET parent_message_id=? WHERE id=?").run(parent, user.userMessageId);
+        db.prepare("UPDATE ai_messages SET content=? WHERE id=?").run(tail, user.assistantMessageId);
+    });
+    const state = () => store.nativeTransaction((db) => db.prepare(
+        "SELECT active_leaf_message_id,branch_revision FROM ai_conversations WHERE id=?",
+    ).get(user.conversationId));
+    const before = await state();
+    const { page } = await harness.newPage({
+        viewport: { width: 390, height: 844 }, reducedMotion: "reduce",
+        storageState: await harness.sessionOf(user),
+    });
+    const last = page.locator('[data-message-id="' + user.assistantMessageId + '"]');
+    await runE2eStep("navigate the map to a disconnected earlier window", async () => {
+        await page.goto(harness.origin + "/ask/" + user.conversationId);
+        await last.waitFor();
+        await page.locator(".ask-header__map-trigger").click();
+        await page.locator('[data-turn-id="earlier-0"]').click();
+        await page.locator('[data-message-id="earlier-0"]').waitFor();
+        await last.waitFor({ state: "detached" });
+    });
+    await runE2eStep("jump to the actual final answer without moving the continuation", async () => {
+        await page.locator(".ask-jump-latest").click();
+        await last.waitFor();
+        await page.waitForFunction((id) => {
+            const el = document.querySelector('[data-message-id="' + id + '"]');
+            const box = el?.getBoundingClientRect();
+            const composer = document.querySelector(".ask-composer__textarea");
+            return box && composer && box.top > 0 && box.top < composer.getBoundingClientRect().top;
+        }, user.assistantMessageId);
+        expect(await last.textContent()).toContain(tail);
+        expect(await state()).toEqual(before);
+        await shot(page, "map-latest");
+    });
+});

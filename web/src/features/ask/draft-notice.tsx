@@ -74,6 +74,7 @@ export function DraftNotice({ draft: d }: { draft: Draft }) {
                             type="button"
                             onClick={() => d.choose(r)}
                         >
+                            {d.orphanedSpace(r) && "空间不可用，改为独立对话 · "}
                             {preview(r)}
                         </button>
                     ))}

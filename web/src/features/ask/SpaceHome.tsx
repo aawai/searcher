@@ -256,6 +256,7 @@ function SpaceView({
                                     <Input
                                         required
                                         maxLength={100}
+                                        disabled={busy}
                                         value={draft.name}
                                         onValueChange={(value) =>
                                             setDraft({
@@ -270,6 +271,7 @@ function SpaceView({
                                     <Textarea
                                         rows={4}
                                         maxLength={8000}
+                                        disabled={busy}
                                         value={draft.instruction}
                                         onValueChange={(value) =>
                                             setDraft({
@@ -282,6 +284,7 @@ function SpaceView({
                                 <label className="ask-space-line">
                                     允许检索同空间其他对话
                                     <Switch
+                                        disabled={busy}
                                         checked={draft.historySearch}
                                         onCheckedChange={(checked) =>
                                             setDraft({
@@ -294,6 +297,7 @@ function SpaceView({
                                 <label className="ask-space-line">
                                     禁止使用工具
                                     <Switch
+                                        disabled={busy}
                                         checked={draft.toolPreference === "off"}
                                         onCheckedChange={(checked) =>
                                             setDraft({
@@ -311,6 +315,7 @@ function SpaceView({
                                 {space && space.revision !== draft.revision && (
                                     <Button
                                         type="button"
+                                        disabled={busy}
                                         onClick={() => setDraft(space)}
                                     >
                                         设置已变更，载入新版

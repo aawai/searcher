@@ -284,9 +284,12 @@ interface EditorRequest {
     truncated?: boolean;
     isFollowUp?: boolean;
     rawInstruction: string;
+    customDraft?: string;
+    retryTurn?: number;
 }
 
 interface LastRunMeta {
+    turn: number;
     assistantMessageId?: string;
     instruction: string;
     kind: EditorAiPresetKind;
@@ -530,6 +533,7 @@ export function EditorAiAssistPanel({
             abortRef.current = controller;
             const run: LastRunMeta = {
                 instruction: params.rawInstruction,
+                turn: params.retryTurn ?? (params.isFollowUp ? turnCount + 1 : 1),
                 kind: params.kind,
                 isFollowUp: Boolean(params.isFollowUp),
             };
@@ -546,7 +550,9 @@ export function EditorAiAssistPanel({
                 setTruncatedNotice(params.truncated);
             }
 
-            setCustomInstruction("");
+            if (params.customDraft !== undefined) {
+                setCustomInstruction((value) => value === params.customDraft ? "" : value);
+            }
             let statusResult: "ok" | "error" = "ok";
 
             try {
@@ -708,11 +714,7 @@ export function EditorAiAssistPanel({
                 }
 
                 if (statusResult === "ok" && !controller.signal.aborted) {
-                    if (!params.regenerateMessageId) {
-                        setTurnCount((prev) =>
-                            params.isFollowUp ? prev + 1 : 1,
-                        );
-                    }
+                    setTurnCount(run.turn);
                 }
             } catch (err: unknown) {
                 statusResult = "error";
@@ -729,7 +731,7 @@ export function EditorAiAssistPanel({
             }
             return statusResult;
         },
-        [activeModel, invalidateRequest, cleanupTempConversation],
+        [activeModel, invalidateRequest, cleanupTempConversation, turnCount],
     );
 
     const runPreset = useCallback(
@@ -788,6 +790,7 @@ export function EditorAiAssistPanel({
                     conversationId: existingConvId,
                     isFollowUp: true,
                     rawInstruction: trimmed,
+                    customDraft: instruction,
                 });
                 return;
             }
@@ -802,6 +805,7 @@ export function EditorAiAssistPanel({
                 kind: nextKind,
                 truncated: built.truncated,
                 rawInstruction: trimmed,
+                customDraft: instruction,
             });
         },
         [
@@ -826,6 +830,7 @@ export function EditorAiAssistPanel({
                 kind: lastRun.kind,
                 conversationId: convId,
                 regenerateMessageId: msgId,
+                retryTurn: lastRun.turn,
                 isFollowUp: lastRun.isFollowUp,
                 rawInstruction: lastRun.instruction,
             });

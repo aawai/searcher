@@ -355,9 +355,14 @@ async function migrateAiBlobs(
                 continue;
             }
             if (row.state === "ready" && !inline) continue;
-            const ref = row.storageRef ?? await stageAiFile(store, blobs, crypto.randomUUID(), bytes);
+            // Pre-upgrade files may also be referenced by another database.
+            // Copy rather than move; only the new private path can be retired.
+            const stage = !row.storageRef || row.state === "legacy"
+                ? await stageAiFile(store, blobs, crypto.randomUUID(), bytes)
+                : null;
+            const ref = stage?.ref ?? row.storageRef!;
             try {
-                if (!row.storageRef) {
+                if (stage) {
                     const stored = await blobs.readBytes(ref);
                     if (!stored || (await computeSha256Hex(stored)) !== sha256)
                         throw new Error(`Blob migration verification failed: SHA-256 mismatch for ai_blob:${row.id}`);
@@ -366,7 +371,7 @@ async function migrateAiBlobs(
                     const result = db.prepare(
                         "UPDATE ai_blobs SET storage_ref=?,sha256=?,size=?,data=NULL,state='ready' WHERE id=? AND version=? AND state=?",
                     ).run(ref, sha256, bytes.length, row.id, row.version, row.state);
-                    if (result.changes && !row.storageRef) claimAiFile(db, ref);
+                    if (result.changes && stage) claimAiFile(db, ref);
                     return result.changes;
                 });
                 if (!updated) {
@@ -378,8 +383,10 @@ async function migrateAiBlobs(
                     freedBytes += Buffer.byteLength(row.data);
                 }
             } catch (error) {
-                if (!row.storageRef) await blobs.remove(ref).catch(() => {});
+                if (stage) await blobs.remove(ref).catch(() => {});
                 throw error;
+            } finally {
+                stage?.release();
             }
         }
         if (rows.length < batchSize) break;

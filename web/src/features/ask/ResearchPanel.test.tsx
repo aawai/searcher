@@ -2,6 +2,7 @@ import { test, expect } from "vitest";
 import {
     flushMicrotasks,
     okEnvelopeResponse,
+    requestPath,
     withMockFetch,
 } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
@@ -39,7 +40,7 @@ test("研究范围变更必须重新确认；全网无通道时禁止提交", as
     const sent: string[] = [];
     await withMockFetch(
         async (input, init) => {
-            const url = String(input);
+            const url = requestPath(input);
             if (init?.method === "POST") sent.push(url);
             return okEnvelopeResponse(
                 url.endsWith("/channel") ? { search: null } : [],
@@ -122,10 +123,11 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
     const save = Promise.withResolvers<Response>();
     const start = Promise.withResolvers<Response>();
     let authorized = true;
+    let available = true;
     let submitted = false;
     const opened: string[] = [];
     await withMockFetch(async (input) => {
-        const url = String(input);
+        const url = requestPath(input);
         if (url.endsWith("/save")) return save.promise;
         if (url === "/api/ai/tasks") {
             submitted = true;
@@ -135,8 +137,9 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         if (url.includes("/history/")) return okEnvelopeResponse(authorized
             ? [{ taskId: "A", createdAt: 1 }, { taskId: "B", createdAt: 2 }] : []);
         if (url.endsWith("/channel")) return okEnvelopeResponse({ search: null });
+        if (!available) return new Response(null, { status: 404 });
         return okEnvelopeResponse({
-            request: { plan: "研究", sources: [], pages: [], spaceId: "s" },
+            request: { plan: "研究", sources: [{ sourceId: "s1", versionId: "v1", revision: 1 }], pages: [], spaceId: "s" },
             task: { status: "succeeded", attempts: [], budget: { maxCalls: 2 } },
             evidence: [{ key: "1", title: "来源", text: "摘录-" + url.at(-1) }],
             gaps: [], finished: true,
@@ -147,7 +150,12 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         const render = (spaceId: string | null) => ctx.render(
             <EscapeLayerProvider>
                 <ResearchPanel conversation={{ id: "c", userId: "u", title: "研究", historyEnabled: true,
-                    spaceId, createdAt: 1, updatedAt: 1 }} spaceId={spaceId} models={models} sources={[]}
+                    spaceId, createdAt: 1, updatedAt: 1 }} spaceId={spaceId} models={models} sources={[{
+                        sourceId: "s1", versionId: "v1", revision: 1, available, current: true,
+                        title: "资料", spaceId: "s", version: 1, kind: "text", documentId: null,
+                        documentVersion: null, generated: null, size: 1, characters: 1,
+                        chunks: 1, gaps: [], assetId: null, createdAt: 1,
+                    }]}
                     onOpen={(_, mid) => opened.push(mid)} />
             </EscapeLayerProvider>,
         );
@@ -183,6 +191,12 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         await change("B");
         start.resolve(okEnvelopeResponse({ taskId: "C" }));
         await ctx.actFlush(async () => { await start.promise; });
+        expect(ctx.document.body.textContent).toContain("摘录-B");
+        available = false;
+        await render("s");
+        expect(ctx.document.body.textContent).not.toContain("摘录-B");
+        available = true;
+        await render("s");
         expect(ctx.document.body.textContent).toContain("摘录-B");
         authorized = false;
         await render(null);

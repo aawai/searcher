@@ -103,3 +103,22 @@ test('旁支和取消不抢活动叶；可丢弃完整旁支但不删除原消�
         expect(current.messages.map(m=>m.content)).toEqual(['主问题','可见的回答','取消']);
     });
 });
+
+test("原始正文与安全投影不同或投影为空时，分段读取和导出均尊重持久值", async () => {
+    await withAiService({mock}, async ({service, store}) => {
+        const turn = (await collectChatStream(service.streamChat(user, {message:'初始问题'}))).meta!;
+        const id = turn.conversationId;
+        await store.nativeTransaction(db => {
+            const update = db.prepare('UPDATE ai_messages SET content=?,projection=? WHERE id=?');
+            update.run('敏感原文', '预算 first', turn.userMessageId);
+            update.run('敏感回答', '', turn.messageId);
+        });
+        const window = await service.getConversation(user, id, {limit:2});
+        expect(window.messages.map(m => m.projection)).toEqual(['预算 first', '']);
+        for (const format of ['markdown', 'json'] as const) {
+            const output = await service.exportConversation(user, id, format);
+            expect(output.content).toContain('预算 first');
+            expect(output.content).not.toMatch(/敏感|"projection"/);
+        }
+    });
+});

@@ -9,6 +9,7 @@ export const deviceKey = prefix + "device";
 export const draftSessions = new Set<{
     readonly accountId: string;
     hasDrafts(): boolean;
+    dropStoredKey(key: string): void;
     invalidate(): void;
 }>();
 
@@ -31,6 +32,26 @@ export function hasAccountDrafts(accountId: string) {
     } catch {
         return true;
     } // If blocked, warn rather than preventing sign-out.
+}
+// Immutable revision keys let a late logout clean up without fencing a new login.
+export function captureDraftCleanup(accountId: string) {
+    try {
+        const storage = window.localStorage;
+        const keys = draftKeys(storage, ownerPrefix(accountId) + "data:");
+        return () => {
+            try {
+                for (const key of keys) {
+                    storage.removeItem(key);
+                    for (const store of draftSessions)
+                        if (store.accountId === accountId) store.dropStoredKey(key);
+                }
+            } catch {
+                // Storage access may have been revoked during sign-out.
+            }
+        };
+    } catch {
+        return undefined;
+    }
 }
 export function clearAccountDrafts(accountId: string) {
     for (const store of draftSessions)

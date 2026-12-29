@@ -49,7 +49,7 @@ import {
     cleanupLegacyNoteDrafts,
     hasUnsyncedDocumentDrafts,
 } from "../features/documents/local-drafts.ts";
-import { clearAccountDrafts, epochKey, hasAccountDrafts } from "./session-drafts.ts";
+import { captureDraftCleanup, clearAccountDrafts, epochKey, hasAccountDrafts } from "./session-drafts.ts";
 import {
     createDocumentEventSubscriptions,
     type DocumentEventSubscriptions,
@@ -1470,9 +1470,13 @@ export function AppState({ children }: { children: ReactNode }) {
                 }
             }
             if (!session.isCurrent()) return true;
+            const cleanup = captureDraftCleanup(session.userId);
             await api("/api/auth/logout", { method: "POST" });
+            if (!session.isCurrent()) {
+                cleanup?.();
+                return true;
+            }
             clearAccountDrafts(session.userId);
-            if (!session.isCurrent()) return true;
             clearAuthCache();
             updateUser(null);
             return true;

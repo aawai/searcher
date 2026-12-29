@@ -143,16 +143,19 @@ export async function receiveOriginal(
     const nested = record(json.data);
     const task = json.task_id ?? json.taskId ?? json.job_id ?? json.jobId ??
         nested.task_id ?? nested.taskId ?? nested.job_id ?? nested.jobId;
-    const id = task ?? json.id ?? nested.id;
+    const isPending = (value: unknown) => typeof value === "string" &&
+        /^(queued|pending|accepted|submitted|running|processing|in[_ -]?progress|waiting)$/i.test(value.trim());
+    const nestedPending = nested.accepted === true || nested.queued === true ||
+        isPending(nested.status) || isPending(nested.state);
+    const id = task ?? (nestedPending ? nested.id : undefined) ?? json.id ?? nested.id;
     const receipt = typeof id === "string" || typeof id === "number"
         ? String(id).trim().slice(0, 200)
         : "";
-    const state = json.status ?? json.state ?? nested.status ?? nested.state;
-    const status = typeof state === "string" ? state.trim() : "";
     const pending = response.status === 202 || json.accepted === true || json.queued === true ||
-        nested.accepted === true || nested.queued === true ||
-        /^(queued|pending|accepted|submitted|running|processing|in[_ -]?progress|waiting)$/i.test(status) ||
-        (task != null && !/^(failed|rejected|cancelled|canceled|error)$/i.test(status));
+        nestedPending || isPending(json.status) || isPending(json.state) ||
+        (task != null && ![json.status, json.state, nested.status, nested.state].some(
+            (value) => typeof value === "string" && /^(failed|rejected|cancelled|canceled|error)$/i.test(value.trim()),
+        ));
     const upstreamId = pending && receipt ? receipt : header;
     if (upstreamId) await accepted(upstreamId);
     try {
@@ -176,6 +179,7 @@ async function decodeOriginal(
     );
     const candidates = list(json.candidates)
         .flatMap((c) => list(record(c.content).parts))
+        .filter((p) => p.thought !== true)
         .map((p) => record(p.inlineData ?? p.inline_data))
         .filter((p) => typeof p.data === "string");
     const data = list(json.data);
