@@ -340,6 +340,7 @@ test("omnibox calculator: evaluates arithmetic first for guests and signed-in us
                         notebookId: null,
                         isFavorite: false,
                         isHomeFixed: false,
+                        positionRevision: 1,
                         homeSortOrder: 0,
                         createdAt: 1,
                         updatedAt: 1,

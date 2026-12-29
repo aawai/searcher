@@ -107,22 +107,25 @@ test("Documents knowledge-graph HTTP: backlinks and outlinks resolution with own
     });
     const plan = await env.createDoc({
         title: "项目计划",
-        body: "详见 [[知识中心]] 的总体架构，代码里 `[[知识中心]]` 不算。",
+        body: `详见 [知识中心](/documents/${hub.id}) 的总体架构，代码里 \`[[知识中心]]\` 不算。`,
     });
     const deletedRef = await env.createDoc({
         title: "已删除引用",
-        body: "指向 [[知识中心]]",
+        body: `指向 [知识中心](/documents/${hub.id})`,
     });
     assertEquals((await env.deleteDoc(deletedRef)).status, 200);
-    await env.createDoc({ title: "外部笔记", body: "引用 [[知识中心]]" }, 1);
+    await env.createDoc(
+        { title: "外部笔记", body: `引用 [知识中心](/documents/${hub.id})` },
+        1,
+    );
 
     const hubGraph = await env.ok<DocumentBacklinksDto>(
         `/api/documents/${hub.id}/backlinks`,
     );
     assertEquals(hubGraph.tags, ["索引"]);
-    assertEquals(hubGraph.outlinks.map((i) => i.id), [plan.id]);
+    assertEquals(hubGraph.outlinks, []);
     assertEquals(hubGraph.backlinks.map((i) => i.id), [plan.id]);
-    assert(hubGraph.backlinks[0].snippet.includes("[[知识中心]]"));
+    assert(hubGraph.backlinks[0].snippet.includes("详见 知识中心 的总体架构"));
 
     assertEquals(
         await env.status(

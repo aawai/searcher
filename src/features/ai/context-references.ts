@@ -69,6 +69,11 @@ function readDocument(
 ): ReferenceData {
     const current = documentRow(db, userId, ref.id);
     if (
+        (ref.start !== undefined || ref.end !== undefined) &&
+        (ref.version === undefined || ref.start === undefined ||
+            ref.end === undefined || ref.start >= ref.end)
+    ) throw conflict();
+    if (
         ref.policy === "follow" &&
         (ref.start !== undefined || ref.end !== undefined) &&
         ref.version !== current.version

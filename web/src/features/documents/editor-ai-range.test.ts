@@ -21,6 +21,16 @@ const schema = new Schema({
     marks: { strong: {} },
 });
 
+test("富文本仅忽略最后一段结束后的换行，不能引用未选择的尾部", () => {
+    const doc = schema.node("doc", null, [schema.node("paragraph", null, schema.text("批准通过"))]);
+    for (const tail of ["\n", "\r\n", "\n\n"]) {
+        const body = "批准通过" + tail;
+        expect(plainParagraphRange(doc, 1, 3, body)).toEqual({ start: 0, end: 2 });
+        expect(plainParagraphRange(doc, 1, 6, body)).toBeUndefined();
+    }
+    expect(plainParagraphRange(doc, 1, 3, "批准通过\n未参与内容")).toBeUndefined();
+});
+
 test("富文本选区不能误定位到另一个纯文本段落", () => {
     const plain = schema.node("paragraph", null, schema.text("批准通过"));
     const marked = schema.node("paragraph", null, [

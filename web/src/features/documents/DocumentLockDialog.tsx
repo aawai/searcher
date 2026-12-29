@@ -23,7 +23,9 @@ import {
     FormFields,
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
-import { errorMessage } from "../../app/state.tsx";
+import { errorMessage, useAppState } from "../../app/state.tsx";
+import { useDocumentReadOnly } from "./document-readonly.ts";
+import { prepareTitleWrite } from "./document-title-write.ts";
 import {
     fetchDocumentLockStatus,
     lockDocument,
@@ -61,6 +63,8 @@ export function DocumentLockDialog({
     const [error, setError] = useState("");
     const inputRef = useRef<HTMLInputElement>(null);
 
+    const { authSession } = useAppState();
+    const readOnly = useDocumentReadOnly(authSession.userId ?? "", documentId);
     const needsTitleInput = mode === "lock" && !(currentTitle?.trim());
 
     const currentTitleRef = useRef(currentTitle);
@@ -133,7 +137,22 @@ export function DocumentLockDialog({
 
         setSubmitting(true);
         try {
+            if (needsVerifyPassword && status.autoLockPolicy === "on_leave") {
+                const accepted = await authSession.documentEvents.leaveBeforePassword(documentId);
+                if (!authSession.isCurrent()) return;
+                if (!accepted) {
+                    onOpenChange(false);
+                    return;
+                }
+            }
             if (mode === "lock") {
+                const nextTitle = needsTitleInput ? titleDraft.trim() : "";
+                const write = nextTitle
+                    ? prepareTitleWrite(authSession, documentId)
+                    : null;
+                const verify = await authSession.documentEvents.prepareLock(documentId);
+                if (!authSession.isCurrent()) return;
+                verify();
                 if (needsSetup) {
                     await setupDocumentLockPassword({
                         password,
@@ -141,22 +160,28 @@ export function DocumentLockDialog({
                         documentId,
                     });
                 }
-                const nextTitle = needsTitleInput
-                    ? (titleDraft.trim() || null)
-                    : undefined;
-                const doc = await lockDocument(documentId, {
-                    ...(needsVerifyPassword ? { password } : {}),
-                    ...(nextTitle !== undefined ? { title: nextTitle } : {}),
-                    ...(currentVersion !== undefined
-                        ? { version: currentVersion }
-                        : {}),
-                });
+                const lock = () => {
+                    const version = verify() ?? currentVersion;
+                    if (currentVersion !== undefined && version !== currentVersion)
+                        throw new Error("文档已变化，请重新确认锁定");
+                    return lockDocument(documentId, {
+                        ...(needsVerifyPassword ? { password } : {}),
+                        ...(nextTitle ? { title: nextTitle } : {}),
+                        ...(version !== undefined ? { version } : {}),
+                    });
+                };
+                const doc = write ? await write(lock) : await lock();
+                // Do not wait for SSE or a follow-up GET: the owner may close the editor now.
+                if (!authSession.isCurrent()) return;
+                authSession.documentEvents.publishRestriction(doc);
                 onCompleted(doc);
                 onOpenChange(false);
             } else {
-                const doc = await unlockDocumentPermanently(documentId, {
-                    ...(needsVerifyPassword ? { password } : {}),
-                });
+                const doc = await unlockDocumentPermanently(
+                    documentId, needsVerifyPassword ? { password } : {},
+                );
+                if (!authSession.isCurrent()) return;
+                authSession.documentEvents.publishUnlock(doc);
                 onCompleted(doc);
                 onOpenChange(false);
             }
@@ -211,7 +236,11 @@ export function DocumentLockDialog({
                                         onChange={(e) =>
                                             setTitleDraft(e.target.value)}
                                         placeholder="未填写则显示「无标题文档」"
-                                        disabled={submitting || loadingStatus}
+                                        disabled={
+                                            submitting ||
+                                            loadingStatus ||
+                                            readOnly
+                                        }
                                         data-doc-lock-input="title"
                                     />
                                 </FormField>

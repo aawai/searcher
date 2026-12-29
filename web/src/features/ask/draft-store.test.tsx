@@ -10,7 +10,7 @@ import { test, expect, vi } from "vitest";
 import { withDom } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
 import { needsConfirmation } from "./leave-loss.ts";
-import { DraftStore, type DraftScope } from "./draft-store.ts";
+import { DraftStore, safeReferences, type DraftScope } from "./draft-store.ts";
 import { useConversationDraft } from "./useConversationDraft.ts";
 import {
     selectedAnswer,
@@ -191,6 +191,18 @@ test("logout fences another window writing during the data sweep", async () => {
             spy.mockRestore();
         }
     });
+});
+
+test("a broken document range cannot be restored as full-document access", () => {
+    const selected = { type: "document" as const, id: "doc", version: 2, start: 0, end: 7100 };
+    const note = { ...selected, snippet: "private", displayTitle: "private" };
+    expect(safeReferences([
+        note,
+        { ...selected, version: undefined },
+        { ...selected, start: undefined },
+        { ...selected, end: undefined },
+        { ...selected, start: 7100 },
+    ])).toEqual([selected]);
 });
 
 test("only whitelisted identifiers survive a restart, never attachment payloads, quoted content, temporary text or credentials", async () => {

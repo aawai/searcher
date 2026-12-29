@@ -26,7 +26,8 @@ import {
 import { isTaskActive } from "@shared/ai/tasks.ts";
 import { api, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
-import { errorMessage } from "../../app/state.tsx";
+import { errorMessage, useOptionalAppState } from "../../app/state.tsx";
+import { validDocumentRange } from "./draft-store.ts";
 import { routes } from "../../app/routes.ts";
 import type { PageHost } from "../../app/page-host.tsx";
 import type { WorkbenchDraft } from "../omnibox/workbench.ts";
@@ -76,6 +77,7 @@ interface Options {
 const emptyMessages: ConversationFullData["messages"] = [];
 export function useAskSession(options: Options) {
     const can = useAiAccess();
+    const authSession = useOptionalAppState()?.authSession;
     const {
         data,
         setData,
@@ -290,7 +292,12 @@ export function useAskSession(options: Options) {
                 : (spaces.error ?? "空间不可用，请移出或重新选择。")
             : policy.error;
     const restricted = (selection?: ContextSelection) =>
-        spaceId && !can("spaces", "send")
+        authSession && !authSession.isCurrent()
+            ? "重新登录后才能发送。"
+            : selection?.references?.some((ref) =>
+                ref.type === "document" && !validDocumentRange(ref))
+              ? "文档选区已失效，请重新选择。"
+              : spaceId && !can("spaces", "send")
             ? "空间外发已暂停，可查看历史或新建独立对话。"
             : (selection?.sources?.length ||
                     selection?.references?.some(
@@ -337,6 +344,7 @@ export function useAskSession(options: Options) {
                 ? "请移除或重新选择失效引用。"
                 : null);
     const delivery = useAskDelivery({
+        accountId,
         conversation,
         messages,
         model,

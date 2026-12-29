@@ -1,4 +1,6 @@
-import { createRandomId } from "../../lib/random-id.ts";
+import { captureDocumentWrite, hasPendingDocumentWrite, READ_ONLY_MESSAGE, runDocumentWrite, useDocumentReadOnly } from "../documents/document-readonly.ts";
+import { getLocal } from "../../lib/local.ts";
+import { documentDraftEpoch, isDocumentDirty, withDraftGuard } from "../documents/local-drafts.ts";
 import { appendToNoteMarkdown } from "@shared/ai/artifacts.ts";
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -24,7 +26,8 @@ import {
     buildNoteMarkdown,
     deriveSuggestedNoteTitle,
     formatSaveToNoteError,
-    saveAnswer,
+    useArtifactSave,
+    useArtifactSession,
     type SaveToNoteMode,
 } from "./save-to-note.ts";
 import { useAiAccess } from "./ai-access.tsx";
@@ -56,7 +59,11 @@ export interface SaveToNoteDialogProps {
 export function SaveToNoteDialog(props: SaveToNoteDialogProps) {
     const [opened, setOpened] = useState(props.open);
     if (props.open && !opened) setOpened(true);
-    return opened ? <SaveEditor key={props.messageId} {...props} /> : null;
+    const session = useArtifactSession();
+    return opened && session !== null ? (
+        <SaveEditor key={JSON.stringify([session?.generation, session?.userId, props.messageId])}
+            {...props} session={session} />
+    ) : null;
 }
 
 function SaveEditor({
@@ -69,7 +76,10 @@ function SaveEditor({
     sources,
     suggestedTitle,
     onOpenDocument,
-}: SaveToNoteDialogProps) {
+    session,
+}: SaveToNoteDialogProps & { session: Exclude<ReturnType<typeof useArtifactSession>, null> }) {
+    const expectedUserId = session?.userId ?? undefined;
+    const { attempt, saveAnswer, checkReceipt, matchesAttempt, forget } = useArtifactSave(session, messageId, "answer");
     const can = useAiAccess();
     const writable = can("artifacts", "write");
     const canRewrite = can("artifacts", "send") && can("chat", "send");
@@ -83,20 +93,23 @@ function SaveEditor({
     const title =
         customTitle ??
         (open ? deriveSuggestedNoteTitle(initial, suggestedTitle) : "");
-    const [mode, setMode] = useState<SaveToNoteMode>("create");
+    const [mode, setMode] = useState<SaveToNoteMode>(attempt?.target.mode ?? "create");
     const [target, setTarget] = useState<DocumentDto>();
-    const [targetId, setTargetId] = useState("");
+    const [targetId, setTargetId] = useState(attempt && attempt.target.mode !== "create" ? attempt.target.documentId : "");
     const [targetEpoch, setTargetEpoch] = useState(0);
     const [refresh, setRefresh] = useState(0);
-    const [replaceSelection, setReplaceSelection] = useState(false);
+    const [replaceSelection, setReplaceSelection] = useState(!!attempt?.selectionFingerprint);
     const [view, setView] = useState<"edit" | "preview" | "diff">("edit");
     const [saved, setSaved] = useState<ArtifactReceipt>();
+    const [checked, setChecked] = useState<ArtifactReceipt>();
     const [conflict, setConflict] = useState(false);
     const [saving, setBusy] = useState(false);
     const [loadingTarget, setLoadingTarget] = useState(false);
     const busy = saving || loadingTarget;
     const [error, setError] = useState("");
-    const [undoDraft, setUndoDraft] = useState<string>();
+    const [mixed, setMixed] = useState(false);
+    const [undoDraft, setUndoDraft] = useState<{ body: string; mixed: boolean }>();
+    const targetGeneration = useRef(0);
     const [selection, setSelection] = useState<{
         start: number;
         end: number;
@@ -118,11 +131,8 @@ function SaveEditor({
     const restoreScroll = useCallback((node: HTMLDivElement | null) => {
         if (node) node.scrollTop = scroll.current;
     }, []);
-    const request = useRef<{
-        requestId: string;
-        markdown: string;
-        destination: string;
-    } | null>(null);
+    const readOnly = useDocumentReadOnly(expectedUserId ?? "", saved?.documentId ?? (mode === "create" ? "" : targetId));
+    const current = useCallback(() => !session || session.isCurrent(), [session]);
     const blocked =
         !messageId ||
         (context?.mode === "strict" && context.verification !== "verified");
@@ -150,6 +160,9 @@ function SaveEditor({
         anchored.end <= target.body.length
             ? { start: anchored.start, end: anchored.end }
             : undefined;
+    const reconciling = attempt && attempt.target.mode !== "create" && target &&
+        attempt.target.mode === mode && attempt.target.documentId === target.id &&
+        target.version > attempt.target.expectedVersion;
     const useRange = mode === "replace" && replaceSelection;
     const selectedUpdate =
         useRange && exactSelection
@@ -168,8 +181,10 @@ function SaveEditor({
             open && view === "diff" ? computeTextDiff(original, updated) : [],
         [open, view, original, updated],
     );
-    function edit(next: string) {
-        setDraft(next.replace(/\r\n?/g, "\n"));
+    function edit(next: string, manual = mixed) {
+        const normalized = next.replace(/\r\n?/g, "\n");
+        setMixed(manual && normalized !== initial);
+        setDraft(normalized);
         setRewrite(false);
         setSelection(undefined);
     }
@@ -189,6 +204,7 @@ function SaveEditor({
     }
     function clearRevokedTarget(err: unknown) {
         if (err instanceof ApiError && [401, 403, 404, 423].includes(err.code)) {
+            targetGeneration.current++;
             setTargetEpoch((n) => n + 1);
             setTarget(undefined);
             setTargetId("");
@@ -203,10 +219,10 @@ function SaveEditor({
         const { signal } = controller;
         setLoadingTarget(true);
         setError("");
-        api<DocumentDto>("/api/documents/" + encodeURIComponent(targetId), { signal })
+        api<DocumentDto>("/api/documents/" + encodeURIComponent(targetId), { signal, expectedUserId })
             .then((latest) => {
-                if (signal.aborted) return;
-                if (latest.isLocked || latest.kind !== "doc") {
+                if (signal.aborted || !current()) return;
+                if (latest.isLocked || latest.locked || latest.kind !== "doc") {
                     setTargetEpoch((n) => n + 1);
                     throw new Error("此文档无法写入");
                 }
@@ -215,7 +231,7 @@ function SaveEditor({
                 setConflict(false);
             })
             .catch((err) => {
-                if (signal.aborted) return;
+                if (signal.aborted || !current()) return;
                 clearRevokedTarget(err);
                 setTargetId("");
                 setView("edit");
@@ -225,56 +241,88 @@ function SaveEditor({
                 if (!signal.aborted) setLoadingTarget(false);
             });
         return () => controller.abort();
-    }, [open, writable, mode, targetId, refresh]);
+    }, [open, writable, mode, targetId, refresh, expectedUserId, current]);
+    useLayoutEffect(() => {
+        return () => { targetGeneration.current++; };
+    }, [open, session, targetId, writable, mode]);
+    useLayoutEffect(() => {
+        const events = session?.documentEvents;
+        if (!open || !events) return;
+        function invalidate(id?: string) {
+            setTargetEpoch((n) => n + 1);
+            if (id && id !== targetId && id !== saved?.documentId) return;
+            targetGeneration.current++;
+            setTargetId("");
+            setTarget(undefined);
+            setView("edit");
+        }
+        const unlock = events.subscribeLock(({ documentId }) => invalidate(documentId));
+        const unsubscribe = events.subscribeAll(({ documentId, restricted }) => {
+            if (restricted) invalidate(documentId);
+        });
+        return () => { unlock(); unsubscribe(); };
+    }, [open, session, targetId, saved?.documentId]);
+    function submission() {
+        const destination: ArtifactWrite["target"] = mode === "create" ? { mode, title } : {
+            mode, documentId: target!.id, expectedVersion: target!.version,
+        };
+        return {
+            body: writing, target: destination,
+            source: mixed ? "mixed" as const : undefined,
+            selectionDraft: useRange ? body + markdown.slice(body.trimEnd().length) : undefined,
+        };
+    }
+    async function reconcile() {
+        if (!attempt || busy || !current()) return;
+        setRewrite(false);
+        setBusy(true);
+        setError("");
+        try {
+            const receipt = await checkReceipt();
+            if (!current()) return;
+            setChecked(receipt);
+            const unchanged = (mode === "create" || target) && matchesAttempt(submission());
+            if (!unchanged && (draft !== undefined || customTitle !== undefined || mode !== attempt.target.mode ||
+                (mode !== "create" && targetId !== receipt.documentId))) {
+                setView("edit");
+                return;
+            }
+            setSaved(receipt);
+        } catch (err) {
+            if (!current()) return;
+            clearRevokedTarget(err);
+            setError(formatSaveToNoteError(err, mode));
+        } finally {
+            setBusy(false);
+        }
+    }
     async function submit() {
         if (
             !writable ||
+            !current() ||
+            readOnly ||
             busy ||
             blocked ||
             !body.trim() ||
             (mode !== "create" && (!target || conflict)) ||
-            (useRange && !exactSelection)
+            (useRange && !exactSelection && !reconciling)
         )
             return;
-        const destination: ArtifactWrite["target"] =
-            mode === "create"
-                ? { mode, title }
-                : {
-                      mode,
-                      documentId: target!.id,
-                      expectedVersion: target!.version,
-                  };
-        // Retain the retry identity, never the original document in a range write.
-        const identity = JSON.stringify([
-            destination,
-            useRange && exactSelection,
-            useRange && body.length,
-        ]);
-        if (
-            request.current?.markdown !== markdown ||
-            request.current.destination !== identity
-        ) {
-            request.current = {
-                requestId: createRandomId(),
-                markdown,
-                destination: identity,
-            };
-        }
+        setRewrite(false);
+        setChecked(undefined);
         setBusy(true);
         setError("");
         try {
-            setSaved(await saveAnswer({
-                requestId: request.current.requestId,
-                messageId,
-                body: writing,
-                target: destination,
-            }));
+            const receipt = await saveAnswer(submission());
+            if (current()) setSaved(receipt);
         } catch (err) {
+            if (!current()) return;
             clearRevokedTarget(err);
             setError(formatSaveToNoteError(err, mode));
             if (
                 err instanceof ApiError &&
                 err.code === 409 &&
+                !err.message.includes("本次提交") &&
                 mode !== "create"
             )
                 setConflict(true);
@@ -283,31 +331,46 @@ function SaveEditor({
         }
     }
     async function undo() {
-        if (!saved || busy) return;
+        if (!saved || busy || !current() || !writable || readOnly) return;
         setBusy(true);
         setError("");
         try {
-            const path =
-                "/api/documents/" + encodeURIComponent(saved.documentId);
-            if (mode === "create") {
-                await api(path + "?version=" + saved.version, {
-                    method: "DELETE",
+            const id = saved.documentId;
+            const generation = targetGeneration.current;
+            const send = () => mode === "create"
+                ? api<void>("/api/documents/" + encodeURIComponent(id) + "?version=" + saved.version, {
+                    method: "DELETE", expectedUserId, signal: AbortSignal.timeout(30_000),
+                })
+                : api<DocumentDto>("/api/ai/artifacts/undo", {
+                    ...json("POST", { receiptId: saved.receiptId, expectedVersion: saved.version }),
+                    expectedUserId, signal: AbortSignal.timeout(30_000),
                 });
-                setView("edit");
-            } else {
-                const doc = await api<DocumentDto>(
-                    "/api/ai/artifacts/undo",
-                    json("POST", {
-                        receiptId: saved.receiptId,
-                        expectedVersion: saved.version,
-                    }),
-                );
-                setTarget(doc);
-                setView("diff");
+            async function guardedUndo(userId: string) {
+                const writableNow = captureDocumentWrite(userId, id);
+                const epoch = documentDraftEpoch(userId, id);
+                if (isDocumentDirty(userId, id) || hasPendingDocumentWrite(userId, id))
+                    throw new Error("请先保存目标文档的本机修改");
+                return withDraftGuard(userId, id, async () => {
+                    if (await getLocal(`text:document:draft:${userId}:${id}`) ||
+                        epoch !== documentDraftEpoch(userId, id) || isDocumentDirty(userId, id) ||
+                        hasPendingDocumentWrite(userId, id))
+                        throw new Error("请先保存目标文档的本机修改");
+                    if (!current() || generation !== targetGeneration.current)
+                        throw new Error("文档状态已变化，请重新核对。");
+                    if (!writableNow()) throw new Error(READ_ONLY_MESSAGE);
+                    return runDocumentWrite<DocumentDto | void>(userId, id, send);
+                }, mode === "create");
             }
+            const doc = await (expectedUserId ? guardedUndo(expectedUserId) : send());
+            if (!current()) return;
+            const visible = !!doc && mode !== "create" && targetId === id && doc.id === id &&
+                generation === targetGeneration.current && !doc.isLocked && !doc.locked;
+            if (visible) setTarget(doc);
+            setView(visible ? "diff" : "edit");
             setSaved(undefined);
-            request.current = null;
+            setChecked(undefined);
         } catch (err) {
+            if (!current()) return;
             clearRevokedTarget(err);
             setError(
                 err instanceof ApiError && err.code === 409
@@ -325,7 +388,9 @@ function SaveEditor({
         onOpenChange(false);
     }
     function discard() {
+        setChecked(undefined);
         setDraft(undefined);
+        setMixed(false);
         setUndoDraft(undefined);
         setCustomTitle(undefined);
         setTarget(undefined);
@@ -337,7 +402,7 @@ function SaveEditor({
         setSaved(undefined);
         setMode("create");
         setView("edit");
-        request.current = null;
+        void forget();
         scroll.current = 0;
         cursor.current = { start: 0, end: 0, scroll: 0 };
         close();
@@ -361,18 +426,18 @@ function SaveEditor({
                             className="ask-save-note-dialog__success rounded p-3"
                             role="status"
                         >
-                            {mode === "create"
+                            {checked ? "已核对上次提交" : mode === "create"
                                 ? "已存为新文档"
                                 : mode === "append"
                                   ? "已追加到文档"
                                   : "已更新文档"}{" "}
-                            · {mode === "create" ? title : target?.displayTitle}{" "}
+                            {!checked && <>· {mode === "create" ? title : target?.displayTitle}{" "}</>}
                             · v{saved.version}
                         </div>
-                        {error && <p role="alert">{error}</p>}
+                        {(error || readOnly) && <p role="alert">{readOnly ? READ_ONLY_MESSAGE : error}</p>}
                         <DialogFooter>
                             <Button
-                                disabled={busy}
+                                disabled={busy || readOnly || !writable}
                                 variant="outline"
                                 data-ask-action="undo-document"
                                 onClick={() => void undo()}
@@ -391,6 +456,7 @@ function SaveEditor({
                             <Button
                                 disabled={busy}
                                 onClick={() => {
+                                    if (!current()) return;
                                     discard();
                                     onOpenDocument(saved.documentId);
                                 }}
@@ -426,6 +492,7 @@ function SaveEditor({
                                             <LinkedDocuments
                                                 messageId={messageId}
                                                 onOpenDocument={(id) => {
+                                                    if (!current()) return;
                                                     close();
                                                     onOpenDocument(id);
                                                 }}
@@ -600,7 +667,7 @@ function SaveEditor({
                                         }}
                                         onValueChange={(value) => {
                                             setUndoDraft(undefined);
-                                            edit(value);
+                                            edit(value, true);
                                         }}
                                     />
                                     <div className="flex flex-wrap gap-2">
@@ -623,9 +690,10 @@ function SaveEditor({
                                         )}
                                         {undoDraft !== undefined && (
                                             <Button
+                                                disabled={busy}
                                                 variant="ghost"
                                                 onClick={() => {
-                                                    edit(undoDraft);
+                                                    edit(undoDraft.body, undoDraft.mixed);
                                                     setUndoDraft(undefined);
                                                 }}
                                             >
@@ -637,7 +705,7 @@ function SaveEditor({
                                                 disabled={busy}
                                                 variant="ghost"
                                                 onClick={() => {
-                                                    setUndoDraft(body);
+                                                    setUndoDraft({ body, mixed });
                                                     edit(initial);
                                                 }}
                                             >
@@ -684,7 +752,7 @@ function SaveEditor({
                                                     onReplaceSelection={(
                                                         value,
                                                     ) => {
-                                                        setUndoDraft(body);
+                                                        setUndoDraft({ body, mixed });
                                                         edit(
                                                             body.slice(
                                                                 0,
@@ -697,7 +765,7 @@ function SaveEditor({
                                                         );
                                                     }}
                                                     onAppendToEnd={(value) => {
-                                                        setUndoDraft(body);
+                                                        setUndoDraft({ body, mixed });
                                                         edit(
                                                             appendToNoteMarkdown(
                                                                 body,
@@ -750,12 +818,20 @@ function SaveEditor({
                                 </div>
                             )}
                         </div>
-                        {(blocked || error) && (
+                        {checked && (
+                            <p role="status">已核对上次提交（v{checked.version}）。当前草稿未提交，可继续编辑。</p>
+                        )}
+                        {attempt && (
+                            <p role="status">{reconciling
+                                ? "目标版本已变化。仅核对上次提交，不会写入当前草稿。"
+                                : "保存结果待核实。请核对上次提交，或先检查已关联的文档。"}放弃核对不会撤销已完成的写入。</p>
+                        )}
+                        {(blocked || error || readOnly) && (
                             <span
                                 role="alert"
                                 className="ask-save-note-dialog__error rounded p-2"
                             >
-                                {blocked ? "回答尚未核验，无法写入。" : error}
+                                {blocked ? "回答尚未核验，无法写入。" : readOnly ? READ_ONLY_MESSAGE : error}
                             </span>
                         )}
                         <DialogFooter>
@@ -766,7 +842,7 @@ function SaveEditor({
                                     data-ask-action="discard-document"
                                     onClick={discard}
                                 >
-                                    拒绝
+                                    {attempt ? "放弃核对并丢弃草稿" : "拒绝"}
                                 </Button>
                             )}
                             <Button
@@ -776,16 +852,22 @@ function SaveEditor({
                             >
                                 返回对话
                             </Button>
-                            {writable && (
+                            {attempt && (
+                                <Button variant="outline" disabled={busy} onClick={() => void reconcile()}>
+                                    核对上次提交
+                                </Button>
+                            )}
+                            {writable && !reconciling && (
                                 <Button
                                     type="submit"
                                     disabled={
                                         busy ||
+                                        readOnly ||
                                         blocked ||
                                         !body.trim() ||
                                         (mode !== "create" &&
                                             (!target || conflict)) ||
-                                        (useRange && !exactSelection)
+                                        (useRange && !exactSelection && !reconciling)
                                     }
                                     onClick={() => {
                                         if (
@@ -796,7 +878,9 @@ function SaveEditor({
                                         else void submit();
                                     }}
                                 >
-                                    {mode === "create"
+                                    {attempt && (mode === "create" || view === "diff")
+                                        ? "核对并重试"
+                                        : mode === "create"
                                         ? "创建"
                                         : view !== "diff"
                                           ? "比较改动"

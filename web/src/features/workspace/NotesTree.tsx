@@ -111,6 +111,12 @@ export function NotesTree({
         | null
     >(null);
     const dropRef = useRef<typeof drop>(null);
+    // A background refresh must not substitute a newer source revision mid-drag.
+    const dragOrigin = useRef<{
+        entry: TreeEntry;
+        commit: typeof onDrop;
+    } | null>(null);
+    const hovered = useRef<TreeEntry | null>(null);
     const hoverExpand = useRef(onDragHoverExpand);
     hoverExpand.current = onDragHoverExpand;
     const originY = useRef(0);
@@ -160,6 +166,10 @@ export function NotesTree({
     };
     const updateDrop = (event: DragMoveEvent) => {
         const next = computeDrop(event);
+        if (hovered.current?.id !== next?.id) {
+            hovered.current =
+                entries.find((entry) => entry.id === next?.id) ?? null;
+        }
         if (!next) {
             dropRef.current = null;
             setDrop(null);
@@ -177,9 +187,13 @@ export function NotesTree({
         originY.current = "touches" in event.activatorEvent
             ? (event.activatorEvent as TouchEvent).touches[0].clientY
             : (event.activatorEvent as PointerEvent).clientY;
+        const entry = entries.find((row) => row.id === event.active.id);
+        dragOrigin.current = entry ? { entry, commit: onDrop } : null;
         setDragId(String(event.active.id));
     };
     const resetDrag = () => {
+        hovered.current = null;
+        dragOrigin.current = null;
         dropRef.current = null;
         setDrop(null);
         setDragId(null);
@@ -251,18 +265,15 @@ export function NotesTree({
                 const current = event.over && fallback?.id === event.over.id
                     ? computeDrop(event)
                     : fallback;
-                const dragged = entries.find((entry) =>
-                    entry.id === event.active.id
-                );
-                const destination = entries.find((entry) =>
-                    entry.id === current?.id
-                );
-                if (dragged && destination && current?.valid) {
-                    onDrop(
-                        dragged,
-                        destination,
-                        current.zone,
-                    );
+                const origin = dragOrigin.current;
+                const destination = hovered.current;
+                if (
+                    origin &&
+                    destination &&
+                    current?.valid &&
+                    destination.id === current.id
+                ) {
+                    origin.commit(origin.entry, destination, current.zone);
                 }
                 resetDrag();
             }}

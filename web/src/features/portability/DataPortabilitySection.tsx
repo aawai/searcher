@@ -15,6 +15,8 @@ import {
     AlertDialogTitle,
 } from "../../components/ui/alert-dialog.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { useAuthState } from "../../app/state.tsx";
+import { DocumentImportRow } from "./DocumentImportRow.tsx";
 import { api, ApiError } from "../../lib/api.ts";
 
 const MAX_BOOKMARK_FILE_BYTES = 5 * 1024 * 1024;
@@ -72,6 +74,7 @@ export function DataPortabilitySection({
     onNotify,
     children,
 }: DataPortabilitySectionProps) {
+    const { authConfirmed, authSession } = useAuthState();
     const fileInputRef = useRef<HTMLInputElement>(null);
     const mounted = useRef(true);
     useEffect(() => {
@@ -159,12 +162,19 @@ export function DataPortabilitySection({
     }
 
     async function handleExportZip() {
-        if (exporting) return;
+        if (
+            exporting ||
+            !authConfirmed ||
+            !authSession.userId ||
+            !authSession.isCurrent()
+        )
+            return;
         setExporting(true);
         try {
             const response = await fetch("/api/portability/export", {
                 method: "GET",
                 credentials: "same-origin",
+                headers: { "X-Expected-User-Id": authSession.userId },
             });
             if (response.status === 401) {
                 globalThis.dispatchEvent(new Event("searcher:auth-expired"));
@@ -183,6 +193,7 @@ export function DataPortabilitySection({
             }
 
             const blob = await response.blob();
+            if (!mounted.current || !authSession.isCurrent()) return;
             const filename = extractFilename(
                 response.headers.get("content-disposition"),
             );
@@ -197,11 +208,17 @@ export function DataPortabilitySection({
             } finally {
                 URL.revokeObjectURL(url);
             }
-            if (mounted.current) {
+            const missing = Number(response.headers.get("X-Missing-Assets"));
+            if (missing > 0) {
+                onNotify(
+                    `导出的 ZIP 不完整：${missing} 个附件缺失或损坏，详见 documents.json。`,
+                    "error",
+                );
+            } else {
                 onNotify("已导出个人数据（ZIP）", "success");
             }
         } catch (error) {
-            if (mounted.current) {
+            if (mounted.current && authSession.isCurrent()) {
                 onNotify(
                     formatErrorMessage(error, "导出个人数据失败，请重试"),
                     "error",
@@ -253,15 +270,25 @@ export function DataPortabilitySection({
                         {previewing ? "解析中…" : "选择文件"}
                     </Button>
                 </SettingsRow>
+                {authConfirmed && authSession.userId && (
+                    <DocumentImportRow
+                        active={active}
+                        userId={authSession.userId}
+                        events={authSession.documentEvents}
+                        isCurrent={authSession.isCurrent}
+                    />
+                )}
                 <SettingsRow
                     title="导出数据"
-                    description="含文档、应用与 AI 对话"
+                    description="含非私密文档、当前附件、应用与 AI 对话，不含历史版本"
                 >
                     <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={exporting}
+                        disabled={
+                            exporting || !authConfirmed || !authSession.userId
+                        }
                         onClick={() => void handleExportZip()}
                         data-testid="portability-export-zip-btn"
                     >

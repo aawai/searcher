@@ -824,7 +824,10 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 const response = await fetch("/api/ai/chat/stream", {
                     method: "POST",
                     credentials: "same-origin",
-                    headers: { "Content-Type": "application/json" },
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-Expected-User-Id": currentUser.id,
+                    },
                     body: JSON.stringify(
                         sendOptions?.request ?? {
                             conversationId:
@@ -921,7 +924,6 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 tokenBatcher.cancel();
                 if (controller.signal.aborted) publishStream();
 
-                // Restore input on any stream failure
                 if (
                     acc.streamFailed &&
                     currentEpoch === epochRef.current &&

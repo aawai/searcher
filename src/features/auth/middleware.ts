@@ -70,6 +70,25 @@ export function createSessionMiddleware(
         }
 
         const { user } = session;
+        // The cookie alone authenticates the owner. A tab's expected account
+        // can veto a request, never select a different owner or clear its cookie.
+        const expected = c.req.header("X-Expected-User-Id");
+        const browserDocumentRequest =
+            c.req.header("sec-fetch-site") !== undefined &&
+            (c.req.path === "/api/documents/inbox/ensure" ||
+                c.req.path === "/api/documents/tasks/quick-add" ||
+                c.req.path.startsWith("/api/ai/artifacts") ||
+                /^\/api\/(?:documents(?:\/[^/]+)?|document-operations\/.+|portability\/documents(?:\/.*)?)$/.test(
+                    c.req.path,
+                )) &&
+            c.req.path !== "/api/documents/events";
+        if (
+            (expected !== undefined || browserDocumentRequest) &&
+            expected !== user.id
+        ) {
+            return failResponse(c, 401, "账户已变更，请重新登录");
+        }
+
         c.set("user", user);
         c.set("sessionToken", token);
         await session.run(next);

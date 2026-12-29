@@ -20,8 +20,9 @@ import {
 } from "../../components/searcher/semantic.tsx";
 import { api } from "../../lib/api.ts";
 import { cn } from "../../lib/utils.ts";
-import { errorMessage } from "../../app/state.tsx";
+import { errorMessage, LOGOUT_DRAFT_WARNING } from "../../app/state.tsx";
 import { routes } from "../../app/routes.ts";
+import { useDestructiveAction } from "../../app/navigation-guards.tsx";
 import type { PageHost } from "../../app/page-host.tsx";
 import {
     describeDevice,
@@ -77,13 +78,17 @@ function SessionConfirmDialog(
 interface SessionsSectionProps {
     host: PageHost;
     userId: string;
-    authSession: { isCurrent: () => boolean };
+    authSession: { generation: number; isCurrent: () => boolean };
     logout: (options?: { force?: boolean }) => Promise<boolean>;
     mountedRef: RefObject<boolean>;
     isCurrent: () => boolean;
 }
 
-export function SessionsSection({
+export function SessionsSection(props: SessionsSectionProps) {
+    return <SessionList key={props.authSession.generation} {...props} />;
+}
+
+function SessionList({
     host,
     userId,
     authSession,
@@ -92,6 +97,7 @@ export function SessionsSection({
     isCurrent,
 }: SessionsSectionProps) {
     const { navigate } = host;
+    const requestDestructiveAction = useDestructiveAction();
     const [devices, setDevices] = useState<SessionDevice[]>([]);
     // Signed-in users fetch on mount; start in the loading state so the first
     // frame does not flash the empty-list copy.
@@ -114,6 +120,7 @@ export function SessionsSection({
         try {
             const res = await api<{ devices: SessionDevice[] }>(
                 "/api/auth/devices",
+                { expectedUserId: userId },
             );
             if (!isCurrent()) return;
             setDevices(res.devices);
@@ -134,13 +141,14 @@ export function SessionsSection({
     };
 
     const handleConfirmRevokeDevice = async () => {
-        if (!revokeDeviceId) return;
+        if (!revokeDeviceId || !isCurrent()) return;
         setRevokeDevicePending(true);
         setDevicesError("");
         setDevicesActionMsg("");
         try {
             await api(`/api/auth/devices/${revokeDeviceId}`, {
                 method: "DELETE",
+                expectedUserId: userId,
             });
             if (!isCurrent()) return;
             setDevicesActionMsg("已退出该设备");
@@ -156,6 +164,9 @@ export function SessionsSection({
     };
 
     const handleConfirmLogoutCurrent = async () => {
+        if (!isCurrent()) return;
+        setDevicesError("");
+        setDevicesActionMsg("");
         setLogoutCurrentPending(true);
         try {
             const loggedOut = await logout({ force: true });
@@ -174,12 +185,16 @@ export function SessionsSection({
     };
 
     const handleConfirmRevokeOthers = async () => {
+        if (!isCurrent()) return;
         setRevokeOthersPending(true);
         setDevicesLoading(true);
         setDevicesError("");
         setDevicesActionMsg("");
         try {
-            await api("/api/auth/devices/revoke-others", { method: "POST" });
+            await api("/api/auth/devices/revoke-others", {
+                method: "POST",
+                expectedUserId: userId,
+            });
             if (!isCurrent()) return;
             setDevicesActionMsg("已退出其他设备");
             setRevokeOthersOpen(false);
@@ -336,10 +351,13 @@ export function SessionsSection({
                 open={logoutCurrentOpen}
                 pending={logoutCurrentPending}
                 title="退出当前设备"
-                description="退出将清除本机未发送的 AI 草稿。文档草稿将保留在本浏览器。"
+                description={LOGOUT_DRAFT_WARNING}
                 pendingLabel="退出中…"
                 onCancel={() => setLogoutCurrentOpen(false)}
-                onConfirm={handleConfirmLogoutCurrent}
+                onConfirm={() => {
+                    setLogoutCurrentOpen(false);
+                    requestDestructiveAction(handleConfirmLogoutCurrent);
+                }}
             />
             <SessionConfirmDialog
                 open={revokeOthersOpen}

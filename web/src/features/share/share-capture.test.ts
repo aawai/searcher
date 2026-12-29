@@ -1,4 +1,4 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { assertEquals } from "@std/assert";
 import { DOCUMENT_TITLE_MAX_LENGTH } from "@shared/documents.ts";
 import {
@@ -124,7 +124,7 @@ test("sharedNote enforces title, quote, and tag truncation limits safely across 
 
 test("stashSharedNote/takeSharedNote and isSharedNote validation", () => {
     const note = { title: "T", body: "https://example.com" };
-    stashSharedNote(note);
+    assertEquals(stashSharedNote(note), true);
     assertEquals(takeSharedNote(), note);
     assertEquals(takeSharedNote(), null);
 
@@ -133,4 +133,14 @@ test("stashSharedNote/takeSharedNote and isSharedNote validation", () => {
     assertEquals(isSharedNote({ title: 1, body: "b" }), false);
     assertEquals(isSharedNote({ body: "b" }), false);
     assertEquals(isSharedNote(null), false);
+    vi.stubGlobal("sessionStorage", {
+        setItem: () => {
+            throw new Error("quota");
+        },
+    });
+    try {
+        assertEquals(stashSharedNote(note), false);
+    } finally {
+        vi.unstubAllGlobals();
+    }
 });

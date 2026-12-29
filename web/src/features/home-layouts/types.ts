@@ -54,7 +54,8 @@ export interface HomeLayoutProps {
     aiAvailable: boolean;
     inlineAnswer: InlineAnswer;
     onSearchCommand: (command: SearchQuickCommand) => void;
-    onCapture: (text: string) => Promise<boolean>;
+    onCapture: (text: string, onSaved: () => void) => Promise<boolean>;
+    onAppend?: (text: string, onSaved: () => void) => void;
     appearance: Appearance;
     scheme: "light" | "dark";
     wallpaper: MastheadWallpaper;

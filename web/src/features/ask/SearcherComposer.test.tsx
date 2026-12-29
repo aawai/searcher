@@ -450,6 +450,9 @@ test("SearcherComposer: renders only the current draft’s structured document r
         };
         const noteB: MentionedNoteItem = {
             id: "note-b",
+            version: 3,
+            start: 0,
+            end: 6200,
             displayTitle: "新带入笔记",
         };
 
@@ -494,7 +497,7 @@ test("SearcherComposer: renders only the current draft’s structured document r
         );
         await ctx.actFlush(() => {}, 20);
         assertEquals(ctx.host.textContent?.includes("旧笔记"), false);
-        assertStringIncludes(ctx.host.textContent ?? "", "新带入笔记");
+        assertStringIncludes(ctx.host.textContent ?? "", "选区 1–6200 · v3 · 新带入笔记");
         assertEquals(surface().getAttribute("data-composer-compact"), null);
 
         // Switching to a fresh conversation without mentionCommand resets back to compact

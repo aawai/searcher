@@ -6,6 +6,12 @@ export class DocumentNotFoundError extends Error {
         this.name = "DocumentNotFoundError";
     }
 }
+export class DocumentVersionNotFoundError extends DocumentNotFoundError {
+    constructor() {
+        super("指定历史版本不存在");
+        this.name = "DocumentVersionNotFoundError";
+    }
+}
 export class DocumentValidationError extends Error {
     constructor(message: string) {
         super(message);
@@ -19,6 +25,12 @@ export class DocumentConflictError extends Error {
         super("文档版本冲突");
         this.name = "DocumentConflictError";
         this.currentDocument = currentDocument;
+    }
+}
+export class DocumentPositionConflictError extends Error {
+    constructor(message = "位置已变化，请刷新后重新确认") {
+        super(message);
+        this.name = "DocumentPositionConflictError";
     }
 }
 export class DocumentHomeOrderConflictError extends Error {

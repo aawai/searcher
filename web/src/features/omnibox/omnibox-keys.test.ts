@@ -13,6 +13,7 @@ const base: OmniboxKeyInput = {
     optionCount: 3,
     aiAvailable: true,
     canCapture: true,
+    canAppend: true,
     hasText: true,
 };
 const press = (patch: Partial<OmniboxKeyInput>) =>
@@ -30,7 +31,11 @@ test("decideOmniboxKey: submit, AI, capture, navigation, Escape, and IME composi
         [{ altKey: true }, { type: "ask-ai" }],
         [{ altKey: true, aiAvailable: false }, { type: "ignore" }],
         [{ altKey: true, hasText: false }, { type: "ignore" }],
-        [{ altKey: true, shiftKey: true }, { type: "ignore" }],
+        [{ altKey: true, shiftKey: true }, { type: "append" }],
+        [{ altKey: true, shiftKey: true, canAppend: false }, { type: "ignore" }],
+        [{ altKey: true, shiftKey: true, hasText: false }, { type: "ignore" }],
+        [{ altKey: true, shiftKey: true, ctrlKey: true }, { type: "ignore" }],
+        [{ altKey: true, shiftKey: true, metaKey: true }, { type: "ignore" }],
         [{ shiftKey: true }, { type: "capture" }],
         [{ shiftKey: true, canCapture: false }, { type: "ignore" }],
         [{ shiftKey: true, hasText: false }, { type: "ignore" }],
@@ -52,6 +57,7 @@ test("decideOmniboxKey: submit, AI, capture, navigation, Escape, and IME composi
         const patch of [
             {},
             { altKey: true },
+            { altKey: true, shiftKey: true },
             { shiftKey: true },
             { ctrlKey: true },
         ] satisfies Partial<OmniboxKeyInput>[]

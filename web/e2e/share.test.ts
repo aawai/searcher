@@ -2,6 +2,8 @@ import { runE2eStep } from "./helpers/step.ts";
 import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Page } from "playwright";
+import type { DocumentDto } from "../../src/shared/documents.ts";
+import { openDocumentPage } from "./helpers/documents.ts";
 import { documents } from "../../src/db/schema.ts";
 import {
     apiRequest,
@@ -149,4 +151,59 @@ test("share target records the shared page as a note #238", async () => {
             });
         },
     );
+});
+
+
+test("Explicit append: reconcile a dropped response and undo only the appended passage", async () => {
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openDocumentPage(harness, "capture_retry", async ({ note, notebook }) => {
+        const folder = await notebook("旅行");
+        const a = await note({ title: "路线", body: "原有内容", notebookId: folder.id });
+        const b = await note({ title: "路线", body: "另一篇" });
+        return { a, b };
+    });
+    const { page, fixture: { a, b } } = session;
+    const path = "/api/documents/" + a.id;
+    const calls: string[] = [];
+    const quote = "West Lake in spring";
+    await page.route("**" + path, async (route) => {
+        if (route.request().method() !== "PATCH") return await route.continue();
+        calls.push(route.request().postDataJSON().requestId);
+        const response = await route.fetch();
+        assert(response.ok());
+        await route.abort("connectionreset");
+    });
+    await page.goto(shareUrl(harness.origin, { mode: "append", url: "https://example.com/route", quote }));
+    const dialog = page.locator("[data-document-capture]");
+    // e2e-copy-ok: fixture folder distinguishes two notes with the same title
+    await dialog.getByRole("radio").filter({ hasText: "旅行 / 路线" }).click();
+    const submit = dialog.locator('button[type="submit"]');
+    await submit.click();
+    await dialog.getByRole("alert").waitFor();
+    await submit.click();
+    await dialog.locator('[data-capture-action="undo"]').waitFor();
+    assertEquals(calls.length, 1);
+    assert(calls[0]);
+    await page.unroute("**" + path);
+    const saved = await apiRequest<DocumentDto>(page, path);
+    assertEquals(saved.body, a.body + "\n\n---\n\nhttps://example.com/route\n\n> " + quote);
+    assertEquals((await apiRequest<DocumentDto>(page, "/api/documents/" + b.id)).body, b.body);
+    const note = "\n\n附加说明";
+    await apiRequest(page, path, "PATCH", { version: saved.version, body: saved.body + note });
+    await dialog.locator('[data-capture-action="undo"]').click();
+    await dialog.getByRole("alert").waitFor();
+    await dialog.locator('[data-capture-action="reconcile"]').click();
+    assert((await dialog.locator("del").innerText()).includes(quote));
+    await dialog.locator('[data-capture-action="confirm-undo"]').click();
+    await dialog.locator(".capture-dialog__success").waitFor();
+    assertEquals((await apiRequest<DocumentDto>(page, path)).body, a.body + note);
+    await page.reload();
+    assertEquals((await activeNotes(page)).length, 2);
+    await page.locator("#search-query").fill("同一地址，另一份摘录");
+    await page.locator("#search-query").press("Alt+Shift+Enter");
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assertEquals(await page.locator("#search-query").inputValue(), "同一地址，另一份摘录");
+    assertEquals((await activeNotes(page)).length, 2);
 });

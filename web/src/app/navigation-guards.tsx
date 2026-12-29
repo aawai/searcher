@@ -23,6 +23,8 @@ export type NavigationIntent = Parameters<BlockerFunction>[0];
 
 /** The location key of the synthetic intent that stands for signing out. */
 export const DESTRUCTIVE_ACTION_KEY = "destructive-action";
+export const PRIVATE_LOCK_ACTION_KEY = "private-document-lock";
+type RequestDestructiveAction = (action: () => void, scope?: "private-document") => void;
 
 export interface NavigationGuard {
     blocks: (intent: NavigationIntent) => boolean;
@@ -44,6 +46,7 @@ type Pending = {
     owners: symbol[];
     index: number;
     approved: Array<() => void>;
+    approvedOwners?: symbol[];
     sourceIndex: number | null;
     targetIndex: number | null;
     historyLength: number;
@@ -54,9 +57,9 @@ type Pending = {
 type ContextValue = {
     register: (id: symbol, guard: GuardRef) => () => void;
     pending: Pending | null;
-    proceed: () => void;
-    reset: () => void;
-    requestDestructiveAction: (action: () => void) => void;
+    proceed: (decision: Pending) => void;
+    reset: (decision: Pending) => void;
+    requestDestructiveAction: RequestDestructiveAction;
 };
 
 const NavigationGuardContext = createContext<ContextValue | null>(null);
@@ -205,9 +208,9 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
     const blockerRef = useRef(blocker);
     blockerRef.current = blocker;
 
-    const reset = useCallback(() => {
+    const reset = useCallback((decision?: Pending) => {
         const previous = current.current;
-        if (!previous) return;
+        if (!previous || (decision && previous !== decision)) return;
         current.current = null;
         candidate.current = null;
         actionInterrupted.current = false;
@@ -215,14 +218,17 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
         if (blockerRef.current.state === "blocked") blockerRef.current.reset();
     }, []);
 
-    const proceed = useCallback(() => {
+    const proceed = useCallback((decision: Pending) => {
         const previous = current.current;
-        if (!previous) return;
+        if (!previous || previous !== decision) return;
         const callback = guards.current.get(previous.owners[previous.index])
             ?.current.onCommit;
         const approved = callback
             ? [...previous.approved, callback]
             : previous.approved;
+        const approvedOwners = previous.action
+            ? [...(previous.approvedOwners ?? []), previous.owners[previous.index]]
+            : undefined;
         let index = previous.index + 1;
         while (index < previous.owners.length) {
             const guard = guards.current.get(previous.owners[index]);
@@ -230,7 +236,7 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
             index++;
         }
         if (index < previous.owners.length) {
-            const next = { ...previous, index, approved };
+            const next = { ...previous, index, approved, approvedOwners };
             current.current = next;
             setPending(next);
             return;
@@ -250,7 +256,9 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
         setPending(null);
         if (previous.action) {
             if (
-                !guardsMatch ||
+                // Relocking may have resolved an approved blocker. New owners
+                // and owners skipped while clean have not given consent.
+                !owners.every((id) => approvedOwners?.includes(id)) ||
                 actionInterrupted.current ||
                 source.current.key !== previous.intent.currentLocation.key ||
                 (globalThis.history && (
@@ -320,20 +328,22 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
         };
     }, [reset]);
 
-    const requestDestructiveAction = useCallback((action: () => void) => {
+    const requestDestructiveAction = useCallback<RequestDestructiveAction>((action, scope) => {
         if (
             current.current || candidate.current || replay.current ||
             committed.current
         ) return;
         const intent: NavigationIntent = {
             currentLocation: location,
-            nextLocation: {
-                pathname: "/login",
-                search: "",
-                hash: "",
-                state: null,
-                key: DESTRUCTIVE_ACTION_KEY,
-            },
+            nextLocation: scope === "private-document"
+                ? { ...location, key: PRIVATE_LOCK_ACTION_KEY }
+                : {
+                    pathname: "/login",
+                    search: "",
+                    hash: "",
+                    state: null,
+                    key: DESTRUCTIVE_ACTION_KEY,
+                },
             historyAction: NavigationType.Push,
         };
         const owners = [...guards.current].filter(([, guard]) =>
@@ -396,8 +406,8 @@ export function useNavigationPending(): boolean {
     return context.pending !== null;
 }
 
-/** Run an identity-changing action after all destructive-content guards agree. */
-export function useDestructiveAction(): (action: () => void) => void {
+/** Ask only the owners whose content the requested revocation affects. */
+export function useDestructiveAction(): RequestDestructiveAction {
     const context = useContext(NavigationGuardContext);
     if (!context) throw new Error("NavigationGuardProvider is required");
     return context.requestDestructiveAction;
@@ -415,5 +425,10 @@ export function useNavigationGuard(
     const { register, pending, proceed, reset } = context;
     useLayoutEffect(() => register(id.current, latest), [register]);
     if (!pending || pending.owners[pending.index] !== id.current) return null;
-    return { location: pending.intent.nextLocation, proceed, reset };
+    // A delayed relock response belongs to this decision, never the next one.
+    return {
+        location: pending.intent.nextLocation,
+        proceed: () => proceed(pending),
+        reset: () => reset(pending),
+    };
 }

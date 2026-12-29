@@ -173,6 +173,7 @@ export function ZenLayout(props: HomeLayoutProps) {
                         } else props.onSearchCommand(command);
                     }}
                     onCapture={user ? props.onCapture : undefined}
+                    onAppend={user ? props.onAppend : undefined}
                 />
                 {(inlineAnswer.view !== null || inlineAnswerEverOpened) && (
                     <Suspense fallback={null}>

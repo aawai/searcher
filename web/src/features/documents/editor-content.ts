@@ -283,7 +283,10 @@ function countLeadingIndent(line: string): { spaces: number; index: number } {
 }
 
 /** Single-pass analysis: word count (syntax excluded), reading minutes, and H1-H6 outline. */
-export function analyzeDocumentMarkdown(body: string): DocumentAnalysis {
+export function analyzeDocumentMarkdown(
+    body: string,
+    headingLines?: number[],
+): DocumentAnalysis {
     if (!body || typeof body !== "string" || !body.trim()) {
         return { wordCount: 0, readingMinutes: 0, outline: [] };
     }
@@ -307,7 +310,9 @@ export function analyzeDocumentMarkdown(body: string): DocumentAnalysis {
         wordCount += countDocumentWords(stripInlineMarkdown(raw, false));
     };
 
+    let lineNumber = -1;
     const pushHeading = (level: number, rawContent: string) => {
+        headingLines?.push(lineNumber - pendingPara.length);
         const headingText = stripInlineMarkdown(rawContent, true).trim();
         const isEmpty = headingText.length === 0 ||
             MARKDOWN_SYNTAX_ONLY_REGEX.test(headingText);
@@ -327,6 +332,7 @@ export function analyzeDocumentMarkdown(body: string): DocumentAnalysis {
     };
 
     for (const rawLine of lines) {
+        lineNumber++;
         if (fenceLen > 0) {
             const { spaces, index } = countLeadingIndent(rawLine);
             if (spaces <= 3) {
@@ -377,8 +383,8 @@ export function analyzeDocumentMarkdown(body: string): DocumentAnalysis {
             const setext = SETEXT_UNDERLINE_REGEX.exec(trimmed);
             if (setext) {
                 const content = pendingPara.join(" ");
-                pendingPara = [];
                 pushHeading(setext[1].charCodeAt(0) === 0x3d ? 1 : 2, content);
+                pendingPara = [];
                 prevWasBlank = false;
                 continue;
             }

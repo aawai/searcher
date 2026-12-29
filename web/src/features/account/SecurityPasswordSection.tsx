@@ -19,9 +19,10 @@ import {
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
 import { api, json } from "../../lib/api.ts";
-import { clearAccountDrafts } from "../../app/session-drafts.ts";
+import { captureDraftCleanup } from "../../app/session-drafts.ts";
 import { errorMessage } from "../../app/state.tsx";
 import { routes } from "../../app/routes.ts";
+import { useDestructiveAction, useNavigationPending } from "../../app/navigation-guards.tsx";
 import type { PageHost } from "../../app/page-host.tsx";
 import {
     handleDialogTabWrap,
@@ -35,7 +36,7 @@ interface SecurityPasswordSectionProps {
     userId: string;
     host: PageHost;
     isForcedReset: boolean;
-    logout: (options?: { force?: boolean }) => Promise<boolean>;
+    logout: (options: { passwordChanged: true }) => Promise<boolean>;
     isCurrent: () => boolean;
 }
 
@@ -47,12 +48,13 @@ export function SecurityPasswordSection({
     isCurrent,
 }: SecurityPasswordSectionProps) {
     const { navigate } = host;
+    const requestDestructiveAction = useDestructiveAction();
+    const navigationPending = useNavigationPending();
     const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
     const [currentPassword, setCurrentPassword] = useState("");
     const [newPassword, setNewPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
     const [passwordSaving, setPasswordSaving] = useState(false);
-    const [passwordSuccess, setPasswordSuccess] = useState("");
     const [passwordError, setPasswordError] = useState("");
     // Client checks belong to one field and show in its row; server errors
     // stay in the dialog's banner.
@@ -67,7 +69,6 @@ export function SecurityPasswordSection({
         setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
-        setPasswordSuccess("");
         setPasswordError("");
         setPasswordFieldError(null);
     };
@@ -78,11 +79,10 @@ export function SecurityPasswordSection({
         setPasswordDialogOpen(open);
     };
 
-    const handleChangePassword = async (e: SubmitEvent<HTMLFormElement>) => {
+    const handleChangePassword = (e: SubmitEvent<HTMLFormElement>) => {
         e.preventDefault();
         setPasswordError("");
         setPasswordFieldError(null);
-        setPasswordSuccess("");
 
         const fieldErr = validatePasswordChange(newPassword, confirmPassword);
         if (fieldErr) {
@@ -92,33 +92,40 @@ export function SecurityPasswordSection({
             return;
         }
 
+        if (!isCurrent() || passwordSaving) return;
+        requestDestructiveAction(changePassword);
+    };
+
+    const changePassword = async () => {
+        if (!isCurrent()) return;
         setPasswordSaving(true);
+        const cleanup = captureDraftCleanup(userId);
+        let revoked = false;
         try {
             await api(
                 "/api/account/password",
-                json("PUT", {
-                    currentPassword,
-                    newPassword,
-                }),
+                {
+                    ...json("PUT", { currentPassword, newPassword }),
+                    expectedUserId: userId,
+                    onStalePasswordRevocation: () => {
+                        revoked = true;
+                        cleanup(true);
+                    },
+                },
             );
-            clearAccountDrafts(userId);
-            if (!isCurrent()) return;
-            setPasswordSuccess(
-                "密码已更新，即将跳转登录…",
-            );
-            setCurrentPassword("");
-            setNewPassword("");
-            setConfirmPassword("");
-            setTimeout(() => {
-                if (!isCurrent()) return;
-                void logout({ force: true }).then(() =>
-                    navigate(routes.login, { viewTransition: true })
-                );
-            }, 2500);
         } catch (err) {
+            if (!revoked) cleanup(false);
             if (isCurrent()) setPasswordError(errorMessage(err));
+            return;
         } finally {
             if (isCurrent()) setPasswordSaving(false);
+        }
+        cleanup(true);
+        // Closing the form cannot leave the revoked account active. The
+        // session-bound logout rejects a newer login independently of mount.
+        const navigateAfterLogout = isCurrent();
+        if (await logout({ passwordChanged: true }) && navigateAfterLogout) {
+            navigate(routes.login, { viewTransition: true });
         }
     };
 
@@ -139,7 +146,7 @@ export function SecurityPasswordSection({
             </SettingsGroup>
 
             <Dialog
-                open={passwordDialogOpen}
+                open={passwordDialogOpen && !navigationPending}
                 onOpenChange={handlePasswordDialogOpenChange}
             >
                 <DialogPortal>
@@ -158,7 +165,7 @@ export function SecurityPasswordSection({
                                     {isForcedReset ? "设置新密码" : "修改密码"}
                                 </DialogTitle>
                                 <DialogDescription>
-                                    修改后所有设备需重新登录，本机未发送的 AI 草稿将被清除。
+                                    修改后所有设备需重新登录，本机未发送的 AI 草稿将被清除。文档草稿和快记保留在本机。
                                 </DialogDescription>
                             </DialogHeader>
 
@@ -247,11 +254,6 @@ export function SecurityPasswordSection({
                                 </FormField>
                             </FormFields>
 
-                            {passwordSuccess && (
-                                <StatusBanner tone="success">
-                                    {passwordSuccess}
-                                </StatusBanner>
-                            )}
                             {passwordError && (
                                 <StatusBanner tone="error">
                                     {passwordError}

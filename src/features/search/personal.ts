@@ -31,7 +31,7 @@ export class PersonalSearchService {
         const documents = await this.documents.search(
             userId,
             trimmed,
-            { limit },
+            { limit, scope: "all" },
             sessionToken,
         );
         const apps = await this.apps.searchWebApps(userId, trimmed, limit);

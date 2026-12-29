@@ -86,7 +86,7 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
         await click("取消");
         await open(2);
         expect(field().value).toBe("编辑过的回答");
-        await click("创建");
+        await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('button[type="submit"]').click());
         expect(writes).toHaveLength(2);
         expect(writes[0].requestId).toBeTruthy();
         expect(writes[1]).toEqual(writes[0]);

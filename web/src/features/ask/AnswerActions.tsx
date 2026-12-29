@@ -1,4 +1,4 @@
-import { useCommittedRef } from "./useCommittedRef.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { useAiAccess } from "./ai-access.tsx";
 import { createContext, useContext, useMemo, useState } from "react";
 import { Ellipsis, Star, Quote } from "lucide-react";

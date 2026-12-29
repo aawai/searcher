@@ -33,6 +33,8 @@ import {
 import {
     DOCUMENT_PAGE_MAX_LIMIT,
     DOCUMENT_TITLE_MAX_LENGTH,
+    getDocumentPosition,
+    getNotebookPath,
     type DocumentDto,
     type DocumentNotebookDto,
     type DocumentPageDto,
@@ -42,6 +44,7 @@ import {
     type DocumentTasksSummaryDto,
 } from "@shared/documents.ts";
 import { api, json } from "../../lib/api.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import {
     Tooltip,
     TooltipContent,
@@ -61,6 +64,8 @@ import {
     SidebarSseCoalescer,
 } from "./documents-sidebar-sync.ts";
 import type { DocumentsRoute, DocumentsScope } from "./workspace-state.ts";
+import { clearDocumentLocate, locateSearchResult, searchContext } from "../documents/document-locate.ts";
+import { DocumentSearchScope, searchParams, type SidebarSearch } from "./DocumentSearchScope.tsx";
 import { WorkspaceSearch } from "./WorkspaceSearch.tsx";
 import {
     EmptyState,
@@ -96,10 +101,12 @@ import {
     useDocumentActions,
 } from "./DocumentLibraryActions.tsx";
 import { documentNotebookTree } from "./document-notebooks.ts";
+import { DocumentMoveDialog } from "./DocumentMoveDialog.tsx";
 import { NotesTree, NotesTreeRow } from "./NotesTree.tsx";
 import {
     buildTreeEntries,
     createTargetTitle,
+    commitTreePage,
     indexNoteNotebooks,
     type NodePage,
     notebookKey,
@@ -126,6 +133,8 @@ export interface DocumentsSidebarProps {
     state: DocumentsRoute;
     userId: string;
     query: string;
+    search: SidebarSearch;
+    revealSearch: () => void;
     onQueryChange: (query: string) => void;
     scope: DocumentsScope;
     onScopeChange: (scope: DocumentsScope) => void;
@@ -150,6 +159,7 @@ export interface DocumentsSidebarProps {
 }
 
 interface ListState {
+    total?: number;
     loadedKey: string | null;
     items: DocumentSummaryDto[];
     nextCursor: string | null;
@@ -170,6 +180,7 @@ const INITIAL_LIST_STATE: ListState = {
 };
 
 const makeNodePage = (patch: Partial<NodePage>): NodePage => ({
+    loadedCount: patch.items?.length ?? 0,
     items: [],
     nextCursor: null,
     status: "loading",
@@ -178,20 +189,6 @@ const makeNodePage = (patch: Partial<NodePage>): NodePage => ({
     loadMoreError: null,
     ...patch,
 });
-
-function insertRelative<T extends { id: string }>(
-    list: T[],
-    item: T,
-    beforeId: string | undefined,
-    afterId: string | undefined,
-    defaultIndex: number,
-): void {
-    const anchor = beforeId ?? afterId;
-    const index = anchor
-        ? list.findIndex((entry) => entry.id === anchor)
-        : defaultIndex;
-    list.splice(index < 0 ? list.length : index + (afterId ? 1 : 0), 0, item);
-}
 
 function AlertRow(p: {
     message: string;
@@ -244,8 +241,8 @@ function SidebarIconButton(p: {
                         aria-expanded={p.expanded}
                         aria-pressed={p.expanded}
                         aria-controls={p.controls}
-                        disabled={p.disabled}
-                        onClick={p.onClick}
+                        aria-disabled={p.disabled || undefined}
+                        onClick={p.disabled ? undefined : p.onClick}
                     />
                 }
             >
@@ -306,7 +303,7 @@ function DocumentSummaryRow(p: {
         onStartRename: p.onStartRename,
     });
     const actionLabel = `文档操作：${item.displayTitle}`;
-    const snippet = noteListSnippet(item);
+    const snippet = item.match ? searchContext(item) : noteListSnippet(item);
     const ts = item.updatedAt || item.createdAt;
     const formattedDate = ts && !isNaN(ts)
         ? new Date(ts).toLocaleDateString("zh-CN", {
@@ -316,19 +313,8 @@ function DocumentSummaryRow(p: {
         })
         : "";
     const renameCommit = async (rawTitle: string) => {
-        if (rawTitle.length > DOCUMENT_TITLE_MAX_LENGTH) {
-            throw new Error(`标题不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 字`);
-        }
-        const doc = await api<DocumentDto>(`/api/documents/${item.id}`);
-        await api<DocumentDto>(
-            `/api/documents/${item.id}`,
-            json("PATCH", {
-                version: doc.version,
-                title: rawTitle.trim() || null,
-            }),
-        );
+        await actions.renameCommit(rawTitle);
         p.onStopRename();
-        p.onChanged();
     };
     return (
         <>
@@ -441,13 +427,18 @@ function DocumentSummaryRow(p: {
                             </DropdownMenuContent>
                         </DropdownMenu>
                     </div>
+                    {item.match && (
+                        <span className="line-clamp-2 min-w-0 break-all text-[length:var(--font-metadata-size)] text-[var(--muted)]">
+                            {snippet}
+                        </span>
+                    )}
                     <div className="documents-summary-line flex min-w-0 items-baseline gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
                         {item.notebookName && (
                             <span className="max-w-[35%] flex-none truncate">
                                 {item.notebookName}
                             </span>
                         )}
-                        {!item.isLocked && snippet && (
+                        {!item.match && !item.isLocked && snippet && (
                             <span className="min-w-0 flex-auto truncate">
                                 {snippet}
                             </span>
@@ -478,6 +469,8 @@ export function DocumentsSidebar({
     state,
     userId,
     query,
+    search,
+    revealSearch,
     onQueryChange,
     scope,
     onScopeChange,
@@ -501,6 +494,8 @@ export function DocumentsSidebar({
     const isOverviewScope = scope.type === "tasks" || scope.type === "snippets";
     const treeMode = !isSearching && (scope.type === "tree" || isOverviewScope);
     const routeNoteId = state.view === "documents/edit" ? state.id : null;
+    const currentNote = useCommittedRef(routeNoteId);
+    const [revealRevision, setRevealRevision] = useState(0);
     useSlidingIndicator(
         fixedEntriesRef,
         '.documents-entry[aria-pressed="true"]',
@@ -515,6 +510,7 @@ export function DocumentsSidebar({
     const [notebooksLoaded, setNotebooksLoaded] = useState(false);
     const [notebookError, setNotebookError] = useState<string | null>(null);
     const [tags, setTags] = useState<DocumentTagCountDto[]>([]);
+    const summaryRequest = useRef<AbortController | null>(null);
     const [totalOpenTasks, setTotalOpenTasks] = useState(0);
     const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
     const [renamingNotebookId, setRenamingNotebookId] = useState<string | null>(
@@ -531,6 +527,7 @@ export function DocumentsSidebar({
 
     useEffect(() => {
         const controller = new AbortController();
+        summaryRequest.current = controller;
         setNotebookError(null);
         api<DocumentNotebookDto[]>("/api/document-notebooks", {
             signal: controller.signal,
@@ -568,6 +565,7 @@ export function DocumentsSidebar({
     // ---- Tree data: lazily loaded pages per notebook, kept beside the expansion set.
     const [pages, setPages] = useState<Map<string, NodePage>>(() => new Map());
     const pagesRef = useRef(pages);
+    const positionFloors = useRef(new Map<string, number>());
     const [expanded, setExpandedState] = useState<Set<string>>(() => new Set());
     const expandedRef = useRef(expanded);
     const alive = useRef(true);
@@ -578,9 +576,7 @@ export function DocumentsSidebar({
         };
     }, []);
     const commitPage = (key: string, page: NodePage | null) => {
-        const next = new Map(pagesRef.current);
-        if (page) next.set(key, page);
-        else next.delete(key);
+        const next = commitTreePage(pagesRef.current, key, page, positionFloors.current);
         pagesRef.current = next;
         if (alive.current) setPages(next);
     };
@@ -588,6 +584,7 @@ export function DocumentsSidebar({
         expandedRef.current = next;
         setExpandedState(next);
     };
+    const treeRequest = useRef<AbortController | null>(null);
     const queues = useRef(new Map<string, Promise<unknown>>());
     const enqueue = (key: string, operation: () => Promise<void>) => {
         const next = (queues.current.get(key) ?? Promise.resolve())
@@ -596,7 +593,7 @@ export function DocumentsSidebar({
         queues.current.set(key, next);
         return next;
     };
-    const fetchPage = (key: string, cursor: string | null, limit: number) => {
+    const fetchPage = (key: string, cursor: string | null, limit: number, signal: AbortSignal) => {
         const params = new URLSearchParams({ limit: String(limit) });
         if (key === ROOT_KEY) params.set("scope", "uncategorized");
         else {
@@ -604,16 +601,17 @@ export function DocumentsSidebar({
             params.set("notebookId", key.slice("nb:".length));
         }
         if (cursor) params.set("cursor", cursor);
-        return api<DocumentPageDto>(`/api/documents?${params}`);
+        return api<DocumentPageDto>(`/api/documents?${params}`, { signal });
     };
     const loadNode = (key: string) =>
         enqueue(key, async () => {
             const existing = pagesRef.current.get(key);
             const refreshing = existing?.status === "loaded";
-            const wanted = refreshing ? existing.items.length : 0;
+            const wanted = refreshing ? existing.loadedCount : 0;
             if (!refreshing) {
                 commitPage(key, makeNodePage({ status: "loading" }));
             }
+            const { signal } = treeRequest.current ??= new AbortController();
             try {
                 const loaded: DocumentSummaryDto[] = [];
                 let cursor: string | null = null;
@@ -622,7 +620,8 @@ export function DocumentsSidebar({
                         Math.max(wanted - loaded.length, TREE_PAGE_SIZE),
                         DOCUMENT_PAGE_MAX_LIMIT,
                     );
-                    const data = await fetchPage(key, cursor, limit);
+                    const data = await fetchPage(key, cursor, limit, signal);
+                    if (signal.aborted) return;
                     loaded.push(...data.items);
                     cursor = data.nextCursor;
                 } while (cursor && loaded.length < wanted);
@@ -635,6 +634,7 @@ export function DocumentsSidebar({
                     }),
                 );
             } catch (cause) {
+                if (signal.aborted) return;
                 if (!refreshing) {
                     commitPage(
                         key,
@@ -657,24 +657,20 @@ export function DocumentsSidebar({
                 loadingMore: true,
                 loadMoreError: null,
             });
+            const { signal } = treeRequest.current ??= new AbortController();
             try {
-                const data = await fetchPage(
-                    key,
-                    page.nextCursor,
-                    TREE_PAGE_SIZE,
-                );
+                const data = await fetchPage(key, page.nextCursor, TREE_PAGE_SIZE, signal);
+                if (signal.aborted) return;
                 const cur = pagesRef.current.get(key) ?? page;
-                const known = new Set(cur.items.map((item) => item.id));
                 commitPage(key, {
                     ...cur,
-                    items: [
-                        ...cur.items,
-                        ...data.items.filter((item) => !known.has(item.id)),
-                    ],
+                    loadedCount: cur.loadedCount + data.items.length,
+                    items: [...cur.items, ...data.items],
                     nextCursor: data.nextCursor,
                     loadingMore: false,
                 });
             } catch (cause) {
+                if (signal.aborted) return;
                 const cur = pagesRef.current.get(key) ?? page;
                 commitPage(key, {
                     ...cur,
@@ -697,16 +693,62 @@ export function DocumentsSidebar({
         const coalescer = new SidebarSseCoalescer({
             userId,
             selfEcho: selfEchoRegistry,
-            onFlush: (ids) => handleExternalSseFlushRef.current(ids),
+            onFlush: (ids, positions) => {
+                if (!positions) return handleExternalSseFlushRef.current(ids);
+                // Evict stale placements, not the whole tree: an echo for a move
+                // already rendered must not unmount the next drag's source or target.
+                // Let queued pagination finish. Its response is checked against
+                // these same floors even if the old row is already gone.
+                let relocate = false;
+                for (const [id, revision] of positions) {
+                    if ((positionFloors.current.get(id) ?? 0) >= revision) continue;
+                    positionFloors.current.set(id, revision);
+                    noteNotebooks.current.delete(id);
+                    if (id === currentNote.current) relocate = true;
+                }
+                for (const [key, page] of pagesRef.current) {
+                    if (relocate && page.items.some((item) =>
+                        item.id === currentNote.current && item.positionRevision >= positions.get(item.id)!
+                    )) relocate = false;
+                    const stale = (item: DocumentSummaryDto) =>
+                        (positions.get(item.id) ?? 0) > item.positionRevision;
+                    if (page.items.some(stale)) {
+                        commitPage(key, { ...page, items: page.items.filter((item) => !stale(item)) });
+                    }
+                }
+                if (relocate) setRevealRevision((n) => n + 1);
+                refresh();
+            },
         });
+        const invalidate = (id?: string) => {
+            summaryRequest.current?.abort();
+            setTags([]);
+            setTotalOpenTasks(0);
+            activeRequestRef.current?.abort();
+            setList(INITIAL_LIST_STATE);
+            treeRequest.current?.abort();
+            treeRequest.current = null;
+            for (const [key, page] of pagesRef.current) {
+                const items = page.items.filter((item) => id ? item.id !== id : !item.isLocked);
+                if (items.length !== page.items.length || page.loadingMore) {
+                    commitPage(key, { ...page, items, loadingMore: false });
+                }
+            }
+            setBatch(null);
+            setRenamingDocId((current) => !id || current === id ? null : current);
+            refresh();
+        };
         const unsubscribe = eventSubscriptions.subscribeAll((event) => {
-            coalescer.handleEvent(event);
+            if (event.restricted) invalidate(event.documentId);
+            else coalescer.handleEvent(event);
         });
+        const stopLock = eventSubscriptions.subscribeLock(() => invalidate());
         return () => {
             unsubscribe();
+            stopLock();
             coalescer.dispose();
         };
-    }, [eventSubscriptions, userId, selfEchoRegistry]);
+    }, [eventSubscriptions, userId, selfEchoRegistry, noteNotebooks, currentNote]);
     useEffect(() => {
         if (!registerDocumentPatcher) return;
         registerDocumentPatcher((doc) => patchDocumentRef.current(doc));
@@ -726,13 +768,15 @@ export function DocumentsSidebar({
     useEffect(() => {
         if (!treeMode || !notebooksLoaded || routeNoteId === null) return;
         let cancelled = false;
-        (async () => {
+        const floor = positionFloors.current.get(routeNoteId);
+        void (async () => {
             let notebookId = noteNotebookId(routeNoteId);
             if (notebookId === undefined) {
                 try {
-                    notebookId = (await api<DocumentDto>(
-                        `/api/documents/${routeNoteId}`,
-                    )).notebookId;
+                    const doc = await api<DocumentDto>(`/api/documents/${routeNoteId}`);
+                    if (cancelled || positionFloors.current.get(routeNoteId) !== floor ||
+                        doc.positionRevision < (floor ?? 0)) return;
+                    notebookId = doc.notebookId;
                     noteNotebooks.current.set(routeNoteId, notebookId);
                 } catch {
                     return;
@@ -776,11 +820,12 @@ export function DocumentsSidebar({
         return () => {
             cancelled = true;
         };
-    }, [treeMode, notebooksLoaded, routeNoteId]);
+    }, [treeMode, notebooksLoaded, routeNoteId, revealRevision]);
 
     // ---- List mode: flat list of a fixed entry, tag filter, or search results.
+    const parameters = isSearching ? searchParams(search.filters, trimmedQuery) : "";
     const listKey = isSearching
-        ? `search:${trimmedQuery}`
+        ? `search:${parameters}`
         : scope.type === "tag"
         ? `tag:${scope.tag}`
         : scope.type;
@@ -789,10 +834,9 @@ export function DocumentsSidebar({
     const activeRequestRef = useRef<AbortController | null>(null);
 
     const buildListUrl = (cursor?: string) => {
-        const params = new URLSearchParams();
+        const params = new URLSearchParams(parameters);
         if (cursor) params.set("cursor", cursor);
         if (isSearching) {
-            params.set("q", trimmedQuery);
             return `/api/documents/search?${params}`;
         }
         params.set("scope", scope.type);
@@ -821,12 +865,24 @@ export function DocumentsSidebar({
                 nextCursor: null,
             };
         });
-        api<DocumentPageDto>(buildListUrl(), { signal: controller.signal })
-            .then((data) => {
+        const wanted = (isSearching ? search.restore : search.prior)?.count ??
+            (list.loadedKey === activeListKey ? list.items.length : 0);
+        const fetchList = async () => {
+            const signal = controller.signal;
+            const data = await api<DocumentPageDto>(buildListUrl(), { signal });
+            while (!signal.aborted && data.nextCursor && data.items.length < wanted) {
+                const page = await api<DocumentPageDto>(buildListUrl(data.nextCursor), { signal });
+                data.items.push(...page.items);
+                data.nextCursor = page.nextCursor;
+            }
+            return data;
+        };
+        fetchList().then((data) => {
                 if (cancelled || controller.signal.aborted) return;
                 setList((cur) => ({
                     ...cur,
                     loadedKey: activeListKey,
+                    total: data.total,
                     items: data.items ?? [],
                     nextCursor: data.nextCursor ?? null,
                     loading: false,
@@ -851,7 +907,7 @@ export function DocumentsSidebar({
     }, [userId, treeMode, listKey, retryCount, listRefreshCount]);
 
     const applyDocumentPatch = (doc: DocumentDto) => {
-        if (!alive.current) return;
+        if (!alive.current || doc.positionRevision < (positionFloors.current.get(doc.id) ?? 0)) return;
         noteNotebooks.current.set(doc.id, doc.notebookId);
         const pageResult = patchDocumentInPages(pagesRef.current, doc);
         if (pageResult.movedFromNotebookId !== undefined) {
@@ -863,8 +919,8 @@ export function DocumentsSidebar({
                 : notebookKey(doc.notebookId);
             if (pagesRef.current.has(oldKey)) void loadNode(oldKey);
             if (
-                newKey === ROOT_KEY || expandedRef.current.has(newKey) ||
-                pagesRef.current.has(newKey)
+                newKey !== oldKey && (newKey === ROOT_KEY || expandedRef.current.has(newKey) ||
+                    pagesRef.current.has(newKey))
             ) {
                 void loadNode(newKey);
             }
@@ -876,6 +932,10 @@ export function DocumentsSidebar({
                     Math.max(0, cur + pageResult.openTaskDelta)
                 );
             }
+        }
+        if (isSearching) {
+            setListRefreshCount((count) => count + 1);
+            return;
         }
         setList((cur) => {
             if (cur.items.length === 0) return cur;
@@ -902,7 +962,7 @@ export function DocumentsSidebar({
                 const doc = await api<DocumentDto>(
                     `/api/documents/${encodeURIComponent(id)}`,
                 );
-                if (!alive.current) return;
+                if (!alive.current || doc.positionRevision < (positionFloors.current.get(id) ?? 0)) return;
                 if (knownNbId === undefined) {
                     const key = doc.notebookId === null
                         ? ROOT_KEY
@@ -1014,9 +1074,26 @@ export function DocumentsSidebar({
             if (treeMode) setScrollTarget(noteItemId(id));
         }
     };
+    const openResult = async (item: DocumentSummaryDto) => {
+        if (!isSearching) return openNote(item.id);
+        const id = item.id;
+        const top = sidebarScrollRef.current?.scrollTop ?? 0;
+        const count = list.items.length;
+        const { filters, setFilters, setRestore } = search;
+        const nonce = locateSearchResult(userId, item, trimmedQuery, "sidebar", () => {
+            setFilters(filters);
+            onQueryChange(query);
+            setRestore({ id, top, count });
+            revealSearch();
+        });
+        if (!await onOpenDocument(id) && nonce) clearDocumentLocate(userId, id, nonce);
+    };
     const selectScope = (next: DocumentsScope) => {
         onScopeChange(next);
-        if (isSearching) onQueryChange("");
+        if (isSearching) {
+            search.setPrior(null);
+            onQueryChange("");
+        }
     };
     const showTag = (tag: string) => {
         if (!isSearching && scope.type === "tag" && scope.tag === tag) {
@@ -1037,94 +1114,47 @@ export function DocumentsSidebar({
     ]);
     const [moveError, setMoveError] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
+    const [batch, setBatch] = useState<{
+        key: string;
+        items: DocumentSummaryDto[];
+        notebooks: DocumentNotebookDto[];
+    } | null>(null);
+    const batchKey = JSON.stringify([activeListKey, treeMode, scope, query]);
+    useEffect(() => { setBatch(null); }, [batchKey]);
     const moveTreeItem = async (
         move: Extract<TreeDropResult, { valid: true }>,
+        target?: TreeEntry,
     ) => {
         setMoveError(null);
-        const oldPages = pagesRef.current;
-        const oldNotebooks = notebooks;
-        const oldIndex = new Map(noteNotebooks.current);
-        if (move.kind === "note") {
-            const next = new Map(oldPages);
-            let moving: DocumentSummaryDto | undefined;
-            for (const [key, page] of next) {
-                const found = page.items.find((item) => item.id === move.id);
-                if (found) moving = found;
-                next.set(key, {
-                    ...page,
-                    items: page.items.filter((item) => item.id !== move.id),
-                });
-            }
-            const key = move.notebookId === null
-                ? ROOT_KEY
-                : notebookKey(move.notebookId);
-            const target = next.get(key);
-            if (target && moving) {
-                const nextItems = [...target.items];
-                insertRelative(
-                    nextItems,
-                    { ...moving, notebookId: move.notebookId },
-                    move.beforeId,
-                    move.afterId,
-                    0,
-                );
-                next.set(key, { ...target, items: nextItems });
-            }
-            pagesRef.current = next;
-            setPages(next);
-            noteNotebooks.current.set(move.id, move.notebookId);
-        } else {
-            const moving = notebooks.find((item) => item.id === move.id);
-            if (moving) {
-                const siblings = notebooks
-                    .filter((item) =>
-                        item.parentId === move.parentId && item.id !== move.id
-                    )
-                    .sort((a, b) =>
-                        a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)
-                    );
-                insertRelative(
-                    siblings,
-                    { ...moving, parentId: move.parentId },
-                    move.beforeId,
-                    move.afterId,
-                    siblings.length,
-                );
-                const updated = new Map(
-                    siblings.map((item, sortOrder) => [
-                        item.id,
-                        { ...item, sortOrder },
-                    ]),
-                );
-                setNotebooks(
-                    notebooks.map((item) => updated.get(item.id) ?? item),
-                );
-            }
-        }
         try {
-            const endpoint = move.kind === "note"
-                ? `/api/documents/${move.id}/position`
-                : `/api/document-notebooks/${move.id}/move`;
-            const body = move.kind === "note"
-                ? {
+            const anchor = move.beforeId ?? move.afterId;
+            const relative = { beforeId: move.beforeId, afterId: move.afterId };
+            if (move.kind === "note") {
+                const findNote = (id: string) => entries.find((row) => row.kind === "note" && row.note.id === id);
+                const entry = findNote(move.id);
+                const sibling = target ?? (anchor ? findNote(anchor) : undefined);
+                if (entry?.kind !== "note") throw new Error("文档已变化，请刷新后重试");
+                await api(`/api/documents/${move.id}/position`, json("POST", {
+                    ...relative,
+                    source: getDocumentPosition(entry.note, notebooks),
                     notebookId: move.notebookId,
-                    beforeId: move.beforeId,
-                    afterId: move.afterId,
-                }
-                : {
+                    targetPath: getNotebookPath(notebooks, move.notebookId),
+                    anchorRevision: sibling?.kind === "note" ? sibling.note.positionRevision : undefined,
+                }));
+                if (alive.current) noteNotebooks.current.set(move.id, move.notebookId);
+            } else {
+                await api(`/api/document-notebooks/${move.id}/move`, json("POST", {
+                    ...relative,
+                    sourcePath: getNotebookPath(notebooks, move.id),
                     parentId: move.parentId,
-                    beforeId: move.beforeId,
-                    afterId: move.afterId,
-                };
-            await api(endpoint, json("POST", body));
-            refresh();
+                    targetPath: getNotebookPath(notebooks, move.parentId),
+                    anchorRevision: anchor && target?.kind === "notebook" ? target.node.notebook.hierarchyRevision : undefined,
+                }));
+            }
         } catch (cause) {
-            pagesRef.current = oldPages;
-            setPages(oldPages);
-            setNotebooks(oldNotebooks);
-            noteNotebooks.current = oldIndex;
-            setMoveError(errorText(cause, "移动失败"));
-            refresh();
+            if (alive.current) setMoveError(errorText(cause, "移动失败"));
+        } finally {
+            if (alive.current) refresh();
         }
     };
     const resolveDrop = (
@@ -1146,6 +1176,41 @@ export function DocumentsSidebar({
     const rovingId = resolveActiveId(entries, activeId, currentTreeId);
     const treeRoot = useRef<HTMLDivElement>(null);
     const sidebarScrollRef = useRef<HTMLDivElement>(null);
+    const { restore, setRestore, setFilters, prior, setPrior } = search;
+    useEffect(() => {
+        if (!isSearching) setFilters(null);
+    }, [isSearching, setFilters]);
+    useEffect(() => {
+        if (!prior || isSearching || listLoading) return;
+        const panel = sidebarScrollRef.current;
+        if (panel) panel.scrollTop = prior.top;
+        setPrior(null);
+    }, [prior, isSearching, listLoading, setPrior]);
+    useEffect(() => {
+        if (!restore || listLoading || !isSearching) return;
+        const frame = requestAnimationFrame(() => {
+            const panel = sidebarScrollRef.current;
+            if (!panel) return;
+            panel.scrollTop = restore.top;
+            const row = panel.querySelector<HTMLElement>(
+                `[data-document-id="${CSS.escape(restore.id)}"] .documents-summary-open`,
+            );
+            const input = panel.closest(".documents-workspace")?.querySelector<HTMLElement>("[data-workspace-search]");
+            (row ?? input)?.focus({ preventScroll: true });
+            setRestore(null);
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [restore, listLoading, isSearching, setRestore]);
+    const changeQuery = (value: string) => {
+        if (!isSearching && value.trim()) {
+            setPrior({ top: sidebarScrollRef.current?.scrollTop ?? 0, count: treeMode ? 0 : list.items.length });
+        }
+        if (!isSearching && value.trim() && scope.type === "tree" && activeId) {
+            const entry = entries.find((node) => node.id === activeId);
+            if (entry?.kind === "notebook") setFilters({ notebookId: entry.node.notebook.id });
+        }
+        onQueryChange(value);
+    };
     useScrollEdges(sidebarScrollRef, [
         entries.length,
         list.items.length,
@@ -1490,7 +1555,7 @@ export function DocumentsSidebar({
     };
 
     const [listLabel, scopeName] = isSearching
-        ? ["搜索结果", "搜索结果"]
+        ? ["搜索结果", !listLoading && !list.error && list.total !== undefined ? `搜索结果 · ${list.total}` : "搜索结果"]
         : scope.type === "recent"
         ? ["最近文档", "最近"]
         : scope.type === "favorite"
@@ -1526,6 +1591,7 @@ export function DocumentsSidebar({
                                 <Button
                                     variant="outline"
                                     size="sm"
+                                    data-notes-action="clear-empty-query"
                                     onClick={() => onQueryChange("")}
                                 >
                                     清空搜索
@@ -1541,7 +1607,7 @@ export function DocumentsSidebar({
                         />
                     )
             )}
-            {list.items.length > 0 && (
+            {!listLoading && list.items.length > 0 && (
                 <div className="documents-workspace-list flex w-full min-w-0 flex-col gap-1">
                     {list.items.map((item) => (
                         <DocumentSummaryRow
@@ -1551,7 +1617,7 @@ export function DocumentsSidebar({
                             notebooks={notebooks}
                             onChanged={refresh}
                             onActionError={setActionError}
-                            onOpenDocument={(id) => void openNote(id)}
+                            onOpenDocument={() => void openResult(item)}
                             onTrashed={handleTrashed}
                             renaming={renamingDocId === item.id}
                             onStartRename={() => {
@@ -1599,7 +1665,7 @@ export function DocumentsSidebar({
                         ariaLabel="搜索文档"
                         placeholder="搜索"
                         value={query}
-                        onChange={onQueryChange}
+                        onChange={changeQuery}
                     />
                 </div>
                 {onCollapse && (
@@ -1635,7 +1701,9 @@ export function DocumentsSidebar({
                     )}
                 </div>
             )}
-            <div
+            {isSearching ? (
+                <DocumentSearchScope search={search} notebooks={tree.nodes} tags={tags} />
+            ) : <div
                 ref={fixedEntriesRef}
                 className="documents-fixed-entries sliding-indicator flex min-w-0 flex-none flex-col gap-1 px-[var(--space-3)]"
                 role="group"
@@ -1696,8 +1764,8 @@ export function DocumentsSidebar({
                         </Button>
                     );
                 })}
-            </div>
-            {tags.length > 0 && (
+            </div>}
+            {!isSearching && tags.length > 0 && (
                 <div
                     className="documents-tags-section flex min-w-0 flex-none flex-wrap gap-1 overflow-y-auto px-[var(--space-3)]"
                     role="group"
@@ -1757,6 +1825,20 @@ export function DocumentsSidebar({
                             )}
                     </div>
                     <SidebarIconButton
+                        action="batch-move"
+                        label="批量移动"
+                        tooltip="批量移动"
+                        icon={<FolderInput className="icon-md" />}
+                        disabled={!notebooksLoaded || (treeMode
+                            ? !entries.some((entry) => entry.kind === "note")
+                            : listLoading || !!list.error || list.loadedKey !== activeListKey || list.items.length === 0)}
+                        onClick={() => setBatch({
+                            key: batchKey,
+                            items: treeMode ? entries.flatMap((row) => row.kind === "note" ? [row.note] : []) : list.items,
+                            notebooks,
+                        })}
+                    />
+                    <SidebarIconButton
                         action="create"
                         label="新建文档"
                         tooltip={createTargetTitle(createTarget)}
@@ -1812,7 +1894,7 @@ export function DocumentsSidebar({
                                                 true,
                                             );
                                         }
-                                        void moveTreeItem(result);
+                                        void moveTreeItem(result, target);
                                     }}
                                     onDragHoverExpand={(entry) => {
                                         if (
@@ -1828,6 +1910,14 @@ export function DocumentsSidebar({
                         : listView}
                 </div>
             </section>
+            {batch?.key === batchKey && (
+                <DocumentMoveDialog
+                    items={batch.items}
+                    notebooks={batch.notebooks}
+                    onClose={() => setBatch(null)}
+                    onChanged={refresh}
+                />
+            )}
             <div className="documents-sidebar-footer flex-none px-[var(--space-3)] py-2">
                 <Button
                     variant="ghost"
@@ -1874,10 +1964,8 @@ function TreeNoteRow(p: {
             entry={p.entry}
             label={`${item.displayTitle}${item.isFavorite ? "，已收藏" : ""}`}
             actionLabel={`文档操作：${item.displayTitle}`}
-            disableDrag={p.renaming}
-            onRenameShortcut={item.isLocked && item.locked
-                ? undefined
-                : p.onStartRename}
+            disableDrag={p.renaming || item.kind === "inbox" || item.locked}
+            onRenameShortcut={actions.canRename ? actions.rename : undefined}
             menu={(kind) => (
                 <DocumentActionMenuItems actions={actions} menu={kind} />
             )}

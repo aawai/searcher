@@ -685,6 +685,11 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 aria-hidden="true"
                             />
                             <span className="ask-composer__note-chip-title min-w-0 truncate">
+                                {note.start !== undefined && note.end !== undefined
+                                    ? `选区 ${note.start + 1}–${note.end}`
+                                    : "全文"}
+                                {note.version !== undefined && ` · v${note.version}`}
+                                {" · "}
                                 {note.displayTitle}
                             </span>
                             <button

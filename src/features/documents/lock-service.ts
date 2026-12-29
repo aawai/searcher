@@ -389,12 +389,31 @@ export class DocumentLockService {
         }
 
         if (sessionToken) {
+            const previous = this.#grants.getStatus(
+                userId,
+                sessionToken,
+            ).unlockedDocumentId;
             this.#grants.grant(
                 userId,
                 sessionToken,
                 existing.autoLockPolicy,
                 input.documentId,
             );
+            if (
+                previous &&
+                existing.autoLockPolicy === "on_leave" &&
+                previous !== input.documentId
+            ) {
+                this.#events?.emitLockChanged(
+                    userId,
+                    {
+                        type: "relocked",
+                        updatedAt: this.#now(),
+                        documentId: previous,
+                    },
+                    hashLockSessionToken(sessionToken),
+                );
+            }
         }
 
         return this.#buildStatus(userId, sessionToken, existing);

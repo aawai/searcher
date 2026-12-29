@@ -3,6 +3,28 @@ import * as fflate from "fflate";
 import { mainLeaf } from "../ai/conversation-service.ts";
 import { readAiAsset } from "../ai/asset-service.ts";
 import type { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
+import {
+    checkDocumentCount,
+    MAX_MANIFEST_BYTES,
+    PackageBudget,
+    pathKey,
+    requireImport,
+    reservedName,
+} from "./archive.ts";
+import { DOCUMENT_JSON_MAX_BYTES } from "../../shared/documents.ts";
+import { BACKUP_UPLOAD_MAX_SIZE } from "../../internal/hono/body-policy.ts";
+import {
+    decoration,
+    destinations,
+    digest,
+    internalAssetUrl,
+    type Manifest,
+    type PackageDoc,
+    PERSONAL_ASSET_DIR,
+    PERSONAL_EXPORT_MARKER,
+    relativeUrl,
+} from "./package.ts";
+import { parseDocumentHref } from "../../shared/document-links.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import { aiConversations, aiMessages } from "../../db/ai-schema.ts";
 import {
@@ -13,6 +35,7 @@ import {
     webapps,
 } from "../../db/schema.ts";
 import {
+    documentAssetIdFromUrl,
     documentAssetReferences,
     documentDisplayTitle,
 } from "../documents/markdown.ts";
@@ -20,10 +43,7 @@ import {
     type DocumentAssetStore,
     parseDocumentAssetFsFilename,
 } from "../documents/asset-store.ts";
-import {
-    escapeMarkdownLinkLabel,
-    getFileExtensionLower,
-} from "../../shared/document-attachments.ts";
+import { getFileExtensionLower } from "../../shared/document-attachments.ts";
 import {
     exportBookmarksHtml,
     parseBookmarksHtml,
@@ -57,15 +77,9 @@ export interface BookmarkImportResultDto {
 
 const SAMPLE_PREVIEW_LIMIT = 20;
 const MAX_FILENAME_LENGTH = 80;
-const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 
 function stripControlChars(input: string): string {
-    let out = "";
-    for (let i = 0; i < input.length; i++) {
-        const code = input.charCodeAt(i);
-        out += code <= 0x1f || code === 0x7f ? " " : input[i];
-    }
-    return out;
+    return input.replace(/\p{Cc}/gu, " ");
 }
 
 export function sanitizePathSegment(raw: string, fallback: string): string {
@@ -89,8 +103,8 @@ export function sanitizePathSegment(raw: string, fallback: string): string {
         return fallback;
     }
 
-    if (WINDOWS_RESERVED_RE.test(cleaned)) {
-        return `${cleaned}_`;
+    if (reservedName.test(cleaned)) {
+        return cleaned.replace(/^[^.]+/, "$&_");
     }
 
     return cleaned;
@@ -103,15 +117,15 @@ function allocateUniquePath(
     ext: string,
 ): string {
     let candidate = `${dirPrefix}${baseName}${ext}`;
-    if (!usedLower.has(candidate.toLowerCase())) {
-        usedLower.add(candidate.toLowerCase());
+    if (!usedLower.has(pathKey(candidate))) {
+        usedLower.add(pathKey(candidate));
         return candidate;
     }
     let suffix = 2;
     while (true) {
         candidate = `${dirPrefix}${baseName} (${suffix})${ext}`;
-        if (!usedLower.has(candidate.toLowerCase())) {
-            usedLower.add(candidate.toLowerCase());
+        if (!usedLower.has(pathKey(candidate))) {
+            usedLower.add(pathKey(candidate));
             return candidate;
         }
         suffix++;
@@ -370,7 +384,10 @@ export class PortabilityService {
         });
     }
 
-    async exportUserDataZip(userId: string): Promise<Uint8Array> {
+    async exportUserDataZip(
+        userId: string,
+        report = { missingAssets: 0 },
+    ): Promise<Uint8Array> {
         const snapshot = await this.#store.run(async (db) => {
             const [
                 groups,
@@ -425,7 +442,12 @@ export class PortabilityService {
                 db
                     .select()
                     .from(documentAssets)
-                    .where(eq(documentAssets.userId, userId))
+                    .where(
+                        and(
+                            eq(documentAssets.userId, userId),
+                            eq(documentAssets.detached, false),
+                        ),
+                    )
                     .all(),
                 db
                     .select()
@@ -480,186 +502,201 @@ export class PortabilityService {
             };
         });
 
+        checkDocumentCount(snapshot.docs.length);
+        const budget = new PackageBudget();
         const encoder = new TextEncoder();
         const zipFiles: fflate.AsyncZippable = {};
         const usedPaths = new Set<string>();
+        function addFile(path: string, bytes: Uint8Array, level: 0 | 6) {
+            budget.reserve(path, bytes.length);
+            zipFiles[path] = [bytes, { level }];
+        }
 
         // 1. bookmarks.html
         const bookmarksHtml = exportBookmarksHtml(
             snapshot.groups,
             snapshot.apps,
         );
-        zipFiles["bookmarks.html"] = [
-            encoder.encode(bookmarksHtml),
-            { level: 6 },
-        ];
+        addFile(
+            "bookmarks.html",
+            encoder.encode(bookmarksHtml + PERSONAL_EXPORT_MARKER),
+            6,
+        );
         usedPaths.add("bookmarks.html");
 
-        // 2. notes/<notebook-path>/<safe-filename>.md + relative ./assets/<assetId>.<ext>
-        const notebookById = new Map(
-            snapshot.notebooks.map((nb) => [nb.id, nb]),
-        );
-        const notebookDirById = new Map<string, string>();
-        const usedNotebookDirs = new Set<string>();
-
-        const resolveNotebookDir = (
-            notebookId: string,
-            visiting = new Set<string>(),
-        ): string | null => {
-            const cached = notebookDirById.get(notebookId);
-            if (cached !== undefined) return cached;
-            if (visiting.has(notebookId)) return null;
-            const nb = notebookById.get(notebookId);
-            if (!nb) return null;
-
-            visiting.add(notebookId);
-            const parentDir = nb.parentId
-                ? resolveNotebookDir(nb.parentId, visiting)
-                : null;
-            visiting.delete(notebookId);
-
-            const baseSegment = sanitizePathSegment(nb.name, "未命名文件夹");
-            const prefix = parentDir ? `${parentDir}/` : "";
-            const candidate = allocateUniquePath(
-                usedNotebookDirs,
-                prefix,
-                baseSegment,
+        const manifest: Manifest = {
+            version: 2,
+            directories: [],
+            documents: [],
+        };
+        const notebooks = new Map(snapshot.notebooks.map((nb) => [nb.id, nb]));
+        const folders = new Map<string, Manifest["directories"][number]>();
+        usedPaths.add(pathKey(`notes/${PERSONAL_ASSET_DIR}`));
+        function folder(
+            id: string | null,
+        ): Manifest["directories"][number] | undefined {
+            if (!id) return;
+            if (folders.has(id)) return folders.get(id);
+            const nb = notebooks.get(id);
+            if (!nb) return;
+            const parent = folder(nb.parentId);
+            const path = allocateUniquePath(
+                usedPaths,
+                `${parent?.path ?? "notes"}/`,
+                sanitizePathSegment(nb.name, "未命名文件夹"),
                 "",
             );
-            notebookDirById.set(notebookId, candidate);
-            return candidate;
-        };
-
-        for (const nb of snapshot.notebooks) {
-            resolveNotebookDir(nb.id);
+            const entry = {
+                id: digest(`folder:${nb.id}`),
+                parentId: parent?.id ?? null,
+                name: nb.name,
+                path,
+            };
+            usedPaths.add(pathKey(`${path}/${PERSONAL_ASSET_DIR}`));
+            manifest.directories.push(entry);
+            folders.set(id, entry);
+            return entry;
         }
-
-        const assetsByDoc = new Map<
-            string,
-            Map<string, (typeof snapshot.assets)[number]>
-        >();
-        for (const asset of snapshot.assets) {
-            let map = assetsByDoc.get(asset.documentId);
-            if (!map) {
-                map = new Map();
-                assetsByDoc.set(asset.documentId, map);
-            }
-            map.set(asset.id, asset);
-        }
-
+        // Allocate the entire namespace before emitting a single destination.
+        const notes = new Map<string, PackageDoc>();
         for (const doc of snapshot.docs) {
-            const nbDir = doc.notebookId
-                ? notebookDirById.get(doc.notebookId)
-                : undefined;
-            const noteDir = nbDir ? `notes/${nbDir}/` : "notes/";
-            const displayTitle = documentDisplayTitle(
-                doc.title,
-                doc.currentBody,
-            );
-            const safeTitle = sanitizePathSegment(displayTitle, "无标题文档");
-            const notePath = allocateUniquePath(
+            const dir = folder(doc.notebookId);
+            // Autolinks also contribute visible text to a derived filename.
+            const title =
+                doc.title?.trim() ||
+                documentDisplayTitle(
+                    null,
+                    destinations(doc.currentBody, (url) =>
+                        /^asset:/i.test(url) || internalAssetUrl(url)
+                            ? "#missing-asset"
+                            : url,
+                    ),
+                );
+            const path = allocateUniquePath(
                 usedPaths,
-                noteDir,
-                safeTitle,
+                `${dir?.path ?? "notes"}/`,
+                sanitizePathSegment(title, "无标题文档"),
                 ".md",
             );
-
-            const docAssets = assetsByDoc.get(doc.id);
-            let body = doc.currentBody;
-            const unreferencedAttachments: Array<{
-                name: string;
-                relPath: string;
-            }> = [];
-
-            if (docAssets && docAssets.size > 0) {
-                const referencedIds = documentAssetReferences(body);
-                const rewrittenExtById = new Map<string, string>();
-
-                const readAssetBytes = async (
-                    asset: (typeof snapshot.assets)[number],
-                ): Promise<Uint8Array | null> => {
-                    if (
-                        !this.#assetStore ||
-                        !parseDocumentAssetFsFilename(asset.storageRef)
-                    ) {
-                        return null;
-                    }
-                    return await this.#assetStore.readBytes(asset.storageRef);
-                };
-
-                for (const assetId of referencedIds) {
-                    const asset = docAssets.get(assetId);
-                    if (!asset) continue;
-                    const payload = await readAssetBytes(asset);
-                    if (!payload) continue;
-                    const ext = resolveExportAssetExtension(
-                        asset.originalName,
-                        asset.mimeType,
-                    );
-                    rewrittenExtById.set(assetId, ext);
-                    const assetZipPath = `${noteDir}assets/${assetId}.${ext}`;
-                    if (!usedPaths.has(assetZipPath.toLowerCase())) {
-                        usedPaths.add(assetZipPath.toLowerCase());
-                        zipFiles[assetZipPath] = [payload, { level: 0 }];
-                    }
-                }
-
-                // Also export note-level attachments (`kind === 'file'`) not referenced in body.
-                for (const asset of docAssets.values()) {
-                    if (asset.kind !== "file" || referencedIds.has(asset.id)) {
-                        continue;
-                    }
-                    const payload = await readAssetBytes(asset);
-                    if (!payload) continue;
-                    const ext = resolveExportAssetExtension(
-                        asset.originalName,
-                        asset.mimeType,
-                    );
-                    const assetZipPath = `${noteDir}assets/${asset.id}.${ext}`;
-                    if (!usedPaths.has(assetZipPath.toLowerCase())) {
-                        usedPaths.add(assetZipPath.toLowerCase());
-                        zipFiles[assetZipPath] = [payload, { level: 0 }];
-                    }
-                    unreferencedAttachments.push({
-                        name: asset.originalName,
-                        relPath: `./assets/${asset.id}.${ext}`,
-                    });
-                }
-
-                if (rewrittenExtById.size > 0) {
-                    body = body.replace(
-                        /asset:\/\/([A-Za-z0-9_-]+)/g,
-                        (fullMatch, assetId: string) => {
-                            const ext = rewrittenExtById.get(assetId);
-                            if (!ext) return fullMatch;
-                            return `./assets/${assetId}.${ext}`;
-                        },
-                    );
-                }
-            }
-
-            if (unreferencedAttachments.length > 0) {
-                const section = unreferencedAttachments
-                    .map(
-                        (att) =>
-                            `- [${escapeMarkdownLinkLabel(att.name)}](${att.relPath})`,
-                    )
-                    .join("\n");
-                body =
-                    body.length > 0
-                        ? `${body}\n\n## 附件\n\n${section}`
-                        : `## 附件\n\n${section}`;
-            }
-
-            const explicitTitle = doc.title?.trim();
-            const markdown = explicitTitle
-                ? body.length > 0
-                    ? `# ${explicitTitle}\n\n${body}`
-                    : `# ${explicitTitle}\n`
-                : body;
-
-            zipFiles[notePath] = [encoder.encode(markdown), { level: 6 }];
+            const entry: PackageDoc = {
+                id: digest(`note:${doc.id}`),
+                directoryId: dir?.id ?? null,
+                path,
+                title: doc.title,
+                links: [],
+                linksSha256: "",
+                assets: [],
+                prefix: "",
+                suffix: "",
+                sha256: "",
+                missing: false,
+            };
+            notes.set(doc.id, entry);
+            manifest.documents.push(entry);
         }
+        const assetsByDoc = new Map<string, typeof snapshot.assets>();
+        for (const asset of snapshot.assets) {
+            const rows = assetsByDoc.get(asset.documentId) ?? [];
+            rows.push(asset);
+            assetsByDoc.set(asset.documentId, rows);
+        }
+        for (const doc of snapshot.docs) {
+            const paths = new Map<string, string>();
+            const note = notes.get(doc.id)!;
+            const refs = documentAssetReferences(doc.currentBody);
+            for (const asset of assetsByDoc.get(doc.id) ?? []) {
+                const listed = !refs.has(asset.id);
+                if (listed && !asset.mounted) continue;
+                const base = note.path.slice(0, note.path.lastIndexOf("/") + 1);
+                const ext = resolveExportAssetExtension(
+                    asset.originalName,
+                    asset.mimeType,
+                );
+                const path = allocateUniquePath(
+                    usedPaths,
+                    `${base}${PERSONAL_ASSET_DIR}/`,
+                    digest(`asset:${asset.id}`),
+                    `.${ext}`,
+                );
+                let bytes: Uint8Array | null = null;
+                if (
+                    this.#assetStore &&
+                    parseDocumentAssetFsFilename(asset.storageRef)
+                ) {
+                    try {
+                        bytes = await this.#assetStore.readBytes(
+                            asset.storageRef,
+                        );
+                    } catch (error) {
+                        if (!(error instanceof Error && "code" in error))
+                            throw error;
+                        // Keep the expected size and digest in the manifest so the
+                        // missing file is recoverable and blocks only its own group.
+                    }
+                }
+                const checksum = bytes ? digest(bytes) : asset.sha256;
+                const valid =
+                    bytes &&
+                    bytes.length === asset.byteSize &&
+                    (asset.sha256.length !== 64 || checksum === asset.sha256);
+                if (valid) {
+                    addFile(path, bytes, 0);
+                } else {
+                    note.missing = true;
+                    report.missingAssets++;
+                }
+                paths.set(asset.id, path);
+                note.assets.push({
+                    path,
+                    name: asset.originalName,
+                    kind: asset.kind,
+                    mimeType: asset.mimeType,
+                    size: asset.byteSize,
+                    sha256: valid ? checksum : asset.sha256,
+                    listed,
+                    mounted: asset.mounted,
+                    problem: valid ? undefined : bytes ? "checksum" : "missing",
+                });
+            }
+            const body = destinations(doc.currentBody, (url, index, unused) => {
+                note.links[index] = null;
+                if (/^asset:/i.test(url) || internalAssetUrl(url)) {
+                    const id = documentAssetIdFromUrl(url);
+                    const path = id && paths.get(id);
+                    if (path) {
+                        note.links[index] = { assetPath: path };
+                        return relativeUrl(note.path, path);
+                    }
+                    if (unused) return "#missing-asset";
+                    note.missing = true;
+                    note.unresolved = (note.unresolved ?? 0) + 1;
+                    report.missingAssets++;
+                    return "#missing-asset";
+                }
+                const link = parseDocumentHref(url);
+                if (!link)
+                    return /^\/documents\//i.test(url) ? "#unavailable" : url;
+                const target = notes.get(link.id);
+                if (!target) return "#unavailable";
+                note.links[index] = { documentId: target.id };
+                return (
+                    relativeUrl(note.path, target.path) +
+                    (url.includes("#") ? url.slice(url.indexOf("#")) : "")
+                );
+            });
+            note.linksSha256 = digest(JSON.stringify(note.links));
+            Object.assign(note, decoration(note, body));
+            const data = encoder.encode(note.prefix + body + note.suffix);
+            requireImport(
+                data.length <= DOCUMENT_JSON_MAX_BYTES,
+                "导出文档超过迁入大小限制：" + note.path,
+            );
+            addFile(note.path, data, 6);
+            note.sha256 = digest(data);
+        }
+        const metadata = encoder.encode(JSON.stringify(manifest));
+        requireImport(metadata.length <= MAX_MANIFEST_BYTES, "清单超过 32 MB");
+        addFile("documents.json", metadata, 6);
 
         // 3. conversations/<safe-filename>.md (main branch)
         const messagesByConv = new Map<
@@ -714,12 +751,22 @@ export class PortabilityService {
                         !part.mimeType.toLowerCase().startsWith("image/");
                     let bytes: Uint8Array;
                     let extension: string;
+                    let filename = id;
                     if (inlineText) {
                         bytes = encoder.encode(part.data);
-                        extension = resolveExportAssetExtension(
-                            typeof part.name === "string" ? part.name : "",
-                            part.mimeType,
-                        );
+                        // Extraction keeps the source name but changes the payload.
+                        const mime = part.mimeType.split(";", 1)[0].trim().toLowerCase();
+                        const name = typeof part.name === "string" ? part.name : "";
+                        extension = mime === "text/markdown"
+                            ? "md"
+                            : resolveExportAssetExtension(name, mime);
+                        if (extension === "bin" && mime.startsWith("text/"))
+                            extension = "txt";
+                        if (name) {
+                            filename = name;
+                            if (filename.toLowerCase().endsWith(`.${extension}`))
+                                filename = filename.slice(0, -extension.length - 1);
+                        }
                     } else {
                         if (!this.#aiBlobs) continue;
                         const asset = await readAiAsset(
@@ -742,10 +789,10 @@ export class PortabilityService {
                     const path = allocateUniquePath(
                         usedPaths,
                         "conversations/assets/",
-                        sanitizePathSegment(id, "attachment"),
+                        sanitizePathSegment(filename, "attachment"),
                         `.${extension}`,
                     );
-                    zipFiles[path] = [bytes, { level: inlineText ? 6 : 0 }];
+                    addFile(path, bytes, inlineText ? 6 : 0);
                     const link = path
                         .slice("conversations/".length)
                         .split("/")
@@ -765,10 +812,8 @@ export class PortabilityService {
                 safeConvTitle,
                 ".md",
             );
-            zipFiles[convPath] = [
-                encoder.encode(mdLines.join("\n")),
-                { level: 6 },
-            ];
+            const data = encoder.encode(mdLines.join("\n"));
+            addFile(convPath, data, 6);
         }
 
         // Export each linked original once. Never follow its provenance into a
@@ -802,14 +847,20 @@ export class PortabilityService {
                     sanitizePathSegment(String(row.title), "source"),
                     `.${mimeTypeToExtension(asset.mimeType)}`,
                 );
-                zipFiles[path] = [asset.bytes, { level: 0 }];
+                addFile(path, asset.bytes, 0);
                 exported.add(id);
             }
         }
-        return await new Promise<Uint8Array>((resolve, reject) => {
-            fflate.zip(zipFiles, (error, output) =>
-                error ? reject(error) : resolve(output),
-            );
-        });
+        const { promise, resolve, reject } =
+            Promise.withResolvers<Uint8Array>();
+        fflate.zip(zipFiles, (error, output) =>
+            error ? reject(error) : resolve(output),
+        );
+        const zip = await promise;
+        requireImport(
+            zip.length <= BACKUP_UPLOAD_MAX_SIZE,
+            "导出 ZIP 超过 500 MB 迁入限制",
+        );
+        return zip;
     }
 }

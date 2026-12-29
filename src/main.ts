@@ -4,6 +4,10 @@ import { openDatabase } from "./db/database.ts";
 import { migrateDatabase } from "./db/migrate-runner.ts";
 import { backfillDocumentMaterializedData } from "./db/m4-backfill.ts";
 import { migrateInlineBlobsToDisk } from "./db/blob-migrator.ts";
+import {
+    expirePasteAssets,
+    retryDocumentAssetCollection,
+} from "./features/documents/assets.ts";
 import { AuthService } from "./features/auth/service.ts";
 import { AiService } from "./features/ai/service.ts";
 import { stat } from "node:fs/promises";
@@ -15,6 +19,7 @@ import {
 import { WebAppIconService } from "./features/webapp-icons/service.ts";
 import {
     backfillLegacySqliteDocumentAssets,
+    sweepDocumentAssetFiles,
     DocumentAssetStore,
 } from "./features/documents/asset-store.ts";
 import {
@@ -108,11 +113,11 @@ if (import.meta.main) {
     const store = openDatabase(dbPath);
     let server: RunningHttpServer | undefined;
     let ai: AiService | undefined;
+    let pasteTimer: NodeJS.Timeout | undefined;
+    let cleanup: Promise<void> | undefined;
     try {
-        const documentAssets = new DocumentAssetStore(
-            dbPath === ":memory:"
-                ? ":memory:"
-                : join(dirname(dbPath), "document-assets"),
+        const documentAssets = DocumentAssetStore.forDatabase(
+            store.storagePath,
         );
         const avatarAssets = new AvatarAssetStore(
             dbPath === ":memory:"
@@ -135,6 +140,8 @@ if (import.meta.main) {
             );
         }
         await migrateDatabase(store);
+        await sweepDocumentAssetFiles(store, documentAssets);
+        await retryDocumentAssetCollection(store, documentAssets);
         const backfilledDocs = await backfillDocumentMaterializedData(store);
         if (backfilledDocs > 0) {
             logger.info(
@@ -175,6 +182,14 @@ if (import.meta.main) {
         await ai.tasks.recover();
         server = await startHttpServer(app.fetch, { port });
         logger.info({ port }, "Searcher started");
+        pasteTimer = setInterval(() => {
+            cleanup ??= expirePasteAssets(store, documentAssets)
+                .catch(() => logger.warn("Document paste cleanup deferred"))
+                .finally(() => {
+                    cleanup = undefined;
+                });
+        }, 15 * 60_000);
+        pasteTimer.unref();
     } catch (error) {
         await ai?.stopTemporaryCleanup();
         await store.close();
@@ -185,6 +200,8 @@ if (import.meta.main) {
     const shutdown = () => {
         stopping ??= (async () => {
             try {
+                clearInterval(pasteTimer);
+                await cleanup;
                 await server?.shutdown();
                 await ai?.stopTemporaryCleanup();
                 await store.close();

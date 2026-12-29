@@ -1,6 +1,4 @@
 import type { DocumentAssetDto } from "@shared/documents.ts";
-import { EditorState } from "@milkdown/prose/state";
-import type { Node as ProseNode } from "@milkdown/prose/model";
 import type { EditorView } from "@milkdown/prose/view";
 import type {
     MarkdownEditorCompositionEvent,
@@ -16,6 +14,7 @@ import type { UpdateDocumentSettingsInput } from "./paper.ts";
 
 export interface PooledEngineBinding {
     getDocumentId(): string;
+    beforeChange?(markdown: string): boolean;
     onChange(event: MarkdownEditorEvent): void;
     onComposition(event: MarkdownEditorCompositionEvent): void;
     onUpload(file: File): Promise<string>;
@@ -75,6 +74,23 @@ export interface MilkdownEnginePoolOptions {
 const HOST_CLASS_NAME =
     "document-continuous-editor markdown-editor-pool-host flex flex-[1_0_auto] cursor-text flex-col";
 
+function loadEditorModules() {
+    return Promise.all([
+        import("../markdown-editor/runtime.ts"),
+        import("./editor-extensions.ts"),
+        import("./document-pagination.ts"),
+    ]);
+}
+
+let loading: ReturnType<typeof loadEditorModules> | undefined;
+/** Start lazy code loading in parallel with the document GET, never at app startup. */
+export function prepareEditorModules() {
+    return loading ??= loadEditorModules().catch((error) => {
+        loading = undefined;
+        throw error;
+    });
+}
+
 async function defaultCreateEngine(
     params: AcquireEngineParams,
     hostElement: HTMLElement,
@@ -88,11 +104,7 @@ async function defaultCreateEngine(
         { createMarkdownEditor },
         { createDocumentExtensions },
         { createDocumentPagination },
-    ] = await Promise.all([
-        import("../markdown-editor/runtime.ts"),
-        import("./editor-extensions.ts"),
-        import("./document-pagination.ts"),
-    ]);
+    ] = await prepareEditorModules();
 
     const pagination = createDocumentPagination(hostElement, params.viewport, {
         paper: params.paper,
@@ -129,37 +141,14 @@ async function defaultCreateEngine(
         (event) => bindingRef.current?.onChange(event),
         {
             plugins,
+            beforeChange: (body) =>
+                bindingRef.current !== null &&
+                (bindingRef.current.beforeChange?.(body) ?? true),
             onComposition: (event) => bindingRef.current?.onComposition(event),
         },
     );
     pagination.attach(editor);
     return { editor, pagination };
-}
-
-function replaceEditorStateClean(
-    editor: MarkdownEditorHandle,
-    markdown: string,
-): void {
-    const { view } = editor;
-    const { schema, plugins } = view.state;
-    let doc = editor.parseMarkdown(markdown) ?? schema.topNodeType.createAndFill();
-    if (!doc) return;
-    // Match trailingPageBreakNormalizerPlugin invariant without emitting a user event or history step.
-    const paragraphType = schema.nodes.paragraph;
-    if (paragraphType && doc.lastChild?.type.name === "pagebreak") {
-        const children: ProseNode[] = [];
-        doc.forEach((child) => {
-            children.push(child);
-        });
-        children.push(paragraphType.create());
-        doc = schema.topNodeType.create(null, children);
-    }
-    const nextState = EditorState.create({
-        schema,
-        doc,
-        plugins,
-    });
-    view.updateState(nextState);
 }
 
 /**
@@ -234,6 +223,16 @@ export class MilkdownEnginePool {
                     this.destroyEntry(entry);
                     return;
                 }
+                // ProseMirror may reuse even an identical node's DOM across
+                // updateState. Drop document-scoped URLs and metadata before
+                // handing image/attachment views to a different binding.
+                if (
+                    entry.hostElement.querySelector(
+                        "[data-canonical-src], [data-notes-attachment-card]",
+                    )
+                ) {
+                    entry.editor.replaceMarkdown("", false);
+                }
                 this.idle.push(entry);
             },
         };
@@ -255,7 +254,7 @@ export class MilkdownEnginePool {
 
         // Swap binding and build the new ProseMirror DOM detached before reparenting.
         entry.bindingRef.current = params.binding;
-        replaceEditorStateClean(entry.editor, params.markdown);
+        entry.editor.replaceMarkdown(params.markdown, false);
         params.mountPoint.appendChild(entry.hostElement);
         entry.pagination.rebind({
             viewport: params.viewport,
@@ -295,7 +294,7 @@ export class MilkdownEnginePool {
             };
             const handle = this.makeHandle(entry, false);
             if (isCanceled() || this.disposed || this.activeUserId !== params.userId) {
-                handle.release();
+                handle.release({ purge: true });
                 return null;
             }
             return handle;

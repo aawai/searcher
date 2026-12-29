@@ -92,6 +92,23 @@ test("bookmarklet: generated script captures title/url/selection, omits empty qu
             "https://docs.example.org/page?a=1&b=2#sec\n\n> 第一段摘录\n> 第二段摘录",
     });
 
+    const append = buildWebClipperBookmarklet(
+        "https://searcher.example.com",
+        true,
+    );
+    assertExists(append);
+    const clip = executeBookmarklet(append, {
+        title: "摘录",
+        href: "https://docs.example.org/",
+        selection: "原话",
+    });
+    assertExists(clip.openedUrl);
+    assertEquals(sharedNote(new URL(clip.openedUrl).searchParams), {
+        append: true,
+        title: "摘录",
+        body: "https://docs.example.org/\n\n> 原话",
+    });
+
     const local = buildWebClipperBookmarklet("http://127.0.0.1:34567");
     assertExists(local);
 

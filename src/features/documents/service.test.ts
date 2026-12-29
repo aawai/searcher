@@ -12,6 +12,7 @@ import {
     DOCUMENT_SNAPSHOT_INTERVAL_MS,
     DOCUMENT_TITLE_MAX_LENGTH,
     type DocumentUpdatedEvent,
+    type DocumentSummaryDto,
 } from "../../shared/documents.ts";
 import {
     DocumentConflictError,
@@ -61,7 +62,8 @@ test("DocumentsService - create: version 1, initial snapshot, validation limits,
 
     const versions = await service.versions("user-1", doc.id);
     assertEquals(versions.length, 1);
-    assertObjectMatch(versions[0], {
+    assertEquals("body" in versions[0], false);
+    assertObjectMatch(await service.versionDetail("user-1", doc.id, 1), {
         version: 1,
         reason: "snapshot",
         title: "Initial Doc",
@@ -126,6 +128,16 @@ test("DocumentsService - get & update: owner isolation, deleted reading, and opt
     });
 });
 
+function positionOf(doc: DocumentSummaryDto) {
+    return {
+        notebookId: doc.notebookId,
+        positionRevision: doc.positionRevision,
+        path: doc.notebookId
+            ? [{ id: doc.notebookId, hierarchyRevision: 1 }]
+            : [],
+    };
+}
+
 test("DocumentsService - position orders root and notebook pages without changing content metadata", async () => {
     await using ctx = await openDocsService();
     const { service, advanceTime, listIds } = ctx;
@@ -146,30 +158,45 @@ test("DocumentsService - position orders root and notebook pages without changin
     const recentBefore = await listIds({ type: "recent" });
     advanceTime(100);
 
-    await service.position("user-1", a.id, {
-        notebookId: null,
+    const move = async (
+        doc: DocumentSummaryDto,
+        notebookId: string | null,
+        anchor: { beforeId?: string; afterId?: string },
+    ) => {
+        const anchorId = anchor.beforeId ?? anchor.afterId;
+        const current = await service.get("user-1", doc.id);
+        return service.position("user-1", doc.id, {
+            source: positionOf(current),
+            notebookId,
+            targetPath: notebookId
+                ? [{ id: notebookId, hierarchyRevision: 1 }]
+                : [],
+            anchorRevision: anchorId
+                ? (await service.get("user-1", anchorId)).positionRevision
+                : undefined,
+            ...anchor,
+        });
+    };
+    await move(a, null, {
         beforeId: b.id,
     });
     assertEquals(await ids(root), [c.id, a.id, b.id]);
-    await service.position("user-1", c.id, { notebookId: null, afterId: b.id });
+    await move(c, null, { afterId: b.id });
     assertEquals(await ids(root), [a.id, b.id, c.id]);
-    await service.position("user-1", c.id, { notebookId: null });
+    await move(c, null, {});
     assertEquals(await ids(root), [c.id, a.id, b.id]);
-    await service.position("user-1", c.id, { notebookId: null, afterId: b.id });
+    await move(c, null, { afterId: b.id });
     assertEquals(await ids(root), [a.id, b.id, c.id]);
-    await service.position("user-1", b.id, {
-        notebookId: "nb-u1-1",
+    await move(b, "nb-u1-1", {
         beforeId: n1.id,
     });
     assertEquals(await ids(root), [a.id, c.id]);
     assertEquals(await ids(notebook), [n2.id, b.id, n1.id]);
-    await service.position("user-1", n1.id, {
-        notebookId: "nb-u1-1",
+    await move(n1, "nb-u1-1", {
         beforeId: n2.id,
     });
     assertEquals(await ids(notebook), [n1.id, n2.id, b.id]);
-    await service.position("user-1", n1.id, {
-        notebookId: null,
+    await move(n1, null, {
         afterId: c.id,
     });
     assertEquals(await ids(root), [a.id, c.id, n1.id]);
@@ -215,7 +242,12 @@ test("DocumentsService - position validates notebooks, moving to root, and rejec
 
     for (const id of ["missing", foreign.id, deleted.id]) {
         await assertRejects(
-            () => service.position("user-1", id, { notebookId: null }),
+            () =>
+                service.position("user-1", id, {
+                    notebookId: null,
+                    targetPath: [],
+                    source: positionOf(root),
+                }),
             DocumentNotFoundError,
         );
         await assertRejects(
@@ -223,13 +255,21 @@ test("DocumentsService - position validates notebooks, moving to root, and rejec
                 service.position("user-1", root.id, {
                     notebookId: null,
                     beforeId: id,
+                    anchorRevision: 1,
+                    targetPath: [],
+                    source: positionOf(root),
                 }),
             DocumentNotFoundError,
         );
     }
     for (const notebookId of ["missing", "nb-u2-1"]) {
         await assertRejects(
-            () => service.position("user-1", root.id, { notebookId }),
+            () =>
+                service.position("user-1", root.id, {
+                    notebookId,
+                    targetPath: [],
+                    source: positionOf(root),
+                }),
             DocumentNotFoundError,
         );
     }
@@ -240,12 +280,22 @@ test("DocumentsService - position validates notebooks, moving to root, and rejec
         ]
     ) {
         await assertRejects(
-            () => service.position("user-1", root.id, pos),
+            () =>
+                service.position("user-1", root.id, {
+                    ...pos,
+                    source: positionOf(root),
+                    targetPath: [],
+                    anchorRevision: 1,
+                }),
             DocumentValidationError,
         );
     }
 
-    await service.position("user-1", notebook.id, { notebookId: null });
+    await service.position("user-1", notebook.id, {
+        notebookId: null,
+        targetPath: [],
+        source: positionOf(notebook),
+    });
     assertObjectMatch(await service.get("user-1", notebook.id), {
         notebookId: null,
         version: notebook.version,
@@ -340,11 +390,14 @@ test("DocumentsService - snapshot: throttling, unchanged skip, and manual/confli
     assertEquals(u2.version, 3);
     let history = await service.versions("user-1", throttled.id);
     assertEquals(history.length, 2);
-    assertObjectMatch(history[0], {
-        version: 3,
-        body: "Text edit after 11 mins total",
-        reason: "snapshot",
-    });
+    assertObjectMatch(
+        await service.versionDetail("user-1", throttled.id, history[0].version),
+        {
+            version: 3,
+            body: "Text edit after 11 mins total",
+            reason: "snapshot",
+        },
+    );
 
     // 2. Unchanged title/body does not snapshot even after 15min
     const meta = await service.create("user-1", {
@@ -435,9 +488,14 @@ test("DocumentsService - snapshot retention: keeps newest 100 'snapshot' rows wh
                 202_000_000,
             ),
         ]);
-        await db.update(documents).set({ currentVersion: 202 }).where(
-            eq(documents.id, doc.id),
-        );
+        await db
+            .update(documentVersions)
+            .set({ protected: true })
+            .where(eq(documentVersions.id, "snap-2"));
+        await db
+            .update(documents)
+            .set({ currentVersion: 202 })
+            .where(eq(documents.id, doc.id));
     });
 
     setTime(300_000_000);
@@ -448,12 +506,91 @@ test("DocumentsService - snapshot retention: keeps newest 100 'snapshot' rows wh
     });
 
     const all = await service.versions("user-1", doc.id);
+    assertEquals(all.length, 50);
+    while (true) {
+        const next = await service.versions(
+            "user-1",
+            doc.id,
+            undefined,
+            all.at(-1)!.version,
+        );
+        if (!next.length) break;
+        all.push(...next);
+    }
     const count = (reason: string) =>
         all.filter((v) => v.reason === reason).length;
-    assertEquals(count("snapshot"), 100);
+    assertEquals(count("snapshot"), 101);
+    assertEquals(all.at(-1)?.version, 2);
     assertEquals(count("manual"), 1);
     assertEquals(count("restore"), 1);
     assertEquals(count("conflict_resolution"), 1);
+});
+
+test("restore protects unsnapped edits, binds previews and releases just the confirmed version", async () => {
+    await using ctx = await openDocsService();
+    const { service, advanceTime } = ctx;
+    const { id } = await service.create("user-1", {
+        title: "A",
+        body: "first",
+    });
+    advanceTime(180_000);
+    await service.update("user-1", id, {
+        version: 1,
+        body: "second",
+        title: "B",
+        origin: "autosave",
+        source: "manual",
+    });
+    assertEquals((await service.versions("user-1", id)).length, 1);
+    const first = await service.previewRestore("user-1", id, 1, 2);
+    await assertRejects(
+        () => service.restoreVersion("user-1", id, 1, 2, "changed"),
+        DocumentValidationError,
+    );
+    const a = await service.restoreVersion(
+        "user-1",
+        id,
+        1,
+        2,
+        first.fingerprint,
+    );
+    assertObjectMatch(a, { title: "A", version: 3, body: "first" });
+    assertObjectMatch(await service.versionDetail("user-1", id, 2), {
+        protected: true,
+        source: "manual",
+        body: "second",
+    });
+    await assertRejects(
+        () => service.versionDetail("user-2", id, 2),
+        DocumentNotFoundError,
+    );
+    const second = await service.previewRestore("user-1", id, 2, 3);
+    const b = await service.restoreVersion(
+        "user-1",
+        id,
+        2,
+        3,
+        second.fingerprint,
+    );
+    assertObjectMatch(b, { title: "B", version: 4, body: "second" });
+    assertObjectMatch(await service.versionDetail("user-1", id, 3), {
+        protected: true,
+        reason: "restore",
+    });
+    await assertRejects(
+        () => service.restoreVersion("user-1", id, 1, 2, first.fingerprint),
+        DocumentConflictError,
+    );
+    const cleanup = await service.previewCleanup("user-1", id, 2, 4);
+    await assertRejects(
+        () => service.cleanupVersion("user-1", id, 3, 4, cleanup.fingerprint),
+        DocumentValidationError,
+    );
+    await service.cleanupVersion("user-1", id, 2, 4, cleanup.fingerprint);
+    assertEquals(
+        (await service.versions("user-1", id)).map((v) => v.version),
+        [4, 3, 1],
+    );
 });
 
 test("DocumentsService - restoreVersion: version monotonically increments", async () => {
@@ -479,11 +616,17 @@ test("DocumentsService - restoreVersion: version monotonically increments", asyn
     assertEquals((await service.get("user-1", doc.id)).version, 3);
 
     await assertRejects(
-        () => service.restoreVersion("user-1", doc.id, 1, 999),
+        () => service.restoreVersion("user-1", doc.id, 1, 999, "stale"),
         DocumentConflictError,
     );
 
-    const restored = await service.restoreVersion("user-1", doc.id, 1, 3);
+    const restored = await service.restoreVersion(
+        "user-1",
+        doc.id,
+        1,
+        3,
+        (await service.previewRestore("user-1", doc.id, 1, 3)).fingerprint,
+    );
     assertObjectMatch(restored, {
         version: 4,
         title: "Title v1",
@@ -744,7 +887,8 @@ test("DocumentsService - search: FTS matching, snippet, trash/owner exclusion, a
     });
     const beta = await service.search("user-1", "beta");
     assertEquals(beta.items.map((i) => i.id), [snippetDoc.id]);
-    assertEquals(beta.items[0].snippet, "Heading Alpha beta gamma.");
+    assertEquals(beta.items[0].snippet.includes("Alpha beta gamma."), true);
+    assertEquals(beta.items[0].match?.bodyTerms, ["beta"]);
 });
 
 test("DocumentsService - search: CJK/short-term matching, title-before-body ranking, and cursor", async () => {
@@ -936,10 +1080,25 @@ test("DocumentsService - rollback invariant: multi-mutation operations roll back
         `)
     );
     await assertRejects(
-        () => service.restoreVersion("user-1", stableDoc.id, 1, 2),
+        async () =>
+            service.restoreVersion(
+                "user-1",
+                stableDoc.id,
+                1,
+                2,
+                (await service.previewRestore("user-1", stableDoc.id, 1, 2))
+                    .fingerprint,
+            ),
         Error,
     );
-    assertEquals(events.map((e) => e.version), [1, 2]);
+    assertEquals(
+        (await service.versionDetail("user-1", stableDoc.id, 2)).protected,
+        false,
+    );
+    assertEquals(
+        events.map((e) => e.version),
+        [1, 2],
+    );
     assertObjectMatch(await service.get("user-1", stableDoc.id), {
         version: 2,
         title: "Version 2 Doc",
@@ -964,7 +1123,10 @@ test("Documents preserve nullable canonical titles across summaries, snapshots a
         displayTitle: "Readable fallback",
     });
     assertEquals((await service.get("user-1", blank.id)).title, " \t\n\u3000");
-    assertEquals((await service.versions("user-1", doc.id))[0].title, null);
+    assertEquals(
+        (await service.versionDetail("user-1", doc.id, 1)).title,
+        null,
+    );
 
     for (
         const page of [
@@ -995,6 +1157,8 @@ test("Documents preserve nullable canonical titles across summaries, snapshots a
         doc.id,
         1,
         untitled.version,
+        (await service.previewRestore("user-1", doc.id, 1, untitled.version))
+            .fingerprint,
     );
     assertEquals(restored.title, null);
 
@@ -1216,7 +1380,13 @@ test("Document events isolate users and service instances and publish committed 
         DocumentConflictError,
     );
     advanceTime(1);
-    await service.restoreVersion("user-1", doc.id, 1, 2);
+    await service.restoreVersion(
+        "user-1",
+        doc.id,
+        1,
+        2,
+        (await service.previewRestore("user-1", doc.id, 1, 2)).fingerprint,
+    );
     advanceTime(1);
     await service.softDelete("user-1", doc.id, 3);
     advanceTime(1);
@@ -1230,6 +1400,7 @@ test("Document events isolate users and service instances and publish committed 
             documentId: doc.id,
             version,
             updatedAt: 1_000_000 + version - 1,
+            ...(version === 4 || version === 6 ? { restricted: true } : {}),
         })),
     );
     assertEquals(await Promise.all(reads), [1, 2, 3, 4, 5, null]);
@@ -1378,7 +1549,11 @@ test("DocumentsService: quickAddTask enforces body max length and records thrott
     assertEquals(versions.length, 2);
     assertEquals(versions[0].version, afterInterval.document.version);
     assertEquals(versions[0].reason, "snapshot");
-    assertEquals(versions[0].body, afterInterval.document.body);
+    assertEquals(
+        (await service.versionDetail("user-1", target.id, versions[0].version))
+            .body,
+        afterInterval.document.body,
+    );
 });
 
 test("DocumentsService: clearCompletedInboxTasks preserves completed parent with open subtasks", async () => {

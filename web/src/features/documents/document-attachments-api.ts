@@ -17,6 +17,12 @@ const cacheState = {
 };
 const listeners = new Set<(documentId: string) => void>();
 
+function assertCurrentCache(generation: number): void {
+    if (generation !== cacheState.clearGen) {
+        throw new DOMException("授权状态已变化，请重新打开文档", "AbortError");
+    }
+}
+
 function recordMutation(
     documentId: string,
     assetId: string,
@@ -171,18 +177,18 @@ export async function listDocumentAssets(
     const result = await api<DocumentAssetListDto>(
         `/api/documents/${encodeURIComponent(documentId)}/assets${qs}`,
     );
-    if (
-        clearGen !== cacheState.clearGen ||
-        listSeqByKey.get(key) !== seq
-    ) {
-        return result.items;
-    }
+    assertCurrentCache(clearGen);
+    if (listSeqByKey.get(key) !== seq) return result.items;
     replaceCachedDocumentAssets(
         documentId,
         result.items,
         kind,
         startMutationSeq,
     );
+    if (startMutationSeq !== cacheState.mutationSeq) {
+        const current = getCachedDocumentAssets(documentId);
+        return kind ? current.filter((item) => item.kind === kind) : current;
+    }
     return result.items;
 }
 
@@ -191,6 +197,7 @@ export async function uploadDocumentAsset(
     file: File,
     kind?: DocumentAssetKind,
 ): Promise<DocumentAssetDto> {
+    const clearGen = cacheState.clearGen;
     const formData = new FormData();
     formData.append("file", file);
     if (kind) formData.append("kind", kind);
@@ -198,6 +205,7 @@ export async function uploadDocumentAsset(
         `/api/documents/${encodeURIComponent(documentId)}/assets`,
         { method: "POST", body: formData },
     );
+    assertCurrentCache(clearGen);
     setCachedDocumentAsset(result);
     return result;
 }
@@ -205,12 +213,15 @@ export async function uploadDocumentAsset(
 export async function deleteDocumentAsset(
     documentId: string,
     assetId: string,
-): Promise<void> {
-    await api<null>(
+): Promise<{ retained: boolean }> {
+    const clearGen = cacheState.clearGen;
+    const result = await api<{ retained: boolean }>(
         `/api/documents/${encodeURIComponent(documentId)}/assets/${
             encodeURIComponent(assetId)
         }`,
         { method: "DELETE" },
     );
+    assertCurrentCache(clearGen);
     removeCachedDocumentAsset(documentId, assetId);
+    return result;
 }

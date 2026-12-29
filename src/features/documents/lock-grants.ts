@@ -21,7 +21,7 @@ export function hashLockSessionToken(token: string): string {
 }
 
 export class DocumentLockGrantStore {
-    readonly #grants = new Map<string, DocumentLockGrant>();
+    readonly #grants = new Map<string, DocumentLockGrant & { epoch: string }>();
     readonly #now: () => number;
     readonly #maxEntries: number;
 
@@ -41,7 +41,7 @@ export class DocumentLockGrantStore {
         }
     }
 
-    #getValidGrant(sessionToken: string | undefined): DocumentLockGrant | null {
+    #getValidGrant(sessionToken: string | undefined) {
         if (!sessionToken) return null;
         const key = hashLockSessionToken(sessionToken);
         const grant = this.#grants.get(key);
@@ -79,8 +79,12 @@ export class DocumentLockGrantStore {
             unlockedAt: now,
             expiresAt: now + POLICY_TTL_MS[mode],
         };
-        this.#grants.set(key, entry);
+        this.#grants.set(key, { ...entry, epoch: crypto.randomUUID() });
         return { ...entry };
+    }
+
+    sessionEpoch(sessionToken: string | undefined): string | null {
+        return this.#getValidGrant(sessionToken)?.epoch ?? null;
     }
 
     isUnlocked(

@@ -1,20 +1,24 @@
+import type {
+    DocumentLockUpdatedEvent,
+    DocumentUpdatedEvent,
+} from "@shared/documents.ts";
+
 export interface DocumentEventSource {
     addEventListener(type: string, listener: EventListener): void;
     close(): void;
 }
-export interface DocumentUpdatedNotification {
-    documentId: string;
-    version: number;
-    updatedAt: number;
-}
-export interface DocumentLockChangedNotification {
-    type: "relocked" | "policy_changed";
-    updatedAt: number;
+export type DocumentUpdatedNotification = DocumentUpdatedEvent;
+export type DocumentLockChangedNotification = DocumentLockUpdatedEvent;
+interface LockParticipant {
+    prepare(): Promise<() => number>;
+    unlocked(version: number): void;
 }
 export interface DocumentEventSubscriptions {
+    registerPrivateLeave?(id: string, leave: () => Promise<boolean>): () => void;
+    registerLockParticipant?(documentId: string, participant: LockParticipant): () => void;
     subscribe(
         documentId: string,
-        handler: (version: number) => void,
+        handler: (version: number, restricted?: boolean) => void,
     ): () => void;
     subscribeAll(
         handler: (event: DocumentUpdatedNotification) => void,
@@ -58,14 +62,21 @@ export function createDocumentEventSubscriptions(
     createEventSource: (url: string) => DocumentEventSource = (url) =>
         new EventSource(url),
     options?: DocumentEventSubscriptionOptions,
-): DocumentEventSubscriptions {
-    const subscribers = new Map<string, Set<(version: number) => void>>();
+): DocumentEventSubscriptions & {
+    publishRestriction(doc: { id: string; version: number; updatedAt: number }): void;
+    publishUnlock(doc: { id: string; version: number; updatedAt: number }): void;
+    prepareLock(documentId: string): Promise<() => number | undefined>;
+    leaveBeforePassword(documentId: string): Promise<boolean>;
+} {
+    const subscribers = new Map<string, Set<(version: number, restricted?: boolean) => void>>();
     const allSubscribers = new Set<
         (event: DocumentUpdatedNotification) => void
     >();
     const lockSubscribers = new Set<
         (event: DocumentLockChangedNotification) => void
     >();
+    const editors = new Map<string, Set<LockParticipant>>();
+    const privateLeaves = new Map<() => Promise<boolean>, string>();
     let source: DocumentEventSource | null = null;
     let cancelScheduledConnect: (() => void) | null = null;
     let disposed = false;
@@ -92,13 +103,25 @@ export function createDocumentEventSubscriptions(
             !("updatedAt" in value) || typeof value.updatedAt !== "number" ||
             !Number.isFinite(value.updatedAt)
         ) return;
-        const notification = {
+        const notification: DocumentUpdatedNotification = {
             documentId: value.documentId,
             version: value.version,
             updatedAt: value.updatedAt,
         };
+        if ("restricted" in value && value.restricted === true)
+            notification.restricted = true;
+        if (
+            "positionRevision" in value &&
+            typeof value.positionRevision === "number" &&
+            Number.isSafeInteger(value.positionRevision) &&
+            value.positionRevision > 0
+        )
+            notification.positionRevision = value.positionRevision;
+        publish(notification);
+    }
+    function publish(notification: DocumentUpdatedNotification) {
         for (const handler of subscribers.get(notification.documentId) ?? []) {
-            handler(notification.version);
+            handler(notification.version, notification.restricted);
         }
         for (const handler of allSubscribers) handler(notification);
     }
@@ -121,6 +144,9 @@ export function createDocumentEventSubscriptions(
         ) return;
         const notification: DocumentLockChangedNotification = {
             type: value.type,
+            ...("documentId" in value && typeof value.documentId === "string"
+                ? { documentId: value.documentId }
+                : {}),
             updatedAt: value.updatedAt,
         };
         for (const handler of lockSubscribers) handler(notification);
@@ -161,11 +187,63 @@ export function createDocumentEventSubscriptions(
         if (!hasSubscribers()) close();
     }
     return {
+        registerPrivateLeave(id, leave) {
+            if (!disposed) privateLeaves.set(leave, id);
+            return () => { privateLeaves.delete(leave); };
+        },
+        async leaveBeforePassword(documentId) {
+            // A password for B can revoke A even if B is only a sidebar row.
+            // Snapshot once: leave() may register a new guard while awaiting a save.
+            const pending = Array.from(privateLeaves);
+            for (const [leave, id] of pending) {
+                if (id !== documentId && !(await leave())) return false;
+            }
+            return !disposed;
+        },
+        registerLockParticipant(documentId, participant) {
+            if (disposed) return () => {};
+            const group = editors.get(documentId) ?? new Set();
+            group.add(participant);
+            editors.set(documentId, group);
+            return () => {
+                group.delete(participant);
+                if (!group.size) editors.delete(documentId);
+            };
+        },
+        async prepareLock(documentId) {
+            const group = editors.get(documentId);
+            const checks = await Promise.all(Array.from(group ?? [], async (editor) => ({
+                editor, verify: await editor.prepare(),
+            })));
+            // Check again synchronously at dispatch, after password setup or session confirmation.
+            return () => {
+                const current = editors.get(documentId);
+                const changed = "文档已变化，请重新确认锁定";
+                if (disposed || (current?.size ?? 0) !== checks.length) throw new Error(changed);
+                let version: number | undefined;
+                for (const { editor, verify } of checks) {
+                    if (!current?.has(editor)) throw new Error(changed);
+                    const saved = verify();
+                    if (version !== undefined && version !== saved) throw new Error(changed);
+                    version = saved;
+                }
+                return version;
+            };
+        },
+        publishUnlock({ id, version, updatedAt }) {
+            if (disposed) return;
+            for (const editor of editors.get(id) ?? []) editor.unlocked(version);
+            publish({ documentId: id, version, updatedAt });
+        },
+        publishRestriction({ id, version, updatedAt }) {
+            if (!disposed) publish({ documentId: id, version, updatedAt, restricted: true });
+        },
         subscribe(documentId, handler) {
             if (disposed) return () => {};
             const matching = subscribers.get(documentId) ?? new Set();
             // Each registration has its own identity, even for the same callback.
-            const subscription = (version: number) => handler(version);
+            const subscription: typeof handler = (version, restricted) =>
+                handler(version, restricted);
             matching.add(subscription);
             subscribers.set(documentId, matching);
             ensureConnected();
@@ -200,6 +278,8 @@ export function createDocumentEventSubscriptions(
         dispose() {
             disposed = true;
             subscribers.clear();
+            editors.clear();
+            privateLeaves.clear();
             allSubscribers.clear();
             lockSubscribers.clear();
             close();

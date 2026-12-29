@@ -209,6 +209,32 @@ test("DocumentLockService supports setup, unlock, change, account-password reset
     const afterPolicy = await service.updatePolicy("u1", "s1", "on_leave");
     assertEquals(afterPolicy.autoLockPolicy, "on_leave");
     assertEquals(afterPolicy.unlocked, false);
+    const replaced: (string | undefined)[] = [];
+    const unrelated: string[] = [];
+    events.onLockChanged(
+        "u1",
+        (event) => replaced.push(event.documentId),
+        undefined,
+        hashLockSessionToken("s1"),
+    );
+    events.onLockChanged(
+        "u1",
+        (event) => unrelated.push(event.type),
+        undefined,
+        hashLockSessionToken("s2"),
+    );
+    await service.unlock("u1", "s1", {
+        password: "reset-doc-password",
+        documentId: "first",
+    });
+    await service.unlock("u1", "s1", {
+        password: "reset-doc-password",
+        documentId: "second",
+    });
+    assertEquals(replaced, ["first"]);
+    assertEquals(unrelated, []);
+    assertEquals(grants.isUnlocked("u1", "s1", "first"), false);
+    assertEquals(grants.isUnlocked("u1", "s1", "second"), true);
 
     // Missing encryption key fails closed.
     const prevEnv = {

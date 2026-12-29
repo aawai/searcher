@@ -16,6 +16,8 @@ import { parseBookmarksHtml } from "./bookmarks-html.ts";
 import { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
 import { insertAsset, withStagedAsset } from "../ai/asset-service.ts";
 import { PortabilityService, sanitizePathSegment } from "./service.ts";
+import { digest, type Manifest } from "./package.ts";
+import { plan } from "./import-plan.ts";
 
 const FIXED_NOW = 1735689600000; // 2025-01-01T00:00:00.000Z
 const TS = { createdAt: FIXED_NOW, updatedAt: FIXED_NOW };
@@ -254,6 +256,31 @@ test("Bookmark import: strict owner isolation between users", async () => {
     });
 });
 
+test("Only personal ZIPs isolate AI files when the optional manifest is removed", async () => {
+    await withPortabilityApp(async (ctx) => {
+        const { token } = await ctx.seedUser("plainexport");
+        const res = await ctx.request("/api/portability/export", { token });
+        const files = new Map(Object.entries(
+            fflate.unzipSync(new Uint8Array(await res.arrayBuffer())),
+        ));
+        const options = { batchId: crypto.randomUUID() };
+        files.set("sources/source.md", fflate.strToU8("source"));
+        files.set("conversations/chat.md", fflate.strToU8("chat"));
+        assertEquals(plan(files, options).preview.warnings, [
+            "没有可迁入的 Markdown 文档",
+        ]);
+        files.delete("documents.json");
+        assertEquals(plan(files, options).preview.items, []);
+        files.set("notes/A.md", fflate.strToU8("[file](../sources/source.md)"));
+        const personal = plan(files, options).preview.items;
+        assertEquals(personal.map((item) => item.status), ["failed"]);
+        files.set("bookmarks.html", fflate.strToU8("<h1>Bookmarks</h1>"));
+        assertEquals([...plan(files, options).sources.keys()].sort(), [
+            "conversations/chat.md", "notes/A.md", "sources/source.md",
+        ]);
+    });
+});
+
 test("Portable ZIP verifies source originals against the linked version digest", async () => {
     await withPortabilityApp(async ({ store, seedUser }) => {
         const owner = (await seedUser("sourceowner")).user.id;
@@ -344,6 +371,14 @@ test.each([null, "side"])("Portable ZIP export: packs notes with rewritten relat
                     title: "Architecture",
                     currentBody:
                         'Diagram:\n![arch](asset://asset-alice-1)\nExternal: ![x](asset://asset-bob-1)\n\n<table><tbody><tr><td colspan="2"><img src="asset://asset-alice-2" alt="cell" width="200" /></td></tr></tbody></table>',
+                    ...TS,
+                },
+                {
+                    id: "doc-locked",
+                    userId: alice.user.id,
+                    title: "Private title",
+                    currentBody: "Locked body",
+                    isLocked: true,
                     ...TS,
                 },
                 {
@@ -444,7 +479,12 @@ test.each([null, "side"])("Portable ZIP export: packs notes with rewritten relat
                     content: "Hello AI",
                     partsJson: JSON.stringify([
                         { type: "attachment", id: "x".repeat(79) + "𠮷", mimeType: "text/csv", data: "unicode" },
+                        { type: "attachment", id: "code", name: "demo.ts", mimeType: "text/typescript", data: "let x: number" },
+                        { type: "attachment", id: "script", name: "demo.mjs", mimeType: "application/javascript", data: "export {}" },
+                        { type: "attachment", id: "style", name: "demo.css", mimeType: "text/css", data: "body {}" },
+                        { type: "attachment", id: "extract", name: "report.pdf", mimeType: "text/markdown", data: "# Extract" },
                         { type: "attachment", id: "note", mimeType: "text/markdown", data: "# 你好" },
+                        { type: "attachment", id: "../NOTE", mimeType: "text/markdown", data: "second" },
                         { type: "attachment", id: "table", mimeType: "text/csv", data: "列,值\n1,2" },
                         { type: "attachment", id: "unheld", mimeType: "image/png", data: "data:image/png;base64,AA==" },
                     ]),
@@ -501,16 +541,31 @@ test.each([null, "side"])("Portable ZIP export: packs notes with rewritten relat
         const files = fflate.unzipSync(
             new Uint8Array(await exportRes.arrayBuffer()),
         );
+        assertEquals(exportRes.headers.get("X-Missing-Assets"), "1");
+        const manifest: Manifest = JSON.parse(
+            new TextDecoder().decode(files["documents.json"]),
+        );
+        assertEquals(manifest.documents.map((doc) => doc.title), ["Architecture"]);
+        assertEquals(manifest.documents[0].unresolved, 1);
+        const first = digest("asset:asset-alice-1");
+        const second = digest("asset:asset-alice-2");
         assertEquals(Object.keys(files).sort(), [
             "bookmarks.html",
             "conversations/Design Chat.md",
             "conversations/No main.md",
+            "conversations/assets/NOTE (2).md",
+            "conversations/assets/demo.css",
+            "conversations/assets/demo.mjs",
+            "conversations/assets/demo.ts",
             "conversations/assets/note.md",
+            "conversations/assets/report.pdf.md",
             "conversations/assets/table.csv",
             "conversations/assets/" + "x".repeat(79) + ".csv",
+            "documents.json",
             "notes/Projects/Q1_Plan/Architecture.md",
-            "notes/Projects/Q1_Plan/assets/asset-alice-1.png",
-            "notes/Projects/Q1_Plan/assets/asset-alice-2.png",
+            ...[first, second].sort().map((id) =>
+                `notes/Projects/Q1_Plan/assets/${id}.png`
+            ),
         ]);
 
         const decoder = new TextDecoder();
@@ -526,20 +581,20 @@ test.each([null, "side"])("Portable ZIP export: packs notes with rewritten relat
         );
         assertEquals(noteMd.includes("# Architecture"), true);
         assertEquals(
-            noteMd.includes("![arch](./assets/asset-alice-1.png)"),
+            noteMd.includes(`![arch](./assets/${first}.png)`),
             true,
         );
         assertEquals(
-            noteMd.includes('src="./assets/asset-alice-2.png"'),
+            noteMd.includes(`src="./assets/${second}.png"`),
             true,
         );
-        assertEquals(noteMd.includes("![x](asset://asset-bob-1)"), true);
+        assertEquals(noteMd.includes("asset-bob-1"), false);
         assertEquals(
-            files["notes/Projects/Q1_Plan/assets/asset-alice-1.png"],
+            files[`notes/Projects/Q1_Plan/assets/${first}.png`],
             fakePng,
         );
         assertEquals(
-            files["notes/Projects/Q1_Plan/assets/asset-alice-2.png"],
+            files[`notes/Projects/Q1_Plan/assets/${second}.png`],
             fakePng,
         );
 
@@ -549,7 +604,14 @@ test.each([null, "side"])("Portable ZIP export: packs notes with rewritten relat
         assertEquals(decoder.decode(files["conversations/No main.md"]).trim(), "# No main");
         assertEquals(/SIDE|PENDING/.test(convMd), false);
         assertEquals(convMd.includes("Hello AI"), true);
+        for (const name of ["demo.ts", "demo.mjs", "demo.css"]) {
+            assertEquals(convMd.includes(`[附件](<assets/${name}>)`), true);
+        }
+        assertEquals(convMd.includes("[附件](<assets/report.pdf.md>)"), true);
+        assertEquals(decoder.decode(files["conversations/assets/report.pdf.md"]), "# Extract");
         assertEquals(convMd.includes("[附件](<assets/note.md>)"), true);
+        assertEquals(convMd.includes("[附件](<assets/NOTE%20(2).md>)"), true);
+        assertEquals(decoder.decode(files["conversations/assets/NOTE (2).md"]), "second");
         assertEquals(convMd.includes("[附件](<assets/table.csv>)"), true);
         assertEquals(decoder.decode(files["conversations/assets/note.md"]), "# 你好");
         assertEquals(decoder.decode(files["conversations/assets/table.csv"]), "列,值\n1,2");
@@ -581,31 +643,55 @@ test("Portable ZIP export: packs fs-backed referenced and unreferenced document 
         };
         const pdf = await upload(pdfBytes, "design.pdf", "application/pdf");
         const archive = await upload(zipBytes, "assets.zip", "application/zip");
+        const old = await upload(pdfBytes, "old.pdf", "application/pdf");
+        const oldVersion = await ctx.ok<{ version: number }>(
+            `/api/documents/${docRes.id}`,
+            {
+                method: "PATCH",
+                token: alice.token,
+                body: {
+                    version: docRes.version,
+                    origin: "manual",
+                    body: `[old.pdf](asset://${old.assetId})`,
+                },
+            },
+        );
         await ctx.ok(`/api/documents/${docRes.id}`, {
             method: "PATCH",
             token: alice.token,
             body: {
-                version: docRes.version,
+                version: oldVersion.version,
                 body: `[design.pdf](asset://${pdf.assetId} "attachment")`,
             },
         });
+        const removed = await ctx.ok<{ retained: boolean }>(
+            `/api/documents/${docRes.id}/assets/${old.assetId}`,
+            {
+                method: "DELETE",
+                token: alice.token,
+            },
+        );
+        assertEquals(removed.retained, true);
 
         const exportRes = await ctx.request("/api/portability/export", {
             token: alice.token,
         });
         assertEquals(exportRes.status, 200);
         const files = fflate.unzipSync(new Uint8Array(await exportRes.arrayBuffer()));
-        assertEquals(files[`notes/assets/${pdf.assetId}.pdf`], pdfBytes);
-        assertEquals(files[`notes/assets/${archive.assetId}.zip`], zipBytes);
+        const pdfName = digest(`asset:${pdf.assetId}`);
+        const zipName = digest(`asset:${archive.assetId}`);
+        assertEquals(Object.keys(files).filter((p) => p.startsWith("notes/assets/")).length, 2);
+        assertEquals(files[`notes/assets/${pdfName}.pdf`], pdfBytes);
+        assertEquals(files[`notes/assets/${zipName}.zip`], zipBytes);
 
         const md = new TextDecoder().decode(files["notes/Specs.md"]);
         assertEquals(
-            md.includes(`[design.pdf](./assets/${pdf.assetId}.pdf "attachment")`),
+            md.includes(`[design.pdf](./assets/${pdfName}.pdf "attachment")`),
             true,
         );
         assertEquals(md.includes("## 附件"), true);
         assertEquals(
-            md.includes(`- [assets.zip](./assets/${archive.assetId}.zip)`),
+            md.includes(`- [assets.zip](./assets/${zipName}.zip)`),
             true,
         );
     });

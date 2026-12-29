@@ -437,6 +437,7 @@ export function EditorBlockHandle({
                 : rawTarget;
             if (adjustedTarget !== fromIndex) {
                 moveTopLevelBlock(view, fromIndex, adjustedTarget);
+                view.focus();
             }
             cleanup();
         };
@@ -455,6 +456,7 @@ export function EditorBlockHandle({
         const view = getView();
         if (!view || !hovered) return;
         fn(view, hovered.index);
+        view.focus();
         setMenuOpen(false);
         setHovered(null);
     };

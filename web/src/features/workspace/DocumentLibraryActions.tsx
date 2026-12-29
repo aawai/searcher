@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import {
     DOCUMENT_TITLE_MAX_LENGTH,
+    getDocumentPosition,
+    getNotebookPath,
     type DocumentDto,
     type DocumentNotebookDto,
     type DocumentSummaryDto,
@@ -36,6 +38,11 @@ import {
 } from "../../components/ui/context-menu.tsx";
 import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import { useAppState } from "../../app/state.tsx";
+import {
+    captureDocumentWrite,
+    useDocumentReadOnly,
+} from "../documents/document-readonly.ts";
+import { prepareTitleWrite } from "../documents/document-title-write.ts";
 import { notifyTrashChange } from "../../app/trash-events.ts";
 import { WorkspaceConfirmDialog } from "./workspace-dialogs.tsx";
 import {
@@ -70,6 +77,8 @@ export function useDocumentActions({
     onMoveDown,
 }: DocumentLibraryActionsProps) {
     const { authSession } = useAppState();
+    const readOnly = useDocumentReadOnly(authSession.userId ?? "", item.id);
+    const canRename = !readOnly && !item.locked && !!authSession.userId;
     const [trashOpen, setTrashOpen] = useState(false);
     const [lockDialogMode, setLockDialogMode] = useState<
         DocumentLockDialogMode | null
@@ -89,10 +98,13 @@ export function useDocumentActions({
             throw new Error(`标题不能超过 ${DOCUMENT_TITLE_MAX_LENGTH} 字`);
         }
         const title = rawTitle.trim() || null;
+        const write = prepareTitleWrite(authSession, item.id);
         const doc = await api<DocumentDto>(`/api/documents/${item.id}`);
-        await api<DocumentDto>(
-            `/api/documents/${item.id}`,
-            json("PATCH", { version: doc.version, title }),
+        await write(() =>
+            api<DocumentDto>(
+                `/api/documents/${item.id}`,
+                json("PATCH", { version: doc.version, title }),
+            ),
         );
         onChanged();
     };
@@ -104,7 +116,11 @@ export function useDocumentActions({
         try {
             await api(
                 `/api/documents/${item.id}/position`,
-                json("POST", { notebookId }),
+                json("POST", {
+                    source: getDocumentPosition(item, notebooks),
+                    notebookId,
+                    targetPath: getNotebookPath(notebooks, notebookId),
+                }),
             );
             onChanged();
         } catch (err) {
@@ -213,7 +229,16 @@ export function useDocumentActions({
         notebooks,
         isBusy,
         dialogs,
-        rename: () => onStartRename?.(),
+        canRename,
+        rename: () => {
+            if (
+                canRename &&
+                authSession.isCurrent() &&
+                authSession.userId &&
+                captureDocumentWrite(authSession.userId, item.id)()
+            )
+                onStartRename?.();
+        },
         renameCommit,
         moveTo,
         showReorderActions,
@@ -302,13 +327,13 @@ export function DocumentActionMenuItems(
             <Separator />
             <Item
                 data-notes-action="rename"
-                disabled={Boolean(item.isLocked && item.locked)}
+                disabled={!actions.canRename}
                 onClick={actions.rename}
             >
                 <ChromeIcon name="pencil" fallback={Pencil} className="icon-md" />
                 <span>重命名</span>
             </Item>
-            {!isInbox && (
+            {!isInbox && !item.locked && (
                 <Sub>
                     <SubTrigger data-notes-action="move">
                         <FolderInput className="icon-md" />
@@ -351,7 +376,7 @@ export function DocumentActionMenuItems(
                     </SubContent>
                 </Sub>
             )}
-            {actions.showReorderActions && (
+            {actions.showReorderActions && !isInbox && !item.locked && (
                 <>
                     <Item
                         data-notes-action="move-up"

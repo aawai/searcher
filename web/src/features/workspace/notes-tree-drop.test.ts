@@ -12,6 +12,7 @@ const notebook = (
     id: string,
     parentId: string | null = null,
 ): DocumentNotebookDto => ({
+    hierarchyRevision: 1,
     id,
     parentId,
     name: id,
@@ -20,6 +21,7 @@ const notebook = (
     updatedAt: 0,
 });
 const note = (id: string, notebookId: string | null): DocumentSummaryDto => ({
+    positionRevision: 1,
     id,
     notebookId,
     title: id,

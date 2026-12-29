@@ -54,6 +54,8 @@ import {
     type OmniboxListboxView,
     type OmniboxSelection,
 } from "../../features/omnibox/OmniboxListbox.tsx";
+import { locateSearchResult } from "../../features/documents/document-locate.ts";
+import { useWindowManager } from "../../features/windowing/window-context.tsx";
 import { useOmniboxSources } from "../../features/omnibox/useOmniboxSources.ts";
 
 export type Reachability = Record<
@@ -77,69 +79,82 @@ function computeSuggestionsMaxHeight(space: number, margin: number): number {
     );
 }
 
-export function SearcherSearchInput(
-    {
-        engine,
-        onEngineChange,
-        onSubmit,
-        onAskAi,
-        reachability = EMPTY_REACHABILITY,
-        onCheck,
-        isChecking = false,
-        disabled = false,
-        active = true,
-        signedIn = false,
-        aiAvailable = false,
-        webApps = EMPTY_APPS,
-        webFolders = EMPTY_FOLDERS,
-        onOpenApp,
-        onOpenFolder,
-        onOpenDocument,
-        onCommand,
-        onCapture,
-        inputRef,
-    }: {
-        engine: EngineId;
-        onEngineChange: (id: EngineId) => void;
-        onSubmit: (
-            query: string,
-            newTab: boolean,
-            override?: { engine?: EngineId },
-        ) => void;
-        /** 问 AI row, Alt+Enter and `/ai`: hands the question to the inline answer. */
-        onAskAi?: (text: string) => void;
-        reachability?: Reachability;
-        onCheck?: () => void;
-        isChecking?: boolean;
-        disabled?: boolean;
-        active?: boolean;
-        /** Personal groups (我的, 应用) and account commands need a signed-in user. */
-        signedIn?: boolean;
-        /** An enabled model exists: shows 问 AI, Alt+Enter and /ai. */
-        aiAvailable?: boolean;
-        /** Library apps, used to give personal app results their icons. */
-        webApps?: OmniboxApp[];
-        webFolders?: OmniboxFolder[];
-        onOpenApp?: (
-            app: {
-                name: string;
-                url: string;
-                openMode?: "current" | "new_tab" | "global" | null;
-            },
-        ) => void;
-        onOpenFolder?: (folderId: string) => void;
-        onOpenDocument?: (documentId: string) => void;
-        /** Runs a theme, route, workspace or apps command. */
-        onCommand?: (command: SearchQuickCommand) => void;
-        /** Shift+Enter quick capture; resolves true when the note was created. */
-        onCapture?: (text: string) => Promise<boolean>;
-        /** Lets the host return focus here, e.g. when the answer card closes. */
-        inputRef?: RefObject<HTMLInputElement | null>;
-    },
-) {
-    const { appearance, searchContinuation } = useAppState();
+export function SearcherSearchInput({
+    engine,
+    onEngineChange,
+    onSubmit,
+    onAskAi,
+    reachability = EMPTY_REACHABILITY,
+    onCheck,
+    isChecking = false,
+    disabled = false,
+    active = true,
+    signedIn = false,
+    aiAvailable = false,
+    webApps = EMPTY_APPS,
+    webFolders = EMPTY_FOLDERS,
+    onOpenApp,
+    onOpenFolder,
+    onOpenDocument,
+    onCommand,
+    onCapture,
+    onAppend,
+    inputRef,
+}: {
+    engine: EngineId;
+    onEngineChange: (id: EngineId) => void;
+    onSubmit: (
+        query: string,
+        newTab: boolean,
+        override?: { engine?: EngineId },
+    ) => void;
+    /** 问 AI row, Alt+Enter and `/ai`: hands the question to the inline answer. */
+    onAskAi?: (text: string) => void;
+    reachability?: Reachability;
+    onCheck?: () => void;
+    isChecking?: boolean;
+    disabled?: boolean;
+    active?: boolean;
+    /** Personal groups (我的, 应用) and account commands need a signed-in user. */
+    signedIn?: boolean;
+    /** An enabled model exists: shows 问 AI, Alt+Enter and /ai. */
+    aiAvailable?: boolean;
+    /** Library apps, used to give personal app results their icons. */
+    webApps?: OmniboxApp[];
+    webFolders?: OmniboxFolder[];
+    onOpenApp?: (app: {
+        name: string;
+        url: string;
+        openMode?: "current" | "new_tab" | "global" | null;
+    }) => void;
+    onOpenFolder?: (folderId: string) => void;
+    onOpenDocument?: (documentId: string) => void;
+    /** Runs a theme, route, workspace or apps command. */
+    onCommand?: (command: SearchQuickCommand) => void;
+    /** Shift+Enter quick capture; resolves true when the note was created. */
+    onCapture?: (text: string, onSaved: () => void) => Promise<boolean>;
+    onAppend?: (text: string, onSaved: () => void) => void;
+    /** Lets the host return focus here, e.g. when the answer card closes. */
+    inputRef?: RefObject<HTMLInputElement | null>;
+}) {
+    const { appearance, searchContinuation, user } = useAppState();
+    const windowManager = useWindowManager();
+    const [resume, setResume] = useState<{
+        key: string;
+        scroll: number;
+        owner: string;
+    } | null>(null);
     const restored = useRef(searchContinuation.current);
-    const [query, setQuery] = useState(() => restored.current?.query ?? "");
+    const [query, setInput] = useState(() => restored.current?.query ?? "");
+    const captureCompletion = useRef<{
+        query: string;
+        saved: () => void;
+    } | null>(null);
+    function setQuery(next: string) {
+        // Suggestions and result navigation can replace the text without an input event.
+        if (captureCompletion.current?.query !== next) captureCompletion.current = null;
+        setInput(next);
+    }
     const [focused, setFocused] = useState(false);
     const [dismissed, setDismissed] = useState(false);
     const [selection, setSelection] = useState<OmniboxSelection | null>(null);
@@ -425,6 +440,37 @@ export function SearcherSearchInput(
             ?.scrollIntoView({ block: "nearest" });
     }, [isOpen, selectedIndex, listboxId, suggestionsLayout]);
 
+    useEffect(() => {
+        if (!resume) return;
+        if (resume.owner !== user?.id) {
+            setResume(null);
+            return;
+        }
+        if (!active) return;
+        field.current?.focus({ preventScroll: true });
+        setFocused(true);
+        setDismissed(false);
+        if (!sources.personal && !sources.settled) return;
+        if (isOpen && !suggestionsLayout) return;
+        setResume(null);
+        setSelection({ key: resume.key, source: "keyboard" });
+        requestAnimationFrame(() => {
+            const panel = suggestionsOuterRef.current?.closest(
+                ".search-suggestions",
+            );
+            if (panel) panel.scrollTop = resume.scroll;
+        });
+    }, [
+        active,
+        isOpen,
+        suggestionsLayout,
+        field,
+        resume,
+        user?.id,
+        sources.personal,
+        sources.settled,
+    ]);
+
     // Global keyboard shortcut focus (/)
     useEffect(() => {
         if (!active) return;
@@ -528,10 +574,36 @@ export function SearcherSearchInput(
                 saveToLocalHistory(action.text);
                 onAskAi?.(action.text);
                 return;
-            case "open-document":
+            case "open-document": {
                 submittedQueryRef.current = null;
+                const hit = sources.personal?.documents.find(
+                    (doc) => doc.id === action.id,
+                );
+                if (user && hit && sources.personal && onOpenDocument) {
+                    const scroll =
+                        suggestionsOuterRef.current?.closest(
+                            ".search-suggestions",
+                        )?.scrollTop ?? 0;
+                    const key =
+                        (hit.kind === "snippet" && hit.primaryCommand
+                            ? "snippet:"
+                            : "document:") + action.id;
+                    locateSearchResult(
+                        user.id,
+                        hit,
+                        sources.personal.query,
+                        "home",
+                        () => {
+                            setResume({ key, scroll, owner: user.id });
+                            setQuery(query);
+                            windowManager?.showDesktop();
+                            setDismissed(false);
+                        },
+                    );
+                }
                 onOpenDocument?.(action.id);
                 return;
+            }
             case "open-folder":
                 submittedQueryRef.current = null;
                 onOpenFolder?.(action.id);
@@ -576,17 +648,21 @@ export function SearcherSearchInput(
         emitQuickCaptureFeedback();
     }
 
-    async function capture() {
+    async function capture(append = false) {
         const text = query.trim();
         if (!onCapture || !text || capturingRef.current || disabled) return;
+        const saved: () => void = captureCompletion.current?.saved ?? (() => {
+            if (captureCompletion.current?.saved !== saved || field.current?.value !== query) return;
+            submittedQueryRef.current = null;
+            setQuery("");
+            finish();
+            triggerCaptureFeedback();
+        });
+        captureCompletion.current ??= { query, saved };
+        if (append) return onAppend?.(text, saved);
         capturingRef.current = true;
         try {
-            if (await onCapture(text)) {
-                submittedQueryRef.current = null;
-                setQuery("");
-                finish();
-                triggerCaptureFeedback();
-            }
+            if (await onCapture(text, saved)) saved();
         } finally {
             capturingRef.current = false;
         }
@@ -612,6 +688,7 @@ export function SearcherSearchInput(
             optionCount: items.length,
             aiAvailable: canAskAi,
             canCapture: signedIn && Boolean(onCapture),
+            canAppend: signedIn && Boolean(onAppend && onCapture),
             hasText: query.trim().length > 0,
         });
         // Enter never reaches implicit form submission: every variant is decided here.
@@ -631,6 +708,9 @@ export function SearcherSearchInput(
                 return;
             case "ask-ai":
                 run({ type: "ask-ai", text: query.trim() });
+                return;
+            case "append":
+                void capture(true);
                 return;
             case "capture": {
                 const selected = selectedIndex >= 0
@@ -684,6 +764,7 @@ export function SearcherSearchInput(
         if (isOpen) lastView.current = view;
     });
     const visible = isOpen ? view : lastView.current;
+    const showCaptureKey = !composing && items[selectedIndex]?.kind !== "snippet";
 
     return (
         <div
@@ -719,6 +800,7 @@ export function SearcherSearchInput(
                     submittedQueryRef.current = null;
                     cancelDeferredOpen();
                     clearCopiedCalc();
+                    setResume(null);
                     setQuery(nextValue);
                     setFocused(true);
                     setDismissed(false);
@@ -943,6 +1025,7 @@ export function SearcherSearchInput(
                                         disabled={disabled}
                                         onPointerDown={(event) =>
                                             event.preventDefault()}
+                                        aria-keyshortcuts={showCaptureKey ? "Shift+Enter" : undefined}
                                         onClick={() => void capture()}
                                     >
                                         <span className="suggestion-item-main items-center min-w-0 flex-1">
@@ -955,12 +1038,31 @@ export function SearcherSearchInput(
                                                 {`记为文档：${visible.captureAction.query}`}
                                             </span>
                                         </span>
-                                        {!composing && items[selectedIndex]?.kind !== "snippet" && (
+                                        {showCaptureKey && (
                                             <kbd className="command-key" aria-hidden="true">
                                                 ⇧↵
                                             </kbd>
                                         )}
                                     </button>
+                                    {onAppend && (
+                                        <button
+                                            type="button"
+                                            className="suggestion-capture-btn w-full min-h-[var(--control-height)] flex items-center justify-between gap-3 px-3 border-0 rounded-[var(--shape-suggestions-inner-radius)] bg-transparent text-[var(--muted)] text-left cursor-pointer"
+                                            disabled={disabled}
+                                            aria-keyshortcuts={composing ? undefined : "Alt+Shift+Enter"}
+                                            onPointerDown={(event) =>
+                                                event.preventDefault()
+                                            }
+                                            onClick={() => void capture(true)}
+                                        >
+                                            追加到文档
+                                            {!composing && (
+                                                <kbd className="command-key" aria-hidden="true">
+                                                    Alt ⇧↵
+                                                </kbd>
+                                            )}
+                                        </button>
+                                    )}
                                 </div>
                             )}
                         </div>

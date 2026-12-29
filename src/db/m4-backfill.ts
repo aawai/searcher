@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, or } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import {
     extractDocumentMetadata,
     normalizeLinkTarget,
@@ -11,6 +11,7 @@ import {
 } from "../features/documents/markdown.ts";
 import type { DatabaseStore, SearchDatabase } from "./database.ts";
 import { documentLinks, documents, documentTags } from "./schema.ts";
+import { documentLinkIds } from "../shared/document-links.ts";
 
 const BACKFILL_BATCH_SIZE = 200;
 const RELATION_INSERT_CHUNK_SIZE = 200;
@@ -49,7 +50,11 @@ export function computeDocumentMaterializedMetadata(
     const { tags, links } = body.includes("#") || body.includes("[[")
         ? extractDocumentMetadata(body)
         : { tags: [], links: [] };
-    const uniqueLinks: DocumentLinkRowInput[] = [];
+    // Both columns identify a binding: a literal [[id:...]] can never
+    // produce the same pair through title normalization.
+    const uniqueLinks: DocumentLinkRowInput[] = documentLinkIds(body).map(
+        (id) => ({ targetNorm: `id:${id}`, rawTarget: id }),
+    );
     const seenLinkKeys = new Set<string>();
     for (const link of links) {
         const rawTarget = link.target.trim();
@@ -144,6 +149,15 @@ export async function clearDocumentRelations(
 export async function backfillDocumentMaterializedData(
     store: DatabaseStore,
 ): Promise<number> {
+    // This backfill also runs against the historical pre-lock schema.
+    const lockColumns = await store.read((db) =>
+        db.all(
+            sql`SELECT name FROM pragma_table_info('documents') WHERE name = 'is_locked'`,
+        ),
+    );
+    const publicOnly = lockColumns.length
+        ? eq(documents.isLocked, false)
+        : undefined;
     let totalBackfilled = 0;
     let afterId: string | null = null;
 
@@ -161,6 +175,7 @@ export async function backfillDocumentMaterializedData(
                 .where(
                     and(
                         isNull(documents.deletedAt),
+                        publicOnly,
                         or(
                             eq(documents.metaSynced, 0),
                             isNull(documents.totalTaskCount),
@@ -204,6 +219,7 @@ export async function backfillDocumentMaterializedData(
                                 eq(documents.id, item.id),
                                 eq(documents.userId, item.userId),
                                 isNull(documents.deletedAt),
+                                publicOnly,
                                 eq(
                                     documents.currentVersion,
                                     item.currentVersion,

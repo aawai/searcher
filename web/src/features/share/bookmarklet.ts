@@ -27,13 +27,17 @@ export function normalizeClipperOrigin(rawOrigin: string): string | null {
  * encodes them via `URLSearchParams`, and opens Searcher's `/share` capture
  * route in a new tab without navigating or mutating the current page.
  */
-export function buildWebClipperBookmarklet(rawOrigin: string): string | null {
+export function buildWebClipperBookmarklet(
+    rawOrigin: string,
+    append = false,
+): string | null {
     const origin = normalizeClipperOrigin(rawOrigin);
     if (!origin) return null;
 
     const encodedOrigin = JSON.stringify(origin);
     const body = [
         `const u=new URL("/share",${encodedOrigin});`,
+        append ? `u.searchParams.set("mode","append");` : "",
         `const s=(window.getSelection?String(window.getSelection()):"").trim().slice(0,${SHARE_QUOTE_MAX_LENGTH});`,
         `u.searchParams.set("title",document.title||"");`,
         `u.searchParams.set("url",location.href||"");`,

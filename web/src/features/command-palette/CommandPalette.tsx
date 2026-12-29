@@ -31,7 +31,8 @@ import {
     Terminal,
     Trash2,
 } from "lucide-react";
-import type { PersonalSearchDto } from "@shared/personal-search.ts";
+import { locateSearchResult, searchContext } from "../documents/document-locate.ts";
+import { usePersonalSearch } from "../omnibox/usePersonalSearch.ts";
 import { routes } from "../../app/routes.ts";
 import WorkbenchDialog from "../ask/WorkbenchActions.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -54,7 +55,7 @@ import {
     DialogDescription,
     DialogTitle,
 } from "../../components/ui/dialog.tsx";
-import { api, ApiError } from "../../lib/api.ts";
+import { api } from "../../lib/api.ts";
 import type { AiConversationDto, AiModelDto } from "../ask/types.ts";
 import { type SearchQuickCommand } from "../shortcuts/shortcut-catalog.ts";
 import {
@@ -72,7 +73,6 @@ import {
 } from "./command-palette-model.ts";
 import "./command-palette.css";
 
-const PERSONAL_SEARCH_DEBOUNCE_MS = 120;
 const COPIED_CLOSE_DELAY_MS = 550;
 const STANDALONE_ROUTE_RE =
     /^\/(?:admin|login|register|share|account)(?:[/?#]|$)/;
@@ -163,7 +163,12 @@ function PaletteItemIcon({ item }: { item: CommandPaletteItem }) {
     );
 }
 
-export function CommandPalette({
+export function CommandPalette(props: CommandPaletteProps) {
+    const { authSession } = useAppState();
+    return <SessionPalette key={authSession.generation} {...props} />;
+}
+
+function SessionPalette({
     aiModels,
     open,
     restoreFocusOnClose,
@@ -173,18 +178,19 @@ export function CommandPalette({
     const navigate = useNavigate();
     const location = useLocation();
     const windowManager = useWindowManager();
-    const { user, aiHandoff, appearance, setAppearance } = useAppState();
+    const { user, authSession, aiHandoff, appearance, setAppearance } =
+        useAppState();
     const signedIn = Boolean(user);
     const aiAvailable = !!aiHandoff && aiModels.length > 0;
 
     const [query, setQuery] = useState("");
     const [workbench, setWorkbench] = useState(false);
-    const [personal, setPersonal] = useState<PersonalSearchDto | null>(null);
-    const [personalDenied, setPersonalDenied] = useState(false);
+    const { personal, personalDenied, loadingPersonal } = usePersonalSearch(
+        open && signedIn ? query : "",
+    );
     const [conversations, setConversations] = useState<
         readonly AiConversationDto[]
     >([]);
-    const [loadingPersonal, setLoadingPersonal] = useState(false);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [selectionSource, setSelectionSource] = useState<
         "keyboard" | "pointer"
@@ -197,6 +203,7 @@ export function CommandPalette({
     const inputRef = useRef<HTMLInputElement | null>(null);
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const wasOpenRef = useRef(open);
+    const resume = useRef<{ query: string; id: string; scroll: number } | null>(null);
     const listboxId = useId();
     const optionIdPrefix = useId();
 
@@ -210,6 +217,7 @@ export function CommandPalette({
 
     const closePalette = useCallback(
         (restoreFocus = true) => {
+            resume.current = null;
             clearCopiedTimer();
             onOpenChange(false, restoreFocus);
         },
@@ -222,36 +230,33 @@ export function CommandPalette({
             clearCopiedTimer();
             setFailedId(null);
             setComposing(false);
-            setQuery("");
-            setPersonal(null);
+            setQuery(resume.current?.query ?? "");
             setCopiedValue(null);
-            setSelectedId(null);
+            setSelectedId(resume.current?.id ?? null);
             setSelectionSource("keyboard");
         }
-        if (!open) setWorkbench(false);
+        if (!open) {
+            resume.current = null;
+            setWorkbench(false);
+            setQuery("");
+            setConversations([]);
+        }
         wasOpenRef.current = open;
     }, [open, clearCopiedTimer]);
-
-    // Reset account-scoped state on sign-out / account switch.
-    useEffect(() => {
-        setPersonal(null);
-        setPersonalDenied(false);
-        setConversations([]);
-    }, [user?.id]);
-    useEffect(() => setWorkbench(false), [user?.id]);
 
     // Cleanup pending close timer on unmount.
     useEffect(() => clearCopiedTimer, [clearCopiedTimer]);
 
     // Fetch recent AI conversations when palette opens (signed-in only).
     useEffect(() => {
-        if (!open || !signedIn) return;
+        if (!open || !signedIn || !authSession.userId || personalDenied) return;
         const controller = new AbortController();
         api<AiConversationDto[]>("/api/ai/conversations", {
             signal: controller.signal,
+            expectedUserId: authSession.userId,
         })
             .then((list) => {
-                if (!controller.signal.aborted) {
+                if (!controller.signal.aborted && authSession.isCurrent()) {
                     setConversations(Array.isArray(list) ? list : []);
                 }
             })
@@ -261,46 +266,9 @@ export function CommandPalette({
                 }
             });
         return () => controller.abort();
-    }, [open, signedIn, user?.id]);
+    }, [open, signedIn, authSession, personalDenied]);
 
-    // Debounced personal search for documents and apps (signed-in only).
-    useEffect(() => {
-        const trimmed = query.trim();
-        if (!open || !signedIn || personalDenied || !trimmed) {
-            setPersonal(null);
-            setLoadingPersonal(false);
-            return;
-        }
-        const controller = new AbortController();
-        setLoadingPersonal(true);
-        const timer = setTimeout(() => {
-            api<PersonalSearchDto>(
-                `/api/search/personal?${new URLSearchParams({ q: trimmed })}`,
-                { signal: controller.signal },
-            )
-                .then((result) => {
-                    if (controller.signal.aborted) return;
-                    setPersonal(result);
-                    setPersonalDenied(false);
-                    setLoadingPersonal(false);
-                })
-                .catch((cause) => {
-                    if (controller.signal.aborted) return;
-                    if (cause instanceof ApiError && cause.code === 401) {
-                        setPersonalDenied(true);
-                    }
-                    setPersonal(null);
-                    setLoadingPersonal(false);
-                });
-        }, PERSONAL_SEARCH_DEBOUNCE_MS);
-        return () => {
-            clearTimeout(timer);
-            controller.abort();
-        };
-    }, [open, signedIn, personalDenied, query]);
-
-    const isHomeActive =
-        location.pathname === routes.home &&
+    const isHomeActive = location.pathname === routes.home &&
         (!windowManager || windowManager.activeId === null);
 
     const groups = useMemo(
@@ -354,6 +322,19 @@ export function CommandPalette({
             block: "nearest",
         });
     }, [open, activeItemId, selectionSource, optionDomId]);
+
+    useEffect(() => {
+        const saved = resume.current;
+        if (!open || !saved || personal?.query !== saved.query.trim()) return;
+        inputRef.current?.focus({ preventScroll: true });
+        const frame = requestAnimationFrame(() => {
+            if (resume.current !== saved) return;
+            resume.current = null;
+            const list = document.getElementById(listboxId);
+            if (list) list.scrollTop = saved.scroll;
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [open, personal, listboxId]);
 
     const recordPaletteOrigin = useCallback(
         (windowId: WindowId) => {
@@ -463,32 +444,41 @@ export function CommandPalette({
 
     const executeItem = useCallback(
         (item: CommandPaletteItem, options?: { openDocument?: boolean }) => {
+            if (!authSession.isCurrent()) return;
             switch (item.kind) {
                 case "calculator": {
                     const value = item.result.formatted;
                     copyItem(paletteItemId(item), value, `calc:${value}`);
                     return;
                 }
-                case "snippet": {
-                    if (options?.openDocument) {
-                        recordPaletteOrigin("notes");
-                        closePalette(false);
-                        navigate(routes.home, {
-                            state: { openDocumentId: item.document.id },
-                        });
+                case "snippet":
+                case "document": {
+                    const id = paletteItemId(item);
+                    if (item.kind === "snippet" && !options?.openDocument) {
+                        copyItem(id, item.command, id);
                         return;
                     }
-                    const id = paletteItemId(item);
-                    copyItem(id, item.command, id);
-                    return;
-                }
-                case "document":
+                    if (!authSession.userId) return;
+                    const scroll =
+                        document.getElementById(listboxId)?.scrollTop ?? 0;
+                    locateSearchResult(
+                        authSession.userId,
+                        item.document,
+                        query.trim(),
+                        "palette",
+                        () => {
+                            if (!authSession.isCurrent()) return;
+                            resume.current = { query, id, scroll };
+                            onOpenChange(true);
+                        },
+                    );
                     recordPaletteOrigin("notes");
                     closePalette(false);
                     navigate(routes.home, {
                         state: { openDocumentId: item.document.id },
                     });
                     return;
+                }
                 case "app": {
                     const urlStr = /^https?:\/\//i.test(item.app.url)
                         ? item.app.url
@@ -537,6 +527,10 @@ export function CommandPalette({
         },
         [
             appearance.target,
+            authSession,
+            query,
+            listboxId,
+            onOpenChange,
             copyItem,
             closePalette,
             executeCommand,
@@ -628,6 +622,7 @@ export function CommandPalette({
                         clearCopiedTimer();
                         setCopiedValue(null);
                         setFailedId(null);
+                        resume.current = null;
                         setQuery(nextQuery);
                         setSelectionSource("keyboard");
                     }}
@@ -886,7 +881,7 @@ function PaletteItemContent({
                   : item.command.action;
     const subtitle =
         item.kind === "document"
-            ? item.document.snippet
+            ? searchContext(item.document)
             : item.kind === "app"
               ? item.app.url.replace(/^https?:\/\//i, "").replace(/\/$/, "")
               : undefined;

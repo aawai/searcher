@@ -21,6 +21,7 @@ export interface ArtifactLink {
     createdAt: number;
 }
 export interface ArtifactWrite {
+    source?: "ai" | "mixed";
     requestId: string;
     messageId: string;
     body: string;

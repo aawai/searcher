@@ -7,20 +7,23 @@ import {
     lazy,
     type ReactNode,
     type RefObject,
+    type SyntheticEvent,
     Suspense,
     useCallback,
     useEffect,
     useId,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
     useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import type {
-    DocumentAssetDto,
-    DocumentDto,
-    DocumentSettingsDto,
+import {
+    DOCUMENT_TITLE_MAX_LENGTH,
+    type DocumentAssetDto,
+    type DocumentDto,
+    type DocumentSettingsDto,
 } from "@shared/documents.ts";
 import {
     DOCUMENT_ATTACHMENT_ACCEPT,
@@ -48,6 +51,7 @@ import {
     type DocumentViewMode,
 } from "./DocumentModeSwitch.tsx";
 import { api, ApiError } from "../../lib/api.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { Button } from "../../components/ui/button.tsx";
 import {
     useEscapeLayer,
@@ -69,7 +73,6 @@ import { Textarea } from "../../components/ui/textarea.tsx";
 import {
     type EditorState,
     NodeSelection,
-    TextSelection,
 } from "@milkdown/prose/state";
 import type { EditorView } from "@milkdown/prose/view";
 import type { Node as ProseMirrorNode } from "@milkdown/prose/model";
@@ -116,11 +119,25 @@ import {
     isCellSelection,
     removeLinkAtRange,
 } from "../markdown-editor/commands.ts";
+import { DocumentReadingMenu } from "./DocumentReadingMenu.tsx";
+import {
+    captureDocumentWrite,
+    enterDocumentReadOnly,
+    exitDocumentReadOnly,
+    isDocumentReadOnly,
+    runDocumentWrite,
+    useDocumentReadOnly,
+} from "./document-readonly.ts";
 import { createDocumentSession } from "./document-session.ts";
+import { useDocumentReading } from "./use-document-reading.ts";
+import { useDocumentLocate } from "./document-locate.ts";
+import { DraftWarning } from "./DocumentDraftRecovery.tsx";
+import type { DocumentLocalDraft } from "./document-session-types.ts";
 import { documentLruCache } from "./document-cache.ts";
 import { documentSelfEchoRegistry } from "./document-self-echo.ts";
 import {
     MilkdownEnginePool,
+    prepareEditorModules,
     type PooledEngineBinding,
     type PooledEngineHandle,
 } from "./milkdown-engine-pool.ts";
@@ -157,6 +174,8 @@ import {
 import type { UploadingAttachmentItem } from "./DocumentAttachmentsPanel.tsx";
 import { EditorSelectionToolbar } from "./EditorSelectionToolbar.tsx";
 import { EditorLinkPopover } from "./EditorLinkPopover.tsx";
+import { DocumentLinks } from "./DocumentLinks.tsx";
+import { insertLinkContent } from "./document-link-clipboard.ts";
 import { EditorTableToolbar } from "./EditorTableToolbar.tsx";
 import type { ViewportAnchorRect } from "./editor-overlay-position.ts";
 import {
@@ -183,6 +202,8 @@ import {
     maxPaneWidth,
     OUTLINE_WIDTH,
     readDevicePreferences,
+    readReadingPreferences,
+    writeReadingPreferences,
     readOutlineWidth,
     resolveToolbarCollapsed,
     writeOutlineOpen,
@@ -195,6 +216,10 @@ import {
     EditorAiAssistTrigger,
     type EditorAiContext,
 } from "./EditorAiAssist.tsx";
+import { useDocumentFind } from "./DocumentFind.tsx";
+import { sourceInputBody, spliceSourceBody } from "./document-replace.ts";
+import { documentWriteIssue } from "@shared/document-size.ts";
+import { Search as FindIcon } from "lucide-react";
 import { DocumentToolbar } from "./DocumentToolbar.tsx";
 import { DocumentHistoryDialog } from "./DocumentHistoryDialog.tsx";
 import { DocumentLockGate } from "./DocumentLockGate.tsx";
@@ -202,13 +227,8 @@ import {
     DocumentLockDialog,
     type DocumentLockDialogMode,
 } from "./DocumentLockDialog.tsx";
-import {
-    fetchDocumentLockStatus,
-    relockDocumentLockSession,
-    subscribeDocumentLockStatus,
-} from "./document-lock-api.ts";
 import { clearDocumentAssetCache } from "./document-attachments-api.ts";
-import type { DocumentLockStatusDto } from "@shared/documents.ts";
+import { type RegisterPrivateLeave, usePrivateDocumentLeave } from "./use-private-document-leave.tsx";
 import { ConflictDialog } from "../../components/searcher/ConflictDialog.tsx";
 import { WorkspaceConfirmDialog } from "../workspace/workspace-dialogs.tsx";
 import { notifyTrashChange } from "../../app/trash-events.ts";
@@ -429,6 +449,9 @@ function EditorErrorBanner(p: {
 }
 
 export interface DocumentEditorProps {
+    fullScreen?: boolean;
+    onFullScreenChange?: (value: boolean) => void;
+    resumeDraft?: DocumentLocalDraft;
     documentId?: string;
     target?: {
         notebookId: string | null;
@@ -437,7 +460,7 @@ export interface DocumentEditorProps {
     };
     onCreated?: (id: string) => void;
     userId: string;
-    onOpenDocument?: (id: string) => void;
+    onOpenDocument?: (id: string) => void | Promise<boolean>;
     onDocumentTrashed?: (id: string) => void;
     onChanged?: () => void;
     onDirtyChange?: (dirty: boolean) => void;
@@ -464,7 +487,7 @@ export interface DocumentEditorProps {
     focusTitleSignal?: number;
     eventSubscriptions?: DocumentEventSubscriptions;
     enginePool?: MilkdownEnginePool;
-    registerBeforeLeaveFlush?: (flush: (() => Promise<void>) | null) => void;
+    registerPrivateLeave?: RegisterPrivateLeave;
     /** Leads the header row, before the title: the host's navigation toggle. */
     leading?: ReactNode;
     onAskWithNote?: (payload: {
@@ -476,6 +499,7 @@ export interface DocumentEditorProps {
 
 export function DocumentEditor({
     documentId: requestedDocumentId,
+    resumeDraft,
     target,
     onCreated,
     userId,
@@ -490,6 +514,8 @@ export function DocumentEditor({
     onRestorePendingTasks,
     onTaskConflict,
     narrow = false,
+    fullScreen = false,
+    onFullScreenChange,
     outlineDrawerOpen,
     outlineDrawerMount,
     outlineButtonRef,
@@ -502,7 +528,7 @@ export function DocumentEditor({
     leading,
     eventSubscriptions,
     enginePool,
-    registerBeforeLeaveFlush,
+    registerPrivateLeave,
     onAskWithNote,
 }: DocumentEditorProps) {
     // 1. Session Setup & useSyncExternalStore
@@ -532,6 +558,8 @@ export function DocumentEditor({
     const sessionDocumentId = requestedDocumentId === createdIdRef.current
         ? undefined
         : requestedDocumentId;
+    const recovered = useRef(resumeDraft);
+    useLayoutEffect(() => { recovered.current = undefined; }, []);
     const targetRef = useRef(target);
     if (!createdIdRef.current || requestedDocumentId !== createdIdRef.current) {
         targetRef.current = target;
@@ -543,6 +571,7 @@ export function DocumentEditor({
         createDocumentSession({
             userId,
             documentId: sessionDocumentId,
+            resumeDraft: recovered.current,
             target: { notebookId, isHomeFixed, ...(kind ? { kind } : {}) },
             onCreated: (id) => {
                 createdIdRef.current = id;
@@ -578,6 +607,36 @@ export function DocumentEditor({
         session.getSnapshot,
     );
     const documentId = snapshot.document?.id ?? requestedDocumentId ?? "";
+    const privateDoc = Boolean(snapshot.document?.isLocked || snapshot.conflict?.isLocked);
+    const unavailable = Boolean(snapshot.accessSuspended || snapshot.document?.locked || (!snapshot.loading && !snapshot.document && snapshot.error && !snapshot.body && !snapshot.title));
+    const readOnly = useDocumentReadOnly(userId, documentId);
+    const [preparingReadOnly, setPreparingReadOnly] = useState(false);
+    const [reading, setReading] = useState(() =>
+        readReadingPreferences(deviceStorage(), userId)
+    );
+    const [quiet, setQuiet] = useState(false);
+    const expandedForQuiet = useRef(false);
+    const exitQuiet = () => {
+        setQuiet(false);
+        if (expandedForQuiet.current) onFullScreenChange?.(false);
+        expandedForQuiet.current = false;
+    };
+    const toggleQuiet = () => {
+        if (quiet) return exitQuiet();
+        expandedForQuiet.current = !fullScreen && !!onFullScreenChange;
+        if (expandedForQuiet.current) onFullScreenChange?.(true);
+        setQuiet(true);
+    };
+    useEffect(() => {
+        if (quiet && onFullScreenChange && !fullScreen) {
+            expandedForQuiet.current = false;
+            setQuiet(false);
+        }
+    }, [quiet, fullScreen, onFullScreenChange]);
+    const fullScreenChangeRef = useCommittedRef(onFullScreenChange);
+    useEffect(() => () => {
+        if (expandedForQuiet.current) fullScreenChangeRef.current?.(false);
+    }, []);
     const isNewSession = sessionDocumentId === undefined;
     const openedIdRef = useRef<string | undefined>(undefined);
     useEffect(() => {
@@ -619,8 +678,9 @@ export function DocumentEditor({
         };
     }, [session]);
 
-    useEffect(() => {
-        if (!documentId) {
+    const publicEditor = Boolean(snapshot.document && !privateDoc && !unavailable);
+    useLayoutEffect(() => {
+        if (!documentId || !publicEditor) {
             callbacksRef.current.onTaskBridgeChange?.(null);
             return;
         }
@@ -632,23 +692,11 @@ export function DocumentEditor({
         return () => {
             callbacksRef.current.onTaskBridgeChange?.(null);
         };
-    }, [session, documentId]);
+    }, [session, documentId, publicEditor]);
 
     useEffect(() => {
-        if (!registerBeforeLeaveFlush) return;
-        const flush = async () => {
-            if (session.getSnapshot().saveStatus === "dirty") {
-                await session.save("manual");
-            }
-        };
-        registerBeforeLeaveFlush(flush);
-        return () => registerBeforeLeaveFlush(null);
-    }, [registerBeforeLeaveFlush, session]);
-
-    useEffect(() => {
-        if (snapshot.loading || !snapshot.document) return;
-        // Do not leak encrypted document plaintext into outer shell refs.
-        if (snapshot.document.isLocked) {
+        // A converted draft may have the private document only in the conflict slot.
+        if (snapshot.loading || !snapshot.document || privateDoc) {
             callbacksRef.current.onDraftSync?.(null);
             return;
         }
@@ -662,6 +710,7 @@ export function DocumentEditor({
     }, [
         snapshot.loading,
         snapshot.document,
+        privateDoc,
         snapshot.title,
         snapshot.body,
         snapshot.saveStatus,
@@ -676,6 +725,13 @@ export function DocumentEditor({
         return saved === "source" || saved === "page" ? saved : "continuous";
     });
     const richMode = viewMode !== "source";
+    useEffect(() => {
+        if (richMode && sessionDocumentId && !session.getSnapshot().document) {
+            void prepareEditorModules().catch(() => {
+                // The regular mount retries and reports any persistent load error.
+            });
+        }
+    }, [richMode, sessionDocumentId, session]);
     const pendingModeAnchorRef = useRef<
         {
             targetMode: "continuous" | "page";
@@ -827,11 +883,7 @@ export function DocumentEditor({
     const visibleAttachments = narrow
         ? attachmentsDrawerOpen
         : showAttachments;
-    const [attachments, setAttachments] = useState<DocumentAssetDto[]>(() =>
-        requestedDocumentId
-            ? documentLruCache.getAttachments(userId, requestedDocumentId) ?? []
-            : []
-    );
+    const [attachments, setAttachments] = useState<DocumentAssetDto[]>([]);
     const [attachmentsLoading, setAttachmentsLoading] = useState(false);
     const [attachmentsError, setAttachmentsError] = useState<string | null>(
         null,
@@ -854,7 +906,7 @@ export function DocumentEditor({
     const selectedAttachmentRef = useRef(selectedAttachment);
     selectedAttachmentRef.current = selectedAttachment;
     const attachmentInputRef = useRef<HTMLInputElement>(null);
-    const showToolbar = !resolveToolbarCollapsed(
+    const showToolbar = !quiet && !readOnly && !resolveToolbarCollapsed(
         devicePreferences.toolbarCollapsed,
         narrow ? 0 : BREAKPOINTS.medium,
         coarsePointer,
@@ -968,31 +1020,23 @@ export function DocumentEditor({
     };
 
     const aiModels = useAiModels(Boolean(userId));
+    const showAiTrigger = !readOnly && !quiet && !privateDoc && !snapshot.draft && !snapshot.conflict;
     const [historyOpen, setHistoryOpen] = useState(false);
     const [artifactsOpen, setArtifactsOpen] = useState(false);
     const artifactsRef = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        setArtifactsOpen(false);
+    }, [documentId, userId, privateDoc, readOnly, quiet]);
+    useEffect(() => {
+        if (snapshot.document?.locked || !snapshot.document || snapshot.saveStatus === "conflict" || snapshot.saveStatus === "dirty") {
+            setHistoryOpen(false);
+        }
+    }, [snapshot.document, snapshot.saveStatus]);
     const [lockDialogMode, setLockDialogMode] = useState<
         DocumentLockDialogMode | null
     >(null);
-    const [lockStatus, setLockStatus] = useState<DocumentLockStatusDto | null>(
-        null,
-    );
-    const [relocking, setRelocking] = useState(false);
-    const relockingRef = useRef(false);
     const isLockedDocRef = useRef(false);
-    isLockedDocRef.current = Boolean(snapshot.document?.isLocked);
-
-    useEffect(() => {
-        const unsub = subscribeDocumentLockStatus((next) => {
-            setLockStatus(next);
-        });
-        return unsub;
-    }, []);
-
-    useEffect(() => {
-        if (!snapshot.document?.isLocked) return;
-        void fetchDocumentLockStatus().catch(() => {});
-    }, [snapshot.document?.id, snapshot.document?.isLocked]);
+    isLockedDocRef.current = privateDoc || unavailable;
 
     const purgeUnlockedEditorState = useCallback(() => {
         pooledEngineRef.current?.release({ purge: true });
@@ -1007,84 +1051,24 @@ export function DocumentEditor({
         }
     }, [enginePool, snapshot.document?.id, documentId, userId]);
 
-    const handleRelockNow = useCallback(async () => {
-        if (relockingRef.current) return;
-        relockingRef.current = true;
-        setRelocking(true);
-        try {
-            if (session.getSnapshot().saveStatus === "dirty") {
-                await session.save("manual");
-            }
-            await relockDocumentLockSession();
-            purgeUnlockedEditorState();
-            await session.load({ force: true }).catch(() => {});
-            onChanged?.();
-        } finally {
-            relockingRef.current = false;
-            setRelocking(false);
-        }
-    }, [session, purgeUnlockedEditorState, onChanged]);
-
-    useEffect(() => {
-        if (!eventSubscriptions) return;
-        return eventSubscriptions.subscribeLock(() => {
-            if (!isLockedDocRef.current || relockingRef.current) return;
-            purgeUnlockedEditorState();
-            void session.load({ force: true }).catch(() => {});
-            onChanged?.();
-        });
-    }, [eventSubscriptions, purgeUnlockedEditorState, session, onChanged]);
-
-    useEffect(() => {
-        if (
-            !snapshot.document?.isLocked ||
-            snapshot.document.locked ||
-            !lockStatus?.unlocked ||
-            !lockStatus.expiresAt ||
-            lockStatus.autoLockPolicy === "on_leave"
-        ) {
-            return;
-        }
-        let cancelled = false;
-        const delay = Math.max(0, lockStatus.expiresAt - Date.now());
-        const timer = window.setTimeout(() => {
-            void (async () => {
-                try {
-                    const latest = await fetchDocumentLockStatus({
-                        force: true,
-                    });
-                    if (cancelled) return;
-                    // Active typing extends server TTL via touch; only lock if truly expired.
-                    if (
-                        latest.unlocked &&
-                        latest.expiresAt &&
-                        latest.expiresAt > Date.now()
-                    ) {
-                        return;
-                    }
-                    purgeUnlockedEditorState();
-                    await session.load({ force: true }).catch(() => {});
-                    onChanged?.();
-                } catch {
-                    // Ignore transient network errors; server enforces TTL hard boundary.
-                }
-            })();
-        }, delay + 50);
-        return () => {
-            cancelled = true;
-            window.clearTimeout(timer);
-        };
-    }, [
-        snapshot.document?.isLocked,
-        snapshot.document?.locked,
-        lockStatus?.unlocked,
-        lockStatus?.expiresAt,
-        lockStatus?.autoLockPolicy,
-        purgeUnlockedEditorState,
+    const { relocking, relock: handleRelockNow, confirmation, lockError } = usePrivateDocumentLeave({
         session,
-        onChanged,
-    ]);
+        unlockedId: privateDoc && !unavailable ? documentId : null,
+        restrictedId: snapshot.restrictionPending ? documentId : null,
+        register: registerPrivateLeave,
+        events: eventSubscriptions,
+        purge: purgeUnlockedEditorState,
+    });
 
+    const acceptingAi = useRef(false);
+    const aiBase = useRef<{
+        session: typeof session;
+        id: string;
+        version?: number;
+        revision: number;
+        epoch: number;
+        fingerprint?: string;
+    } | null>(null);
     const [aiAssistOpen, setAiAssistOpen] = useState(false);
     const aiAssistButtonRef = useRef<HTMLButtonElement>(null);
     const aiSelectionAnchorRef = useRef<HTMLDivElement>(null);
@@ -1120,6 +1104,13 @@ export function DocumentEditor({
             (windowManager.activeId !== "notes" ||
                 windowManager.windows.find((w) => w.id === "notes")?.status ===
                     "minimized"),
+    );
+
+    useEscapeLayer(
+        (quiet || readOnly) && !notesWindowHiddenOrInactive && !!escapeStack &&
+            !snapshot.document?.locked,
+        () => quiet ? exitQuiet() : exitDocumentReadOnly(userId, documentId),
+        "window-overlay",
     );
 
     const [selectionTriggerPos, setSelectionTriggerPos] = useState<
@@ -1176,6 +1167,21 @@ export function DocumentEditor({
     const [isUploading, setIsUploading] = useState(false);
     const [conflictDismissed, setConflictDismissed] = useState(false);
     const [mergeBody, setMergeBody] = useState("");
+    useLayoutEffect(() => {
+        if (!unavailable) return;
+        purgeUnlockedEditorState();
+        setLockDialogMode(null);
+        setHistoryOpen(false);
+        setMergeBody("");
+        setAiAssistOpen(false);
+        setAiAssistTarget(null);
+        setAiAssistContext({ noteBody: "", noteTitle: "", selectedText: "" });
+        setLinkPopover(null);
+        setSelectedImage(null);
+        setSelectedAttachment(null);
+        setSlashState(null);
+        setUploadError(null);
+    }, [unavailable, purgeUnlockedEditorState]);
     const conflictVersion = snapshot.conflict?.version;
     useEffect(() => {
         if (conflictVersion !== undefined) setMergeBody(snapshot.body);
@@ -1198,6 +1204,18 @@ export function DocumentEditor({
     const [pageCount, setPageCount] = useState(1);
     const [printRequested, setPrintRequested] = useState(false);
     const [editorReady, setEditorReady] = useState(0);
+    useLayoutEffect(() => {
+        const view = editorHandleRef.current?.view;
+        if (!view || !richMode) return;
+        view.setProps({ editable: () => !readOnly });
+        if (readOnly) {
+            view.dom.setAttribute("tabindex", "0");
+            view.dom.setAttribute("aria-readonly", "true");
+        } else {
+            view.dom.removeAttribute("tabindex");
+            view.dom.removeAttribute("aria-readonly");
+        }
+    }, [readOnly, editorReady, richMode]);
     const paperSettingsRef = useRef(paperSettings);
     paperSettingsRef.current = paperSettings;
     const loadedPaperDocIdRef = useRef<string | null>(null);
@@ -1255,8 +1273,22 @@ export function DocumentEditor({
     const editorRootRef = useRef<HTMLDivElement>(null);
     const editorHandleRef = useRef<MarkdownEditorHandle | null>(null);
     const lastEditorBodyRef = useRef("");
+    const editorEpochRef = useRef(snapshot.editorEpoch);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
+    const sourceEditRange = useRef({ from: -1, to: -1 });
+    const bindSourceTextarea = useCallback((input: HTMLTextAreaElement | null) => {
+        sourceTextareaRef.current = input;
+        const range = sourceEditRange.current;
+        range.from = -1;
+        if (!input) return;
+        // React's synthetic beforeinput omits some native deletes.
+        input.onbeforeinput = () => {
+            range.from = input.selectionStart;
+            range.to = input.selectionEnd;
+        };
+    }, []);
+    const launchDocumentLinks = useRef<(() => void) | null>(null);
 
     // Keep mobile keyboard resizes from leaving the toolbar or focused caret outside the visual viewport.
     useEffect(() => {
@@ -1398,22 +1430,26 @@ export function DocumentEditor({
         };
     }, [editorReady, richMode]);
 
+    const hasDocument = Boolean(snapshot.document);
     // 5. Notify parent of dirty guard & beforeunload (content saves patch sidebar in place via onDocumentUpdated).
     useEffect(() => {
         const isUnsaved = snapshot.saveStatus === "dirty" ||
             snapshot.saveStatus === "error" || hasConflict;
-        const hasUnsafePersist = isUnsaved &&
-            (Boolean(snapshot.localDraftError) ||
-                (isNewSession && !snapshot.document &&
+        const hasUnsafePersist = privateDoc
+            ? !unavailable && (isUnsaved || snapshot.saveStatus === "saving")
+            : isUnsaved && (Boolean(snapshot.localDraftError) ||
+                (isNewSession && !hasDocument &&
                     snapshot.saveStatus === "error"));
         onDirtyChange?.(hasUnsafePersist);
         return () => onDirtyChange?.(false);
     }, [
         snapshot.saveStatus,
         snapshot.localDraftError,
-        snapshot.document,
+        privateDoc,
+        unavailable,
         isNewSession,
         hasConflict,
+        hasDocument,
         onDirtyChange,
     ]);
 
@@ -1427,7 +1463,7 @@ export function DocumentEditor({
             ) {
                 if (!hasConflict) void session.save("autosave");
                 if (
-                    snapshot.localDraftError ||
+                    privateDoc || snapshot.localDraftError ||
                     (isNewSession && !snapshot.document)
                 ) {
                     event.preventDefault();
@@ -1443,6 +1479,7 @@ export function DocumentEditor({
         snapshot.saveStatus,
         snapshot.localDraftError,
         snapshot.document,
+        privateDoc,
         hasConflict,
         isNewSession,
     ]);
@@ -1457,13 +1494,15 @@ export function DocumentEditor({
         }
         const id = session.getSnapshot().document?.id;
         if (!id) throw new Error("请先输入文档内容再上传图片");
-        const result = await uploadDocumentAsset(id, file, "image");
+        const result = await runDocumentWrite(userId, id, () =>
+            uploadDocumentAsset(id, file, "image")
+        );
         return result.assetId;
-    }, [session]);
+    }, [session, userId]);
 
     const attachmentsLoadSeqRef = useRef(0);
     const loadAttachments = useCallback(
-        async (targetId: string, isLockedDoc = false) => {
+        async (targetId: string) => {
             const seq = ++attachmentsLoadSeqRef.current;
             if (!targetId) {
                 setAttachments([]);
@@ -1477,11 +1516,6 @@ export function DocumentEditor({
                 const items = await listDocumentAssets(targetId, "file");
                 if (seq !== attachmentsLoadSeqRef.current) return;
                 setAttachments(items);
-                if (isLockedDoc) {
-                    documentLruCache.deleteDocument(userId, targetId);
-                } else {
-                    documentLruCache.setAttachments(userId, targetId, items);
-                }
             } catch (error) {
                 if (seq !== attachmentsLoadSeqRef.current) return;
                 setAttachmentsError(
@@ -1496,35 +1530,45 @@ export function DocumentEditor({
         [],
     );
 
-    useEffect(() => {
+    // Pasted copies become visible only when the owning Markdown is committed.
+    const pastedAssets = useMemo(() => {
+        const body = snapshot.document?.body;
+        if (!body?.includes("paste-")) return "";
+        return [...documentAssetReferences(body)].filter(id => id.startsWith("paste-")).sort().join("|");
+    }, [snapshot.document?.body]);
+    useLayoutEffect(() => {
         const currentId = snapshot.document?.id ?? "";
+        setPreviewAsset(null);
+        setSelectedAttachment(null);
+        setAttachments([]);
         if (!currentId || snapshot.document?.locked) {
             attachmentsLoadSeqRef.current++;
-            setAttachments([]);
+            setUploadingAttachments([]);
             setAttachmentsError(null);
             setAttachmentsLoading(false);
             return;
         }
-        void loadAttachments(currentId, Boolean(snapshot.document?.isLocked));
+        void loadAttachments(currentId);
+        return () => { attachmentsLoadSeqRef.current++; };
     }, [
         snapshot.document?.id,
         snapshot.document?.locked,
-        snapshot.document?.isLocked,
+        snapshot.editorEpoch,
+        privateDoc,
+        pastedAssets,
         loadAttachments,
     ]);
 
-    const referencedAssetIds = useMemo(
-        () => documentAssetReferences(snapshot.body),
-        [snapshot.body],
-    );
-    const attachmentsWithRef = useMemo(
-        () =>
-            attachments.map((item) => ({
-                ...item,
-                referencedInBody: referencedAssetIds.has(item.assetId),
-            })),
-        [attachments, referencedAssetIds],
-    );
+    // Parsing the whole document here also runs on each keystroke. Only the
+    // visible attachment list needs unsaved reference state; cards use metadata.
+    const attachmentsWithRef = useMemo(() => {
+        if (!visibleAttachments || quiet || !attachments.length) return attachments;
+        const refs = documentAssetReferences(snapshot.body);
+        return attachments.map((item) => ({
+            ...item,
+            referencedInBody: refs.has(item.assetId),
+        }));
+    }, [attachments, visibleAttachments, quiet, snapshot.body]);
 
     const handleUploadAttachment = useCallback(
         async (file: File): Promise<DocumentAssetDto> => {
@@ -1538,14 +1582,15 @@ export function DocumentEditor({
                 { id: queueId, name: file.name || "附件", size: file.size },
             ]);
             try {
-                const uploaded = await uploadDocumentAsset(id, file, "file");
+                const uploaded = await runDocumentWrite(userId, id, () =>
+                    uploadDocumentAsset(id, file, "file")
+                );
+                const latest = session.getSnapshot().document;
+                if (latest?.id !== id || latest.locked) throw new Error("文档访问已失效");
                 setAttachments((prev) => [
                     uploaded,
                     ...prev.filter((a) => a.assetId !== uploaded.assetId),
                 ]);
-                if (!session.getSnapshot().document?.isLocked) {
-                    documentLruCache.upsertAttachment(userId, id, uploaded);
-                }
                 return uploaded;
             } finally {
                 setUploadingAttachments((prev) =>
@@ -1561,7 +1606,7 @@ export function DocumentEditor({
     }, []);
 
     // 7. Reusable pooled Milkdown mount in rich modes (decoupled from needsPagination).
-    const isDocumentReady = !snapshot.loading &&
+    const isDocumentReady = !snapshot.loading && !snapshot.accessSuspended &&
         !snapshot.document?.locked &&
         (Boolean(snapshot.document) || isNewSession);
 
@@ -1579,10 +1624,15 @@ export function DocumentEditor({
     });
     pooledBindingRef.current = {
         getDocumentId: () => session.getSnapshot().document?.id ?? "",
+        beforeChange: (body) => {
+            const current = session.getSnapshot();
+            return current.editorEpoch === editorEpochRef.current &&
+                session.beforeEdit({ body });
+        },
         onChange: (event) => {
             if (event.origin === "user") {
                 lastEditorBodyRef.current = event.markdown;
-                session.edit({ body: event.markdown });
+                session.edit({ body: event.markdown, source: acceptingAi.current ? "ai" : "manual" });
             }
         },
         onComposition: (event) => session.setComposing(event.type !== "end"),
@@ -1603,6 +1653,7 @@ export function DocumentEditor({
         onPaginationLayout: (layout) => {
             setPageCount(layout.pages);
             restoreModeScrollAnchor(layout.mode);
+            readingPosition.layout();
         },
     };
 
@@ -1626,6 +1677,8 @@ export function DocumentEditor({
             }));
         const binding: PooledEngineBinding = {
             getDocumentId: () => pooledBindingRef.current.getDocumentId(),
+            beforeChange: (body) =>
+                pooledBindingRef.current.beforeChange?.(body) ?? false,
             onChange: (event) => pooledBindingRef.current.onChange(event),
             onComposition: (event) =>
                 pooledBindingRef.current.onComposition(event),
@@ -1642,7 +1695,9 @@ export function DocumentEditor({
             onPaginationLayout: (layout) =>
                 pooledBindingRef.current.onPaginationLayout(layout),
         };
-        const initialBody = session.getSnapshot().body;
+        const initial = session.getSnapshot();
+        const initialBody = initial.body;
+        editorEpochRef.current = initial.editorEpoch;
         const initialMode = viewModeRef.current === "page"
             ? "page"
             : "continuous";
@@ -1720,19 +1775,39 @@ export function DocumentEditor({
         initKey,
     ]);
 
-    // 8. Programmatic synchronization into rich editor
-    useEffect(() => {
+    // An adopted version may contain the same bytes but still ends history.
+    // Include editorReady: remote loading can finish during asynchronous mount.
+    useLayoutEffect(() => {
         if (
             richMode && editorHandleRef.current &&
-            snapshot.body !== lastEditorBodyRef.current
+            (snapshot.body !== lastEditorBodyRef.current ||
+                snapshot.editorEpoch !== editorEpochRef.current)
         ) {
-            lastEditorBodyRef.current = snapshot.body;
             editorHandleRef.current.replaceMarkdown(snapshot.body);
+            lastEditorBodyRef.current = snapshot.body;
+            editorEpochRef.current = snapshot.editorEpoch;
+            setEditorReady((ready) => ready + 1);
         }
-    }, [snapshot.body, richMode]);
+    }, [snapshot.body, snapshot.editorEpoch, richMode, editorReady]);
 
     // 9. Document analysis, pagination sync & print
+    const locating = useDocumentLocate(userId, documentId);
+    const findPanel = useDocumentFind({
+        userId, documentId, session, snapshot, locating, readOnly, editorReady,
+        mode: viewMode, onMode: handleViewChange, ready: isDocumentReady,
+        editor: editorHandleRef, textarea: sourceTextareaRef, area: scrollAreaRef,
+        inactive: notesWindowHiddenOrInactive,
+    });
     const analysis = useDeferredDocumentAnalysis(snapshot.body);
+    const readingPosition = useDocumentReading({
+        userId, documentId, version: snapshot.document?.version ?? 0,
+        body: snapshot.body, epoch: snapshot.editorEpoch,
+        privateNote: !!(snapshot.document?.isLocked || snapshot.conflict?.isLocked),
+        inaccessible: !snapshot.document && !snapshot.loading && !!snapshot.error,
+        ready: isDocumentReady, editorReady, source: !richMode,
+        temporary: !!locating || findPanel.open,
+        editor: editorHandleRef, textarea: sourceTextareaRef, area: scrollAreaRef,
+    });
 
     useEffect(() => {
         const activePaper = paperPreview ?? paperSettings ??
@@ -1790,24 +1865,16 @@ export function DocumentEditor({
     ]);
 
     // 10. Toolbar, source splicing, upload, copy/export & AI handlers
-    const spliceSource = (
-        start: number,
-        end: number,
-        insert: string,
-        sourceText: string,
-        focusAfter?: HTMLTextAreaElement,
-    ) => {
-        session.edit({
-            body: sourceText.slice(0, start) + insert + sourceText.slice(end),
-        });
-        if (focusAfter) {
-            setTimeout(() => {
-                focusAfter.focus();
-                focusAfter.setSelectionRange(
-                    start + insert.length,
-                    start + insert.length,
-                );
-            }, 0);
+    const spliceSource = (start: number, end: number, insert: string) => {
+        const input = sourceTextareaRef.current;
+        if (!input) return;
+        const { revision, editorEpoch } = session.getSnapshot();
+        try {
+            insertLinkContent(session, {
+                source: input, editor: null, from: start, to: end, revision, epoch: editorEpoch,
+            }, insert);
+        } catch (error) {
+            setUploadError(error instanceof Error ? error.message : "插入失败，请重试");
         }
     };
 
@@ -1854,6 +1921,7 @@ export function DocumentEditor({
     };
 
     const handleToolbarCommand = (command: MarkdownEditorCommand) => {
+        if (isDocumentReadOnly(userId, documentId)) return;
         if (!richMode || !editorHandleRef.current) return;
         if (command === "link") {
             openLinkPopoverForCurrentSelection();
@@ -2092,7 +2160,7 @@ export function DocumentEditor({
         _view: EditorView,
         event: globalThis.KeyboardEvent,
     ): boolean => {
-        if (event.isComposing) return false;
+        if (event.isComposing || isDocumentReadOnly(userId, documentId)) return false;
         const currentSlash = slashStateRef.current;
         if (!currentSlash) {
             if (event.key === "Escape" && selectedAttachmentRef.current) {
@@ -2148,8 +2216,6 @@ export function DocumentEditor({
                 ta.selectionStart,
                 ta.selectionEnd,
                 "\n<!-- pagebreak -->\n",
-                snapshot.body,
-                ta,
             );
         }
     };
@@ -2181,7 +2247,6 @@ export function DocumentEditor({
                     start,
                     end,
                     `![${file.name}](asset://${assetId})\n`,
-                    ta?.value ?? session.getSnapshot().body,
                 );
             }
         } catch (err) {
@@ -2194,9 +2259,11 @@ export function DocumentEditor({
     };
 
     const handleUploadAttachmentFiles = async (files: File[]) => {
-        if (files.length === 0) return;
+        const canWrite = captureDocumentWrite(userId, documentId);
+        if (files.length === 0 || !canWrite()) return;
         setUploadError(null);
         for (const file of files) {
+            if (!canWrite()) return;
             if (richMode && editorHandleRef.current) {
                 await uploadAndInsertDocumentAttachment(
                     editorHandleRef.current.view,
@@ -2219,7 +2286,6 @@ export function DocumentEditor({
                         start,
                         end,
                         `${buildAttachmentMarkdown(asset.assetId, asset.originalName)}\n`,
-                        ta?.value ?? session.getSnapshot().body,
                     );
                 } catch (err) {
                     setUploadError(
@@ -2231,6 +2297,7 @@ export function DocumentEditor({
     };
 
     const handleInsertAttachmentFromPanel = (asset: DocumentAssetDto) => {
+        if (isDocumentReadOnly(userId, documentId)) return;
         if (richMode && editorHandleRef.current) {
             insertExistingDocumentAttachment(editorHandleRef.current, asset);
             editorHandleRef.current.focus();
@@ -2241,27 +2308,24 @@ export function DocumentEditor({
         const start = ta?.selectionStart ?? body.length;
         const end = ta?.selectionEnd ?? start;
         const snippet = `\n${buildAttachmentMarkdown(asset.assetId, asset.originalName)}\n`;
-        spliceSource(start, end, snippet, body, ta ?? undefined);
+        spliceSource(start, end, snippet);
     };
 
     const handleDeleteAttachment = async (
         asset: DocumentAssetDto,
-    ): Promise<boolean> => {
+    ): Promise<{ retained: boolean } | false> => {
         if (!documentId) return false;
         try {
-            await deleteDocumentAsset(documentId, asset.assetId);
+            const result = await runDocumentWrite(userId, documentId, () =>
+                deleteDocumentAsset(documentId, asset.assetId)
+            );
             setAttachments((prev) =>
                 prev.filter((item) => item.assetId !== asset.assetId)
-            );
-            documentLruCache.removeAttachment(
-                userId,
-                documentId,
-                asset.assetId,
             );
             setSelectedAttachment((prev) =>
                 prev?.assetId === asset.assetId ? null : prev
             );
-            return true;
+            return result;
         } catch (err) {
             setUploadError(
                 err instanceof Error ? err.message : "删除附件失败",
@@ -2275,7 +2339,8 @@ export function DocumentEditor({
         afterCardPos?: number,
     ) => {
         const targetDocId = documentId;
-        if (!targetDocId || extractingAssetId) return;
+        const canWrite = captureDocumentWrite(userId, documentId);
+        if (!targetDocId || extractingAssetId || !canWrite()) return;
         setExtractingAssetId(asset.assetId);
         setUploadError(null);
         try {
@@ -2290,7 +2355,7 @@ export function DocumentEditor({
             const extracted = (
                 await parseDocumentBytesToMarkdown(bytes, asset.originalName)
             ).trim();
-            if (session.getSnapshot().document?.id !== targetDocId) return;
+            if (!canWrite() || session.getSnapshot().document?.id !== targetDocId) return;
             if (!extracted) {
                 setUploadError("未能从该附件中提取出有效正文内容");
                 return;
@@ -2358,16 +2423,65 @@ export function DocumentEditor({
         URL.revokeObjectURL(url);
     };
 
-    const isAiTargetStale = Boolean(
-        aiAssistOpen &&
-            aiAssistTarget &&
-            (aiAssistTarget.mode === "rich"
-                ? !richMode ||
-                    editorHandleRef.current?.view.state.doc !==
-                        aiAssistTarget.docRef
-                : viewMode !== "source" ||
-                    snapshot.body !== aiAssistTarget.bodySnapshot),
-    );
+    const aiMatches = () => {
+        const base = aiBase.current;
+        const now = session.getSnapshot();
+        if (!base || base.session !== session) return false;
+        // A new document gets its first server identity without changing editing sessions.
+        const firstSave = isNewSession && !base.id && now.document?.version === 1 &&
+            now.document.id === documentId && now.body === aiAssistContext.noteBody;
+        const sameVersion = base.id === documentId && base.version === now.document?.version;
+        return (firstSave || sameVersion) &&
+            base.epoch === now.editorEpoch && base.revision === now.revision &&
+            !now.document?.isLocked &&
+            !now.document?.locked && !now.conflict && !now.draft && !now.loading && now.saveStatus !== "saving" && !isDocumentReadOnly(userId, documentId) &&
+            (aiAssistTarget?.mode === "rich"
+                ? richMode && editorHandleRef.current?.view.state.doc === aiAssistTarget.docRef
+                : viewMode === "source" && now.body === aiAssistTarget?.bodySnapshot);
+    };
+    const isAiTargetStale = aiAssistOpen && !aiMatches();
+    const verifyAiTarget = async () => {
+        if (!aiMatches()) return false;
+        const base = aiBase.current!;
+        const doc = session.getSnapshot().document;
+        if (!doc) return true;
+        try {
+            const check = await api<{ current: boolean; fingerprint?: string }>(
+                `/api/documents/${encodeURIComponent(doc.id)}/versions/${doc.version}/writing`,
+                { cache: "no-store", expectedUserId: userId },
+            );
+            if (aiBase.current !== base || !aiMatches() || !check.current || !check.fingerprint) return false;
+            base.fingerprint ??= check.fingerprint;
+            return base.fingerprint === check.fingerprint;
+        } catch (err) {
+            if (aiBase.current === base && err instanceof ApiError && [401, 403, 404, 423].includes(err.code)) {
+                setAiAssistOpen(false);
+            }
+            throw err;
+        }
+    };
+    const acceptAi = (text: string, apply: (text: string) => void) => {
+        if (!aiMatches()) return false;
+        return session.applyReviewed(aiBase.current?.fingerprint, () => {
+            const before = session.getSnapshot().revision;
+            acceptingAi.current = true;
+            try {
+                apply(text);
+                return session.getSnapshot().revision !== before;
+            } finally {
+                acceptingAi.current = false;
+            }
+        });
+    };
+    useEffect(() => {
+        if (!aiAssistOpen || privateDoc || readOnly || aiBase.current?.session !== session) {
+            aiBase.current = null;
+            setAiAssistOpen(false);
+            setAiAssistTarget(null);
+            setAiSelectionBox(null);
+            setAiAssistContext({ selectedText: "", noteTitle: "", noteBody: "" });
+        }
+    }, [aiAssistOpen, session, readOnly, privateDoc]);
 
     useEffect(() => {
         const handle = editorHandleRef.current;
@@ -2457,6 +2571,7 @@ export function DocumentEditor({
     }, [richMode, aiAssistOpen]);
 
     const handleOpenAiAssist = () => {
+        if (privateDoc || snapshot.conflict || snapshot.draft || readOnly || !userId) return;
         if (aiAssistOpen) {
             setAiAssistOpen(false);
             return;
@@ -2474,7 +2589,7 @@ export function DocumentEditor({
             const docSize = state.doc.content.size;
             const hasSelection = !empty && from < to;
             if (hasSelection) {
-                selectedText = state.doc.textBetween(from, to, "\n").trim();
+                selectedText = state.doc.textBetween(from, to, "\n");
                 const beforeText = state.doc.textBetween(
                     Math.max(0, from - SELECTION_SURROUNDING_CHARS * 2),
                     from,
@@ -2536,7 +2651,7 @@ export function DocumentEditor({
                 mode: "rich",
                 from,
                 to,
-                hasSelection: Boolean(selectedText),
+                hasSelection,
                 docRef: state.doc,
             };
         } else if (viewMode === "source" && sourceTextareaRef.current) {
@@ -2546,7 +2661,7 @@ export function DocumentEditor({
             const { start, end } = range;
             const hasSelection = end > start;
             if (hasSelection) {
-                selectedText = value.slice(start, end).trim();
+                selectedText = value.slice(start, end);
                 beforeSelection = value.slice(
                     Math.max(0, start - SELECTION_SURROUNDING_CHARS),
                     start,
@@ -2560,11 +2675,26 @@ export function DocumentEditor({
             }
             nextTarget = {
                 mode: "source",
-                ...range,
-                hasSelection: Boolean(selectedText),
+                // Native splice/undo uses textarea offsets, not raw Markdown offsets.
+                start: selectionStart,
+                end: selectionEnd,
+                bodySnapshot: value,
+                hasSelection,
             };
         }
 
+        if (!nextTarget) return;
+        if (nextTarget.hasSelection && !selectedText.trim()) {
+            setUploadError("请选择包含文字的范围后重试。");
+            return;
+        }
+        aiBase.current = {
+            session,
+            id: documentId,
+            version: snapshot.document?.version,
+            revision: snapshot.revision,
+            epoch: snapshot.editorEpoch,
+        };
         setAiAssistTarget(nextTarget);
         setAiAssistContext({
             selectedText,
@@ -2586,12 +2716,11 @@ export function DocumentEditor({
                 return;
             }
         }
-        const currentBody = session.getSnapshot().body;
-        session.edit({
-            body: currentBody.trim().length > 0
-                ? `${currentBody.replace(/\s+$/, "")}\n\n${text}`
-                : text,
-        });
+        if (viewMode === "source") {
+            const body = sourceTextareaRef.current?.value ?? "";
+            const end = body.trimEnd().length;
+            spliceSource(end, body.length, end ? `\n\n${text}` : text);
+        }
     };
 
     const handleAiReplaceSelection = (text: string) => {
@@ -2619,13 +2748,12 @@ export function DocumentEditor({
             range.hasSelection &&
             viewMode === "source"
         ) {
-            const current = session.getSnapshot().body;
+            const current = sourceTextareaRef.current?.value ?? "";
             if (range.start < range.end && range.end <= current.length) {
-                spliceSource(range.start, range.end, text, current);
+                spliceSource(range.start, range.end, text);
                 return;
             }
         }
-        handleAiAppendToEnd(text);
     };
 
     const handleAiInsertBelow = (text: string) => {
@@ -2643,14 +2771,12 @@ export function DocumentEditor({
                 return;
             }
         } else if (range?.mode === "source" && viewMode === "source") {
-            const current = session.getSnapshot().body;
-            const lineEnd = /[\r\n]/g;
-            lineEnd.lastIndex = range.end;
-            const insertAt = lineEnd.exec(current)?.index ?? current.length;
-            spliceSource(insertAt, insertAt, `\n\n${text}`, current);
+            const current = sourceTextareaRef.current?.value ?? "";
+            const lineEndIdx = current.indexOf("\n", range.end);
+            const insertAt = lineEndIdx === -1 ? current.length : lineEndIdx;
+            spliceSource(insertAt, insertAt, `\n\n${text}`);
             return;
         }
-        handleAiAppendToEnd(text);
     };
 
     const handleAiInsertAtCursor = (text: string) => {
@@ -2668,49 +2794,56 @@ export function DocumentEditor({
                 return;
             }
         } else if (range?.mode === "source" && viewMode === "source") {
-            const current = session.getSnapshot().body;
+            const current = sourceTextareaRef.current?.value ?? "";
             const pos = Math.max(0, Math.min(range.start, current.length));
-            spliceSource(pos, pos, text, current);
+            spliceSource(pos, pos, text);
             return;
         }
-        handleAiAppendToEnd(text);
     };
 
     const handleAiApplyTitle = (title: string) => {
-        session.edit({ title });
+        const input = titleInputRef.current;
+        if (input && title.length <= DOCUMENT_TITLE_MAX_LENGTH && !/[\r\n]/.test(title)) {
+            input.focus();
+            input.select();
+            input.ownerDocument.execCommand?.("insertText", false, title);
+        }
     };
 
     const handleAiAskWithNote = async (
         draft?: string,
         origin?: HTMLElement | null,
     ) => {
-        if (!onAskWithNote) return;
+        if (!onAskWithNote || !aiMatches() || !aiAssistTarget) return;
+        const selected = aiAssistTarget.mode === "rich"
+            ? aiAssistTarget.from !== aiAssistTarget.to
+            : aiAssistTarget.start !== aiAssistTarget.end;
+        const selection = selected ? aiAssistContext.selectedText : undefined;
+        if (selected && !selection?.trim()) return;
         let latest = session.getSnapshot();
-        if (isAiTargetStale || latest.document?.isLocked) return;
-        if (
-            !latest.document?.id ||
-            latest.saveStatus === "dirty" ||
-            latest.saveStatus === "saving"
-        ) {
-            await session.save("manual");
+        const base = aiBase.current;
+        if (!latest.document?.id || latest.saveStatus === "dirty") {
+            if (!await session.save("manual")) return;
             latest = session.getSnapshot();
+            if (latest.revision !== snapshot.revision || latest.document?.isLocked || latest.saveStatus !== "saved") return;
         }
         if (
             !latest.document ||
             latest.saveStatus !== "saved" ||
-            latest.document.isLocked ||
+            latest.document.isLocked || latest.document.locked || latest.conflict || latest.draft ||
+            aiBase.current !== base || latest.editorEpoch !== snapshot.editorEpoch ||
+            latest.revision !== snapshot.revision || isDocumentReadOnly(userId, latest.document.id) ||
             latest.body !== aiAssistContext.noteBody
         ) {
             setUploadError("文档已变动或保存失败，请先核对正文再提问。");
             return;
         }
         const { id, version } = latest.document;
-        const selected = aiAssistContext.selectedText;
         let range: { start: number; end: number } | undefined;
         if (aiAssistTarget?.hasSelection) {
             if (aiAssistTarget.mode === "source") {
-                const { start, end } = aiAssistTarget;
-                if (latest.body.slice(start, end).trim() === selected) {
+                const { start, end } = sourceAiRange(latest.body, aiAssistTarget.start, aiAssistTarget.end);
+                if (latest.body.slice(start, end) === selection) {
                     range = { start, end };
                 }
             } else {
@@ -2742,26 +2875,11 @@ export function DocumentEditor({
         if (newDocId === null) {
             throw new Error(session.getSnapshot().error ?? "处理冲突失败");
         }
-        if (choice === "new") onOpenDocument?.(newDocId);
+        if (choice === "new" && !session.getSnapshot().conflict) await onOpenDocument?.(newDocId);
         onChanged?.();
     };
 
-    const focusOutlineHeading = (index: number) => {
-        if (!richMode) return;
-        const heading = editorRootRef.current?.querySelectorAll(
-            "h1, h2, h3, h4, h5, h6",
-        )?.[index];
-        const handle = editorHandleRef.current;
-        if (!heading || !handle) return;
-        const pos = handle.view.posAtDOM(heading, 0);
-        handle.view.dispatch(
-            handle.view.state.tr.setSelection(
-                TextSelection.near(handle.view.state.doc.resolve(pos)),
-            ),
-        );
-        handle.focus();
-        heading.scrollIntoView({ behavior: "auto", block: "start" });
-    };
+    const focusOutlineHeading = readingPosition.jump;
 
     const handleOutlineSelectHeading = (index: number) => {
         if (narrow) {
@@ -2792,7 +2910,19 @@ export function DocumentEditor({
         }
     };
 
+    const blockReadOnlyMutation = (event: SyntheticEvent) => {
+        if (!isDocumentReadOnly(userId, documentId)) return;
+        event.preventDefault();
+        event.stopPropagation();
+    };
+
     const handleContainerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+        if (readOnly) {
+            if ((e.metaKey || e.ctrlKey) && ["s", "k"].includes(e.key.toLowerCase())) {
+                e.preventDefault();
+            }
+            return;
+        }
         if (
             matchesShortcut(e.nativeEvent, SHORTCUTS.noteTableToolbar.binding)
         ) {
@@ -2806,7 +2936,7 @@ export function DocumentEditor({
             }
         }
         if (
-            aiModels.length > 0 &&
+            showAiTrigger && aiModels.length > 0 &&
             matchesShortcut(e.nativeEvent, SHORTCUTS.noteAiAssist.binding)
         ) {
             e.preventDefault();
@@ -2830,7 +2960,15 @@ export function DocumentEditor({
     };
 
     // 16. Initial Loading & Fatal Error state
-    if (!isNewSession && !snapshot.document) {
+    const cleanupWarning = snapshot.localDraftError && (snapshot.accessSuspended || snapshot.document?.isLocked) ? (
+        <EditorErrorBanner
+            message="本机草稿未能清除，请重试。"
+            actionLabel="重试清除"
+            onAction={() => void session.retryDraftCleanup()}
+        />
+    ) : null;
+
+    if ((!isNewSession || snapshot.accessSuspended) && !snapshot.document) {
         return (
             <div className="document-editor-container document-editor-state relative isolate box-border flex h-full min-h-0 w-full flex-col items-center justify-center overflow-hidden bg-transparent px-[var(--space-4)] py-[var(--space-7)] text-[var(--foreground)]">
                 {leading && (
@@ -2841,12 +2979,15 @@ export function DocumentEditor({
                         {leading}
                     </header>
                 )}
+                {lockError}
                 {snapshot.error
                     ? (
                         <div className="flex max-w-[360px] flex-col items-center gap-[var(--space-3)] text-center">
                             <p className="m-0 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--danger)]">
                                 {snapshot.error}
                             </p>
+                            {cleanupWarning}
+                            {findPanel.returnAction}
                             <Button
                                 type="button"
                                 onClick={() => {
@@ -2887,16 +3028,13 @@ export function DocumentEditor({
                         {leading}
                     </header>
                 )}
+                {lockError}
+                {cleanupWarning}
+                {findPanel.returnAction}
                 <DocumentLockGate
                     documentId={snapshot.document.id}
                     displayTitle={snapshot.document.displayTitle}
-                    onUnlocked={() => {
-                        void fetchDocumentLockStatus({ force: true }).catch(
-                            () => {},
-                        );
-                        void session.load({ force: true }).catch(() => {});
-                        onChanged?.();
-                    }}
+                    verifyGrant={(authorize) => session.verifyPasswordGrant(authorize)}
                 />
             </div>
         );
@@ -2908,6 +3046,9 @@ export function DocumentEditor({
         >
             <DocumentOutline
                 outline={analysis.outline}
+                active={readingPosition.active}
+                collapsed={findPanel.open || locating ? new Set() : readingPosition.collapsed}
+                onToggle={findPanel.open || locating ? undefined : readingPosition.toggle}
                 onSelectHeading={handleOutlineSelectHeading}
                 onClose={closeOutline}
             />
@@ -2919,11 +3060,12 @@ export function DocumentEditor({
             fallback={<LoadingState density="compact">加载中…</LoadingState>}
         >
             <DocumentAttachmentsPanel
+                key={documentId}
                 assets={attachmentsWithRef}
                 uploading={uploadingAttachments}
                 loading={attachmentsLoading}
                 error={attachmentsError}
-                disabled={!documentId}
+                disabled={!documentId || readOnly}
                 extractingId={extractingAssetId}
                 onUploadFiles={(files) =>
                     void handleUploadAttachmentFiles(files)}
@@ -2954,11 +3096,32 @@ export function DocumentEditor({
                 "--document-outline-width": `${effectiveOutlineWidth}px`,
             } as CSSProperties}
             data-workspace-editor
+            data-document-quiet={quiet || undefined}
+            data-document-readonly={readOnly || undefined}
+            data-reading-width={reading.width}
+            data-reading-font={reading.font}
+            onKeyDownCapture={findPanel.shortcut}
+            onCompositionStartCapture={findPanel.compositionStart}
+            onCompositionEndCapture={findPanel.compositionEnd}
             onKeyDown={handleContainerKeyDown}
             onBlur={handleContainerBlur}
         >
+            <DocumentLinks
+                key={documentId}
+                id={documentId}
+                userId={userId}
+                session={session}
+                events={eventSubscriptions}
+                onOpen={onOpenDocument}
+                readOnly={readOnly}
+                editor={editorHandleRef}
+                source={sourceTextareaRef}
+                host={editorContainerRef}
+                launcher={launchDocumentLinks}
+            />
             <input
                 ref={fileInputRef}
+                disabled={readOnly}
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 className="hidden"
@@ -2966,6 +3129,7 @@ export function DocumentEditor({
             />
             <input
                 ref={attachmentInputRef}
+                disabled={readOnly}
                 type="file"
                 multiple
                 accept={DOCUMENT_ATTACHMENT_ACCEPT}
@@ -2979,7 +3143,14 @@ export function DocumentEditor({
                 }}
             />
 
-            {snapshot.draft && (
+            {readingPosition.notice && (
+                <div role="status" className="flex shrink-0 items-center justify-between gap-2 bg-[var(--surface-l3)] px-[var(--space-4)] text-[length:var(--font-body-size)]">
+                    {readingPosition.notice}
+                    <Button type="button" variant="ghost" onClick={readingPosition.dismiss}>知道了</Button>
+                </div>
+            )}
+            <DraftWarning snapshot={snapshot} session={session} resumed={!!recovered} />
+            {!readOnly && snapshot.draft && (
                 <div
                     className="document-draft-offer-banner flex shrink-0 items-center justify-between gap-[var(--space-3)] bg-[var(--warning-soft)] px-[var(--space-4)] py-2 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--foreground)]"
                     role="alert"
@@ -3012,10 +3183,13 @@ export function DocumentEditor({
                 </div>
             )}
 
+            {privateDoc && lockError}
+            {cleanupWarning}
             {(uploadError ||
                 (snapshot.error && (!hasConflict || conflictDismissed))) && (
                 <EditorErrorBanner
-                    message={uploadError || snapshot.error}
+                    message={uploadError || (snapshot.document?.isLocked && snapshot.saveStatus === "error"
+                        ? `${snapshot.error}。私密修改未保存到本机，重锁或关闭后将丢失。` : snapshot.error)}
                     actionLabel={hasConflict
                         ? "查看冲突"
                         : snapshot.error
@@ -3052,13 +3226,14 @@ export function DocumentEditor({
                 key="editor-header"
                 className="document-editor-header flex shrink-0 flex-row flex-wrap items-center gap-[var(--space-control-gap)] bg-transparent"
             >
-                {leading}
+                {!quiet && leading}
                 <div className="document-title-wrapper flex min-w-0 max-w-[var(--editor-readable-width)] items-center gap-[var(--space-2)]">
                     <input
                         ref={setTitleInput}
                         type="text"
                         className="document-title-input"
                         data-notes-field="title"
+                        readOnly={readOnly}
                         placeholder="无标题文档"
                         aria-label="文档标题"
                         value={snapshot.title}
@@ -3069,7 +3244,7 @@ export function DocumentEditor({
                             delete e.currentTarget.dataset.focusOrigin;
                         }}
                         onChange={(e) =>
-                            session.edit({ title: e.target.value })}
+                            session.edit({ title: e.target.value, source: acceptingAi.current ? "ai" : "manual" })}
                         onCompositionStart={() => session.setComposing(true)}
                         onCompositionEnd={() => session.setComposing(false)}
                         onKeyDown={(e) => {
@@ -3091,7 +3266,26 @@ export function DocumentEditor({
                 </div>
                 <div className="document-editor-header-main flex min-w-0 items-center gap-[var(--space-control-gap)]">
                     <div className="document-editor-header-actions flex flex-wrap items-center gap-[var(--space-control-gap)]">
-                        {!showToolbar && (
+                        <EditorIconButton
+                            label="查找正文"
+                            dataAction="find"
+                            icon={<FindIcon className="icon-sm" />}
+                            pressed={findPanel.open}
+                            onClick={findPanel.toggle}
+                        />
+                        {readOnly && (
+                            <Button variant="ghost" size="sm" data-notes-action="exit-readonly"
+                                onClick={() => exitDocumentReadOnly(userId, documentId)}>
+                                退出只读
+                            </Button>
+                        )}
+                        {quiet && (
+                            <Button variant="ghost" size="sm" data-notes-action="exit-quiet"
+                                onClick={exitQuiet}>
+                                退出减干扰
+                            </Button>
+                        )}
+                        {!showToolbar && !quiet && !readOnly && (
                             <EditorIconButton
                                 buttonRef={formatButtonRef}
                                 label="显示工具栏"
@@ -3120,7 +3314,7 @@ export function DocumentEditor({
                         {userId &&
                             snapshot.document &&
                             snapshot.document.kind !== "inbox" &&
-                            !snapshot.document.isLocked && (
+                            !privateDoc && !quiet && !readOnly && (
                                 <EditorIconButton
                                     buttonRef={artifactsRef}
                                     label="成果与对话"
@@ -3129,7 +3323,7 @@ export function DocumentEditor({
                                     onClick={() => setArtifactsOpen(true)}
                                 />
                             )}
-                        {!snapshot.document?.isLocked && (
+                        {showAiTrigger && (
                             <EditorAiAssistTrigger
                                 buttonRef={aiAssistButtonRef}
                                 signedIn={Boolean(userId)}
@@ -3138,8 +3332,10 @@ export function DocumentEditor({
                                 modelsOverride={aiModels}
                             />
                         )}
+                        {!quiet && <>
                         <EditorIconButton
                             buttonRef={outlineButtonRef}
+                            dataAction="outline"
                             label="大纲"
                             pressed={visibleOutline}
                             disabled={viewMode === "source"}
@@ -3196,12 +3392,14 @@ export function DocumentEditor({
                             label="历史版本"
                             icon={<ChromeIcon name="clock" fallback={History} size="1em" className="icon-sm" />}
                             onClick={async () => {
-                                if (snapshot.saveStatus === "dirty") {
-                                    await session.save("manual");
+                                if (snapshot.saveStatus !== "saved" && !await session.save("manual")) return;
+                                const latest = session.getSnapshot();
+                                if (latest.saveStatus === "saved" && latest.document && !latest.document.locked && !latest.draft) {
+                                    setHistoryOpen(true);
                                 }
-                                setHistoryOpen(true);
                             }}
                         />
+                        </>}
                         <DropdownMenu>
                             <Tooltip>
                                 <TooltipTrigger
@@ -3233,9 +3431,35 @@ export function DocumentEditor({
                                 sideOffset={4}
                                 data-document-editor-owner={documentEditorOwner}
                             >
+                                <DocumentReadingMenu
+                                    canEnter={!!snapshot.document && !preparingReadOnly && !aiAssistOpen}
+                                    readOnly={readOnly}
+                                    quiet={quiet}
+                                    owner={documentEditorOwner}
+                                    onReadOnly={async () => {
+                                        setPreparingReadOnly(true);
+                                        try {
+                                            const entered = await enterDocumentReadOnly(
+                                                userId, documentId, () => session.prepareReadOnly(),
+                                            );
+                                            if (!entered) setUploadError("请先处理未保存的修改，再进入只读");
+                                        } catch {
+                                            setUploadError("保存失败，未进入只读");
+                                        } finally {
+                                            setPreparingReadOnly(false);
+                                        }
+                                    }}
+                                    onQuiet={toggleQuiet}
+                                    preferences={reading}
+                                    onPreferences={(next) => {
+                                        setReading(next);
+                                        writeReadingPreferences(deviceStorage(), userId, next);
+                                    }}
+                                />
                                 {snapshot.document && (
                                     <DropdownMenuItem
                                         data-notes-action="toggle-favorite"
+                                        disabled={readOnly}
                                         onClick={() => {
                                             void session.updatePresentation({
                                                 isFavorite: !snapshot.document
@@ -3264,6 +3488,7 @@ export function DocumentEditor({
                                 )}
                                 {!snapshot.document?.isLocked && (
                                     <DropdownMenuItem
+                                        disabled={readOnly}
                                         onClick={() => {
                                             void session.updatePresentation({
                                                 isHomeFixed: !snapshot.document
@@ -3294,10 +3519,13 @@ export function DocumentEditor({
                                             ? "unlock-permanent"
                                             : "lock"}
                                         onClick={async () => {
-                                            if (
-                                                snapshot.saveStatus === "dirty"
-                                            ) {
-                                                await session.save("manual");
+                                            if (!snapshot.document?.isLocked) {
+                                                if (!await session.prepareReadOnly()) return;
+                                                const current = session.getSnapshot();
+                                                if (current.revision !== snapshot.revision ||
+                                                    current.document?.id !== documentId ||
+                                                    current.document.isLocked ||
+                                                    current.saveStatus !== "saved") return;
                                             }
                                             setLockDialogMode(
                                                 snapshot.document?.isLocked
@@ -3329,6 +3557,7 @@ export function DocumentEditor({
                                 {snapshot.document?.kind !== "inbox" && (
                                     <DropdownMenuItem
                                         data-notes-action="toggle-snippet"
+                                        disabled={readOnly}
                                         onClick={() => {
                                             const nextKind =
                                                 snapshot.document?.kind ===
@@ -3381,6 +3610,12 @@ export function DocumentEditor({
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
+                                    data-notes-action="document-links"
+                                    onClick={() => launchDocumentLinks.current?.()}
+                                >
+                                    <span>文档链接与反链</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
                                     data-notes-action="print"
                                     disabled={snapshot.loading}
                                     onClick={() => {
@@ -3424,6 +3659,7 @@ export function DocumentEditor({
                                         <DropdownMenuItem
                                             variant="destructive"
                                             data-notes-action="trash"
+                                            disabled={readOnly}
                                             onClick={() => {
                                                 setTrashError(null);
                                                 setTrashPending(false);
@@ -3453,6 +3689,8 @@ export function DocumentEditor({
                     </div>
                 </div>
             </header>
+
+            {findPanel.panel}
 
             {showToolbar && (
                 <div
@@ -3585,6 +3823,22 @@ export function DocumentEditor({
                     >
                         <div
                             ref={editorRootRef}
+                            onClickCapture={(event) => {
+                                if (readOnly && event.target instanceof HTMLInputElement &&
+                                    event.target.type === "checkbox") {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                }
+                            }}
+                            onDropCapture={blockReadOnlyMutation}
+                            onPasteCapture={blockReadOnlyMutation}
+                            onCutCapture={blockReadOnlyMutation}
+                            onKeyDownCapture={(event) => {
+                                if (!readOnly || !(event.ctrlKey || event.metaKey)) return;
+                                if (["b", "i", "u", "k", "x", "y", "z", "s", "v"].includes(event.key.toLowerCase())) {
+                                    blockReadOnlyMutation(event);
+                                }
+                            }}
                             className={`flex-[1_0_auto] cursor-text flex-col ${
                                 richMode ? "flex" : "hidden"
                             }`}
@@ -3610,17 +3864,67 @@ export function DocumentEditor({
                             }}
                         />
                         {viewMode === "source" && (
-                            <div className="flex min-h-[400px] w-full flex-1 flex-col">
+                            <div className="relative flex min-h-[400px] w-full flex-1 flex-col">
                                 <Textarea
-                                    ref={sourceTextareaRef}
+                                    key={JSON.stringify([
+                                        userId,
+                                        sessionDocumentId,
+                                        snapshot.editorEpoch,
+                                    ])}
+                                    ref={bindSourceTextarea}
                                     className="document-source-textarea box-border min-h-[400px] w-full flex-1 resize-y rounded-[var(--multiline-radius)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] p-[var(--space-4)] font-[family-name:var(--font-mono)] text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] text-[var(--foreground)]"
                                     data-notes-field="source"
+                                    readOnly={readOnly}
                                     spellCheck={false}
                                     placeholder="输入 Markdown…"
                                     aria-label="Markdown 源码正文"
-                                    value={snapshot.body}
-                                    onChange={(e) =>
-                                        session.edit({ body: e.target.value })}
+                                    value={snapshot.body.replace(/\r\n?/g, "\n")}
+                                    onKeyDown={(event) => {
+                                        if (
+                                            (event.metaKey || event.ctrlKey) &&
+                                            !event.altKey && !event.nativeEvent.isComposing &&
+                                            /^[zy]$/i.test(event.key) &&
+                                            !event.currentTarget.dataset.edited
+                                        ) {
+                                            // Browser undo is window-wide. Do not apply a
+                                            // different field's history to a fresh source.
+                                            event.preventDefault();
+                                        }
+                                    }}
+                                    onPaste={(event) => {
+                                        const input = event.currentTarget;
+                                        const text = event.clipboardData
+                                            .getData("text/plain")
+                                            .replace(/\r\n?/g, "\n");
+                                        if (!text || input.readOnly) return;
+                                        const body = spliceSourceBody(
+                                            session.getSnapshot().body,
+                                            input.selectionStart,
+                                            input.selectionEnd,
+                                            text,
+                                        );
+                                        if (!session.beforeEdit({ body })) {
+                                            event.preventDefault();
+                                        }
+                                    }}
+                                    // Native undo can restore different line endings while
+                                    // keeping the normalized textarea value unchanged.
+                                    onInput={(e) => {
+                                        const body = sourceInputBody(
+                                            e.currentTarget,
+                                            session.getSnapshot().body,
+                                            (e.nativeEvent as InputEvent).inputType,
+                                            sourceEditRange.current.from < 0 ? undefined : sourceEditRange.current,
+                                        );
+                                        sourceEditRange.current.from = -1;
+                                        if (
+                                            snapshot.editorEpoch === session.getSnapshot().editorEpoch &&
+                                            session.beforeEdit({ body })
+                                        ) {
+                                            e.currentTarget.dataset.edited = "true";
+                                            session.edit({ body, source: acceptingAi.current ? "ai" : "manual" });
+                                        }
+                                    }}
                                     onCompositionStart={() =>
                                         session.setComposing(true)}
                                     onCompositionEnd={() =>
@@ -3631,7 +3935,7 @@ export function DocumentEditor({
                     </div>
                 </div>
 
-                {!narrow && ((showOutline && richMode) || showAttachments) && (
+                {!quiet && !narrow && ((showOutline && richMode) || showAttachments) && (
                     <div
                         className={outlineFits
                             ? "document-outline-panel"
@@ -3736,12 +4040,12 @@ export function DocumentEditor({
             />
             {richMode && !aiAssistOpen && !slashState &&
                 !notesWindowHiddenOrInactive &&
-                !activeTableUi?.info.isCellSelection &&
+                !readOnly && !activeTableUi?.info.isCellSelection &&
                 selectionTriggerPos && linkPopover?.mode !== "edit" && (
                 <EditorSelectionToolbar
                     position={selectionTriggerPos}
                     portalContainer={overlayHost}
-                    showAi={aiModels.length > 0}
+                    showAi={showAiTrigger && aiModels.length > 0}
                     activeCommands={activeCommands}
                     activeTextStyle={activeTextStyle}
                     onOpenAi={handleOpenAiAssist}
@@ -3766,7 +4070,8 @@ export function DocumentEditor({
             {richMode && !aiAssistOpen && !slashState &&
                 !notesWindowHiddenOrInactive && linkPopover && (
                 <EditorLinkPopover
-                    mode={linkPopover.mode}
+                    readOnly={readOnly}
+                    mode={readOnly ? "preview" : linkPopover.mode}
                     href={linkPopover.href}
                     hasExistingLink={linkPopover.hasExistingLink}
                     position={linkPopover.position}
@@ -3808,7 +4113,7 @@ export function DocumentEditor({
             )}
             {richMode && !aiAssistOpen && !slashState &&
                 !notesWindowHiddenOrInactive &&
-                activeTableUi &&
+                !readOnly && activeTableUi &&
                 (!selectionTriggerPos || activeTableUi.info.isCellSelection) && (
                 <EditorTableToolbar
                     anchorRect={activeTableUi.anchorRect}
@@ -3822,7 +4127,7 @@ export function DocumentEditor({
                 />
             )}
             {richMode && !aiAssistOpen && !slashState &&
-                !notesWindowHiddenOrInactive && selectedImage && (
+                !readOnly && !notesWindowHiddenOrInactive && selectedImage && (
                 <EditorImagePopover
                     image={selectedImage}
                     portalContainer={overlayHost}
@@ -3874,7 +4179,7 @@ export function DocumentEditor({
                 />
             )}
             {richMode && !aiAssistOpen && !slashState &&
-                !notesWindowHiddenOrInactive && selectedAttachment && (() => {
+                !readOnly && !notesWindowHiddenOrInactive && selectedAttachment && (() => {
                 const liveMeta = getCachedDocumentAsset(
                     documentId,
                     selectedAttachment.assetId,
@@ -3953,7 +4258,7 @@ export function DocumentEditor({
                     />
                 );
             })()}
-            {previewAsset && (
+            {previewAsset && previewAsset.documentId === documentId && !snapshot.document?.locked && (
                 <Suspense fallback={null}>
                     <DocumentAttachmentPreviewDialog
                         asset={previewAsset}
@@ -3965,7 +4270,7 @@ export function DocumentEditor({
                 </Suspense>
             )}
             {richMode && !aiAssistOpen && !notesWindowHiddenOrInactive &&
-                slashState && (
+                !readOnly && slashState && (
                 <EditorSlashMenu
                     items={filterSlashMenuItems(slashState.match.query)}
                     activeIndex={slashActiveIndex}
@@ -3976,7 +4281,7 @@ export function DocumentEditor({
                 />
             )}
             <EditorBlockHandle
-                enabled={richMode && editorReady > 0 && !aiAssistOpen &&
+                enabled={!readOnly && !quiet && richMode && editorReady > 0 && !aiAssistOpen &&
                     !slashState && !notesWindowHiddenOrInactive}
                 editorRootRef={editorRootRef}
                 portalContainer={overlayHost}
@@ -4002,7 +4307,9 @@ export function DocumentEditor({
                 )}
             </div>
             <EditorAiAssistPanel
-                open={aiAssistOpen}
+                key={JSON.stringify([userId, sessionDocumentId, snapshot.editorEpoch])}
+                open={!readOnly && !privateDoc && aiAssistOpen}
+                verifyTarget={verifyAiTarget}
                 anchorRef={aiAssistButtonRef}
                 selectionAnchorRef={aiSelectionBox
                     ? aiSelectionAnchorRef
@@ -4021,33 +4328,33 @@ export function DocumentEditor({
                     aiAssistTarget && !aiAssistTarget.hasSelection,
                 )}
                 targetStale={isAiTargetStale}
-                onAppendToEnd={handleAiAppendToEnd}
-                onReplaceSelection={handleAiReplaceSelection}
-                onInsertAtCursor={handleAiInsertAtCursor}
-                onInsertBelow={handleAiInsertBelow}
-                onApplyTitle={handleAiApplyTitle}
+                onAppendToEnd={text => acceptAi(text, handleAiAppendToEnd)}
+                onReplaceSelection={text => acceptAi(text, handleAiReplaceSelection)}
+                onInsertAtCursor={text => acceptAi(text, handleAiInsertAtCursor)}
+                onInsertBelow={text => acceptAi(text, handleAiInsertBelow)}
+                onApplyTitle={text => acceptAi(text, handleAiApplyTitle)}
                 onAskWithNote={onAskWithNote ? handleAiAskWithNote : undefined}
             />
-            {artifactsOpen && snapshot.document && !snapshot.document.isLocked && (
+            {artifactsOpen && snapshot.document && !privateDoc && !quiet && !readOnly && (
                 <Suspense fallback={null}>
                     <DocumentArtifacts
+                        key={userId + ":" + documentId}
                         document={snapshot.document}
                         onClose={() => setArtifactsOpen(false)}
                     />
                 </Suspense>
             )}
-            <DocumentHistoryDialog
-                open={historyOpen}
-                onOpenChange={setHistoryOpen}
-                onLoadVersions={() => session.listVersions()}
-                onRestoreVersion={async (version) => {
-                    const ok = await session.restoreVersion(version);
-                    if (ok) onChanged?.();
-                    return ok;
-                }}
-                isDirty={snapshot.saveStatus === "dirty"}
-                onSaveDirtyFirst={() => session.save("manual")}
-            />
+            {historyOpen && snapshot.document && !snapshot.document.locked && (
+                <DocumentHistoryDialog
+                    key={userId + ":" + documentId + ":" + snapshot.document.version + ":" + snapshot.revision + ":" + snapshot.editorEpoch}
+                    current={snapshot.document}
+                    revision={snapshot.revision}
+                    userId={userId}
+                    session={session}
+                    onOpenChange={setHistoryOpen}
+                    onChanged={() => { setHistoryOpen(false); onChanged?.(); }}
+                />
+            )}
             <ConflictDialog
                 open={hasConflict && !conflictDismissed}
                 serverVersion={snapshot.conflict}
@@ -4072,7 +4379,15 @@ export function DocumentEditor({
                     </div>
                 }
                 onMerge={async () => {
+                    const now = session.getSnapshot();
+                    if (!now.conflict || now.conflict !== snapshot.conflict) throw new Error("冲突已变化，请重新核对");
+                    const issue = documentWriteIssue({
+                        version: now.conflict.version, title: now.title, body: mergeBody,
+                        origin: "conflict_resolution", source: "manual",
+                    });
+                    if (issue) throw new Error(issue);
                     session.edit({ body: mergeBody });
+                    if (session.getSnapshot().body !== mergeBody) throw new Error("未能应用合并，请保留输入并重试");
                     await handleResolveConflict("local");
                 }}
             />
@@ -4100,6 +4415,7 @@ export function DocumentEditor({
                     setTrashError(null);
                     try {
                         if (!await session.trash()) return;
+                        readingPosition.forget();
                         notifyTrashChange({
                             userId,
                             domain: "documents",
@@ -4117,6 +4433,7 @@ export function DocumentEditor({
                     }
                 }}
             />
+            {confirmation}
             {snapshot.document && lockDialogMode && (
                 <DocumentLockDialog
                     open={lockDialogMode !== null}
@@ -4126,11 +4443,9 @@ export function DocumentEditor({
                     mode={lockDialogMode}
                     documentId={snapshot.document.id}
                     currentTitle={snapshot.document.title}
-                    onCompleted={() => {
-                        void fetchDocumentLockStatus({ force: true }).catch(
-                            () => {},
-                        );
-                        void session.load({ force: true }).catch(() => {});
+                    currentVersion={snapshot.document.version}
+                    onCompleted={(doc) => {
+                        session.receiveLockReceipt(doc);
                         onChanged?.();
                     }}
                 />

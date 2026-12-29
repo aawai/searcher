@@ -62,7 +62,7 @@ export interface DocumentAttachmentsPanelProps {
     onInsert: (asset: DocumentAssetDto) => void;
     onPreview: (asset: DocumentAssetDto) => void;
     onExtract: (asset: DocumentAssetDto) => void;
-    onDelete: (asset: DocumentAssetDto) => Promise<boolean | void> | void;
+    onDelete: (asset: DocumentAssetDto) => Promise<{ retained: boolean } | false>;
     onRetryLoad: () => void;
     onClose?: () => void;
 }
@@ -122,6 +122,7 @@ export function DocumentAttachmentsPanel({
         null,
     );
     const [deleting, setDeleting] = useState(false);
+    const [retained, setRetained] = useState(false);
 
     const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
         if (disabled) return;
@@ -145,11 +146,12 @@ export function DocumentAttachmentsPanel({
     };
 
     const confirmDelete = async () => {
-        if (!deleteTarget || deleting) return;
+        if (!deleteTarget || deleting || disabled) return;
         setDeleting(true);
         try {
             const result = await onDelete(deleteTarget);
             if (result !== false) {
+                setRetained(result.retained);
                 setDeleteTarget(null);
             }
         } catch {
@@ -189,8 +191,14 @@ export function DocumentAttachmentsPanel({
                 )}
             </div>
 
+            {retained && (
+                <p role="status" className="text-sm text-[var(--muted)]">
+                    已从当前文档移除。历史版本仍使用该附件，仍占用账户空间。
+                </p>
+            )}
             <input
                 ref={fileInputRef}
+                disabled={disabled}
                 type="file"
                 multiple
                 accept={DOCUMENT_ATTACHMENT_ACCEPT}
@@ -383,6 +391,7 @@ export function DocumentAttachmentsPanel({
                                                         <span>下载</span>
                                                     </DropdownMenuItem>
                                                     <DropdownMenuItem
+                                                        disabled={disabled}
                                                         onClick={() =>
                                                             onInsert(asset)}
                                                     >
@@ -409,7 +418,7 @@ export function DocumentAttachmentsPanel({
                                                     )}
                                                     {canExtract && (
                                                         <DropdownMenuItem
-                                                            disabled={Boolean(
+                                                            disabled={disabled || Boolean(
                                                                 extractingId,
                                                             )}
                                                             onClick={() =>
@@ -431,7 +440,7 @@ export function DocumentAttachmentsPanel({
                                                     <DropdownMenuSeparator />
                                                     <DropdownMenuItem
                                                         variant="destructive"
-                                                        disabled={referenced}
+                                                        disabled={disabled || referenced}
                                                         title={referenced
                                                             ? "正文引用中，请先从正文移除"
                                                             : undefined}
@@ -478,9 +487,9 @@ export function DocumentAttachmentsPanel({
             >
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>删除附件</AlertDialogTitle>
+                        <AlertDialogTitle>移除附件</AlertDialogTitle>
                         <AlertDialogDescription>
-                            确定永久删除「{deleteTarget?.originalName}」吗？此操作无法撤销。
+                            从当前文档移除「{deleteTarget?.originalName}」？如果历史版本仍在使用，文件会保留并继续占用空间；否则将永久删除。
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
@@ -489,14 +498,14 @@ export function DocumentAttachmentsPanel({
                         </AlertDialogCancel>
                         <AlertDialogAction
                             variant="destructive"
-                            disabled={deleting}
+                            disabled={disabled || deleting}
                             data-notes-action="confirm-delete-attachment"
                             onClick={(e) => {
                                 e.preventDefault();
                                 void confirmDelete();
                             }}
                         >
-                            {deleting ? "删除中…" : "删除"}
+                            {deleting ? "移除中…" : "移除附件"}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>

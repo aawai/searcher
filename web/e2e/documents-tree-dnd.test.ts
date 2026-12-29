@@ -1,5 +1,5 @@
 import { test } from "vitest";
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertObjectMatch } from "@std/assert";
 import type {
     CDPSession,
     Locator,
@@ -96,7 +96,7 @@ async function dragAndExpectPost(
     const res = await pending;
     assert(res.ok());
     if (expectedBody !== undefined) {
-        assertEquals(res.request().postDataJSON(), expectedBody);
+        assertObjectMatch(res.request().postDataJSON(), expectedBody);
     }
 }
 
@@ -153,8 +153,8 @@ test("笔记本树拖拽：笔记排序、跨笔记本移动、取消与失败�
     await page.mouse.up();
     const moved = await move;
     assert(moved.ok());
-    assertEquals(moved.request().postDataJSON(), { notebookId: ids.b.id });
-    await ui.item("甲一").waitFor();
+    assertObjectMatch(moved.request().postDataJSON(), { notebookId: ids.b.id });
+    await waitForOrder(page, "甲二", "乙", "甲一", "丙");
 
     // Escape cancels without issuing a position request.
     let positions = 0;
@@ -167,13 +167,14 @@ test("笔记本树拖拽：笔记排序、跨笔记本移动、取消与失败�
     page.on("request", observe);
     await startDrag(page, ui.item("甲一"));
     await hoverDrop(page, ui.item("根一"), 0.8);
+    await ui.item("根一").and(page.locator('[data-drop-zone="after"]')).waitFor();
     await page.keyboard.press("Escape");
     await page.mouse.up();
     assertEquals(positions, 0);
     await ui.item("甲一").waitFor();
     page.off("request", observe);
 
-    // A failed optimistic move restores the original visible scope.
+    // A failed move leaves the original visible scope intact.
     await page.route(
         `**${docPosPath}`,
         (route) => route.fulfill({ status: 500, body: "failure" }),
@@ -183,9 +184,10 @@ test("笔记本树拖拽：笔记排序、跨笔记本移动、取消与失败�
     );
     await startDrag(page, ui.item("甲一"));
     await hoverDrop(page, ui.item("根一"), 0.8);
+    await ui.item("根一").and(page.locator('[data-drop-zone="after"]')).waitFor();
     await page.mouse.up();
     await failed;
-    await ui.item("甲一").waitFor();
+    await waitForOrder(page, "甲二", "乙", "甲一", "丙");
     await page.unroute(`**${docPosPath}`);
 });
 
@@ -228,8 +230,7 @@ test("笔记本树拖拽：笔记本层级、非法落点与键盘移动", async
     if (await ui.item("乙").getAttribute("aria-expanded") !== "true") {
         await ui.item("乙").click();
     }
-    await ui.item("丙").waitFor();
-    assertEquals(await ui.item("丙").getAttribute("aria-level"), "2");
+    await ui.item("丙").and(page.locator('[aria-level="2"]')).waitFor();
 
     // The upper edge of the first root note places a notebook at the end of the root.
     await dragAndExpectPost(
@@ -277,7 +278,7 @@ test("笔记本树拖拽：触屏长按后移动笔记", async () => {
     await dispatchTouch(session, "touchEnd");
     const response = await moved;
     assert(response.ok());
-    assertEquals(response.request().postDataJSON(), { notebookId: ids.b.id });
+    assertObjectMatch(response.request().postDataJSON(), { notebookId: ids.b.id });
     assertEquals(await page.getByRole("menu").count(), 0);
 });
 
@@ -357,7 +358,7 @@ test("笔记本树拖拽：同级重排、跨父级插入及编辑中移动", as
     assert((await nest).ok());
     // A drop opens its destination notebook so the moved item stays visible.
     await ui.item("乙").and(page.locator('[aria-expanded="true"]')).waitFor();
-    await ui.item("丙").waitFor();
+    await ui.item("丙").and(page.locator('[aria-level="2"]')).waitFor();
     await ui.item("甲").click();
     await ui.item("甲子").waitFor();
 

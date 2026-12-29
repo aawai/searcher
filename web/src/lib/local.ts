@@ -110,6 +110,44 @@ export async function deleteLocal(key: string): Promise<void> {
     });
 }
 
+/** Cross-window compare and swap, optionally handing off to a second key. */
+export function mutateLocal<T>(
+    key: string,
+    change: (
+        current: T | undefined,
+        destination?: T,
+    ) => {
+        value?: T;
+        move?: T;
+    },
+    destinationKey?: string,
+): Promise<void> {
+    return enqueue(key, async () => {
+        const db = await open();
+        const { promise, resolve, reject } = createDeferred<void>();
+        const tx = db.transaction(store, "readwrite");
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error("本机存储写入中断"));
+        const table = tx.objectStore(store);
+        const current = table.get(key);
+        const destination = destinationKey ? table.get(destinationKey) : null;
+        (destination ?? current).onsuccess = () => {
+            try {
+                const result = change(current.result, destination?.result);
+                if (result.value === undefined) table.delete(key);
+                else table.put(result.value, key);
+                if (destinationKey && result.move) {
+                    table.put(result.move, destinationKey);
+                }
+            } catch (error) {
+                reject(error);
+                tx.abort();
+            }
+        };
+        await promise;
+    });
+}
+
 /** 列出指定前缀的全部 key（用于登出前扫描未同步草稿等）。 */
 export async function listLocalKeys(prefix: string): Promise<string[]> {
     const db = await open();

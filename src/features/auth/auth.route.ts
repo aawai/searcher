@@ -331,7 +331,7 @@ export function registerAuthRoutes(
         if (token) await auth.revokeSession(token);
         await deps.ai?.tasks.revokeUser(c.get("user").id);
         clearSessionCookie(c);
-        // Omit "storage" so offline document drafts (IndexedDB) and guest appearance preferences (localStorage) survive logout.
+        // Only the client can selectively clear confirmed drafts without deleting other accounts’ data.
         c.header("Clear-Site-Data", '"cookies", "cache"');
         return c.success(undefined);
     });

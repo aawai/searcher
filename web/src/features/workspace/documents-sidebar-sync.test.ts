@@ -10,6 +10,42 @@ import {
     SidebarSseCoalescer,
 } from "./documents-sidebar-sync.ts";
 
+test("a position change survives coalesced edits but does not invalidate the next batch", () => {
+    const changes: (number | undefined)[] = [];
+    const coalescer = new SidebarSseCoalescer({
+        userId: "u",
+        selfEcho: new DocumentSelfEchoRegistry(),
+        onFlush: (_, positions) => changes.push(positions?.get("a")),
+    });
+    const event = { documentId: "a", version: 3, updatedAt: 1 };
+    coalescer.handleEvent({ ...event, positionRevision: 3 });
+    coalescer.handleEvent({ ...event, positionRevision: 1 });
+    coalescer.handleEvent(event);
+    coalescer.flushNow();
+    coalescer.handleEvent(event);
+    coalescer.flushNow();
+    assertEquals(changes, [3, undefined]);
+});
+
+test("body self-echoes cannot suppress position or access changes at enqueue or flush", () => {
+    const selfEcho = new DocumentSelfEchoRegistry();
+    const flushes: string[][] = [];
+    const coalescer = new SidebarSseCoalescer({
+        userId: "u",
+        selfEcho,
+        onFlush: (ids) => flushes.push(ids),
+    });
+    selfEcho.record("u", "a", 3);
+    const event = { documentId: "a", version: 3, updatedAt: 1 };
+    coalescer.handleEvent({ ...event, positionRevision: 2 });
+    coalescer.handleEvent({ ...event, version: 4 });
+    coalescer.handleEvent({ ...event, documentId: "b", restricted: true });
+    selfEcho.record("u", "a", 4);
+    selfEcho.record("u", "b", 3);
+    coalescer.flushNow();
+    assertEquals(flushes, [["a", "b"]]);
+});
+
 test("SidebarSseCoalescer: ignores self-echoes and debounces external updates by 500ms", async () => {
     await withFakeTimers(async (time) => {
         const selfEcho = new DocumentSelfEchoRegistry();
@@ -122,6 +158,7 @@ test("patchDocumentInPages and patchDocumentInList update rows in place and dete
     const pages = new Map<string, NodePage>([
         ["nb:nb-1", {
             items: [initial],
+            loadedCount: 1,
             nextCursor: null,
             status: "loaded",
             error: null,
@@ -158,6 +195,16 @@ test("patchDocumentInPages and patchDocumentInList update rows in place and dete
     const listPatched = patchDocumentInList([initial], updated);
     assertEquals(listPatched.changed, true);
     assertEquals(listPatched.items[0].displayTitle, "New");
+
+    const sorted = {
+        ...updated,
+        positionRevision: initial.positionRevision + 1,
+    };
+    assertEquals(
+        patchDocumentInPages(pages, sorted).movedFromNotebookId,
+        initial.notebookId,
+    );
+    assertEquals(patchDocumentInList([sorted], updated).changed, false);
 
     // Notebook move is surfaced without mutating the old page silently.
     const moved = makeDocumentDto({ ...updated, notebookId: "nb-2" });

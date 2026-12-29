@@ -42,6 +42,7 @@ const sampleDoc: DocumentDto = {
     notebookId: null,
     isHomeFixed: true,
     isFavorite: false,
+    positionRevision: 1,
     homeSortOrder: 0,
     version: 1,
     createdAt: 1_700_000_000_000,

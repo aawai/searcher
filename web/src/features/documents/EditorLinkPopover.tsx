@@ -8,6 +8,7 @@ import { Input } from "../../components/ui/input.tsx";
 import { toLocalOverlayPosition } from "./editor-overlay-position.ts";
 
 export interface EditorLinkPopoverProps {
+    readOnly?: boolean;
     mode: "preview" | "edit";
     href: string;
     hasExistingLink: boolean;
@@ -20,6 +21,7 @@ export interface EditorLinkPopoverProps {
 }
 
 export function EditorLinkPopover({
+    readOnly = false,
     mode,
     href,
     hasExistingLink,
@@ -160,6 +162,7 @@ export function EditorLinkPopover({
                             className="editor-floating-bar__btn"
                             aria-label="编辑链接"
                             title="编辑链接"
+                            disabled={readOnly}
                             onClick={onSwitchToEdit}
                         >
                             <ChromeIcon
@@ -177,6 +180,7 @@ export function EditorLinkPopover({
                             className="editor-floating-bar__btn editor-floating-bar__btn--danger"
                             aria-label="移除链接"
                             title="移除链接"
+                            disabled={readOnly}
                             onClick={onRemove}
                         >
                             <Unlink

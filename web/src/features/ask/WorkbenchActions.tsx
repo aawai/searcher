@@ -1,9 +1,9 @@
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { useEffect, useState } from "react";
 import { useAiAccess } from "./ai-access.tsx";
+import { sourceAiRange } from "../documents/editor-ai-range.ts";
 import { Slash } from "lucide-react";
 import type { MessageContext } from "@shared/ai/context.ts";
-import type { ArtifactWrite } from "@shared/ai/artifacts.ts";
 import type { AiSpace, SpaceSummary } from "@shared/ai/spaces.ts";
 import {
     DOCUMENT_TITLE_MAX_LENGTH,
@@ -29,7 +29,9 @@ import {
 import {
     buildNoteMarkdown,
     deriveSuggestedNoteTitle,
-    saveAnswer,
+    useArtifactSave,
+    useArtifactSession,
+    formatSaveToNoteError,
 } from "./save-to-note.ts";
 import { useSpaceResource } from "./space-resource.ts";
 import type { SourceCitation } from "./types.ts";
@@ -42,7 +44,6 @@ import {
     workbenchDocument,
     type WorkbenchDraft,
 } from "../omnibox/workbench.ts";
-import { createRandomId } from "../../lib/random-id.ts";
 export type { WorkbenchDraft };
 
 interface MenuProps {
@@ -195,6 +196,7 @@ function DocumentChoices({
                     variant="ghost"
                     disabled={disabled || query.trim() !== term}
                     key={doc.id}
+                    data-ask-document-id={doc.id}
                     onClick={() => onChoose(doc.id)}
                     className="h-auto min-h-11 flex-col items-start text-left gap-0"
                 >
@@ -289,20 +291,30 @@ function TemplateEditor({
     );
 }
 
-export default function WorkbenchDialog({
+type WorkbenchProps = MenuProps & { onClose: () => void };
+
+export default function WorkbenchDialog(props: WorkbenchProps) {
+    const session = useArtifactSession();
+    if (session === null) return null;
+    return <Workbench key={session?.generation} {...props} events={session?.documentEvents} />;
+}
+
+function Workbench({
     draft,
     spaceId,
     notes = [],
     lockedSpace,
     onClose,
     onApply,
-}: MenuProps & { onClose: () => void }) {
+    events,
+}: WorkbenchProps & { events?: NonNullable<ReturnType<typeof useArtifactSession>>["documentEvents"] }) {
     const can = useAiAccess();
     const canChooseSpace = can("spaces", "send");
     const canUseKnowledge = can("knowledge", "send");
     const canImage = can("images", "send");
     const [text, setText] = useState(draft === "/" ? "" : draft);
-    const [refs, setRefs] = useState(() => [...notes]);
+    const [refs, setRefs] = useState<Array<MentionedNoteItem & { withdrawn?: boolean }>>(() => [...notes]);
+    const [accessRevision, setAccessRevision] = useState(0);
     const [space, setSpace] = useState<string | undefined>(
         spaceId ?? undefined,
     );
@@ -336,6 +348,31 @@ export default function WorkbenchDialog({
         docId ? "/api/documents/" + encodeURIComponent(docId) : null,
         0,
     );
+    useEffect(() => {
+        if (!events) return;
+        const withdraw = (id?: string) => {
+            // Unmount list requests and the preview even if their GET returns
+            // after revocation. Keep the user's own unsent question intact.
+            setAccessRevision((n) => n + 1);
+            if (docId && (!id || docId === id)) {
+                setSelected(undefined);
+                setRange(undefined);
+                setTemplate(undefined);
+                setPanel((current) => current === "current" ? "documents" : current);
+                setIssue("文档已不可用，请重新选择。");
+            }
+            setRefs((items) => items.some((item) => !id || item.id === id)
+                ? items.map((item) => id && item.id !== id ? item : {
+                    id: item.id, displayTitle: "失效的文档引用", withdrawn: true,
+                })
+                : items);
+        };
+        const stopUpdate = events.subscribeAll(({ documentId, restricted }) => {
+            if (restricted) withdraw(documentId);
+        });
+        const stopLock = events.subscribeLock(({ documentId }) => withdraw(documentId));
+        return () => { stopUpdate(); stopLock(); };
+    }, [docId, events]);
     const activeSpace = availableSpaces?.find((s) => s.id === space);
     const source = doc.data;
     const snippet =
@@ -365,13 +402,14 @@ export default function WorkbenchDialog({
             );
             return;
         }
+        const raw = range && sourceAiRange(item.body, range.start, range.end);
         setRefs([
             ...rest,
             {
                 id: item.id,
                 version: item.version,
                 displayTitle: item.displayTitle,
-                ...range,
+                ...(raw && { start: raw.start, end: raw.end }),
             },
         ]);
         setText(text.replace(/^@(?:当前文档|文档)(?:\s+|$)/u, ""));
@@ -527,7 +565,7 @@ export default function WorkbenchDialog({
                         (panel === "documents" || panel === "snippets") &&
                         !selected && (
                             <DocumentChoices
-                                key={panel}
+                                key={panel + ":" + accessRevision}
                                 snippets={panel === "snippets"}
                                 onChoose={setSelected}
                                 disabled={doc.loading}
@@ -616,6 +654,7 @@ export default function WorkbenchDialog({
                                                     }}
                                                 />
                                                 <Button
+                                                    data-ask-action="reference-document"
                                                     onClick={() =>
                                                         addDocument(source)
                                                     }
@@ -689,6 +728,7 @@ export default function WorkbenchDialog({
                         data-ask-action="apply-workbench"
                         disabled={
                             !!template ||
+                            refs.some((ref) => ref.withdrawn) ||
                             Boolean(space && !activeSpace) ||
                             (image && (!canImage || refs.length > 0))
                         }
@@ -722,7 +762,9 @@ interface AnswerProps {
 }
 export function WorkbenchAnswerActions(props: AnswerProps) {
     const can = useAiAccess();
+    const session = useArtifactSession();
     const [action, setAction] = useState(props.initialAction);
+    if (session === null) return null;
     const close = () => {
         setAction(undefined);
         props.onClose?.();
@@ -744,7 +786,8 @@ export function WorkbenchAnswerActions(props: AnswerProps) {
             )}
             {action && (
                 <SaveAction
-                    key={props.messageId + action}
+                    key={JSON.stringify([session?.generation, session?.userId, props.messageId, action])}
+                    session={session}
                     {...props}
                     action={action}
                     onClose={close}
@@ -762,25 +805,27 @@ function SaveAction({
     sources,
     action,
     onClose,
-}: AnswerProps & { action: "todo" | "snippet"; onClose: () => void }) {
+    session,
+}: AnswerProps & { action: "todo" | "snippet"; onClose: () => void; session: Exclude<ReturnType<typeof useArtifactSession>, null> }) {
+    const { attempt, saveAnswer, checkReceipt, matchesAttempt, forget } = useArtifactSave(session, messageId, action);
     const { navigate } = usePageHost();
     const can = useAiAccess();
     const writable = can("artifacts", "write");
     const canBind = can("spaces", "write");
     const todo = action === "todo";
-    const [body, setBody] = useState(() =>
-        todo ? todoLines(text).join("\n") : text,
-    );
+    const [original] = useState(() => (todo ? todoLines(text).join("\n") : text));
+    const [body, setBody] = useState(original);
     const [title, setTitle] = useState(() => deriveSuggestedNoteTitle(text));
     const [bind, setBind] = useState(false);
     const [saved, setSaved] = useState<string>();
+    const [checkedVersion, setCheckedVersion] = useState<number>();
+    const [untouchedReload, setUntouchedReload] = useState(!!attempt);
+    const protectDraft = !!checkedVersion && !saved;
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
-    const [prior, setPrior] = useState<ArtifactWrite>();
     const blocked =
         context?.mode === "strict" && context.verification !== "verified";
-    async function save() {
-        if (!writable || busy || blocked) return;
+    function submission() {
         const content = todo
             ? body
                   .split(/\r?\n/u)
@@ -791,30 +836,40 @@ function SaveAction({
             : (canBind && bind && spaceId ? "@空间(" + spaceId + ")\n" : "") +
               body;
         const markdown = buildNoteMarkdown(content, sources, context);
-        const request: ArtifactWrite =
-            prior &&
-            prior.body === markdown &&
-            prior.target.mode === "create" &&
-            prior.target.title === title
-                ? prior
-                : {
-                      requestId: createRandomId(),
-                      messageId,
-                      body: markdown,
-                      target: {
-                          mode: "create",
-                          title,
-                          kind: todo ? "doc" : "snippet",
-                          isHomeFixed: todo,
-                      },
-                  };
-        setPrior(request);
+        return {
+            body: markdown,
+            ...(body !== original && { source: "mixed" as const }),
+            target: { mode: "create", title, kind: todo ? "doc" : "snippet", isHomeFixed: todo },
+        } as const;
+    }
+    async function reconcile() {
+        if (!attempt || busy || (session && !session.isCurrent())) return;
         setBusy(true);
         setError("");
         try {
-            setSaved((await saveAnswer(request)).documentId);
+            const receipt = await checkReceipt();
+            if (session && !session.isCurrent()) return;
+            setCheckedVersion(receipt.version);
+            if (matchesAttempt(submission()) || untouchedReload)
+                setSaved(receipt.documentId);
         } catch (e) {
-            setError(e instanceof Error ? e.message : "保存失败");
+            if (!session || session.isCurrent()) setError(formatSaveToNoteError(e, "create"));
+        } finally {
+            setBusy(false);
+        }
+    }
+    async function save() {
+        if (!writable || busy || blocked || !messageId || (session && !session.isCurrent())) return;
+        setBusy(true);
+        setError("");
+        try {
+            const receipt = await saveAnswer(submission());
+            if (!session || session.isCurrent()) {
+                setCheckedVersion(undefined);
+                setSaved(receipt.documentId);
+            }
+        } catch (e) {
+            if (!session || session.isCurrent()) setError(formatSaveToNoteError(e, "create"));
         } finally {
             setBusy(false);
         }
@@ -823,7 +878,7 @@ function SaveAction({
         <Dialog
             open
             onOpenChange={(value) => {
-                if (!value && !busy) onClose();
+                if (!value && !busy && !protectDraft) onClose();
             }}
         >
             <DialogContent scrollable>
@@ -832,9 +887,10 @@ function SaveAction({
                 </DialogHeader>
                 {saved ? (
                     <div className={column}>
-                        <p role="status">已保存「{title}」</p>
+                        <p role="status">{checkedVersion ? `已核对上次提交（v${checkedVersion}）` : `已保存「${title}」`}</p>
                         <Button
                             onClick={() => {
+                                if (session && !session.isCurrent()) return;
                                 onClose();
                                 void navigate(routes.home, {
                                     state: { openDocumentId: saved },
@@ -864,7 +920,7 @@ function SaveAction({
                             maxLength={DOCUMENT_TITLE_MAX_LENGTH}
                             value={title}
                             disabled={busy}
-                            onChange={(e) => setTitle(e.target.value)}
+                            onValueChange={(value) => { setTitle(value); setUntouchedReload(false); }}
                         />
                         <label>
                             {todo
@@ -874,7 +930,7 @@ function SaveAction({
                                 rows={8}
                                 value={body}
                                 disabled={busy}
-                                onChange={(e) => setBody(e.target.value)}
+                                onValueChange={(value) => { setBody(value); setUntouchedReload(false); }}
                             />
                         </label>
                         {canBind && !todo && spaceId && (
@@ -882,10 +938,14 @@ function SaveAction({
                                 <Checkbox
                                     checked={bind}
                                     disabled={busy}
-                                    onCheckedChange={(next) => setBind(next)}
+                                    onCheckedChange={(next) => { setBind(next); setUntouchedReload(false); }}
                                 />
                                 绑定当前空间
                             </label>
+                        )}
+                        {protectDraft && <p role="status">已核对上次提交（v{checkedVersion}）。当前草稿未提交，可继续编辑。</p>}
+                        {attempt && (
+                            <p role="status">保存结果待核实。请核对上次提交，或用原内容重试。放弃核对不会撤销已完成的写入。</p>
                         )}
                         {blocked && <p role="alert">请先核验引用。</p>}
                         {error && <p role="alert">{error}</p>}
@@ -893,8 +953,18 @@ function SaveAction({
                 )}
                 <DialogFooter>
                     <Button variant="ghost" disabled={busy} onClick={onClose}>
-                        {saved ? "关闭" : "取消"}
+                        {saved ? "关闭" : protectDraft ? "丢弃草稿" : "取消"}
                     </Button>
+                    {attempt && (
+                        <Button variant="outline" disabled={busy} onClick={() => void reconcile()}>
+                            核对上次提交
+                        </Button>
+                    )}
+                    {attempt && (
+                        <Button variant="ghost" disabled={busy} onClick={() => { void forget(); onClose(); }}>
+                            放弃核对
+                        </Button>
+                    )}
                     {writable && !saved && (
                         <Button
                             disabled={

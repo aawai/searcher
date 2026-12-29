@@ -7,6 +7,7 @@ export const DOCUMENT_MAX_ASSETS_PER_DOC = 50;
 export const DOCUMENT_USER_ASSETS_QUOTA_BYTES = 1024 * 1024 * 1024;
 export const DOCUMENT_PAGE_DEFAULT_LIMIT = 50;
 export const DOCUMENT_PAGE_MAX_LIMIT = 100;
+export const DOCUMENT_MOVE_MAX_ITEMS = 100;
 export const DOCUMENT_SNAPSHOT_INTERVAL_MS = 10 * 60 * 1000;
 export const DOCUMENT_SNAPSHOT_RETENTION = 100;
 export const DOCUMENT_LOCK_PASSWORD_MIN_LENGTH = 6;
@@ -32,6 +33,7 @@ export interface DocumentLockStatusDto {
 }
 
 export interface DocumentLockUpdatedEvent {
+    documentId?: string;
     type: "relocked" | "policy_changed";
     updatedAt: number;
 }
@@ -43,6 +45,8 @@ export interface HomeOrderDto {
     items: Array<{ id: string; homeSortOrder: number }>;
 }
 export interface DocumentUpdatedEvent {
+    positionRevision?: number;
+    restricted?: boolean;
     documentId: string;
     version: number;
     updatedAt: number;
@@ -82,7 +86,23 @@ export interface DocumentBacklinksDto {
     outlinks: DocumentLinkItemDto[];
     backlinks: DocumentLinkItemDto[];
 }
+export interface DocumentSearchFilters {
+    notebookId?: string;
+    descendants?: boolean;
+    favorite?: boolean;
+    tag?: string;
+    scope?: "all" | "tasks" | "snippets" | "recent";
+    sort?: "relevance" | "updated";
+}
+export interface DocumentSearchMatch {
+    version: number;
+    title: boolean;
+    bodyTerms: string[];
+    excerpts: string[];
+}
 export interface DocumentSummaryDto {
+    version?: number;
+    match?: DocumentSearchMatch;
     id: string;
     title: string | null;
     displayTitle: string;
@@ -93,6 +113,7 @@ export interface DocumentSummaryDto {
     primaryCommand: string | null;
     primaryCommandLang: string | null;
     notebookId: string | null;
+    positionRevision: number;
     notebookName?: string;
     isFavorite: boolean;
     isHomeFixed: boolean;
@@ -102,17 +123,84 @@ export interface DocumentSummaryDto {
     createdAt: number;
     updatedAt: number;
 }
+export const DOCUMENT_OPERATION_KINDS = [
+    "create",
+    "copy",
+    "update",
+    "import",
+] as const;
+export type DocumentOperationKind = (typeof DOCUMENT_OPERATION_KINDS)[number];
+export type DocumentOperationReceipt = {
+    requestId: string;
+    kind: DocumentOperationKind;
+    documentId: string;
+    version: number;
+};
+export type DocumentContentSource = "manual" | "ai" | "mixed";
 export interface DocumentDto extends DocumentSummaryDto {
+    receipt?: DocumentOperationReceipt;
     body: string;
     version: number;
 }
 export type DocumentLastOpenedDto = { id: string } | null;
-export interface PositionDocumentInput {
+export type NotebookPath = { id: string; hierarchyRevision: number }[];
+
+export interface DocumentPosition {
     notebookId: string | null;
+    positionRevision: number;
+    path: NotebookPath;
+}
+
+export interface PositionDocumentInput {
+    source: DocumentPosition;
+    notebookId: string | null;
+    targetPath: NotebookPath;
     beforeId?: string;
     afterId?: string;
+    anchorRevision?: number;
+}
+
+export interface MoveDocumentsInput {
+    items: { id: string; source: DocumentPosition }[];
+    notebookId: string | null;
+    targetPath: NotebookPath;
+}
+
+export type DocumentMoveResult =
+    | { id: string; status: "moved"; positionRevision: number }
+    | { id: string; status: "skipped" | "failed"; message: string };
+
+export function getNotebookPath(
+    notebooks: readonly DocumentNotebookDto[],
+    notebookId: string | null,
+): NotebookPath {
+    const path: NotebookPath = [];
+    while (notebookId !== null) {
+        const node = notebooks.find((item) => item.id === notebookId);
+        if (!node || path.length >= 2)
+            throw new Error("文件夹已变化，请刷新后重试");
+        path.unshift({
+            id: node.id,
+            hierarchyRevision: node.hierarchyRevision,
+        });
+        notebookId = node.parentId;
+    }
+    return path;
+}
+
+export function getDocumentPosition(
+    doc: DocumentSummaryDto,
+    notebooks: readonly DocumentNotebookDto[],
+): DocumentPosition {
+    return {
+        notebookId: doc.notebookId,
+        positionRevision: doc.positionRevision,
+        path: getNotebookPath(notebooks, doc.notebookId),
+    };
 }
 export interface DocumentPageDto {
+    /** Filtered document count on the first search page. */
+    total?: number;
     items: DocumentSummaryDto[];
     nextCursor: string | null;
 }
@@ -127,6 +215,9 @@ export interface DocumentListInput {
     includeBody?: boolean;
 }
 export interface CreateDocumentInput {
+    requestId?: string;
+    copyFromId?: string;
+    source?: DocumentContentSource;
     title?: string | null;
     body?: string;
     kind?: MutableDocumentKind;
@@ -136,6 +227,10 @@ export interface CreateDocumentInput {
     isFavorite?: boolean;
 }
 export interface UpdateDocumentInput {
+    reviewFingerprint?: string;
+    position?: DocumentPosition;
+    requestId?: string;
+    source?: DocumentContentSource;
     version: number;
     title?: string | null;
     body?: string;
@@ -175,16 +270,40 @@ export type DocumentVersionReason =
     | "conflict_resolution"
     | "restore"
     | "system";
+export const DOCUMENT_VERSION_PAGE_SIZE = 50;
 export interface DocumentVersionDto {
     id: string;
     documentId: string;
     version: number;
-    title: string | null;
-    body: string;
     reason: DocumentVersionReason;
+    source: DocumentContentSource | null;
+    protected: boolean;
     createdAt: number;
 }
+export interface DocumentVersionDetail extends DocumentVersionDto {
+    title: string | null;
+    body: string;
+}
+export interface DocumentRestorePreview {
+    documentId: string;
+    version: number;
+    targetVersion: number;
+    fingerprint: string;
+    missing: string[];
+    overLimit: boolean;
+}
+export interface DocumentCleanupPreview {
+    documentId: string;
+    version: number;
+    targetVersion: number;
+    fingerprint: string;
+    protected: boolean;
+    historyBytes: number;
+    releaseBytes: number;
+    files: { assetId: string; originalName: string; byteSize: number }[];
+}
 export interface DocumentNotebookDto {
+    hierarchyRevision: number;
     id: string;
     parentId: string | null;
     name: string;

@@ -42,6 +42,7 @@ export function registerArtifactRoutes(
             jsonFields({
                 requestId: id,
                 messageId: id,
+                source: v.optional(v.picklist(["ai", "mixed"])),
                 body: v.pipe(v.string(), v.maxLength(DOCUMENT_BODY_MAX_LENGTH)),
                 target: v.union([
                     v.object({
@@ -63,6 +64,12 @@ export function registerArtifactRoutes(
         ),
         (c, data) =>
             aiResponse(c, () => artifacts.save(c.get("user").id, data)),
+    );
+    routes.post<{ requestId: string }>(
+        "/api/ai/artifacts/receipt",
+        validator(jsonFields({ requestId: id })),
+        (c, data) =>
+            aiResponse(c, () => artifacts.receipt(c.get("user").id, data.requestId)),
     );
     routes.post<ArtifactUndo>(
         "/api/ai/artifacts/undo",

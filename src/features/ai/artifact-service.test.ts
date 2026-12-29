@@ -4,7 +4,7 @@ import { Routes } from "../../internal/hono/routes.ts";
 import type { AppEnv, AppDeps } from "../../serve/env.ts";
 import { registerArtifactRoutes } from "./artifact.route.ts";
 import { AiService } from "./service.ts";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { DatabaseStore } from "../../db/database.ts";
 import type { ArtifactWrite } from "../../shared/ai/artifacts.ts";
 import { DocumentsService } from "../documents/service.ts";
@@ -95,11 +95,18 @@ test("成果：并发重复提交只写一次；版本冲突后保留对端修�
         await expect(
             service.save(user, { ...refreshed, body: "重用旧键" }),
         ).rejects.toMatchObject({ statusCode: 409 });
+        expect(await docs.versions(user, documentId)).toMatchObject([
+            { version: 3, source: "ai" },
+            { version: 2, source: "manual", protected: true },
+            { version: 1, source: "ai" },
+        ]);
+        const preview = await docs.previewRestore(user, documentId, 2, a.version);
         const restored = await docs.restoreVersion(
             user,
             documentId,
             2,
             a.version,
+            preview.fingerprint,
         );
         expect(restored.body).toBe("另一设备");
         await service.save(user, refreshed);
@@ -115,6 +122,91 @@ test("成果：并发重复提交只写一次；版本冲突后保留对端修�
             },
         });
         expect((await docs.get(user, next.documentId)).body).toBe("批准版");
+        expect((await docs.versions(user, documentId)).slice(0, 3)).toMatchObject([
+            { version: 5, source: "ai" },
+            { version: 4, source: "manual", protected: true },
+            { version: 3, source: "ai", protected: true },
+        ]);
+    }));
+
+test.each(["append", "replace"] as const)("选区回答可以写回原文，升版后仅凭请求键核对：%s", (mode) =>
+    fixture(async (store, service, docs) => {
+        const doc = await docs.create(user, { title: "原稿", body: "前文原句后文" });
+        await store.nativeTransaction((db) => db.prepare(
+            "UPDATE ai_messages SET context_json=? WHERE id='reply'",
+        ).run(JSON.stringify({ mode: "normal", references: [{
+            type: "document", id: doc.id, origin: "selection", start: 2, end: 4, version: doc.version,
+        }] })));
+        const write: ArtifactWrite = {
+            ...create, body: mode === "replace" ? "前文新句后文" : "补充", source: "mixed",
+            target: { mode, documentId: doc.id, expectedVersion: doc.version },
+        };
+        const receipt = await service.save(user, write);
+        expect((await docs.get(user, doc.id)).body).toBe(mode === "replace" ? "前文新句后文" : "前文原句后文\n\n---\n\n补充");
+        expect((await docs.versions(user, doc.id))[0].source).toBe("mixed");
+        expect(await service.receipt(user, write.requestId)).toEqual(receipt);
+        expect(await service.save(user, write)).toEqual(receipt);
+        for (const filter of [{ messageId: write.messageId }, { documentId: doc.id }]) {
+            expect(await service.list(user, filter)).toContainEqual(expect.objectContaining({
+                kind: "answer", documentId: doc.id, messageId: write.messageId, version: receipt.version,
+            }));
+        }
+        expect(await service.receipt(SECOND_USER.id, write.requestId)).toBeNull();
+        await expect(service.save(user, { ...write, requestId: "another", target: {
+            mode, documentId: doc.id, expectedVersion: receipt.version,
+        } })).rejects.toMatchObject({ statusCode: 404 });
+        expect((await docs.get(user, doc.id)).version).toBe(receipt.version);
+        await store.nativeTransaction((db) => db.prepare("UPDATE documents SET is_locked=1 WHERE id=?").run(doc.id));
+        await expect(service.receipt(user, write.requestId)).rejects.toMatchObject({ statusCode: 423 });
+        expect(await service.list(user, { messageId: write.messageId })).toEqual([]);
+        await store.nativeTransaction((db) => db.prepare("UPDATE documents SET is_locked=0,deleted_at=1 WHERE id=?").run(doc.id));
+        expect(await service.list(user, { messageId: write.messageId })).toEqual([]);
+    }));
+
+test("复核事务间的撤权；重试只能容许刚才写入的目标升版，不能忽略其他来源", () =>
+    fixture(async (store, service, docs) => {
+        const original = await docs.create(user, { title: null, body: "选中" });
+        const other = await docs.create(user, { title: null, body: "依据" });
+        const setReferences = (version: number) => store.nativeTransaction((db) => db.prepare(
+            "UPDATE ai_messages SET context_json=? WHERE id='reply'",
+        ).run(JSON.stringify({ mode: "normal", references: [
+            { type: "document", id: original.id, origin: "selection", version: 1, start: 0, end: 2 },
+            { type: "document", id: other.id, version },
+        ] })));
+        await setReferences(1);
+        const input: ArtifactWrite = {
+            ...create, target: { mode: "replace", documentId: original.id, expectedVersion: 1 },
+        };
+        const update = docs.update.bind(docs);
+        const intervening = vi.spyOn(docs, "update").mockImplementationOnce(async (...args) => {
+            await update(user, other.id, { version: 1, body: "依据更新" });
+            return update(...args);
+        });
+        try {
+            await expect(service.save(user, input)).rejects.toMatchObject({ statusCode: 404 });
+        } finally {
+            intervening.mockRestore();
+        }
+        expect((await docs.get(user, original.id)).body).toBe("选中");
+        expect(await service.receipt(user, input.requestId)).toBeNull();
+        await setReferences(2);
+        const receipt = await service.save(user, input);
+        await docs.update(user, other.id, { version: 2, body: "再次更新" });
+        await expect(service.save(user, input)).rejects.toMatchObject({ statusCode: 404 });
+        expect(await service.list(user, { messageId: input.messageId })).toEqual([]);
+        expect((await service.list(user, { documentId: original.id })).map((link) => link.kind)).toEqual(["artifact"]);
+        const restored = await service.undo(user, { receiptId: receipt.receiptId, expectedVersion: receipt.version });
+        expect(restored.body).toBe("选中");
+        await expect(service.receipt(user, input.requestId)).rejects.toMatchObject({ statusCode: 409 });
+    }));
+
+test("同一键不能更换来源，旧 AI 回执仍可重试", () =>
+    fixture(async (_store, service, docs) => {
+        const legacy = await service.save(user, create);
+        expect(await service.save(user, { ...create, source: "ai" })).toEqual(legacy);
+        await expect(service.save(user, { ...create, source: "mixed" })).rejects.toMatchObject({ statusCode: 409 });
+        const mixed = await service.save(user, { ...create, requestId: "mixed", source: "mixed" });
+        expect((await docs.versions(user, mixed.documentId))[0].source).toBe("mixed");
     }));
 
 test("成果：关系与正文一起回滚；严格证据未通过、临时、撤销授权与他人不可反查", () =>
@@ -319,6 +411,11 @@ test("成果路由：写入和移除带版本校验，非所有者不能重放�
         const {
             data: { documentId },
         } = await made.json();
+        const reconcile = () => request("/receipt", "POST", { requestId: create.requestId });
+        expect((await (await reconcile()).json()).data).toMatchObject({ documentId, version: 1 });
+        viewer = ADMIN_USER;
+        expect((await (await reconcile()).json()).data ?? null).toBeNull();
+        viewer = TEST_USER;
         const response = await app.request("/api/ai/artifacts?spaceId=space");
         const { data: links } = await response.json();
         expect(links).toMatchObject([

@@ -82,6 +82,7 @@ interface BackupEnv {
     aiBlobDir: string;
     store: DatabaseStore;
     wallpaperService: WallpaperService;
+    documentAssetStore: DocumentAssetStore;
     avatarAssetStore: AvatarAssetStore;
     aiBlobStore: AiBlobStore;
     settingsStore: SystemSettingsStore;
@@ -138,6 +139,7 @@ async function withBackupEnv(
                 aiBlobDir,
                 store,
                 wallpaperService,
+                documentAssetStore,
                 avatarAssetStore,
                 aiBlobStore,
                 settingsStore,
@@ -403,12 +405,15 @@ test("backup smoke: roundtrip full backup and restore preserves wallpaper files 
                 });
             });
 
-            const documentsService = new DocumentsService(env.store);
-            const assetsService = new DocumentAssetsService(env.store);
-            const document = await documentsService.create(userId, {
+            const documentsService = new DocumentsService(env.store, () => env.now, env.documentAssetStore);
+            const assetsService = new DocumentAssetsService(env.store, () => env.now, env.documentAssetStore);
+            const requestId = crypto.randomUUID();
+            const input = {
+                requestId,
                 title: "Backup document",
                 body: "Original body",
-            });
+            };
+            const document = await documentsService.create(userId, input);
             const asset = await assetsService.upload(userId, document.id, {
                 bytes: PNG_HEADER,
                 mimeType: "image/png",
@@ -460,6 +465,20 @@ test("backup smoke: roundtrip full backup and restore preserves wallpaper files 
                     .all(),
             );
             assertEquals(restoredPrefs[0]?.bg, `/api/wallpaper/${wallpaperId}`);
+            const restarted = new DocumentsService(env.store, () => env.now, env.documentAssetStore);
+            const replay = await restarted.create(userId, input);
+            assertEquals(replay.id, document.id);
+            assertEquals(replay.receipt, {
+                requestId,
+                kind: "create",
+                documentId: document.id,
+                version: 1,
+            });
+            assertEquals(replay.body, saved.body);
+            assertEquals(
+                (await restarted.list(userId)).items.map(({ id }) => id),
+                [document.id],
+            );
             assertEquals(
                 (await documentsService.get(userId, document.id)).body,
                 saved.body,

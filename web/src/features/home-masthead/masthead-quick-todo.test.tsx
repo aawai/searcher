@@ -229,6 +229,65 @@ test("MastheadSections quick-todo: renders optimistically on Enter and reconcile
         },
     ));
 
+test("只读目标拒绝勾选与追加，不显示完成反馈，退出后保留原输入", () =>
+    withMounted(async ({ env, render, actFlush, keyDown, mustQuery }) => {
+        const [{ EscapeLayerProvider }, { MastheadSections }, guard] =
+            await Promise.all([
+                import("../../components/ui/escape-layer-stack.tsx"),
+                import("./MastheadSections.tsx"),
+                import("../documents/document-readonly.ts"),
+            ]);
+        const note = makeNote();
+        const writes: string[] = [];
+        await render(
+            <EscapeLayerProvider>
+                <MastheadSections
+                    userId="reader"
+                    notes={[note]}
+                    now={new Date(2026, 10, 3, 10, 0)}
+                    onOpenNote={() => {}}
+                    onToggleTask={() => writes.push("toggle")}
+                    onQuickAddTask={async (_id, text) => {
+                        writes.push(text);
+                        return { ok: true };
+                    }}
+                    onUnpin={() => {}}
+                    onDelete={async () => {}}
+                    onReorder={async () => {}}
+                />
+            </EscapeLayerProvider>,
+        );
+        const input = mustQuery<HTMLInputElement>(
+            ".home-masthead__quick-todo-input",
+        );
+        await actFlush(() => setInputValue(input, "保留输入", env.win));
+        await guard.enterDocumentReadOnly("reader", note.id, async () => true);
+        try {
+            await actFlush(() => {
+                mustQuery<HTMLButtonElement>('[data-slot="checkbox"]').click();
+                keyDown(input, "Enter");
+            });
+            assertEquals(writes, []);
+            assertEquals(input.value, "保留输入");
+            assertEquals(
+                mustQuery(".home-masthead__quick-todo-error").textContent,
+                guard.READ_ONLY_MESSAGE,
+            );
+            assertEquals(
+                mustQuery(".home-masthead__section-count").getAttribute(
+                    "data-cleared-pulse",
+                ),
+                null,
+            );
+        } finally {
+            guard.exitDocumentReadOnly("reader", note.id);
+        }
+        await actFlush(() => {
+            keyDown(input, "Enter");
+        });
+        assertEquals(writes, ["保留输入"]);
+    }));
+
 test("MastheadSections quick-todo: rolls back optimistic task, restores input, and shows inline error on failure", () =>
     withMounted(
         async (

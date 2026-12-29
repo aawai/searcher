@@ -16,6 +16,11 @@ import type {
 } from "@shared/documents.ts";
 import { api, json } from "../../lib/api.ts";
 import {
+    captureDocumentWrite,
+    READ_ONLY_MESSAGE,
+    runDocumentWrite,
+} from "./document-readonly.ts";
+import {
     listTasks,
     removeTaskAt,
     setTaskChecked,
@@ -40,6 +45,7 @@ import {
 import type { DocumentEventSubscriptions } from "./document-event-subscriptions.ts";
 
 export interface DocumentTasksViewProps {
+    userId: string;
     leading?: ReactNode;
     revision: number;
     eventSubscriptions?: DocumentEventSubscriptions;
@@ -66,6 +72,7 @@ const getErrorMessage = (cause: unknown, fallback: string) =>
     cause instanceof Error && cause.message.trim() ? cause.message : fallback;
 
 export default function DocumentTasksView({
+    userId,
     leading,
     revision,
     eventSubscriptions,
@@ -276,14 +283,18 @@ export default function DocumentTasksView({
         event.preventDefault();
         const text = draftText.trim();
         if (!text || submitting) return;
+        if (!overview) return;
+        const inboxId = overview.inbox?.id ?? "__inbox__";
         setSubmitting(true);
         setActionError(null);
         try {
-            const result = await api<QuickAddTaskResultDto>(
-                "/api/documents/tasks/quick-add",
-                json("POST", { text }),
+            const result = await runDocumentWrite(userId, inboxId, () =>
+                api<QuickAddTaskResultDto>(
+                    "/api/documents/tasks/quick-add",
+                    json("POST", { text }),
+                ),
             );
-            setDraftText("");
+            setDraftText((value) => (value === draftText ? "" : value));
             setSweepKey((value) => value + 1);
             clearUndoForDoc(result.document.id);
             applyDocumentUpdate(result.document);
@@ -300,6 +311,8 @@ export default function DocumentTasksView({
         task: TaskGroupRow,
         checked: boolean,
     ) => {
+        const canWrite = captureDocumentWrite(userId, doc.id);
+        if (!canWrite()) return setActionError(READ_ONLY_MESSAGE);
         const key = `${doc.id}:${task.index}`;
         if (togglingKeys.has(key) || deletingDocIds.has(doc.id)) return;
         clearUndoForDoc(doc.id);
@@ -349,9 +362,15 @@ export default function DocumentTasksView({
                     }
                     return;
                 }
-                const updated = await api<DocumentDto>(
-                    `/api/documents/${encodeURIComponent(doc.id)}`,
-                    json("PATCH", { version: latest.version, body: nextBody }),
+                if (!canWrite()) throw new Error(READ_ONLY_MESSAGE);
+                const updated = await runDocumentWrite(userId, doc.id, () =>
+                    api<DocumentDto>(
+                        `/api/documents/${encodeURIComponent(doc.id)}`,
+                        json("PATCH", {
+                            version: latest.version,
+                            body: nextBody,
+                        }),
+                    ),
                 );
                 const afterPending = pendingTogglesRef.current.get(doc.id);
                 if (afterPending?.get(task.index) === checked) {
@@ -397,6 +416,8 @@ export default function DocumentTasksView({
     };
 
     const handleDeleteTask = (doc: DocumentDto, task: TaskGroupRow) => {
+        const canWrite = captureDocumentWrite(userId, doc.id);
+        if (!canWrite()) return setActionError(READ_ONLY_MESSAGE);
         const key = `${doc.id}:${task.index}`;
         if (deletingDocIds.has(doc.id) || togglingKeys.has(key)) return;
         if (!confirmedDocsRef.current.has(doc.id)) {
@@ -456,9 +477,15 @@ export default function DocumentTasksView({
                     revertOptimistic(latest);
                     return;
                 }
-                const updated = await api<DocumentDto>(
-                    `/api/documents/${encodeURIComponent(doc.id)}`,
-                    json("PATCH", { version: latest.version, body: nextBody }),
+                if (!canWrite()) throw new Error(READ_ONLY_MESSAGE);
+                const updated = await runDocumentWrite(userId, doc.id, () =>
+                    api<DocumentDto>(
+                        `/api/documents/${encodeURIComponent(doc.id)}`,
+                        json("PATCH", {
+                            version: latest.version,
+                            body: nextBody,
+                        }),
+                    ),
                 );
                 // Indices after the deleted item shifted; drop stale pending toggles.
                 pendingTogglesRef.current.delete(doc.id);
@@ -497,6 +524,8 @@ export default function DocumentTasksView({
     const handleUndoDelete = () => {
         if (!undoDelete) return;
         const target = undoDelete;
+        const canWrite = captureDocumentWrite(userId, target.docId);
+        if (!canWrite()) return setActionError(READ_ONLY_MESSAGE);
         setUndoDelete(null);
         setActionError(null);
 
@@ -505,12 +534,18 @@ export default function DocumentTasksView({
         const run = async () => {
             try {
                 // Guard against silently overwriting newer edits by using the deleted version.
-                const updated = await api<DocumentDto>(
-                    `/api/documents/${encodeURIComponent(target.docId)}`,
-                    json("PATCH", {
-                        version: target.deletedVersion,
-                        body: target.previousBody,
-                    }),
+                if (!canWrite()) throw new Error(READ_ONLY_MESSAGE);
+                const updated = await runDocumentWrite(
+                    userId,
+                    target.docId,
+                    () =>
+                        api<DocumentDto>(
+                            `/api/documents/${encodeURIComponent(target.docId)}`,
+                            json("PATCH", {
+                                version: target.deletedVersion,
+                                body: target.previousBody,
+                            }),
+                        ),
                 );
                 pendingTogglesRef.current.delete(target.docId);
                 applyDocumentUpdate(updated);
@@ -535,9 +570,11 @@ export default function DocumentTasksView({
         setPendingClear(true);
         setClearError(null);
         try {
-            const updated = await api<DocumentDto>(
-                "/api/documents/inbox/clear-completed",
-                json("POST", { version: inbox.version }),
+            const updated = await runDocumentWrite(userId, inbox.id, () =>
+                api<DocumentDto>(
+                    "/api/documents/inbox/clear-completed",
+                    json("POST", { version: inbox.version }),
+                ),
             );
             setClearOpen(false);
             applyDocumentUpdate(updated);

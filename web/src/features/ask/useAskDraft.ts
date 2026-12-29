@@ -5,7 +5,8 @@ import type {
     ContextSelection,
 } from "@shared/ai/context.ts";
 import { api, json } from "../../lib/api.ts";
-import { errorMessage } from "../../app/state.tsx";
+import { errorMessage, useOptionalAppState } from "../../app/state.tsx";
+import { validDocumentRange } from "./draft-store.ts";
 import {
     useConversationDraft,
     type DraftReference,
@@ -88,6 +89,7 @@ function fromIdentifiers(refs: DraftReference[]): ContextSelection {
 export function useAskDraft(scope: Scope) {
     const { conversationId, spaceId, accountId, inputRef, replaceDraft } =
         scope;
+    const session = useOptionalAppState()?.authSession;
     const [selection, setSelection] = useState<ContextSelection>({});
     const [labels, setLabels] = useState<Map<string, string>>(new Map());
     const [referenceError, setReferenceError] = useState("");
@@ -96,11 +98,12 @@ export function useAskDraft(scope: Scope) {
     const current = useRef(selection);
     const pending = useRef<AbortController | null>(null);
     const setReferences = useCallback((value: ContextSelection) => {
+        if (current.current === value) return;
         pending.current?.abort();
         pending.current = null;
         current.current = value;
         setSelection(value);
-        setChecking(false);
+        setChecking(Boolean(value.references?.length || value.sources?.length));
         setReferenceError("");
     }, []);
     const draft = useConversationDraft({
@@ -148,7 +151,31 @@ export function useAskDraft(scope: Scope) {
             (!selection.references?.length && !selection.sources?.length)
         )
             return;
+        const documents = selection.references?.filter((r) => r.type === "document");
         const ctl = new AbortController();
+        const invalidate = () => {
+            if (ctl.signal.aborted) return;
+            ctl.abort();
+            setLabels(new Map());
+            setChecking(false);
+            setReferenceError("文档已更改或不可用，请移除引用或重新选择。");
+        };
+        if (
+            (session && !session.isCurrent()) ||
+            documents?.some((ref) => !validDocumentRange(ref))
+        ) {
+            invalidate();
+            return;
+        }
+        const events = documents?.length ? session?.documentEvents : undefined;
+        const stopUpdates = events?.subscribeAll((event) => {
+            if (documents?.some((r) => r.id === event.documentId &&
+                (event.restricted || event.version !== r.version))) invalidate();
+        });
+        const stopLocks = events?.subscribeLock(({ documentId }) => {
+            if (!documentId || documents?.some((r) => r.id === documentId))
+                invalidate();
+        });
         pending.current = ctl;
         setChecking(true);
         void api<ContextEntry[]>("/api/ai/context/references", {
@@ -161,10 +188,18 @@ export function useAskDraft(scope: Scope) {
                     excludeMemoryIds: selection.excludeMemoryIds,
                 },
             }),
+            expectedUserId: accountId,
             signal: ctl.signal,
         })
             .then((entries) => {
                 if (ctl.signal.aborted || pending.current !== ctl) return;
+                if (session && !session.isCurrent()) return invalidate();
+                if (documents?.some((ref) => ref.start !== undefined &&
+                    !entries.some((entry) =>
+                        entry.type === "document" && entry.id === ref.id &&
+                        entry.version === ref.version &&
+                        entry.start === ref.start && entry.end === ref.end
+                    ))) return invalidate();
                 setLabels(new Map(entries.map((r) => [r.id, r.title])));
                 setReferenceError("");
                 const refs = selection.references;
@@ -189,8 +224,12 @@ export function useAskDraft(scope: Scope) {
             .finally(() => {
                 if (!ctl.signal.aborted) setChecking(false);
             });
-        return () => ctl.abort();
-    }, [accountId, conversationId, spaceId, selection, update]);
+        return () => {
+            ctl.abort();
+            stopUpdates?.();
+            stopLocks?.();
+        };
+    }, [accountId, conversationId, spaceId, selection, update, session]);
     const mentions: MentionedNoteItem[] = (selection.references ?? []).flatMap(
         (ref) =>
             ref.type === "document"

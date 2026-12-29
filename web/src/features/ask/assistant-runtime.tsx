@@ -1,4 +1,4 @@
-import { useCommittedRef } from "./useCommittedRef.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import {
     createContext,
     useContext,
