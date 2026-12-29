@@ -1145,7 +1145,7 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
     }
 });
 
-for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote relogout", "remote late relogout", "remote failed relogout", "remote chained relogout", "remote parallel relogout", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
+for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote relogout", "remote late relogout", "remote failed relogout", "remote chained relogout", "remote parallel relogout", "remote during relogout", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
     const sameAccount = scenario !== "switched";
     if (typeof globalThis.indexedDB === "undefined") setupMockIndexedDB();
     // Each simulated browser has independent disk and unpublished account fences.
@@ -1195,7 +1195,9 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                 : undefined;
             // Two windows can start logout in the same generation before
             // either response arrives. They share a token but own separate slots.
-            const sibling = scenario === "remote parallel relogout"
+            const parallel = scenario === "remote parallel relogout" || scenario === "remote during relogout";
+            if (parallel) vi.resetModules();
+            const sibling = parallel
                 ? (await import("./session-drafts.ts")).captureDraftCleanup(alice.id)
                 : undefined;
             const pending = finish ? undefined : state.logout({ force: true });
@@ -1240,6 +1242,49 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                 assertEquals(resumed, state.authSession.draftEpoch);
                 assertEquals(resumed, store.epoch);
                 const revoke = tab.captureDraftCleanup(alice.id);
+                if (scenario === "remote during relogout") {
+                    // B has resolved T. During its sweep, before the first key
+                    // frees space, a separate window adopts C's T -> U slot.
+                    vi.resetModules();
+                    const nextTab = await import("./session-drafts.ts");
+                    const { DraftStore: NextStore } = await import("../features/ask/draft-store.ts");
+                    const latest = new NextStore(alice.id);
+                    let stop: (() => void) | undefined;
+                    const remove = localStorage.removeItem.bind(localStorage);
+                    const sweep = vi.spyOn(localStorage, "removeItem").mockImplementation((key) => {
+                        if (key === first && !stop) {
+                            nextTab.renewDraftSession(alice.id);
+                            stop = latest.connect(() => {});
+                            latest.save(scope, false, undefined, { ...oldBody, text: "during sweep" });
+                        }
+                        remove(key);
+                    });
+                    try {
+                        sibling!(true);
+                    } finally {
+                        sweep.mockRestore();
+                        blocked.mockRestore();
+                    }
+                    const key = epochKey(alice.id);
+                    const newValue = localStorage.getItem(key);
+                    assertEquals(Boolean(latest.epoch && latest.epoch !== resumed), true);
+                    assertEquals(newValue, latest.epoch);
+                    await ctx.actFlush(() => {
+                        window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue }));
+                    });
+                    assertEquals(latest.active, true);
+                    assertEquals(store.active, false);
+                    revoke(true);
+                    finish!(true);
+                    assertEquals(localStorage.getItem(key), latest.epoch);
+                    stop?.();
+                    disconnect();
+                    const reopened = new NextStore(alice.id);
+                    const close = reopened.connect(() => {});
+                    assertEquals(reopened.list().map((r) => r.text), ["during sweep"]);
+                    close();
+                    return;
+                }
                 if (scenario === "remote failed relogout" || scenario === "remote chained relogout") {
                     // B still remembers T. A fresh tab may have adopted U and
                     // handed the same full storage slot on to the next logout.

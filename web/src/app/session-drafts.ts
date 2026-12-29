@@ -41,6 +41,15 @@ export function draftGeneration(epoch: string | null) {
     return (epoch ?? "initial") + ".";
 }
 
+// The counter orders handoffs even after a slot has been reused or removed.
+// The UUID distinguishes independent sessions at the same generation.
+function epochOrder(epoch: string | null) {
+    return Number(epoch?.match(/^(\d{12})-/)?.[1] ?? 0);
+}
+function successor(epoch: string | null) {
+    return String(epochOrder(epoch) + 1).padStart(12, "0") + "-" + createRandomId();
+}
+
 interface Departure {
     key: string;
     epoch: string | null;
@@ -54,7 +63,7 @@ const pendingLogouts = new Set<Departure>();
 // is no room for another key. The key remembers the last disk generation.
 function storeDeparture(storage: Storage, lease: Departure) {
     const { key, epoch, token, adopted, expires } = lease;
-    storage.setItem(key, [adopted ? "1" : "0", (epoch ?? "").padEnd(36), token, expires].join(":"));
+    storage.setItem(key, [adopted ? "1" : "0", (epoch ?? "").padEnd(token.length), token, expires].join(":"));
 }
 function readDeparture(storage: Storage, key: string): Departure | undefined {
     const raw = storage.getItem(key);
@@ -62,6 +71,11 @@ function readDeparture(storage: Storage, key: string): Departure | undefined {
     const [state, from, token, expires] = raw.split(":");
     if ((state !== "0" && state !== "1") || !from || !token || !Number.isFinite(Number(expires))) return;
     return { key, epoch: from.trim() || null, token, adopted: state === "1", expires: Number(expires) };
+}
+function ownedDeparture(storage: Storage, marker: Departure | undefined) {
+    if (!marker) return;
+    const held = readDeparture(storage, marker.key);
+    if (held && held.epoch === marker.epoch && held.token === marker.token) return held;
 }
 function departures(storage: Storage, id: string) {
     const result: Departure[] = [];
@@ -93,23 +107,22 @@ export function draftEpoch(storage: Storage, id: string) {
     return unpublished.has(id) ? resumeDraftEpoch(storage, id) : storage.getItem(epochKey(id));
 }
 
-// Follow the shared chain from disk, not a tab's cached token: the same
-// fixed-size slot may have changed hands several times while this tab slept.
+// A full origin may have several logout slots for the same generation.
+// Keep the latest committed handoff, independent of slot order and reuse.
+function latestEpoch(storage: Storage, id: string, disk: string | null) {
+    const pending = unpublished.get(id);
+    let latest = pending?.base === disk ? pending.token : disk;
+    for (const lease of departures(storage, id)) {
+        const current = lease.adopted ? lease.token : lease.epoch;
+        if (epochOrder(current) > epochOrder(latest)) latest = current;
+    }
+    return latest;
+}
 export function resumeDraftEpoch(storage: Storage, id: string) {
     const disk = storage.getItem(epochKey(id));
-    const pending = unpublished.get(id);
-    const leases = departures(storage, id);
-    let next = disk;
-    for (let i = 0; i < leases.length; i++) {
-        const origin = pendingPrefix(id) + draftGeneration(next);
-        const lease = leases.find((l) => l.key.startsWith(origin) && l.epoch !== next) ??
-            leases.find((l) => l.epoch === next && l.adopted);
-        if (!lease) break;
-        next = lease.adopted ? lease.token : lease.epoch;
-    }
-    if (next === disk && pending?.base === disk) next = pending.token;
+    const next = latestEpoch(storage, id, disk);
     if (next && next !== disk) return publishEpoch(storage, id, disk, next);
-    if (pending) unpublished.delete(id);
+    unpublished.delete(id);
     return disk;
 }
 
@@ -162,7 +175,7 @@ export function captureDraftCleanup(accountId: string) {
         const shared = leases.find((l) => l.epoch === epoch) ?? localDeparture(accountId, epoch);
         marker = {
             key: pendingPrefix(accountId) + draftGeneration(epoch) + createRandomId(),
-            epoch, token: shared?.token ?? createRandomId(), adopted: false,
+            epoch, token: shared?.token ?? successor(epoch), adopted: false,
             expires: Date.now() + logoutLease,
         };
         pendingLogouts.add(marker);
@@ -185,10 +198,9 @@ export function captureDraftCleanup(accountId: string) {
         if (marker) pendingLogouts.delete(marker);
         try {
             const storage = window.localStorage;
-            const held = marker && readDeparture(storage, marker.key);
-            const owned = held && held.epoch === epoch && held.token === marker?.token;
             if (!success) {
-                if (!owned) return;
+                const held = ownedDeparture(storage, marker);
+                if (!held) return;
                 const disk = storage.getItem(epochKey(accountId));
                 // An adopted lease is the new login's only shared fence while
                 // storage is full. Its predecessor can no longer roll it back.
@@ -199,7 +211,7 @@ export function captureDraftCleanup(accountId: string) {
             }
             if (resumeDraftEpoch(storage, accountId) === epoch) {
                 publishEpoch(storage, accountId, storage.getItem(epochKey(accountId)),
-                    marker?.token ?? createRandomId());
+                    marker?.token ?? successor(epoch));
             }
             for (const store of draftSessions)
                 if (store.accountId === accountId && store.epoch === epoch) store.invalidate();
@@ -209,12 +221,10 @@ export function captureDraftCleanup(accountId: string) {
                 if (key.slice(key.lastIndexOf(":") + 1).startsWith(generation))
                     storage.removeItem(key);
             }
-            // The sweep can free the space needed to publish. Keep the epoch
-            // resolved above: removing its slot leaves only older sibling leases.
-            const retry = unpublished.get(accountId);
-            if (owned) storage.removeItem(held.key);
-            if (retry && storage.getItem(epochKey(accountId)) === retry.base)
-                publishEpoch(storage, accountId, retry.base, retry.token);
+            // A different window can take over the slot during the sweep.
+            const held = ownedDeparture(storage, marker);
+            if (held) storage.removeItem(held.key);
+            if (unpublished.has(accountId)) draftEpoch(storage, accountId);
         } catch {
             if (success) {
                 for (const store of draftSessions)
@@ -224,7 +234,6 @@ export function captureDraftCleanup(accountId: string) {
     };
 }
 export function clearAccountDrafts(accountId: string) {
-    unpublished.delete(accountId);
     for (const store of draftSessions)
         if (store.accountId === accountId) store.invalidate();
     try {
@@ -232,7 +241,7 @@ export function clearAccountDrafts(accountId: string) {
         // Fence other tabs before enumerating. In-flight writes check the
         // epoch again after saving and remove their own stale revisions.
         const epoch = epochKey(accountId);
-        const token = createRandomId();
+        const token = successor(latestEpoch(storage, accountId, storage.getItem(epoch)));
         const data = ownerPrefix(accountId) + "data:";
         try {
             storage.setItem(epoch, token);
@@ -244,5 +253,7 @@ export function clearAccountDrafts(accountId: string) {
         for (const key of draftKeys(storage, data)) storage.removeItem(key);
     } catch {
         /* Storage may be unavailable in private browsing. */
+    } finally {
+        unpublished.delete(accountId);
     }
 }
