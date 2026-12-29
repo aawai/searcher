@@ -1071,8 +1071,21 @@
     }
 }
 @media (forced-colors: none) {
-    /* Vivid Neo-Brutalist document editor chrome (orthogonal to high contrast). */
     [data-visual-style="vivid"] {
+        @media screen {
+            .document-editor-container .document-title-input,
+            .pagination-viewport[data-mode="continuous"] .ProseMirror :is(h1, h2, h3) {
+                letter-spacing: normal;
+            }
+            .pagination-viewport[data-mode="continuous"] .ProseMirror {
+                --space-markdown-heading-before: var(--space-5);
+                --space-markdown-heading-after: var(--space-2-5);
+                --font-prose-line-height: 1.7;
+            }
+            .document-continuous-editor .document-table-wrap {
+                --overflow-fade-bg: var(--surface-document-paper);
+            }
+        }
         .document-title-input,
         .document-continuous-editor .ProseMirror :is(h1, h2, h3) {
             font-family: var(--font-vivid-display);
@@ -1084,7 +1097,7 @@
             background-color: var(--vivid-fill);
             color: var(--vivid-fill-ink);
             border: 1.5px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-sm);
+            box-shadow: none;
         }
         .document-continuous-editor .ProseMirror blockquote {
             border-left: 4px solid var(--accent);
@@ -1093,9 +1106,6 @@
         .document-continuous-editor .document-code-block {
             border: var(--vivid-frame-l1);
             box-shadow: none;
-            & .document-code-block__header {
-                border-bottom: var(--vivid-frame-l1);
-            }
             & .document-code-block__lang-select {
                 background: var(--vivid-secondary);
                 color: var(--vivid-secondary-ink);

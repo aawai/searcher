@@ -10,6 +10,7 @@
     --surface-code-well: #F2F1EC;
     --surface-document-desk: #F1F0EB;
     --surface-document-paper: #FFFFFF;
+    --vivid-reading-surface: var(--surface-document-paper);
     --apps-window-canvas: #F2F1EC;
     --surface-stage: #F1F0EB;
     --surface-chip-base: #ECEAE4;
@@ -103,25 +104,25 @@
     --shadow-elevation-floating: var(--vivid-shadow-md);
     --shadow-control-thumb: 1.5px 1.5px 0 var(--vivid-ink-border);
     --shadow-kbd: 2px 2px 0 var(--vivid-ink-border);
-    --shadow-document-paper: 0 0 0 2px var(--vivid-ink-border), var(--vivid-shadow-md);
+    --shadow-document-paper: 0 0 0 1px var(--vivid-ink-border-quiet), var(--vivid-shadow-sm);
     --shadow-material-edge: none;
 
     /* Dual-ink semantic mappings */
-    --surface-user-note: var(--vivid-fill);
-    --surface-user-note-ink: var(--vivid-fill-ink);
-    --surface-user-note-border: var(--vivid-ink-border);
-    --surface-user-note-shadow: var(--vivid-shadow-md);
+    --surface-user-note: var(--surface-soft);
+    --surface-user-note-ink: var(--foreground);
+    --surface-user-note-border: var(--vivid-ink-border-quiet);
+    --surface-user-note-shadow: none;
     --surface-control-thumb: var(--vivid-fill);
     --surface-control-thumb-ink: var(--vivid-fill-ink);
     --window-sidebar-active-bg: var(--accent-soft);
-    --window-sidebar-active-ink: var(--accent);
+    --window-sidebar-active-ink: var(--foreground);
     --window-sidebar-active-icon: var(--accent);
     --window-sidebar-active-bar: var(--accent);
-    --window-sidebar-active-shadow: inset 0 0 0 1.5px var(--vivid-ink-border), var(--vivid-shadow-accent-sm);
+    --window-sidebar-active-shadow: none;
     --dock-active-bg: var(--vivid-fill);
     --dock-active-bg-hover: color-mix(in srgb, var(--vivid-fill) 88%, #000000);
     --dock-active-ink: var(--vivid-fill-ink);
-    --dock-active-shadow: var(--vivid-shadow-sm);
+    --dock-active-shadow: none;
     --field-border-focus: var(--vivid-ink-border);
     --shadow-field-focus: 3px 3px 0 var(--accent);
     --vivid-reg-primary: color-mix(in srgb, var(--vivid-fill) 54%, transparent);
@@ -135,19 +136,19 @@
     --surface: #181A22;
     --surface-solid: #181A22;
     --surface-l3: #1E212B;
-    --surface-titlebar: #13151C;
+    --surface-titlebar: #111319;
     --surface-soft: #232632;
     --surface-grouped-canvas: #0E0F13;
-    --surface-code-well-base: #111319;
-    --surface-code-well: #111319;
+    --surface-code-well-base: #0B0C10;
+    --surface-code-well: #0B0C10;
     --surface-document-desk: #0B0C10;
-    --surface-document-paper: #181A22;
+    --surface-document-paper: #12141B;
     --apps-window-canvas: #12141B;
     --surface-stage: #111319;
     --surface-chip-base: #20232E;
     --surface-chip: #20232E;
-    --window-shell-tint-base: #13151C;
-    --window-shell-solid-tint-base: #13151C;
+    --window-shell-tint-base: var(--surface-titlebar);
+    --window-shell-solid-tint-base: var(--surface-titlebar);
     --window-shell-solid-bg: var(--window-shell-solid-tint-base);
     --window-shell-inactive-tint-base: #0E0F13;
     --window-shell-inactive-bg: #0E0F13;
@@ -164,7 +165,7 @@
     --window-island-border: var(--vivid-ink-border);
     --muted: #A1A1AA;
     --border-table-header: var(--vivid-ink-border);
-    /* Risograph print syntax tokens (dark: WCAG AA >= 6.82:1 on #111319) */
+    /* Dark print syntax on the recessed code surface. */
     --syntax-keyword: var(--accent);
     --syntax-title: #F4F4F5;
     --syntax-string: #4DE0B2;
@@ -187,7 +188,7 @@
     --vivid-shadow-lg: var(--vivid-shadow-accent-lg);
     --shadow-l2-framed: 3px 3px 0 #3D414D;
     --shadow-field-focus: 3px 3px 0 var(--vivid-dark-shadow-accent);
-    --surface-user-note-shadow: var(--vivid-shadow-accent-md);
+    --surface-user-note: var(--surface);
     --dock-active-bg-hover: color-mix(in srgb, var(--vivid-fill) 88%, #FFFFFF);
     --vivid-reg-primary: color-mix(in srgb, var(--vivid-dark-shadow-accent) 56%, transparent);
     --vivid-reg-secondary: color-mix(in srgb, var(--vivid-secondary) 60%, transparent);
@@ -369,21 +370,18 @@
     --masthead-accent-text: var(--accent);
     --vivid-secondary: var(--foreground);
     --vivid-secondary-ink: var(--background);
-    --surface-user-note: var(--accent-hc);
-    --surface-user-note-ink: var(--accent-foreground);
-    --surface-user-note-border: var(--border-control);
-    --surface-user-note-shadow: var(--vivid-shadow-md);
+    --surface-user-note: var(--surface);
     --surface-control-thumb: var(--accent-hc);
     --surface-control-thumb-ink: var(--accent-foreground);
     --dock-active-bg: var(--accent-hc);
     --dock-active-bg-hover: var(--accent-hc-hover);
     --dock-active-ink: var(--accent-foreground);
-    --dock-active-shadow: var(--vivid-shadow-sm);
+    --dock-active-shadow: none;
     --window-sidebar-active-bg: var(--accent-soft);
-    --window-sidebar-active-ink: var(--accent);
+    --window-sidebar-active-ink: var(--foreground);
     --window-sidebar-active-icon: var(--accent);
     --window-sidebar-active-bar: var(--accent);
-    --window-sidebar-active-shadow: inset 0 0 0 1.5px var(--border-control), var(--vivid-shadow-accent-sm);
+    --window-sidebar-active-shadow: none;
     --field-border-focus: var(--border-control);
     --shadow-field-focus: 3px 3px 0 var(--ring);
     --shadow-l2: var(--vivid-shadow-md);
@@ -393,7 +391,6 @@
     --shadow-elevation-floating: var(--vivid-shadow-md);
     --shadow-control-thumb: 1.5px 1.5px 0 var(--border-control);
     --shadow-kbd: 2px 2px 0 var(--border-control);
-    --shadow-document-paper: 0 0 0 2px var(--border-control), var(--vivid-shadow-md);
 }
 [data-theme="dark"][data-visual-style="vivid"][data-contrast="more"],
 [data-theme="dark"][data-visual-style="vivid"][data-contrast="more"] [data-accent] {
@@ -420,7 +417,6 @@
     --field-border-hover: #FFFFFF;
     --border-control: #FFFFFF;
     --vivid-shadow-lg: 5px 5px 0 var(--ring);
-    --surface-user-note-shadow: var(--vivid-shadow-accent-md);
     --accent-foreground: #000000;
 }
 

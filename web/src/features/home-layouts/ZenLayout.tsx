@@ -196,6 +196,7 @@ export function ZenLayout(props: HomeLayoutProps) {
                 showTime={appearance.showHomeTime}
                 showContinue={props.showContinue}
                 continueCandidates={props.continueCandidates}
+                editorial={appearance.visualStyle === "vivid"}
                 collapsedByDefault={appearance.homeMastheadCollapsed}
                 scheme={props.scheme}
                 wallpaper={props.wallpaper}

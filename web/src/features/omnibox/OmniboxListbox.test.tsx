@@ -114,6 +114,44 @@ test("OmniboxListbox: ignores shifted pointer clicks without matching pointerdow
         assertEquals(selected, ["hello world", "hello world"]);
     }));
 
+test("OmniboxListbox: only the current keyboard target explains Enter", () =>
+    withMounted(async ({ document, render }) => {
+        const [{ Autocomplete }, { OmniboxListbox }] = await Promise.all([
+            import("@ui-sdk/react/autocomplete"),
+            import("./OmniboxListbox.tsx"),
+        ]);
+        const { omniboxItemKey } = await import("./omnibox-model.ts");
+        const target: OmniboxItem = { kind: "history", text: "hello world" };
+        for (const source of ["keyboard", "pointer"] as const) {
+            await render(
+                <Autocomplete open filter={false} value="hello">
+                    <OmniboxListbox
+                        id="action-listbox"
+                        keyboardAction="search"
+                        view={{
+                            groups: [{
+                                id: "web",
+                                label: "网页",
+                                items: [{ kind: "online", text: "hello" }, target],
+                            }],
+                            selection: { key: omniboxItemKey(target), source },
+                            matchingQuery: "hello",
+                            onlineUnavailable: false,
+                            engine: "bing",
+                        }}
+                    />
+                </Autocomplete>,
+                20,
+            );
+            const hints = document.querySelectorAll("[role=option] kbd");
+            assertEquals(hints.length, source === "keyboard" ? 1 : 0);
+            if (source === "keyboard") {
+                assertEquals(hints[0].closest("[role=option]")?.id, "action-listbox-1");
+                assertEquals(hints[0].closest("[aria-hidden=true]")?.textContent?.includes("搜索"), true);
+            }
+        }
+    }));
+
 test("OmniboxListbox: renders calculator item with tabular value and copy state", () =>
     withMounted(async ({ document, render, actFlush }) => {
         const [{ Autocomplete }, { OmniboxListbox }] = await Promise.all([
@@ -131,13 +169,14 @@ test("OmniboxListbox: renders calculator item with tabular value and copy state"
             <Autocomplete open filter={false} value="128*32">
                 <OmniboxListbox
                     id="calc-listbox"
+                    keyboardAction="copy-calculation"
                     view={{
                         groups: [{
                             id: "calculator",
                             label: "计算结果",
                             items: [calcItem],
                         }],
-                        selection: null,
+                        selection: { key: "calculator:128*32", source: "keyboard" },
                         matchingQuery: "128*32",
                         onlineUnavailable: false,
                         engine: "bing",
@@ -160,6 +199,7 @@ test("OmniboxListbox: renders calculator item with tabular value and copy state"
         assertEquals(option.textContent?.includes("= 4096"), true);
         assertEquals(option.textContent?.includes("128*32"), true);
         assertEquals(option.textContent?.includes("已复制"), true);
+        assertEquals(option.querySelector("kbd"), null);
 
         await actFlush(() => {
             option.dispatchEvent(

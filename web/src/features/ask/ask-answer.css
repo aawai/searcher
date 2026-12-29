@@ -66,7 +66,7 @@
 }
 
 @media (forced-colors: none) {
-    [data-theme="dark"]:not([data-contrast="more"]) .ask-codeblock {
+    [data-theme="dark"]:not([data-contrast="more"], [data-visual-style="vivid"]) .ask-codeblock {
         border-color: color-mix(in oklab, var(--foreground) 7%, transparent);
         box-shadow: inset 0 1px 2px color-mix(in srgb, var(--background) 60%, transparent);
         .ask-codeblock__header {
@@ -84,12 +84,16 @@
     }
 }
 
+[data-visual-style="vivid"] .ask-assistant-body.markdown {
+    --font-prose-line-height: 1.7;
+    .ask-table-wrap {
+        --overflow-fade-bg: var(--vivid-reading-surface);
+    }
+}
+
 [data-visual-style="vivid"] .ask-codeblock {
     border: var(--vivid-frame-l1);
     box-shadow: none;
-    .ask-codeblock__header {
-        border-block-end: var(--vivid-frame-l1);
-    }
     .ask-codeblock__lang {
         background: var(--vivid-secondary);
         color: var(--vivid-secondary-ink);

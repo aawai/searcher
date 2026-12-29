@@ -119,20 +119,17 @@
             border: 2px solid var(--vivid-ink-border);
             box-shadow: var(--vivid-shadow-accent-lg);
         }
+        .command-palette-panel[data-placement="top"] {
+            transition-duration: 125ms;
+            &:is([data-starting-style], [data-ending-style]) { transform: translate(-50%, -3px); }
+            @media (prefers-reduced-motion: reduce) {
+                transition: none;
+                &:is([data-starting-style], [data-ending-style]) { transform: translate(-50%, 0); }
+            }
+        }
         .command-palette-badge {
             border-radius: 2px;
-            border: 1.5px solid var(--vivid-ink-border);
-            color: var(--foreground);
-            font-family: var(--font-mono);
-            font-weight: 700;
-            font-variant-numeric: tabular-nums;
-        }
-        .command-palette-option {
-            margin-inline-end: 3px;
-            margin-block-end: 2px;
-        }
-        .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
-            box-shadow: inset 0 0 0 1.5px var(--vivid-ink-border), var(--vivid-shadow-accent-sm);
+            &.is-failed { color: var(--danger); flex-shrink: 0; }
         }
     }
     /* Pebble (柔光鹅卵石): plush 28px clay panel, recessed search well, bouncy pill highlight */

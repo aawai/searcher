@@ -257,6 +257,10 @@
         --crop-rule: rgb(228 228 231 / 0.28);
     }
     [data-visual-style="vivid"]:not([data-contrast="more"]) .wallpaper-surface[data-wallpaper-mode="canvas"]:not(.wallpaper-surface--derived) {
+        &:not(.wallpaper-surface--embedded)::after {
+            outline: 1px solid color-mix(in srgb, var(--vivid-ink-border) 12%, transparent);
+            outline-offset: -12px;
+        }
         & .wallpaper-surface__grain {
             mix-blend-mode: multiply;
             background: url("/textures/xuan-paper-light.webp") 0 0 / 384px 384px repeat;

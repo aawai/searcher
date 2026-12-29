@@ -72,6 +72,46 @@ function place(
     });
 }
 
+test("editorial column fits beside centered search, respecting focal side and dock clearance", () => {
+    const searchRect = { x: 350, y: 263, width: 580, height: 50 };
+    const availableRect = homeViewport(1280, 800, 52, 32).availableRect;
+    const input = { viewportWidth: 1280, searchRect, availableRect };
+    assertEquals(mastheadPlacement(input).mode, "narrow");
+    for (const focalX of [0.25, 0.75]) {
+        const placement = mastheadPlacement({ ...input, editorial: true, focalX });
+        assertEquals(placement.mode, "side");
+        if (placement.mode !== "side") return;
+        assertEquals(placement.column.width, 254);
+        assertEquals(placement.column.x, focalX < 0.5 ? 970 : 56);
+    }
+    const docked = homeViewport(1280, 800, 52, 32, { left: 70 }).availableRect;
+    const result = mastheadPlacement({ ...input, editorial: true, availableRect: docked });
+    assertEquals(result.mode === "side" && result.side, "right");
+    assertEquals(mastheadPlacement({
+        ...input, editorial: true, availableRect: { ...docked, width: docked.width - 70 },
+    }).mode, "narrow");
+});
+
+test("editorial inset never consumes more than the fractional space beside search", () => {
+    const searchRect = { x: 392, y: 263, width: 580, height: 50 };
+    for (const focalX of [0.25, 0.75]) {
+        const placement = mastheadPlacement({
+            viewportWidth: 1364,
+            availableRect: { x: 100, y: 84, width: 1164, height: 680 },
+            searchRect,
+            editorial: true,
+            focalX,
+        });
+        assertEquals(placement.mode, "side");
+        if (placement.mode !== "side") return;
+        const { column, side } = placement;
+        const gap = side === "left"
+            ? searchRect.x - (column.x + column.width)
+            : column.x - (searchRect.x + searchRect.width);
+        assertEquals(gap >= 32, true);
+    }
+});
+
 test("mastheadPlacement: side insets, focal preference, dock fallback, and defaultSearchRect", () => {
     const expectSide = (
         w: number,

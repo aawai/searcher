@@ -323,10 +323,16 @@
 
 @media (forced-colors: none) {
     [data-visual-style="vivid"] .markdown {
+        --tracking-heading: -0.02em;
+        @media screen {
+            --space-markdown-heading-before: var(--space-5);
+            --space-markdown-heading-after: var(--space-2-5);
+            --tracking-heading: normal;
+        }
         :is(h1, h2, h3) {
             font-family: var(--font-vivid-display);
             font-weight: 700;
-            letter-spacing: -0.02em;
+            letter-spacing: var(--tracking-heading);
         }
         blockquote {
             border-left: 4px solid var(--accent);

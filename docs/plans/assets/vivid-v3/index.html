@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>鲜明撞色 V3 · 设计校样</title>
+        <link rel="stylesheet" href="../../../../web/src/styles/fonts.css" />
+        <link rel="stylesheet" href="proof.css" />
+        <script defer src="plates.js"></script>
+        <script defer src="proof.js"></script>
+    </head>
+    <body>
+        <header>
+            <h1>鲜明撞色 <b>V3</b> <span>设计校样</span></h1>
+            <div class="controls">
+                <button id="prev" aria-label="上一组">‹</button>
+                <select id="scene" aria-label="场景"></select>
+                <button id="next" aria-label="下一组">›</button>
+            </div>
+            <div class="controls">
+                <select id="ink" aria-label="双色油墨">
+                    <option value="rose">玫红 × 琥珀</option>
+                    <option value="blue">蓝 × 橙</option>
+                    <option value="mono">黑 × 黄</option>
+                    <option value="teal">青 × 橙</option>
+                    <option value="violet">紫 × 黄</option>
+                    <option value="orange">橙 × 蓝</option>
+                </select>
+                <button id="dark" aria-pressed="false">深色</button>
+                <button id="actual" aria-pressed="false">原寸</button>
+            </div>
+        </header>
+        <main>
+            <nav aria-label="场景选项">
+                <div class="controls" id="variants"></div>
+                <div class="controls">
+                    <button id="press" hidden>按住试压</button>
+                    <select id="width" aria-label="样稿尺寸"></select>
+                </div>
+            </nav>
+            <div id="viewport" tabindex="0" aria-label="样稿视区，原寸时可滚动">
+                <div id="sheet"><div id="plate" role="img"></div></div>
+            </div>
+            <footer>
+                <span id="note" aria-live="polite"></span
+                ><span id="scale"></span>
+            </footer>
+        </main>
+        <noscript
+            >此校样需要启用本地
+            JavaScript，使用合成内容，不连接业务服务。</noscript
+        >
+    </body>
+</html>

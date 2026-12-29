@@ -226,6 +226,73 @@ export async function checkWindowControls(
     return minimum;
 }
 
+/** Find a continuous two-pixel change on every edge, independent of the caret and text. */
+export async function checkSearchFocus(
+    input: Locator,
+    baseline?: {
+        box: RectBox;
+        image: { png: Buffer; luminance(x: number, y: number): number };
+    },
+) {
+    const page = input.page();
+    // Capture before moving focus: refocusing would conceal a lost outline after Escape.
+    assert(await input.evaluate((el) => el === document.activeElement));
+    const value = await input.inputValue();
+    await settlePresentation(page, input);
+    const box = await input.boundingBox();
+    assert(box);
+    const clip = {
+        x: Math.floor(box.x) - 6,
+        y: Math.floor(box.y) - 6,
+        width: Math.ceil(box.width) + 13,
+        height: Math.ceil(box.height) + 13,
+    };
+    const focused = await sample(page, clip);
+    // Reuse the idle reference while navigating: blurring would dismiss the list.
+    if (!baseline) {
+        await page.keyboard.press("Shift+Tab");
+        await settlePresentation(page, input);
+        assert(await input.evaluate((el) => el !== document.activeElement));
+        assertEquals(await input.inputValue(), value);
+        assertEquals(await input.boundingBox(), box);
+        baseline = { box, image: await sample(page, clip) };
+    }
+    assertEquals(box, baseline.box);
+    const unfocused = baseline.image;
+    for (const vertical of [false, true]) {
+        const length = vertical ? box.height : box.width;
+        const cross = vertical ? box.width : box.height;
+        for (const side of [1, -1]) {
+            const edge = (vertical ? box.x - clip.x : box.y - clip.y) + (side === 1 ? 0 : cross);
+            const line = (image: typeof unfocused, d: number, depth: number) => {
+                const pos = edge + side * depth;
+                return vertical
+                    ? image.luminance(pos, box.y - clip.y + d)
+                    : image.luminance(box.x - clip.x + d, pos);
+            };
+            let found = false;
+            for (let start = -4.5; start <= 4.5 && !found; start++) {
+                found = true;
+                for (let d = 9; d < length - 9 && found; d++) {
+                    const paper = line(focused, d, start - 1);
+                    for (const depth of [start, start + 1]) {
+                        const ink = line(focused, d, depth);
+                        if (ratio(ink, paper) < 3 || ratio(ink, line(unfocused, d, depth)) < 3) {
+                            found = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!found) await fail(
+                `Missing 2px input focus: vertical=${vertical}, side=${side}`,
+                unfocused.png, focused.png,
+            );
+        }
+    }
+    return baseline;
+}
+
 /** Check both pixels on every straight edge against the same selected surface. */
 export async function checkSelectedFocus(page: Page, label: string, cdp: CDPSession) {
     const item = page.locator('.settings-nav-item[aria-current="page"]');

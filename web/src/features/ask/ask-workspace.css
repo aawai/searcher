@@ -645,30 +645,23 @@
     }
 }
 [data-visual-style="vivid"] .ask-user-msg-bubble:not(.is-editing) {
-    border-width: 2px;
-    margin-inline-end: 4px;
-    margin-block-end: 4px;
-    padding-inline-start: var(--space-4);
+    padding-inline: var(--space-4) max(24px, var(--space-6));
     &::before {
-        display: none;
-    }
-    [data-slot="button"].ask-user-expand-btn {
-        color: color-mix(in srgb, var(--surface-user-note-ink) 84%, transparent);
-        &:is(:hover, :focus-visible) {
-            color: var(--surface-user-note-ink);
+        inset: 0 0 auto auto;
+        width: 22px;
+        height: 16px;
+        border-radius: 0;
+        background: var(--vivid-fill);
+        clip-path: polygon(0 0, 100% 0, 100% 100%);
+        @media (forced-colors: active) {
+            background: Highlight;
         }
     }
-    .ask-user-attachment-chip--image {
-        background: color-mix(in srgb, var(--surface-user-note-ink) 14%, transparent);
+    :is(.ask-user-attachment-chip, [data-slot="button"].ask-user-expand-btn, a) {
         color: var(--surface-user-note-ink);
     }
     a {
-        color: var(--surface-user-note-ink);
         text-decoration: underline;
-    }
-    &::selection,
-    & ::selection {
-        background: color-mix(in srgb, var(--surface-user-note-ink) 26%, transparent);
     }
 }
 /* Pebble 3.0 (Honed Ceramic & Hearth Basalt): matte ceramic glazed user bubble (外饱内静). */
@@ -2087,23 +2080,33 @@
 }
 
 @media (forced-colors: none) {
-    /* Vivid Neo-Brutalist Ask chrome (orthogonal to high contrast). */
     [data-visual-style="vivid"]:not([data-contrast="more"]) [data-slot="button"].ask-source-card {
-        border-color: var(--border-subtle);
-        background: var(--surface-solid);
+        border-color: transparent;
+        border-bottom-color: var(--border-subtle);
+        border-radius: 0;
+        font-size: var(--font-metadata-size);
         @media (hover: hover) {
             &:hover {
-                border-color: var(--vivid-ink-border);
+                border-bottom-color: var(--accent);
                 background: var(--surface-hover);
             }
         }
     }
     [data-visual-style="vivid"] {
+        .ask-workspace {
+            --ask-host-bg: var(--vivid-reading-surface);
+        }
+        .ask-thread {
+            background: var(--ask-host-bg);
+        }
+        .ask-thread__messages-inner {
+            max-width: 660px;
+        }
         .ask-thread__messages-inner .ask-assistant-body :is(h1, h2, h3),
         .ask-empty-hero__title {
             font-family: var(--font-vivid-display);
             font-weight: 700;
-            letter-spacing: -0.02em;
+            letter-spacing: normal;
         }
         .window-frame[data-window-id="ai"]:not([data-host-narrow="true"]):not(:has([data-window-fullscreen])) {
             .ask-page-shell:not([data-host-narrow="true"]) .ask-workspace {
@@ -2217,17 +2220,14 @@
                 box-shadow: none;
             }
         }
-        .ask-sidebar__item.is-active {
-            margin-inline-end: 3px;
-            margin-block-end: 2px;
-        }
         .ask-composer-surface {
-            border: 2px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-md);
+            border: 1.5px solid var(--vivid-ink-border-quiet);
+            box-shadow: none;
             &:has(.ask-composer__textarea:focus-visible) {
                 border-color: var(--field-border-focus);
-                outline: none;
-                box-shadow: var(--vivid-shadow-accent-md);
+                outline: 2px solid var(--ring);
+                outline-offset: 2px;
+                box-shadow: none;
             }
         }
         .ask-header .ask-inline-search[data-expanded="true"] .ask-inline-search__bar,
