@@ -49,7 +49,7 @@ import {
     cleanupLegacyNoteDrafts,
     hasUnsyncedDocumentDrafts,
 } from "../features/documents/local-drafts.ts";
-import { captureDraftCleanup, epochKey, hasAccountDrafts, renewDraftSession } from "./session-drafts.ts";
+import { captureDraftCleanup, draftEpoch, epochKey, hasAccountDrafts, renewDraftSession } from "./session-drafts.ts";
 import {
     createDocumentEventSubscriptions,
     type DocumentEventSubscriptions,
@@ -594,7 +594,7 @@ export function normalizeAppearance(
 }
 function readDraftEpoch(id: string) {
     try {
-        return window.localStorage.getItem(epochKey(id));
+        return draftEpoch(window.localStorage, id);
     } catch {
         return null;
     }

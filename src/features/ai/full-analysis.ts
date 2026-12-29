@@ -21,17 +21,20 @@ export async function analyzeBatches(
     fetchFn: typeof fetch,
     task: TaskContext,
     progress: (step: string) => Promise<void>,
+    recordUsage: (usage: { inputTokens?: number; outputTokens?: number }) => void,
 ) {
     const { evidence, manifest, target } = plan;
     const coverage = new Map(manifest.coverage.map((c) => [c.versionId, c]));
     const sections: string[] = [];
-    let inputTokens = 0,
-        outputTokens = 0;
+    manifest.batchInputTokens = 0;
     for (const [index, batch] of evidence.batches.entries()) {
         if (task.signal.aborted) break;
         await progress(`全文分析 ${index + 1}/${evidence.batches.length}`);
         const attempt = await task.reserve();
         await task.dispatch(attempt);
+        const input = roundTokens(batch.messages);
+        manifest.batchInputTokens += input;
+        manifest.estimatedTokens += input;
         let result = "",
             ok = false;
         for await (const event of streamOpenAIChat(
@@ -55,8 +58,7 @@ export async function analyzeBatches(
                 event.type === "tool_calls" ||
                 isProviderRejection(event)
             ) {
-                inputTokens += event.inputTokens ?? 0;
-                outputTokens += event.outputTokens ?? 0;
+                recordUsage(event);
                 await task.settle(attempt, {
                     inputTokens: event.inputTokens,
                     outputTokens: event.outputTokens,
@@ -86,8 +88,6 @@ export async function analyzeBatches(
     const text = analysisPrefix + sections.join("\n\n");
     const synthesisInput = plan.synthesisBaseTokens +
         roundTokens(backgroundMessage(plan.contextText, text));
-    manifest.estimatedTokens =
-        (manifest.batchInputTokens ?? 0) + synthesisInput;
     if (
         synthesisInput + manifest.reservedTokens >
         (manifest.capacity ?? 128000)
@@ -96,5 +96,5 @@ export async function analyzeBatches(
             "分批记录超过综合容量，请缩小范围后分别核对。",
             409,
         );
-    return { text, inputTokens, outputTokens };
+    return text;
 }

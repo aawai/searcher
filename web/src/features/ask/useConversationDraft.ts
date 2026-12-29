@@ -322,13 +322,14 @@ export function useConversationDraft(options: Options) {
         if (!e || e !== editor.current || !e.store.active || conversationId) return;
         const id = createRandomId();
         if (original) {
-            const saved = e.store.save(
+            // Move through the normal successor path: protected records move
+            // in memory, failed writes keep their disk predecessor for recovery.
+            e.store.save(
                 { conversationId: null, branchId: null, newId: id },
                 temporary,
-                undefined,
+                original,
                 original,
             );
-            if (saved && (temporary || e.store.persisted(saved))) e.store.remove(original, temporary);
         }
         switchDraft(id);
     }

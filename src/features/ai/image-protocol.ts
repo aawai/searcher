@@ -107,9 +107,6 @@ export function requestOriginal(input: {
 function record(x: unknown): Record<string, unknown> {
     return x && typeof x === "object" ? (x as Record<string, unknown>) : {};
 }
-function list(x: unknown) {
-    return Array.isArray(x) ? x.map(record) : [];
-}
 function tokens(x: unknown) {
     return typeof x === "number" && Number.isSafeInteger(x) && x >= 0
         ? x
@@ -140,16 +137,25 @@ export async function receiveOriginal(
         if (header) await accepted(header);
         throw error;
     }
-    const receipt = pendingReceipt(json, response.status === 202);
-    const upstreamId = receipt || header;
+    const output = imageOutput(json);
+    const receipt = inspectReceipt(json, output.owners);
+    const pending = response.status === 202 || receipt.active;
+    const upstreamId = receipt.taskId || (pending && receipt.id) || header;
     if (upstreamId) await accepted(upstreamId);
-    if (receipt !== undefined)
-        throw new AiServiceError("上游已受理，请核对结果和费用", 502);
-    try {
-        return await decodeOriginal(json, fetchFn, usage);
-    } catch {
+    // Explicit work in progress wins even when the wrapper reports a failure.
+    if (!pending && receipt.failed) {
+        usage.images = 0;
         return;
     }
+    if (!pending && !receipt.separateTask) {
+        try {
+            return await decodeOriginal(json, output, fetchFn, usage);
+        } catch {
+            // A job identifier without a verified result is not a terminal failure.
+            if (!receipt.taskId) return;
+        }
+    }
+    throw new AiServiceError("上游已受理，请核对结果和费用", 502);
 }
 
 function* envelopes(value: unknown) {
@@ -178,47 +184,62 @@ function receiptId(value: unknown) {
         : "";
 }
 
-function listHasImage(data: unknown) {
-    return Array.isArray(data) && data.some((item) =>
-        typeof record(item).b64_json === "string" || typeof record(item).url === "string");
-}
-
-function listHasCandidate(candidates: unknown) {
-    for (const candidate of envelopes(candidates)) {
-        for (const part of envelopes(record(candidate.content).parts)) {
-            if (part.thought !== true && typeof record(part.inlineData ?? part.inline_data).data === "string")
-                return true;
+// One dispatch requests one image. Only a decoded result can resolve a job
+// on its own envelope path, never an unrelated sibling's receipt.
+function imageOutput(json: Record<string, unknown>) {
+    const data = Array.isArray(json.data) ? json.data : [];
+    const first = record(data[0]);
+    if (typeof first.b64_json === "string" || typeof first.url === "string")
+        return { count: data.length, owners: [json, first], encoded: first.b64_json, url: first.url };
+    let count = 0;
+    let encoded: string | undefined;
+    let owners = [json];
+    for (const candidate of envelopes(json.candidates)) {
+        const content = record(candidate.content);
+        for (const part of envelopes(content.parts)) {
+            if (part.thought === true) continue;
+            const inline = record(part.inlineData ?? part.inline_data);
+            if (typeof inline.data !== "string") continue;
+            if (count === 0) {
+                owners = [json, candidate, content, part, inline];
+                encoded = inline.data;
+            }
+            count++;
         }
     }
-    return false;
+    return { count: count || data.length, owners, encoded, url: undefined };
 }
 
-// An empty string denotes acceptance without an ID; undefined means no receipt.
-function pendingReceipt(json: Record<string, unknown>, pending: boolean) {
-    let fallback = "", pendingId = "", taskId = "";
+function inspectReceipt(json: Record<string, unknown>, owners: Record<string, unknown>[]) {
+    let active = false, failed = false, separateTask = false;
+    let fallback = "", activeId = "", taskId = "", openTask = "";
     for (const item of imageEnvelopes(json)) {
         const states = [item.status, item.state];
-        const active = item.accepted === true || item.queued === true || states.some(
+        const processing = item.accepted === true || item.queued === true || states.some(
             (value) => typeof value === "string" &&
                 /^(queued|pending|accepted|submitted|running|processing|in[_ -]?progress|waiting)$/i.test(value.trim()),
         );
-        const task = receiptId(item.task_id ?? item.taskId ?? item.job_id ?? item.jobId);
+        failed ||= states.some((value) => typeof value === "string" &&
+            /^(failed|rejected|cancelled|canceled|error)$/i.test(value.trim()));
+        const task = receiptId(item.task_id) || receiptId(item.taskId) ||
+            receiptId(item.job_id) || receiptId(item.jobId);
         const id = receiptId(item.id);
-        const finalImage = task && (typeof item.b64_json === "string" || typeof item.url === "string" ||
-            (item === json && (listHasImage(json.data) || listHasCandidate(json.candidates))));
-        if (active || (task && !finalImage && !states.some(
-            (value) => typeof value === "string" && /^(failed|rejected|cancelled|canceled|error)$/i.test(value.trim()),
-        ))) {
-            pending = true;
-            taskId ||= task;
-            if (id) pendingId = id;
-        }
+        taskId ||= task;
         fallback ||= id;
+        if (task && !owners.includes(item)) {
+            separateTask = true;
+            openTask ||= task;
+        }
+        if (processing) {
+            active = true;
+            activeId ||= id;
+        }
     }
-    return pending ? taskId || pendingId || fallback : undefined;
+    return { active, failed, separateTask, taskId: openTask || taskId, id: activeId || fallback };
 }
 async function decodeOriginal(
     json: Record<string, unknown>,
+    output: ReturnType<typeof imageOutput>,
     fetchFn: typeof fetch,
     usage: AttemptUsage,
 ) {
@@ -229,18 +250,12 @@ async function decodeOriginal(
     usage.outputTokens = tokens(
         counters.output_tokens ?? counters.candidatesTokenCount,
     );
-    const candidates = list(json.candidates)
-        .flatMap((c) => list(record(c.content).parts))
-        .filter((p) => p.thought !== true)
-        .map((p) => record(p.inlineData ?? p.inline_data))
-        .filter((p) => typeof p.data === "string");
-    const data = list(json.data);
-    usage.images = data.length || candidates.length;
-    const encoded = data[0]?.b64_json ?? candidates[0]?.data;
+    usage.images = output.count;
+    const { encoded, url } = output;
     if (typeof encoded === "string")
         return validateOriginal(Uint8Array.fromBase64(encoded));
-    if (typeof data[0]?.url === "string") {
-        const { bytes } = await fetchWithSafeLimit(data[0].url, {
+    if (typeof url === "string") {
+        const { bytes } = await fetchWithSafeLimit(url, {
             fetchFn,
             maxBytes: maxImageBytes,
         });

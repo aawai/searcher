@@ -1,6 +1,7 @@
 import {
     deviceKey,
     draftGeneration,
+    draftEpoch,
     hasDepartingGeneration,
     ownerPrefix,
     epochKey,
@@ -194,7 +195,7 @@ export class DraftStore {
                 device = createRandomId();
                 storage.setItem(deviceKey, device);
             }
-            this.epoch = storage.getItem(epochKey(this.accountId));
+            this.epoch = draftEpoch(storage, this.accountId);
             this.dataPrefix =
                 ownerPrefix(this.accountId) + "data:" + device + ":";
             this.storage = storage;
@@ -349,7 +350,7 @@ export class DraftStore {
                     this.remove(record, true);
         if (!this.storage || this.revoked) return;
         try {
-            if (this.storage.getItem(epochKey(this.accountId)) !== this.epoch) {
+            if (draftEpoch(this.storage, this.accountId) !== this.epoch) {
                 this.invalidate();
                 return;
             }
@@ -368,7 +369,7 @@ export class DraftStore {
         if (this.revoked) return;
         if (this.storage) {
             try {
-                if (this.storage.getItem(epochKey(this.accountId)) !== this.epoch) {
+                if (draftEpoch(this.storage, this.accountId) !== this.epoch) {
                     this.invalidate();
                     return;
                 }
@@ -382,6 +383,7 @@ export class DraftStore {
             if (previous) this.remove(previous, temporary);
             return;
         }
+        const recovery = previous && this.recoveryKeys.get(previous.revision);
         const record: DraftRecord = {
             scope: {
                 conversationId: scope.conversationId,
@@ -389,7 +391,7 @@ export class DraftStore {
                 branchId: scope.branchId,
             },
             revision: draftGeneration(this.epoch) + createRandomId(),
-            replaces: previous?.revision,
+            replaces: recovery ? recovery.slice(recovery.lastIndexOf(":") + 1) : previous?.revision,
             savedAt: Date.now(),
             text: body.text,
             refs,
@@ -406,7 +408,7 @@ export class DraftStore {
             try {
                 this.storage.setItem(this.key(record), JSON.stringify(record));
                 if (
-                    this.storage.getItem(epochKey(this.accountId)) !==
+                    draftEpoch(this.storage, this.accountId) !==
                     this.epoch
                 ) {
                     this.remove(record);
@@ -421,8 +423,7 @@ export class DraftStore {
                     if (!this.protectedRevisions.delete(previous.revision)) {
                         this.recoveryKeys.set(
                             record.revision,
-                            this.recoveryKeys.get(previous.revision) ??
-                                this.key(previous),
+                            recovery ?? this.key(previous),
                         );
                         this.recoveryKeys.delete(previous.revision);
                     }

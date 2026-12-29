@@ -1,4 +1,4 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { DraftStore } from "../features/ask/draft-store.ts";
 import { epochKey, ownerPrefix } from "./session-drafts.ts";
 import { assertEquals, assertRejects } from "@std/assert";
@@ -1145,7 +1145,8 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
     }
 });
 
-for (const sameAccount of [false, true]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + (sameAccount ? "renewed" : "switched"), async () => {
+for (const scenario of ["renewed", "quota", "switched"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
+    const sameAccount = scenario !== "switched";
     if (typeof globalThis.indexedDB === "undefined") setupMockIndexedDB();
     const alice: UserDto = { id: "first", username: "alice", displayName: "Alice", role: "user" };
     const bob = sameAccount ? alice : { ...alice, id: "second", username: "bob" };
@@ -1191,9 +1192,15 @@ for (const sameAccount of [false, true]) test("confirmed retries retain the work
                 globalThis.dispatchEvent(new window.Event("searcher:auth-expired"));
             });
             assertEquals(state.user, null);
+            const set = localStorage.setItem.bind(localStorage);
+            const blocked = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+                if (scenario === "quota" && key === epochKey(alice.id)) throw new Error("quota");
+                set(key, value);
+            });
             await ctx.actFlush(() => state.login(bob));
             const store = new DraftStore(bob.id);
             const disconnect = store.connect(() => {});
+            blocked.mockRestore();
             assertEquals(store.list(), []);
             const scope = { conversationId: null, branchId: null, newId: "new" };
             const draft = store.save(scope, false, undefined, { text: "new", attachments: false, refs: [] });

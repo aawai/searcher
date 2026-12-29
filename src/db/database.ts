@@ -72,6 +72,42 @@ function createDrizzle(
     }, { schema });
 }
 
+function fileIdentity(path: string) {
+    if (path === ":memory:") return null;
+    const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+    return stat && `${stat.dev}:${stat.ino}`;
+}
+
+// Cover the missing-path window and A -> B -> A rollback. Closing a raw fd
+// on the live database could release SQLite's process-wide POSIX locks.
+function lockDatabasePath(path: string, replace = false) {
+    const lock = new DatabaseSync(path + ".binding.sqlite");
+    try {
+        lock.exec(replace ? "BEGIN EXCLUSIVE" : "BEGIN; SELECT count(*) FROM sqlite_schema");
+        return lock;
+    } catch (error) {
+        lock.close();
+        throw error;
+    }
+}
+
+// Caller holds the path lock through initialization, including first creation.
+function openWriter(path: string) {
+    const before = fileIdentity(path);
+    const native = new DatabaseSync(path);
+    try {
+        const identity = before === undefined ? fileIdentity(path) : before;
+        native.exec(WAL_INIT_PRAGMAS);
+        if (identity === undefined || identity !== fileIdentity(path)) {
+            throw new Error("Database was replaced during open");
+        }
+        return { native, identity };
+    } catch (error) {
+        native.close();
+        throw error;
+    }
+}
+
 export class DatabaseStore {
     #tail: Promise<void> = Promise.resolve();
     #closed = false;
@@ -89,10 +125,12 @@ export class DatabaseStore {
     constructor(
         native: DatabaseSync,
         path = native.location() ?? ":memory:",
+        identity: string | null = null,
     ) {
         this.native = native;
         this.path = path;
-        this.#identity = this.#fileIdentity();
+        // Externally supplied file handles have no verified binding.
+        this.#identity = identity;
         this.#db = createDrizzle(native, this.#statementCache);
     }
 
@@ -113,15 +151,9 @@ export class DatabaseStore {
         throw new Error("No active database callback");
     }
 
-    #fileIdentity() {
-        if (this.path === ":memory:") return null;
-        const { dev, ino } = statSync(this.path, { bigint: true });
-        return `${dev}:${ino}`;
-    }
-
     // A retired inode can still contain deletion tickets for the new live files.
     isCurrentFile(): boolean {
-        return this.#identity === this.#fileIdentity();
+        return this.#identity === fileIdentity(this.path);
     }
 
     get storagePath(): string {
@@ -324,6 +356,7 @@ export class DatabaseStore {
     }
 
     async #replace(bytes: Uint8Array): Promise<void> {
+        let lock: DatabaseSync | undefined;
         await this.#enterDrain();
         try {
             if (this.path === ":memory:") {
@@ -333,6 +366,7 @@ export class DatabaseStore {
                 this.#db = createDrizzle(this.native, this.#statementCache);
                 return;
             }
+            lock = lockDatabasePath(this.path, true);
             const staged = `${this.path}.restore-${crypto.randomUUID()}`;
             const previous = `${this.path}.before-restore-${crypto.randomUUID()}`;
             await writeFile(staged, bytes, { flag: "wx" });
@@ -348,10 +382,10 @@ export class DatabaseStore {
                 await rename(this.path, previous);
                 moved = true;
                 await rename(staged, this.path);
-                this.native = new DatabaseSync(this.path);
+                const installed = openWriter(this.path);
+                this.native = installed.native;
+                this.#identity = installed.identity;
                 reopened = true;
-                this.#identity = this.#fileIdentity();
-                this.native.exec(WAL_INIT_PRAGMAS);
                 this.#statementCache.clear();
                 this.#db = createDrizzle(this.native, this.#statementCache);
             } catch (error) {
@@ -365,10 +399,10 @@ export class DatabaseStore {
                         await rm(this.path + suffix, { force: true });
                     }
                     if (moved) await rename(previous, this.path);
-                    reopenedDb = new DatabaseSync(this.path);
-                    reopenedDb.exec(WAL_INIT_PRAGMAS);
+                    const restored = openWriter(this.path);
+                    reopenedDb = restored.native;
                     this.native = reopenedDb;
-                    this.#identity = this.#fileIdentity();
+                    this.#identity = restored.identity;
                     this.#statementCache.clear();
                     this.#db = createDrizzle(this.native, this.#statementCache);
                 } catch (rollbackError) {
@@ -401,6 +435,7 @@ export class DatabaseStore {
             });
         } finally {
             this.#exitDrain();
+            lock?.close();
         }
     }
 
@@ -461,12 +496,16 @@ export class DatabaseStore {
 
 export function openDatabase(path: string): DatabaseStore {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-    const native = new DatabaseSync(path);
+    const lock = path === ":memory:" ? undefined : lockDatabasePath(path);
     try {
-        native.exec(WAL_INIT_PRAGMAS);
-        return new DatabaseStore(native, path);
-    } catch (error) {
-        native.close();
-        throw error;
+        const { native, identity } = openWriter(path);
+        try {
+            return new DatabaseStore(native, path, identity);
+        } catch (error) {
+            native.close();
+            throw error;
+        }
+    } finally {
+        lock?.close();
     }
 }

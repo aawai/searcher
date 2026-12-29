@@ -3,6 +3,7 @@ import {
     clearAccountDrafts,
     renewDraftSession,
     epochKey,
+    ownerPrefix,
     hasAccountDrafts,
 } from "../../app/session-drafts.ts";
 import { test, expect, vi } from "vitest";
@@ -77,6 +78,36 @@ for (const renewed of [false, true]) test("failed logout keeps concurrent edits 
         const disconnect = next.connect(() => {});
         expect(next.list().map(r => r.text)).toEqual(["edited while waiting"]);
         disconnect();
+    });
+});
+
+test("an interrupted remote logout isolates drafts only until its marker expires", async () => {
+    await withDom(() => {
+        const id = "interrupted";
+        const old = new DraftStore(id);
+        const close = old.connect(() => {});
+        old.save(scope, false, undefined, body("recover me"));
+        close();
+        const marker = ownerPrefix(id) + "logout:initial.other-tab";
+        const now = Date.now();
+        window.localStorage.setItem(marker, String(now + 60_000));
+        renewDraftSession(id);
+        const fresh = new DraftStore(id);
+        const disconnect = fresh.connect(() => {});
+        expect(fresh.list()).toEqual([]);
+        fresh.save(scope, false, undefined, body("new"));
+        disconnect();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now + 60_001);
+        try {
+            renewDraftSession(id);
+            const recovered = new DraftStore(id);
+            const stop = recovered.connect(() => {});
+            expect(recovered.list().map(r => r.text).sort()).toEqual(["new", "recover me"]);
+            expect(window.localStorage.getItem(marker)).toBeNull();
+            stop();
+        } finally {
+            clock.mockRestore();
+        }
     });
 });
 

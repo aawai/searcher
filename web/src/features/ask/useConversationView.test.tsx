@@ -213,23 +213,39 @@ test.each([
     }));
 
 
-test("从回看返回当前分支后，未编辑时仍跟随正常追加的后台回答", () =>
+test.each(["已加载", "返回时补载", "续写失败"])("从回看返回当前分支后跟随正常追加的后台回答：%s", (scenario) =>
     withMounted(async ({ render, actFlush, host }) => {
-        const { Reader, current } = reader({ conversation: base, messages: rows });
+        const reload = scenario === "返回时补载";
+        const { Reader, current } = reader({ conversation: base, messages: reload ? unloaded("a") : rows });
+        const patch = Promise.withResolvers<Response>();
         const continued = [
             ...rows,
             makeAiMessage({ id: "new-q", role: "user", parentMessageId: "a" }),
             makeAiMessage({ id: "new-a", role: "assistant", parentMessageId: "new-q" }),
         ];
-        const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response({
+        const fetcher = vi.spyOn(globalThis, "fetch");
+        if (scenario === "续写失败") fetcher.mockReturnValueOnce(patch.promise);
+        fetcher.mockResolvedValueOnce(response({
             conversation: { ...base, activeLeafMessageId: "new-a", branchRevision: 2 },
             messages: continued,
         }));
         try {
             await render(<Reader />);
             await actFlush(() => current().readLeaf("end"));
+            const accepting = scenario === "续写失败" ? current().accept() : undefined;
             await actFlush(() => current().back());
-            await actFlush(() => current().refresh());
+            if (accepting) {
+                expect(current().leaf).toBe("a");
+                await actFlush(async () => {
+                    patch.reject(new Error("网络中断"));
+                    await accepting;
+                });
+            }
+            if (reload) {
+                expect(fetcher.mock.calls[0][0]).toContain("anchor=a");
+                expect(current().focus?.messageId).toBe("a");
+                expect(current().loading).toBe(false);
+            } else await actFlush(() => current().refresh());
             expect(host.textContent).toBe("new-a");
             expect(current().leaf).toBe("new-a");
             expect(current().reviewing).toBe(false);

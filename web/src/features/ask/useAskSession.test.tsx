@@ -156,7 +156,7 @@ test("bringing back a conclusion keeps the missing main background restriction",
     });
 });
 
-test("a remote edit preserves the local background but requires a choice before sending", async () => {
+for (const quota of [false, true]) test("a remote edit preserves the local background but requires a choice before sending, quota recovery: " + quota, async () => {
     await withMounted(async ({ render, actFlush }) => {
         const f = fixture(true);
         await render(<f.Editor />);
@@ -164,7 +164,13 @@ test("a remote edit preserves the local background but requires a choice before 
         const local = f.session.editor.draft.current!;
         const writer = new DraftStore("owner");
         const close = writer.connect(() => {});
-        const other = writer.save(local.scope, false, local, { ...local, text: "edited" })!;
+        let previous = local;
+        if (quota) {
+            const blocked = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+            previous = writer.save(local.scope, false, previous, { ...local, text: "offline" })!;
+            blocked.mockRestore();
+        }
+        const other = writer.save(local.scope, false, previous, { ...local, text: "edited" })!;
         close();
         const prefix = ownerPrefix("owner") + "data:" + localStorage.getItem(deviceKey) + ":" + scopeKey(local.scope);
         await actFlush(() => {
@@ -257,6 +263,47 @@ test("failed submission keeps the sent revision and edits; restoring requires th
         await actFlush(() => d.choose(saved));
         expect(f.session.editor.draft.missing).toBe(true);
         expect(f.session.delivery.disabled).toBe(true);
+    });
+});
+
+test("failed space migration keeps its disk recovery until the independent edit is durable", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => f.session.setNewSpace("gone"));
+        await actFlush(() => f.session.editor.onDraftChange("original"));
+        const persisted = () => {
+            const store = new DraftStore("owner");
+            const close = store.connect(() => {});
+            const texts = store.list().map(r => r.text);
+            close();
+            return texts;
+        };
+        const blocked = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+        try {
+            await actFlush(() => f.session.makeIndependent());
+            expect(f.session.editor.draft.current?.text).toBe("original");
+            expect(persisted()).toEqual(["original"]);
+        } finally {
+            blocked.mockRestore();
+        }
+        await actFlush(() => f.session.editor.onDraftChange("independent"));
+        expect(persisted()).toEqual(["independent"]);
+    });
+});
+
+test("moving protected text out of an unavailable space leaves no recoverable duplicate", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => f.session.setNewSpace("gone"));
+        await actFlush(() => f.session.editor.onDraftChange("password=example"));
+        await actFlush(() => f.session.makeIndependent());
+        expect(f.session.editor.draft.current?.text).toBe("password=example");
+        expect(f.session.editor.draft.alternatives).toEqual([]);
+        await actFlush(f.session.editor.draft.clear);
+        expect(f.session.editor.draft.hasDrafts()).toBe(false);
+        expect(f.session.editor.draft.hasMemoryDrafts).toBe(false);
     });
 });
 

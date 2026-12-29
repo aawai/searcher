@@ -582,6 +582,10 @@ test("G3: a signed image link is fetched once without provider credentials and n
 
 test.each([
     [202, { task_id: "async-1" }],
+    [202, { task_id: "async-1", data: [{ url: "https://example.com/result" }] }],
+    [200, { task_id: "async-1", url: "https://example.com/tasks/async-1" }],
+    [200, { task_id: "async-1", data: [{ b64_json: "AA==" }] }],
+    [200, { status: "failed", data: [{ task_id: "async-1", status: "processing" }] }],
     [200, { data: [{ status: "processing", id: "async-1", b64_json: "AA==" }] }],
     [200, { status: "success", data: [{ id: "async-1", status: "processing" }] }],
     [200, { data: [{ url: "https://example.com/result" }, { jobId: "async-1" }] }],
@@ -605,6 +609,29 @@ test.each([
         expect(result.attempts[0]).toMatchObject({ status: "unknown", upstreamId: "async-1" });
         expect((await run(request, "accepted")).taskId).toBe(result.taskId);
         expect(sent).toBe(1);
+    }));
+
+test.each([
+    { status: "failed", data: { task_id: "declined" } },
+    { task_id: "declined", data: [{ state: "rejected" }] },
+])("an explicit failure settles the job across envelope levels: %j", (body) =>
+    withAiTestStore(async (store) => {
+        const { run, payload } = await setup(store, () => Response.json(body));
+        const result = await run(payload);
+        expect(result.status).toBe("failed");
+        expect(result.attempts[0]).toMatchObject({ status: "settled", images: 0, upstreamId: "declined" });
+    }));
+
+test("a sibling job is not resolved by the first valid image", () =>
+    withAiTestStore(async (store) => {
+        const bytes = await png("purple");
+        const { run, payload } = await setup(store, () => Response.json({
+            data: [{ b64_json: bytes.toBase64() }, { job_id: "extra" }],
+        }));
+        const result = await run(payload);
+        expect(result.status).toBe("unknown");
+        expect(result.attempts[0].upstreamId).toBe("extra");
+        expect((await readGallery(store, owner, {})).total).toBe(0);
     }));
 
 test("a completed image with a task identifier remains usable", () =>

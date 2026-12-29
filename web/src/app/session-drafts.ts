@@ -35,6 +35,40 @@ export function hasAccountDrafts(accountId: string) {
     } // If blocked, warn rather than preventing sign-out.
 }
 const pendingLogouts = new Set<string>();
+// Other documents cannot observe a request's completion if its page dies.
+const logoutLease = 5 * 60_000;
+const unpublished = new Map<string, { base: string | null; token: string }>();
+
+// Keep the fence in this document even when quota prevents publishing it.
+// Retry while the disk still belongs to the same generation; never overwrite
+// a newer fence installed by another tab.
+export function draftEpoch(storage: Storage, id: string) {
+    const key = epochKey(id);
+    const stored = storage.getItem(key);
+    const pending = unpublished.get(id);
+    if (pending?.base === stored) {
+        try {
+            storage.setItem(key, pending.token);
+        } catch {
+            return pending.token;
+        }
+        unpublished.delete(id);
+        return pending.token;
+    }
+    if (pending) unpublished.delete(id);
+    return stored;
+}
+
+function liveMarkers(storage: Storage, prefix: string) {
+    const now = Date.now();
+    return draftKeys(storage, prefix).filter(key => {
+        if (pendingLogouts.has(key)) return true;
+        const remaining = Number(storage.getItem(key)) - now;
+        if (remaining > 0 && remaining <= logoutLease) return true;
+        storage.removeItem(key);
+        return false;
+    });
+}
 const pendingPrefix = (id: string) => ownerPrefix(id) + "logout:";
 export function draftGeneration(epoch: string | null) {
     return (epoch ?? "initial") + ".";
@@ -45,12 +79,15 @@ export function draftGeneration(epoch: string | null) {
 export function renewDraftSession(accountId: string) {
     try {
         const storage = window.localStorage;
-        const key = epochKey(accountId);
-        const epoch = storage.getItem(key);
+        const epoch = draftEpoch(storage, accountId);
         const pending = pendingPrefix(accountId) + draftGeneration(epoch);
-        if (!draftKeys(storage, pending).length &&
+        if (!liveMarkers(storage, pending).length &&
             !Array.from(pendingLogouts).some(key => key.startsWith(pending))) return;
-        storage.setItem(key, createRandomId());
+        unpublished.set(accountId, {
+            base: storage.getItem(epochKey(accountId)),
+            token: createRandomId(),
+        });
+        draftEpoch(storage, accountId);
         for (const store of draftSessions)
             if (store.accountId === accountId && store.epoch === epoch) store.invalidate();
     } catch {
@@ -63,21 +100,23 @@ export function hasDepartingGeneration(storage: Storage, accountId: string, epoc
     const current = prefix + draftGeneration(epoch);
     for (const key of pendingLogouts)
         if (key.startsWith(prefix) && !key.startsWith(current)) return true;
-    return draftKeys(storage, prefix).some(key => !key.startsWith(current));
+    return liveMarkers(storage, prefix).some(key => !key.startsWith(current));
 }
 
 export function captureDraftCleanup(accountId: string) {
     const data = ownerPrefix(accountId) + "data:";
     let epoch: string | null = null;
     let marker: string | undefined;
+    let published = false;
     let original: string[] = [];
     try {
         const storage = window.localStorage;
-        epoch = storage.getItem(epochKey(accountId));
+        epoch = draftEpoch(storage, accountId);
         original = draftKeys(storage, data);
         marker = pendingPrefix(accountId) + draftGeneration(epoch) + createRandomId();
         pendingLogouts.add(marker);
-        storage.setItem(marker, "1");
+        storage.setItem(marker, String(Date.now() + logoutLease));
+        published = true;
     } catch {
         // Cleanup still runs when the quota is full.
     }
@@ -85,9 +124,16 @@ export function captureDraftCleanup(accountId: string) {
         if (marker) pendingLogouts.delete(marker);
         try {
             const storage = window.localStorage;
+            const reclaimed = published && marker && storage.getItem(marker) === null;
             if (marker) storage.removeItem(marker);
             if (!success) return;
-            if (storage.getItem(epochKey(accountId)) === epoch) {
+            // A tab that reclaimed an expired lease may already be writing
+            // under this epoch. Only the immutable snapshot is still ours.
+            if (reclaimed) {
+                for (const key of original) storage.removeItem(key);
+                return;
+            }
+            if (draftEpoch(storage, accountId) === epoch) {
                 clearAccountDrafts(accountId);
                 return;
             }
@@ -99,6 +145,8 @@ export function captureDraftCleanup(accountId: string) {
                 if (key.slice(key.lastIndexOf(":") + 1).startsWith(generation))
                     storage.removeItem(key);
             }
+            // Removing departing records may have freed space for the fence.
+            if (unpublished.has(accountId)) draftEpoch(storage, accountId);
         } catch {
             if (success) {
                 for (const store of draftSessions)
@@ -108,6 +156,7 @@ export function captureDraftCleanup(accountId: string) {
     };
 }
 export function clearAccountDrafts(accountId: string) {
+    unpublished.delete(accountId);
     for (const store of draftSessions)
         if (store.accountId === accountId) store.invalidate();
     try {

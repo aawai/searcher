@@ -48,6 +48,10 @@ export function ComparisonPanel(props: Props) {
     const [open, setOpen] = useState(false);
     const [retryKeys] = useState(() => new Map<string, string>());
     const [denial, setDenial] = useState<Denial>();
+    function dismissDenial() {
+        // Keep the generation stable: acknowledging an error must not reset a new selection.
+        setDenial((last) => last?.message ? { ...last, message: "" } : last);
+    }
     return (
         <>
             <Button
@@ -58,7 +62,10 @@ export function ComparisonPanel(props: Props) {
             >
                 比较回答
             </Button>
-            <Dialog open={open} onOpenChange={setOpen}>
+            <Dialog open={open} onOpenChange={(next) => {
+                setOpen(next);
+                if (!next) dismissDenial();
+            }}>
                 <DialogContent scrollable className="ask-comparison">
                     <DialogHeader className="flex items-center justify-between gap-2">
                         <DialogTitle>比较回答</DialogTitle>
@@ -70,6 +77,7 @@ export function ComparisonPanel(props: Props) {
                             {...props}
                             retryKeys={retryKeys}
                             denial={denial}
+                            dismissDenial={dismissDenial}
                             onDenied={(questionId, message) => setDenial((last) => ({
                                 questionId, message, generation: (last?.generation ?? 0) + 1,
                             }))}
@@ -88,6 +96,7 @@ type Denial = { questionId: string; message: string; generation: number };
 type ComparisonSession = Props & {
     retryKeys: Map<string, string>;
     denial?: Denial;
+    dismissDenial: () => void;
     onDenied: (questionId: string, message: string) => void;
 };
 function Questions(props: ComparisonSession) {
@@ -224,6 +233,7 @@ function Comparison({
     questionId,
     retryKeys,
     denial,
+    dismissDenial,
     onDenied,
 }: ComparisonSession & { questionId: string }) {
     const mounted = useRef(false);
@@ -249,7 +259,13 @@ function Comparison({
     const canUseSources = can("knowledge", "send");
     const selected = canUseSources ? selection : [];
     const [consent, setConsent] = useState("");
-    const [error, setError] = useState(denial?.questionId === questionId ? denial.message : "");
+    const [actionError, setActionError] = useState("");
+    const [loadError, setLoadError] = useState("");
+    const error = actionError || (denial?.questionId === questionId ? denial.message : "");
+    function clearActionError() {
+        setActionError("");
+        if (denial?.questionId === questionId && denial.message) dismissDenial();
+    }
     const [busy, setBusy] = useState(false);
     const [refresh, setRefresh] = useState(0);
     const path = `/api/ai/comparisons/${encodeURIComponent(conversation.id)}/${encodeURIComponent(questionId)}`;
@@ -263,7 +279,7 @@ function Comparison({
                     signal: controller.signal,
                 });
                 if (controller.signal.aborted) return;
-                setError("");
+                setLoadError("");
                 setView(next);
                 if (next.tasks.some((t) => isTaskActive(t.status)))
                     timer = setTimeout(load, 1500);
@@ -271,7 +287,7 @@ function Comparison({
                 if (!controller.signal.aborted) {
                     setView(undefined);
                     reset();
-                    setError(failure(e));
+                    setLoadError(failure(e));
                 }
             }
         }
@@ -283,13 +299,13 @@ function Comparison({
     }, [path, refresh]);
     async function act(fn: () => Promise<void>) {
         setBusy(true);
-        setError("");
+        clearActionError();
         try {
             await fn();
         } catch (e) {
             if (e instanceof ApiError && (e.code === 403 || e.code === 404))
                 onDenied(questionId, failure(e));
-            else setError(failure(e));
+            else setActionError(failure(e));
         } finally {
             setBusy(false);
         }
@@ -317,7 +333,8 @@ function Comparison({
             variant="ghost"
             disabled={busy}
             onClick={() => {
-                setError("");
+                clearActionError();
+                setLoadError("");
                 setConsent("");
                 setRefresh((n) => n + 1);
             }}
@@ -326,9 +343,9 @@ function Comparison({
         </Button>
     );
     if (!view)
-        return error ? (
+        return loadError || error ? (
             <p role="alert">
-                {error} {reload}
+                {error} {loadError !== error && loadError} {reload}
             </p>
         ) : (
             <p>加载中…</p>

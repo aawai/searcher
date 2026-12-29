@@ -20,7 +20,7 @@ import { sourceIndexer, indexKind } from "./source-index.ts";
 import { stageSource, sourceImpact, deleteOriginal } from "./source-service.ts";
 import { readBackground, saveBackground } from "./context-references.ts";
 import { requireVerifiedAnswer } from "./branch.ts";
-import { estimateTokens, prepareChat } from "./chat-plan.ts";
+import { estimateTokens, prepareChat, roundTokens } from "./chat-plan.ts";
 import { AiSpaceService } from "./space-service.ts";
 const user = TEST_USER.id;
 const answer = (text: string) => sseResponse([sseContent(text), SSE_DONE]);
@@ -1121,6 +1121,74 @@ test("全文分析按实际分批和综合消息计算容量，刚好装下时�
         expect(calls).toBe(2);
     });
 });
+
+test.each(["直接回答", "联网后回答", "后续轮超容量"])(
+    "全文分析逐轮记录实际外发输入和服务商用量：%s",
+    async (mode) => {
+        const inputs: number[] = [];
+        let searches = 0;
+        await withAiService({ mock: {
+            models: [{ id: "tool-model", supports_tools: true, context_length: 32768 }],
+            onRequest(url) {
+                if (!url.includes("google.serper.dev")) return null;
+                searches++;
+                return Response.json({ organic: [{ title: "保修", link: "https://example.org", snippet: "三年" }] });
+            },
+            onChat({ body }) {
+                inputs.push(roundTokens(body.messages as OpenAIChatMessage[]) +
+                    (body.tools ? estimateTokens(JSON.stringify(body.tools)) : 0));
+                const usage = sseUsage(20, 6);
+                if (inputs.length === 1)
+                    return sseResponse([
+                        sseContent(checkedRecords(body.messages as { content: string }[]).text),
+                        usage, SSE_DONE,
+                    ]);
+                if (inputs.length === 2 && mode !== "直接回答")
+                    return sseResponse([sseChunk({ tool_calls: [{
+                        index: 0, id: "search", type: "function",
+                        function: { name: "web_search", arguments: JSON.stringify({
+                            query: "保修", detail: mode === "后续轮超容量" ? "乙".repeat(27000) : "",
+                        }) },
+                    }] }), usage, SSE_DONE]);
+                return sseResponse([sseContent("适用条款 [E1]「保修三年」"), usage, SSE_DONE]);
+            },
+        } }, async (fixture) => {
+            const { service, store } = fixture;
+            await service.saveWebSearchConfig(ADMIN_USER.id, {
+                providerType: "serper", enabled: true, apiKey: "serper-key",
+            });
+            const index = await sourceFixture(fixture);
+            const request: ChatStreamRequest = {
+                message: "核对", spaceId: "p", maxTokens: 1100,
+                systemInstruction: "甲".repeat(6000), tools: { webSearch: true },
+                context: { sources: [await index("保修三年。")], mode: "combined", reading: "analyze" },
+            };
+            const preview = await service.chat.preview(user, request);
+            expect(preview.problems).toEqual([]);
+            expect(preview.estimatedTokens).toBeGreaterThan(32768);
+            expect(preview.estimatedTokens).toBeLessThanOrEqual(preview.batchInputTokens! + 6 * (32768 - 1100));
+            const task = await service.tasks.submit(user, {
+                kind: "chat", requestKey: "meter-analysis", confirmUnknownCost: true,
+                payload: { ...request, previewId: preview.previewId },
+            });
+            const done = await service.tasks.wait(user, task.taskId);
+            expect(done.status).toBe(mode === "后续轮超容量" ? "failed" : "succeeded");
+            expect(searches).toBe(mode === "直接回答" ? 0 : 1);
+            expect(inputs).toHaveLength(mode === "联网后回答" ? 3 : 2);
+            expect(done.attempts).toHaveLength(inputs.length + searches);
+            const row = await store.nativeTransaction((db) => db.prepare(
+                "SELECT context_json,input_tokens,output_tokens FROM ai_messages WHERE task_id=? AND role='assistant'",
+            ).get(done.taskId));
+            const total = inputs.reduce((sum, input) => sum + input, 0);
+            expect(preview.estimatedTokens).toBeGreaterThanOrEqual(total);
+            expect(JSON.parse(String(row?.context_json))).toMatchObject({
+                batchInputTokens: inputs[0], estimatedTokens: total,
+            });
+            expect(row?.input_tokens).toBe(20 * inputs.length);
+            expect(row?.output_tokens).toBe(6 * inputs.length);
+        });
+    },
+);
 
 test.each([1, 15])("全文分析确认包含联网与后续综合，工具请求 %i 次，过低预算在分批前拒绝", async (count) => {
     let calls = 0, searches = 0;

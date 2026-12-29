@@ -54,6 +54,8 @@ interface Cursor {
     conversationId: string;
     leaf: string | null;
     side?: SideThread;
+    // Only a return to the active path may advance with an ordinary append.
+    intent?: "follow" | "fixed";
 }
 function olderThan(
     next: ConversationFullData["conversation"],
@@ -89,7 +91,11 @@ export function useConversationView({
     // the active branch independently of this later navigation.
     const accepts = useRef<Set<symbol> | null>(null);
     function selectPath(path: Cursor | undefined, activeId?: string | null) {
-        setView(!accepts.current?.size && !path?.side && path?.leaf === activeId ? undefined : path);
+        if (!path || path.side || path.leaf !== activeId) {
+            setView(path?.intent === "follow" ? { ...path, intent: "fixed" } : path);
+            return;
+        }
+        setView(accepts.current?.size ? { ...path, intent: "follow" } : undefined);
     }
     // A refresh may supersede the request, never the reader's navigation intent.
     const pending = useRef<{
@@ -205,7 +211,11 @@ export function useConversationView({
         }
         if (scroll && preferred?.leaf && thread.messages.some((m) => m.id === preferred.leaf) &&
             getActiveBranchMessages(thread.messages, preferred.leaf).some((m) => m.id === messageId)) {
-            selectPath(preferred, thread.conversation.activeLeafMessageId);
+            const activeId = thread.conversation.activeLeafMessageId;
+            if (preferred.intent === "follow" && !accepts.current?.size &&
+                getActiveBranchMessages(thread.messages, activeId).some((m) => m.id === preferred.leaf)) {
+                setView(undefined);
+            } else selectPath(preferred, activeId);
             setFocus({ messageId, block });
             return;
         }
@@ -330,16 +340,22 @@ export function useConversationView({
                 previous.conversation.branchRevision !== next.conversation.branchRevision &&
                 hasUnsent()
             ) {
-                preferred ??= {
+                preferred = {
                     conversationId: requested,
                     leaf: previous.conversation.activeLeafMessageId ?? null,
+                    intent: "fixed",
                 };
                 setView(preferred);
                 setNotice("其他窗口已更改续写位置。草稿仍在原分支，请选择继续位置。");
             }
             if (restore) restoreSide(restore, next);
-            else if (anchor) choose(next, anchor, !selectLeaf, preferred, block);
-            else if (options.afterTask) {
+            else if (anchor) {
+                if (preferred?.leaf === anchor && !next.messages.some((m) => m.id === anchor)) {
+                    setView(undefined);
+                    setFocus(undefined);
+                    onError("消息已不可用。");
+                } else choose(next, anchor, !selectLeaf, preferred, block);
+            } else if (options.afterTask) {
                 if (followed.current === requested) {
                     const result = followedLeaf.current;
                     if (
@@ -429,7 +445,7 @@ export function useConversationView({
         setNotice("");
         if (side) returnFromSide(side);
         else {
-            const path = id && active ? { conversationId: id, leaf: active } : undefined;
+            const path = id && active ? { conversationId: id, leaf: active, intent: "follow" as const } : undefined;
             setFocus(undefined);
             selectPath(path, active);
             if (path && data?.messages.some((m) => m.id === path.leaf && m.unloaded))
@@ -457,6 +473,13 @@ export function useConversationView({
                     : old,
             );
             if (intent !== navigation.current) {
+                // A confirmed switch turns the temporary return into a reading
+                // selection, including any window still being fetched for it.
+                const pin = (path?: Cursor): Cursor | undefined =>
+                    path?.intent === "follow" && path.leaf !== row.activeLeafMessageId
+                        ? { ...path, intent: "fixed" } : path;
+                setView(pin);
+                pending.current.path = pin(pending.current.path);
                 if (pending.current.anchor || pending.current.full || pending.current.restore)
                     pending.current.accepted = row;
                 return;
@@ -469,7 +492,11 @@ export function useConversationView({
             if (error instanceof ApiError && error.code === 409)
                 await refresh();
         } finally {
-            accepts.current?.delete(write);
+            if (accepts.current?.delete(write) && !accepts.current.size) {
+                const activeId = live.current?.conversation.activeLeafMessageId;
+                setView((path) => path?.intent === "follow" && path.leaf === activeId
+                    ? undefined : path);
+            }
         }
     }
     async function discard() {

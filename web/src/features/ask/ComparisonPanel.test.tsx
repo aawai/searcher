@@ -214,7 +214,8 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
                 if (status === 403) await render(false);
                 expect(ctx.document.body.textContent).toContain("第二条");
                 rejected = true;
-                rejection.resolve(new Response(null, { status }));
+                const reason = status === 404 ? "接收模型已停用" : "比较权限已撤销";
+                rejection.resolve(Response.json({ status: false, message: reason }, { status }));
                 await ctx.actFlush(async () => { await rejection.promise; });
                 expect(ctx.document.body.textContent).not.toContain("第二条");
                 reload.resolve(okEnvelopeResponse({
@@ -224,6 +225,7 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
                 await ctx.actFlush(async () => { await reload.promise; });
                 expect(ctx.document.body.textContent).toContain("第一条");
                 expect(ctx.document.body.textContent).not.toContain("第二条");
+                expect(ctx.mustQuery('[role="alert"]').textContent).toContain(reason);
                 await click(button("综合回答"));
                 expect(answer(1).getAttribute("aria-checked")).toBe("false");
                 await click(answer(1));
@@ -232,6 +234,7 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
                 rejected = false;
                 await click(button("开始综合回答"));
                 expect(writes[2].requestKey).not.toBe(writes[0].requestKey);
+                expect(ctx.document.body.textContent).not.toContain(reason);
             }),
     );
 });

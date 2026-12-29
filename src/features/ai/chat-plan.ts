@@ -972,7 +972,6 @@ export async function prepareChat(
         synthesisBaseTokens +
         roundTokens(backgroundMessage(contextText, batchCount ? analysisEnvelope : evidenceText)) +
         batchCount * batchOutput;
-    const estimatedTokens = synthesisTokens + batchInputTokens;
     if (
         largestBatch + batchOutput > capacityLimit ||
         synthesisTokens + reserved > capacityLimit
@@ -984,10 +983,14 @@ export async function prepareChat(
         problems.push("全文核对需要超过 100 次调用，请分次选择资料。");
     // Keep a separate allowance for outbound HTTP attempts (including redirects)
     // so a burst of tool calls cannot spend the final model round.
-    const toolRounds = search.channel === "gemini_native" ? 1 : 5;
+    const toolRounds = search.channel !== "none" && !toolDefinitions.length ? 1 : 5;
     const externalCalls = search.channel === "external" ? 6 : 0;
     const withTools = batchCount > 0 && (toolDefinitions.length > 0 || search.channel !== "none");
     const modelCalls = withTools ? toolRounds + 1 : 1;
+    // Follow-ups resend history and can include arbitrary tool results. The
+    // dispatch guard caps each input independently, including forced synthesis.
+    const estimatedTokens = batchInputTokens + synthesisTokens +
+        (modelCalls - 1) * Math.max(0, capacityLimit - reserved);
     const expectedCalls = batchCount + modelCalls + (withTools ? externalCalls : 0);
     const references = [...resolved.map((r) => r.entry), ...sourceEntries];
     const manifest: MessageContext = {

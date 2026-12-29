@@ -414,6 +414,7 @@ export class AiChatStreamOrchestrator {
             };
 
             try {
+                plan.manifest.estimatedTokens = 0;
                 let material = plan.evidenceText;
                 if (plan.evidence.batches.length) {
                     if (!task || !options?.step)
@@ -421,16 +422,14 @@ export class AiChatStreamOrchestrator {
                             "全文分析需要通过可恢复的任务执行。",
                             409,
                         );
-                    const analyzed = await analyzeBatches(
+                    material = await analyzeBatches(
                         plan,
                         apiKey,
                         this.#fetchFn,
                         task,
                         options.step,
+                        recordUsage,
                     );
-                    material = analyzed.text;
-                    totalInputTokens += analyzed.inputTokens;
-                    totalOutputTokens += analyzed.outputTokens;
                 }
                 const background = backgroundMessage(plan.contextText, material);
                 if (background.length)
@@ -471,12 +470,9 @@ export class AiChatStreamOrchestrator {
                             break;
                         }
                         const { reservedTokens, capacity } = plan.manifest;
-                        if (
-                            roundTokens(roundMessages) +
-                                (requestPayload.tools ? plan.toolTokens : 0) +
-                                reservedTokens >
-                            (capacity ?? 128000)
-                        ) {
+                        const roundInput = roundTokens(roundMessages) +
+                            (requestPayload.tools ? plan.toolTokens : 0);
+                        if (roundInput + reservedTokens > (capacity ?? 128000)) {
                             finalStatus = "failed";
                             failure =
                                 "本轮上下文和回答预留超出容量，请减少资料或更换模型。";
@@ -497,6 +493,7 @@ export class AiChatStreamOrchestrator {
                         }
                         const attempt = await task?.reserve();
                         if (attempt && task) await task.dispatch(attempt);
+                        plan.manifest.estimatedTokens += roundInput;
                         const stream: AsyncGenerator<
                             StreamEvent,
                             void,
@@ -582,16 +579,16 @@ export class AiChatStreamOrchestrator {
                         };
                         for await (const chunk of stream) {
                             if (
-                                task &&
-                                attempt &&
-                                (chunk.type === "done" ||
-                                    chunk.type === "tool_calls" ||
-                                    isProviderRejection(chunk))
+                                chunk.type === "done" ||
+                                chunk.type === "tool_calls" ||
+                                isProviderRejection(chunk)
                             ) {
-                                await task.settle(attempt, {
-                                    inputTokens: chunk.inputTokens,
-                                    outputTokens: chunk.outputTokens,
-                                });
+                                recordUsage(chunk);
+                                if (task && attempt)
+                                    await task.settle(attempt, {
+                                        inputTokens: chunk.inputTokens,
+                                        outputTokens: chunk.outputTokens,
+                                    });
                             }
                             if (signal?.aborted) {
                                 finalStatus = "interrupted";
@@ -677,7 +674,6 @@ export class AiChatStreamOrchestrator {
                                 chunk.toolCalls &&
                                 chunk.toolCalls.length > 0
                             ) {
-                                recordUsage(chunk);
                                 yield* appendSafeText(markupGuard.flush());
 
                                 const toolCallMessages: Array<{
@@ -901,7 +897,6 @@ export class AiChatStreamOrchestrator {
                                 break; // re-invoke next round
                             } else if (chunk.type === "done") {
                                 yield* appendSafeText(markupGuard.flush());
-                                recordUsage(chunk);
                                 if (outputIncomplete(chunk)) {
                                     finalStatus = "interrupted";
                                     failure =
