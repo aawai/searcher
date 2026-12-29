@@ -1,19 +1,19 @@
 {
   "version": 1,
   "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
-  "qmdVersion": "2.8.3",
+  "qmdVersion": "2.9.0",
   "models": {
     "embed": "hf:ggml-org/embeddinggemma-300M-GGUF/embeddinggemma-300M-Q8_0.gguf",
     "generate": "hf:tobil/qmd-query-expansion-1.7B-gguf/qmd-query-expansion-1.7B-q4_k_m.gguf",
     "rerank": "hf:ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf"
   },
-  "manifestHash": "3ab94833d91e4c901493830a944c188b7aaf9a7cdf6830902a9a907df6f56200",
-  "indexedAt": "2026-11-15T08:01:44.177Z",
+  "manifestHash": "7218b40f9b5bb1a0912fad3b4643c3a428af249ef587de8c3ca47bc61128f3d4",
+  "indexedAt": "2026-12-28T09:24:52.241Z",
   "status": {
-    "totalDocuments": 372,
+    "totalDocuments": 382,
     "canonicalDocuments": 77,
-    "evidenceDocuments": 295,
-    "needsEmbedding": 372,
+    "evidenceDocuments": 305,
+    "needsEmbedding": 382,
     "hasVectorIndex": false
   }
 }

@@ -1,5 +1,18 @@
 # Wiki Update Log
 
+## 2026-12-28
+
+- **observe**: {"relevance":"high","slug":"obs-2026-12-28-旁路由-openclash-代理-ipv6-流量所需配置与前提","title":"旁路由 OpenClash 代理 IPv6 流量所需配置与前提"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-28-ubuntu-26-04-ipv6-直连绕过代理导致-auth-openai-com-403","title":"Ubuntu 26.04 IPv6 直连绕过代理导致 auth.openai.com 403"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-28-公共-ui-评审修订版-13-项-阶段-0-4","title":"公共 UI 评审修订版：13 项、阶段 0～4"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-28-公共-ui-精修与交互可靠性独立方案","title":"公共 UI 精修与交互可靠性独立方案"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-28-四风格补查-非活动窗对比-ai-热区与焦点冲突","title":"四风格补查：非活动窗对比、AI 热区与焦点冲突"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-28-四风格补查-搜索聚焦遮挡窄屏顶栏和日期","title":"四风格补查：搜索聚焦遮挡窄屏顶栏和日期"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-28-四种视觉风格共享的窗口对比度-顶栏热区与风格分段越界","title":"四种视觉风格共享的窗口对比度、顶栏热区与风格分段越界"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-28-点阵像素-v6-本轮排除植物插画","title":"点阵像素 V6 本轮排除植物插画"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-28-点阵像素-v6-优化方案-待评审","title":"点阵像素 V6 优化方案（待评审）"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-28-视觉风格-像素-指点阵像素主题","title":"视觉风格「像素」指点阵像素主题"}
+
 ## 2026-11-15
 
 - **retro**: {"category":"workflow","slug":"wiki-discovery-duplicate-sources","title":"Wiki 来源发现需先核对既有 URL"}

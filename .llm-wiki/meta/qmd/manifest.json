@@ -2938,6 +2938,86 @@
       "role": "evidence",
       "type": "source"
     },
+    "documents/evidence/sources/obs-2026-12-28-ubuntu-26-04-ipv6-直连绕过代理导致-auth-openai-com-403.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-28-ubuntu-26-04-ipv6-直连绕过代理导致-auth-openai-com-403.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-28-ubuntu-26-04-ipv6-直连绕过代理导致-auth-openai-com-403",
+      "contentHash": "bf6304dbbc4cbb58c3b128201d4d534227a387b51be89b7ffd5b2198904ed5fc",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-28-公共-ui-精修与交互可靠性独立方案.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-28-公共-ui-精修与交互可靠性独立方案.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-28-公共-ui-精修与交互可靠性独立方案",
+      "contentHash": "8d28ce736b702e1f30e66f4ce494c4aa3bd83de018d7707850be849783ed7b83",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-28-公共-ui-评审修订版-13-项-阶段-0-4.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-28-公共-ui-评审修订版-13-项-阶段-0-4.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-28-公共-ui-评审修订版-13-项-阶段-0-4",
+      "contentHash": "b4ff099461a2d15991d535319b7bebd0de496d807216978617019cccd686084c",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-28-四种视觉风格共享的窗口对比度-顶栏热区与风格分段越界.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-28-四种视觉风格共享的窗口对比度-顶栏热区与风格分段越界.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-28-四种视觉风格共享的窗口对比度-顶栏热区与风格分段越界",
+      "contentHash": "0f1f357339ae844e3aad702fa42566b5d648f591a62d0ae757dd295d80469402",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-28-四风格补查-搜索聚焦遮挡窄屏顶栏和日期.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-28-四风格补查-搜索聚焦遮挡窄屏顶栏和日期.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-28-四风格补查-搜索聚焦遮挡窄屏顶栏和日期",
+      "contentHash": "8e40b9905de18f426aedad6c8892c6bb4706e389ea711c0fbfb7879d45eefa6f",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-28-四风格补查-非活动窗对比-ai-热区与焦点冲突.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-28-四风格补查-非活动窗对比-ai-热区与焦点冲突.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-28-四风格补查-非活动窗对比-ai-热区与焦点冲突",
+      "contentHash": "0090c4febaa3e7e61a4989cc77a0c8365d2051a6f2af13d0eae162f6ded2485c",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-28-旁路由-openclash-代理-ipv6-流量所需配置与前提.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-28-旁路由-openclash-代理-ipv6-流量所需配置与前提.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-28-旁路由-openclash-代理-ipv6-流量所需配置与前提",
+      "contentHash": "c648f05b901a49f43e8744f780eec24a7e5b1b375a46271d4ec060a9a016512a",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-28-点阵像素-v6-优化方案-待评审.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-28-点阵像素-v6-优化方案-待评审.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-28-点阵像素-v6-优化方案-待评审",
+      "contentHash": "992eaae624f0f9386b1cd4386cd3f4d03a06af48248ca66430b573606b10d8f7",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-28-点阵像素-v6-本轮排除植物插画.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-28-点阵像素-v6-本轮排除植物插画.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-28-点阵像素-v6-本轮排除植物插画",
+      "contentHash": "f7661335d62991745ba3c81fe5a1b8e054ebdf79df757b55e35ea2b35c298ee4",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-28-视觉风格-像素-指点阵像素主题.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-28-视觉风格-像素-指点阵像素主题.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-28-视觉风格-像素-指点阵像素主题",
+      "contentHash": "d489b907a54987561b903d97c9d4ce88ee1c51eba4a87baa5091bb36884e1d7d",
+      "role": "evidence",
+      "type": "source"
+    },
     "documents/evidence/sources/searcher-session-token-hash-is-not-salted.md": {
       "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/searcher-session-token-hash-is-not-salted.md",
       "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
