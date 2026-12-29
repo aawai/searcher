@@ -15,13 +15,12 @@ async function walkFiles(dir: string): Promise<string[]> {
 }
 import { checkE2eCopyDecoupling } from "./copy-decoupling.ts";
 
-// File paths live here once. Vitest file parallelism schedules files in order,
-// so every suite lists files longest-first (per-file JUnit time, jobs=4,
-// 2026-11-03): long files start early instead of extending the tail. Order
-// only schedules; it never changes coverage, and files share no state.
+// Business ownership is independent of CI partitions and Vitest's sequencer.
 export const suites = {
     workspace: [
         "desktop-windows-geometry",
+        "settings-keyboard-focus",
+        "settings-titlebar-contrast",
         "dock-layout-touch",
         "desktop-windows",
         "dock",
@@ -69,6 +68,7 @@ const documentsShardA = new Set<string>([
     "documents-library",
     "document-vertical-layout",
     "documents-attachments",
+    "documents-live-editing",
 ]);
 
 // Execution partitions, not new affected business domains.
@@ -79,18 +79,21 @@ export const documentPartitions = {
     ),
 } as const;
 
-// Workspace CI shards, balanced by per-file JUnit time.
-const workspaceShardB = new Set<string>([
+// Keep the long dock and window geometry files on different runners.
+const visualFiles = ["settings-keyboard-focus", "settings-titlebar-contrast"];
+const workspaceShardB = [
     "desktop-windows-geometry",
-    "desktop-windows",
+    "library-windows",
     "ai-window",
-]);
+    "apps-ordering",
+];
 
 export const workspacePartitions = {
     "workspace-a": suites.workspace.filter((name) =>
-        !workspaceShardB.has(name)
+        !workspaceShardB.includes(name) && !visualFiles.includes(name)
     ),
-    "workspace-b": suites.workspace.filter((name) => workspaceShardB.has(name)),
+    "workspace-b": suites.workspace.filter((name) => workspaceShardB.includes(name)),
+    visual: suites.workspace.filter((name) => visualFiles.includes(name)),
 } as const;
 
 const partitions: Record<string, readonly string[]> = {
@@ -103,6 +106,7 @@ export type Suite =
     | keyof typeof documentPartitions
     | keyof typeof workspacePartitions
     | "full"
+    | "functional"
     | "apps"
     | "layout";
 
@@ -112,17 +116,16 @@ export function isPartition(name: string): boolean {
 
 export function suiteFiles(suite: Suite): string[] {
     let names: readonly string[];
-    if (suite === "full") {
+    if (suite === "full" || suite === "functional") {
         const all = [...new Set(Object.values(suites).flat())];
-        names = all.toSorted((a, b) =>
-            FULL_FILE_WEIGHTS[b] - FULL_FILE_WEIGHTS[a]
-        );
+        names = suite === "full" ? all : all.filter((name) => !visualFiles.includes(name));
     } else if (suite === "apps") {
         names = suites.workspace.filter((name) =>
             /^(apps-|launcher$|home-launcher-)/.test(name)
         );
     } else if (suite === "layout") {
         names = suites.workspace.filter((name) =>
+            visualFiles.includes(name) ||
             /^(dock(-layout-touch)?|desktop-windows(-geometry)?|library-windows)$/
                 .test(name)
         );
@@ -135,46 +138,19 @@ export function suiteFiles(suite: Suite): string[] {
 }
 
 type DeclaredSuite = keyof typeof suites;
-type DeclaredFileName = (typeof suites)[DeclaredSuite][number];
 
-/** Per-file JUnit duration (seconds, jobs=4) used to order `full` longest-first. */
-export const FULL_FILE_WEIGHTS: Readonly<Record<DeclaredFileName, number>> = {
-    "ui-feedback": 57,
-    "ai-window": 51,
-    "navigation": 50,
-    "library-windows": 48,
-    "wallpaper": 45,
-    "dock-layout-touch": 43,
-    "inline-ai-answer": 41,
-    "omnibox-unified": 41,
-    "desktop-windows": 40,
-    "desktop-windows-geometry": 39,
-    "documents-tree": 34,
-    "dock": 33,
-    "documents-tree-dnd": 28,
-    "home-masthead-tasks": 27,
-    "documents-library": 28,
-    "documents-editor-lifecycle": 26,
-    "document-vertical-print": 22,
-    "document-vertical-layout": 31,
-    "documents-focus": 20,
-    "documents-attachments": 18,
-    "shortcuts-documents-ask": 18,
-    "shortcuts-search": 16,
-    "apps-ordering": 15,
-    "auth": 14,
-    "home-masthead-document": 12,
-    "ask-accessibility-retry": 11,
-    "documents-live-editing": 9,
-    "pwa": 9,
-    "settings-shortcuts": 7,
-    "share": 6,
-    "documents-lock": 6,
-    "bundle-loading": 6,
-    "home-masthead-order": 6,
-    "markdown-editor-loading": 5,
-    "guest-ai-auth": 4,
-};
+export function selectedFiles(
+    requested: readonly (Suite | "affected")[],
+    affected: readonly string[],
+): string[] {
+    const files = new Set<string>();
+    for (const suite of requested) {
+        for (const file of suite === "affected" ? affected : suiteFiles(suite)) {
+            files.add(file);
+        }
+    }
+    return [...files];
+}
 
 // Prefixes are repository-relative directories (trailing slash is significant).
 // Shared code/configuration deliberately has no narrow mapping: it selects full.
@@ -341,21 +317,12 @@ export function selectAffected(paths: readonly string[]): AffectedSelection {
     };
 }
 
-const FULL_EXECUTION_SHARDS: readonly Suite[] = [
-    "workspace-a",
-    "workspace-b",
-    "documents-a",
-    "documents-b",
-    "routing",
-    "supplemental",
-    "wallpaper",
-    "home-masthead",
-];
 
 /** Expands selected affected suites into balanced CI execution shards. */
 export function expandExecutionShards(selected: readonly Suite[]): Suite[] {
-    if (!selected.length) return [];
-    if (selected.includes("full")) return [...FULL_EXECUTION_SHARDS];
+    if (selected.includes("full")) {
+        return expandExecutionShards(Object.keys(suites) as DeclaredSuite[]);
+    }
     const shards: Suite[] = [];
     const seen = new Set<Suite>();
     const push = (suite: Suite) => {
@@ -368,6 +335,7 @@ export function expandExecutionShards(selected: readonly Suite[]): Suite[] {
         if (suite === "workspace") {
             push("workspace-a");
             push("workspace-b");
+            push("visual");
         } else if (suite === "documents") {
             push("documents-a");
             push("documents-b");
@@ -416,6 +384,11 @@ const DIRECT_CHROMIUM =
 export async function checkSuites(): Promise<void> {
     checkAffectedMappings();
     const declared = new Set(suiteFiles("full"));
+    const scheduled = expandExecutionShards(["full"]).flatMap(suiteFiles);
+    if (scheduled.length !== declared.size || new Set(scheduled).size !== declared.size ||
+        scheduled.some((file) => !declared.has(file))) {
+        throw new Error("CI shards must cover every E2E file exactly once");
+    }
     const actual = new Set<string>();
     const directChromium: string[] = [];
     for (const filePath of await walkFiles("web/e2e")) {

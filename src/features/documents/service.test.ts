@@ -114,7 +114,6 @@ test("DocumentsService - get & update: owner isolation, deleted reading, and opt
             service.update("user-1", doc.id, { version: 99, title: "Updated" }),
         DocumentConflictError,
     );
-    assertEquals(err instanceof DocumentConflictError, true);
     assertObjectMatch((err as DocumentConflictError).currentDocument, {
         version: 1,
         title: "User 1 Doc",

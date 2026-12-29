@@ -9,6 +9,10 @@ import {
     type Page,
 } from "playwright";
 
+declare global {
+    var e2eWorker: { browser?: Promise<Browser> } | undefined;
+}
+
 export type StorageState = Exclude<
     NonNullable<BrowserContextOptions["storageState"]>,
     string
@@ -91,14 +95,40 @@ export const chromium = {
 export const DEFAULT_LAUNCH_OPTIONS: LaunchOptions = {
     handleSIGTERM: false,
     headless: true,
-    args: ["--no-sandbox"],
+    // The contexts are short-lived. Keep Sparkplug, but don't compile hot
+    // functions in the background for a page that's about to be discarded.
+    args: ["--no-sandbox", "--js-flags=--max-opt=1"],
 };
 
-export function launchBrowser(options: LaunchOptions = {}): Promise<Browser> {
+export async function launchBrowser(
+    options: LaunchOptions = {},
+): Promise<Browser> {
     return chromium.launch({
         ...DEFAULT_LAUNCH_OPTIONS,
         ...options,
     });
+}
+
+export async function harnessBrowser(
+    cleanup: AsyncDisposableStack,
+    options: LaunchOptions = {},
+): Promise<Browser> {
+    const worker = globalThis.e2eWorker;
+    if (worker && Object.keys(options).length === 0) {
+        return worker.browser ??= launchBrowser();
+    }
+    const browser = await launchBrowser(options);
+    cleanup.defer(() => browser.close());
+    return browser;
+}
+
+/** Functional checks only: play a 110ms fade in about one 60Hz frame.
+ * Keep browser events, JS clocks and Playwright timeouts on real time. The
+ * rate is local to this target and resets when the session is detached. */
+export async function accelerateTransitions(page: Page) {
+    const session = await page.context().newCDPSession(page);
+    await session.send("Animation.setPlaybackRate", { playbackRate: 8 });
+    return session;
 }
 
 /** Waits for running CSS/Web animations (optionally scoped to `selector`) to finish. */
@@ -130,10 +160,8 @@ export async function settlePresentation(
     page: Page,
     target?: Locator,
 ): Promise<void> {
-    await page.evaluate(async () => {
-        await document.fonts.ready;
-    });
     await (target ?? page.locator("body")).evaluate(async (element) => {
+        await document.fonts.ready;
         const moving = (animation: Animation) =>
             Number.isFinite(animation.effect?.getComputedTiming().endTime) &&
             (animation.pending || animation.playState === "running");

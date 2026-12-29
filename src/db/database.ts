@@ -13,7 +13,7 @@ type PreparedStatement = ReturnType<DatabaseSync["prepare"]>;
 
 const STATEMENT_CACHE_LIMIT = 256;
 const READ_POOL_SIZE = 4;
-const WAL_INIT_PRAGMAS =
+export const WAL_INIT_PRAGMAS =
     "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-64000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=268435456; PRAGMA journal_size_limit=67108864;";
 const READ_INIT_PRAGMAS =
     "PRAGMA query_only=ON; PRAGMA cache_size=-64000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=268435456; PRAGMA busy_timeout=5000;";

@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { isPartition, type Suite, suites } from "./suites.ts";
 
 export const USAGE =
-    "Usage: node scripts/e2e/run.ts <suite|affected|check> [--serial|--parallel] [--no-fail-fast] [--skip-build] [--timeout <ms>] [affected only: --base <git-ref> --list]";
+    "Usage: node scripts/e2e/run.ts <suite[,suite...]|check> [--serial|--parallel] [--no-fail-fast] [--skip-build] [--timeout <ms>] [affected only: --base <git-ref> --list]";
 
 export type RunOptions =
     | { kind: "check" }
@@ -21,13 +21,30 @@ export type RunOptions =
 function isSuite(name: string): name is Suite {
     return Object.hasOwn(suites, name) ||
         isPartition(name) ||
-        ["full", "apps", "layout"].includes(name);
+        ["full", "functional", "apps", "layout"].includes(name);
 }
 
-/**
- * Defaults keep the merge gates: Workspace runs in parallel, full runs
- * serially and stops at the first failure. Flags only widen local triage.
- */
+/** Validate all names and let the strictest suite govern shared CLI flags. */
+export function parseSuiteRequest(args: readonly string[], envTimeout?: string) {
+    const [first = "", ...flags] = args;
+    const requested = [...new Set(first.split(","))];
+    if (requested.length === 1 && first === "check") {
+        return { options: parseRunOptions(args, envTimeout), requested: [] };
+    }
+    const names = requested.map((name) => {
+        if (name !== "affected" && !isSuite(name)) {
+            throw new Error(`Unknown suite: ${name}\n${USAGE}`);
+        }
+        return name;
+    });
+    const primary = names.find((name) => name === "affected") ??
+        names.find((name) => name === "full") ?? names[0];
+    return { options: parseRunOptions([primary, ...flags], envTimeout), requested: names };
+}
+const parallelSuites = new Set<Suite | "affected">([
+    "workspace", "functional", "visual", "full", "affected",
+]);
+
 export function parseRunOptions(
     args: readonly string[],
     /** `E2E_TIMEOUT_MS` from the environment; `--timeout` overrides it. */
@@ -128,7 +145,7 @@ export function parseRunOptions(
         kind: "run",
         suite,
         parallel: parsed.parallel ||
-            (!parsed.serial && suite === "workspace"),
+            (!parsed.serial && parallelSuites.has(suite)),
         failFast: (suite === "full" || suite === "affected") &&
             parsed["fail-fast"],
         skipBuild: parsed["skip-build"],

@@ -1,18 +1,17 @@
 import { assert } from "@std/assert";
 import type {
-    Browser,
     BrowserContext,
     Locator,
     Page,
     Request,
     Response,
 } from "playwright";
-import { launchBrowser, type RectBox } from "./browser.ts";
+import type { RectBox } from "./browser.ts";
 import {
     apiRequest,
+    openAuthenticatedPage,
+    openE2eHarness,
     type ProductionAppInstance,
-    registerUser,
-    startProductionApp,
 } from "./production-app.ts";
 
 export type Box = RectBox;
@@ -23,19 +22,6 @@ export interface CreateNoteInput {
     body: string;
     isHomeFixed?: boolean;
     homeSortOrder?: number;
-}
-
-/** Registers a fresh account and leaves the page on the home surface. */
-export async function registerHomeNoteUser(
-    page: Page,
-    origin: string,
-    username: string,
-): Promise<void> {
-    await registerUser(page, origin, {
-        username,
-        password: "Home-notes-285!",
-        waitForSelector: "main",
-    });
 }
 
 /** Creates a note through the API; the caller owns reloads. */
@@ -148,7 +134,6 @@ export function captureHomeOrderWrites(page: Page): {
 
 export interface HomeNotesFixture extends AsyncDisposable {
     app: ProductionAppInstance;
-    browser: Browser;
     context: BrowserContext;
     page: Page;
     close: () => Promise<void>;
@@ -162,32 +147,26 @@ export async function openHomeNotesFixture(
         hasTouch?: boolean;
     },
 ): Promise<HomeNotesFixture> {
-    const app = await startProductionApp();
-    const browser = await launchBrowser({
-        ignoreDefaultArgs: ["--hide-scrollbars"],
+    const harness = await openE2eHarness({
+        domOnly: true,
+        browser: { ignoreDefaultArgs: ["--hide-scrollbars"] },
     });
-    const context = await browser.newContext({
-        viewport: options.viewport,
-        colorScheme: options.colorScheme ?? "light",
-        hasTouch: options.hasTouch ?? false,
-    });
-    const page = await context.newPage();
-    await registerHomeNoteUser(
-        page,
-        app.origin,
-        `notes_${crypto.randomUUID().slice(0, 8)}`,
-    );
-    const close = async () => {
-        await context.close();
-        await browser.close();
-        await app.close();
-    };
-    return {
-        app,
-        browser,
-        context,
-        page,
-        close,
-        [Symbol.asyncDispose]: close,
-    };
+    try {
+        const session = await openAuthenticatedPage(harness, {
+            username: "home_notes",
+            plainAppearance: true,
+            contextOptions: { colorScheme: "light", ...options },
+        });
+        harness.cleanup.use(session);
+        return {
+            app: harness.app,
+            context: session.context,
+            page: session.page,
+            close: harness.close,
+            [Symbol.asyncDispose]: harness.close,
+        };
+    } catch (error) {
+        await harness.close();
+        throw error;
+    }
 }

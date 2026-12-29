@@ -8,12 +8,7 @@ import type {
     Locator,
     Page,
 } from "playwright";
-import { ACCENT_IDS, VISUAL_STYLE_IDS } from "../../src/shared/contracts.ts";
-import {
-    checkSelectedFocus,
-    checkWindowControls,
-    frameEdge,
-} from "./helpers/rendered-contrast.ts";
+import { checkWindowControls, frameEdge } from "./helpers/rendered-contrast.ts";
 import { settleAnimations } from "./helpers/browser.ts";
 import {
     dockItem,
@@ -44,14 +39,20 @@ test("desktop windows geometry contracts", async () => {
         opts?: {
             contextOptions?: BrowserContextOptions;
             withAiFixture?: boolean;
+            inspectGlass?: boolean;
         },
     ): Promise<T> => {
         await using session = await openAuthenticatedPage(harness, {
             username,
             path,
             withAiFixture: opts?.withAiFixture ?? false,
-            contextOptions: opts?.contextOptions ?? DESKTOP,
-            waitFor: path === "/" ? "main.home" : null,
+            plainAppearance: !opts?.inspectGlass,
+            contextOptions: { reducedMotion: "reduce", ...(opts?.contextOptions ?? DESKTOP) },
+            // A guest settings frame can paint before auth resolves. The
+            // authenticated desktop remounts it and adds the minimize action.
+            waitFor: path === "/"
+                ? "main.home"
+                : '[data-window-id="settings"] [data-window-action="minimize"]',
         });
         return await fn(session.page, session.context);
     };
@@ -437,75 +438,31 @@ test("desktop windows geometry contracts", async () => {
                             // Chromium's clipped screenshot bypasses the
                             // backdrop-filter blur pass on the layer below.
                             const viewportShot = await page.screenshot();
-                            const readMaxRedBleeds = (
-                                clips: Array<{
-                                    x: number;
-                                    y: number;
-                                    width: number;
-                                    height: number;
-                                }>,
-                            ) => page.evaluate(
-                                async ({ base64, clips }) => {
-                                    const bytes = Uint8Array.from(
-                                        atob(base64),
-                                        (c) => c.charCodeAt(0),
-                                    );
-                                    const image = await createImageBitmap(
-                                        new Blob([bytes], {
-                                            type: "image/png",
-                                        }),
-                                    );
-                                    const canvas = new OffscreenCanvas(
-                                        image.width,
-                                        image.height,
-                                    );
-                                    const ctx = canvas.getContext("2d")!;
-                                    ctx.drawImage(image, 0, 0);
-                                    const scale = image.width /
-                                        globalThis.innerWidth;
-                                    return clips.map((clip) => {
-                                        const data = ctx.getImageData(
-                                            Math.round(clip.x * scale),
-                                            Math.round(clip.y * scale),
-                                            Math.round(clip.width * scale),
-                                            Math.round(clip.height * scale),
-                                        ).data;
-                                        let maxDiff = -Infinity;
-                                        for (
-                                            let i = 0;
-                                            i < data.length;
-                                            i += 4
-                                        ) {
-                                            const diff = data[i] -
-                                                data[i + 2];
-                                            if (diff > maxDiff) {
-                                                maxDiff = diff;
-                                            }
-                                        }
-                                        return maxDiff;
-                                    });
-                                },
-                                {
-                                    base64: viewportShot.toString("base64"),
-                                    clips,
-                                },
-                            );
-
-                            const [rightRedBleed, leftRedBleed] =
-                                await readMaxRedBleeds([
-                                    {
-                                        x: Math.floor(titleBox.x + 280),
-                                        y: seamY - 3,
-                                        width: 120,
-                                        height: 6,
-                                    },
-                                    {
-                                        x: Math.floor(titleBox.x + 40),
-                                        y: seamY - 3,
-                                        width: 120,
-                                        height: 6,
-                                    },
-                                ]);
+                            // Decode once, locally. Sending the full DPR 1.5 PNG back to
+                            // the renderer via base64 needlessly duplicates the viewport.
+                            const image = sharp(viewportShot);
+                            const scale = (await image.metadata()).width / page.viewportSize()!.width;
+                            const left = Math.round(Math.floor(titleBox.x + 40) * scale);
+                            const right = Math.round(Math.floor(titleBox.x + 280) * scale);
+                            const width = Math.round(120 * scale);
+                            const { data, info } = await image.extract({
+                                left,
+                                top: Math.round((seamY - 3) * scale),
+                                width: right - left + width,
+                                height: Math.round(6 * scale),
+                            }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+                            const maxBleed = (start: number) => {
+                                let max = -Infinity;
+                                for (let y = 0; y < info.height; y++) {
+                                    for (let x = start; x < start + width; x++) {
+                                        const offset = (y * info.width + x) * info.channels;
+                                        max = Math.max(max, data[offset] - data[offset + 2]);
+                                    }
+                                }
+                                return max;
+                            };
+                            const rightRedBleed = maxBleed(right - left);
+                            const leftRedBleed = maxBleed(0);
                             assert(
                                 rightRedBleed < 35,
                                 `expected blurred continuous vibrancy across ${winId} right titlebar seam at 1.5x, got max(r - b) = ${rightRedBleed}`,
@@ -559,7 +516,7 @@ test("desktop windows geometry contracts", async () => {
                         }, probeId);
                     }
                 },
-                { contextOptions: { ...DESKTOP, deviceScaleFactor: 1.5 } },
+                { inspectGlass: true, contextOptions: { ...DESKTOP, deviceScaleFactor: 1.5 } },
             ),
     );
 
@@ -968,13 +925,15 @@ test("desktop windows geometry contracts", async () => {
                         await dockItem(page, "notes").click();
                         await choosePreset(page, notes, "left");
                         await page.mouse.move(1, 1);
-                        await checkWindowControls(notes, true);
-                        await checkWindowControls(apps, false);
+                        const cdp = await page.context().newCDPSession(page);
+                        await checkWindowControls(notes, true, cdp);
+                        await checkWindowControls(apps, false, cdp);
                         const activeEdge = await frameEdge(notes);
                         await dockItem(page, "apps").click();
                         await page.mouse.move(1, 1);
-                        await checkWindowControls(notes, false);
-                        await checkWindowControls(apps, true);
+                        await checkWindowControls(notes, false, cdp);
+                        await checkWindowControls(apps, true, cdp);
+                        await cdp.detach();
                         const inactiveEdge = await frameEdge(notes);
                         assert(
                             activeEdge.some(
@@ -1322,27 +1281,27 @@ test("desktop windows geometry contracts", async () => {
                     );
                     assertEquals(aiFsCheck.listHOverflow, false);
                     // P1 guard: transparent backdrop must stay transparent in both light and dark themes.
-                    const prevTheme = await page.evaluate(() =>
-                        document.documentElement.dataset.theme ?? ""
-                    );
-                    for (const theme of ["light", "dark"] as const) {
-                        const bg = await ai.evaluate((el, t) => {
-                            document.documentElement.dataset.theme = t;
-                            const backdrop = el.querySelector<HTMLElement>(
-                                ".window-drawer-backdrop",
-                            )!;
-                            return getComputedStyle(backdrop).backgroundColor;
-                        }, theme);
+                    const backgrounds = await ai.evaluate((el) => {
+                        const root = document.documentElement;
+                        const previous = root.dataset.theme;
+                        const backdrop = el.querySelector(".window-drawer-backdrop")!;
+                        try {
+                            return ["light", "dark"].map((theme) => {
+                                root.dataset.theme = theme;
+                                return [theme, getComputedStyle(backdrop).backgroundColor];
+                            });
+                        } finally {
+                            if (previous === undefined) delete root.dataset.theme;
+                            else root.dataset.theme = previous;
+                        }
+                    });
+                    for (const [theme, bg] of backgrounds) {
                         assertEquals(
                             bg,
                             "rgba(0, 0, 0, 0)",
                             `AI PC fullscreen backdrop must be transparent in ${theme} theme`,
                         );
                     }
-                    await page.evaluate((t) => {
-                        if (t) document.documentElement.dataset.theme = t;
-                        else delete document.documentElement.dataset.theme;
-                    }, prevTheme);
                     await page.keyboard.press("Escape");
                     await ai.locator("[data-ask-drawer]").waitFor({
                         state: "detached",
@@ -1489,125 +1448,7 @@ test("desktop windows geometry contracts", async () => {
                         }
                     }
                 },
-                { withAiFixture: true },
+                { withAiFixture: true, inspectGlass: true },
             ),
     );
 });
-
-test("selected settings navigation has an independent keyboard outline", async () => {
-    await using harness = await openE2eHarness();
-    await using session = await openAuthenticatedPage(harness, {
-        username: "settings_focus",
-        path: "/settings/appearance",
-        contextOptions: {
-            viewport: { width: 1280, height: 800 },
-            reducedMotion: "reduce",
-        },
-    });
-    const { page } = session;
-    for (const style of VISUAL_STYLE_IDS) {
-        await page.locator(`[data-visual-style-option="${style}"]`).click();
-        for (const theme of ["light", "dark"]) {
-            await page.locator(`[data-theme-option="${theme}"]`).click();
-            for (const accent of ACCENT_IDS) {
-                const swatch = page.locator(
-                    `.accent-swatch-color[data-accent="${accent}"]`,
-                );
-                await swatch.click();
-                await page
-                    .locator(
-                        `html[data-theme="${theme}"][data-accent="${accent}"]`,
-                    )
-                    .waitFor();
-                await checkSelectedFocus(
-                    page,
-                    `${style}/${theme}/${accent}/DPR1`,
-                );
-            }
-        }
-    }
-    await page.locator('.accent-swatch-color[data-accent="wallpaper"]').click();
-    await page.getByTestId("wallpaper-file-input").setInputFiles({
-        name: "teal.png",
-        mimeType: "image/png",
-        buffer: await sharp({
-            create: { width: 640, height: 360, channels: 3, background: "#147c78" },
-        }).png().toBuffer(),
-    });
-    await page.waitForFunction(() =>
-        Boolean(document.documentElement.style.getPropertyValue("--wallpaper-accent"))
-    );
-    await checkSelectedFocus(page, "wallpaper");
-    await page.locator("[data-high-contrast-toggle]").click();
-    await checkSelectedFocus(page, "high contrast");
-    await page.emulateMedia({ forcedColors: "active" });
-    await checkSelectedFocus(page, "forced colors");
-});
-
-for (const style of VISUAL_STYLE_IDS) {
-    test(`settings titlebar contrast: ${style} in both window roles and interaction states`, async () => {
-        await using harness = await openE2eHarness();
-        await using session = await openAuthenticatedPage(harness, {
-            username: "settings_ink",
-            path: "/settings/appearance",
-            contextOptions: {
-                viewport: { width: 1600, height: 900 },
-                reducedMotion: "reduce",
-            },
-        });
-        const { page } = session;
-        const settings = windowFrame(page, "settings");
-        await choosePreset(page, settings, "left");
-        await dockItem(page, "apps").click();
-        await choosePreset(page, windowFrame(page, "apps"), "right");
-        await dockItem(page, "settings").click();
-        const controls = settings.locator(".window-frame__actions button:visible");
-        const menu = settings.locator("[data-window-menu]");
-        await page.locator(`[data-visual-style-option="${style}"]`).click();
-        for (const theme of ["light", "dark"]) {
-            await page.locator(`[data-theme-option="${theme}"]`).click();
-            await page.mouse.move(1, 1);
-            await checkWindowControls(settings, true);
-            await settings.locator(".window-frame__titlebar").focus();
-            for (let i = 0; i < 8 && !(await isFocused(menu)); i++) {
-                await page.keyboard.press("Tab");
-            }
-            const buttons = await controls.all();
-            for (const button of buttons) {
-                assert(await button.evaluate((el) => el.matches(":focus-visible")));
-                await checkWindowControls(settings, true);
-                await page.keyboard.press("Tab");
-            }
-            await menu.click();
-            await page.getByRole("menu").waitFor();
-            await checkWindowControls(settings, true);
-            await page.keyboard.press("Escape");
-            await page.getByRole("menu").waitFor({ state: "hidden" });
-            for (const active of [true, false]) {
-                if (!active) {
-                    await dockItem(page, "apps").click();
-                    await page.mouse.move(1, 1);
-                    await checkWindowControls(settings, false);
-                }
-                for (const button of buttons) {
-                    await button.hover();
-                    await checkWindowControls(settings, active);
-                    // The menu opens on down; other non-dismiss actions activate
-                    // the background window on down rather than staying inactive.
-                    if (await button.getAttribute("data-window-menu") !== null ||
-                        (!active && await button.getAttribute("data-window-dismiss") === null)) continue;
-                    await page.mouse.down();
-                    try {
-                        assert(await button.evaluate((el) => el.matches(":active")));
-                        await checkWindowControls(settings, active);
-                    } finally {
-                        await page.mouse.move(1, 1);
-                        await page.mouse.up();
-                    }
-                }
-            }
-            await dockItem(page, "settings").click();
-            await settings.and(page.locator('[data-active="true"]')).waitFor();
-        }
-    });
-}

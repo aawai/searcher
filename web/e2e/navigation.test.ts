@@ -4,6 +4,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { eq } from "drizzle-orm";
 import type { BrowserContext, Locator, Page } from "playwright";
 import { users } from "../../src/db/schema.ts";
+import { accelerateTransitions } from "./helpers/browser.ts";
 import { userMenuTrigger } from "./helpers/dock.ts";
 import {
     authenticateContext,
@@ -127,10 +128,15 @@ async function assertNotFoundPage(
 // Run with deno task test:routing; the task builds the real production frontend.
 test("production navigation contracts", async () => {
     await using harness = await openE2eHarness({
+        domOnly: true,
         app: { tempPrefix: "searcher_navigation_" },
     });
     const { origin, app } = harness;
-    const { context, page } = await harness.newPage({ colorScheme: "light" });
+    const { context, page } = await harness.newPage({
+        colorScheme: "light",
+        reducedMotion: "reduce",
+    });
+    const initialTransitions = await accelerateTransitions(page);
     const username = "navigation_user";
     const password = "Navigation-test-password-28";
 
@@ -138,9 +144,17 @@ test("production navigation contracts", async () => {
         target.waitForURL(origin + path);
 
     async function visit(path: string, target: Page = page) {
-        const res = await target.goto(origin + path);
+        const res = await target.goto(origin + path, {
+            waitUntil: "domcontentloaded",
+        });
         assertEquals(res?.status(), 200, path);
         await target.locator("main:visible").last().waitFor();
+    }
+
+    async function assertHomeHeading(identity: "guest" | "user" | "admin") {
+        const main = page.locator("main.home");
+        await main.waitFor();
+        assertEquals(await headingsAt(main, 1), ["Searcher"], identity);
     }
 
     async function submitAuth(
@@ -160,6 +174,22 @@ test("production navigation contracts", async () => {
         await clickUserMenuItem(target, "logout");
         await target.locator('a[href^="/login"]').waitFor();
     }
+
+    const entries = async (target: Page) =>
+        await settingsNav(target).getByRole("link").evaluateAll((els) =>
+            els.map((el) =>
+                (el.getAttribute("aria-label") ?? el.textContent ?? "")
+                    .trim()
+            )
+        );
+    const withAccount = [
+        "账户",
+        "通用",
+        "外观",
+        "AI",
+        "数据",
+        "快捷键",
+    ];
 
     async function verifyAdminTabs(tabs: ReadonlyArray<[string, string]>) {
         for (const [path, label] of tabs) {
@@ -196,6 +226,27 @@ test("production navigation contracts", async () => {
                 assertEquals((await page.reload())?.status(), 200);
                 await page.getByRole("heading", { name: heading, exact: true })
                     .first().waitFor();
+                if (path === "/settings") {
+                    await settingsNav(page).waitFor();
+                    assertEquals(await entries(page), withAccount.slice(1));
+                }
+                if (path === "/settings/data") {
+                    await page.locator('[data-settings-status="guest"]')
+                        .waitFor();
+                    assertEquals(
+                        await page.locator('[data-settings-status="synced"]')
+                            .count(),
+                        0,
+                    );
+                    assertEquals(
+                        await page.locator('a[href="/design-lab"]').count(),
+                        0,
+                    );
+                    assertEquals(
+                        await page.locator("[data-portability-section]").count(),
+                        0,
+                    );
+                }
             }
 
             await visit("/");
@@ -243,19 +294,8 @@ test("production navigation contracts", async () => {
             await page.locator("main.home").waitFor();
 
             await page.reload();
-            await page.locator("main.home").waitFor();
+            await assertHomeHeading("guest");
             await waitForTheme(page, "light");
-        },
-    );
-
-    await runE2eStep(
-        "home page has a single sr-only h1 in main for guests",
-        async () => {
-            await visit("/");
-            assertEquals(
-                await headingsAt(page.locator("main.home"), 1),
-                ["Searcher"],
-            );
         },
     );
 
@@ -378,27 +418,8 @@ test("production navigation contracts", async () => {
     );
 
     await runE2eStep(
-        "settings data tab hides the Design Lab entry from guests and regular users",
+        "settings data tab hides the Design Lab entry from regular users",
         async () => {
-            await harness.withPage({}, async (guest) => {
-                await visit("/settings/data", guest);
-                await guest.locator('[data-settings-status="guest"]')
-                    .waitFor();
-                assertEquals(
-                    await guest.locator('[data-settings-status="synced"]')
-                        .count(),
-                    0,
-                );
-                assertEquals(
-                    await guest.locator('a[href="/design-lab"]').count(),
-                    0,
-                );
-                assertEquals(
-                    await guest.locator("[data-portability-section]").count(),
-                    0,
-                );
-            });
-
             await visit("/settings/data");
             await page.locator("[data-portability-section]").waitFor();
             await page.locator('a[href="/trash"]').first().waitFor();
@@ -419,22 +440,6 @@ test("production navigation contracts", async () => {
             const nav = settingsNav(page);
             const accountLink = link(nav, "账户");
             const accountHeading = heading1(page, "账户");
-            const entries = async (target: Page) =>
-                await settingsNav(target).getByRole("link").evaluateAll((els) =>
-                    els.map((el) =>
-                        (el.getAttribute("aria-label") ?? el.textContent ?? "")
-                            .trim()
-                    )
-                );
-            const withAccount = [
-                "账户",
-                "通用",
-                "外观",
-                "AI",
-                "数据",
-                "快捷键",
-            ];
-
             await visit("/account");
             await accountLink.waitFor();
             assertEquals(await entries(page), withAccount);
@@ -468,6 +473,7 @@ test("production navigation contracts", async () => {
             );
 
             await visit("/");
+            await assertHomeHeading("user");
             await clickUserMenuItem(page, "account");
             await at("/account");
             await accountHeading.waitFor();
@@ -495,9 +501,6 @@ test("production navigation contracts", async () => {
             }
 
             await harness.withPage({}, async (guest) => {
-                await visit("/settings", guest);
-                await settingsNav(guest).waitFor();
-                assertEquals(await entries(guest), withAccount.slice(1));
                 await visit("/account", guest);
                 await heading1(guest, "账户").waitFor();
                 await link(guest.locator("main"), "登录").waitFor();
@@ -509,6 +512,9 @@ test("production navigation contracts", async () => {
     await runE2eStep(
         "top-level navigations start a view transition; settings navigation stays in its shell",
         async () => {
+            // Only this step inspects view-transition counts and completion.
+            await initialTransitions.detach();
+            await page.emulateMedia({ reducedMotion: "no-preference" });
             await trackViewTransitions(context);
             const nav = settingsNav(page);
 
@@ -529,6 +535,12 @@ test("production navigation contracts", async () => {
                 "settings navigation",
             );
             await visit("/admin");
+            assertEquals(await headingsAt(page, 1), ["管理后台"]);
+            assertEquals(await headingsAt(page, 2), ["无权访问"]);
+            assertEquals(
+                await page.getByRole("heading", { level: 3 }).count(),
+                0,
+            );
             await openSettings(page);
             assertEquals(
                 await viewTransitions(page, 0),
@@ -583,19 +595,8 @@ test("production navigation contracts", async () => {
     await runE2eStep(
         "admin exact children, tab Back and AI Provider workspace entry",
         async () => {
-            await visit("/");
-            assertEquals(
-                await headingsAt(page.locator("main.home"), 1),
-                ["Searcher"],
-            );
-            await visit("/admin");
-            assertEquals(await headingsAt(page, 1), ["管理后台"]);
-            assertEquals(await headingsAt(page, 2), ["无权访问"]);
-            assertEquals(
-                await page.getByRole("heading", { level: 3 }).count(),
-                0,
-            );
-
+            await page.emulateMedia({ reducedMotion: "reduce" });
+            await accelerateTransitions(page);
             await app.store.run((db) =>
                 db.update(users).set({ role: "admin" }).where(
                     eq(users.username, username),
@@ -628,8 +629,37 @@ test("production navigation contracts", async () => {
                 "non-users admin tabs should not fetch /api/admin/users",
             );
             await verifyAdminTabs([["/admin/users", "用户"]]);
+            await runE2eStep(
+                "admin dialog keyboard close restores focus to its opener",
+                async () => {
+                    const opener = page.locator('[data-admin-user-action="reset"]')
+                        .first();
+                    const handle = await opener.elementHandle();
+                    assertEquals(handle !== null, true);
+                    await opener.click();
+                    const dialog = page.getByRole("dialog");
+                    await dialog.waitFor();
+                    try {
+                        await page.keyboard.press("Escape");
+                        await dialog.waitFor({ state: "hidden" });
+                        await page.waitForFunction(
+                            (el) => document.activeElement === el,
+                            handle,
+                        );
+                        assertEquals(
+                            await opener.evaluate((el) =>
+                                document.activeElement === el
+                            ),
+                            true,
+                        );
+                    } finally {
+                        await handle?.dispose();
+                    }
+                },
+            );
 
             await visit("/");
+            await assertHomeHeading("admin");
             await clickUserMenuItem(page, "admin");
             for (const label of ["用户", "设置", "审计", "备份"]) {
                 await link(adminNav(page), label).click();
@@ -652,36 +682,6 @@ test("production navigation contracts", async () => {
             await visit("/settings/data");
             await page.locator('a[href="/design-lab"]').click();
             await at("/design-lab");
-        },
-    );
-
-    await runE2eStep(
-        "admin dialog keyboard close restores focus to its opener",
-        async () => {
-            await visit("/admin/users");
-            const opener = page.locator('[data-admin-user-action="reset"]')
-                .first();
-            const handle = await opener.elementHandle();
-            assertEquals(handle !== null, true);
-            await opener.click();
-            const dialog = page.getByRole("dialog");
-            await dialog.waitFor();
-            try {
-                await page.keyboard.press("Escape");
-                await dialog.waitFor({ state: "hidden" });
-                await page.waitForFunction(
-                    (el) => document.activeElement === el,
-                    handle,
-                );
-                assertEquals(
-                    await opener.evaluate((el) =>
-                        document.activeElement === el
-                    ),
-                    true,
-                );
-            } finally {
-                await handle?.dispose();
-            }
         },
     );
 

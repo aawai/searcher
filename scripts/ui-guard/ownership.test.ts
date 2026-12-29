@@ -87,7 +87,6 @@ test("native-destructive-confirm: blocks confirm(), alert(), prompt() (and windo
         "web/src/features/demo/Demo.tsx",
         code,
     );
-    assertEquals(violations.length, 9);
     assertEquals(
         violations.map((v) => v.rule),
         Array(9).fill("native-destructive-confirm"),
@@ -132,7 +131,6 @@ test("native-form-control: blocks native checkbox/radio/range outside components
         "web/src/features/demo/Form.tsx",
         code,
     );
-    assertEquals(violations.length, 3);
     assertEquals(
         violations.map((v) => v.rule),
         ["native-form-control", "native-form-control", "native-form-control"],
@@ -270,7 +268,6 @@ test("accent-on-neutral-surface: enforces global and standard neutral surfaces w
     ];
 
     const violations = checkAccentOnNeutralSurface(cssFiles);
-    assertEquals(violations.length, 3);
     assertEquals(
         violations.map((v) => v.rule),
         [
@@ -429,7 +426,6 @@ test("design-system/themes/*.css: supports undefined-token merge, raw-mix allowl
     assertEquals(checkAccentRawMix(cssFiles), []);
 
     const neutralViolations = checkAccentOnNeutralSurface(cssFiles);
-    assertEquals(neutralViolations.length, 1);
     assertEquals(
         neutralViolations.map((v) => v.file),
         ["web/src/design-system/themes/retro.css"],

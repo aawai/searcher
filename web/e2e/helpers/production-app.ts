@@ -2,15 +2,14 @@ import { rm } from "node:fs/promises";
 import { assert } from "@std/assert";
 import { makeTempDir, startHttpServer } from "../../../src/internal/fs/runtime.ts";
 import type {
-    Browser,
     BrowserContext,
     BrowserContextOptions,
     LaunchOptions,
     Page,
 } from "playwright";
 import { createApp } from "../../../src/app.ts";
-import { DatabaseStore, openDatabase } from "../../../src/db/database.ts";
-import { migrateDatabase } from "../../../src/db/migrate.ts";
+import type { DatabaseStore } from "../../../src/db/database.ts";
+import { createMemoryTestStore } from "../../../src/testing/database.ts";
 import {
     AuthService,
     SESSION_COOKIE_NAME,
@@ -18,14 +17,15 @@ import {
 import { SystemSettingsStore } from "../../../src/features/system/settings-store.ts";
 import { WallpaperService } from "../../../src/features/wallpaper/service.ts";
 import { WebAppIconService } from "../../../src/features/webapp-icons/service.ts";
-import { users } from "../../../src/db/schema.ts";
+import { preferences, users } from "../../../src/db/schema.ts";
+import { initialTestPreferences } from "../../../src/testing/helpers.ts";
 import {
     aiConversations,
     aiMessages,
     aiModels,
     aiProviders,
 } from "../../../src/db/ai-schema.ts";
-import { launchBrowser, type StorageState } from "./browser.ts";
+import { accelerateTransitions, harnessBrowser, type StorageState } from "./browser.ts";
 
 export interface ProductionAppOptions {
     frontendPath?: string;
@@ -99,8 +99,7 @@ export async function startProductionApp(
     const tempDir = await makeTempDir({
         prefix: options.tempPrefix ?? "searcher_prod_app_",
     });
-    const store = openDatabase(":memory:");
-    await migrateDatabase(store);
+    const store = await createMemoryTestStore();
 
     const server = await startHttpServer(
         (request) => app.fetch(request),
@@ -148,104 +147,13 @@ export async function startProductionApp(
             const password = params.password ?? "Stability-pass-120!";
             const displayName = params.displayName ?? "Stability Tester";
 
-            const now = Date.now();
-            const userId = crypto.randomUUID();
-            const passwordHash = await auth.hashPassword(password);
-
-            const providerId = `prov_${crypto.randomUUID()}`;
-            const modelId = `model_${crypto.randomUUID()}`;
-            const conversationId = `conv_${crypto.randomUUID()}`;
-            const userMessageId = `msg_${crypto.randomUUID()}`;
-            const assistantMessageId = `msg_${crypto.randomUUID()}`;
-
-            await store.run(async (db) => {
-                await db.insert(users).values({
-                    id: userId,
-                    username,
-                    displayName,
-                    passwordHash,
-                    role: "user",
-                    disabled: false,
-                    mustChangePassword: false,
-                    authVersion: 1,
-                    createdAt: now,
-                    updatedAt: now,
-                });
-
-                await db.insert(aiProviders).values({
-                    id: providerId,
-                    ownerUserId: userId,
-                    scope: "user",
-                    name: "Mock Stable Provider",
-                    baseUrl: "https://example.com/v1",
-                    encryptedApiKey: "test_encrypted_key",
-                    createdAt: now,
-                    updatedAt: now,
-                });
-
-                await db.insert(aiModels).values({
-                    id: modelId,
-                    providerId,
-                    modelId: "mock-model-standard",
-                    displayName: "标准稳定模型",
-                    enabled: true,
-                    visibleToUsers: true,
-                    supportsText: true,
-                    supportsVision: false,
-                    supportsTools: true,
-                    supportsStreaming: true,
-                    isDefault: true,
-                    updatedAt: now,
-                });
-
-                await db.insert(aiConversations).values({
-                    id: conversationId,
-                    userId,
-                    title: "排版与代码块几何测试",
-                    historyEnabled: true,
-                    activeLeafMessageId: assistantMessageId,
-                    systemInstruction: null,
-                    createdAt: now,
-                    updatedAt: now,
-                });
-
-                await db.insert(aiMessages).values([
-                    {
-                        id: userMessageId,
-                        conversationId,
-                        parentMessageId: null,
-                        role: "user",
-                        content:
-                            "请输出包含标题、正文、列表、引用、行内代码、代码块和表格的完整排版测试。",
-                        providerId,
-                        modelId: "mock-model-standard",
-                        status: "complete",
-                        createdAt: now,
-                    },
-                    {
-                        id: assistantMessageId,
-                        conversationId,
-                        parentMessageId: userMessageId,
-                        role: "assistant",
-                        content: FIXTURE_MARKDOWN_CONTENT,
-                        providerId,
-                        modelId: "mock-model-standard",
-                        status: "complete",
-                        createdAt: now + 10,
-                    },
-                ]);
-            });
-
-            return {
-                userId,
+            const ai = newAiFixture();
+            const user = await insertFixtureUser(store, settings, {
                 username,
-                password,
-                providerId,
-                modelId,
-                conversationId,
-                userMessageId,
-                assistantMessageId,
-            };
+                displayName,
+                passwordHash: await auth.hashPassword(password),
+            }, ai);
+            return { ...ai, username, userId: user.id, password };
         },
     };
 }
@@ -374,6 +282,40 @@ export interface SeededSessionUser {
     username: string;
     displayName: string;
     role: "user" | "admin";
+    authVersion: number;
+}
+
+function newAiFixture() {
+    return {
+        providerId: `prov_${crypto.randomUUID()}`,
+        modelId: `model_${crypto.randomUUID()}`,
+        conversationId: `conv_${crypto.randomUUID()}`,
+        userMessageId: `msg_${crypto.randomUUID()}`,
+        assistantMessageId: `msg_${crypto.randomUUID()}`,
+    };
+}
+
+export async function seedAiSessionUser(
+    app: ProductionAppInstance,
+    username: string,
+    options?: { plainAppearance?: boolean },
+) {
+    const ai = newAiFixture();
+    const user = await insertFixtureUser(app.store, app.settings, {
+        username,
+        displayName: "Stability Tester",
+        plainAppearance: options?.plainAppearance,
+    }, ai);
+    return { ...user, ...ai };
+}
+
+interface SessionUserOptions {
+    username: string;
+    displayName?: string;
+    role?: "user" | "admin";
+    withAiFixture?: boolean;
+    /** Use supported low-effects preferences for non-visual workflows only. */
+    plainAppearance?: boolean;
 }
 
 /**
@@ -382,38 +324,56 @@ export interface SeededSessionUser {
  */
 export async function seedSessionUser(
     app: ProductionAppInstance,
-    params: {
-        username: string;
-        displayName?: string;
-        role?: "user" | "admin";
-        withAiFixture?: boolean;
-    },
+    params: SessionUserOptions,
+): Promise<SeededSessionUser> {
+    return await insertFixtureUser(
+        app.store,
+        app.settings,
+        params,
+        params.withAiFixture ? newAiFixture() : undefined,
+    );
+}
+
+async function insertFixtureUser(
+    store: DatabaseStore,
+    settings: SystemSettingsStore,
+    params: SessionUserOptions & { passwordHash?: string },
+    ai?: ReturnType<typeof newAiFixture>,
 ): Promise<SeededSessionUser> {
     const id = crypto.randomUUID();
     const displayName = params.displayName ?? params.username;
     const role = params.role ?? "user";
-    const now = Date.now();
+    // Finish the seeded turn before callers append messages, even in the same millisecond.
+    const now = Date.now() - (ai ? 2 : 0);
 
-    await app.store.run(async (db) => {
+    const authVersion = 1;
+    const defaults = initialTestPreferences(id, await settings.get());
+    await store.run(async (db) => {
         await db.insert(users).values({
             id,
             username: params.username,
             displayName,
-            passwordHash: "pbkdf2:v1:1:00:00",
+            passwordHash: params.passwordHash ?? "pbkdf2:v1:1:00:00",
             role,
             disabled: false,
             mustChangePassword: false,
-            authVersion: 1,
+            authVersion,
             createdAt: now,
             updatedAt: now,
         });
 
-        if (params.withAiFixture) {
-            const providerId = `prov_${crypto.randomUUID()}`;
-            const modelId = `model_${crypto.randomUUID()}`;
-            const conversationId = `conv_${crypto.randomUUID()}`;
-            const userMessageId = `msg_${crypto.randomUUID()}`;
-            const assistantMessageId = `msg_${crypto.randomUUID()}`;
+        await db.insert(preferences).values(params.plainAppearance
+            ? { ...defaults, botanicalScene: null, glassIntensity: "off" }
+            : defaults);
+
+        if (ai) {
+            const {
+                providerId,
+                modelId,
+                conversationId,
+                userMessageId,
+                assistantMessageId,
+            } = ai;
 
             await db.insert(aiProviders).values({
                 id: providerId,
@@ -474,13 +434,25 @@ export async function seedSessionUser(
                     providerId,
                     modelId: "mock-model-standard",
                     status: "complete",
-                    createdAt: now + 10,
+                    createdAt: now + 1,
                 },
             ]);
         }
     });
 
-    return { id, username: params.username, displayName, role };
+    return { id, username: params.username, displayName, role, authVersion };
+}
+
+/** Use an existing page when routes or CDP must be installed before navigation. */
+export async function visitWithSession(
+    page: Page,
+    app: ProductionAppInstance,
+    user: { id: string; authVersion?: number },
+    path = "/",
+) {
+    await authenticateContext(page.context(), app, user);
+    await page.goto(app.origin + path);
+    if (path === "/") await page.locator("main.home").waitFor();
 }
 
 /**
@@ -489,12 +461,8 @@ export async function seedSessionUser(
  */
 export async function openAuthenticatedPage(
     harness: E2eHarness,
-    params: {
-        username: string;
+    params: SessionUserOptions & {
         path?: string;
-        displayName?: string;
-        role?: "user" | "admin";
-        withAiFixture?: boolean;
         contextOptions?: BrowserContextOptions;
         waitFor?: string | null;
         beforeGoto?: (ctx: {
@@ -508,17 +476,17 @@ export async function openAuthenticatedPage(
     user: SeededSessionUser;
     [Symbol.asyncDispose]: () => Promise<void>;
 }> {
-    const user = await seedSessionUser(harness.app, {
-        username: params.username,
-        displayName: params.displayName,
-        role: params.role,
-        withAiFixture: params.withAiFixture,
-    });
-    const context = await harness.browser.newContext(params.contextOptions);
+    const user = await seedSessionUser(harness.app, params);
+    const context = await harness.newContext(params.plainAppearance
+        ? { reducedMotion: "reduce", ...params.contextOptions }
+        : params.contextOptions);
     try {
         await authenticateContext(context, harness.app, { id: user.id });
         await params.beforeGoto?.({ context, user });
-        const page = await context.newPage();
+        const page = await harness.pageIn(context);
+        if (params.plainAppearance && params.contextOptions?.reducedMotion !== "no-preference") {
+            await accelerateTransitions(page);
+        }
         const targetPath = params.path ?? "/";
         await page.goto(harness.origin + targetPath);
         if (typeof params.waitFor === "string") {
@@ -546,27 +514,34 @@ export async function authenticateContext(
     app: ProductionAppInstance,
     user: { id: string; authVersion?: number },
 ): Promise<string> {
-    const { token } = await app.auth.createSession(
-        user.id,
-        user.authVersion ?? 1,
-    );
-    await context.addCookies([{
+    const cookie = await sessionCookie(app, user);
+    await context.addCookies([cookie]);
+    return cookie.value;
+}
+
+async function sessionCookie(
+    app: ProductionAppInstance,
+    user: { id: string; authVersion?: number },
+): Promise<StorageState["cookies"][number]> {
+    const { token } = await app.auth.createSession(user.id, user.authVersion ?? 1);
+    return {
         name: SESSION_COOKIE_NAME,
         value: token,
-        domain: "127.0.0.1",
+        domain: new URL(app.origin).hostname,
         path: "/",
+        expires: -1,
         httpOnly: true,
+        secure: false,
         sameSite: "Lax",
-    }]);
-    return token;
+    };
 }
 
 export interface E2eHarness extends AsyncDisposable {
     readonly app: ProductionAppInstance;
-    readonly browser: Browser;
     readonly origin: string;
     readonly cleanup: AsyncDisposableStack;
     newContext(options?: BrowserContextOptions): Promise<BrowserContext>;
+    pageIn(context: BrowserContext): Promise<Page>;
     newPage(
         options?: BrowserContextOptions,
     ): Promise<{ context: BrowserContext; page: Page }>;
@@ -574,41 +549,60 @@ export interface E2eHarness extends AsyncDisposable {
         options: BrowserContextOptions,
         fn: (page: Page, context: BrowserContext) => Promise<T>,
     ): Promise<T>;
-    sessionOf(
-        user: { username: string; password: string },
-    ): Promise<StorageState>;
+    sessionOf(user: SeededSessionUser): Promise<StorageState>;
     close(): Promise<void>;
 }
 
 /**
  * Starts a production app and Chromium browser backed by an
  * `AsyncDisposableStack`, with helpers for tracked or scoped pages and
- * cached login `storageState`.
+ * cached cookie `storageState`.
  */
 export async function openE2eHarness(
     options: {
         app?: ProductionAppOptions;
         browser?: LaunchOptions;
+        /** DOM/input checks only. Never use for screenshots, print or pixel assertions. */
+        domOnly?: boolean;
     } = {},
 ): Promise<E2eHarness> {
-    const cleanup = new AsyncDisposableStack();
+    await using pending = new AsyncDisposableStack();
+    const browser = await harnessBrowser(pending, options.browser);
     const app = await startProductionApp(options.app);
-    cleanup.defer(() => app.close());
-    const browser = await launchBrowser(options.browser);
-    cleanup.defer(() => browser.close());
+    pending.defer(() => app.close());
     const sessions = new Map<string, StorageState>();
+    const domOnly = options.domOnly && !process.env.E2E_EVIDENCE_DIR && !process.env.PWDEBUG;
+    const contexts = new Map<BrowserContext, boolean>();
+    pending.defer(async () => {
+        await Promise.all(Array.from(contexts.keys(), (context) => context.close()));
+    });
+    const cleanup = pending.move();
 
     const newContext = async (
         contextOptions?: BrowserContextOptions,
     ): Promise<BrowserContext> => {
         const context = await browser.newContext(contextOptions);
-        cleanup.defer(() => context.close());
+        // Native touch scrolling requires the compositor's full hit-test surface.
+        const clipOutput = !!domOnly && !contextOptions?.hasTouch && !contextOptions?.isMobile &&
+            (contextOptions?.deviceScaleFactor ?? 1) === 1;
+        contexts.set(context, clipOutput);
+        context.once("close", () => contexts.delete(context));
         return context;
+    };
+
+    const pageIn = async (context: BrowserContext) => {
+        const page = await context.newPage();
+        if (contexts.get(context)) {
+            // Blink keeps its real CSS viewport. Resizing restores the output.
+            const cdp = await context.newCDPSession(page);
+            await cdp.send("Emulation.setVisibleSize", { width: 1, height: 1 });
+        }
+        return page;
     };
 
     const newPage = async (contextOptions?: BrowserContextOptions) => {
         const context = await newContext(contextOptions);
-        const page = await context.newPage();
+        const page = await pageIn(context);
         return { context, page };
     };
 
@@ -616,36 +610,31 @@ export async function openE2eHarness(
         contextOptions: BrowserContextOptions,
         fn: (page: Page, context: BrowserContext) => Promise<T>,
     ): Promise<T> => {
-        const context = await browser.newContext(contextOptions);
+        const context = await newContext(contextOptions);
         try {
-            const page = await context.newPage();
+            const page = await pageIn(context);
             return await fn(page, context);
         } finally {
             await context.close();
         }
     };
 
-    const sessionOf = async (
-        user: { username: string; password: string },
-    ): Promise<StorageState> => {
-        const known = sessions.get(user.username);
+    const sessionOf = async (user: SeededSessionUser): Promise<StorageState> => {
+        const known = sessions.get(user.id);
         if (known) return known;
-        return await withPage({}, async (page, context) => {
-            await loginAndVisit(page, app.origin, "/", user);
-            const state = await context.storageState();
-            sessions.set(user.username, state);
-            return state;
-        });
+        const state = { cookies: [await sessionCookie(app, user)], origins: [] };
+        sessions.set(user.id, state);
+        return state;
     };
 
     const close = () => cleanup.disposeAsync();
 
     return {
         app,
-        browser,
         origin: app.origin,
         cleanup,
         newContext,
+        pageIn,
         newPage,
         withPage,
         sessionOf,

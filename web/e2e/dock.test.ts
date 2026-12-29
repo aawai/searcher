@@ -71,9 +71,8 @@ function waitForAppUnpinned(page: Page, id: string) {
 }
 
 async function assertSystemVisible(page: Page, ids: readonly string[]) {
-    for (const id of ids) {
-        assertEquals(await dockItem(page, id).isVisible(), true);
-    }
+    const visible = await Promise.all(ids.map((id) => dockItem(page, id).isVisible()));
+    visible.forEach((shown, index) => assertEquals(shown, true, ids[index]));
 }
 
 async function assertAvatarMenu(
@@ -131,7 +130,7 @@ async function pinFromAppsLibrary(page: Page, appId: string) {
 }
 
 test("workspace dock contracts", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const { app, origin } = harness;
     const isHomeUrl = (url: URL) =>
         url.pathname === "/" && !url.searchParams.has("view");
@@ -242,6 +241,7 @@ test("workspace dock contracts", async () => {
         async () => {
             await using s = await openAuthenticatedPage(harness, {
                 username: "dock_nav_user",
+                plainAppearance: true,
                 contextOptions: DESKTOP_1280,
             });
             const { page } = s;
@@ -446,6 +446,7 @@ test("workspace dock contracts", async () => {
         async () => {
             await using s = await openAuthenticatedPage(harness, {
                 username: "normal_dock_user",
+                plainAppearance: true,
                 contextOptions: DESKTOP_1280,
             });
             const { page, user } = s;
@@ -498,6 +499,7 @@ test("workspace dock contracts", async () => {
             let appB!: { id: string; name: string };
             await using s = await openAuthenticatedPage(harness, {
                 username: "dock_pinning_user",
+                plainAppearance: true,
                 contextOptions: DESKTOP_1280,
                 beforeGoto: async ({ context }) => {
                     appA = await createWebApp(context, origin, {
@@ -647,14 +649,12 @@ test("workspace dock contracts", async () => {
                         ).click();
                     }
                     await closeDockSettings(page);
-                    for (const id of ["settings", "trash"]) {
-                        assertEquals(
-                            await dockNav(page).locator(
-                                `[data-dock-id="${id}"]`,
-                            ).count(),
-                            0,
-                        );
-                    }
+                    assertEquals(
+                        await dockNav(page).locator(
+                            '[data-dock-id="settings"], [data-dock-id="trash"]',
+                        ).count(),
+                        0,
+                    );
                     const restoreSection = await openDockManagement(page);
                     for (const id of ["settings", "trash"]) {
                         await restoreSection.locator(
@@ -831,6 +831,7 @@ test("workspace dock contracts", async () => {
         async () => {
             await using a = await openAuthenticatedPage(harness, {
                 username: "dock_multicontext_user",
+                plainAppearance: true,
                 contextOptions: DESKTOP_1280,
                 beforeGoto: async ({ context }) => {
                     const cloudApp = await createWebApp(context, origin, {
@@ -878,6 +879,7 @@ test("workspace dock contracts", async () => {
             let ephemeralApp!: { id: string; name: string };
             await using s = await openAuthenticatedPage(harness, {
                 username: "dock_trash_user",
+                plainAppearance: true,
                 contextOptions: DESKTOP_1280,
                 beforeGoto: async ({ context }) => {
                     ephemeralApp = await createWebApp(context, origin, {

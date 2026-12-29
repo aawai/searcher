@@ -91,7 +91,7 @@ test("search routes: history endpoints require auth and follow opt-in", async ()
     await withTestApp(async (ctx) => {
         assertEquals((await ctx.request("/api/search/history")).status, 401);
 
-        const { token } = await ctx.registerUser("search_tester");
+        const { token } = await ctx.seedUser("search_tester");
 
         // 1. Disabled by default -> returns null
         const disabled = await expectEnvelope<SearchHistoryItem | null>(
@@ -143,8 +143,8 @@ test("search routes: history endpoints require auth and follow opt-in", async ()
 
 test("search routes: deleting another user's history item returns 404 and keeps it", async () => {
     await withTestApp(async (ctx) => {
-        const alice = await ctx.registerUser("history_alice");
-        const bob = await ctx.registerUser("history_bob");
+        const alice = await ctx.seedUser("history_alice");
+        const bob = await ctx.seedUser("history_bob");
 
         await ctx.ok("/api/preferences", {
             method: "PATCH",
@@ -178,8 +178,8 @@ test("search routes: public suggestions resolve optional session user for histor
         globalThis.fetch = () =>
             Promise.resolve(Response.json(["py", ["python"]]));
         try {
-            const alice = await ctx.registerUser("suggest_alice");
-            const bob = await ctx.registerUser("suggest_bob");
+            const alice = await ctx.seedUser("suggest_alice");
+            const bob = await ctx.seedUser("suggest_bob");
 
             await ctx.ok("/api/preferences", {
                 method: "PATCH",

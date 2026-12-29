@@ -48,7 +48,7 @@ test("dock preferences: default preferences for guest and new user", async () =>
 
 test("dock preferences: systemOrder reordering and validation guards", async () => {
     await withTestApp(async (ctx) => {
-        const { token } = await ctx.registerUser("dock_order_user");
+        const { token } = await ctx.seedUser("dock_order_user");
 
         const reordered = [
             "ai",
@@ -184,8 +184,8 @@ test("dock preferences: legacy data is read lazily, rejects old snapshots, and r
 
 test("dock preferences: appIds pinning validation, isolation and privacy", async () => {
     await withTestApp(async (ctx) => {
-        const userA = await ctx.registerUser("user_a");
-        const userB = await ctx.registerUser("user_b");
+        const userA = await ctx.seedUser("user_a");
+        const userB = await ctx.seedUser("user_b");
         const app1 = await createWebApp(
             ctx,
             userA.token,
@@ -235,7 +235,7 @@ test("dock preferences: appIds pinning validation, isolation and privacy", async
 
 test("dock preferences: bookmark deletion clears pinned app; restore does not re-pin", async () => {
     await withTestApp(async (ctx) => {
-        const { token } = await ctx.registerUser("trash_dock_user");
+        const { token } = await ctx.seedUser("trash_dock_user");
         const webapp = await createWebApp(
             ctx,
             token,
@@ -281,7 +281,7 @@ test("dock preferences: bookmark deletion clears pinned app; restore does not re
 
 test("dock preferences: atomic rollback fault injection ensures webapp deletion rolls back if preferences unpin fails", async () => {
     await withTestApp(async (ctx) => {
-        const { token } = await ctx.registerUser("rollback_test_user");
+        const { token } = await ctx.seedUser("rollback_test_user");
         const webapp = await createWebApp(
             ctx,
             token,

@@ -29,7 +29,7 @@ const patchPrefs = (
 
 test("preferences: authenticated appearance sync is isolated and partial updates preserve fields", async () => {
     await withTestApp(async (ctx) => {
-        const first = await ctx.registerUser("appearance_a");
+        const first = await ctx.seedUser("appearance_a");
         assertObjectMatch(await getPrefs(ctx, first.token), {
             showHomeDate: true,
             showHomeTime: false,
@@ -39,7 +39,7 @@ test("preferences: authenticated appearance sync is isolated and partial updates
             visualStyle: "standard",
         });
 
-        const second = await ctx.registerUser("appearance_b");
+        const second = await ctx.seedUser("appearance_b");
         const fullPatch = {
             theme: "high-contrast-dark",
             accent: "violet",
@@ -148,7 +148,7 @@ test("preferences: authenticated appearance sync is isolated and partial updates
 
 test("preferences: invalid wallpaper and appearance values are rejected", async () => {
     await withTestApp(async (ctx) => {
-        const { token } = await ctx.registerUser("appearance_valid");
+        const { token } = await ctx.seedUser("appearance_valid");
         const invalidPatches: Array<Record<string, unknown>> = [
             { accent: "red" },
             {
@@ -242,7 +242,7 @@ test("preferences: first partial PATCH with accent-only seeds full canonical def
 
 test("preferences: subsequent partial updates preserve existing accent and presentation fields", async () => {
     await withTestApp(async (ctx) => {
-        const { token } = await ctx.registerUser("preserve_user");
+        const { token } = await ctx.seedUser("preserve_user");
         const init = await patchPrefs(ctx, token, {
             accent: "teal",
             wallpaperPresentations: {
@@ -313,7 +313,7 @@ test("preferences: legacy DB row with NULL wallpaper_presentations deterministic
 
 test("preferences: clear backgroundImage deactivates wallpaper but retains presentation record", async () => {
     await withTestApp(async (ctx) => {
-        const { token } = await ctx.registerUser("clear_test_user");
+        const { token } = await ctx.seedUser("clear_test_user");
         await patchPrefs(ctx, token, {
             backgroundImage: "https://example.com/to-clear.jpg",
             wallpaperPresentations: {
@@ -335,7 +335,7 @@ test("preferences: clear backgroundImage deactivates wallpaper but retains prese
 
 test("preferences: remote LRU enforces max 24 limit and keeps the current background", async () => {
     await withTestApp(async (ctx) => {
-        const { token } = await ctx.registerUser("lru_user");
+        const { token } = await ctx.seedUser("lru_user");
         const presentations: Record<string, unknown> = {};
         for (let i = 1; i <= 26; i++) {
             presentations[`https://example.com/bg-${i}.jpg`] = {
@@ -368,8 +368,8 @@ test("preferences: darkWallpaperMode and darkBackgroundImage sync, validate, and
     await withTempDir("pref-dark-wp-", async (tempDir) => {
         const wallpaper = new WallpaperService(tempDir);
         await withTestApp(async (ctx) => {
-            const alice = await ctx.registerUser("dark_pref_alice");
-            const bob = await ctx.registerUser("dark_pref_bob");
+            const alice = await ctx.seedUser("dark_pref_alice");
+            const bob = await ctx.seedUser("dark_pref_bob");
             const aliceUrl = `/api/wallpaper/${
                 (await wallpaper.saveWallpaper(alice.user.id, PNG_HEADER)).id
             }`;

@@ -14,7 +14,7 @@ import {
     aiModels,
     aiProviders,
 } from "../../db/ai-schema.ts";
-import { withTempDir } from "../../testing/helpers.ts";
+import { createTestStore, withTempDir } from "../../testing/helpers.ts";
 import { encryptApiKey } from "./crypto.ts";
 import {
     PNG_1X1_BYTES,
@@ -41,8 +41,7 @@ async function withLeaseFixture(
     }) => Promise<void>,
     clock: () => number = Date.now,
 ) {
-    const store = openDatabase(":memory:");
-    await migrateDatabase(store);
+    const store = await createTestStore();
     const now = clock();
     await store.run(async (db) => {
         await db.insert(users).values({
@@ -249,8 +248,7 @@ test("offline lease renewal warns and preserves the session after reconnection",
 
 test("shared ActiveStreamTracker protects an actively streaming temporary conversation from expiry and purges after completion", async () => {
     let now = 1_700_000_000_000;
-    const store = openDatabase(":memory:");
-    await migrateDatabase(store);
+    const store = await createTestStore();
     const encryptionKey = "test-encryption-key-for-lease-stream";
     const encryptedApiKey = await encryptApiKey("sk-test", encryptionKey);
 
@@ -513,8 +511,7 @@ test("temporary lease: acquire(id, initial) adopts initial while only pending, a
 
 test("streamChat: early gen.return() without abort marks interrupted, does not yield done, and releases ActiveStreamTracker", async () => {
     const now = 1_700_000_000_000;
-    const store = openDatabase(":memory:");
-    await migrateDatabase(store);
+    const store = await createTestStore();
     const encryptionKey = "test-encryption-key-early-return";
     const encryptedApiKey = await encryptApiKey("sk-test", encryptionKey);
 
@@ -632,8 +629,7 @@ test("streamChat: early gen.return() without abort marks interrupted, does not y
 
 test("streamChat: failure before meta cleans up newly created orphan conversation", async () => {
     const now = 1_700_000_000_000;
-    const store = openDatabase(":memory:");
-    await migrateDatabase(store);
+    const store = await createTestStore();
     const encryptionKey = "test-encryption-key-orphan-conv";
     const encryptedApiKey = await encryptApiKey("sk-test", encryptionKey);
 

@@ -18,10 +18,9 @@ function makeIconForm(bytes: Uint8Array, name = "test.png"): FormData {
 test("WebAppIcons routes: upload, fetch, and serve", async () => {
     await withTempDir("searcher-icon-route-test-", (tempDir) =>
         withTestApp(
-            async ({ request, ok, registerUser }) => {
-                const { token } = await registerUser("icontester", {
+            async ({ request, ok, seedUser }) => {
+                const { token } = await seedUser("icontester", {
                     displayName: "Icon Tester",
-                    password: "Password123!",
                 });
 
                 assertEquals(

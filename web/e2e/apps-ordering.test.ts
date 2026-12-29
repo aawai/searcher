@@ -8,22 +8,22 @@ import {
 } from "./helpers/app-library.ts";
 import { openApps } from "./helpers/library.ts";
 import {
-    loginAndVisit,
+    openAuthenticatedPage,
     openE2eHarness,
-    registerUser,
+    seedSessionUser,
+    visitWithSession,
 } from "./helpers/production-app.ts";
 
 test("apps concurrent optimistic sorting converges to confirmed server order #141", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const { origin } = harness;
-    const { page } = await harness.newPage({
-        viewport: { width: 1440, height: 900 },
-    });
-    await registerUser(page, origin, {
+    await using account = await openAuthenticatedPage(harness, {
+        plainAppearance: true,
         username: "apps_ordering",
         displayName: "Ordering tester",
-        password: "Apps-ordering-password-141!",
+        contextOptions: { viewport: { width: 1440, height: 900 } },
     });
+    const { page } = account;
     for (let index = 0; index < 3; index++) {
         const res = await page.request.post(`${origin}/api/webapps`, {
             headers: { Origin: origin },
@@ -110,13 +110,13 @@ test("apps concurrent optimistic sorting converges to confirmed server order #14
 });
 
 test("app menu ordering persists in the apps window and in folders", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const { app, origin } = harness;
 
     for (const touch of [false, true]) {
-        const credentials = await app.seedAskFixtureUser({
+        const user = await seedSessionUser(app, {
+            plainAppearance: true,
             username: touch ? "menu_order_touch" : "menu_order_mouse",
-            password: "Menu-order-password-394!",
         });
         await harness.withPage(
             {
@@ -126,7 +126,7 @@ test("app menu ordering persists in the apps window and in folders", async () =>
                 reducedMotion: "reduce",
             },
             async (page, context) => {
-                await loginAndVisit(page, origin, "/", credentials);
+                await visitWithSession(page, app, user);
                 const post = async (
                     path: string,
                     data: unknown,

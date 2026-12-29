@@ -13,7 +13,11 @@ import {
     scopedEnv,
     startFakeAiProvider,
 } from "./helpers/fake-ai.ts";
-import { openE2eHarness } from "./helpers/production-app.ts";
+import {
+    openE2eHarness,
+    seedAiSessionUser,
+    type SeededSessionUser,
+} from "./helpers/production-app.ts";
 
 const QUESTION = "我的路线图是什么";
 const NOTE_TITLE = "产品路线图";
@@ -139,8 +143,7 @@ async function assertNoTopBarOrEngineAi(page: Page) {
     await page.keyboard.press("Escape");
 }
 
-async function assertNoAiEntry(page: Page, origin: string) {
-    await openHome(page, origin);
+async function assertNoAiEntry(page: Page) {
     await assertNoTopBarOrEngineAi(page);
     const search = searchBox(page);
     await search.fill("灵感");
@@ -213,49 +216,46 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
     const evidence = await createEvidenceDirectory("inline-ai-answer");
 
     async function seedUser(name: string, withFakeModel: boolean) {
-        const user = await harness.app.seedAskFixtureUser({
-            username: name,
-            password: `${name}-Password-237!`,
-        });
+        const user = await seedAiSessionUser(harness.app, name);
         await harness.app.store.run((db) =>
             db.update(aiModels).set({ enabled: false }).where(
                 eq(aiModels.providerId, user.providerId),
             ).run()
         );
         if (!withFakeModel) return user;
-        await harness.withPage(
-            { storageState: await harness.sessionOf(user) },
-            async (page) => {
-                const post = async (path: string, data: unknown) => {
-                    const res = await page.request.post(origin + path, {
-                        headers: { Origin: origin },
-                        data,
-                    });
-                    assert(res.ok(), await res.text());
-                    return (await res.json()).data;
-                };
-                const provider = await post("/api/ai/providers", {
-                    name: "Fake provider",
-                    baseUrl: `${fake.origin}/v1`,
-                    apiKey: "sk-fake",
-                    scope: "user",
+        const setup = await harness.newContext({ storageState: await harness.sessionOf(user) });
+        try {
+            const post = async (path: string, data: unknown) => {
+                const res = await setup.request.post(origin + path, {
+                    headers: { Origin: origin },
+                    data,
                 });
-                await harness.app.store.run((db) =>
-                    db.update(aiModels).set({ supportsTools: true }).where(
-                        eq(aiModels.providerId, provider.id),
-                    ).run()
-                );
-                await post("/api/documents", {
-                    title: NOTE_TITLE,
-                    body: "路线图：先做搜索框，再做 AI 回答",
-                });
-            },
-        );
+                if (!res.ok()) throw new Error(await res.text());
+                return (await res.json()).data;
+            };
+            const provider = await post("/api/ai/providers", {
+                name: "Fake provider",
+                baseUrl: `${fake.origin}/v1`,
+                apiKey: "sk-fake",
+                scope: "user",
+            });
+            await harness.app.store.run((db) =>
+                db.update(aiModels).set({ supportsTools: true }).where(
+                    eq(aiModels.providerId, provider.id),
+                ).run()
+            );
+            await post("/api/documents", {
+                title: NOTE_TITLE,
+                body: "路线图：先做搜索框，再做 AI 回答",
+            });
+        } finally {
+            await setup.close();
+        }
         return user;
     }
 
     async function withHomePage<T>(
-        user: { username: string; password: string } | null,
+        user: SeededSessionUser | null,
         options: {
             viewport?: { width: number; height: number };
             reducedMotion?: "reduce" | "no-preference";
@@ -294,7 +294,7 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
             await withHomePage(
                 user,
                 {},
-                (page) => assertNoAiEntry(page, origin),
+                assertNoAiEntry,
             );
         });
     }
@@ -310,7 +310,6 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
             await runE2eStep(
                 "home reaches AI from the user menu and commands, not the top bar or engine menu",
                 async () => {
-                    await openHome(page, origin);
                     await assertNoTopBarOrEngineAi(page);
                     // Keyboard only: the dock leads to the AI workspace.
                     const aiButton = dockItem(page, "ai");
@@ -397,7 +396,7 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
             await runE2eStep(
                 "Escape while streaming closes the card and aborts the request",
                 async () => {
-                    await openHome(page, origin);
+                    await searchBox(page).clear();
                     const release = fake.hold();
                     try {
                         await askWithAltEnter(page);
@@ -453,7 +452,7 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
             await runE2eStep(
                 "Escape closes the suggestion list, then a menu, before the card",
                 async () => {
-                    await openHome(page, origin);
+                    await searchBox(page).clear();
                     const release = fake.hold();
                     try {
                         await askWithAltEnter(page);

@@ -194,11 +194,7 @@ test("#147: production page layout, paper settings and responsive matrix", async
         scrollBox.x + scrollBox.width / 2,
         scrollBox.y + scrollBox.height / 2,
     );
-    const pagePitch = await page.evaluate(() => {
-        const sheets = document.querySelectorAll(".pagination-sheet");
-        return sheets[1].getBoundingClientRect().top -
-            sheets[0].getBoundingClientRect().top;
-    });
+    const pagePitch = initialGeo.sheets[1].y - initialGeo.sheets[0].y;
 
     await page.mouse.wheel(0, pagePitch);
     await waitForParagraphInScrollView(page, "SECONDPAGEGLYPH147").catch(
@@ -324,7 +320,7 @@ test("#147: production page layout, paper settings and responsive matrix", async
     await page.keyboard.press("End");
     await page.keyboard.insertText(" LAYOUTHISTORY147");
     await flushEditorSave(page);
-    await waitDoc((d) => d.body.includes("LAYOUTHISTORY147"));
+    const settingsBaseline = await waitDoc((d) => d.body.includes("LAYOUTHISTORY147"));
     await win.locator('.document-save-status[data-status="saved"]')
         .waitFor({ state: "attached" });
     await stableLayout(page);
@@ -336,10 +332,6 @@ test("#147: production page layout, paper settings and responsive matrix", async
         `expected non-empty selection before settings: ${
             JSON.stringify(selectionBeforeSettings)
         }`,
-    );
-    const settingsBaseline = await apiRequest<DocumentDto>(
-        page,
-        `/api/documents/${doc.id}`,
     );
     const contentPatchCountBeforeSettings = contentPatches.length;
 
@@ -455,7 +447,7 @@ test("#147: production page layout, paper settings and responsive matrix", async
         ["letter", "landscape"],
     ];
 
-    const matrixContext = await harness.browser.newContext({
+    const matrixContext = await harness.newContext({
         viewport: responsiveViewports[0],
         reducedMotion: "reduce",
         storageState: { cookies: await context.cookies(), origins: [] },
@@ -471,11 +463,15 @@ test("#147: production page layout, paper settings and responsive matrix", async
 
         for (let i = 0; i < paperMatrix.length; i++) {
             const [size, orientation] = paperMatrix[i];
-            await setPaper(size, orientation);
+            // Reset the independent responsive host while changing the paper.
+            // Reload only after the settings have persisted.
+            await Promise.all([
+                setPaper(size, orientation),
+                i > 0 && matrixPage.setViewportSize(responsiveViewports[0]),
+            ]);
             const expectedDims = physicalPaperDimensions(size, orientation);
 
             if (i > 0) {
-                await matrixPage.setViewportSize(responsiveViewports[0]);
                 await matrixPage.reload();
                 if (
                     new URL(matrixPage.url()).searchParams.get("doc") === doc.id
@@ -492,7 +488,9 @@ test("#147: production page layout, paper settings and responsive matrix", async
             }
 
             for (const viewport of responsiveViewports) {
-                await matrixPage.setViewportSize(viewport);
+                if (viewport !== responsiveViewports[0]) {
+                    await matrixPage.setViewportSize(viewport);
+                }
                 await waitForViewportAndPaper(
                     matrixPage,
                     viewport.width,
@@ -500,7 +498,11 @@ test("#147: production page layout, paper settings and responsive matrix", async
                     3,
                 );
                 await stableLayout(matrixPage);
-                const geo = await measurePageMode(matrixPage, true);
+                const [geo, glyphs, editorCount] = await Promise.all([
+                    measurePageMode(matrixPage, true),
+                    captureGlyphGeometry(matrixPage, THREE_PAGE_MARKERS, true),
+                    matrixPage.locator(".ProseMirror").count(),
+                ]);
                 const typography = geo.typography!;
                 const label = `${viewport.width}px ${size} ${orientation}`;
                 assert(
@@ -521,13 +523,7 @@ test("#147: production page layout, paper settings and responsive matrix", async
                     expectedDims,
                     scale: geo.scale,
                 });
-                assertInsidePaper(
-                    await captureGlyphGeometry(
-                        matrixPage,
-                        THREE_PAGE_MARKERS,
-                        true,
-                    ),
-                );
+                assertInsidePaper(glyphs);
                 assertEquals(typography.fontToken, initialTypography.fontToken);
                 assertEquals(typography.fontSize, initialTypography.fontSize);
                 const expectedGlyphHeight = initialTypography.glyphHeight *
@@ -538,7 +534,7 @@ test("#147: production page layout, paper settings and responsive matrix", async
                     `${label} changes glyph geometry only by page zoom`,
                 );
                 assertEquals(
-                    await matrixPage.locator(".ProseMirror").count(),
+                    editorCount,
                     1,
                     `${label} uses one rich editor in its actual responsive Host`,
                 );
@@ -585,6 +581,7 @@ test("Documents continuous layout: scrolled long document keeps block handle act
     let docId = "";
     await using session = await openAuthenticatedPage(harness, {
         username: "continuous_handle_user",
+        plainAppearance: true,
         displayName: "Continuous handle user",
         contextOptions: {
             viewport: { width: 1440, height: 900 },

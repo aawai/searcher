@@ -9,7 +9,7 @@ import { ensureSidebarOpen, openNoteRows } from "./helpers/library.ts";
 import {
     apiRequest,
     type E2eHarness,
-    loginAndVisit,
+    openAuthenticatedPage,
     openE2eHarness,
 } from "./helpers/production-app.ts";
 
@@ -50,11 +50,12 @@ async function openUser(
     path: string,
     options: BrowserContextOptions = DESKTOP,
 ) {
-    const context = await harness.browser.newContext(options);
-    const page = await context.newPage();
-    const user = await harness.app.seedAskFixtureUser({ username });
-    await loginAndVisit(page, harness.origin, path, user);
-    return { context, page, [Symbol.asyncDispose]: () => context.close() };
+    return await openAuthenticatedPage(harness, {
+        username,
+        plainAppearance: true,
+        path,
+        contextOptions: options,
+    });
 }
 
 test("添加应用打开方式：触屏可滚动至完整选项并单独选择", async () => {
@@ -72,10 +73,10 @@ test("添加应用打开方式：触屏可滚动至完整选项并单独选择",
     await assertNoHorizontalOverflow(page, "long app form");
     const choices = page.getByRole("dialog").getByRole("radiogroup");
     await choices.scrollIntoViewIfNeeded();
-    await settlePresentation(page);
-    const options = choices.getByRole("radio");
-    assertEquals(await options.count(), 3);
-    for (const option of await options.all()) {
+    await settlePresentation(page, choices);
+    const options = await choices.getByRole("radio").all();
+    assertEquals(options.length, 3);
+    for (const option of options) {
         const width = await option.evaluate((button) => {
             const range = document.createRange();
             range.selectNodeContents(button);
@@ -88,13 +89,13 @@ test("添加应用打开方式：触屏可滚动至完整选项并单独选择",
         assert(width > 0);
         await assertTouchSlot(option, width);
         await option.tap();
-        await settlePresentation(page);
+        await settlePresentation(page, choices);
         assertEquals(await option.getAttribute("aria-checked"), "true");
     }
 });
 
 test("library windows contracts", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const { origin } = harness;
 
     await runE2eStep(
@@ -321,16 +322,15 @@ test("library windows contracts", async () => {
                 ),
                 "transparent",
             );
-            const titlebarBox = await frame.locator(".window-frame__titlebar")
-                .boundingBox();
-            const drawerBox = await frame.locator("[data-notes-drawer]")
-                .boundingBox();
-            assert(titlebarBox && drawerBox);
+            const { drawerTop, titlebarBottom } = await frame.evaluate((el) => ({
+                drawerTop: el.querySelector("[data-notes-drawer]")!
+                    .getBoundingClientRect().top,
+                titlebarBottom: el.querySelector(".window-frame__titlebar")!
+                    .getBoundingClientRect().bottom,
+            }));
             assert(
-                drawerBox.y >= titlebarBox.y + titlebarBox.height - 1,
-                `notes drawer top ${drawerBox.y} must clear titlebar bottom ${
-                    titlebarBox.y + titlebarBox.height
-                }`,
+                drawerTop >= titlebarBottom - 1,
+                `notes drawer top ${drawerTop} must clear titlebar bottom ${titlebarBottom}`,
             );
             const firstNote = frame.locator('[data-notes-drawer] [role="treeitem"]')
                 .first();

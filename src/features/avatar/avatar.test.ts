@@ -23,10 +23,9 @@ import {
 import {
     cookieHeader,
     expectOk,
-    extractCookie,
+    seedTestSession,
     SVG_SAMPLE,
     TEST_ORIGIN,
-    TEST_PASSWORD,
     type TestAppContext,
     type TestRequestOptions,
     withTempDir,
@@ -103,7 +102,7 @@ async function sampleCenterPixel(bytes: Uint8Array) {
 
 test("Avatar: upload preserves original, crops selected region to 256x256 WebP, recrops, and removes", async () => {
     await withAvatarApp(async (ctx) => {
-        const { token } = await ctx.registerUser("avataruser1");
+        const { token } = await ctx.seedUser("avataruser1");
         const pngBytes = await makeTwoTonePng();
 
         // 1. Upload cropping the left half (red)
@@ -189,8 +188,8 @@ test("Avatar: upload preserves original, crops selected region to 256x256 WebP, 
 
 test("Avatar: EXIF orientation is normalized and cross-user/invalid requests are rejected", async () => {
     await withAvatarApp(async (ctx) => {
-        const userA = await ctx.registerUser("avatar_owner");
-        const userB = await ctx.registerUser("avatar_other");
+        const userA = await ctx.seedUser("avatar_owner");
+        const userB = await ctx.seedUser("avatar_other");
 
         // 200x100 JPEG with EXIF Orientation 6 (90° CW -> oriented 100x200)
         const jpegWithExif = new Uint8Array(
@@ -257,7 +256,7 @@ async function withDiskAvatarApp<T>(
         avatarAssets: AvatarAssetStore;
         request: (path: string, opts?: TestRequestOptions) => Promise<Response>;
         ok: <R>(path: string, opts?: TestRequestOptions) => Promise<R>;
-        registerUser: (
+        seedUser: (
             username: string,
         ) => Promise<{ user: UserDto; token: string }>;
     }) => Promise<T>,
@@ -311,20 +310,6 @@ async function withDiskAvatarApp<T>(
         };
         const ok = async <R>(path: string, opts?: TestRequestOptions) =>
             await expectOk<R>(await request(path, opts));
-        const registerUser = async (username: string) => {
-            const res = await request("/api/auth/register", {
-                method: "POST",
-                body: {
-                    username,
-                    displayName: `${username} Display`,
-                    password: TEST_PASSWORD,
-                },
-            });
-            const data = await expectOk<{ user: UserDto }>(res);
-            const token = extractCookie(res);
-            assert(token, "Missing session cookie after register");
-            return { user: data.user, token };
-        };
         try {
             return await fn({
                 store,
@@ -332,7 +317,7 @@ async function withDiskAvatarApp<T>(
                 avatarAssets,
                 request,
                 ok,
-                registerUser,
+                seedUser: (username) => seedTestSession(store, auth, username),
             });
         } finally {
             await store.close();
@@ -350,8 +335,8 @@ test("Avatar: disk offload stores raw bytes with null inline columns, supports 3
             return await origReadBytes(ref);
         };
 
-        const userA = await ctx.registerUser("disk_avatar_a");
-        const userB = await ctx.registerUser("disk_avatar_b");
+        const userA = await ctx.seedUser("disk_avatar_a");
+        const userB = await ctx.seedUser("disk_avatar_b");
         const pngBytes = await makeTwoTonePng();
         const expectedOrigSha = await computeSha256Hex(pngBytes);
 
@@ -492,7 +477,7 @@ test("Avatar: legacy inline BLOB fallback serves 200/304 and migrates to disk on
         );
         const legacyId = crypto.randomUUID();
 
-        const user = await ctx.registerUser("legacy_avatar_user");
+        const user = await ctx.seedUser("legacy_avatar_user");
         const [userRow] = await store.read((db) =>
             db.select({ id: users.id }).from(users).where(
                 eq(users.username, "legacy_avatar_user"),

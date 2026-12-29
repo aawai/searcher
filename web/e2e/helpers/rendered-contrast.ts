@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { assert, assertEquals } from "@std/assert";
 import sharp from "sharp";
-import type { Locator, Page } from "playwright";
+import type { CDPSession, Locator, Page } from "playwright";
 import { settlePresentation, type RectBox } from "./browser.ts";
 
 const linear = Array.from({ length: 256 }, (_, i) => {
@@ -9,8 +9,36 @@ const linear = Array.from({ length: 256 }, (_, i) => {
     return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 });
 
-async function sample(page: Page, clip: RectBox) {
-    const png = await page.screenshot({ clip });
+async function capture(page: Page, clip: RectBox, cdp?: CDPSession) {
+    if (!cdp) return page.screenshot({ clip });
+    // The matrix already waited for fonts and stable layout. Read the live
+    // surface directly at native DPR, leaving zoomed/clipped cases to Playwright.
+    const { cssVisualViewport: viewport } = await cdp.send("Page.getLayoutMetrics");
+    if (viewport.scale !== 1 || clip.x < 0 || clip.y < 0 ||
+        clip.x + clip.width > viewport.clientWidth ||
+        clip.y + clip.height > viewport.clientHeight) {
+        return page.screenshot({ clip });
+    }
+    const { data } = await cdp.send("Page.captureScreenshot", {
+        format: "png",
+        optimizeForSpeed: true,
+        captureBeyondViewport: false,
+        clip: {
+            x: viewport.pageX + clip.x,
+            y: viewport.pageY + clip.y,
+            width: clip.width,
+            height: clip.height,
+            scale: 1,
+        },
+    });
+    return Buffer.from(data, "base64");
+}
+
+async function sample(page: Page, clip: RectBox, cdp?: CDPSession) {
+    return decode(await capture(page, clip, cdp), clip);
+}
+
+async function decode(png: Buffer, clip: RectBox) {
     const { data, info } = await sharp(png)
         .removeAlpha()
         .raw()
@@ -42,15 +70,23 @@ async function fail(message: string, ...images: Buffer[]): Promise<never> {
     throw new Error(`${message}; evidence: ${prefix}-*.png`);
 }
 
+type StrokeMasks = [number, number][][];
+const previousMasks = new WeakMap<Page, { key: string; masks: StrokeMasks }>();
+
 /** Compare the painted stroke cores against the surrounding button surface. */
-export async function checkWindowControls(frame: Locator, active: boolean) {
+export async function checkWindowControls(
+    frame: Locator,
+    active: boolean,
+    cdp?: CDPSession,
+    interaction?: { index: number; state: ":focus-visible" | ":hover" | ":active" },
+) {
     const page = frame.page();
     await frame.and(page.locator(`[data-active="${active}"]`)).waitFor();
     await settlePresentation(page, frame);
-    assertEquals(await frame.getAttribute("data-active"), String(active));
-    const controls = frame.locator(".window-frame__actions button:visible");
-    const boxes = await controls.evaluateAll((buttons) =>
-        buttons.map((button) => {
+    const controls = frame.and(page.locator(`[data-active="${active}"]`))
+        .locator(".window-frame__actions button:visible");
+    const boxes = await controls.evaluateAll((buttons, expected) =>
+        buttons.map((button, index) => {
             const svg = button.querySelector("svg")!;
             const b = svg.getBoundingClientRect();
             const x = b.x + b.width / 2;
@@ -60,6 +96,26 @@ export async function checkWindowControls(frame: Locator, active: boolean) {
                 x,
                 y,
                 visible: button.contains(document.elementFromPoint(x, y)),
+                matches: !expected || index !== expected.index || button.matches(expected.state),
+                // Color changes need fresh pixels but do not change stroke masks.
+                geometry: [
+                    b.toJSON(),
+                    svg.outerHTML,
+                    ...Array.from(svg.querySelectorAll<SVGGeometryElement>(
+                        "path, line, rect, circle, polyline, polygon",
+                    ), (path) => {
+                        const s = getComputedStyle(path);
+                        return [
+                            path.getScreenCTM()!.toString(),
+                            ...["d", "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r"]
+                                .map((name) => s.getPropertyValue(name)),
+                            s.fill !== "none", s.fillRule, s.stroke !== "none",
+                            s.strokeWidth, s.strokeLinecap, s.strokeLinejoin,
+                            s.strokeMiterlimit, s.strokeDasharray, s.strokeDashoffset,
+                            s.vectorEffect,
+                        ];
+                    }),
+                ],
                 label: [
                     root.visualStyle ?? "standard",
                     root.theme,
@@ -68,34 +124,25 @@ export async function checkWindowControls(frame: Locator, active: boolean) {
                     button.getAttribute("data-window-action") ?? "menu",
                 ].join("/"),
             };
-        }),
+        }), interaction ?? null,
     );
-    assertEquals(boxes.length, 4);
+    assertEquals(boxes.length, 4, `Expected four controls with active=${active}`);
+    if (interaction) {
+        const box = boxes[interaction.index];
+        assert(box.matches, `${box.label} expected ${interaction.state}`);
+    }
     const clip = {
         x: Math.floor(boxes[0].x) - 11,
         y: Math.floor(boxes[0].y) - 11,
         width: Math.ceil(boxes.at(-1)!.x - boxes[0].x) + 23,
         height: 23,
     };
-    const { png, luminance, sx, sy } = await sample(page, clip);
-    const results: number[] = [];
-    for (const [i, box] of boxes.entries()) {
-        assert(box.visible, `${box.label} obscured`);
-        const cx = box.x - clip.x,
-            cy = box.y - clip.y;
-        const surface: number[] = [];
-        for (let d = -5; d <= 5; d++) {
-            for (const offset of [-9, 9])
-                surface.push(
-                    luminance(cx + d, cy + offset),
-                    luminance(cx + offset, cy + d),
-                );
-        }
-        const bg = surface.sort((a, b) => a - b)[surface.length >> 1];
-        // SVG geometry identifies the strokes independently of their color. Exclude
-        // antialiased edges, so washed-out or missing ink cannot select itself out.
-        const cores = await controls.nth(i).evaluate(
-            (button, { sx, sy, clip }) => {
+    const { png, luminance, sx, sy } = await sample(page, clip, cdp);
+    const key = JSON.stringify([sx, sy, clip, boxes.map((box) => box.geometry)]);
+    const previous = previousMasks.get(page);
+    const masks = previous?.key === key ? previous.masks : await controls.evaluateAll(
+        (buttons, { sx, sy, clip }) =>
+            buttons.map((button) => {
                 const svg = button.querySelector("svg")!;
                 // Blink snaps the outer SVG viewport to device pixels before painting.
                 const b = svg.getBoundingClientRect();
@@ -146,10 +193,26 @@ export async function checkWindowControls(frame: Locator, active: boolean) {
                     }
                 }
                 return points;
-            },
-            { sx, sy, clip },
-        );
-        const values = cores
+            }),
+        { sx, sy, clip },
+    );
+    assertEquals(masks.length, boxes.length);
+    if (previous?.key !== key) previousMasks.set(page, { key, masks });
+    let minimum = Infinity;
+    for (const [i, box] of boxes.entries()) {
+        assert(box.visible, `${box.label} obscured`);
+        const cx = box.x - clip.x,
+            cy = box.y - clip.y;
+        const surface: number[] = [];
+        for (let d = -5; d <= 5; d++) {
+            for (const offset of [-9, 9])
+                surface.push(
+                    luminance(cx + d, cy + offset),
+                    luminance(cx + offset, cy + d),
+                );
+        }
+        const bg = surface.sort((a, b) => a - b)[surface.length >> 1];
+        const values = masks[i]
             .map(([x, y]) => ratio(luminance(x, y), bg))
             .sort((a, b) => a - b);
         const contrast = values[Math.floor(values.length * 0.1)];
@@ -158,17 +221,18 @@ export async function checkWindowControls(frame: Locator, active: boolean) {
                 `${box.label} active=${active}: ${values.length} stroke pixels, p10=${contrast}`,
                 png,
             );
-        results.push(contrast);
+        minimum = Math.min(minimum, contrast);
     }
-    return Math.min(...results);
+    return minimum;
 }
 
 /** Check both pixels on every straight edge against the same selected surface. */
-export async function checkSelectedFocus(page: Page, label: string) {
+export async function checkSelectedFocus(page: Page, label: string, cdp: CDPSession) {
     const item = page.locator('.settings-nav-item[aria-current="page"]');
+    // The selected link is already current: establish the tab origin without
+    // re-navigating the settings route after each accent change.
     await page.mouse.move(1, 1);
-    await item.click();
-    await page.mouse.move(1, 1);
+    await item.focus();
     await page.keyboard.press("Tab");
     await settlePresentation(page, item);
     const box = await item.boundingBox();
@@ -179,18 +243,22 @@ export async function checkSelectedFocus(page: Page, label: string) {
         width: Math.ceil(box.width) + 5,
         height: Math.ceil(box.height) + 5,
     };
-    const before = await sample(page, clip);
+    const baseline = await capture(page, clip, cdp);
     await page.keyboard.press("Shift+Tab");
     await settlePresentation(page, item);
-    assert(await item.evaluate((el) => el.matches(":focus-visible")), label);
-    const focused = await sample(page, clip);
-    const { inset, radius } = await item.evaluate((el) => {
+    const { visible, inset, radius } = await item.evaluate((el) => {
         const style = getComputedStyle(el);
         return {
+            visible: el.matches(":focus-visible"),
             inset: -parseFloat(style.outlineOffset),
             radius: parseFloat(style.borderTopLeftRadius),
         };
     });
+    assert(visible, label);
+    const [before, focused] = await Promise.all([
+        decode(baseline, clip),
+        sample(page, clip, cdp),
+    ]);
     let weakest = Infinity;
     // The strip just inside the ring must remain the selected surface, not
     // invert along with it. Avoid the label and the selection bar.
@@ -252,10 +320,12 @@ export async function checkSelectedFocus(page: Page, label: string) {
     await page.keyboard.press("Tab");
     await settlePresentation(page, item);
     assertEquals(
-        await item.evaluate((el) => el.matches(":focus-visible")),
-        false,
+        await item.evaluate((el) => ({
+            visible: el.matches(":focus-visible"),
+            current: el.getAttribute("aria-current"),
+        })),
+        { visible: false, current: "page" },
     );
-    assertEquals(await item.getAttribute("aria-current"), "page");
     return weakest;
 }
 

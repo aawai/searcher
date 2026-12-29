@@ -1,5 +1,5 @@
 import { runE2eStep } from "./helpers/step.ts";
-import { settlePresentation } from "./helpers/browser.ts";
+import { accelerateTransitions, settlePresentation } from "./helpers/browser.ts";
 import { assertTouchSlot } from "./helpers/touch-target.ts";
 import { test } from "vitest";
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
@@ -13,7 +13,11 @@ import {
 import { dockItem, userMenuTrigger, windowFrame } from "./helpers/dock.ts";
 import { scopedEnv, startFakeAiProvider } from "./helpers/fake-ai.ts";
 import { highlightMenuItemBySelector } from "./helpers/menu.ts";
-import { loginAndVisit, openE2eHarness } from "./helpers/production-app.ts";
+import {
+    openE2eHarness,
+    seedAiSessionUser,
+    visitWithSession,
+} from "./helpers/production-app.ts";
 
 const FIRST_WORDS = "你好，";
 const LAST_WORDS = "世界。";
@@ -54,13 +58,6 @@ async function askAndWait(page: Page, text: string, expected = LAST_WORDS) {
     return conversationId(page);
 }
 
-async function openAi(page: Page, origin: string) {
-    await dockItem(page, "ai").click();
-    await page.waitForURL(origin + "/ask");
-    await aiWindow(page).waitFor({ state: "visible" });
-    await composer(page).waitFor({ state: "visible" });
-}
-
 async function turnTemporary(page: Page) {
     await page.locator('[data-ask-action="menu"]').click();
     await page.locator('[data-ask-action="toggle-history"]').click();
@@ -97,40 +94,38 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
         firstWords: FIRST_WORDS,
         lastWords: LAST_WORDS,
     });
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const { origin } = harness;
 
-    const user = await harness.app.seedAskFixtureUser({
-        username: "ai_window",
-        password: "ai-window-Password-237!",
-    });
+    const user = await seedAiSessionUser(harness.app, "ai_window", { plainAppearance: true });
     await harness.app.store.run((db) =>
         db.update(aiModels).set({ enabled: false }).where(
             eq(aiModels.providerId, user.providerId),
         ).run()
     );
-    await harness.withPage(
-        { storageState: await harness.sessionOf(user) },
-        async (_page, context) => {
-            const created = await context.request.post(
-                origin + "/api/ai/providers",
-                {
-                    headers: { Origin: origin },
-                    data: {
-                        name: "Fake provider",
-                        baseUrl: `${fake.origin}/v1`,
-                        apiKey: "sk-fake",
-                        scope: "user",
-                    },
+    const setup = await harness.newContext({ storageState: await harness.sessionOf(user) });
+    try {
+        const created = await setup.request.post(
+            origin + "/api/ai/providers",
+            {
+                headers: { Origin: origin },
+                data: {
+                    name: "Fake provider",
+                    baseUrl: `${fake.origin}/v1`,
+                    apiKey: "sk-fake",
+                    scope: "user",
                 },
-            );
-            assert(created.ok(), await created.text());
-        },
-    );
+            },
+        );
+        if (!created.ok()) throw new Error(await created.text());
+    } finally {
+        await setup.close();
+    }
 
     async function withAiPage<T>(
         options: {
             viewport?: { width: number; height: number };
+            viaDock?: boolean;
             /** Controls timers, so a long wait can be skipped. */
             clock?: boolean;
         },
@@ -143,6 +138,7 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
         return await harness.withPage(
             {
                 viewport: options.viewport ?? { width: 1440, height: 900 },
+                reducedMotion: "reduce",
                 storageState: await harness.sessionOf(user),
             },
             async (page, context) => {
@@ -150,6 +146,8 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
                 if (options.clock) {
                     await context.clock.install();
                     await context.clock.resume();
+                } else {
+                    await accelerateTransitions(page);
                 }
                 const releases: string[] = [];
                 page.on("request", (req) => {
@@ -158,10 +156,16 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
                         req.url().endsWith("/temporary")
                     ) releases.push(req.url());
                 });
-                await page.goto(origin);
-                await page.locator("#search-query").waitFor({
-                    state: "visible",
-                });
+                // Keep the real home history entry for dock and back-navigation cases.
+                if (options.viaDock) {
+                    await page.goto(origin);
+                    await dockItem(page, "ai").click();
+                } else {
+                    await page.goto(origin + "/ask");
+                }
+                await page.waitForURL(origin + "/ask");
+                await aiWindow(page).waitFor({ state: "visible" });
+                await composer(page).waitFor({ state: "visible" });
                 return await fn(page, context, releases);
             },
         );
@@ -176,10 +180,9 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
     await runE2eStep(
         "opens at its own size, keeps streaming in the background and restores",
         async () => {
-            await withAiPage({}, async (page, _context, releases) => {
+            await withAiPage({ viaDock: true }, async (page, _context, releases) => {
                 fake.hold();
                 try {
-                    await openAi(page, origin);
                     const box = await aiWindow(page).boundingBox();
                     assert(box);
                     assertEquals([box.width, box.height], [960, 700]);
@@ -238,7 +241,6 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
             await withAiPage({}, async (page) => {
                 fake.hold();
                 try {
-                    await openAi(page, origin);
                     const id = await askAndWait(
                         page,
                         "会被中断的问题",
@@ -285,7 +287,6 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
         async () => {
             await withAiPage({}, async (page, _context, releases) => {
                 fake.release();
-                await openAi(page, origin);
                 await turnTemporary(page);
                 const id = await askAndWait(page, "临时问题");
 
@@ -322,7 +323,6 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
         async () => {
             await withAiPage({ clock: true }, async (page, context) => {
                 fake.release();
-                await openAi(page, origin);
                 await turnTemporary(page);
                 const id = await askAndWait(page, "长时间最小化的临时问题");
                 await minimizeAiBtn(page).click();
@@ -346,10 +346,9 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
     await runE2eStep(
         "replacing a generating conversation asks, for the sidebar and for history moves",
         async () => {
-            await withAiPage({}, async (page) => {
+            await withAiPage({ viaDock: true }, async (page) => {
                 fake.release();
                 try {
-                    await openAi(page, origin);
                     await askAndWait(page, "第一轮问题");
                     fake.hold();
                     await page.locator('[data-ask-action="new"]:visible')
@@ -398,14 +397,13 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
     await runE2eStep(
         "a conversation named while the window is behind keeps the address and aligns on return",
         async () => {
-            await withAiPage({}, async (page) => {
+            await withAiPage({ viaDock: true }, async (page) => {
                 fake.release();
                 const gate = Promise.withResolvers<void>();
                 await page.route("**/api/ai/chat/stream", async (route) => {
                     await gate.promise;
                     await route.continue();
                 });
-                await openAi(page, origin);
                 await ask(page, "后台命名的问题");
                 await dockItem(page, "settings").click();
                 await page.waitForURL(origin + "/settings");
@@ -439,7 +437,6 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
         async () => {
             await withAiPage({}, async (page) => {
                 fake.release();
-                await openAi(page, origin);
                 const before = await aiWindow(page).boundingBox();
                 assert(before);
                 await page.locator('[data-window-id="ai"] [data-window-menu]')
@@ -498,7 +495,6 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
             await withAiPage({}, async (page) => {
                 fake.hold();
                 try {
-                    await openAi(page, origin);
                     await ask(page, "退出前的问题");
                     await windowText(page, FIRST_WORDS);
                     await userMenuTrigger(page).click();
@@ -517,9 +513,8 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
         "narrow AI window keeps history drawer reachable when no model is available",
         async () => {
             await withAiPage(
-                { viewport: { width: 390, height: 844 } },
+                { viewport: { width: 390, height: 844 }, viaDock: true },
                 async (page) => {
-                    await openAi(page, origin);
                     await askAndWait(page, "移动端历史");
                     const titlebar = aiWindow(page).locator(
                         ".window-frame__titlebar",
@@ -572,16 +567,11 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
 // frame reach above its top edge and must stay painted over the fade.
 test("AI 输入框聚焦环上缘不被消息区渐隐遮挡", async () => {
     await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
+    const user = await seedAiSessionUser(harness.app, "ai_window");
     await harness.withPage(
         { viewport: { width: 390, height: 844 }, reducedMotion: "reduce" },
         async (page) => {
-            await loginAndVisit(
-                page,
-                harness.origin,
-                `/ask/${user.conversationId}`,
-                user,
-            );
+            await visitWithSession(page, harness.app, user, `/ask/${user.conversationId}`);
             const surface = page.locator(".ask-composer-surface");
             const textarea = page.locator(".ask-composer__textarea");
             await surface.waitFor({ state: "visible" });
@@ -678,7 +668,7 @@ test("AI 输入框聚焦环上缘不被消息区渐隐遮挡", async () => {
 
 test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async () => {
     await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
+    const user = await seedAiSessionUser(harness.app, "ai_window", { plainAppearance: true });
     // The second turn adds a map button beside New and More.
     const name = "多轮对话的完整标题".repeat(8);
     await harness.app.store.run(async (db) => {
@@ -700,6 +690,7 @@ test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async ()
             {
                 ...next,
                 id: "second-answer",
+                createdAt: next.createdAt + 1,
                 parentMessageId: "second-question",
                 role: "assistant",
                 content: "第二个回答",
@@ -717,9 +708,11 @@ test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async ()
         viewport: { width: 320, height: 568 },
         hasTouch: true,
         deviceScaleFactor: 1.5,
+        reducedMotion: "reduce",
     });
+    const transitions = await accelerateTransitions(page);
     const path = `/ask/${user.conversationId}`;
-    await loginAndVisit(page, harness.origin, path, user);
+    await visitWithSession(page, harness.app, user, path);
     const frame = aiWindow(page);
     const fullscreen = frame.locator('[data-window-action="fullscreen"]');
     const history = frame.locator('[data-ask-action="history"]');
@@ -741,20 +734,12 @@ test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async ()
     ] as const) {
         await page.setViewportSize({ width, height });
         await settlePresentation(page);
-        for (const button of [
-            history,
-            map,
-            menu,
-            fullscreen,
-            closeAiBtn(page),
-        ]) {
-            await assertTouchSlot(button);
+        const slots = [history, map, menu, fullscreen, closeAiBtn(page)];
+        if (width <= 390) {
+            slots.push(title, frame.locator('.ask-header [data-ask-action="new"]:visible'));
         }
+        await Promise.all(slots.map((button) => assertTouchSlot(button)));
         if (width > 390) continue;
-        await assertTouchSlot(title);
-        await assertTouchSlot(
-            frame.locator('.ask-header [data-ask-action="new"]:visible'),
-        );
         for (const offset of [0, 16]) {
             const box = await fullscreen.boundingBox();
             assert(box);
@@ -764,9 +749,7 @@ test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async ()
             );
             await frame.locator("[data-window-fullscreen]").waitFor();
             await settlePresentation(page);
-            await assertTouchSlot(fullscreen);
-            await assertTouchSlot(history);
-            await assertTouchSlot(menu);
+            await Promise.all([fullscreen, history, menu].map((button) => assertTouchSlot(button)));
             assertEquals(await closeAiBtn(page).isVisible(), false);
             await fullscreen.tap();
             await closeAiBtn(page).waitFor();
@@ -784,6 +767,10 @@ test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async ()
     await menu.tap();
     await page.getByRole("menu").waitFor({ state: "hidden" });
     assertEquals(conversationId(page), user.conversationId);
+    // The hit-test matrix observes the settled layout. Restore real motion
+    // before closing and reopening to test the in-flight input lock.
+    await transitions.detach();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await closeAiBtn(page).tap();
     await frame.waitFor({ state: "hidden" });
     await dockItem(page, "ai").tap();
@@ -841,16 +828,12 @@ test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async ()
 
 test("AI 折叠侧栏后可从对话标题与操作之间拖窗，标题仍可重命名", async () => {
     await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
+    const user = await seedAiSessionUser(harness.app, "ai_window", { plainAppearance: true });
     const { page } = await harness.newPage({
         viewport: { width: 1280, height: 800 },
+        reducedMotion: "reduce",
     });
-    await loginAndVisit(
-        page,
-        harness.origin,
-        `/ask/${user.conversationId}`,
-        user,
-    );
+    await visitWithSession(page, harness.app, user, `/ask/${user.conversationId}`);
     const frame = aiWindow(page);
     await composer(page).waitFor();
     await settlePresentation(page);
@@ -891,12 +874,13 @@ test("AI 折叠侧栏后可从对话标题与操作之间拖窗，标题仍可�
 
 test("AI 触屏拖窗：全屏键边缘不启动拖动，标题空白可拖回原位", async () => {
     await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
+    const user = await seedAiSessionUser(harness.app, "ai_window", { plainAppearance: true });
     const { page, context } = await harness.newPage({
         viewport: { width: 1280, height: 800 },
+        reducedMotion: "reduce",
         hasTouch: true,
     });
-    await loginAndVisit(page, harness.origin, "/ask", user);
+    await visitWithSession(page, harness.app, user, "/ask");
     await composer(page).waitFor();
     await settlePresentation(page);
     const frame = aiWindow(page);
@@ -948,11 +932,11 @@ test("AI 触屏拖窗：全屏键边缘不启动拖动，标题空白可拖回�
 
 test("窄屏生成参数弹层可滚动，操作不会被视口裁切", async () => {
     await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
+    const user = await seedAiSessionUser(harness.app, "ai_window", { plainAppearance: true });
     await harness.withPage(
         { viewport: { width: 390, height: 844 }, reducedMotion: "reduce" },
         async (page) => {
-            await loginAndVisit(page, harness.origin, "/ask", user);
+            await visitWithSession(page, harness.app, user, "/ask");
             await composer(page).waitFor({ state: "visible" });
             await page.locator('[data-ask-action="settings"]').click();
             // e2e-copy-ok: legacy UI control pending dedicated hook
@@ -1055,7 +1039,7 @@ test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保护与
     }
 
     await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
+    const user = await seedAiSessionUser(harness.app, "ai_window", { plainAppearance: true });
     await harness.withPage(
         { viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" },
         async (page, context) => {
@@ -1063,12 +1047,7 @@ test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保护与
             const cdp = await context.newCDPSession(page);
 
             // 1. Populated conversation: rapid Chinese IME produces exact text with zero value overwrites.
-            await loginAndVisit(
-                page,
-                harness.origin,
-                `/ask/${user.conversationId}`,
-                user,
-            );
+            await visitWithSession(page, harness.app, user, `/ask/${user.conversationId}`);
             await assertRapidChineseIme(
                 page,
                 cdp,

@@ -3,6 +3,7 @@ import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Locator, Page } from "playwright";
 import { mockWebSearch, SUGGESTIONS_ROUTE } from "./helpers/fake-ai.ts";
+import { documentSeed } from "./helpers/documents.ts";
 import {
     libraryPanel,
     libraryView,
@@ -12,9 +13,9 @@ import {
 import {
     apiRequest,
     createWebApp,
-    loginAndVisit,
     openE2eHarness,
-    registerUser,
+    seedSessionUser,
+    visitWithSession,
 } from "./helpers/production-app.ts";
 
 const PERSONAL = /\/api\/search\/personal\?/;
@@ -36,8 +37,14 @@ async function openAndQuery(
     query: string,
     optionPattern?: RegExp,
 ) {
-    await openHome(page, origin);
     const search = page.locator("#search-query");
+    if (page.url() !== origin + "/" ||
+        await page.locator("[data-library], [data-inline-ai-card]").count()) {
+        await openHome(page, origin);
+    } else {
+        await search.clear();
+        await page.getByRole("listbox").waitFor({ state: "hidden" });
+    }
     await search.fill(query);
     const option = optionPattern
         ? page.getByRole("option", { name: optionPattern })
@@ -105,19 +112,19 @@ async function documentTotals(page: Page, origin: string) {
 }
 
 test("unified input keyboard, groups, capture, commands and availability #237", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const { origin } = harness;
-    const withModel = await harness.app.seedAskFixtureUser({
+    const withModel = await seedSessionUser(harness.app, {
         username: "omnibox_ai",
-        password: "Omnibox-AI-password-237!",
+        plainAppearance: true,
+        withAiFixture: true,
     });
 
     await harness.withPage(
-        { viewport: { width: 1440, height: 900 } },
+        { viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" },
         async (guest, guestContext) => {
             const guestRequests: string[] = [];
-            const guestSuggestions: string[] = [];
-            await mockWebSearch(guestContext, { requests: guestSuggestions });
+            await mockWebSearch(guestContext);
             guest.on("request", (req) => guestRequests.push(req.url()));
 
             await runE2eStep("guests see only 网页 and 命令", async () => {
@@ -155,33 +162,24 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
             await runE2eStep(
                 "suggestions follow the interface language, default zh-CN",
                 async () => {
-                    guestSuggestions.length = 0;
-                    const search = await openAndQuery(
-                        guest,
-                        origin,
-                        "lang one",
-                        /灵感网页/,
-                    );
-                    assertEquals(
-                        new URL(guestSuggestions.at(-1)!).searchParams.get(
-                            "language",
-                        ),
-                        "zh-CN",
-                    );
-                    await guest.evaluate(() => {
-                        document.documentElement.lang = "en-US";
-                    });
-                    await search.fill("lang two");
-                    await guest.waitForResponse((res) =>
-                        SUGGESTIONS_ROUTE.test(res.url()) &&
-                        new URL(res.url()).searchParams.get("q") === "lang two"
-                    );
-                    assertEquals(
-                        new URL(guestSuggestions.at(-1)!).searchParams.get(
-                            "language",
-                        ),
-                        "en-US",
-                    );
+                    // An earlier query can leave an identical suggestion visible.
+                    // Subscribe before typing and inspect only this query's response.
+                    for (const [query, language] of [["lang one", "zh-CN"], ["lang two", "en-US"]]) {
+                        if (language === "en-US") {
+                            await guest.evaluate(() => {
+                                document.documentElement.lang = "en-US";
+                            });
+                        }
+                        const [response] = await Promise.all([
+                            guest.waitForResponse((res) =>
+                                SUGGESTIONS_ROUTE.test(res.url()) &&
+                                new URL(res.url()).searchParams.get("q") === query
+                            ),
+                            openAndQuery(guest, origin, query, /灵感网页/),
+                        ]);
+                        assert(response.ok());
+                        assertEquals(new URL(response.url()).searchParams.get("language"), language);
+                    }
                 },
             );
 
@@ -287,33 +285,15 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
         },
     );
 
-    await runE2eStep("coarse pointer options stay compact and comfortable", async () => {
-        await harness.withPage(
-            { hasTouch: true, viewport: { width: 390, height: 844 } },
-            async (mobile, touch) => {
-                await mockWebSearch(touch);
-                await openAndQuery(mobile, origin, "/");
-                for (
-                    const height of await mobile.getByRole("option")
-                        .evaluateAll((nodes) =>
-                            nodes.map((n) => n.getBoundingClientRect().height)
-                        )
-                ) {
-                    assert(
-                        height >= 38 && height <= 42,
-                        `option height ${height}`,
-                    );
-                }
-            },
-        );
-    });
-
     await harness.withPage(
-        { viewport: { width: 1440, height: 900 } },
+        {
+            viewport: { width: 1440, height: 900 },
+            storageState: await harness.sessionOf(withModel),
+            reducedMotion: "reduce",
+        },
         async (page, context) => {
             await mockWebSearch(context);
-            await loginAndVisit(page, origin, "/", withModel);
-            await apiRequest(page, "/api/documents", "POST", {
+            await documentSeed(context, origin).note({
                 title: "灵感来源",
                 body: "今天的灵感来源是散步",
             });
@@ -480,7 +460,7 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
             await runE2eStep(
                 "Shift+Enter captures an unpinned note with 撤销 and 固定到首页",
                 async () => {
-                    await openHome(page, origin);
+                    await search.clear();
                     const before = await documentTotals(page, origin);
                     await captureNote(page, search, "快速记录一");
                     assertEquals(await search.inputValue(), "");
@@ -763,11 +743,12 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
                 { viewport: { width: 1440, height: 900 } },
                 async (plain, plainContext) => {
                     await mockWebSearch(plainContext);
-                    await registerUser(plain, origin, {
+                    const user = await seedSessionUser(harness.app, {
                         username: "omnibox_plain",
+                        plainAppearance: true,
                         displayName: "Plain",
-                        password: "Omnibox-plain-password-237",
                     });
+                    await visitWithSession(plain, harness.app, user);
                     const input = plain.locator("#search-query");
                     await input.waitFor();
                     await input.fill("灵感");
@@ -800,15 +781,16 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
 });
 
 test("focusing an empty search never opens suggestions", async () => {
-    await using harness = await openE2eHarness();
-    const credentials = await harness.app.seedAskFixtureUser({
+    await using harness = await openE2eHarness({ domOnly: true });
+    const user = await seedSessionUser(harness.app, {
         username: "omnibox_focus",
-        password: "Omnibox-focus-password-237!",
+        plainAppearance: true,
+        withAiFixture: true,
     });
 
     await harness.withPage({}, async (page, context) => {
         await mockWebSearch(context);
-        await loginAndVisit(page, harness.origin, "/", credentials);
+        await visitWithSession(page, harness.app, user);
         const search = page.locator("#search-query");
         await search.waitFor();
         const listbox = page.getByRole("listbox");
@@ -846,17 +828,18 @@ test("focusing an empty search never opens suggestions", async () => {
 });
 
 test("suggestions stay within short/landscape viewport and clear the dock", async () => {
-    await using harness = await openE2eHarness();
-    const credentials = await harness.app.seedAskFixtureUser({
+    await using harness = await openE2eHarness({ domOnly: true });
+    const user = await seedSessionUser(harness.app, {
         username: "omnibox_viewport",
-        password: "Omnibox-viewport-password-237!",
+        plainAppearance: true,
+        withAiFixture: true,
     });
 
     await harness.withPage(
         { viewport: { width: 844, height: 390 } },
         async (page, context) => {
             await mockWebSearch(context);
-            await loginAndVisit(page, harness.origin, "/", credentials);
+            await visitWithSession(page, harness.app, user);
             const search = page.locator("#search-query");
             await search.waitFor({ state: "visible" });
             await page.locator(".dock-bar").waitFor({ state: "visible" });

@@ -2,34 +2,23 @@ import { runE2eStep } from "./helpers/step.ts";
 import { test } from "vitest";
 import { Buffer } from "node:buffer";
 import { assert, assertEquals } from "@std/assert";
+import { settlePresentation } from "./helpers/browser.ts";
 import { openNoteRows } from "./helpers/library.ts";
-import {
-    apiRequest,
-    loginAndVisit,
-    openE2eHarness,
-} from "./helpers/production-app.ts";
+import { openDocumentPage } from "./helpers/documents.ts";
+import { apiRequest, openE2eHarness } from "./helpers/production-app.ts";
 
 const PDF_BYTES = Buffer.from(
     "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n",
 );
 
 test("Documents attachments: upload, inline card, panel, delete guard, AlertDialog, and theme/viewport layout", async () => {
-    await using harness = await openE2eHarness();
-    const credentials = await harness.app.seedAskFixtureUser({
-        username: "doc_attach_user",
-        password: "Doc-attach-pass-123!",
-    });
-    const { page } = await harness.newPage({
-        viewport: { width: 1440, height: 900 },
-    });
-    await loginAndVisit(page, harness.origin, "/", credentials);
-    const { id } = await apiRequest<{ id: string }>(
-        page,
-        "/api/documents",
-        "POST",
-        { title: "Attachment E2E", body: "Intro paragraph." },
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openDocumentPage(
+        harness,
+        "doc_attach_user",
+        ({ note }) => note({ title: "Attachment E2E", body: "Intro paragraph." }),
     );
-    await page.reload();
+    const { page, fixture: { id } } = session;
     await openNoteRows(page);
     await page.locator(`[data-document-id="${id}"] h4 button`).click();
 
@@ -73,7 +62,6 @@ test("Documents attachments: upload, inline card, panel, delete guard, AlertDial
             await page.evaluate(() => {
                 document.documentElement.dataset.theme = "light";
             });
-            await page.waitForTimeout(100);
             const overflowLight = await panel.evaluate((el) =>
                 el.scrollWidth > el.clientWidth + 1
             );
@@ -82,7 +70,6 @@ test("Documents attachments: upload, inline card, panel, delete guard, AlertDial
             await page.evaluate(() => {
                 document.documentElement.dataset.theme = "dark";
             });
-            await page.waitForTimeout(100);
             const overflowDesktop = await panel.evaluate((el) =>
                 el.scrollWidth > el.clientWidth + 1
             );
@@ -90,7 +77,7 @@ test("Documents attachments: upload, inline card, panel, delete guard, AlertDial
 
             // Switch to narrow viewport and verify drawer opens cleanly
             await page.setViewportSize({ width: 430, height: 860 });
-            await page.waitForTimeout(150);
+            await panel.waitFor({ state: "hidden" });
             await toggleBtn.click();
             await panel.waitFor();
             const overflowNarrow = await panel.evaluate((el) =>
@@ -99,7 +86,7 @@ test("Documents attachments: upload, inline card, panel, delete guard, AlertDial
             assertEquals(overflowNarrow, false);
             await page.keyboard.press("Escape");
             await page.setViewportSize({ width: 1440, height: 900 });
-            await page.waitForTimeout(150);
+            await panel.waitFor();
 
             // Referenced item has delete disabled in menu
             await item.locator('button[aria-haspopup="menu"]').click();
@@ -213,7 +200,7 @@ test("Documents attachments: upload, inline card, panel, delete guard, AlertDial
             await previewDialog.waitFor();
             const textScroll = previewDialog.locator(".document-attachment-preview-text");
             await textScroll.locator("pre").waitFor();
-            await page.waitForTimeout(150);
+            await settlePresentation(page, previewDialog);
 
             const before = await previewDialog.evaluate((dialog) => {
                 const header = dialog.querySelector<HTMLElement>('[data-slot="dialog-header"]')!;
@@ -230,7 +217,7 @@ test("Documents attachments: upload, inline card, panel, delete guard, AlertDial
             await textScroll.evaluate((el) => {
                 el.scrollTop = 400;
             });
-            await page.waitForTimeout(50);
+            assert(await textScroll.evaluate((el) => el.scrollTop > 0));
 
             const afterHeaderTop = await previewDialog.evaluate((dialog) =>
                 Math.round(
@@ -269,8 +256,8 @@ test("Documents attachments: upload, inline card, panel, delete guard, AlertDial
             const table = page.locator(
                 ".document-editor-container .document-table-scroll table",
             ).first();
-            await table.waitFor();
-            await page.waitForTimeout(200);
+            await table.locator("tbody tr:nth-child(2) td").nth(7).waitFor();
+            await settlePresentation(page, table);
 
             const metrics = await table.evaluate((t) => {
                 const scroller = t.closest<HTMLElement>(
@@ -335,7 +322,6 @@ test("Documents attachments: upload, inline card, panel, delete guard, AlertDial
             const startX = cellBox.x + cellBox.width - 1;
             const startY = cellBox.y + cellBox.height / 2;
             await page.mouse.move(startX, startY);
-            await page.waitForTimeout(80);
             const handle = table.locator(".column-resize-handle").first();
             await handle.waitFor();
             const handleBox = await handle.boundingBox();
@@ -349,7 +335,7 @@ test("Documents attachments: upload, inline card, panel, delete guard, AlertDial
                 steps: 8,
             });
             await page.mouse.up();
-            await page.waitForTimeout(150);
+            await table.and(page.locator('[data-colwidth-mode="partial"]')).waitFor();
 
             const afterResize = await table.evaluate((t) => {
                 const cells = Array.from(

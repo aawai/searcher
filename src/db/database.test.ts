@@ -42,7 +42,7 @@ test("database: openDatabase with :memory: and migrateDatabase is idempotent", a
             db.select().from(users).all()
         );
         assertEquals(countAfter.length, 0);
-    });
+    }, ":memory:");
 });
 
 test("database: run queue executes in FIFO order with promise coordination", async () => {

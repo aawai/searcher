@@ -123,8 +123,8 @@ export async function openNotebooksService() {
 
 export async function openDocsHttp(now?: () => number) {
     const ctx = await createTestApp({ now });
-    const u0 = await ctx.registerUser("docs_owner");
-    const u1 = await ctx.registerUser("docs_other");
+    const u0 = await ctx.seedUser("docs_owner");
+    const u1 = await ctx.seedUser("docs_other");
     const cookies = [u0.cookie, u1.cookie] as const;
 
     const req = (

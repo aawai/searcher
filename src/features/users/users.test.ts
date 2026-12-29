@@ -7,14 +7,15 @@ import { preferences, users } from "../../db/schema.ts";
 import {
     expectEnvelope,
     extractCookie,
+    seedTestSession,
     TEST_PASSWORD,
 } from "../../testing/helpers.ts";
 import { withAuthTestApp } from "../auth/test-app.ts";
 
 test("users admin contract: role-based access control and user management", async () => {
     await withAuthTestApp(
-        async ({ request, ok, registerUser, createAdmin }) => {
-            const normal = await registerUser("normal_user");
+        async ({ request, ok, store, auth, createAdmin }) => {
+            const normal = await seedTestSession(store, auth, "normal_user");
 
             const forbidden = await expectEnvelope<never>(
                 await request("/api/admin/users", { token: normal.token }),
@@ -200,9 +201,9 @@ test("admin spec §15/§16: create, reset password forcing change, two-stage sof
 });
 
 test("users admin search: LIKE wildcards in the keyword match literally", async () => {
-    await withAuthTestApp(async ({ ok, registerUser, createAdmin }) => {
-        await registerUser("review_admin");
-        await registerUser("reviewxadmin");
+    await withAuthTestApp(async ({ ok, store, auth, createAdmin }) => {
+        await seedTestSession(store, auth, "review_admin");
+        await seedTestSession(store, auth, "reviewxadmin");
         const admin = await createAdmin("search_admin", "Search Admin");
         const search = async (q: string) =>
             (await ok<{ items: AdminUserDto[]; total: number }>(

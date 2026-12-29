@@ -220,7 +220,6 @@ export async function mockWebSearch(
     target: BrowserContext | Page,
     options: {
         suggestions?: readonly { text: string; source: string }[];
-        requests?: string[];
         mockBing?: boolean;
     } = {},
 ): Promise<void> {
@@ -228,7 +227,6 @@ export async function mockWebSearch(
         { text: "灵感网页", source: "engine" },
     ];
     await target.route(SUGGESTIONS_ROUTE, (route) => {
-        options.requests?.push(route.request().url());
         return route.fulfill({
             contentType: "application/json",
             body: JSON.stringify({ status: true, data: items }),

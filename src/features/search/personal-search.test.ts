@@ -31,8 +31,8 @@ async function withPersonalSearch(
     fn: (t: PersonalSearchEnv) => Promise<void>,
 ) {
     await withTestApp(async (ctx) => {
-        const owner = await ctx.registerUser("personal_owner");
-        const other = await ctx.registerUser("personal_other");
+        const owner = await ctx.seedUser("personal_owner");
+        const other = await ctx.seedUser("personal_other");
         let clock = 1_000;
         const now = () => ++clock;
         const rawSearch = (

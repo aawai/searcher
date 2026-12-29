@@ -8,6 +8,12 @@ on:
             - "pnpm-lock.yaml"
             - "pnpm-workspace.yaml"
             - "scripts/e2e/**"
+            - "scripts/check-bundle.ts"
+            - "scripts/bundle-budget.json"
+            - "scripts/test-metrics.ts"
+            - "vitest.config.ts"
+            - ".github/workflows/bundle-guard.yml"
+            - ".github/workflows/e2e-coverage.yml"
             - "web/**"
             - "src/**"
             - ".github/workflows/workspace-acceptance.yml"
@@ -40,81 +46,5 @@ jobs:
                   web/src/features/app-library/
                   web/src/components/searcher/launcher.css
 
-    plan-affected-e2e:
-        name: Plan affected production E2E shards
-        runs-on: ubuntu-latest
-        timeout-minutes: 10
-        outputs:
-            run_e2e: ${{ steps.affected.outputs.run_e2e }}
-            suites: ${{ steps.affected.outputs.suites }}
-        steps:
-            - uses: actions/checkout@v4
-              with:
-                  fetch-depth: 0
-            - uses: pnpm/action-setup@v4
-            - uses: actions/setup-node@v4
-              with:
-                  node-version: "26"
-                  cache: pnpm
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
-            - name: Verify E2E runner option contracts
-              run: pnpm exec vitest run --project scripts scripts/e2e/
-            - name: Determine affected E2E shards
-              id: affected
-              run: |
-                  set -o pipefail
-                  LIST_OUTPUT=$(node scripts/e2e/run.ts affected --base "origin/${{ github.base_ref }}" --list)
-                  echo "$LIST_OUTPUT"
-                  SHARDS_JSON=$(echo "$LIST_OUTPUT" | sed -n 's/^Affected shards: //p' | tail -n 1)
-                  if [ -z "$SHARDS_JSON" ] || [ "$SHARDS_JSON" = "[]" ]; then
-                    echo "run_e2e=false" >> "$GITHUB_OUTPUT"
-                    echo "suites=[\"none\"]" >> "$GITHUB_OUTPUT"
-                  else
-                    echo "run_e2e=true" >> "$GITHUB_OUTPUT"
-                    echo "suites=$SHARDS_JSON" >> "$GITHUB_OUTPUT"
-                  fi
-
     affected-e2e:
-        name: Affected production ${{ matrix.suite }} E2E
-        needs: plan-affected-e2e
-        if: needs.plan-affected-e2e.outputs.run_e2e == 'true'
-        runs-on: ubuntu-24.04
-        timeout-minutes: 30
-        strategy:
-            fail-fast: false
-            matrix:
-                suite: ${{ fromJson(needs.plan-affected-e2e.outputs.suites) }}
-        steps:
-            - uses: actions/checkout@v4
-            - uses: pnpm/action-setup@v4
-            - uses: actions/setup-node@v4
-              with:
-                  node-version: "26"
-                  cache: pnpm
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
-            - name: Install Chromium
-              timeout-minutes: 12
-              uses: ./.github/actions/install-chromium
-            - name: Run affected ${{ matrix.suite }} production E2E
-              env:
-                  E2E_REPORT_DIR: artifacts/e2e/${{ matrix.suite }}
-                  E2E_SCHEDULE: --parallel
-                  E2E_JOBS: "2"
-              run: |
-                  mkdir -p "$E2E_REPORT_DIR"
-                  set -o pipefail
-                  { node --version; pnpm --version; uname -a; lscpu; free -m; } \
-                    | tee "$E2E_REPORT_DIR/environment.txt"
-                  /usr/bin/time -v -o "$E2E_REPORT_DIR/resources.txt" \
-                    node scripts/e2e/run.ts ${{ matrix.suite }} "$E2E_SCHEDULE" \
-                    2>&1 | tee "$E2E_REPORT_DIR/stdout.log"
-            - name: Upload ${{ matrix.suite }} E2E reports
-              if: always()
-              uses: actions/upload-artifact@v4
-              with:
-                  name: affected-${{ matrix.suite }}-e2e-report-${{ github.run_id }}-${{ github.run_attempt }}
-                  path: artifacts/e2e/${{ matrix.suite }}/
-                  retention-days: 14
-                  if-no-files-found: warn
+        uses: ./.github/workflows/e2e-coverage.yml

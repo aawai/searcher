@@ -90,12 +90,20 @@ pnpm run dev:lan
 | 生产启动 | `NODE_ENV=production APP_ORIGIN=https://example.com pnpm run start` |
 | 生成 / 执行迁移 | `pnpm run db:generate` / `pnpm run db:migrate`（服务启动时也会自动迁移） |
 | 创建管理员 / 重置密码 | `pnpm run admin:create -- <username>` / `pnpm run admin:reset -- <username>` |
-| 单元与契约测试 | `pnpm run test` |
+| 单元与契约测试 | `pnpm run test`（前端用 `pnpm run test:web`，含纯函数） |
+| 本地快速反馈 | `pnpm run test:pure`、`pnpm run test:affected`（未提交改动）或 `pnpm run test:affected origin/main`（相对指定基线） |
+| 浏览器 API 兼容性检查 | `pnpm run check:compat` |
+| 一次构建并验证多个套件 | `pnpm run verify -- --e2e workspace,documents`（按文件去重，首次默认 5 秒隐式超时） |
 | 安装 E2E 浏览器 | `pnpm exec playwright install chromium` |
-| 完整 E2E | `pnpm run test:e2e:full`（只构建一次） |
+| 完整 E2E | `pnpm run test:e2e:full -- --timeout 5000`（含视觉分片；超时失败去掉 `--timeout 5000` 复跑） |
+| 分层 E2E | `pnpm run test:e2e:functional` 与 `pnpm run test:e2e:visual`（设置键盘焦点与标题栏对比度） |
 | 架构与代码门禁 | `pnpm run lint`、`pnpm run check:arch` |
 | UI 门禁 | `pnpm run check:ui` |
 | Bundle 预算 | `pnpm run check:bundle` |
+
+完整、受影响、工作区、功能与视觉 E2E 默认并行，可用 `E2E_JOBS` 指定并发数或 `--serial` 串行排查。视觉矩阵按风格独立运行，文件与文件内用例共用同一并发预算。设置 `E2E_EVIDENCE_DIR` 可额外采集深色布局截图及 `artifacts/wallpaper/trace.zip`；常规运行保留像素断言与截图。
+
+增量测试用于本地反馈，不能替代完整门禁。`pnpm run verify` 统一执行静态检查、单测和包体预算。`artifacts/tests/` 与 `artifacts/e2e/` 下的 `metrics.json` 记录用例失败率、慢用例、文件准备与执行耗时，以及调度进程的 CPU 和峰值内存；CI 另存命令级 `resources.txt`。`pnpm run test:e2e:balance` 按运行环境和并发数分组，使用每个文件最近 3–5 次成功记录的中位耗时给出分片建议，不自动更改覆盖范围。
 
 专项 E2E（`test:routing`、`test:workspace`、`test:documents`、`test:wallpaper` 等）的清单与路径映射见 `scripts/e2e/suites.ts`。
 

@@ -5,16 +5,12 @@ import { assertTouchSlot } from "./helpers/touch-target.ts";
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { errors, type Locator, type Page } from "playwright";
 import {
-    createHomeNote,
     homeNote,
     waitForNoteCards,
 } from "./helpers/home-notes.ts";
 import { libraryWindow, openNoteRows } from "./helpers/library.ts";
-import {
-    apiRequest,
-    loginAndVisit,
-    openE2eHarness,
-} from "./helpers/production-app.ts";
+import { openDocumentPage } from "./helpers/documents.ts";
+import { openE2eHarness } from "./helpers/production-app.ts";
 
 const isFocused = (locator: Locator) =>
     locator.evaluate((el) => el === document.activeElement);
@@ -24,16 +20,19 @@ const titleInput = (scope: Page | Locator) =>
 
 test("文档触屏标题栏、侧栏和格式工具栏的热区与取消手势", async () => {
     await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
-    const { page, context } = await harness.newPage({
-        viewport: { width: 320, height: 568 },
-        hasTouch: true,
-        reducedMotion: "reduce",
-    });
-    await loginAndVisit(page, harness.origin, "/", user);
     const name = "文档触屏测试";
-    await createHomeNote(page, { title: name, body: "正文" });
-    await page.goto(harness.origin + "/?view=notes");
+    await using session = await openDocumentPage(
+        harness,
+        "doc_touch",
+        ({ note }) => note({ title: name, body: "正文", isHomeFixed: true, homeSortOrder: 0 }),
+        {
+            viewport: { width: 320, height: 568 },
+            hasTouch: true,
+            reducedMotion: "reduce",
+        },
+        "/?view=notes",
+    );
+    const { page, context } = session;
     const frame = libraryWindow(page);
     const fullscreen = frame.locator('[data-window-action="fullscreen"]');
     const close = frame.locator('[data-window-action="close"]');
@@ -119,17 +118,18 @@ test("文档触屏标题栏、侧栏和格式工具栏的热区与取消手势",
 });
 
 test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", async () => {
-    await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
-    const { page } = await harness.newPage({
-        viewport: { width: 1440, height: 900 },
-    });
-    await loginAndVisit(page, harness.origin, "/", user);
-    const doc = await createHomeNote(page, {
-        title: "焦点入口笔记",
-        body: "正文",
-    });
-    await page.reload();
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openDocumentPage(
+        harness,
+        "doc_entry",
+        ({ note }) => note({
+            title: "焦点入口笔记",
+            body: "正文",
+            isHomeFixed: true,
+            homeSortOrder: 0,
+        }),
+    );
+    const { page, user, fixture: doc } = session;
 
     const frame = libraryWindow(page, "notes");
     const title = titleInput(frame);
@@ -234,23 +234,13 @@ test("打开已有笔记不聚焦标题，新建笔记仍聚焦标题", async ()
 });
 
 test("Documents focus boundaries, IME composition and leave flush contracts", async () => {
-    await using harness = await openE2eHarness();
-    const credentials = await harness.app.seedAskFixtureUser({
-        username: "doc_focus_user",
-        password: "Doc-focus-pass-123!",
-    });
-    const { page } = await harness.newPage({
-        viewport: { width: 1440, height: 900 },
-    });
-    await loginAndVisit(page, harness.origin, "/", credentials);
-
-    const doc = await apiRequest<{ id: string; version: number }>(
-        page,
-        "/api/documents",
-        "POST",
-        { title: "Focus契约", body: "初始正文" },
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openDocumentPage(
+        harness,
+        "doc_focus_user",
+        ({ note }) => note({ title: "Focus契约", body: "初始正文" }),
     );
-    await page.reload();
+    const { page, fixture: doc } = session;
     await openNoteRows(page);
     await page.locator(`[data-document-id="${doc.id}"] h4 button`).click();
 

@@ -1,32 +1,59 @@
-name: Complete Documents, Workspace, Routing and Supplemental E2E
+name: Production E2E coverage
 
 on:
     push:
         branches: [main]
     workflow_dispatch:
+    workflow_call:
 
 concurrency:
-    group: ${{ github.workflow }}-${{ format('run-{0}', github.run_id) }}
-    cancel-in-progress: false
+    group: production-e2e-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
     contents: read
 
 jobs:
-    complete-e2e:
-        name: Full production ${{ matrix.suite }} E2E
+    plan:
+        runs-on: ubuntu-24.04
+        outputs:
+            suites: ${{ steps.plan.outputs.suites }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26"
+            - id: plan
+              env:
+                  BASE: ${{ github.base_ref }}
+              run: |
+                  node --input-type=module <<'JS'
+                  import { appendFileSync } from 'node:fs';
+                  import { collectAffectedPaths } from './scripts/e2e/affected.ts';
+                  import { checkSuites, expandExecutionShards, selectAffected } from './scripts/e2e/suites.ts';
+                  await checkSuites();
+                  const base = process.env.BASE;
+                  const selected = base ? selectAffected((await collectAffectedPaths(`origin/${base}`)).paths).suites : ['full'];
+                  // Bundle Guard previously ran for all web and server PRs, even with narrow mappings.
+                  const suites = expandExecutionShards([...selected, 'bundle']);
+                  console.log(suites);
+                  appendFileSync(process.env.GITHUB_OUTPUT, `suites=${JSON.stringify(suites)}\n`);
+                  JS
+
+    build:
+        uses: ./.github/workflows/bundle-guard.yml
+
+    production-e2e:
+        name: Production ${{ matrix.suite }} E2E
+        needs: [plan, build]
         runs-on: ubuntu-24.04
         timeout-minutes: 60
         strategy:
             fail-fast: false
             matrix:
-                suite:
-                    - workspace-a
-                    - workspace-b
-                    - documents-a
-                    - documents-b
-                    - routing
-                    - supplemental
+                suite: ${{ fromJson(needs.plan.outputs.suites) }}
         steps:
             - uses: actions/checkout@v4
             - uses: pnpm/action-setup@v4
@@ -34,30 +61,33 @@ jobs:
               with:
                   node-version: "26"
                   cache: pnpm
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+            - run: pnpm install --frozen-lockfile
+            - uses: actions/download-artifact@v4
+              with:
+                  name: web-dist-${{ github.sha }}
+                  path: web/dist/
             - name: Install Chromium
               timeout-minutes: 12
               uses: ./.github/actions/install-chromium
-            - name: Run complete ${{ matrix.suite }} production E2E
+            - name: Run production E2E
               env:
                   E2E_REPORT_DIR: artifacts/e2e/${{ matrix.suite }}
-                  # Multi-file shards run in parallel; single-file pagination shards and short suites run serially.
-                  E2E_SCHEDULE: ${{ (matrix.suite == 'documents-a' || matrix.suite == 'documents-b' || matrix.suite == 'workspace-a' || matrix.suite == 'workspace-b') && '--parallel' || '--serial' }}
                   E2E_JOBS: "2"
+                  SUITE: ${{ matrix.suite }}
               run: |
                   mkdir -p "$E2E_REPORT_DIR"
                   set -o pipefail
                   { node --version; pnpm --version; uname -a; lscpu; free -m; } \
                     | tee "$E2E_REPORT_DIR/environment.txt"
                   /usr/bin/time -v -o "$E2E_REPORT_DIR/resources.txt" \
-                    node scripts/e2e/run.ts ${{ matrix.suite }} "$E2E_SCHEDULE" \
+                    node scripts/e2e/run.ts "$SUITE" --parallel --skip-build \
                     2>&1 | tee "$E2E_REPORT_DIR/stdout.log"
-            - name: Upload ${{ matrix.suite }} E2E reports
+            - uses: actions/upload-artifact@v4
               if: always()
-              uses: actions/upload-artifact@v4
               with:
                   name: ${{ matrix.suite }}-e2e-report-${{ github.run_id }}-${{ github.run_attempt }}
-                  path: artifacts/e2e/${{ matrix.suite }}/
+                  path: |
+                      artifacts/e2e/${{ matrix.suite }}/
+                      artifacts/route-style/
                   retention-days: 14
                   if-no-files-found: warn

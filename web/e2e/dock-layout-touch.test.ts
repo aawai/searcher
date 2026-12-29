@@ -14,12 +14,14 @@ import type {
     Page,
 } from "playwright";
 import {
+    closeDockSettings,
     collapseDockViaMenu,
     dockAppButton,
     dockItem,
     dockNav,
     dockOptionsMenu,
     expandBall,
+    openDockManagement,
     setDockEdgeViaManagement,
 } from "./helpers/dock.ts";
 import {
@@ -134,14 +136,16 @@ async function patchDockPrefs(
 const styleGroup = '[role="radiogroup"]:has([data-visual-style-option])';
 
 async function checkSegments(group: Locator, fullNames = false) {
-    await group.waitFor();
+    // Playwright centers clipped controls, including their extended hit areas.
     await group.scrollIntoViewIfNeeded();
-    await settlePresentation(group.page());
+    await settlePresentation(group.page(), group);
     const layout = await group.evaluate(async (node) => {
         const radios = Array.from(
             node.querySelectorAll<HTMLElement>('[role="radio"]'),
         );
         const row = node.closest(".settings-style-row");
+        const range = document.createRange();
+        const coarse = matchMedia("(pointer: coarse)").matches;
         const sample = () => {
             // The query uses the row's content box, not the intrinsic grid width.
             const style = row && getComputedStyle(row);
@@ -155,6 +159,7 @@ async function checkSegments(group: Locator, fullNames = false) {
             const position = new DOMMatrix(thumb.transform);
             return {
                 width: box.width,
+                coarse,
                 containerWidth,
                 breakpoint: 17 * parseFloat(getComputedStyle(document.documentElement).fontSize),
                 thumbOpacity: parseFloat(thumb.opacity),
@@ -166,7 +171,6 @@ async function checkSegments(group: Locator, fullNames = false) {
                 ],
                 options: radios.map((radio) => {
                     const rect = radio.getBoundingClientRect();
-                    const range = document.createRange();
                     range.selectNodeContents(radio);
                     const text = range.getBoundingClientRect();
                     return {
@@ -233,17 +237,11 @@ async function checkSegments(group: Locator, fullNames = false) {
             assert(x === first[0] && y >= first[1] + h, evidence);
         }
     }
-    if (
-        await group
-            .page()
-            .evaluate(() => matchMedia("(pointer: coarse)").matches)
-    ) {
-        for (const [index, option] of options.entries()) {
-            await assertTouchSlot(
-                group.getByRole("radio").nth(index),
-                option.rect[2],
-            );
-        }
+    if (layout.coarse) {
+        const radios = group.getByRole("radio");
+        await Promise.all(options.map((option, index) =>
+            assertTouchSlot(radios.nth(index), option.rect[2])
+        ));
     }
     if (fullNames) {
         assertEquals(
@@ -259,8 +257,11 @@ test("settings: full style names reflow without losing selection, focus or touch
     await using session = await openAuthenticatedPage(harness, {
         username: "style_layout_user",
         path: "/settings/appearance",
+        plainAppearance: true,
         contextOptions: {
             ...MOBILE_TOUCH,
+            // The segmented control's in-flight slide is part of the contract.
+            reducedMotion: "no-preference",
             viewport: { width: 320, height: 844 },
         },
         beforeGoto: async ({ context }) => {
@@ -282,7 +283,8 @@ test("settings: full style names reflow without losing selection, focus or touch
     for (const id of ["standard", "vivid", "pebble", "retro"]) {
         if (id !== "standard") await page.keyboard.press("ArrowRight");
         for (const width of [320, 360, 390, 320]) {
-            await page.setViewportSize({ width, height: 844 });
+            if (page.viewportSize()?.width !== width)
+                await page.setViewportSize({ width, height: 844 });
             const { selected } = await checkSegments(styles, true);
             assertEquals(selected.id, id);
             assert(selected.focused);
@@ -383,6 +385,7 @@ test("settings: late or failed retro fonts keep the selected full name aligned",
     for (const fail of [false, true]) {
         await using session = await openAuthenticatedPage(harness, {
             username: fail ? "style_font_error" : "style_font_late",
+            plainAppearance: true,
             path: "/settings/appearance",
             contextOptions: { ...MOBILE_TOUCH, reducedMotion: "reduce" },
         });
@@ -430,9 +433,10 @@ test("settings: late or failed retro fonts keep the selected full name aligned",
 });
 
 test("settings: drag across the navigation boundary and restore the selected style", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     await using session = await openAuthenticatedPage(harness, {
         username: "style_resize_user",
+        plainAppearance: true,
         path: "/settings/appearance",
         contextOptions: { ...DESKTOP_1280, reducedMotion: "reduce" },
     });
@@ -519,7 +523,7 @@ test("settings: drag across the navigation boundary and restore the selected sty
 });
 
 test("workspace dock layout and touch contracts", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const { origin } = harness;
 
     await runE2eStep(
@@ -527,22 +531,17 @@ test("workspace dock layout and touch contracts", async () => {
         async () => {
             await using s = await openAuthenticatedPage(harness, {
                 username: "dock_layout_user",
-                contextOptions: DESKTOP_1280,
+                contextOptions: { ...DESKTOP_1280, reducedMotion: "reduce" },
             });
             const { page } = s;
 
             await runE2eStep("desktop four edges placement switching", async () => {
-                for (
-                    const edge of [
-                        "top",
-                        "left",
-                        "right",
-                        "bottom",
-                    ] as const
-                ) {
-                    await setDockEdgeViaManagement(page, edge);
+                const section = await openDockManagement(page);
+                for (const edge of ["top", "left", "right", "bottom"]) {
+                    await section.locator(`[data-dock-edge="${edge}"]`).click();
                     await waitForDockEdge(page, edge);
                 }
+                await closeDockSettings(page);
             });
 
             await runE2eStep(
@@ -666,6 +665,7 @@ test("workspace dock layout and touch contracts", async () => {
         async () => {
             await using s = await openAuthenticatedPage(harness, {
                 username: "dock_boundary_user",
+                plainAppearance: true,
                 contextOptions: {
                     viewport: { width: 1440, height: 900 },
                     reducedMotion: "reduce",
@@ -708,7 +708,8 @@ test("workspace dock layout and touch contracts", async () => {
                 await setDockEdgeViaManagement(page, savedEdge);
 
                 for (const width of [1440, 767, 768]) {
-                    await page.setViewportSize({ width, height: 900 });
+                    if (width !== 1440)
+                        await page.setViewportSize({ width, height: 900 });
                     // Verify reload persistence at the narrow boundary once (on "left") instead of all 4 edges.
                     if (width === 767 && savedEdge === "left") {
                         await page.reload();
@@ -798,18 +799,18 @@ test("workspace dock layout and touch contracts", async () => {
 
                     const apps = dockNav(page).locator(".dock-group--apps");
                     const vertical = edge === "left" || edge === "right";
-                    const overflow = await apps.evaluate((group) => ({
-                        width: group.scrollWidth - group.clientWidth,
-                        height: group.scrollHeight - group.clientHeight,
-                    }));
+                    const overflow = await apps.evaluate((group) => {
+                        const { scrollWidth, scrollHeight } = group;
+                        const width = scrollWidth - group.clientWidth;
+                        const height = scrollHeight - group.clientHeight;
+                        group.scrollLeft = scrollWidth;
+                        group.scrollTop = scrollHeight;
+                        return { width, height };
+                    });
                     assert(
                         (vertical ? overflow.height : overflow.width) > 0,
                         `${width}px ${edge} pinned apps must overflow on the dock axis`,
                     );
-                    await apps.evaluate((group) => {
-                        group.scrollLeft = group.scrollWidth;
-                        group.scrollTop = group.scrollHeight;
-                    });
                     await page.waitForFunction(() => {
                         const group = document.querySelector(
                             ".dock-group--apps",
@@ -817,16 +818,16 @@ test("workspace dock layout and touch contracts", async () => {
                         return group?.hasAttribute("data-overflow-start") &&
                             !group.hasAttribute("data-overflow-end");
                     });
-                    const groupBox = (await apps.boundingBox())!;
-                    const lastBox =
-                        (await apps.locator("[data-dock-app-id]").last()
-                            .boundingBox())!;
+                    const overhang = await apps.evaluate((group, vertical) => {
+                        const items = group.querySelectorAll("[data-dock-app-id]");
+                        const last = items[items.length - 1].getBoundingClientRect();
+                        const bounds = group.getBoundingClientRect();
+                        return vertical
+                            ? last.bottom - bounds.bottom
+                            : last.right - bounds.right;
+                    }, vertical);
                     assert(
-                        vertical
-                            ? lastBox.y + lastBox.height <=
-                                groupBox.y + groupBox.height + 1
-                            : lastBox.x + lastBox.width <=
-                                groupBox.x + groupBox.width + 1,
+                        overhang <= 1,
                         `${width}px ${edge} last pinned app must be reachable`,
                     );
                 }
@@ -840,6 +841,7 @@ test("workspace dock layout and touch contracts", async () => {
         async () => {
             await using s = await openAuthenticatedPage(harness, {
                 username: "dock_ball_desktop_user",
+                plainAppearance: true,
                 contextOptions: {
                     viewport: { width: 1440, height: 900 },
                     reducedMotion: "reduce",
@@ -959,6 +961,7 @@ test("workspace dock layout and touch contracts", async () => {
         async () => {
             await using s = await openAuthenticatedPage(harness, {
                 username: "dock_ball_mobile_user",
+                plainAppearance: true,
                 contextOptions: MOBILE_TOUCH,
             });
             const { page, context } = s;
@@ -1007,6 +1010,7 @@ test("workspace dock layout and touch contracts", async () => {
             let app2!: { id: string; name: string };
             await using s = await openAuthenticatedPage(harness, {
                 username: "dock_touch_drag_user",
+                plainAppearance: true,
                 contextOptions: {
                     viewport: { width: 600, height: 844 },
                     hasTouch: true,

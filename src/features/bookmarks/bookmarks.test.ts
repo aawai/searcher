@@ -41,8 +41,8 @@ function client(ctx: TestAppContext, token: string) {
 
 test("webapps contract: strict user isolation and duplicate url allowed", async () => {
     await withTestApp(async (ctx) => {
-        const a = client(ctx, (await ctx.registerUser("user_w_a")).token);
-        const b = client(ctx, (await ctx.registerUser("user_w_b")).token);
+        const a = client(ctx, (await ctx.seedUser("user_w_a")).token);
+        const b = client(ctx, (await ctx.seedUser("user_w_b")).token);
 
         const wA1 = await a.createApp({
             name: "GitHub",
@@ -75,7 +75,7 @@ test("webapps & webapp-groups: CRUD, groups, soft-delete, trash and restore", as
     await withTestApp(async (ctx) => {
         const api = client(
             ctx,
-            (await ctx.registerUser("user_webapps_full")).token,
+            (await ctx.seedUser("user_webapps_full")).token,
         );
 
         const devGroup = await api.createGroup({
@@ -149,7 +149,7 @@ test(
         await withTestApp(async (ctx) => {
             const api = client(
                 ctx,
-                (await ctx.registerUser("reorderuser")).token,
+                (await ctx.seedUser("reorderuser")).token,
             );
             const group = await api.createGroup({
                 name: "Folder A",
@@ -199,7 +199,7 @@ test(
         await withTestApp(async (ctx) => {
             const api = client(
                 ctx,
-                (await ctx.registerUser("groupdeleteuser")).token,
+                (await ctx.seedUser("groupdeleteuser")).token,
             );
             const group = await api.createGroup({
                 name: "Folder B",
@@ -246,11 +246,11 @@ test("WebApps mixed root reorder is atomic and owner isolated", async () => {
     await withTestApp(async (ctx) => {
         const owner = client(
             ctx,
-            (await ctx.registerUser("mixed_owner")).token,
+            (await ctx.seedUser("mixed_owner")).token,
         );
         const foreign = client(
             ctx,
-            (await ctx.registerUser("mixed_foreign")).token,
+            (await ctx.seedUser("mixed_foreign")).token,
         );
 
         const webapp = await owner.createApp({

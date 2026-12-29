@@ -2,13 +2,13 @@ import { rm } from "node:fs/promises";
 import { makeTempDir } from "@internal/fs/runtime.ts";
 import { assert, assertEquals } from "@std/assert";
 import type { Hono } from "hono";
-import type { Envelope, UserDto } from "@shared/contracts.ts";
-import { createApp, type CreateAppOptions } from "../app.ts";
-import { type DatabaseStore, openDatabase } from "../db/database.ts";
-import { migrateDatabase } from "../db/migrate.ts";
-import { users } from "../db/schema.ts";
+import { DEFAULT_BOTANICAL_SCENE, type Envelope, type UserDto } from "@shared/contracts.ts";
+import type { CreateAppOptions } from "../app.ts";
+import type { DatabaseStore } from "../db/database.ts";
+import { createMemoryTestStore, createMigratedStore } from "./database.ts";
+import { preferences, users } from "../db/schema.ts";
 import { AuthService, SESSION_COOKIE_NAME } from "../features/auth/service.ts";
-import { SystemSettingsStore } from "../features/system/settings-store.ts";
+import { DEFAULT_SYSTEM_SETTINGS, SystemSettingsStore } from "../features/system/settings-store.ts";
 import { DocumentAssetStore } from "../features/documents/asset-store.ts";
 import type { AppDeps, AppEnv } from "../serve/env.ts";
 
@@ -135,7 +135,7 @@ export function parseSseEvents(sseText: string): ParsedSseEvent[] {
 }
 
 export async function expectOk<T>(res: Response): Promise<T> {
-    assertEquals(res.status, 200, await res.clone().text());
+    if (res.status !== 200) assertEquals(res.status, 200, await res.text());
     const envelope = (await res.json()) as Envelope<T>;
     assert(envelope.data !== undefined && envelope.data !== null);
     return envelope.data;
@@ -145,8 +145,8 @@ export async function expectEnvelope<T = unknown>(
     res: Response,
     status?: number,
 ): Promise<Envelope<T>> {
-    if (status !== undefined) {
-        assertEquals(res.status, status, await res.clone().text());
+    if (status !== undefined && res.status !== status) {
+        assertEquals(res.status, status, await res.text());
     }
     return (await res.json()) as Envelope<T>;
 }
@@ -164,17 +164,14 @@ export function createTestClock(start = 1_000_000) {
     };
 }
 
-export async function createTestStore(
-    path = ":memory:",
-): Promise<DatabaseStore> {
-    const store = openDatabase(path);
-    await migrateDatabase(store);
-    return store;
+export function createTestStore(path?: string): Promise<DatabaseStore> {
+    // Explicit paths (including backup tests using ":memory:") exercise migration.
+    return path === undefined ? createMemoryTestStore() : createMigratedStore(path);
 }
 
 export async function withTestStore<T>(
     fn: (store: DatabaseStore) => Promise<T>,
-    path = ":memory:",
+    path?: string,
 ): Promise<T> {
     const store = await createTestStore(path);
     try {
@@ -226,6 +223,31 @@ export interface TestUserSession {
     cookie: string;
 }
 
+export function initialTestPreferences(userId: string, settings = DEFAULT_SYSTEM_SETTINGS) {
+    return {
+        userId,
+        defaultEngine: settings.defaultEngine,
+        theme: settings.defaultTheme,
+        searchTarget: settings.defaultSearchTarget,
+        botanicalScene: DEFAULT_BOTANICAL_SCENE,
+    };
+}
+
+export async function seedTestSession(
+    store: DatabaseStore,
+    auth: AuthService,
+    username: string,
+    opts: { displayName?: string; createdAt?: number } = {},
+    settings = DEFAULT_SYSTEM_SETTINGS,
+): Promise<TestUserSession> {
+    const id = await insertTestUser(store, { username, ...opts });
+    await store.run((db) => db.insert(preferences).values(initialTestPreferences(id, settings)).run());
+    const { token } = await auth.createSession(id, 1);
+    const user = await auth.authenticateSessionToken(token);
+    assert(user, "Seeded session did not authenticate");
+    return { user, token, cookie: cookieHeader(token) };
+}
+
 export interface TestRequestOptions {
     method?: string;
     body?: unknown;
@@ -247,6 +269,10 @@ export interface TestAppContext {
     auth: AuthService;
     app: Hono<AppEnv>;
     origin: string;
+    seedUser: (
+        username: string,
+        opts?: { displayName?: string },
+    ) => Promise<TestUserSession>;
     registerUser: (
         username: string,
         opts?: { displayName?: string; password?: string; email?: string },
@@ -271,6 +297,8 @@ function isRawBody(value: unknown): value is BodyInit {
 export async function createTestApp(
     options: CreateTestAppOptions = {},
 ): Promise<TestAppContext> {
+    // Store-only fixtures should not load every HTTP route and its dependencies.
+    const { createApp } = await import("../app.ts");
     const origin = options.origin ?? TEST_ORIGIN;
     const store = options.store ?? (await createTestStore());
     const auth = options.auth ??
@@ -362,6 +390,11 @@ export async function createTestApp(
         auth,
         app,
         origin,
+        seedUser: async (username, opts) =>
+            seedTestSession(store, auth, username, {
+                ...opts,
+                createdAt: options.now?.() ?? Date.now(),
+            }, await settings.get()),
         registerUser,
         request,
         ok,

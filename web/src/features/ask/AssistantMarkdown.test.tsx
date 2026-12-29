@@ -1,8 +1,6 @@
-import { test } from "vitest";
-import { act, isValidElement } from "react";
+import { test, vi } from "vitest";
+import { isValidElement } from "react";
 import { assert, assertEquals } from "@std/assert";
-import { createRoot } from "react-dom/client";
-import { withHappyDomRoot } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
 import {
     createHighlightLoader,
@@ -14,62 +12,47 @@ import {
 } from "./AssistantMarkdownCore.tsx";
 import { splitMarkdownBlocks } from "./markdown-blocks.ts";
 
-async function flushHighlight(ms = 80) {
-    await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, ms));
-    });
-}
-
 test("HighlightedCode highlights recognized languages with safe React spans and degrades unknown languages", async () => {
-    await withHappyDomRoot(async ({ root: container }) => {
-        const root = createRoot(container);
-        try {
-            const tsCode = "export const answer = 42;\n";
-            const unknownCode = "plain <script>alert(1)</script> text\n";
-            act(() => {
-                root.render(
-                    <>
-                        <HighlightedCode
-                            className="language-typescript"
-                            lang="typescript"
-                            code={tsCode}
-                        />
-                        <HighlightedCode
-                            className="language-unknownlang"
-                            lang="unknownlang"
-                            code={unknownCode}
-                        />
-                    </>,
-                );
-            });
-            await flushHighlight(120);
+    await withMounted(async (ctx) => {
+        const tsCode = "export const answer = 42;\n";
+        const unknownCode = "plain <script>alert(1)</script> text\n";
+        await ctx.render(
+            <>
+                <HighlightedCode
+                    className="language-typescript"
+                    lang="typescript"
+                    code={tsCode}
+                />
+                <HighlightedCode
+                    className="language-unknownlang"
+                    lang="unknownlang"
+                    code={unknownCode}
+                />
+            </>,
+        );
+        await ctx.actFlush(() => vi.dynamicImportSettled());
 
-            const codeBlocks = container.querySelectorAll("code");
-            assertEquals(codeBlocks.length, 2);
+        const codeBlocks = ctx.host.querySelectorAll("code");
+        assertEquals(codeBlocks.length, 2);
 
-            const tsBlock = codeBlocks[0];
-            assertEquals(tsBlock.textContent, "export const answer = 42;\n");
-            assert(
-                tsBlock.querySelector(".hljs-keyword") !== null,
-                "expected .hljs-keyword span in TypeScript code block",
-            );
-            assert(
-                tsBlock.querySelector(".hljs-number") !== null,
-                "expected .hljs-number span in TypeScript code block",
-            );
+        const tsBlock = codeBlocks[0];
+        assertEquals(tsBlock.textContent, "export const answer = 42;\n");
+        assert(
+            tsBlock.querySelector(".hljs-keyword") !== null,
+            "expected .hljs-keyword span in TypeScript code block",
+        );
+        assert(
+            tsBlock.querySelector(".hljs-number") !== null,
+            "expected .hljs-number span in TypeScript code block",
+        );
 
-            const unknownBlock = codeBlocks[1];
-            assertEquals(
-                unknownBlock.textContent,
-                "plain <script>alert(1)</script> text\n",
-            );
-            assertEquals(unknownBlock.querySelector("script"), null);
-            assertEquals(unknownBlock.querySelector(".hljs-keyword"), null);
-        } finally {
-            act(() => {
-                root.unmount();
-            });
-        }
+        const unknownBlock = codeBlocks[1];
+        assertEquals(
+            unknownBlock.textContent,
+            "plain <script>alert(1)</script> text\n",
+        );
+        assertEquals(unknownBlock.querySelector("script"), null);
+        assertEquals(unknownBlock.querySelector(".hljs-keyword"), null);
     });
 });
 
@@ -248,7 +231,7 @@ test("AssistantMarkdown keeps pre/code/table elements mounted with zero unmounts
                 seenTable.add(el);
             }
         }
-        await ctx.actFlush(() => {}, 20);
+        await ctx.actFlush(() => vi.dynamicImportSettled());
 
         assertEquals(preUnmounts, 0);
         assertEquals(codeUnmounts, 0);
