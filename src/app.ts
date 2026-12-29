@@ -17,7 +17,19 @@ import { registerDocumentsRoutes } from "./features/documents/documents.route.ts
 import { registerPreferencesRoutes } from "./features/preferences/preferences.route.ts";
 import { registerHomeRoutes } from "./features/home/home.route.ts";
 import { registerWallpaperRoutes } from "./features/wallpaper/wallpaper.route.ts";
+import { aiWriteGate } from "./features/ai/rollout.ts";
 import { registerAiRoutes } from "./features/ai/ai.route.ts";
+import { AiService } from "./features/ai/service.ts";
+import { registerTaskRoutes } from "./features/ai/task.route.ts";
+import { registerCapabilityRoutes } from "./features/ai/capability.route.ts";
+import { registerSpaceRoutes } from "./features/ai/space.route.ts";
+import { registerSourceRoutes } from "./features/ai/source.route.ts";
+import { registerAiSearchRoutes } from "./features/ai/search.route.ts";
+import { registerImageStudioRoutes } from "./features/ai/image-studio.route.ts";
+import { registerArtifactRoutes } from "./features/ai/artifact.route.ts";
+import { registerComparisonRoutes } from "./features/ai/comparison.route.ts";
+import { registerResearchRoutes } from "./features/ai/research.route.ts";
+import { registerContextRoutes } from "./features/ai/context.route.ts";
 import { registerAuditRoutes } from "./features/audit/audit.route.ts";
 import { registerSearchRoutes } from "./features/search/search.route.ts";
 import { registerWebAppIconsRoutes } from "./features/webapp-icons/webapp-icons.route.ts";
@@ -26,7 +38,7 @@ import { registerSystemRoutes } from "./features/system/system.route.ts";
 import { SystemService } from "./features/system/service.ts";
 import { SystemSettingsStore } from "./features/system/settings-store.ts";
 import type { Stats } from "node:fs";
-import { open, readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep as SEPARATOR } from "node:path";
 import { isNotFoundError, openFileWebStream } from "@internal/fs/runtime.ts";
 import { WebAppIconService } from "./features/webapp-icons/service.ts";
@@ -70,6 +82,8 @@ interface ResolvedStaticFile {
 }
 
 interface EtagCacheEntry {
+    ino: number;
+    ctimeMs: number;
     mtimeMs: number;
     size: number;
     etag: string;
@@ -87,31 +101,25 @@ class StaticEtagCache {
         filePath: string,
         fileStat: Stats,
     ): Promise<{ etag: string; bytes?: Uint8Array }> {
-        const mtimeMs = fileStat.mtime ? fileStat.mtime.getTime() : null;
-        if (mtimeMs !== null) {
-            const cached = this.#entries.get(filePath);
-            if (
-                cached && cached.mtimeMs === mtimeMs &&
-                cached.size === fileStat.size
-            ) {
-                this.#entries.delete(filePath);
-                this.#entries.set(filePath, cached);
-                return { etag: cached.etag };
-            }
+        const { ino, ctimeMs, mtimeMs, size } = fileStat;
+        const cached = this.#entries.get(filePath);
+        if (
+            cached && cached.ino === ino && cached.ctimeMs === ctimeMs &&
+            cached.mtimeMs === mtimeMs && cached.size === size
+        ) {
+            this.#entries.delete(filePath);
+            this.#entries.set(filePath, cached);
+            return { etag: cached.etag };
         }
 
         const bytes = await readFile(filePath);
         const etag = await computeSha256Etag(bytes);
-        if (mtimeMs !== null) {
-            this.#entries.delete(filePath);
-            if (this.#entries.size >= this.#maxEntries) {
-                const oldestKey = this.#entries.keys().next().value;
-                if (oldestKey !== undefined) {
-                    this.#entries.delete(oldestKey);
-                }
-            }
-            this.#entries.set(filePath, { mtimeMs, size: stat.size, etag });
+        this.#entries.delete(filePath);
+        if (this.#entries.size >= this.#maxEntries) {
+            const oldestKey = this.#entries.keys().next().value;
+            if (oldestKey !== undefined) this.#entries.delete(oldestKey);
         }
+        this.#entries.set(filePath, { ino, ctimeMs, mtimeMs, size, etag });
         return { etag, bytes };
     }
 }
@@ -244,7 +252,8 @@ async function hasPrecompressedAssetSidecar(
     path: string,
 ): Promise<boolean> {
     if (
-        !path.startsWith("/assets/") || !PRECOMPRESSIBLE_ASSET_EXT_RE.test(path)
+        !path.startsWith("/assets/") ||
+        !PRECOMPRESSIBLE_ASSET_EXT_RE.test(path)
     ) {
         return false;
     }
@@ -301,10 +310,7 @@ function shouldSkipCompression(path: string): boolean {
     ) {
         return true;
     }
-    if (
-        path.startsWith("/api/documents/") &&
-        path.includes("/assets/")
-    ) {
+    if (path.startsWith("/api/documents/") && path.includes("/assets/")) {
         return true;
     }
     return PRECOMPRESSED_EXT_RE.test(path);
@@ -329,13 +335,14 @@ function matchesIfNoneMatch(
 async function computeSha256Etag(
     content: string | Uint8Array,
 ): Promise<string> {
-    const bytes = typeof content === "string"
-        ? new TextEncoder().encode(content)
-        : content.buffer instanceof ArrayBuffer &&
+    const bytes =
+        typeof content === "string"
+            ? new TextEncoder().encode(content)
+            : content.buffer instanceof ArrayBuffer &&
                 content.byteOffset === 0 &&
                 content.byteLength === content.buffer.byteLength
-        ? new Uint8Array(content.buffer)
-        : new Uint8Array(content.slice());
+              ? new Uint8Array(content.buffer)
+              : new Uint8Array(content.slice());
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     return `"${bufferToHex(digest)}"`;
 }
@@ -389,31 +396,36 @@ export function createApp(
         "",
     );
     const settingsStore = deps.settings ?? new SystemSettingsStore();
-    const wallpaperService = deps.wallpaper ??
+    const wallpaperService =
+        deps.wallpaper ??
         new WallpaperService(undefined, undefined, undefined, deps.store);
     if (!wallpaperService.store && deps.store) {
         wallpaperService.setStore(deps.store);
     }
-    const documentAssetStore = deps.documentAssets ??
+    const documentAssetStore =
+        deps.documentAssets ??
         new DocumentAssetStore(
             deps.store.storagePath === ":memory:"
                 ? ":memory:"
                 : join(dirname(deps.store.storagePath), "document-assets"),
         );
-    const avatarAssetStore = deps.avatarAssets ??
+    const avatarAssetStore =
+        deps.avatarAssets ??
         new AvatarAssetStore(
             deps.store.storagePath === ":memory:"
                 ? ":memory:"
                 : join(dirname(deps.store.storagePath), "avatars"),
         );
-    const aiBlobStore = deps.aiBlobs ?? deps.ai?.aiBlobs ??
+    const aiBlobStore =
+        deps.aiBlobs ??
+        deps.ai?.aiBlobs ??
         new AiBlobStore(
             deps.store.storagePath === ":memory:"
                 ? ":memory:"
                 : join(dirname(deps.store.storagePath), "ai-blobs"),
         );
-    const documentLockGrants = deps.documentLockGrants ??
-        new DocumentLockGrantStore(deps.now);
+    const documentLockGrants =
+        deps.documentLockGrants ?? new DocumentLockGrantStore(deps.now);
     const documentEvents = deps.documentEvents ?? new DocumentsEvents();
     const sharedDeps: AppDeps = {
         ...deps,
@@ -478,9 +490,7 @@ export function createApp(
     app.notFound(notFoundResponse);
     app.use(
         "*",
-        loggerMiddleware(
-            process.env.NODE_ENV === "test" ? false : "console",
-        ),
+        loggerMiddleware(process.env.NODE_ENV === "test" ? false : "console"),
     );
     app.use("*", async (c, next) => {
         await next();
@@ -515,7 +525,7 @@ export function createApp(
         }
         if (
             (c.req.method === "GET" || c.req.method === "HEAD") &&
-            await hasPrecompressedAssetSidecar(staticRoot, c.req.path)
+            (await hasPrecompressedAssetSidecar(staticRoot, c.req.path))
         ) {
             await next();
             return;
@@ -525,6 +535,15 @@ export function createApp(
     app.use("/api/*", createBodyLimitMiddleware());
     app.use("/api/*", createApiSecurityMiddleware({ origin: deps.origin }));
 
+    const ai =
+        sharedDeps.ai ??
+        new AiService({
+            store: sharedDeps.store,
+            now: sharedDeps.now,
+            icons: sharedDeps.icons,
+            aiBlobs: sharedDeps.aiBlobs,
+        });
+    sharedDeps.ai = ai;
     const routes = new Routes<AppEnv>();
     registerAuthRoutes(routes, sharedDeps);
     registerAvatarRoutes(routes, sharedDeps);
@@ -534,13 +553,23 @@ export function createApp(
     registerPreferencesRoutes(routes, sharedDeps);
     registerHomeRoutes(routes, sharedDeps);
     registerWallpaperRoutes(routes, sharedDeps);
-    registerAiRoutes(routes, sharedDeps);
+    registerAiRoutes(routes, sharedDeps, ai);
+    registerTaskRoutes(routes, sharedDeps, ai);
+    registerCapabilityRoutes(routes, sharedDeps, ai);
+    registerSpaceRoutes(routes, sharedDeps, ai);
+    registerSourceRoutes(routes, sharedDeps, ai);
+    registerAiSearchRoutes(routes, sharedDeps, ai);
+    registerImageStudioRoutes(routes, sharedDeps, ai);
+    registerArtifactRoutes(routes, sharedDeps, ai);
+    registerComparisonRoutes(routes, sharedDeps, ai);
+    registerResearchRoutes(routes, sharedDeps, ai);
+    registerContextRoutes(routes, sharedDeps, ai);
     registerAuditRoutes(routes, deps);
     registerSearchRoutes(routes, sharedDeps);
     registerWebAppIconsRoutes(routes, sharedDeps);
     registerPortabilityRoutes(routes, sharedDeps);
     registerSystemRoutes(routes, sharedDeps, systemService);
-    routes.mount(app, [createSessionMiddleware(deps.auth)]);
+    routes.mount(app, [createSessionMiddleware(deps.auth), aiWriteGate]);
     app.on(["GET", "HEAD"], "/assets/*", async (c) => {
         const relativePath = c.req.path.slice("/assets/".length);
         const resolved = await resolveContainedFile(assetsDir, relativePath);
@@ -571,11 +600,9 @@ export function createApp(
                 tryResolveSidecar(resolved, ".gz"),
             ]);
             const hasSidecars = br !== null || gz !== null;
-            for (
-                const encoding of parseAcceptedEncodings(
-                    c.req.header("accept-encoding"),
-                )
-            ) {
+            for (const encoding of parseAcceptedEncodings(
+                c.req.header("accept-encoding"),
+            )) {
                 const candidate = encoding === "br" ? br : gz;
                 if (candidate) {
                     return {
@@ -613,56 +640,51 @@ export function createApp(
     app.all("/assets", staticNotFound);
 
     // Unversioned install files revalidate so a deploy reaches clients at once.
-    const createRevalidatedHandler = (
-        baseDir: string,
-        prefix: string,
-    ) =>
-    async (c: Context<AppEnv>) => {
-        const relativePath = c.req.path.slice(prefix.length);
-        const resolved = await resolveContainedFile(baseDir, relativePath);
-        if (!resolved) {
-            return staticNotFound(c);
-        }
-        const { etag, bytes } = await staticEtagCache.getOrCompute(
-            resolved.path,
-            resolved.stat,
-        );
-        if (matchesIfNoneMatch(c.req.header("if-none-match"), etag)) {
-            c.header("ETag", etag);
-            c.header("Cache-Control", "no-cache");
-            return c.body(null, 304);
-        }
-        const filename = c.req.path.slice(c.req.path.lastIndexOf("/") + 1);
-        const headers = new Headers({
-            "Content-Type": getStaticContentType(filename),
-            "Cache-Control": "no-cache",
-            "ETag": etag,
-            "Content-Length": String(resolved.stat.size),
-        });
-        const res = await buildFileResponse(
-            c.req.method,
-            resolved.path,
-            headers,
-            bytes,
-        );
-        return res ?? staticNotFound(c);
-    };
-    for (
-        const { path, baseDir, prefix } of [
-            { path: PWA_MANIFEST_PATH, baseDir: staticRoot, prefix: "/" },
-            { path: SERVICE_WORKER_PATH, baseDir: staticRoot, prefix: "/" },
-            {
-                path: `${PWA_ICONS_PATH}/*`,
-                baseDir: join(staticRoot, PWA_ICONS_PATH.slice(1)),
-                prefix: `${PWA_ICONS_PATH}/`,
-            },
-            {
-                path: "/textures/*",
-                baseDir: join(staticRoot, "textures"),
-                prefix: "/textures/",
-            },
-        ]
-    ) {
+    const createRevalidatedHandler =
+        (baseDir: string, prefix: string) => async (c: Context<AppEnv>) => {
+            const relativePath = c.req.path.slice(prefix.length);
+            const resolved = await resolveContainedFile(baseDir, relativePath);
+            if (!resolved) {
+                return staticNotFound(c);
+            }
+            const { etag, bytes } = await staticEtagCache.getOrCompute(
+                resolved.path,
+                resolved.stat,
+            );
+            if (matchesIfNoneMatch(c.req.header("if-none-match"), etag)) {
+                c.header("ETag", etag);
+                c.header("Cache-Control", "no-cache");
+                return c.body(null, 304);
+            }
+            const filename = c.req.path.slice(c.req.path.lastIndexOf("/") + 1);
+            const headers = new Headers({
+                "Content-Type": getStaticContentType(filename),
+                "Cache-Control": "no-cache",
+                ETag: etag,
+                "Content-Length": String(resolved.stat.size),
+            });
+            const res = await buildFileResponse(
+                c.req.method,
+                resolved.path,
+                headers,
+                bytes,
+            );
+            return res ?? staticNotFound(c);
+        };
+    for (const { path, baseDir, prefix } of [
+        { path: PWA_MANIFEST_PATH, baseDir: staticRoot, prefix: "/" },
+        { path: SERVICE_WORKER_PATH, baseDir: staticRoot, prefix: "/" },
+        {
+            path: `${PWA_ICONS_PATH}/*`,
+            baseDir: join(staticRoot, PWA_ICONS_PATH.slice(1)),
+            prefix: `${PWA_ICONS_PATH}/`,
+        },
+        {
+            path: "/textures/*",
+            baseDir: join(staticRoot, "textures"),
+            prefix: "/textures/",
+        },
+    ]) {
         app.on(
             ["GET", "HEAD"],
             path,

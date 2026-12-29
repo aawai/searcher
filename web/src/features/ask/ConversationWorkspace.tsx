@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCommittedRef } from "./useCommittedRef.ts";
+import {
+    useCallback,
+    useEffect,
+    useEffectEvent,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
+import type { ConversationView } from "./useConversationView.ts";
 import { usePageHost } from "../../app/page-host.tsx";
 import type {
     AiConversationDto,
@@ -31,6 +40,8 @@ interface ConversationWorkspaceProps extends SearcherComposerProps {
     conversation: AiConversationDto | null;
     handoffConversationId?: string | null;
     allMessages: AiMessageDto[];
+    view?: ConversationView;
+    navigation?: React.ReactNode;
     isStreaming: boolean;
     modelsLoaded?: boolean;
     draftCommand: ComposerDraftCommand;
@@ -65,6 +76,8 @@ export function ConversationWorkspace({
     conversation,
     handoffConversationId = conversation?.id ?? null,
     allMessages,
+    view,
+    navigation,
     isStreaming,
     modelsLoaded = true,
     onSend,
@@ -101,7 +114,13 @@ export function ConversationWorkspace({
     const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
     const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
+    const viewRef = useCommittedRef(view);
+    const activeLeafMessageId = view
+        ? view.leaf
+        : conversation?.activeLeafMessageId;
     const openSearch = useCallback(() => {
+        if (viewRef.current?.segmented)
+            void viewRef.current.refresh({ full: true });
         setSearchOpen(true);
         setSearchFocusKey((k) => k + 1);
     }, []);
@@ -116,11 +135,9 @@ export function ConversationWorkspace({
 
     const branchMessages = useMemo(
         () =>
-            getActiveBranchMessages(
-                allMessages,
-                conversation?.activeLeafMessageId,
-            ),
-        [allMessages, conversation?.activeLeafMessageId],
+            view?.branch ??
+            getActiveBranchMessages(allMessages, activeLeafMessageId),
+        [view?.branch, allMessages, activeLeafMessageId],
     );
     const mapTurns = useMemo(
         () => buildConversationMapTurns(branchMessages, allMessages),
@@ -135,7 +152,7 @@ export function ConversationWorkspace({
         setActiveTurnId((prev) =>
             prev && mapTurns.some((t) => t.userMessageId === prev)
                 ? prev
-                : mapTurns[mapTurns.length - 1]?.userMessageId ?? null
+                : (mapTurns[mapTurns.length - 1]?.userMessageId ?? null),
         );
     }, [conversation?.id, mapTurns]);
 
@@ -153,10 +170,10 @@ export function ConversationWorkspace({
             }
             clearScrollTimers();
 
-            const escapedId = typeof CSS !== "undefined" &&
-                    typeof CSS.escape === "function"
-                ? CSS.escape(msgId)
-                : msgId.replace(/"/g, '\\"');
+            const escapedId =
+                typeof CSS !== "undefined" && typeof CSS.escape === "function"
+                    ? CSS.escape(msgId)
+                    : msgId.replace(/"/g, '\\"');
             const scrollToTarget = (attempt: number) => {
                 const el = document.querySelector<HTMLElement>(
                     `[data-message-id="${escapedId}"]`,
@@ -198,8 +215,21 @@ export function ConversationWorkspace({
         [allMessages, clearScrollTimers, onSelectLeafMessage],
     );
 
+    const scroll = useEffectEvent(scrollToMessage);
+    useEffect(() => {
+        if (view?.focus && !view.focus.restore)
+            scroll(view.focus.messageId, {
+                block: view.focus.block,
+                selectBranch: false,
+            });
+        return clearScrollTimers;
+    }, [view?.focus, clearScrollTimers]);
     const handleSelectMapTurn = useCallback(
         (userMessageId: string) => {
+            if (viewRef.current) {
+                viewRef.current.locate(userMessageId);
+                return;
+            }
             scrollToMessage(userMessageId, {
                 block: "start",
                 selectBranch: false,
@@ -207,11 +237,12 @@ export function ConversationWorkspace({
         },
         [scrollToMessage],
     );
-    const latestAssistantMessage = branchMessages.findLast((message) =>
-        message.role === "assistant"
+    const latest = view?.reading.next ? branchMessages.at(-1)?.id : undefined;
+    const latestAssistantMessage = branchMessages.findLast(
+        (message) => message.role === "assistant",
     );
-    const activeModel = composerProps.models.find((m) =>
-        m.id === composerProps.selectedModelId
+    const activeModel = composerProps.models.find(
+        (m) => m.id === composerProps.selectedModelId,
     );
 
     // Keyboard shortcut for conversation search (Cmd/Ctrl + F)
@@ -234,9 +265,9 @@ export function ConversationWorkspace({
             draftKey={draftKey}
             onDraftChange={onDraftChange}
             onAttachmentCountChange={onAttachmentCountChange}
-            messages={allMessages}
-            activeLeafMessageId={conversation?.activeLeafMessageId}
-            supportsVision={activeModel?.supportsVision ?? false}
+            messages={view?.reading.messages ?? allMessages}
+            activeLeafMessageId={view?.reading.head ?? activeLeafMessageId}
+            supportsVision={composerProps.supportsVision ?? activeModel?.supportsVision ?? false}
             onNewMessage={onSend}
             onEditMessage={onEditAndResend}
             onReloadMessage={onRegenerate}
@@ -247,7 +278,8 @@ export function ConversationWorkspace({
             onBranchChange={(targetId) =>
                 void onSelectLeafMessage(
                     resolveLeafForSibling(allMessages, targetId),
-                )}
+                )
+            }
         >
             <section
                 className="ask-workspace relative flex h-full min-w-0 flex-1 flex-col"
@@ -257,6 +289,7 @@ export function ConversationWorkspace({
                 <ConversationHeader
                     conversation={conversation}
                     messages={branchMessages}
+                    exportLeafId={activeLeafMessageId}
                     mapTurns={mapTurns}
                     activeTurnId={activeTurnId}
                     onSelectTurn={handleSelectMapTurn}
@@ -276,22 +309,31 @@ export function ConversationWorkspace({
                     searchFocusKey={searchFocusKey}
                     onSearchOpenChange={setSearchOpen}
                     searchMessages={allMessages}
+                    searchStatus={view?.segmented
+                        ? view.loading ? "正在加载完整对话…" : "未加载完整对话，请重新打开搜索"
+                        : undefined}
                     onSelectSearchMessage={(msgId) =>
-                        scrollToMessage(msgId, {
-                            block: "center",
-                            selectBranch: true,
-                        })}
+                        view
+                            ? view.locate(msgId)
+                            : scrollToMessage(msgId, {
+                                  block: "center",
+                                  selectBranch: true,
+                              })
+                    }
                     isNewConversationTemporary={isNewConversationTemporary}
                     newConversationInstruction={newConversationInstruction}
                     platform={platform}
                     windowToolbar={windowToolbar}
-                    mergeIntoTitlebar={mergeIntoTitlebar ??
-                        Boolean(
-                            host.inWindow && host.narrow && windowToolbar,
-                        )}
+                    mergeIntoTitlebar={
+                        mergeIntoTitlebar ??
+                        Boolean(host.inWindow && host.narrow && windowToolbar)
+                    }
                 />
 
+                {navigation}
                 <SearcherThread
+                    viewport={view?.viewport}
+                    onJumpToLatest={view && latest ? () => view.locate(latest, "end") : undefined}
                     {...composerProps}
                     draftKey={draftKey}
                     conversationId={conversation?.id ?? null}
@@ -301,14 +343,19 @@ export function ConversationWorkspace({
                     onActiveTurnChange={setActiveTurnId}
                     onSelectTurn={handleSelectMapTurn}
                     isStreaming={isStreaming}
-                    isAwaitingMeta={isStreaming &&
-                        latestAssistantMessage?.status !== "streaming"}
-                    streamingTextLength={isStreaming &&
-                            latestAssistantMessage?.status === "streaming"
-                        ? latestAssistantMessage.content.length
-                        : 0}
-                    terminalMessageStatus={latestAssistantMessage?.status ??
-                        null}
+                    isAwaitingMeta={
+                        isStreaming &&
+                        latestAssistantMessage?.status !== "streaming"
+                    }
+                    streamingTextLength={
+                        isStreaming &&
+                        latestAssistantMessage?.status === "streaming"
+                            ? latestAssistantMessage.content.length
+                            : 0
+                    }
+                    terminalMessageStatus={
+                        latestAssistantMessage?.status ?? null
+                    }
                     modelsLoaded={modelsLoaded}
                 />
             </section>

@@ -1,0 +1,70 @@
+.ask-history-tools,
+.ask-history-filters label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+.ask-history-tools > [data-slot="native-select-wrapper"],
+.ask-history-filters label > * {
+    min-width: 0;
+    flex: 1;
+}
+.ask-history-filters,
+.ask-history-hits {
+    display: grid;
+    gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
+}
+.ask-history-filters label,
+.ask-history-space,
+.ask-history-hits p,
+.ask-history-hit > span:not(:nth-child(2)),
+.ask-map-conclusion {
+    color: var(--muted);
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+}
+.ask-history-hits p {
+    margin: 0;
+    padding-inline: 0.5rem;
+}
+.ask-history-hits .ask-history-hit {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    min-height: 44px;
+    gap: 0.25rem;
+    padding: 0.5rem;
+    text-align: left;
+    white-space: normal;
+    justify-items: stretch;
+}
+.ask-map-conclusion,
+.ask-history-hit > span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ask-history-hit > span:nth-child(2) {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.ask-history-hit mark {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+.ask-map-rail__tick[data-favorite] .ask-map-rail__bar {
+    background: var(--accent);
+    width: 0.875rem;
+}
+@media (pointer: coarse) {
+    .ask-history-tools :is(select, button),
+    .ask-history-filters :is(input, select, button) {
+        min-height: 44px;
+    }
+}

@@ -1,0 +1,113 @@
+.ask-sources {
+    color: var(--foreground);
+    font-size: 0.875rem;
+    line-height: 1.55;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    & section {
+        border-top: 1px solid var(--border);
+        padding-block: 12px;
+        min-width: 0;
+    }
+    & small {
+        display: block;
+        font-size: 0.8125rem;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+    }
+    & pre {
+        font: inherit;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        margin-block: 6px;
+    }
+    & :is(select, button:not([role="checkbox"]), input, a, summary) {
+        max-width: 100%;
+        min-height: 44px;
+    }
+    & :is(button, a, input, select, summary):focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
+    & :is(a, summary) {
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+    }
+    & select {
+        min-width: 0;
+        padding-inline: 8px;
+        background: var(--background);
+        color: inherit;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        text-overflow: ellipsis;
+    }
+    & .source-choice {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        padding-block: 6px;
+        gap: 10px;
+        cursor: pointer;
+    }
+    & img {
+        max-width: 100%;
+        max-height: 46dvh;
+        object-fit: contain;
+    }
+    & section[data-highlight="true"] {
+        border-inline-start: 3px solid var(--ring);
+        padding-inline: 12px;
+        background: var(--surface-soft);
+    }
+    & [role="alert"] {
+        font-weight: 550;
+    }
+}
+.source-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+}
+.source-heading {
+    justify-content: space-between;
+    overflow-wrap: anywhere;
+}
+.source-heading > :first-child {
+    flex: 1;
+}
+.source-line > * {
+    min-width: 0;
+    max-width: 100%;
+}
+.source-stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+}
+.source-drop {
+    display: grid;
+    gap: 6px;
+    border: 1px dashed var(--border);
+    padding: 12px;
+    cursor: pointer;
+    border-radius: 10px;
+}
+.source-scroll,
+.source-options {
+    max-height: 60dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 4px;
+}
+.source-options {
+    max-height: 32dvh;
+}
+.source-options:empty {
+    display: none;
+}

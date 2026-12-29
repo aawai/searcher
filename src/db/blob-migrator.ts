@@ -5,6 +5,8 @@ import { isNotFoundError } from "../internal/fs/runtime.ts";
 import { and, asc, eq, gt, isNull, or } from "drizzle-orm";
 import type { DatabaseStore } from "./database.ts";
 import { userAvatars } from "./schema.ts";
+import { claimAiFile, collectAiAssets, discardAiStage, stageAiFile } from "./ai-asset-cleanup.ts";
+import { cleanupLegacyInlineAiMessageBlobs } from "./ai-parts-cleanup.ts";
 import { aiBlobs } from "./ai-schema.ts";
 import {
     type AiBlobStore,
@@ -12,6 +14,7 @@ import {
     computeSha256Hex,
     decodeBase64ToBytes,
     isSafeBinaryAssetId,
+    parseBinaryAssetFsFilename,
 } from "../internal/storage/binary-asset-store.ts";
 
 const DEFAULT_BATCH_SIZE = 50;
@@ -25,6 +28,8 @@ export interface StatfsLike {
 export interface BlobMigrationOptions {
     avatarStore: AvatarAssetStore;
     aiBlobStore: AiBlobStore;
+    // Restore must abort on damage and defer retirement of the previous files.
+    restoring?: boolean;
     batchSize?: number;
     extraFreedBytes?: number;
     vacuumThresholdBytes?: number;
@@ -71,36 +76,43 @@ async function statSizeOrZero(path: string): Promise<number> {
 }
 
 async function writeAndVerify(
-    assetStore: AvatarAssetStore | AiBlobStore,
+    assetStore: AvatarAssetStore,
     assetId: string,
     bytes: Uint8Array,
     label: string,
 ): Promise<{ storageRef: string; sha256: string }> {
-    const expectedSha = await computeSha256Hex(bytes);
-    const storageRef = await assetStore.write(assetId, bytes);
-    const readBack = await assetStore.readBytes(storageRef);
-    if (!readBack) {
-        throw new Error(
-            `Blob migration verification failed: ${label} (${storageRef}) missing after write`,
-        );
+    const sha256 = await computeSha256Hex(bytes);
+    // A sibling database can use the same directory and even the same legacy id.
+    let storageRef: string;
+    try {
+        storageRef = await assetStore.write(assetId, bytes, true);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        storageRef = await assetStore.write(crypto.randomUUID(), bytes, true);
     }
-    const actualSha = await computeSha256Hex(readBack);
-    if (actualSha !== expectedSha) {
-        throw new Error(
-            `Blob migration verification failed: SHA-256 mismatch for ${label} (${storageRef})`,
-        );
+    try {
+        const readBack = await assetStore.readBytes(storageRef);
+        if (!readBack || (await computeSha256Hex(readBack)) !== sha256)
+            throw new Error(
+                `Blob migration verification failed: SHA-256 mismatch for ${label} (${storageRef})`,
+            );
+        return { storageRef, sha256 };
+    } catch (error) {
+        await assetStore.remove(storageRef).catch(() => {});
+        throw error;
     }
-    return { storageRef, sha256: expectedSha };
 }
 
 function hasEnoughSpaceForVacuum(
     dbPath: string,
     dbFileSize: number,
     statfsFn: (path: string) => StatfsLike,
-): { ok: true } | {
-    ok: false;
-    reason: "insufficient_disk_space" | "statfs_failed";
-} {
+):
+    | { ok: true }
+    | {
+          ok: false;
+          reason: "insufficient_disk_space" | "statfs_failed";
+      } {
     let stats: StatfsLike;
     try {
         stats = statfsFn(dirname(dbPath));
@@ -146,9 +158,10 @@ async function migrateAvatars(
                 isNull(userAvatars.originalStorageRef),
                 isNull(userAvatars.displayStorageRef),
             );
-            const whereCond = cursor === null
-                ? pendingCond
-                : and(gt(userAvatars.userId, cursor), pendingCond);
+            const whereCond =
+                cursor === null
+                    ? pendingCond
+                    : and(gt(userAvatars.userId, cursor), pendingCond);
             return db
                 .select({
                     userId: userAvatars.userId,
@@ -271,95 +284,117 @@ async function migrateAvatars(
     return { migrated, freedBytes };
 }
 
+// Run while holding the binary store lock, before serving requests or reopening a restore.
+// Never overwrite another row's path, including a tombstone awaiting an unlink retry.
 async function migrateAiBlobs(
     store: DatabaseStore,
-    aiBlobStore: AiBlobStore,
+    blobs: AiBlobStore,
     batchSize: number,
-): Promise<{ migrated: number; freedBytes: number }> {
-    const encoder = new TextEncoder();
+    restoring: boolean,
+) {
     let migrated = 0;
     let freedBytes = 0;
-    let afterId: string | null = null;
-
-    while (true) {
-        const cursor: string | null = afterId;
-        const rows: Array<{
-            id: string;
-            data: string | null;
-        }> = await store.run((db) => {
-            const whereCond = cursor === null
-                ? isNull(aiBlobs.storageRef)
-                : and(gt(aiBlobs.id, cursor), isNull(aiBlobs.storageRef));
-            return db
-                .select({
-                    id: aiBlobs.id,
-                    data: aiBlobs.data,
-                })
+    let cursor: string | undefined;
+    for (;;) {
+        const rows: (typeof aiBlobs.$inferSelect)[] = await store.run((db) =>
+            db
+                .select()
                 .from(aiBlobs)
-                .where(whereCond)
+                .where(
+                    cursor === undefined ? undefined : gt(aiBlobs.id, cursor),
+                )
                 .orderBy(asc(aiBlobs.id))
                 .limit(batchSize)
-                .all();
-        });
-
-        if (rows.length === 0) break;
-
+                .all(),
+        );
         for (const row of rows) {
-            if (!isSafeBinaryAssetId(row.id)) continue;
-            if (!row.data) {
-                throw new Error(
-                    `Cannot migrate AI blob ${row.id}: missing inline data`,
-                );
+            cursor = row.id;
+            if (row.storageRef !== null) {
+                const filename = parseBinaryAssetFsFilename(row.storageRef);
+                if (!filename)
+                    throw new Error(`Invalid AI blob storage path: ${row.id}`);
             }
-
-            const bytes = decodeBase64ToBytes(row.data);
-            const written = await writeAndVerify(
-                aiBlobStore,
-                row.id,
-                bytes,
-                `ai_blob:${row.id}`,
-            );
-            const inlineBytes = encoder.encode(row.data).byteLength;
-
-            const result = await store.run(async (db) => {
-                const updatedRows = await db
-                    .update(aiBlobs)
-                    .set({
-                        storageRef: written.storageRef,
-                        sha256: written.sha256,
-                        size: bytes.byteLength,
-                        data: null,
-                    })
-                    .where(
-                        and(eq(aiBlobs.id, row.id), isNull(aiBlobs.storageRef)),
-                    )
-                    .returning({ id: aiBlobs.id })
-                    .all();
-                if (updatedRows.length > 0) {
-                    return { updated: true, stillExists: true };
+            if (row.state === "pending" || row.state === "deleting") continue;
+            let inline: Uint8Array | null = null;
+            if (row.data !== null) {
+                try {
+                    inline = decodeBase64ToBytes(row.data);
+                } catch {
+                    // Keep the damaged original and any message-level copy.
+                    inline = null;
                 }
-                const [existing] = await db
-                    .select({ id: aiBlobs.id })
-                    .from(aiBlobs)
-                    .where(eq(aiBlobs.id, row.id))
-                    .limit(1)
-                    .all();
-                return { updated: false, stillExists: Boolean(existing) };
-            });
-
-            if (result.updated) {
-                migrated++;
-                freedBytes += inlineBytes;
-            } else if (!result.stillExists) {
-                // Row was deleted concurrently; remove orphan file.
-                await aiBlobStore.remove(written.storageRef).catch(() => {});
+            }
+            const bytes = row.storageRef
+                ? await blobs.readBytes(row.storageRef)
+                : inline;
+            const sha256 = bytes && (await computeSha256Hex(bytes));
+            if (
+                !bytes?.length ||
+                !sha256 ||
+                (row.data !== null && !inline) ||
+                (row.storageRef !== null && bytes.length !== row.size) ||
+                (row.sha256 !== null && row.sha256 !== sha256) ||
+                (inline &&
+                    inline !== bytes &&
+                    (await computeSha256Hex(inline)) !== sha256)
+            ) {
+                if (restoring) throw new Error(`AI blob verification failed: ${row.id}`);
+                if (row.state !== "missing")
+                    await store.run((db) =>
+                        db
+                            .update(aiBlobs)
+                            .set({ state: "missing" })
+                            .where(
+                                and(
+                                    eq(aiBlobs.id, row.id),
+                                    eq(aiBlobs.version, row.version),
+                                ),
+                            )
+                            .run(),
+                    );
+                continue;
+            }
+            if (row.state === "ready" && !inline) continue;
+            // Pre-upgrade files may also be referenced by another database.
+            // Copy rather than move; only the new private path can be retired.
+            const stage = !row.storageRef || row.state === "legacy" || row.state === "missing"
+                ? await stageAiFile(store, blobs, crypto.randomUUID(), bytes)
+                : null;
+            const ref = stage?.ref ?? row.storageRef!;
+            try {
+                if (stage) {
+                    const stored = await blobs.readBytes(ref);
+                    if (!stored || (await computeSha256Hex(stored)) !== sha256)
+                        throw new Error(`Blob migration verification failed: SHA-256 mismatch for ai_blob:${row.id}`);
+                }
+                const updated = await store.nativeTransaction((db) => {
+                    const result = db.prepare(
+                        "UPDATE ai_blobs SET storage_ref=?,sha256=?,size=?,data=NULL,state='ready' WHERE id=? AND version=? AND state=?",
+                    ).run(ref, sha256, bytes.length, row.id, row.version, row.state);
+                    if (result.changes && stage) claimAiFile(db, ref);
+                    return result.changes;
+                });
+                if (!updated) {
+                    if (restoring) throw new Error(`AI blob changed: ${row.id}`);
+                    if (stage) await discardAiStage(store, blobs, ref);
+                    continue;
+                }
+                if (row.data !== null) {
+                    migrated++;
+                    freedBytes += Buffer.byteLength(row.data);
+                }
+            } catch (error) {
+                if (stage) await discardAiStage(store, blobs, ref);
+                throw error;
+            } finally {
+                stage?.release();
             }
         }
-
         if (rows.length < batchSize) break;
-        afterId = rows[rows.length - 1].id;
     }
-
+    // Absence from this database is not proof of ownership. Only retry
+    // tombstones and explicit deletion records from this database.
+    if (!restoring) await collectAiAssets(store, blobs);
     return { migrated, freedBytes };
 }
 
@@ -374,8 +409,8 @@ export async function migrateInlineBlobsToDisk(
     options: BlobMigrationOptions,
 ): Promise<BlobMigrationResult> {
     const batchSize = Math.max(1, options.batchSize ?? DEFAULT_BATCH_SIZE);
-    const vacuumThresholdBytes = options.vacuumThresholdBytes ??
-        DEFAULT_VACUUM_THRESHOLD_BYTES;
+    const vacuumThresholdBytes =
+        options.vacuumThresholdBytes ?? DEFAULT_VACUUM_THRESHOLD_BYTES;
     const statfsFn = options.statfs ?? statfsSync;
 
     const avatarResult = await migrateAvatars(
@@ -383,16 +418,16 @@ export async function migrateInlineBlobsToDisk(
         options.avatarStore,
         batchSize,
     );
-    const aiBlobResult = await migrateAiBlobs(
-        store,
-        options.aiBlobStore,
-        batchSize,
-    );
+    const { aiBlobResult, cleaned } = await options.aiBlobStore.withLock(async () => {
+        const aiBlobResult = await migrateAiBlobs(store, options.aiBlobStore, batchSize, !!options.restoring);
+        const cleaned = await cleanupLegacyInlineAiMessageBlobs(store, options.aiBlobStore);
+        return { aiBlobResult, cleaned };
+    });
 
-    const migratedInlineBytes = avatarResult.freedBytes +
-        aiBlobResult.freedBytes;
-    const totalFreedBytes = migratedInlineBytes +
-        Math.max(0, options.extraFreedBytes ?? 0);
+    const migratedInlineBytes =
+        avatarResult.freedBytes + aiBlobResult.freedBytes;
+    const totalFreedBytes =
+        migratedInlineBytes + cleaned.freedBytes + Math.max(0, options.extraFreedBytes ?? 0);
 
     if (store.storagePath === ":memory:") {
         return {

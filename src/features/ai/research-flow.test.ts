@@ -1,0 +1,664 @@
+import { expect, it } from "vitest";
+import { readBackground, saveBackground } from "./context-references.ts";
+import {
+    collectChatStream,
+    sseResponse,
+    sseContent,
+    SSE_DONE,
+    withAiService,
+    TEST_USER,
+    SECOND_USER,
+} from "./test-helpers.ts";
+import type { AiService } from "./service.ts";
+import { Hono } from "hono";
+import { responseMiddleware } from "../../internal/hono/middleware/response.ts";
+import { Routes } from "../../internal/hono/routes.ts";
+import type { AppEnv, AppDeps } from "../../serve/env.ts";
+import { registerResearchRoutes } from "./research.route.ts";
+import { channel } from "./research-executor.ts";
+import { controlResearch } from "./research.route.ts";
+import { readRecord, saveReport, report } from "./research-state.ts";
+import { fetchWebpage } from "./webpage-fetch.ts";
+import type { ResearchRequest } from "@shared/ai/research.ts";
+import type { DatabaseStore } from "../../db/database.ts";
+import type { AiTaskService } from "./task-service.ts";
+
+const user = TEST_USER.id;
+const first = "https://8.8.8.8/a";
+const second = "https://8.8.4.4/b";
+const source = () =>
+    new Response("第一份独立证据", {
+        headers: { "Content-Type": "text/plain" },
+    });
+const analysis = () =>
+    Response.json({
+        choices: [
+            {
+                message: {
+                    content: JSON.stringify({
+                        analysis: [{ text: "根据证据推断", refs: ["W1"] }],
+                        disputes: [],
+                        uncovered: "",
+                    }),
+                },
+            },
+        ],
+        usage: { prompt_tokens: 42, completion_tokens: 8 },
+    });
+async function fixture(
+    run: (
+        tasks: AiTaskService,
+        store: DatabaseStore,
+        p: ResearchRequest,
+        out: string[],
+        service: AiService,
+        app: Hono<AppEnv>,
+    ) => Promise<void>,
+    send: (url: string, init?: RequestInit) => Response | Promise<Response> = (
+        url,
+    ) => (url.endsWith("/chat/completions") ? analysis() : source()),
+) {
+    const out: string[] = [];
+    return withAiService(
+        {
+            mock: {
+                models: ["gpt-4o"],
+                onRequest: (url, init) => {
+                    if (url.endsWith("/models")) return null;
+                    out.push(url);
+                    return send(url, init);
+                },
+            },
+        },
+        async ({ store, service, providerId }) => {
+            await service.refreshProviderModels(user, providerId);
+            const [model] = await service.listModels(user, providerId);
+            await store.nativeTransaction((db) =>
+                db
+                    .prepare(
+                        "insert into ai_conversations(id,user_id,title,created_at,updated_at) values('r',?,'仅测试',1,1)",
+                    )
+                    .run(user),
+            );
+            const p: ResearchRequest = {
+                plan: "对比两份资料",
+                approved: true,
+                pages: [first, second],
+                sources: [],
+                modelPk: model.id,
+                configurationId: model.configurationId!,
+                web: false,
+                search: null,
+                spaceId: null,
+                conversationId: "r",
+                revision: 0,
+                branchRevision: 0,
+            };
+            const routes = new Routes<AppEnv>();
+            const app = new Hono<AppEnv>();
+            app.use("*", responseMiddleware);
+            registerResearchRoutes(
+                routes,
+                {
+                    store,
+                    origin: "http://localhost",
+                    auth: {} as AppDeps["auth"],
+                },
+                service,
+            );
+            routes.mount(app, [
+                async (c, next) => {
+                    c.set(
+                        "user",
+                        c.req.header("x-test-viewer") ? SECOND_USER : TEST_USER,
+                    );
+                    await next();
+                },
+            ]);
+            await run(service.tasks, store, p, out, service, app);
+        },
+    );
+}
+const request = (payload: ResearchRequest, maxCalls = 4) => ({
+    kind: "research",
+    payload,
+    requestKey: "key",
+    confirmUnknownCost: true,
+    budget: { maxCalls },
+});
+it("逐跳校验源站，禁止跳往相似域名或其他端口", async () => {
+    for (const other of [
+        "https://a.example.org.evil.com/",
+        "https://a.example.org:8443/",
+        "http://a.example.org/",
+    ]) {
+        const urls: string[] = [];
+        const root = "https://a.example.org";
+        await expect(
+            fetchWebpage(root, {
+                allowedOrigins: new Set([root]),
+                allowDnsLookup: false,
+                fetchFn: async (input) => {
+                    urls.push(String(input));
+                    return Response.redirect(
+                        urls.length === 1 ? root + "/next" : other,
+                    );
+                },
+            }),
+        ).rejects.toThrow("超出允许站点");
+        expect(urls).toEqual([root + "/", root + "/next"]);
+    }
+});
+it("预算耗尽后不再访问下一站，部分证据可幂等保存，隔离其他用户", () =>
+    fixture(async (tasks, store, p, out) => {
+        const t = await tasks.submit(user, request(p, 1));
+        const result = await tasks.wait(user, t.taskId);
+        expect(out).toEqual([first]);
+        expect(result.status).toBe("partial");
+        expect(result.attempts[0].costMicros).toBeNull();
+        await store.nativeTransaction((db) => {
+            expect(() => saveReport(db, SECOND_USER.id, t.taskId, 2)).toThrow();
+            const mid = saveReport(db, user, t.taskId, 3);
+            expect(saveReport(db, user, t.taskId, 4)).toBe(mid);
+            const row = db
+                .prepare("select status,content from ai_messages where id=?")
+                .get(mid);
+            expect(row?.status).toBe("interrupted");
+            expect(row?.content).toContain("调用预算耗尽");
+            expect(row?.content).not.toContain("第一份独立证据");
+            expect(readRecord(db, user, t.taskId).state.evidence[0].text).toBe(
+                "第一份独立证据",
+            );
+        });
+    }));
+it("暂停、修改方向并删站后仅向确认的服务商发送保留证据，结算 token", async () => {
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    await fixture(
+        async (tasks, store, p, out) => {
+            const { taskId } = await tasks.submit(user, request(p));
+            await started.promise;
+            await store.nativeTransaction((db) => {
+                controlResearch(db, user, taskId, 0, true);
+                expect(() =>
+                    controlResearch(db, user, taskId, 0, false),
+                ).toThrow();
+                expect(() =>
+                    controlResearch(db, user, taskId, 1, false, {
+                        ...p,
+                        pages: ["https://evil.org/"],
+                    }),
+                ).toThrow();
+            });
+            gate.resolve();
+            await store.nativeTransaction((db) =>
+                controlResearch(db, user, taskId, 1, false, {
+                    plan: "仅查首站",
+                    sources: [],
+                    pages: [first],
+                    web: false,
+                }),
+            );
+            const t = await tasks.wait(user, taskId);
+            expect(t.attempts.at(-1)?.inputTokens).toBe(42);
+            expect(t.status).toBe("succeeded");
+            expect(out.filter((url) => url === first)).toHaveLength(1);
+            expect(out).not.toContain(second);
+            expect(out.at(-1)).toBe(
+                "https://api.example.com/v1/chat/completions",
+            );
+            const s = await store.nativeTransaction(
+                (db) => readRecord(db, user, taskId).state,
+            );
+            expect(report(s)).toContain("根据证据推断 [W1]");
+            expect(s.request.plan).toBe("仅查首站");
+        },
+        async (url) => {
+            if (url === first) {
+                started.resolve();
+                await gate.promise;
+                return source();
+            }
+            return analysis();
+        },
+    );
+});
+it("网络断开后保留已完成证据，不重复收费或继续转发", () =>
+    fixture(
+        async (tasks, store, p, out) => {
+            const { taskId } = await tasks.submit(user, request(p));
+            expect((await tasks.wait(user, taskId)).status).toBe("unknown");
+            expect(out).toEqual([first, second]);
+            expect((await tasks.submit(user, request(p))).taskId).toBe(taskId);
+            expect(
+                await store.nativeTransaction(
+                    (db) => readRecord(db, user, taskId).state.evidence[0]?.url,
+                ),
+            ).toBe(first);
+        },
+        (url) => {
+            if (url === second) throw new Error("network");
+            return source();
+        },
+    ));
+it("取消时忽略迟到结果，停止派发", async () => {
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    await fixture(
+        async (tasks, store, p, out) => {
+            const { taskId } = await tasks.submit(user, request(p));
+            await started.promise;
+            await tasks.cancel(user, taskId);
+            gate.resolve();
+            await tasks.wait(user, taskId);
+            expect(out).toEqual([first]);
+            expect(
+                await store.nativeTransaction(
+                    (db) => readRecord(db, user, taskId).state.evidence,
+                ),
+            ).toEqual([]);
+        },
+        async () => {
+            started.resolve();
+            await gate.promise;
+            return source();
+        },
+    );
+});
+it("全网无授权、模型版本变更和硬费用限额均在外发前拒绝", () =>
+    fixture(async (tasks, _store, p, out) => {
+        await expect(
+            tasks.submit(user, request({ ...p, web: true })),
+        ).rejects.toThrow();
+        await expect(
+            tasks.submit(user, request({ ...p, configurationId: "old" })),
+        ).rejects.toThrow();
+        const t = await tasks.submit(user, {
+            ...request(p),
+            budget: { maxCostMicros: 1 },
+        });
+        await tasks.wait(user, t.taskId);
+        expect(out).toEqual([]);
+    }));
+async function jointSources(service: AiService, store: DatabaseStore, p: ResearchRequest) {
+    await service.webSearch.saveAdminConfig("admin-1", {
+        providerType: "searxng",
+        enabled: true,
+        baseUrl: "https://search.example.org",
+    });
+    p.web = true;
+    p.search = channel(
+        await service.webSearch.resolveActiveExternalConfig(),
+    );
+    p.pages = [];
+    p.plan = "产量";
+    p.sources = [{ sourceId: "s", versionId: "v", revision: 1 }];
+    await store.nativeTransaction((db) => {
+        db.prepare(
+            "insert into ai_spaces(id,user_id,name,created_at,updated_at) values('space',?,'样本',1,1)",
+        ).run(user);
+        db.prepare(
+            "insert into ai_sources(id,user_id,space_id,title,revision,current_id,updated_at) values('s',?,'space','私有资料',1,'v',1)",
+        ).run(user);
+        db.prepare(
+            "insert into ai_source_versions(id,user_id,title,kind,digest,size,characters,chunks,gaps,extractor,created_at) values('v',?,'私有资料','text','sum',18,6,1,'[]','text',1)",
+        ).run(user);
+        db.exec(
+            "insert into ai_source_links(source_id,version_id,version) values('s','v',1); insert into ai_source_chunks(id,version_id,ordinal,start,location,body) values('chunk','v',0,0,'第一段','内部产量上升'); insert into ai_messages(id,conversation_id,role,content,created_at) values('old','r','user','不应外发的对话',1)",
+        );
+    });
+}
+
+it.each(["收窄资料", "更改计划", "关闭联网"])("搜索在途时%s，只合并仍获授权的结果", async (change) => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let body = "";
+    await fixture(
+        async (tasks, store, p, out, service) => {
+            await jointSources(service, store, p);
+            const { taskId } = await tasks.submit(user, request(p));
+            await started.promise;
+            try {
+                await store.nativeTransaction((db) => {
+                    controlResearch(db, user, taskId, 0, false, {
+                        plan: change === "更改计划" ? "新计划" : p.plan,
+                        sources: change === "关闭联网" ? p.sources : [],
+                        pages: [],
+                        web: change !== "关闭联网",
+                    });
+                });
+            } finally {
+                release.resolve();
+            }
+            await tasks.wait(user, taskId);
+            const s = await store.nativeTransaction((db) => readRecord(db, user, taskId).state);
+            const queries = out.filter((url) => url.includes("/search?"))
+                .map((url) => new URL(url).searchParams.get("q"));
+            expect(queries).toEqual(change === "更改计划" ? ["产量", "新计划"] : ["产量"]);
+            expect(s.completed.includes("search")).toBe(change !== "关闭联网");
+            expect(body.includes("内部产量上升")).toBe(change === "关闭联网");
+            expect(body.includes("首次检索内容")).toBe(change === "收窄资料");
+            expect(body.includes("新方向内容")).toBe(change === "更改计划");
+        },
+        async (url, init) => {
+            if (url.includes("/search?")) {
+                started.resolve();
+                await release.promise;
+                const initial = new URL(url).searchParams.get("q") === "产量";
+                return Response.json({ results: [{
+                    title: "参考", url: "https://example.org",
+                    content: initial ? "首次检索内容" : "新方向内容",
+                }] });
+            }
+            body = String(init?.body);
+            return analysis();
+        },
+    );
+});
+
+it("研究按模型容量预留并发送推理输出上限", async () => {
+    let body = "";
+    await fixture(
+        async (tasks, store, p, _out, service) => {
+            await store.nativeTransaction((db) => db.prepare(
+                "UPDATE ai_models SET metadata_json=? WHERE id=?",
+            ).run(JSON.stringify({ contextLength: 4096, strictReasoning: true }), p.modelPk));
+            p.configurationId = (await service.listModels(user))[0].configurationId!;
+            const { taskId } = await tasks.submit(user, request(p));
+            expect((await tasks.wait(user, taskId)).status).toBe("succeeded");
+            expect(JSON.parse(body)).toMatchObject({ max_completion_tokens: 1024 });
+            expect(JSON.parse(body)).not.toHaveProperty("max_tokens");
+        },
+        (url, init) => {
+            if (!url.endsWith("/chat/completions")) return source();
+            body = String(init?.body);
+            return analysis();
+        },
+    );
+});
+
+it("联合研究只把计划交给全网搜索，冲突双方可核验，保存消息保留原文锚点", async () => {
+    let modelPayload = "";
+    let replay = "";
+    await fixture(
+        async (tasks, store, p, out, service) => {
+            await jointSources(service, store, p);
+            const { taskId } = await tasks.submit(user, request(p));
+            const t = await tasks.wait(user, taskId);
+            expect(t.status).toBe("succeeded");
+            expect(out).toEqual([
+                "https://search.example.org/search?q=" +
+                    encodeURIComponent("产量") +
+                    "&format=json",
+                "https://api.example.com/v1/chat/completions",
+            ]);
+            expect(modelPayload).toContain("内部产量上升");
+            expect(modelPayload).not.toContain("不应外发的对话");
+            const mid = await store.nativeTransaction((db) => {
+                const mid = saveReport(db, user, taskId, 5);
+                const row = db
+                    .prepare(
+                        "select content,context_json from ai_messages where id=?",
+                    )
+                    .get(mid)!;
+                expect(row.content).toContain("上升 [S1]；下滑 [W1]");
+                expect(
+                    JSON.parse(String(row.context_json)).citations[0],
+                ).toMatchObject({
+                    chunkId: "chunk",
+                    versionId: "v",
+                    sourceId: "s",
+                });
+                expect(row.content).not.toContain("内部产量上升");
+                expect(row.content).not.toContain("私有资料");
+                expect(JSON.parse(String(row.context_json))).toMatchObject({
+                    spaceId: null,
+                    verification: "verified",
+                    references: [{ type: "source", id: "s", versionId: "v", revision: 1 }],
+                });
+                saveBackground(db, user, "r", {
+                    expectedRevision: 0,
+                    expectedBranchRevision: 1,
+                    summary: { throughId: mid, text: "旧摘要内部产量上升" },
+                }, Date.now());
+                expect(readBackground(db, user, "r", Date.now()).summary?.valid).toBe(true);
+                db.exec("delete from ai_source_links where source_id='s'");
+                expect(readBackground(db, user, "r", Date.now()).summary?.valid).not.toBe(true);
+                return mid;
+            });
+            await expect(tasks.get(user, taskId)).rejects.toThrow();
+            expect(await service.searchConversationMessages(user, "r", "内部产量上升")).toEqual([]);
+            expect(await service.searchConversationMessages(user, "r", "私有资料")).toEqual([]);
+            expect(await service.searchConversationMessages(user, "r", "内外口径不同")).toMatchObject([{ messageId: mid }]);
+            await collectChatStream(service.streamChat(user, {
+                conversationId: "r",
+                expectedBranchRevision: 1,
+                expectedRevision: 1,
+                parentMessageId: mid,
+                message: "现在继续",
+            }));
+            expect(replay).toContain("现在继续");
+            expect(replay).not.toMatch(/内部产量上升|旧摘要|内外口径不同/);
+        },
+        (url, init) => {
+            if (url.startsWith("https://search.example.org"))
+                return Response.json({
+                    results: [
+                        {
+                            title: "行业资料",
+                            url: "https://example.org",
+                            content: "公开产量下滑",
+                        },
+                    ],
+                });
+            if (modelPayload) {
+                replay = String(init?.body);
+                return sseResponse([sseContent("新回答"), SSE_DONE]);
+            }
+            modelPayload = String(init?.body);
+            return Response.json({
+                choices: [
+                    {
+                        message: {
+                            content: JSON.stringify({
+                                analysis: [{ text: "内外口径不同", refs: ["S1", "W1"] }],
+                                disputes: [{
+                                    left: { text: "上升", refs: ["S1"] },
+                                    right: { text: "下滑", refs: ["W1"] },
+                                }],
+                                uncovered: "",
+                            }),
+                        },
+                    },
+                ],
+            });
+        },
+    );
+});
+const supported = { text: "收入上升", refs: ["W1"] };
+const missing = { text: "成本下降", refs: [] };
+it.each([
+    { analysis: [supported, missing], disputes: [] },
+    { analysis: [{ ...supported, text: "收入上升。成本下降。" }], disputes: [] },
+    { analysis: [supported], disputes: [{ left: supported, right: missing }] },
+    { analysis: [supported], disputes: [{ left: missing, right: supported }] },
+    { analysis: "收入上升 [W1]。成本下降。", disputes: "甲称盈利，乙称亏损" },
+])("论断或争议缺少依据时任务和消息均为部分报告 %#", (claims) =>
+    fixture(
+        async (tasks, store, p) => {
+            const { taskId } = await tasks.submit(user, request(p));
+            expect((await tasks.wait(user, taskId)).status).toBe("partial");
+            await store.nativeTransaction((db) => {
+                const mid = saveReport(db, user, taskId, 5);
+                const row = db.prepare("select status,context_json from ai_messages where id=?").get(mid)!;
+                expect(row.status).toBe("interrupted");
+                expect(JSON.parse(String(row.context_json)).verification).toBe("partial");
+            });
+        },
+        (url) => url.endsWith("/chat/completions")
+            ? Response.json({ choices: [{ message: { content: JSON.stringify({ ...claims, uncovered: "" }) } }] })
+            : source(),
+    ));
+
+it("部分报告只保存缺口原因，不复制资料标题、网址参数、提取与模型返回的私密信息", () =>
+    fixture(
+        async (tasks, store, p) => {
+            p.pages = [first + "?token=secret"];
+            p.sources = [{ sourceId: "s", versionId: "v", revision: 1 }];
+            await store.nativeTransaction((db) => {
+                db.prepare("insert into ai_spaces(id,user_id,name,created_at,updated_at) values('space',?,'样本',1,1)").run(user);
+                db.prepare("insert into ai_sources(id,user_id,space_id,title,revision,current_id,updated_at) values('s',?,'space','私有标题',1,'v',1)").run(user);
+                db.prepare("insert into ai_source_versions(id,user_id,title,kind,digest,size,characters,chunks,gaps,extractor,created_at) values('v',?,'私有标题','text','sum',18,6,2,?,'text',1)").run(user, JSON.stringify(["提取机密"]));
+                db.exec("insert into ai_source_links(source_id,version_id,version) values('s','v',1); insert into ai_source_chunks(id,version_id,ordinal,start,location,body) values('chunk','v',0,0,'第一段','内部产量上升'),('chunk2','v',1,6,'第二段','新数据')");
+            });
+            const { taskId } = await tasks.submit(user, request(p));
+            expect((await tasks.wait(user, taskId)).status).toBe("partial");
+            await store.nativeTransaction((db) => {
+                const mid = saveReport(db, user, taskId, 5);
+                const row = db.prepare("select content,projection from ai_messages where id=?").get(mid)!;
+                expect(row.content).toContain("检索 1/2 段");
+                expect(row.content).toContain("正文节选");
+                expect(row.content).toContain("模型指出仍有未覆盖内容");
+                expect(JSON.stringify(row)).not.toMatch(/私有标题|token=|secret|提取机密|模型机密|8\.8\.8\.8/);
+            });
+        },
+        (url) => url.endsWith("/chat/completions")
+            ? Response.json({ choices: [{ message: { content: JSON.stringify({ analysis: [supported], disputes: [], uncovered: "模型机密" }) } }] })
+            : new Response("证据".repeat(1200), { headers: { "Content-Type": "text/plain" } }),
+    ));
+
+it("限站的跳转逐次计量，虚构引用不能作为核验报告", () =>
+    fixture(
+        async (tasks, store, p, out) => {
+            p.pages = [first];
+            const { taskId } = await tasks.submit(user, request(p));
+            const t = await tasks.wait(user, taskId);
+            expect(out).toEqual([
+                first,
+                first + "/redirect",
+                "https://api.example.com/v1/chat/completions",
+            ]);
+            expect(t.attempts.map((a) => a.providerId)).toEqual([
+                "https://8.8.8.8",
+                "https://8.8.8.8",
+                t.providerId,
+            ]);
+            expect(t.status).toBe("partial");
+            const state = await store.nativeTransaction(
+                (db) => readRecord(db, user, taskId).state,
+            );
+            expect(state.analysis).toBeUndefined();
+            expect(state.gaps.join("")).toContain("引用未通过核验");
+        },
+        (url) =>
+            url === first
+                ? Response.redirect(first + "/redirect")
+                : url.endsWith("/chat/completions")
+                  ? Response.json({
+                        choices: [
+                            {
+                                message: {
+                                    content: JSON.stringify({
+                                        analysis: [{ text: "虚构", refs: ["W2"] }],
+                                        disputes: [],
+                                        uncovered: "",
+                                    }),
+                                },
+                            },
+                        ],
+                    })
+                  : source(),
+    ));
+it("独立研究接口在重载后找回进度，非所有者无法读取或保存，分支变化阻止覆盖", () =>
+    fixture(async (tasks, store, p, _out, _service, app) => {
+        const { taskId } = await tasks.submit(user, request(p));
+        await tasks.wait(user, taskId);
+        const path = "/api/ai/research/" + taskId;
+        const history = "/api/ai/research/history/r";
+        const other = { headers: { "x-test-viewer": "other" } };
+        expect((await (await app.request(history)).json()).data[0].taskId).toBe(
+            taskId,
+        );
+        expect((await (await app.request(history, other)).json()).data).toEqual(
+            [],
+        );
+        expect((await app.request(path, other)).status).toBe(404);
+        expect(
+            (await app.request(path + "/save", { ...other, method: "POST" }))
+                .status,
+        ).toBe(404);
+        const response = await app.request(path);
+        expect(response.status).toBe(200);
+        expect((await response.json()).data.report).toContain("根据证据推断 [W1]");
+        await store.nativeTransaction((db) =>
+            db
+                .prepare(
+                    "update ai_conversations set branch_revision=1 where id='r'",
+                )
+                .run(),
+        );
+        expect(
+            (await app.request(path + "/save", { method: "POST" })).status,
+        ).toBe(409);
+    }));
+
+it.each([
+    { original: false, refs: [["S1"]], verified: false },
+    { original: true, refs: [["S1"]], verified: false },
+    { original: true, refs: [["S1"], ["S2"]], verified: false },
+    { original: true, refs: [["S1", "S2"]], verified: true },
+])("AI 转述仅作线索，原件=$original，推断引用=$refs", async ({ original, refs, verified }) => {
+    let sent: { generated: boolean; text: string }[] = [];
+    await fixture(
+        async (tasks, store, p, _out, _service, app) => {
+            p.pages = [];
+            p.plan = "产量";
+            p.spaceId = "lab";
+            await store.nativeTransaction((db) => {
+                db.prepare("insert into ai_spaces(id,user_id,name,created_at,updated_at) values('lab',?,'实验室',1,1)").run(user);
+                db.exec("update ai_conversations set space_id='lab' where id='r'");
+                for (const id of original ? ["ai", "raw"] : ["ai"]) {
+                    const version = id + "1";
+                    p.sources.push({ sourceId: id, versionId: version, revision: 1 });
+                    db.prepare("insert into ai_sources(id,user_id,space_id,title,revision,current_id,updated_at) values(?,?,'lab',?,1,?,1)").run(id, user, id, version);
+                    db.prepare("insert into ai_source_versions(id,user_id,title,kind,digest,size,characters,chunks,gaps,extractor,created_at,generated) values(?,?,?,?,?,18,6,1,'[]','text',1,?)").run(
+                        version, user, id, id === "ai" ? "answer" : "text", id,
+                        id === "ai" ? JSON.stringify({
+                            messageId: "origin", conversationId: "r", modelId: "m", providerId: "p",
+                            evidence: [{ id: "raw", versionId: "raw1" }],
+                        }) : null,
+                    );
+                    db.prepare("insert into ai_source_links(source_id,version_id,version) values(?,?,1)").run(id, version);
+                    db.prepare("insert into ai_source_chunks(id,version_id,ordinal,start,location,body) values(?,?,0,0,'第一段',?)").run(id, version, id + "产量上升");
+                }
+            });
+            const { taskId } = await tasks.submit(user, request(p));
+            const t = await tasks.wait(user, taskId);
+            expect(t.status).toBe(verified ? "succeeded" : "partial");
+            expect(sent[0]).toMatchObject({ generated: true, text: "ai产量上升" });
+            if (original) expect(sent[1]).toMatchObject({ generated: false, text: "raw产量上升" });
+            const path = "/api/ai/research/" + taskId;
+            const record = (await (await app.request(path)).json()).data;
+            expect(record.report).toContain("不计入独立佐证");
+            if (!verified) expect(record.report).toContain("缺少独立原始证据，未核验");
+            await store.nativeTransaction((db) => {
+                const mid = saveReport(db, user, taskId, 3);
+                const row = db.prepare("select context_json from ai_messages where id=?").get(mid)!;
+                const ctx = JSON.parse(String(row.context_json));
+                expect(ctx.spaceId).toBe("lab");
+                expect(ctx.retrieved[0].generated).toBe(true);
+                expect(ctx.verification).toBe(verified ? "verified" : "partial");
+                expect(ctx.citations.map((c: {generated: boolean}) => c.generated)).toEqual(verified ? [true, false] : []);
+                db.exec("update ai_conversations set space_id=null where id='r'");
+            });
+            expect((await app.request(path)).status).toBe(404);
+        },
+        (_url, init) => {
+            sent = JSON.parse(JSON.parse(String(init?.body)).messages[1].content).evidence;
+            return Response.json({ choices: [{ message: { content: JSON.stringify({
+                analysis: refs.map((keys, index) => ({ text: index ? "另一结论" : "趋势上升", refs: keys })),
+                disputes: [], uncovered: "",
+            }) } }] });
+        },
+    );
+});

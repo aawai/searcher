@@ -19,6 +19,8 @@ export interface DiscoveredModelWithCapabilities {
     supportsVision: boolean;
     supportsTools: boolean;
     supportsStreaming: boolean;
+    supportsImageGeneration?: boolean;
+    supportsImageEditing?: boolean;
     reasoningCapability: ReasoningCapability;
     rawMetadata?: Record<string, unknown>;
 }
@@ -47,10 +49,7 @@ export function redactSensitiveData(text: string, apiKey?: string): string {
         /(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi,
         "$1[REDACTED]",
     );
-    result = result.replace(
-        /:\/\/[^:]+:[^@]+@/g,
-        "://[REDACTED]:[REDACTED]@",
-    );
+    result = result.replace(/:\/\/[^:]+:[^@]+@/g, "://[REDACTED]:[REDACTED]@");
     return result;
 }
 
@@ -118,6 +117,19 @@ function extractExplicitBoolean(
     return undefined;
 }
 
+function modelFlags(raw: Record<string, unknown>, fallback?: DiscoveredModelWithCapabilities) {
+    return {
+        supportsText: extractExplicitBoolean(raw, "supports_text", "supportsText", "text")
+            ?? fallback?.supportsText ?? true,
+        supportsVision: extractExplicitBoolean(raw, "supports_vision", "supportsVision", "vision")
+            ?? fallback?.supportsVision ?? false,
+        supportsTools: extractExplicitBoolean(raw, "supports_tools", "supportsTools", "tools")
+            ?? fallback?.supportsTools ?? false,
+        supportsStreaming: extractExplicitBoolean(raw, "supports_streaming", "supportsStreaming", "streaming")
+            ?? fallback?.supportsStreaming ?? true,
+    };
+}
+
 /**
  * Robustly extract and normalize model list and capabilities from any raw provider payload.
  * Honors explicit false from provider before falling back to conservative inference,
@@ -126,68 +138,59 @@ function extractExplicitBoolean(
 export function normalizeRawModels(
     raw: unknown,
 ): DiscoveredModelWithCapabilities[] {
-    if (!raw || typeof raw !== "object") {
-        return [];
-    }
+    return normalizeCatalog(raw).models;
+}
 
+function normalizeCatalog(raw: unknown) {
+    const models: (DiscoveredModelWithCapabilities & { rawMetadata: Record<string, unknown> })[] = [];
+    if (!raw || typeof raw !== "object") return { models, valid: false };
     const json = raw as Record<string, unknown>;
     const list = Array.isArray(json.data)
         ? json.data
         : Array.isArray(json.models)
-        ? json.models
-        : Array.isArray(raw)
-        ? raw
-        : null;
+          ? json.models
+          : Array.isArray(raw)
+            ? raw
+            : null;
 
-    if (!list) return [];
-
-    const result: DiscoveredModelWithCapabilities[] = [];
+    if (!list) return { models, valid: false };
+    let valid = true;
+    const seen = new Set<string>();
     for (const item of list) {
-        if (!item || typeof item !== "object" || !("id" in item)) continue;
-        const rawId = (item as { id: unknown }).id;
-        if (typeof rawId !== "string" || rawId.trim().length === 0) continue;
-        const modelId = rawId.trim();
+        const modelId = item && typeof item === "object" && "id" in item && typeof item.id === "string"
+            ? item.id.trim() : "";
+        if (!modelId) {
+            valid = false;
+            continue;
+        }
+        if (seen.has(modelId)) continue;
+        seen.add(modelId);
         const rawRecord = item as Record<string, unknown>;
         const reasoningCap = normalizeRawModelCapabilities(rawRecord, modelId);
-        const rawName = "name" in item && typeof item.name === "string"
-            ? item.name.trim()
-            : "";
+        const rawName = typeof rawRecord.name === "string" ? rawRecord.name.trim() : "";
 
-        result.push({
+        models.push({
             id: modelId,
             displayName: rawName || modelId,
-            supportsText: extractExplicitBoolean(
+            ...modelFlags(rawRecord),
+            supportsImageGeneration: extractExplicitBoolean(
                 rawRecord,
-                "supports_text",
-                "supportsText",
-                "text",
-            ) ?? true,
-            // Explicit false takes precedence over name inference:
-            supportsVision: extractExplicitBoolean(
+                "supports_image_generation",
+                "supportsImageGeneration",
+                "imageGeneration",
+            ),
+            supportsImageEditing: extractExplicitBoolean(
                 rawRecord,
-                "supports_vision",
-                "supportsVision",
-                "vision",
-            ) ?? /(?:vision|vl|-v\b|4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-4-turbo|\bo[134]\b|o[134]-|gemini|claude-3|claude-4|claude-(?:sonnet|opus|haiku)|grok-[234]|llama-4|pixtral|qwen.*omni)/i
-                .test(modelId),
-            supportsTools: extractExplicitBoolean(
-                rawRecord,
-                "supports_tools",
-                "supportsTools",
-                "tools",
-            ) ?? true,
-            supportsStreaming: extractExplicitBoolean(
-                rawRecord,
-                "supports_streaming",
-                "supportsStreaming",
-                "streaming",
-            ) ?? true,
+                "supports_image_editing",
+                "supportsImageEditing",
+                "imageEditing",
+            ),
             reasoningCapability: reasoningCap,
             rawMetadata: rawRecord,
         });
     }
 
-    return result;
+    return { models, valid };
 }
 
 /**
@@ -213,6 +216,28 @@ export function hasCLIProxyDiscriminator(
     );
 }
 
+function completeCatalog(response: Response, payload: unknown): boolean {
+    if (response.status === 206 || /\brel\s*=\s*"?next\b/i.test(response.headers.get("link") ?? ""))
+        return false;
+    if (!payload || typeof payload !== "object") return false;
+    const data = payload as Record<string, unknown>;
+    const list = Array.isArray(data.data) ? data.data : data.models;
+    for (const page of [data, data.pagination, data.meta, data.links, data.pageInfo]) {
+        if (!page || typeof page !== "object") continue;
+        const fields = page as Record<string, unknown>;
+        if (fields.has_more || fields.hasMore || fields.hasNextPage || fields.has_next_page ||
+            fields.next || fields.next_page ||
+            fields.nextPage || fields.next_cursor || fields.nextCursor ||
+            fields.next_page_token || fields.nextPageToken) return false;
+        const total = fields.total ?? fields.total_count ?? fields.totalCount;
+        if (Array.isArray(list) && typeof total === "number" && total > list.length)
+            return false;
+        const totalPages = fields.total_pages ?? fields.totalPages;
+        if (typeof totalPages === "number" && totalPages > 1) return false;
+    }
+    return true;
+}
+
 /**
  * Standard OpenAI-compatible Provider Adapter.
  * Does NOT call /user/models by default; preserves and normalizes raw model metadata.
@@ -226,6 +251,14 @@ export class OpenAICompatibleAdapter implements ProviderCapabilityAdapter {
         apiKey: string,
         fetchFn: typeof fetch = fetch,
     ): Promise<DiscoveredModelWithCapabilities[]> {
+        return (await this.discoverCatalog(baseUrl, apiKey, fetchFn)).models;
+    }
+
+    async discoverCatalog(
+        baseUrl: string,
+        apiKey: string,
+        fetchFn: typeof fetch = fetch,
+    ): Promise<ProviderCatalog> {
         const endpoint = normalizeModelsEndpoint(baseUrl);
         const headers = buildAuthHeaders(apiKey);
 
@@ -244,7 +277,8 @@ export class OpenAICompatibleAdapter implements ProviderCapabilityAdapter {
                 );
             }
             if (
-                error instanceof DOMException && error.name === "TimeoutError"
+                error instanceof DOMException &&
+                error.name === "TimeoutError"
             ) {
                 throw new OpenAIClientError("获取模型列表超时");
             }
@@ -286,12 +320,12 @@ export class OpenAICompatibleAdapter implements ProviderCapabilityAdapter {
             throw new OpenAIClientError("模型列表返回结果不是合法的 JSON");
         }
 
-        const models = normalizeRawModels(json);
+        const { models, valid } = normalizeCatalog(json);
         if (models.length === 0) {
             throw new OpenAIClientError("服务商未返回可用的模型列表");
         }
 
-        return models;
+        return { models, complete: valid && completeCatalog(res, json) };
     }
 }
 
@@ -309,7 +343,7 @@ export class CLIProxyAPIHomeAdapter implements ProviderCapabilityAdapter {
         apiKey: string,
         standardModels: DiscoveredModelWithCapabilities[],
         fetchFn: typeof fetch = fetch,
-    ): Promise<DiscoveredModelWithCapabilities[]> {
+    ): Promise<ProviderCatalog> {
         try {
             const userModelsEndpoint = resolveOriginEndpoint(
                 baseUrl,
@@ -324,12 +358,12 @@ export class CLIProxyAPIHomeAdapter implements ProviderCapabilityAdapter {
 
             if (res.status >= 300 && res.status < 400) {
                 // Deny redirect
-                return standardModels;
+                return { models: standardModels, complete: false };
             }
 
             if (res.ok) {
                 const json = await res.json().catch(() => null);
-                const extendedModels = normalizeRawModels(json);
+                const { models: extendedModels, valid } = normalizeCatalog(json);
 
                 // MERGE extended models into standard models rather than replacing
                 if (extendedModels.length > 0) {
@@ -344,14 +378,20 @@ export class CLIProxyAPIHomeAdapter implements ProviderCapabilityAdapter {
                             extendedMap.delete(std.id);
                             mergedResult.push({
                                 ...std,
-                                displayName: ext.displayName &&
-                                        ext.displayName !== ext.id
-                                    ? ext.displayName
-                                    : std.displayName,
-                                reasoningCapability: ext.reasoningCapability
-                                        .status !== "unknown"
-                                    ? ext.reasoningCapability
-                                    : std.reasoningCapability,
+                                ...modelFlags(ext.rawMetadata, std),
+                                supportsImageGeneration:
+                                    ext.supportsImageGeneration ?? std.supportsImageGeneration,
+                                supportsImageEditing:
+                                    ext.supportsImageEditing ?? std.supportsImageEditing,
+                                displayName:
+                                    ext.displayName &&
+                                    ext.displayName !== ext.id
+                                        ? ext.displayName
+                                        : std.displayName,
+                                reasoningCapability:
+                                    ext.reasoningCapability.status !== "unknown"
+                                        ? ext.reasoningCapability
+                                        : std.reasoningCapability,
                                 rawMetadata: {
                                     ...std.rawMetadata,
                                     ...ext.rawMetadata,
@@ -367,14 +407,14 @@ export class CLIProxyAPIHomeAdapter implements ProviderCapabilityAdapter {
                         mergedResult.push(remaining);
                     }
 
-                    return mergedResult;
+                    return { models: mergedResult, complete: valid && completeCatalog(res, json), extended: true };
                 }
             }
         } catch {
             // Best effort fallback: ignore /user/models failure and keep standard models
         }
 
-        return standardModels;
+        return { models: standardModels, complete: false };
     }
 
     async discoverModels(
@@ -388,12 +428,13 @@ export class CLIProxyAPIHomeAdapter implements ProviderCapabilityAdapter {
             apiKey,
             fetchFn,
         );
-        return await this.enrichWithUserModels(
+        const catalog = await this.enrichWithUserModels(
             baseUrl,
             apiKey,
             standardModels,
             fetchFn,
         );
+        return catalog.models;
     }
 }
 
@@ -426,27 +467,35 @@ export function resolveProviderAdapter(
  * Only explicit CLIProxy discriminator metadata or URL hint triggers /user/models enrichment.
  * Explicit mode (options.discoveryMode === 'cliproxyapi') serves as fallback for local non-descriptive hosts.
  */
-export async function discoverProviderModels(
+export interface ProviderCatalog {
+    extended?: boolean;
+    models: DiscoveredModelWithCapabilities[];
+    complete: boolean;
+}
+
+export async function discoverProviderCatalog(
     baseUrl: string,
     apiKey: string,
     options?: {
         discoveryMode?: DiscoveryMode;
         fetchFn?: typeof fetch;
     },
-): Promise<DiscoveredModelWithCapabilities[]> {
+): Promise<ProviderCatalog> {
     const mode = options?.discoveryMode ?? "auto";
     // Standard /models is fetched first
-    const standardModels = await new OpenAICompatibleAdapter().discoverModels(
+    const standard = await new OpenAICompatibleAdapter().discoverCatalog(
         baseUrl,
         apiKey,
         options?.fetchFn,
     );
 
+    if (!standard.complete) return standard;
+    const standardModels = standard.models;
     if (
         mode === "cliproxyapi" ||
         (mode === "auto" && hasCLIProxyDiscriminator(baseUrl, standardModels))
     ) {
-        return await new CLIProxyAPIHomeAdapter().enrichWithUserModels(
+        return new CLIProxyAPIHomeAdapter().enrichWithUserModels(
             baseUrl,
             apiKey,
             standardModels,
@@ -454,5 +503,11 @@ export async function discoverProviderModels(
         );
     }
 
-    return standardModels;
+    return standard;
+}
+
+export async function discoverProviderModels(
+    ...args: Parameters<typeof discoverProviderCatalog>
+) {
+    return (await discoverProviderCatalog(...args)).models;
 }

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Play, RotateCcw } from "lucide-react";
+import { useAiAccess } from "../ask/ai-access.tsx";
+import { RotateCcw } from "lucide-react";
 import type {
     AiModelDto,
     DiscoveryMode,
     NativeWebSearchMode,
-    TestWebSearchResultDto,
+    UpdateModelInput,
 } from "@shared/ai/types.ts";
 import {
     CANONICAL_REASONING_EFFORTS,
@@ -13,8 +14,7 @@ import {
     type ReasoningOverride,
     recommendNativeWebSearchMode,
 } from "@shared/ai/model-capabilities.ts";
-import { api, json } from "../../lib/api.ts";
-import { errorMessage } from "../../app/state.tsx";
+import { CapabilityChecks } from "./CapabilityChecks.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import {
@@ -54,13 +54,15 @@ interface ReasoningConfigDialogProps {
     open: boolean;
     model: AiModelDto | null;
     providerDiscoveryMode?: DiscoveryMode;
+    recipient?: string;
     working: boolean;
     onClose: () => void;
+    onRefresh: () => Promise<void>;
     onSave: (
         modelId: string,
-        override: ReasoningOverride,
+        override: ReasoningOverride | undefined,
         nativeWebSearchMode: NativeWebSearchMode,
-        supportsVision: boolean,
+        declarations: UpdateModelInput,
     ) => Promise<string | null>;
     onRevert: (modelId: string) => Promise<string | null>;
 }
@@ -69,11 +71,15 @@ export function ReasoningConfigDialog({
     open,
     model,
     providerDiscoveryMode,
+    recipient,
     working,
     onClose,
+    onRefresh,
     onSave,
     onRevert,
 }: ReasoningConfigDialogProps) {
+    const can = useAiAccess();
+    const writable = can("models", "write");
     const [manualReasoningEnabled, setManualReasoningEnabled] = useState(false);
     const [selectedLevels, setSelectedLevels] = useState<ReasoningEffort[]>([
         ...DEFAULT_REASONING_LEVELS,
@@ -81,20 +87,15 @@ export function ReasoningConfigDialog({
     const [defaultLevel, setDefaultLevel] = useState<ReasoningEffort | null>(
         "medium",
     );
-    const [nativeWebSearchMode, setNativeWebSearchMode] = useState<
-        NativeWebSearchMode
-    >("disabled");
-    const [supportsVision, setSupportsVision] = useState(false);
-    const [testingSearch, setTestingSearch] = useState(false);
-    const [searchTestResult, setSearchTestResult] = useState<
-        TestWebSearchResultDto | null
-    >(null);
+    const [nativeWebSearchMode, setNativeWebSearchMode] =
+        useState<NativeWebSearchMode>("disabled");
+    const [declarations, setDeclarations] = useState<UpdateModelInput>({});
+    const [testing, setTesting] = useState(false);
     const [error, setError] = useState("");
 
     useEffect(() => {
         if (!model) {
             setError("");
-            setSearchTestResult(null);
             return;
         }
         const initial = resolveInitialReasoningConfig(model);
@@ -102,15 +103,20 @@ export function ReasoningConfigDialog({
         setSelectedLevels(initial.levels);
         setDefaultLevel(initial.defaultLevel);
         setNativeWebSearchMode(model.nativeWebSearchMode ?? "disabled");
-        setSupportsVision(Boolean(model.supportsVision));
-        setSearchTestResult(null);
+        setDeclarations({
+            supportsText: model.supportsText,
+            supportsVision: model.supportsVision,
+            supportsTools: model.supportsTools,
+            supportsImageGeneration: !!model.supportsImageGeneration,
+            supportsImageEditing: !!model.supportsImageEditing,
+            imageProtocol: model.imageProtocol ?? "openai",
+        });
         setError("");
     }, [model]);
 
     function handleClose() {
-        if (working || testingSearch) return;
+        if (working || testing) return;
         setError("");
-        setSearchTestResult(null);
         onClose();
     }
 
@@ -120,8 +126,26 @@ export function ReasoningConfigDialog({
         setDefaultLevel(next.defaultLevel);
     }
 
+    const initialReasoning = model
+        ? resolveInitialReasoningConfig(model)
+        : null;
+    const changedReasoning =
+        initialReasoning &&
+        (initialReasoning.enabled !== manualReasoningEnabled ||
+            initialReasoning.defaultLevel !== defaultLevel ||
+            initialReasoning.levels.join() !== selectedLevels.join());
+    const declarationChanges = Object.fromEntries(
+        Object.entries(declarations).filter(
+            ([key, value]) => value !== model?.[key as keyof AiModelDto],
+        ),
+    );
+    const dirty =
+        !!changedReasoning ||
+        Object.keys(declarationChanges).length > 0 ||
+        nativeWebSearchMode !== (model?.nativeWebSearchMode ?? "disabled");
+
     async function handleSave() {
-        if (!model || working || testingSearch) return;
+        if (!writable || !model || working || testing) return;
         setError("");
         const override = buildReasoningOverride(
             manualReasoningEnabled,
@@ -130,42 +154,17 @@ export function ReasoningConfigDialog({
         );
         const err = await onSave(
             model.id,
-            override,
+            changedReasoning ? override : undefined,
             nativeWebSearchMode,
-            supportsVision,
+            declarationChanges,
         );
         if (err) {
             setError(err);
         }
     }
 
-    async function handleTestNativeSearch() {
-        if (!model || working || testingSearch) return;
-        if (nativeWebSearchMode === "disabled") return;
-        setTestingSearch(true);
-        setSearchTestResult(null);
-        setError("");
-        try {
-            const res = await api<TestWebSearchResultDto>(
-                `/api/ai/models/${encodeURIComponent(model.id)}/test-web-search`,
-                json("POST", { mode: nativeWebSearchMode }),
-            );
-            setSearchTestResult(res);
-        } catch (err) {
-            setSearchTestResult({
-                ok: false,
-                mode: nativeWebSearchMode,
-                latencyMs: 0,
-                resultCount: 0,
-                message: errorMessage(err),
-            });
-        } finally {
-            setTestingSearch(false);
-        }
-    }
-
     async function handleRevert() {
-        if (!model || working || testingSearch) return;
+        if (!writable || !model || working || testing) return;
         setError("");
         const err = await onRevert(model.id);
         if (err) {
@@ -184,7 +183,10 @@ export function ReasoningConfigDialog({
                 if (!nextOpen) handleClose();
             }}
         >
-            <DialogContent aria-label="推理设置">
+            <DialogContent
+                aria-label="模型能力设置"
+                className="max-h-[85dvh] overflow-y-auto"
+            >
                 <DialogHeader>
                     <DialogTitle>模型能力设置</DialogTitle>
                     <DialogDescription>
@@ -193,26 +195,86 @@ export function ReasoningConfigDialog({
                 </DialogHeader>
                 {model && (
                     <div className="model-config-dialog-body grid gap-4">
-                        <div className="reasoning-toggle-row flex items-center gap-3">
-                            <Checkbox
-                                id="manual-vision-toggle"
-                                checked={supportsVision}
-                                disabled={working}
-                                aria-label="支持视觉（图片输入）"
-                                onCheckedChange={setSupportsVision}
-                            />
-                            <label
-                                htmlFor="manual-vision-toggle"
-                                className="reasoning-toggle-label font-medium cursor-pointer"
-                            >
-                                支持视觉（图片输入）
-                            </label>
+                        <div className="grid grid-cols-2 gap-x-3">
+                            {(
+                                [
+                                    ["supportsText", "对话"],
+                                    ["supportsVision", "支持视觉（图片输入）"],
+                                    ["supportsTools", "工具调用"],
+                                    ["supportsImageGeneration", "生成图片"],
+                                    ["supportsImageEditing", "编辑图片"],
+                                ] as const
+                            ).map(([key, label]) => (
+                                <div
+                                    className="flex items-center gap-3 min-h-11"
+                                    key={key}
+                                >
+                                    <Checkbox
+                                        id={"manual-" + key}
+                                        checked={!!declarations[key]}
+                                        disabled={!writable || working || testing}
+                                        aria-label={label}
+                                        onCheckedChange={(checked) =>
+                                            setDeclarations((old) => ({
+                                                ...old,
+                                                [key]: checked,
+                                            }))
+                                        }
+                                    />
+                                    <label
+                                        htmlFor={"manual-" + key}
+                                        className="font-medium cursor-pointer"
+                                    >
+                                        {label}
+                                    </label>
+                                </div>
+                            ))}
                         </div>
+                        {(declarations.supportsImageGeneration ||
+                            declarations.supportsImageEditing) && (
+                            <FormField label="图片协议">
+                                <Select
+                                    value={
+                                        declarations.imageProtocol ?? "openai"
+                                    }
+                                    disabled={!writable || working || testing}
+                                    items={[
+                                        {
+                                            value: "openai",
+                                            label: "OpenAI Images",
+                                        },
+                                        { value: "gemini", label: "Gemini" },
+                                    ]}
+                                    onValueChange={(value) => {
+                                        if (
+                                            value === "openai" ||
+                                            value === "gemini"
+                                        )
+                                            setDeclarations((old) => ({
+                                                ...old,
+                                                imageProtocol: value,
+                                            }));
+                                    }}
+                                >
+                                    <SelectTrigger aria-label="图片协议">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="openai">
+                                            OpenAI Images
+                                        </SelectItem>
+                                        <SelectItem value="gemini">
+                                            Gemini
+                                        </SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </FormField>
+                        )}
                         <div className="reasoning-toggle-row flex items-center gap-3">
                             <Checkbox
                                 id="manual-reasoning-toggle"
                                 checked={manualReasoningEnabled}
-                                disabled={working}
+                                disabled={!writable || working || testing}
                                 aria-label="开启该模型的推理能力"
                                 onCheckedChange={setManualReasoningEnabled}
                             />
@@ -241,13 +303,17 @@ export function ReasoningConfigDialog({
                                                         aria-label={getReasoningEffortLabel(
                                                             effort,
                                                         )}
-                                                        checked={selectedLevels
-                                                            .includes(effort)}
-                                                        disabled={working}
+                                                        checked={selectedLevels.includes(
+                                                            effort,
+                                                        )}
+                                                        disabled={
+                                                            !writable || working || testing
+                                                        }
                                                         onCheckedChange={() =>
                                                             handleToggleLevel(
                                                                 effort,
-                                                            )}
+                                                            )
+                                                        }
                                                     />
                                                     <span>
                                                         {getReasoningEffortLabel(
@@ -268,11 +334,15 @@ export function ReasoningConfigDialog({
                                             value: lvl,
                                             label: getReasoningEffortLabel(lvl),
                                         }))}
-                                        value={selectedLevels.length > 0
-                                            ? defaultLevel
-                                            : null}
-                                        disabled={working ||
-                                            selectedLevels.length === 0}
+                                        value={
+                                            selectedLevels.length > 0
+                                                ? defaultLevel
+                                                : null
+                                        }
+                                        disabled={
+                                            !writable || working || testing ||
+                                            selectedLevels.length === 0
+                                        }
                                         onValueChange={(next) => {
                                             if (next !== null) {
                                                 setDefaultLevel(
@@ -307,27 +377,29 @@ export function ReasoningConfigDialog({
                             <FormField
                                 label="原生联网搜索"
                                 labelFor="ai-native-web-search-mode"
-                                hint={recommendedMode
-                                    ? `推荐：${NATIVE_SEARCH_LABELS[recommendedMode]}，无需外置搜索源`
-                                    : undefined}
+                                hint={
+                                    recommendedMode
+                                        ? `推荐：${NATIVE_SEARCH_LABELS[recommendedMode]}，无需外置搜索源`
+                                        : undefined
+                                }
                             >
                                 <div className="native-search-row flex items-center gap-2 [&>:first-child]:flex-auto [&>:first-child]:min-w-0">
                                     <Select
                                         items={NATIVE_WEB_SEARCH_MODES.map(
                                             (mode) => ({
                                                 value: mode,
-                                                label:
-                                                    NATIVE_SEARCH_LABELS[mode],
+                                                label: NATIVE_SEARCH_LABELS[
+                                                    mode
+                                                ],
                                             }),
                                         )}
                                         value={nativeWebSearchMode}
-                                        disabled={working || testingSearch}
+                                        disabled={!writable || working || testing}
                                         onValueChange={(next) => {
                                             if (next) {
                                                 setNativeWebSearchMode(
                                                     next as NativeWebSearchMode,
                                                 );
-                                                setSearchTestResult(null);
                                             }
                                         }}
                                     >
@@ -344,54 +416,37 @@ export function ReasoningConfigDialog({
                                                         key={mode}
                                                         value={mode}
                                                     >
-                                                        {NATIVE_SEARCH_LABELS[
-                                                            mode
-                                                        ]}
+                                                        {
+                                                            NATIVE_SEARCH_LABELS[
+                                                                mode
+                                                            ]
+                                                        }
                                                     </SelectItem>
                                                 ),
                                             )}
                                         </SelectContent>
                                     </Select>
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={working || testingSearch ||
-                                            nativeWebSearchMode === "disabled"}
-                                        onClick={() =>
-                                            void handleTestNativeSearch()}
-                                    >
-                                        <Play
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        <span>
-                                            {testingSearch ? "测试中…" : "测试"}
-                                        </span>
-                                    </Button>
                                 </div>
                             </FormField>
-                            {searchTestResult && (
-                                <StatusBanner
-                                    tone={searchTestResult.ok
-                                        ? "success"
-                                        : "error"}
-                                >
-                                    {searchTestResult.message}
-                                </StatusBanner>
-                            )}
                         </FormFields>
+                        {dirty && writable && can("models", "send") && (
+                            <p className="text-sm">保存更改后即可验证。</p>
+                        )}
+                        <CapabilityChecks
+                            recipient={recipient}
+                            model={model}
+                            busy={working || testing || dirty}
+                            onBusy={setTesting}
+                            onRefresh={onRefresh}
+                        />
                         {error && (
-                            <StatusBanner tone="error">
-                                {error}
-                            </StatusBanner>
+                            <StatusBanner tone="error">{error}</StatusBanner>
                         )}
                         <div className="model-config-actions flex flex-wrap items-center justify-between gap-2 [&>.button--ghost:first-child]:-ms-3">
                             <Button
                                 type="button"
                                 variant="ghost"
-                                disabled={working}
+                                disabled={!writable || working || testing}
                                 onClick={() => void handleRevert()}
                             >
                                 <RotateCcw size="1em" className="icon-sm" />
@@ -401,18 +456,20 @@ export function ReasoningConfigDialog({
                                 <Button
                                     type="button"
                                     variant="outline"
-                                    disabled={working}
+                                    disabled={working || testing}
                                     onClick={handleClose}
                                 >
-                                    取消
+                                    {writable ? "取消" : "关闭"}
                                 </Button>
                                 <Button
                                     type="button"
                                     variant="default"
                                     onClick={() => void handleSave()}
-                                    disabled={working ||
+                                    disabled={
+                                        !writable || working || testing ||
                                         (manualReasoningEnabled &&
-                                            selectedLevels.length === 0)}
+                                            selectedLevels.length === 0)
+                                    }
                                 >
                                     {working ? "保存中…" : "保存"}
                                 </Button>

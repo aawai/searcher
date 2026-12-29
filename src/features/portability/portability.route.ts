@@ -72,6 +72,7 @@ export function registerPortabilityRoutes(
         deps.store,
         deps.now,
         deps.documentAssets,
+        deps.aiBlobs ?? deps.ai?.aiBlobs,
     );
 
     // POST /api/portability/bookmarks/preview

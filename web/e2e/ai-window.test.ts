@@ -530,7 +530,22 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
                     try {
                         await page.reload();
                         await aiWindow(page).waitFor({ state: "visible" });
-                        await windowText(page, "暂无可用模型");
+                        // Existing answers stay readable even after losing the last text model.
+                        await windowText(page, LAST_WORDS);
+                        const draft = "没有可用模型时保留这条问题";
+                        const sends: string[] = [];
+                        page.on("request", (request) => {
+                            if (request.url().endsWith("/api/ai/chat/stream"))
+                                sends.push(request.url());
+                        });
+                        await composer(page).fill(draft);
+                        await aiWindow(page).locator(
+                            '[data-ask-action="send"]:not([data-empty])[aria-disabled="true"]',
+                        ).waitFor({ state: "visible" });
+                        await composer(page).press("Enter");
+                        await settlePresentation(page);
+                        assertEquals(await composer(page).inputValue(), draft);
+                        assertEquals(sends, []);
                         const drawerToggle = aiWindow(page).locator(
                             '[data-ask-action="history"]',
                         );
@@ -1058,9 +1073,12 @@ test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保护与
                 "你好世界",
             );
 
-            // 2. Unsaved-draft close guard still triggers for the composed draft.
+            // 2. A durable ordinary draft survives a real window close and reopen.
             await closeAiBtn(page).click();
-            await dismissDialog(page, "取消", "未发送的内容");
+            await aiWindow(page).waitFor({state:'hidden'});
+            assertEquals(await dialog(page).count(),0);
+            await page.goto(harness.origin+'/ask/'+user.conversationId);
+            await waitComposerValue(page,'你好世界');
 
             // 3. Switch to empty conversation, verify rapid IME there, then switch back and restore draft.
             await page.locator('[data-ask-action="new"]:visible').click();
@@ -1112,7 +1130,12 @@ test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保护与
             await composer(page).fill("");
             await page.locator('[data-ask-action="new"]:visible').click();
             await page.waitForURL(harness.origin + "/ask");
-            await waitComposerValue(page, "测试");
+            await waitComposerValue(page, "");
+            const drafts=aiWindow(page).locator('.ask-draft-notice');
+            await drafts.locator('summary').click();
+            // e2e-copy-ok: 用户刚输入的独立新对话草稿
+            await drafts.getByRole('button',{name:'测试',exact:true}).click();
+            await waitComposerValue(page,'测试');
             await composer(page).fill("");
             await closeAiBtn(page).click();
             await aiWindow(page).waitFor({ state: "hidden" });

@@ -1,6 +1,6 @@
 # AI 对话与空间落地实施方案
 
-> **状态：防回归修订稿 · 待评审，未实施、未验收。** 产品基线为[《AI 对话与空间演进方案》](AI_CONVERSATION_EVOLUTION_PLAN.md)，本文把原 C01～C26 和后续评审建议拆成可独立交付的工作包。下文的接口、表、事件和交互均为拟议设计，除明确标注的现状外，不代表系统已支持。阶段号不是发布日期。
+> **状态：冻结实施范围 · [逐项核销与放行条件](AI_CONVERSATION_ACCEPTANCE.md)。** 产品基线为[《AI 对话与空间演进方案》](AI_CONVERSATION_EVOLUTION_PLAN.md)，本文把原 C01～C26 和后续评审建议拆成可独立交付的工作包。保留执行前设计、验收条件与建议夹具；实际行为、测量值和未放行项以核销记录为准。阶段号不是发布日期。
 
 > [!IMPORTANT]
 > **本轮审核整改，执行前冻结**：0A 前置消息投影、分支并发和临时转换规则；0B 与 1C 独立验收；新增 0D 负责资产迁移与回收。原六项 P0 是对应工作包的放行条件，不能靠 UI 隐藏或提示词替代。P1 随所属批次交付，P2 作为增强候选保留；同类多窗口先评估现有窗口约束。新增 G0～G6 门禁及基线采集，建议数据规模不是已测结果或性能承诺。原 C/R 编号全部保留，新增审核溯源见第九节。
@@ -28,7 +28,7 @@
 | 对话与分支 | [消息与对话表](../../src/db/ai-schema.ts)已有 `activeLeafMessageId`、`parentMessageId`、`variantGroupId`、状态与用量；[对话服务](../../src/features/ai/conversation-service.ts)在单个对话内搜索                                                   | 沿用消息树、对话 ID、导出与恢复。跨对话搜索新增分页读模型，不在浏览器加载所有正文                                  |
 | 窗口与草稿 | [AskPage](../../web/src/app/AskPage.tsx)保存内存草稿和临时租约，[useAskStream](../../web/src/features/ask/useAskStream.ts)处理 SSE 与乐观消息                                                                                                     | 分开查看路径、实际生成路径和草稿键；重连后以服务端消息为准，不重复追加                                             |
 | 流式与任务 | [路由](../../src/features/ai/ai.route.ts)取消响应时中止流；[流式编排](../../src/features/ai/chat-stream-orchestrator.ts)持久化中断状态；[活动流计数](../../src/features/ai/active-stream-tracker.ts)是进程内保护                                  | 不把断线等同明确取消，也不把计数器当持久队列。先保留老客户端的断流语义，后台任务走显式新契约                       |
-| 引用与来源 | [引用选择器](../../web/src/features/ask/NoteMentionPicker.tsx)将正文前置拼入问题；[旧格式解析](../../web/src/features/ask/referenced-notes.ts)能识别协议块；[存为文档](../../web/src/features/ask/save-to-note.ts)把文档来源写成标题              | 新消息分离问题、引用和来源。旧记录仅作无损展示，不按标题猜原文档 ID，不删除旧文本                                  |
+| 引用与来源 | [引用选择器](../../web/src/features/ask/NoteMentionPicker.tsx)将正文前置拼入问题；[旧格式解析](../../src/shared/ai/referenced-notes.ts)能识别协议块；[存为文档](../../web/src/features/ask/save-to-note.ts)把文档来源写成标题              | 新消息分离问题、引用和来源。旧记录仅作无损展示，不按标题猜原文档 ID，不删除旧文本                                  |
 | 能力与图片 | [模型服务](../../src/features/ai/provider-service.ts)负责可用模型；[对话工具](../../src/features/ai/tools.ts)是文档、应用、联网；[图片协议](../../src/features/ai/images.ts)和[图标服务](../../src/features/ai/logo-service.ts)已有生成与编辑调用 | 抽取共用协议，保留图标风格、参考图与既有路由。视觉输入、工具调用、文生图、图片编辑互不推导                         |
 | 文件与检索 | [附件转换](../../web/src/features/ask/attachment-utils.ts)可把 Office、PDF 等转为文本；[文档服务](../../src/features/documents/service.ts)使用 trigram 与短词匹配                                                                                 | 解析出的 Markdown 不等于保留原件。资料索引与普通文档分域；复用分词边界和权限策略，不直接将空间资料塞进全局文档搜索 |
 | 资产与恢复 | [临时租约清理](../../src/features/ai/temporary-lease-service.ts)按对话清理 blob；[备份校验](../../src/features/system/backup-validator.ts)核对 AI 文件路径与长度                                                                                  | 另存前建立独立持有关系。新原件、图片、引用、任务和索引都要有明确的备份、恢复和删除策略                             |

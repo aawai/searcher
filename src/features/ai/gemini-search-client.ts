@@ -22,14 +22,13 @@ export function resolveGeminiStreamEndpoint(
     modelId: string,
 ): string {
     const url = new URL(normalizeBaseUrl(baseUrl));
-    const basePath = url.pathname.replace(/\/+$/, "").replace(
-        /\/v1(?:beta)?(?:\/openai)?$/i,
-        "",
-    );
+    const basePath = url.pathname
+        .replace(/\/+$/, "")
+        .replace(/\/v1(?:beta)?(?:\/openai)?$/i, "");
     const cleanModel = modelId.trim().replace(/^models\//i, "");
-    url.pathname = `${basePath}/v1beta/models/${
-        encodeURIComponent(cleanModel)
-    }:streamGenerateContent`;
+    url.pathname = `${basePath}/v1beta/models/${encodeURIComponent(
+        cleanModel,
+    )}:streamGenerateContent`;
     url.searchParams.set("alt", "sse");
     return url.toString();
 }
@@ -42,9 +41,7 @@ function parseDataUrl(
     return { mimeType: match[1], data: match[2] };
 }
 
-function convertMessagesToGeminiPayload(
-    messages: OpenAIChatMessage[],
-): {
+function convertMessagesToGeminiPayload(messages: OpenAIChatMessage[]): {
     systemInstruction?: { parts: Array<{ text: string }> };
     contents: Array<{ role: "user" | "model"; parts: unknown[] }>;
 } {
@@ -90,9 +87,8 @@ function convertMessagesToGeminiPayload(
     }
 
     return {
-        systemInstruction: systemParts.length > 0
-            ? { parts: systemParts }
-            : undefined,
+        systemInstruction:
+            systemParts.length > 0 ? { parts: systemParts } : undefined,
         contents,
     };
 }
@@ -113,9 +109,10 @@ function extractGroundingSources(
         const uri = typeof web.uri === "string" ? web.uri.trim() : "";
         if (!uri || seenUrls.has(uri)) continue;
         seenUrls.add(uri);
-        const title = typeof web.title === "string" && web.title.trim()
-            ? web.title.trim()
-            : uri;
+        const title =
+            typeof web.title === "string" && web.title.trim()
+                ? web.title.trim()
+                : uri;
         out.push({ type: "web", title, url: uri });
     }
     return out;
@@ -152,9 +149,8 @@ export async function* streamGeminiSearch(
     if (typeof request.top_p === "number") {
         generationConfig.topP = request.top_p;
     }
-    if (typeof request.max_tokens === "number") {
-        generationConfig.maxOutputTokens = request.max_tokens;
-    }
+    const limit = request.max_completion_tokens ?? request.max_tokens;
+    if (typeof limit === "number") generationConfig.maxOutputTokens = limit;
 
     const body: Record<string, unknown> = {
         contents,
@@ -168,7 +164,7 @@ export async function* streamGeminiSearch(
     }
 
     const headers: Record<string, string> = {
-        "Accept": "text/event-stream",
+        Accept: "text/event-stream",
         "Content-Type": "application/json",
     };
     const trimmedKey = apiKey.trim();
@@ -176,7 +172,7 @@ export async function* streamGeminiSearch(
         const parsedEndpoint = new URL(endpoint);
         if (
             parsedEndpoint.hostname.toLowerCase() ===
-                "generativelanguage.googleapis.com"
+            "generativelanguage.googleapis.com"
         ) {
             headers["x-goog-api-key"] = trimmedKey;
         } else {
@@ -202,21 +198,22 @@ export async function* streamGeminiSearch(
         if (!resp.ok) {
             const rawErr = await resp.text().catch(() => "");
             const sanitized = redactSensitiveData(rawErr, apiKey).slice(0, 200);
-            const hint = resp.status === 401 || resp.status === 403
-                ? "请检查服务商的认证配置"
-                : resp.status === 404
-                ? "当前服务商或代理可能不支持 Gemini 原生 /v1beta/models 端点"
-                : resp.status === 400
-                ? "Gemini 原生联网参数被拒绝，可尝试切换为 OpenAI Responses 协议或外置搜索"
-                : resp.status === 429
-                ? "请求过于频繁，请稍后再试"
-                : "请检查服务商状态与模型配置";
+            const hint =
+                resp.status === 401 || resp.status === 403
+                    ? "请检查服务商的认证配置"
+                    : resp.status === 404
+                      ? "当前服务商或代理可能不支持 Gemini 原生 /v1beta/models 端点"
+                      : resp.status === 400
+                        ? "Gemini 原生联网参数被拒绝，可尝试切换为 OpenAI Responses 协议或外置搜索"
+                        : resp.status === 429
+                          ? "请求过于频繁，请稍后再试"
+                          : "请检查服务商状态与模型配置";
             yield {
                 type: "error",
-                error:
-                    `Gemini 原生联网请求失败（HTTP ${resp.status}），${hint}${
-                        sanitized ? `（${sanitized}）` : ""
-                    }`,
+                httpStatus: resp.status,
+                error: `Gemini 原生联网请求失败（HTTP ${resp.status}），${hint}${
+                    sanitized ? `（${sanitized}）` : ""
+                }`,
             };
             return;
         }
@@ -238,6 +235,7 @@ export async function* streamGeminiSearch(
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let finishReason: string | undefined;
         let inputTokens: number | undefined;
         let outputTokens: number | undefined;
         const seenUrls = new Set<string>();
@@ -281,6 +279,8 @@ export async function* streamGeminiSearch(
                         : [];
                     for (const candidate of candidates) {
                         if (!isRecord(candidate)) continue;
+                        if (typeof candidate.finishReason === "string")
+                            finishReason = candidate.finishReason.toLowerCase();
                         if (
                             isRecord(candidate.content) &&
                             Array.isArray(candidate.content.parts)
@@ -327,6 +327,10 @@ export async function* streamGeminiSearch(
             return;
         }
 
+        if (!finishReason) {
+            yield { type: "error", error: "服务商响应未完整结束" };
+            return;
+        }
         if (emittedStart && !emittedEnd) {
             emittedEnd = true;
             yield {
@@ -342,6 +346,7 @@ export async function* streamGeminiSearch(
 
         yield {
             type: "done",
+            ...(finishReason ? { finishReason } : {}),
             ...(inputTokens !== undefined ? { inputTokens } : {}),
             ...(outputTokens !== undefined ? { outputTokens } : {}),
         };
@@ -355,11 +360,11 @@ export async function* streamGeminiSearch(
             error: streaming
                 ? "读取 Gemini 原生联网回答失败，已生成的内容会保留。"
                 : redactSensitiveData(
-                    `连接 Gemini 原生联网服务失败：${
-                        err instanceof Error ? err.message : String(err)
-                    }`,
-                    apiKey,
-                ),
+                      `连接 Gemini 原生联网服务失败：${
+                          err instanceof Error ? err.message : String(err)
+                      }`,
+                      apiKey,
+                  ),
         };
     }
 }

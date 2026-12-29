@@ -3,7 +3,6 @@ import { createApp } from "./app.ts";
 import { openDatabase } from "./db/database.ts";
 import { migrateDatabase } from "./db/migrate-runner.ts";
 import { backfillDocumentMaterializedData } from "./db/m4-backfill.ts";
-import { cleanupLegacyInlineAiMessageBlobs } from "./db/ai-parts-cleanup.ts";
 import { migrateInlineBlobsToDisk } from "./db/blob-migrator.ts";
 import { AuthService } from "./features/auth/service.ts";
 import { AiService } from "./features/ai/service.ts";
@@ -143,17 +142,9 @@ if (import.meta.main) {
                 "Backfilled materialized document metadata and relations",
             );
         }
-        const aiCleanup = await cleanupLegacyInlineAiMessageBlobs(store);
-        if (aiCleanup.cleanedMessages > 0) {
-            logger.info(
-                aiCleanup,
-                "Cleaned redundant inline base64 images from AI message parts",
-            );
-        }
         const blobMigration = await migrateInlineBlobsToDisk(store, {
             avatarStore: avatarAssets,
             aiBlobStore: aiBlobs,
-            extraFreedBytes: aiCleanup.freedBytes,
         });
         if (
             blobMigration.migratedAvatars > 0 ||
@@ -181,6 +172,7 @@ if (import.meta.main) {
             avatarAssets,
             aiBlobs,
         });
+        await ai.tasks.recover();
         server = await startHttpServer(app.fetch, { port });
         logger.info({ port }, "Searcher started");
     } catch (error) {

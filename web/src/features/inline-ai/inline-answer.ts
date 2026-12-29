@@ -2,11 +2,6 @@ import { sanitizeFailureReason } from "../ask/assistant-message-adapter.ts";
 import { getActiveBranchMessages } from "../ask/tree-utils.ts";
 import type { ConversationFullData, SourceCitation } from "../ask/types.ts";
 
-/** Router state the expanded view reads so its first frame already shows the answer. */
-export interface ExpandedAnswerState {
-    conversation: ConversationFullData;
-}
-
 export type InlineAnswerStatus =
     | "pending"
     | "streaming"
@@ -27,7 +22,7 @@ export interface InlineAnswerView {
 
 function sourceKey(source: SourceCitation): string {
     return source.type === "document"
-        ? `document:${source.documentId}`
+        ? JSON.stringify([source.type,source.documentId,source.version,source.start,source.end])
         : `web:${source.url}`;
 }
 
@@ -140,65 +135,4 @@ export function canSaveInlineAnswerToNote(
     view: Pick<InlineAnswerView, "answer">,
 ): boolean {
     return view.answer.trim().length > 0;
-}
-
-export interface InlineAnswerLiveEvent {
-    conversationId: string;
-    conversation: ConversationFullData;
-    isStreaming: boolean;
-    stop?: () => void;
-}
-
-type InlineAnswerLiveListener = (event: InlineAnswerLiveEvent) => void;
-
-const activeLiveStreams = new Map<string, InlineAnswerLiveEvent>();
-const liveListeners = new Map<string, Set<InlineAnswerLiveListener>>();
-
-/**
- * Publishes live snapshots from an active inline answer stream so an expanded
- * `/ask/:id` view can seamlessly continue receiving tokens and final state.
- */
-export function publishInlineAnswerLive(event: InlineAnswerLiveEvent): void {
-    if (event.isStreaming) {
-        activeLiveStreams.set(event.conversationId, event);
-    } else {
-        activeLiveStreams.delete(event.conversationId);
-    }
-    const listeners = liveListeners.get(event.conversationId);
-    if (!listeners) return;
-    for (const listener of [...listeners]) {
-        listener(event);
-    }
-}
-
-export function getInlineAnswerLive(
-    conversationId: string,
-): InlineAnswerLiveEvent | null {
-    return activeLiveStreams.get(conversationId) ?? null;
-}
-
-export function clearInlineAnswerLive(conversationId: string): void {
-    activeLiveStreams.delete(conversationId);
-}
-
-export function subscribeInlineAnswerLive(
-    conversationId: string,
-    listener: InlineAnswerLiveListener,
-): () => void {
-    let listeners = liveListeners.get(conversationId);
-    if (!listeners) {
-        listeners = new Set();
-        liveListeners.set(conversationId, listeners);
-    }
-    listeners.add(listener);
-    const active = activeLiveStreams.get(conversationId);
-    if (active) {
-        listener(active);
-    }
-    return () => {
-        const set = liveListeners.get(conversationId);
-        if (!set) return;
-        set.delete(listener);
-        if (set.size === 0) liveListeners.delete(conversationId);
-    };
 }

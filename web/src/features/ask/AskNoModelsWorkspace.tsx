@@ -6,6 +6,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { AskHeaderNavControls } from "./ConversationHeader.tsx";
 
 export function AskNoModelsWorkspace({
+    children,
     isAdmin,
     desktopSidebarCollapsed,
     hideDesktopSidebarToggle = false,
@@ -16,6 +17,7 @@ export function AskNoModelsWorkspace({
     windowToolbar = null,
     mergeIntoTitlebar = false,
 }: {
+    children?: React.ReactNode;
     isAdmin: boolean;
     desktopSidebarCollapsed: boolean;
     hideDesktopSidebarToggle?: boolean;
@@ -29,9 +31,9 @@ export function AskNoModelsWorkspace({
     const merged = Boolean(mergeIntoTitlebar && windowToolbar);
     const header = (
         <header
-            className={merged
-                ? "ask-header ask-header--in-titlebar"
-                : "ask-header"}
+            className={
+                merged ? "ask-header ask-header--in-titlebar" : "ask-header"
+            }
             aria-label="对话标题与操作"
         >
             <div className="ask-header__left flex min-w-0 items-center gap-2">
@@ -55,10 +57,12 @@ export function AskNoModelsWorkspace({
             <div className="ask-workspace__empty flex min-h-0 flex-1 flex-col items-center justify-center">
                 <EmptyState
                     illustration="empty-ask"
-                    title="暂无可用模型"
-                    description={isAdmin
-                        ? "请添加服务商或启用模型。"
-                        : "请添加服务商，或联系管理员。"}
+                    title="暂无可用对话模型"
+                    description={
+                        isAdmin
+                            ? "请添加服务商或启用模型。"
+                            : "请添加服务商，或联系管理员。"
+                    }
                     action={
                         <Button
                             variant="default"
@@ -68,6 +72,7 @@ export function AskNoModelsWorkspace({
                         </Button>
                     }
                 />
+                {children}
             </div>
         </div>
     );

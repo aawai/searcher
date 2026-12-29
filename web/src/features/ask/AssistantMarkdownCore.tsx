@@ -1,5 +1,7 @@
 import {
     createContext,
+    createRef,
+    PureComponent,
     memo,
     type ReactNode,
     useContext,
@@ -32,7 +34,9 @@ import { prepareSvgPreview } from "./svg-preview.ts";
 
 export { computeHorizontalOverflow, splitMarkdownBlocks };
 
-function useHorizontalOverflowFade(wrapRef: React.RefObject<HTMLElement | null>) {
+function useHorizontalOverflowFade(
+    wrapRef: React.RefObject<HTMLElement | null>,
+) {
     const scrollRef = useRef<HTMLElement | null>(null);
     useLayoutEffect(() => {
         const scroller = scrollRef.current;
@@ -66,7 +70,11 @@ function ScrollableCodePre({
                 role="region"
                 aria-label="代码块"
             >
-                <HighlightedCode className={className} lang={lang} code={code} />
+                <HighlightedCode
+                    className={className}
+                    lang={lang}
+                    code={code}
+                />
             </pre>
         </div>
     );
@@ -271,38 +279,36 @@ function SvgCodeBlock({
                     SVG 渲染失败，已切换至源码
                 </p>
             )}
-            {showPreview && blobUrl
-                ? (
-                    <div
-                        className="ask-svg-preview__stage p-3"
-                        role="region"
-                        aria-label="SVG 图像预览区域"
+            {showPreview && blobUrl ? (
+                <div
+                    className="ask-svg-preview__stage p-3"
+                    role="region"
+                    aria-label="SVG 图像预览区域"
+                >
+                    <button
+                        type="button"
+                        className="ask-svg-preview__canvas-btn flex w-full items-center justify-center rounded-[var(--radius-sm)] p-3"
+                        onClick={() => setLightboxOpen(true)}
+                        aria-label="点击放大查看 SVG 图像"
                     >
-                        <button
-                            type="button"
-                            className="ask-svg-preview__canvas-btn flex w-full items-center justify-center rounded-[var(--radius-sm)] p-3"
-                            onClick={() => setLightboxOpen(true)}
-                            aria-label="点击放大查看 SVG 图像"
-                        >
-                            <img
-                                src={blobUrl}
-                                alt="SVG 图像预览"
-                                className="ask-svg-preview__img block h-auto max-h-[480px] max-w-full object-contain"
-                                onError={() => {
-                                    setRenderFailed(true);
-                                    setMode("code");
-                                }}
-                            />
-                        </button>
-                    </div>
-                )
-                : (
-                    <ScrollableCodePre
-                        className={className}
-                        lang={lang || "svg"}
-                        code={rawText}
-                    />
-                )}
+                        <img
+                            src={blobUrl}
+                            alt="SVG 图像预览"
+                            className="ask-svg-preview__img block h-auto max-h-[480px] max-w-full object-contain"
+                            onError={() => {
+                                setRenderFailed(true);
+                                setMode("code");
+                            }}
+                        />
+                    </button>
+                </div>
+            ) : (
+                <ScrollableCodePre
+                    className={className}
+                    lang={lang || "svg"}
+                    code={rawText}
+                />
+            )}
 
             <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
                 <DialogContent className="ask-svg-lightbox flex flex-col gap-3">
@@ -414,11 +420,7 @@ function CodeBlock({
 }
 
 function MarkdownPre({ children }: { children?: ReactNode }) {
-    return (
-        <InPreContext.Provider value>
-            {children}
-        </InPreContext.Provider>
-    );
+    return <InPreContext.Provider value>{children}</InPreContext.Provider>;
 }
 
 function MarkdownTable({ children }: { children?: ReactNode }) {
@@ -467,18 +469,91 @@ const MarkdownBlock = memo(function MarkdownBlock({
     );
 });
 
-/** Assistant answer body, shared by the Ask thread and the home answer card. */
-export const AssistantMarkdown = memo(function AssistantMarkdown({
-    text,
-}: {
+interface SelectionSnapshot {
+    start: number;
+    backwards: boolean;
     text: string;
-}) {
-    const blocks = useMemo(() => splitMarkdownBlocks(text), [text]);
-    return (
-        <div className="ask-assistant-body markdown min-w-0">
-            {blocks.map((block, index) => (
-                <MarkdownBlock key={index} content={block} />
-            ))}
-        </div>
-    );
-});
+}
+
+/** React replaces the text node's value while streaming. Chromium collapses its live range on that mutation. */
+export class AssistantMarkdown extends PureComponent<
+    { text: string },
+    object,
+    SelectionSnapshot | null
+> {
+    readonly #root = createRef<HTMLDivElement>();
+    getSnapshotBeforeUpdate(): SelectionSnapshot | null {
+        const root = this.#root.current!;
+        const selection = root.ownerDocument.getSelection();
+        if (!selection || selection.isCollapsed || selection.rangeCount !== 1)
+            return null;
+        const range = selection.getRangeAt(0);
+        if (!root.contains(range.commonAncestorContainer)) return null;
+        const before = range.cloneRange();
+        before.selectNodeContents(root);
+        before.setEnd(range.startContainer, range.startOffset);
+        const text = range.toString();
+        return text
+            ? {
+                  start: before.toString().length,
+                  text,
+                  backwards:
+                      selection.anchorNode === range.endContainer &&
+                      selection.anchorOffset === range.endOffset,
+              }
+            : null;
+    }
+    componentDidUpdate(
+        _props: Readonly<{ text: string }>,
+        _state: object,
+        previous: SelectionSnapshot | null,
+    ) {
+        if (!previous) return;
+        const root = this.#root.current!;
+        const doc = root.ownerDocument;
+        const selection = doc.getSelection();
+        if (!selection || selection.toString() === previous.text) return;
+        const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const range = doc.createRange();
+        const end = previous.start + previous.text.length;
+        let offset = 0;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const next = offset + (node as Text).length;
+            if (previous.start >= offset && previous.start < next)
+                range.setStart(node, previous.start - offset);
+            if (end <= next) {
+                range.setEnd(node, end - offset);
+                // Never move the selection to different text when Markdown structure changes.
+                if (range.toString() !== previous.text) return;
+                if (previous.backwards)
+                    selection.setBaseAndExtent(
+                        range.endContainer,
+                        range.endOffset,
+                        range.startContainer,
+                        range.startOffset,
+                    );
+                else
+                    selection.setBaseAndExtent(
+                        range.startContainer,
+                        range.startOffset,
+                        range.endContainer,
+                        range.endOffset,
+                    );
+                return;
+            }
+            offset = next;
+        }
+    }
+    render() {
+        return (
+            <div
+                ref={this.#root}
+                className="ask-assistant-body markdown min-w-0"
+            >
+                {splitMarkdownBlocks(this.props.text).map((block, index) => (
+                    <MarkdownBlock key={index} content={block} />
+                ))}
+            </div>
+        );
+    }
+}

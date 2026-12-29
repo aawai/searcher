@@ -235,7 +235,21 @@ test("Reasoning: buildProviderGenerationParams validates and rejects incompatibl
             openaiTransport,
             { isReasoningStrict: true },
         ),
-        { reasoning_effort: "high", max_tokens: 1000 },
+        { reasoning_effort: "high", max_completion_tokens: 1000 },
+    );
+    for (const modelId of ["openai/o4-mini", "gpt-5.1"]) {
+        assertEquals(
+            buildProviderGenerationParams(
+                { maxTokens: 512 }, SUPPORTED_CAP, openaiTransport, { modelId },
+            ),
+            { max_completion_tokens: 512 },
+        );
+    }
+    assertEquals(
+        buildProviderGenerationParams(
+            { maxTokens: 512 }, SUPPORTED_CAP, openaiTransport, { modelId: "gpt-4o" },
+        ),
+        { max_tokens: 512 },
     );
 
     for (

@@ -1,9 +1,14 @@
 import type { DatabaseStore } from "../../db/database.ts";
-import type { aiModels, aiProviders } from "../../db/ai-schema.ts";
+import { AiTaskService } from "./task-service.ts";
+import { ChatTaskExecutor } from "./chat-task.ts";
+import type { ConversationPatch } from "./types.ts";
+import type { ReadingWindow } from "./conversation-service.ts";
+import type { ChatTarget } from "./chat-plan.ts";
 import type { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
 import type { GenerateLogoResult } from "./images.ts";
 import type { WebAppIconService } from "../webapp-icons/service.ts";
 import { defaultAiBlobStore } from "./attachments.ts";
+import { bindSourceBlobs } from "./source-read.ts";
 import type {
     AiCapabilitiesDto,
     AiConversationDto,
@@ -13,8 +18,6 @@ import type {
     AiWebSearchConfigDto,
     ChatStreamRequest,
     CreateProviderInput,
-    NativeWebSearchMode,
-    SourceCitation,
     TestWebSearchResultDto,
     UpdateAiWebSearchConfigInput,
     UpdateModelInput,
@@ -27,10 +30,6 @@ import { AiTemporaryLeaseService } from "./temporary-lease-service.ts";
 import { AiLogoService, type GenerateLogoRequest } from "./logo-service.ts";
 import { AiWebSearchService } from "./web-search/service.ts";
 import { getAiCapabilities } from "./tools.ts";
-import { decryptApiKey } from "./crypto.ts";
-import { resolveNativeWebSearchMode } from "./model-capabilities.ts";
-import { streamOpenAIResponses } from "./responses-client.ts";
-import { streamGeminiSearch } from "./gemini-search-client.ts";
 import {
     AiChatStreamOrchestrator,
     type ChatStreamEvent,
@@ -59,6 +58,8 @@ export interface AiServiceDeps {
  */
 export class AiService {
     readonly #providers: AiProviderService;
+    readonly tasks: AiTaskService;
+    readonly chat: ChatTaskExecutor;
     readonly #conversations: AiConversationService;
     readonly #temporaryLeases: AiTemporaryLeaseService;
     readonly #logos: AiLogoService;
@@ -77,6 +78,7 @@ export class AiService {
         this.#icons = deps.icons;
         this.#aiBlobs = deps.aiBlobs ?? defaultAiBlobStore(deps.store);
         const getAiBlobs = () => this.#aiBlobs;
+        bindSourceBlobs(deps.store, getAiBlobs);
 
         const activeStreams = new ActiveStreamTracker();
 
@@ -110,6 +112,7 @@ export class AiService {
             encryptionKey: deps.encryptionKey,
             fetchFn,
         });
+        this.tasks = new AiTaskService({ store: deps.store, now });
         this.#chatStreams = new AiChatStreamOrchestrator({
             store: deps.store,
             now,
@@ -117,11 +120,32 @@ export class AiService {
             fetchFn,
             activeStreams,
             providers: this.#providers,
-            conversations: this.#conversations,
             temporaryLeases: this.#temporaryLeases,
             webSearch: this.#webSearch,
             getAiBlobs,
         });
+        this.chat = new ChatTaskExecutor({
+            now,
+            streams: this.#chatStreams,
+            tasks: this.tasks,
+        });
+        this.tasks.register("chat", this.chat);
+    }
+
+    get providers() {
+        return this.#providers;
+    }
+    get conversations() {
+        return this.#conversations;
+    }
+    get fetchFn() {
+        return this.#fetchFn;
+    }
+    get encryptionKey() {
+        return this.#encryptionKey;
+    }
+    get webSearch() {
+        return this.#webSearch;
     }
 
     get icons(): WebAppIconService | undefined {
@@ -146,8 +170,9 @@ export class AiService {
         this.#temporaryLeases.startTemporaryCleanup();
     }
 
-    stopTemporaryCleanup(): Promise<void> {
-        return this.#temporaryLeases.stopTemporaryCleanup();
+    async stopTemporaryCleanup(): Promise<void> {
+        await this.tasks.shutdown();
+        await this.#temporaryLeases.stopTemporaryCleanup();
     }
 
     acquireTemporaryLease(userId: string, conversationId: string) {
@@ -254,14 +279,13 @@ export class AiService {
         userId: string,
         requestedProviderId?: string,
         requestedModelId?: string,
-    ): Promise<{
-        provider: typeof aiProviders.$inferSelect;
-        model: typeof aiModels.$inferSelect;
-    }> {
+        spaceId?: string | null,
+    ) {
         return this.#providers.resolveTargetModel(
             userId,
             requestedProviderId,
             requestedModelId,
+            spaceId,
         );
     }
 
@@ -274,11 +298,16 @@ export class AiService {
     getConversation(
         userId: string,
         conversationId: string,
+        window?: ReadingWindow,
     ): Promise<{
         conversation: AiConversationDto;
         messages: AiMessageDto[];
     }> {
-        return this.#conversations.getConversation(userId, conversationId);
+        return this.#conversations.getConversation(
+            userId,
+            conversationId,
+            window,
+        );
     }
 
     renameConversation(
@@ -296,12 +325,7 @@ export class AiService {
     updateConversation(
         userId: string,
         conversationId: string,
-        input: {
-            title?: string;
-            historyEnabled?: boolean;
-            activeLeafMessageId?: string | null;
-            systemInstruction?: string | null;
-        },
+        input: ConversationPatch,
     ): Promise<AiConversationDto> {
         return this.#conversations.updateConversation(
             userId,
@@ -390,118 +414,13 @@ export class AiService {
         return this.#webSearch.testExternalConfig(input);
     }
 
-    async testModelNativeWebSearch(
-        userId: string,
-        modelPk: string,
-        modeOverride?: NativeWebSearchMode,
-        isAdmin = false,
-    ): Promise<TestWebSearchResultDto> {
-        const { provider, model } = await this.#providers
-            .getEditableModelWithProvider(userId, modelPk, isAdmin);
-        const mode = modeOverride ??
-            resolveNativeWebSearchMode(model.metadataJson);
-        if (mode === "disabled") {
-            throw new AiServiceError(
-                "请先选择一种原生联网协议后再测试",
-                400,
-            );
-        }
-
-        const apiKey = await decryptApiKey(
-            provider.encryptedApiKey,
-            this.#encryptionKey,
-        );
-        const startedAt = Date.now();
-        const controller = new AbortController();
-        const timer = setTimeout(() => {
-            controller.abort(new DOMException("测试超时", "TimeoutError"));
-        }, 15_000);
-
-        const testRequest = {
-            model: model.modelId,
-            messages: [
-                {
-                    role: "user" as const,
-                    content:
-                        "Search the web and briefly summarize what example.com is in one short sentence.",
-                },
-            ],
-            max_tokens: 160,
-        };
-
-        try {
-            const stream = mode === "gemini_native"
-                ? streamGeminiSearch(
-                    provider.baseUrl,
-                    apiKey,
-                    testRequest,
-                    this.#fetchFn,
-                    controller.signal,
-                )
-                : streamOpenAIResponses(
-                    provider.baseUrl,
-                    apiKey,
-                    testRequest,
-                    this.#fetchFn,
-                    controller.signal,
-                );
-
-            let snippet = "";
-            const sources: SourceCitation[] = [];
-            for await (const chunk of stream) {
-                if (chunk.type === "token" && chunk.token) {
-                    snippet += chunk.token;
-                } else if (chunk.type === "sources" && chunk.sources) {
-                    sources.push(...chunk.sources);
-                } else if (chunk.type === "error") {
-                    const latencyMs = Date.now() - startedAt;
-                    return {
-                        ok: false,
-                        mode,
-                        latencyMs,
-                        resultCount: sources.length,
-                        message: chunk.error || "原生联网测试失败",
-                    };
-                }
-            }
-
-            const latencyMs = Date.now() - startedAt;
-            const trimmedSnippet = snippet.trim().slice(0, 160);
-            return {
-                ok: true,
-                mode,
-                latencyMs,
-                resultCount: sources.length,
-                sampleTitles: sources.slice(0, 3).map((s) => s.title),
-                snippet: trimmedSnippet || undefined,
-                message: sources.length > 0
-                    ? `原生联网可用，提取到 ${sources.length} 条引用（${latencyMs} ms）`
-                    : `端点响应正常（${latencyMs} ms），但本次未返回引用来源，请确认上游已开启联网权限`,
-            };
-        } catch (err: unknown) {
-            const latencyMs = Date.now() - startedAt;
-            return {
-                ok: false,
-                mode,
-                latencyMs,
-                resultCount: 0,
-                message: err instanceof Error ? err.message : String(err),
-            };
-        } finally {
-            clearTimeout(timer);
-        }
-    }
-
     // --- Streaming chat ---
 
     streamChat(
         userId: string,
         request: ChatStreamRequest,
         signal?: AbortSignal,
-        resolvedTarget?: {
-            provider: typeof aiProviders.$inferSelect;
-            model: typeof aiModels.$inferSelect;
-        },
+        resolvedTarget?: ChatTarget,
         options?: { attachmentsValidated?: boolean },
     ): AsyncGenerator<ChatStreamEvent, void, unknown> {
         return this.#chatStreams.streamChat(

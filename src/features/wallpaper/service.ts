@@ -5,6 +5,7 @@ import { isNotFoundError } from "@internal/fs/runtime.ts";
 import { eq } from "drizzle-orm";
 import type { DatabaseStore } from "../../db/database.ts";
 import { preferences } from "../../db/schema.ts";
+import { WALLPAPER_MAX_BYTES } from "@shared/contracts.ts";
 import {
     DEFAULT_WALLPAPER_PRESENTATION,
     type WallpaperPresentation,
@@ -588,7 +589,7 @@ export class WallpaperService {
         if (!validation.valid) {
             throw new Error(validation.reason);
         }
-        if (bytes.length > 5 * 1024 * 1024) {
+        if (bytes.length > WALLPAPER_MAX_BYTES) {
             throw new Error("壁纸文件大小不能超过 5 MB");
         }
         const focalX = clampFocal(focal?.focalX);

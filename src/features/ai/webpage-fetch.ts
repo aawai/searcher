@@ -18,6 +18,8 @@ const EXTRA_BLOCKED_HOSTNAMES = [
 ];
 
 export interface FetchWebpageOptions {
+    /** Match exact origins before DNS on every hop. */
+    allowedOrigins?: ReadonlySet<string>;
     timeoutMs?: number;
     maxBytes?: number;
     maxChars?: number;
@@ -258,6 +260,9 @@ export async function fetchWebpage(
     let currentUrl = rawUrl.trim();
     try {
         for (let redirects = 0;; redirects++) {
+            if (options.allowedOrigins && !options.allowedOrigins.has(new URL(currentUrl).origin)) {
+                throw new Error('网页地址超出允许站点');
+            }
             const validated = await validateWebpageUrl(currentUrl, {
                 allowDnsLookup,
             });

@@ -42,11 +42,9 @@ function makeConversation(
 }
 
 function makeSnapshot(
-    overrides:
-        & Partial<
-            Omit<Parameters<typeof createOptimisticStreamSnapshot>[0], "meta">
-        >
-        & { meta?: Partial<StreamMeta> } = {},
+    overrides: Partial<
+        Omit<Parameters<typeof createOptimisticStreamSnapshot>[0], "meta">
+    > & { meta?: Partial<StreamMeta> } = {},
 ) {
     const { meta: metaOverride, ...rest } = overrides;
     return createOptimisticStreamSnapshot({
@@ -142,19 +140,28 @@ test("useAskStream: applySseEvent updates accumulator correctly", () => {
     assertEquals(acc.liveText, "Hello world!");
 
     const events: Array<[string, Record<string, unknown>]> = [
-        ["tool-call", {
-            callId: "c_1",
-            toolName: "webSearch",
-            args: { q: "deno" },
-        }],
-        ["tool-result", {
-            callId: "c_1",
-            toolName: "webSearch",
-            result: { hits: 3 },
-        }],
-        ["sources", {
-            sources: [{ title: "Deno manual", url: "https://deno.land" }],
-        }],
+        [
+            "tool-call",
+            {
+                callId: "c_1",
+                toolName: "webSearch",
+                args: { q: "deno" },
+            },
+        ],
+        [
+            "tool-result",
+            {
+                callId: "c_1",
+                toolName: "webSearch",
+                result: { hits: 3 },
+            },
+        ],
+        [
+            "sources",
+            {
+                sources: [{ title: "Deno manual", url: "https://deno.land" }],
+            },
+        ],
         [
             "tool-call",
             {
@@ -174,12 +181,14 @@ test("useAskStream: applySseEvent updates accumulator correctly", () => {
         [
             "sources",
             {
-                sources: [{
-                    type: "document",
-                    documentId: "doc-1",
-                    title: "Release notes",
-                    snippet: "Updated product changes",
-                }],
+                sources: [
+                    {
+                        type: "document",
+                        documentId: "doc-1",
+                        title: "Release notes",
+                        snippet: "Updated product changes",
+                    },
+                ],
             },
         ],
     ];
@@ -189,7 +198,7 @@ test("useAskStream: applySseEvent updates accumulator correctly", () => {
         events.map(([type, payload]) =>
             type === "tool-result"
                 ? { type, ...payload, error: undefined }
-                : { type, ...payload }
+                : { type, ...payload },
         ),
     );
 
@@ -197,13 +206,11 @@ test("useAskStream: applySseEvent updates accumulator correctly", () => {
     applySseEvent(acc, "done", {});
     assertEquals(acc.receivedDone, true);
 
-    for (
-        const [payload, expected] of [
-            ["Rate limit exceeded", "Rate limit exceeded"],
-            [{ message: "Upstream gateway error" }, "Upstream gateway error"],
-            [{ error: "Custom provider failure" }, "Custom provider failure"],
-        ] as const
-    ) {
+    for (const [payload, expected] of [
+        ["Rate limit exceeded", "Rate limit exceeded"],
+        [{ message: "Upstream gateway error" }, "Upstream gateway error"],
+        [{ error: "Custom provider failure" }, "Custom provider failure"],
+    ] as const) {
         applySseEvent(acc, "error", payload);
         assertEquals(acc.streamFailed, true);
         assertEquals(acc.errorMessage, expected);
@@ -220,13 +227,15 @@ test("useAskStream: createOptimisticStreamSnapshot builds new, aborted, and fail
         },
         userId: "user-42",
         submittedText: "How to use Deno?",
-        attachments: [{
-            id: "att-1",
-            name: "code.ts",
-            type: "text",
-            mimeType: "text/plain",
-            data: "console.log('hi')",
-        }],
+        attachments: [
+            {
+                id: "att-1",
+                name: "code.ts",
+                type: "text",
+                mimeType: "text/plain",
+                data: "console.log('hi')",
+            },
+        ],
         liveText: "Deno is a secure runtime for JavaScript and TypeScript.",
         providerId: "prov-openai",
         modelId: "gpt-4o",
@@ -253,12 +262,10 @@ test("useAskStream: createOptimisticStreamSnapshot builds new, aborted, and fail
     );
     assertEquals(fresh.messages.length, 2);
     const [u, a] = fresh.messages;
-    assertEquals([u.id, u.role, u.content, u.status], [
-        "u-msg-1",
-        "user",
-        "How to use Deno?",
-        "complete",
-    ]);
+    assertEquals(
+        [u.id, u.role, u.content, u.status],
+        ["u-msg-1", "user", "How to use Deno?", "complete"],
+    );
     assertEquals(u.parts, [
         { type: "text", text: "How to use Deno?" },
         {
@@ -367,14 +374,14 @@ test("useAskStream: createOptimisticStreamSnapshot handles editMessageId and reg
     const newAsst = edited.messages.find((m) => m.id === "a-2-new");
     assertNotEquals(editedUser, undefined);
     assertNotEquals(newAsst, undefined);
-    assertEquals([editedUser?.parentMessageId, editedUser?.content], [
-        "a-1",
-        "Edited question",
-    ]);
-    assertEquals([newAsst?.parentMessageId, newAsst?.content], [
-        "u-2-edited",
-        "New answer",
-    ]);
+    assertEquals(
+        [editedUser?.parentMessageId, editedUser?.content],
+        ["a-1", "Edited question"],
+    );
+    assertEquals(
+        [newAsst?.parentMessageId, newAsst?.content],
+        ["u-2-edited", "New answer"],
+    );
     assertEquals(edited.conversation.activeLeafMessageId, "a-2-new");
 
     const existingRegen = makeConversation([
@@ -439,15 +446,16 @@ test("useAskStream: shouldApplyCanonicalConversation guards aborted/failed snaps
         canonicalMessages: AiMessageDto[],
         expected: boolean,
         isFailed?: boolean,
-    ) => assertEquals(
-        shouldApplyCanonicalConversation({
-            isAborted,
-            isFailed,
-            canonicalMessages,
-            assistantMessageId: "a-1",
-        }),
-        expected,
-    );
+    ) =>
+        assertEquals(
+            shouldApplyCanonicalConversation({
+                isAborted,
+                isFailed,
+                canonicalMessages,
+                assistantMessageId: "a-1",
+            }),
+            expected,
+        );
 
     check(true, [userMsg, asst("streaming")], false);
     check(true, [userMsg, asst("interrupted")], true);
@@ -523,8 +531,8 @@ test("useAskStream: failure reasons remove controls, stay bounded, and survive l
         ),
         previous: localFailure,
     });
-    const retained = afterSuccessfulTurn.messages.find((m) =>
-        m.id === "assistant-failed"
+    const retained = afterSuccessfulTurn.messages.find(
+        (m) => m.id === "assistant-failed",
     )!;
     assertEquals(retained.failureReason, "Provider failure Please retry");
     assertEquals(convertAiMessageToThreadMessageLike(retained).status, {
@@ -711,20 +719,23 @@ test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancels on 
     const cancelled: number[] = [];
 
     let visibility: DocumentVisibilityState = "visible";
-    const batcher = createTokenFrameBatcher(() => {
-        flushes += 1;
-    }, {
-        requestAnimationFrame: (cb) => {
-            const id = nextId++;
-            queued.set(id, cb);
-            return id;
+    const batcher = createTokenFrameBatcher(
+        () => {
+            flushes += 1;
         },
-        cancelAnimationFrame: (id) => {
-            cancelled.push(id);
-            queued.delete(id);
+        {
+            requestAnimationFrame: (cb) => {
+                const id = nextId++;
+                queued.set(id, cb);
+                return id;
+            },
+            cancelAnimationFrame: (id) => {
+                cancelled.push(id);
+                queued.delete(id);
+            },
+            getVisibilityState: () => visibility,
         },
-        getVisibilityState: () => visibility,
-    });
+    );
 
     batcher.markDirty();
     batcher.commitReadBatch();
@@ -770,13 +781,16 @@ test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancels on 
 
     // 5. No-rAF environment (Deno tests) degrades to synchronous flush per read batch
     let noRafFlushes = 0;
-    const noRafBatcher = createTokenFrameBatcher(() => {
-        noRafFlushes += 1;
-    }, {
-        requestAnimationFrame: undefined,
-        cancelAnimationFrame: undefined,
-        getVisibilityState: () => "visible",
-    });
+    const noRafBatcher = createTokenFrameBatcher(
+        () => {
+            noRafFlushes += 1;
+        },
+        {
+            requestAnimationFrame: undefined,
+            cancelAnimationFrame: undefined,
+            getVisibilityState: () => "visible",
+        },
+    );
     noRafBatcher.markDirty();
     noRafBatcher.commitReadBatch();
     assertEquals(noRafFlushes, 1);

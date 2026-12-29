@@ -56,13 +56,9 @@ export function createSessionMiddleware(
             requestHost,
         );
         const token = parseCookie(c.req.header("cookie"), cookieName);
-        const user = token
-            ? await authService.authenticateSessionToken(token, {
-                updateActivity: true,
-            })
-            : null;
+        const session = token ? await authService.authenticateRequest(token) : null;
 
-        if (!token || !user) {
+        if (!token || !session) {
             c.header(
                 "Set-Cookie",
                 authService.buildClearSessionCookieHeader(
@@ -73,8 +69,20 @@ export function createSessionMiddleware(
             return failResponse(c, 401, "未登录或登录已失效");
         }
 
+        const { user } = session;
         c.set("user", user);
         c.set("sessionToken", token);
-        await next();
+        await session.run(next);
+        const response = c.res;
+        if (
+            c.req.path.startsWith("/api/ai/") &&
+            response.headers.get("content-type")?.startsWith("text/event-stream") &&
+            response.body
+        ) {
+            const body = await authService.sessionStream(
+                user.id, token, c.req.raw.signal, response.body,
+            );
+            c.res = new Response(body, response);
+        }
     };
 }

@@ -1,0 +1,116 @@
+.dialog-panel.ask-context-dialog {
+    width: min(calc(100% - var(--space-6)), 42rem);
+}
+.ask-context {
+    margin: 0;
+    padding: var(--space-1);
+    border: 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.ask-context,
+.ask-evidence {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+    overflow-wrap: anywhere;
+    & small {
+        display: block;
+        color: var(--muted);
+        font-size: 0.8125rem;
+    }
+    & p {
+        margin: 0;
+        white-space: pre-wrap;
+    }
+    & [role="alert"] {
+        border-inline-start: 3px solid var(--danger);
+        padding-inline-start: var(--space-3);
+    }
+    & summary {
+        min-height: 44px;
+        cursor: pointer;
+        padding-block: 11px;
+        font-weight: 500;
+    }
+    & :is(summary, button, input, textarea):focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
+    & :is(button, input, textarea) {
+        max-width: 100%;
+        min-width: 0;
+    }
+    & button:not([role="checkbox"]) {
+        min-height: 44px;
+        height: auto;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    & label {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+        min-height: 44px;
+        min-width: 0;
+        cursor: pointer;
+    }
+    & label > span {
+        min-width: 0;
+    }
+    & :is(details, .ask-context-item) {
+        min-width: 0;
+    }
+}
+.ask-context > :is(details, .ask-context-group) {
+    border-top: 1px solid var(--border);
+}
+.ask-context-group,
+.ask-manifest {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    padding-block: var(--space-3);
+    align-items: start;
+}
+.ask-context-row,
+.ask-context-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    gap: var(--space-1);
+}
+.ask-context-row {
+    justify-content: space-between;
+}
+.ask-context-row > label {
+    flex: 1 1 12rem;
+}
+.ask-context-item {
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--border);
+}
+.ask-context-actions {
+    justify-content: flex-end;
+}
+.ask-manifest button {
+    display: flex;
+    justify-content: flex-start;
+    text-align: start;
+}
+.ask-evidence > summary {
+    color: var(--muted);
+    font-size: 0.8125rem;
+}
+.ask-evidence[open] > summary,
+.ask-evidence > summary:hover {
+    color: var(--foreground);
+}
+.ask-evidence .ask-manifest {
+    border-block: 1px solid var(--border);
+}

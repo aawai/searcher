@@ -435,6 +435,41 @@
       "when": 1798293147374,
       "tag": "0061_massive_smasher",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1798541065336,
+      "tag": "0062_omniscient_scarlet_spider",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "6",
+      "when": 1798541472836,
+      "tag": "0063_wild_captain_britain",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1798541547814,
+      "tag": "0064_awesome_mauler",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1798557248140,
+      "tag": "0065_nostalgic_wind_dancer",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1798564928679,
+      "tag": "0066_ai_file_ownership",
+      "breakpoints": true
     }
   ]
 }

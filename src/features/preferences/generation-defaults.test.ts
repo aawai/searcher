@@ -195,6 +195,7 @@ test("Preferences: user generation defaults applied in chatStream when request p
         assertEquals(captured.temperature, 0.42);
         assertEquals(captured.top_p, 0.95);
         assertEquals(captured.max_tokens, 1800);
+        assertEquals(captured.max_completion_tokens, undefined);
 
         await consumeStream(
             aiService.streamChat(user.id, {
@@ -212,7 +213,8 @@ test("Preferences: user generation defaults applied in chatStream when request p
             }),
         );
         assertEquals(captured.reasoning_effort, "high");
-        assertEquals(captured.max_tokens, 3500);
+        assertEquals(captured.max_completion_tokens, 3500);
+        assertEquals(captured.max_tokens, undefined);
         assertEquals(captured.temperature, undefined);
         assertEquals(captured.top_p, undefined);
     });

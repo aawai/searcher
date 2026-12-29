@@ -1,3 +1,5 @@
+import { renameSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { mkdir } from "node:fs/promises";
 import { test, vi } from "vitest";
 
@@ -21,7 +23,9 @@ import {
     assertThrows,
 } from "@std/assert";
 import { sql } from "drizzle-orm";
-import { openDatabase } from "./database.ts";
+import { openDatabase, WAL_INIT_PRAGMAS } from "./database.ts";
+import { collectAiAssets, reserveAiFile } from "./ai-asset-cleanup.ts";
+import { AiBlobStore } from "../internal/storage/binary-asset-store.ts";
 import { migrateDatabase } from "./migrate.ts";
 import { users } from "./schema.ts";
 import {
@@ -205,6 +209,70 @@ test("database: nativeTransaction rolls back on throw and keeps FIFO queue healt
     });
 });
 
+test("database: a writer crossing a path swap cannot sweep the published original", async () => {
+    await withTempDir("searcher_binding_", async (dir) => {
+        const path = dir + "/live.sqlite";
+        const staged = dir + "/incoming.sqlite";
+        const files = new AiBlobStore(dir + "/assets");
+        const bytes = new Uint8Array([1, 2, 3]);
+        const ref = await files.write("original", bytes);
+        const incoming = openDatabase(staged);
+        await migrateDatabase(incoming);
+        await incoming.close();
+        const retired = openDatabase(path);
+        try {
+            await migrateDatabase(retired);
+            await retired.nativeTransaction((db) => reserveAiFile(db, ref));
+            const exec = Object.getOwnPropertyDescriptor(
+                DatabaseSync.prototype, "exec",
+            )!.value as DatabaseSync["exec"];
+            const hook = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(
+                function (this: DatabaseSync, sql: string) {
+                    exec.call(this, sql);
+                    if (sql === WAL_INIT_PRAGMAS) renameSync(staged, path);
+                },
+            );
+            try {
+                assertThrows(() => openDatabase(path), Error, "Database was replaced during open");
+            } finally {
+                hook.mockRestore();
+            }
+            assertEquals(await collectAiAssets(retired, files), 0);
+            assertEquals(await files.readBytes(ref), bytes);
+        } finally {
+            await retired.close();
+        }
+    });
+});
+
+test("database: an open cannot create a database in the restore gap; rollback restores custody", async () => {
+    await withTempDir("searcher_binding_rollback_", async (dir) => {
+        const path = dir + "/live.sqlite";
+        const store = openDatabase(path);
+        const { rename } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+        fsStubs.rename = async (from, to) => {
+            if (from.startsWith(path + ".restore-")) {
+                assertThrows(() => openDatabase(path), Error, "database is locked");
+                throw new Error("install interrupted");
+            }
+            await rename(from, to);
+        };
+        try {
+            await migrateDatabase(store);
+            await assertRejects(
+                () => store.exclusiveRestore((native, replace) => replace(native.serialize())),
+                Error,
+                "install interrupted",
+            );
+            assertEquals(store.isCurrentFile(), true);
+            assertEquals(await store.read((db) => db.select().from(users).all()), []);
+        } finally {
+            fsStubs.rename = null;
+            await store.close();
+        }
+    });
+});
+
 test("database: #replace marks store closed with AggregateError when rollback reopen fails", async () => {
     await withTempDir("searcher_test_replace_fail_", async (dir) => {
         const dbPath = `${dir}/searcher.sqlite`;
@@ -232,7 +300,7 @@ test("database: #replace marks store closed with AggregateError when rollback re
         try {
             const err = await assertRejects(
                 () =>
-                    store.exclusiveNative((_native, replace) =>
+                    store.exclusiveRestore((_native, replace) =>
                         replace(new Uint8Array([1, 2, 3, 4]))
                     ),
                 AggregateError,
@@ -452,7 +520,7 @@ test("database: exclusiveNative and #replace drain active readers, block new rea
                 "read-only connections are active",
             );
 
-            const exclusiveTask = store.exclusiveNative(
+            const exclusiveTask = store.exclusiveRestore(
                 async (_native, replace) => {
                     events.push("exclusive:start");
                     await replace(snapshot);

@@ -60,10 +60,10 @@ export class AiLogoService {
         userId: string,
         request: GenerateLogoRequest,
     ): Promise<GenerateLogoResult> {
-        const { provider, model } = await this.#providers.resolveTargetModel(
+        const { provider, model } = await this.#providers.resolvePurposeModel(
             userId,
-            request.providerId,
-            request.modelId,
+            request.referenceIconAssetId ? "imageEditing" : "imageGeneration",
+            { providerId: request.providerId, modelId: request.modelId },
         );
 
         const userDefaults = await this.#providers.loadUserAiDefaults(userId);

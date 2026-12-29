@@ -220,7 +220,7 @@ test("workspace dock contracts", async () => {
                         url.pathname.startsWith("/ask")
                     );
                     // e2e-copy-ok: localized feedback/confirm dialog contract assertion
-                    await page.getByText("暂无可用模型", { exact: true })
+                    await page.getByRole("heading", { level: 2, name: "暂无可用对话模型" })
                         .waitFor();
                     assertEquals(
                         // e2e-copy-ok: explicit a11y/label contract assertion

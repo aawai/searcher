@@ -149,14 +149,44 @@ test("drizzle 0057 upgrades populated pre-0057 user_avatars and ai_blobs rows an
                 eq(aiBlobs.id, "blob-pre-1"),
             ).limit(1).all()
         );
-        assertEquals(blobRow.storageRef, "fs:blob-pre-1.bin");
+        assertExists(blobRow.storageRef);
+        assertEquals(blobRow.storageRef === "fs:blob-pre-1.bin", false);
         assertEquals(blobRow.data, null);
         assertEquals(blobRow.size, blobBytes.byteLength);
         assertEquals(blobRow.sha256, await computeSha256Hex(blobBytes));
         assertEquals(
-            await aiBlobStore.readBytes("fs:blob-pre-1.bin"),
+            await aiBlobStore.readBytes(blobRow.storageRef),
             blobBytes,
         );
+
+        const sibling = openDatabase(join(dir, "sibling.sqlite"));
+        try {
+            await migrateDatabase(sibling);
+            // A crashed after unlink, before acknowledgement. B must not reuse
+            // even an absent path named exactly like its logical legacy ID.
+            const retired = await aiBlobStore.write("retired", blobBytes);
+            await store.nativeTransaction((db) => db.prepare(
+                "INSERT INTO ai_asset_deletions(storage_ref) VALUES(?)",
+            ).run(retired));
+            await aiBlobStore.remove(retired);
+            await insertTestUser(sibling, { id: "sibling", username: "sibling" });
+            await sibling.nativeTransaction((db) => {
+                db.exec("INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES('chat','sibling','chat',1,1)");
+                db.prepare("INSERT INTO ai_blobs(id,user_id,conversation_id,mime_type,data,size,created_at) VALUES('retired','sibling','chat','image/png',?,?,1)")
+                    .run(encodeBytesToBase64(blobBytes), blobBytes.length);
+            });
+            await migrateInlineBlobsToDisk(sibling, {
+                avatarStore,
+                aiBlobStore: new AiBlobStore(aiBlobStore.storageDir),
+            });
+            assertEquals(await aiBlobStore.readBytes(blobRow.storageRef), blobBytes);
+            await migrateInlineBlobsToDisk(store, { avatarStore, aiBlobStore });
+            const [other] = await sibling.read((db) => db.select().from(aiBlobs).all());
+            assertExists(other.storageRef);
+            assertEquals(await aiBlobStore.readBytes(other.storageRef), blobBytes);
+        } finally {
+            await sibling.close();
+        }
 
         // CHECK constraint must reject rows with both ref and inline data NULL.
         await assertRejects(() =>
@@ -238,7 +268,7 @@ test("migrateInlineBlobsToDisk supports partial crash recovery and idempotent re
                 storageRef: null,
                 sha256: null,
                 data: blobDataUrl,
-                size: blobBytes.byteLength,
+                size: blobBytes.byteLength + 1,
                 createdAt: 1000,
             }).run();
         });
@@ -267,7 +297,11 @@ test("migrateInlineBlobsToDisk supports partial crash recovery and idempotent re
             db.select().from(aiBlobs).where(eq(aiBlobs.id, "blob-crashed"))
                 .limit(1).all()
         );
-        assertEquals(blobRow.storageRef, "fs:blob-crashed.bin");
+        assertEquals(blobRow.size, blobBytes.byteLength);
+        assertEquals(blobRow.state, "ready");
+        assertExists(blobRow.storageRef);
+        assertEquals(blobRow.storageRef === "fs:blob-crashed.bin", false);
+        assertEquals(await aiBlobStore.readBytes(blobRow.storageRef), blobBytes);
         assertEquals(blobRow.data, null);
         assertEquals(
             await aiBlobStore.readBytes("fs:blob-crashed.bin"),
@@ -345,7 +379,9 @@ test("migrateInlineBlobsToDisk VACUUMs and shrinks SQLite file when freed bytes 
         assertEquals(result.vacuumed, true);
         assertEquals(result.checkpointed, true);
         assertEquals(result.vacuumSkippedReason, undefined);
-        assertExists(await aiBlobStore.readBytes("fs:blob-big.bin"));
+        const [blob] = await store.read((db) => db.select().from(aiBlobs).all());
+        assertExists(blob.storageRef);
+        assertEquals(await aiBlobStore.readBytes(blob.storageRef), rawBytes);
         assertEquals(
             afterBytes < beforeBytes / 2,
             true,

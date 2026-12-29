@@ -1,15 +1,38 @@
-import { pickDefaultModelId } from "../features/ask/ask-ui-helpers.ts";
+import type { AiMessageDto } from "@shared/ai/types.ts";
 
+/** Topology rows omit parts, so load their window before classifying an answer. */
+export async function latestChatReply(
+    messages: readonly AiMessageDto[],
+    leaf: string | null | undefined,
+    load: (anchor: string) => Promise<readonly AiMessageDto[]>,
+) {
+    if (!leaf) return;
+    const branch = new Map(messages.map((m) => [m.id, m]));
+    let id: string | null = leaf;
+    while (id) {
+        let message = branch.get(id);
+        if (!message) return;
+        if (message.role === "assistant" && message.modelId) {
+            if (message.unloaded) {
+                for (const row of await load(id))
+                    if (!row.unloaded) branch.set(row.id, row);
+                message = branch.get(id);
+                if (!message || message.unloaded)
+                    throw new Error("无法读取原对话模型，请重新打开对话。");
+            }
+            if (!message.parts?.some((p) => p.type === "image-result"))
+                return message;
+        }
+        branch.delete(id);
+        id = message.parentMessageId;
+    }
+}
 export interface ConversationModelResolution {
     modelId: string | null;
     fallbackNotice: string | null;
 }
 
-/**
- * Resolves which model should be selected when opening an existing conversation.
- * If its saved model is offline and other models are available, falls back to
- * the default available model with a non-blocking notice.
- */
+/** A missing recipient requires an explicit choice before any further disclosure. */
 export function resolveConversationModelFallback(params: {
     models: readonly {
         id: string;
@@ -27,22 +50,18 @@ export function resolveConversationModelFallback(params: {
     if (!activeMessage?.modelId) {
         return { modelId: null, fallbackNotice: null };
     }
-    const previousModel = models.find((model) =>
-        model.providerId === activeMessage.providerId &&
-        model.modelId === activeMessage.modelId
+    const previousModel = models.find(
+        (model) =>
+            model.providerId === activeMessage.providerId &&
+            model.modelId === activeMessage.modelId,
     );
     if (previousModel) {
         return { modelId: previousModel.id, fallbackNotice: null };
     }
-    const fallbackModelId = pickDefaultModelId(models);
-    if (!fallbackModelId) {
-        return { modelId: null, fallbackNotice: null };
-    }
-    const fallbackModel = models.find((model) => model.id === fallbackModelId);
-    const label = fallbackModel?.displayName ?? fallbackModel?.modelId ??
-        "默认模型";
     return {
-        modelId: fallbackModelId,
-        fallbackNotice: `原模型已下线，已自动切换至 ${label}`,
+        modelId: null,
+        fallbackNotice: models.length
+            ? "原模型不可用，请选择本轮使用的模型。"
+            : null,
     };
 }

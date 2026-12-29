@@ -48,17 +48,6 @@ test("notes unification upgrade keeps documents and removes legacy notes data", 
             );
             assertEquals(
                 native.prepare(
-                    "SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name",
-                ).all(),
-                [
-                    { name: "document_fts_map_ad" },
-                    { name: "documents_ai" },
-                    { name: "documents_au" },
-                    { name: "documents_soft_delete_meta_cleanup" },
-                ],
-            );
-            assertEquals(
-                native.prepare(
                     "SELECT id, title, current_body, is_home_fixed, home_sort_order FROM documents",
                 ).all(),
                 [{
@@ -112,6 +101,28 @@ test("upgraded documents keep FTS sync, accept nullable titles and drop document
                     "SELECT name FROM pragma_table_info('documents') WHERE name = 'color'",
                 ).all(),
                 [],
+            );
+            assertEquals(
+                native.prepare("SELECT body FROM documents_fts ORDER BY body").all(),
+                [{ body: "fresh" }, { body: "searchable after upgrade" }],
+            );
+            native.exec(`
+                INSERT INTO document_tags (document_id, user_id, tag)
+                VALUES ('doc-1', 'owner', 'legacy');
+                INSERT INTO document_links (source_document_id, user_id, target_norm, raw_target)
+                VALUES ('doc-1', 'owner', 'target', 'Target');
+                UPDATE documents SET deleted_at = 3 WHERE id = 'doc-1';
+            `);
+            assertEquals(
+                native.prepare("SELECT body FROM documents_fts").all(),
+                [{ body: "fresh" }],
+            );
+            assertEquals(
+                native.prepare(`SELECT
+                    (SELECT count(*) FROM document_fts_map WHERE document_id = 'doc-1') AS mappings,
+                    (SELECT count(*) FROM document_tags WHERE document_id = 'doc-1') AS tags,
+                    (SELECT count(*) FROM document_links WHERE source_document_id = 'doc-1') AS links`).all(),
+                [{ mappings: 0, tags: 0, links: 0 }],
             );
             assertThrows(() =>
                 native.exec(

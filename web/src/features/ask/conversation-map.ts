@@ -1,5 +1,7 @@
+import { visibleMessageText } from "@shared/ai/projection.ts";
 import type { AiMessageDto } from "./types.ts";
-import { parseReferencedNotesMessage } from "./referenced-notes.ts";
+import { groupMessagesBy } from "./tree-utils.ts";
+import { parseReferencedNotesMessage } from "@shared/ai/referenced-notes.ts";
 
 /** Minimum number of user turns required before showing the conversation map. */
 export const CONVERSATION_MAP_MIN_TURNS = 2;
@@ -9,6 +11,8 @@ export interface ConversationMapTurn {
     userMessageId: string;
     assistantMessageId: string | null;
     preview: string;
+    favorite?: boolean;
+    conclusion?: string;
     branchCount: number;
     branchIndex: number;
     status: AiMessageDto["status"] | null;
@@ -17,11 +21,12 @@ export interface ConversationMapTurn {
 const PREVIEW_MAX_CHARS = 60;
 
 function extractTurnPreview(message: AiMessageDto): string {
-    const parsed = parseReferencedNotesMessage(message.content ?? "");
-    const firstNonEmptyLine = parsed.userText
-        .split(/\r?\n/)
-        .map((line) => line.replace(/\s+/g, " ").trim())
-        .find((line) => line.length > 0);
+    if (message.unloaded) return "载入此轮";
+    const firstNonEmptyLine = visibleMessageText(message)
+        .trimStart()
+        .split(/\r?\n/, 1)[0]
+        .replace(/\s+/g, " ")
+        .trim();
 
     if (firstNonEmptyLine) {
         return firstNonEmptyLine.length > PREVIEW_MAX_CHARS
@@ -29,6 +34,7 @@ function extractTurnPreview(message: AiMessageDto): string {
             : firstNonEmptyLine;
     }
 
+    const parsed = parseReferencedNotesMessage(message.content);
     if (parsed.hasReferencedNotes) {
         return `引用 ${parsed.notes.length} 篇文档`;
     }
@@ -45,25 +51,33 @@ function extractTurnPreview(message: AiMessageDto): string {
     return "提问";
 }
 
-function resolveSiblingBranchInfo(
-    allMessages: readonly AiMessageDto[],
-    target: AiMessageDto | null,
-): { count: number; index: number } {
-    if (!target) return { count: 1, index: 1 };
-    const parentKey = target.parentMessageId ?? "__root__";
-    const siblings = allMessages
-        .filter(
-            (m) =>
-                m.role === target.role &&
-                (m.parentMessageId ?? "__root__") === parentKey,
-        )
-        .sort((a, b) => a.createdAt - b.createdAt);
-    if (siblings.length <= 1) return { count: 1, index: 1 };
-    const foundIdx = siblings.findIndex((m) => m.id === target.id);
-    return {
-        count: siblings.length,
-        index: foundIdx >= 0 ? foundIdx + 1 : 1,
-    };
+function indexBranches(messages: readonly AiMessageDto[]) {
+    const branches = new Map<string, { count: number; index: number }>();
+    const groups = groupMessagesBy(messages, "parentMessageId");
+    for (const siblings of groups.values()) {
+        if (siblings.length < 2) continue;
+        for (const variants of groupMessagesBy(siblings, "role").values()) {
+            if (variants.length < 2) continue;
+            variants.sort((a, b) => a.createdAt - b.createdAt);
+            variants.forEach((message, i) =>
+                branches.set(message.id, {
+                    count: variants.length,
+                    index: i + 1,
+                }),
+            );
+        }
+    }
+    return branches;
+}
+
+function answerPreview(message: AiMessageDto) {
+    const visible = visibleMessageText(message);
+    const explicit =
+        /^(?:#{1,6}\s*|\*\*)?(?:结论|总结|决定|最终答案)(?:\*\*)?[:：\s]+(?:\*\*)?([^\r\n]+)/mu.exec(
+            visible,
+        );
+    const line = explicit?.[1] ?? visible.split(/\r?\n/, 1)[0];
+    return line.slice(0, PREVIEW_MAX_CHARS);
 }
 
 /**
@@ -75,26 +89,36 @@ export function buildConversationMapTurns(
     allMessages: readonly AiMessageDto[] = branchMessages,
 ): ConversationMapTurn[] {
     const turns: ConversationMapTurn[] = [];
+    const branches = indexBranches(allMessages);
+    const single = { index: 1, count: 1 };
     for (let i = 0; i < branchMessages.length; i++) {
         const msg = branchMessages[i];
         if (msg.role !== "user") continue;
         const next = branchMessages[i + 1];
         const assistant = next && next.role === "assistant" ? next : null;
 
-        const userBranch = resolveSiblingBranchInfo(allMessages, msg);
-        const assistantBranch = resolveSiblingBranchInfo(
-            allMessages,
-            assistant,
-        );
-        const branch = assistantBranch.count > userBranch.count
-            ? assistantBranch
-            : userBranch;
+        const userBranch = branches.get(msg.id) ?? single;
+        const assistantBranch = assistant
+            ? (branches.get(assistant.id) ?? single)
+            : single;
+        const branch =
+            assistantBranch.count > userBranch.count
+                ? assistantBranch
+                : userBranch;
 
         turns.push({
             index: turns.length + 1,
             userMessageId: msg.id,
             assistantMessageId: assistant?.id ?? null,
             preview: extractTurnPreview(msg),
+            ...(msg.favoriteAt != null || assistant?.favoriteAt != null
+                ? { favorite: true }
+                : {}),
+            ...(!assistant?.unloaded && assistant?.status === "complete"
+                ? {
+                      conclusion: answerPreview(assistant),
+                  }
+                : {}),
             branchCount: branch.count,
             branchIndex: branch.index,
             status: assistant?.status ?? null,

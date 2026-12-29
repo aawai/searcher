@@ -5,11 +5,7 @@ import {
     ListboxItemIndicator,
 } from "@ui-sdk/react/listbox";
 import { AtSign, Check, FileText, Search } from "lucide-react";
-import type {
-    DocumentDto,
-    DocumentPageDto,
-    DocumentSummaryDto,
-} from "@shared/documents.ts";
+import type { DocumentPageDto, DocumentSummaryDto } from "@shared/documents.ts";
 import { api } from "../../lib/api.ts";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -31,106 +27,18 @@ void import("./note-mention-picker.css");
 /** Maximum number of notes that can be referenced in a single message. */
 export const MAX_MENTIONED_NOTES = 3;
 
-/** Maximum characters included from each referenced note body. */
-export const MAX_MENTION_NOTE_CHARS = 6_000;
-
 export interface MentionedNoteItem {
+    version?: number;
+    start?: number;
+    end?: number;
     id: string;
     displayTitle: string;
     snippet?: string;
 }
 
-export interface AskNoteHandoffState {
-    noteHandoff: {
-        id: number;
-        note: MentionedNoteItem;
-        draft?: string;
-    };
-}
-
-export interface ResolvedNoteMention {
-    id: string;
-    title: string;
-    body: string;
-    truncated: boolean;
-}
-
 export type NoteMentionFetcher = <T>(path: string) => Promise<T>;
 
 const defaultFetcher: NoteMentionFetcher = <T,>(path: string) => api<T>(path);
-
-/**
- * Truncates a note body to a safe character budget so referenced notes
- * do not blow up the prompt context window.
- */
-export function truncateNoteBody(
-    body: string,
-    maxChars = MAX_MENTION_NOTE_CHARS,
-): { text: string; truncated: boolean } {
-    if (body.length <= maxChars) {
-        return { text: body, truncated: false };
-    }
-    return {
-        text: body.slice(0, maxChars),
-        truncated: true,
-    };
-}
-
-/**
- * Formats resolved notes and the user's question into a single structured message.
- */
-export function formatMentionedNotesMessage(
-    notes: readonly ResolvedNoteMention[],
-    userMessage: string,
-): string {
-    const trimmedMessage = userMessage.trim();
-    if (notes.length === 0) return trimmedMessage;
-
-    const blocks = notes.map((note, idx) => {
-        const header = `[引用笔记 ${idx + 1}] ${note.title}`;
-        const body = note.body.trim();
-        const suffix = note.truncated
-            ? `\n[内容已截断，仅包含前 ${MAX_MENTION_NOTE_CHARS} 字符]`
-            : "";
-        return `${header}\n${body || "（空笔记）"}${suffix}`;
-    });
-
-    const contextBlock = `<referenced_notes>\n${
-        blocks.join("\n\n---\n\n")
-    }\n</referenced_notes>`;
-
-    return trimmedMessage ? `${contextBlock}\n\n${trimmedMessage}` : contextBlock;
-}
-
-/**
- * Fetches full bodies for the selected notes (capped at MAX_MENTIONED_NOTES)
- * and truncates each body to MAX_MENTION_NOTE_CHARS.
- */
-export async function fetchMentionedNoteBodies(
-    notes: readonly MentionedNoteItem[],
-    fetcher: NoteMentionFetcher = defaultFetcher,
-    maxChars = MAX_MENTION_NOTE_CHARS,
-): Promise<ResolvedNoteMention[]> {
-    const capped = notes.slice(0, MAX_MENTIONED_NOTES);
-    const results = await Promise.all(
-        capped.map(async (note) => {
-            const detail = await fetcher<DocumentDto>(
-                `/api/documents/${encodeURIComponent(note.id)}`,
-            );
-            const { text, truncated } = truncateNoteBody(
-                detail.body ?? "",
-                maxChars,
-            );
-            return {
-                id: detail.id,
-                title: detail.displayTitle || note.displayTitle || "无标题文档",
-                body: text,
-                truncated,
-            };
-        }),
-    );
-    return results;
-}
 
 export interface NoteMentionPickerProps {
     selectedNotes: readonly MentionedNoteItem[];
@@ -179,7 +87,9 @@ export function NoteMentionPicker({
             void fetcher<DocumentPageDto>(endpoint)
                 .then((page) => {
                     if (requestSeqRef.current !== seq) return;
-                    setItems((page.items ?? []).filter((item) => !item.isLocked));
+                    setItems(
+                        (page.items ?? []).filter((item) => !item.isLocked),
+                    );
                     setLoading(false);
                 })
                 .catch((err: unknown) => {
@@ -308,8 +218,8 @@ export function NoteMentionPicker({
                             const byId = new Map(
                                 items.map((doc) => [doc.id, doc]),
                             );
-                            let remainingSlots = maxNotes -
-                                selectedNotes.length;
+                            let remainingSlots =
+                                maxNotes - selectedNotes.length;
                             for (const doc of items) {
                                 const wasSelected = selectedIds.has(doc.id);
                                 const isNowSelected = nextSet.has(doc.id);
@@ -317,8 +227,8 @@ export function NoteMentionPicker({
                                     remainingSlots += 1;
                                     onToggleNote({
                                         id: doc.id,
-                                        displayTitle: doc.displayTitle ||
-                                            "无标题文档",
+                                        displayTitle:
+                                            doc.displayTitle || "无标题文档",
                                         snippet: doc.snippet,
                                     });
                                 }
@@ -331,8 +241,8 @@ export function NoteMentionPicker({
                                 remainingSlots -= 1;
                                 onToggleNote({
                                     id: doc.id,
-                                    displayTitle: doc.displayTitle ||
-                                        "无标题文档",
+                                    displayTitle:
+                                        doc.displayTitle || "无标题文档",
                                     snippet: doc.snippet,
                                 });
                             }

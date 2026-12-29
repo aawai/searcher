@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import type { Routes } from "@internal/hono/routes.ts";
 import { failResponse } from "@internal/hono/middleware/response.ts";
 import { jsonFields, validator } from "@internal/validator/hono.ts";
+import { WALLPAPER_MAX_BYTES } from "@shared/contracts.ts";
 import * as v from "valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import {
@@ -82,7 +83,7 @@ export function registerWallpaperRoutes(
         if (!file || !(file instanceof File)) {
             return failResponse(c, 400, "请选择有效的壁纸图片文件");
         }
-        if (file.size > 5 * 1024 * 1024) {
+        if (file.size > WALLPAPER_MAX_BYTES) {
             return failResponse(c, 413, "壁纸文件大小不能超过 5 MB");
         }
 
@@ -106,7 +107,6 @@ export function registerWallpaperRoutes(
             const message = error instanceof Error
                 ? error.message
                 : "保存壁纸失败";
-            if (message.includes("5 MB")) return failResponse(c, 413, message);
             if (
                 message.includes("格式") ||
                 message.includes("图片") ||

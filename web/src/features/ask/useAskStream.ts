@@ -4,6 +4,7 @@ import { errorMessage } from "../../app/state.tsx";
 import type { AiStreamTimingDto } from "@shared/contracts.ts";
 import type {
     AiConversationDto,
+    ChatStreamRequest,
     AiMessageDto,
     AiModelDto,
     AttachmentInput,
@@ -20,6 +21,9 @@ import type {
 import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 
 export interface SendChatRequestOptions {
+    request?: ChatStreamRequest;
+    onMeta?: (meta: StreamMeta) => void;
+    onComplete?:()=>void;
     editMessageId?: string;
     regenerateMessageId?: string;
     parentMessageId?: string;
@@ -39,7 +43,9 @@ export interface StreamDoneState {
     outputTokens?: number | null;
     timing?: AiStreamTimingDto;
     updatedAt?: number;
-    activeLeafMessageId?: string;
+    activeLeafMessageId?: string | null;
+    branchRevision?: number;
+    advanced?: boolean;
 }
 
 export interface StreamAccumulator {
@@ -83,22 +89,22 @@ export function createTokenFrameBatcher(
         "requestAnimationFrame" in env
             ? env.requestAnimationFrame
             : typeof globalThis.requestAnimationFrame === "function"
-            ? globalThis.requestAnimationFrame.bind(globalThis)
-            : undefined;
+              ? globalThis.requestAnimationFrame.bind(globalThis)
+              : undefined;
 
     const getCaf = () =>
         "cancelAnimationFrame" in env
             ? env.cancelAnimationFrame
             : typeof globalThis.cancelAnimationFrame === "function"
-            ? globalThis.cancelAnimationFrame.bind(globalThis)
-            : undefined;
+              ? globalThis.cancelAnimationFrame.bind(globalThis)
+              : undefined;
 
     const getVisibility = () =>
         "getVisibilityState" in env
             ? env.getVisibilityState?.()
             : typeof document !== "undefined"
-            ? document.visibilityState
-            : undefined;
+              ? document.visibilityState
+              : undefined;
 
     const cancelFrame = () => {
         if (rafId !== null) {
@@ -221,17 +227,19 @@ export function applySseEvent(
                 typeof data.conversationId !== "string" ||
                 typeof data.userMessageId !== "string" ||
                 typeof data.assistantMessageId !== "string"
-            ) return;
-            const lease = isRecord(data.temporaryLease) &&
-                    typeof data.temporaryLease.id === "string" &&
-                    typeof data.temporaryLease.expiresAt === "number"
-                ? {
-                    temporaryLease: {
-                        id: data.temporaryLease.id,
-                        expiresAt: data.temporaryLease.expiresAt,
-                    },
-                }
-                : {};
+            )
+                return;
+            const lease =
+                isRecord(data.temporaryLease) &&
+                typeof data.temporaryLease.id === "string" &&
+                typeof data.temporaryLease.expiresAt === "number"
+                    ? {
+                          temporaryLease: {
+                              id: data.temporaryLease.id,
+                              expiresAt: data.temporaryLease.expiresAt,
+                          },
+                      }
+                    : {};
             acc.meta = {
                 type: "meta",
                 conversationId: data.conversationId,
@@ -239,6 +247,19 @@ export function applySseEvent(
                 assistantMessageId: data.assistantMessageId,
                 title: typeof data.title === "string" ? data.title : undefined,
                 ...lease,
+                ...(typeof data.taskId === "string"
+                    ? { taskId: data.taskId }
+                    : {}),
+                ...(typeof data.branchRevision === "number"
+                    ? { branchRevision: data.branchRevision }
+                    : {}),
+                ...(typeof data.revision === "number"
+                    ? { revision: data.revision }
+                    : {}),
+                ...(typeof data.activeLeafMessageId === "string" ||
+                data.activeLeafMessageId === null
+                    ? { activeLeafMessageId: data.activeLeafMessageId }
+                    : {}),
             };
             return;
         }
@@ -270,23 +291,25 @@ export function applySseEvent(
                     usage?.outputTokens,
                 );
                 const rawTiming = isRecord(data.timing) ? data.timing : null;
-                const timing: AiStreamTimingDto | undefined = rawTiming &&
-                        typeof rawTiming.durationMs === "number" &&
-                        Number.isFinite(rawTiming.durationMs)
-                    ? {
-                        durationMs: rawTiming.durationMs,
-                        firstTokenMs:
-                            typeof rawTiming.firstTokenMs === "number" &&
-                                Number.isFinite(rawTiming.firstTokenMs)
-                                ? rawTiming.firstTokenMs
-                                : null,
-                        toolDurationMs:
-                            typeof rawTiming.toolDurationMs === "number" &&
-                                Number.isFinite(rawTiming.toolDurationMs)
-                                ? rawTiming.toolDurationMs
-                                : 0,
-                    }
-                    : undefined;
+                const timing: AiStreamTimingDto | undefined =
+                    rawTiming &&
+                    typeof rawTiming.durationMs === "number" &&
+                    Number.isFinite(rawTiming.durationMs)
+                        ? {
+                              durationMs: rawTiming.durationMs,
+                              firstTokenMs:
+                                  typeof rawTiming.firstTokenMs === "number" &&
+                                  Number.isFinite(rawTiming.firstTokenMs)
+                                      ? rawTiming.firstTokenMs
+                                      : null,
+                              toolDurationMs:
+                                  typeof rawTiming.toolDurationMs ===
+                                      "number" &&
+                                  Number.isFinite(rawTiming.toolDurationMs)
+                                      ? rawTiming.toolDurationMs
+                                      : 0,
+                          }
+                        : undefined;
                 acc.donePayload = {
                     ...(typeof data.assistantMessageId === "string"
                         ? { assistantMessageId: data.assistantMessageId }
@@ -298,7 +321,7 @@ export function applySseEvent(
                         ? { modelId: data.modelId }
                         : {}),
                     ...(typeof data.variantGroupId === "string" ||
-                            data.variantGroupId === null
+                    data.variantGroupId === null
                         ? { variantGroupId: data.variantGroupId }
                         : {}),
                     ...(inputTokens !== undefined ? { inputTokens } : {}),
@@ -307,7 +330,14 @@ export function applySseEvent(
                     ...(typeof data.updatedAt === "number"
                         ? { updatedAt: data.updatedAt }
                         : {}),
-                    ...(typeof data.activeLeafMessageId === "string"
+                    ...(typeof data.branchRevision === "number"
+                        ? { branchRevision: data.branchRevision }
+                        : {}),
+                    ...(typeof data.advanced === "boolean"
+                        ? { advanced: data.advanced }
+                        : {}),
+                    ...(typeof data.activeLeafMessageId === "string" ||
+                    data.activeLeafMessageId === null
                         ? { activeLeafMessageId: data.activeLeafMessageId }
                         : {}),
                 };
@@ -345,7 +375,7 @@ export function applySseEvent(
                     result: res.result,
                     error: res.error,
                     ...(typeof res.durationMs === "number" &&
-                            Number.isFinite(res.durationMs)
+                    Number.isFinite(res.durationMs)
                         ? { durationMs: res.durationMs }
                         : {}),
                 });
@@ -361,13 +391,14 @@ export function applySseEvent(
             return;
         case "error":
             acc.streamFailed = true;
-            acc.errorMessage = typeof data === "string"
-                ? data
-                : isRecord(data) && typeof data.message === "string"
-                ? data.message
-                : isRecord(data) && typeof data.error === "string"
-                ? data.error
-                : "模型返回错误。";
+            acc.errorMessage =
+                typeof data === "string"
+                    ? data
+                    : isRecord(data) && typeof data.message === "string"
+                      ? data.message
+                      : isRecord(data) && typeof data.error === "string"
+                        ? data.error
+                        : "模型返回错误。";
             return;
     }
 }
@@ -425,12 +456,11 @@ export function createOptimisticStreamSnapshot(params: {
         options,
     } = params;
 
-    const current = previous?.conversation.id === meta.conversationId
-        ? previous
-        : null;
+    const current =
+        previous?.conversation.id === meta.conversationId ? previous : null;
     const existingMessages = current?.messages ?? [];
-    const sourceMessage = existingMessages.find((m) =>
-        m.id === options?.editMessageId
+    const sourceMessage = existingMessages.find(
+        (m) => m.id === options?.editMessageId,
     );
 
     const userMessageId = meta.userMessageId ?? "temp-user";
@@ -440,9 +470,10 @@ export function createOptimisticStreamSnapshot(params: {
         id: userMessageId,
         conversationId: meta.conversationId,
         parentMessageId: options?.editMessageId
-            ? sourceMessage?.parentMessageId ?? null
-            : options?.parentMessageId ?? null,
+            ? (sourceMessage?.parentMessageId ?? null)
+            : (options?.parentMessageId ?? null),
         role: "user",
+        sideThreadId: options?.request?.sideThreadId,
         content: submittedText,
         parts: [
             { type: "text", text: submittedText },
@@ -469,12 +500,14 @@ export function createOptimisticStreamSnapshot(params: {
         { type: "text", text: liveText },
         ...liveParts,
         ...(terminalComplete && timing && !hasMetricsPart
-            ? [{
-                type: "metrics" as const,
-                durationMs: timing.durationMs,
-                firstTokenMs: timing.firstTokenMs,
-                toolDurationMs: timing.toolDurationMs,
-            }]
+            ? [
+                  {
+                      type: "metrics" as const,
+                      durationMs: timing.durationMs,
+                      firstTokenMs: timing.firstTokenMs,
+                      toolDurationMs: timing.toolDurationMs,
+                  },
+              ]
             : []),
     ];
     const assistantMessage: AskMessageDto = {
@@ -482,6 +515,7 @@ export function createOptimisticStreamSnapshot(params: {
         conversationId: meta.conversationId,
         parentMessageId: userMessageId,
         role: "assistant",
+        sideThreadId: options?.request?.sideThreadId,
         content: liveText,
         parts: assistantParts,
         providerId,
@@ -489,16 +523,17 @@ export function createOptimisticStreamSnapshot(params: {
         status: isAborted
             ? "interrupted"
             : isFailed
-            ? "failed"
-            : terminalComplete
-            ? "complete"
-            : "streaming",
+              ? "failed"
+              : terminalComplete
+                ? "complete"
+                : "streaming",
         ...(isFailed && failureReason
             ? { failureReason: sanitizeFailureReason(failureReason) }
             : {}),
-        variantGroupId: variantGroupId !== undefined
-            ? variantGroupId
-            : (options?.regenerateMessageId ?? null),
+        variantGroupId:
+            variantGroupId !== undefined
+                ? variantGroupId
+                : (options?.regenerateMessageId ?? null),
         inputTokens: terminalComplete ? (inputTokens ?? null) : null,
         outputTokens: terminalComplete ? (outputTokens ?? null) : null,
         createdAt: timestamp + 1,
@@ -518,7 +553,14 @@ export function createOptimisticStreamSnapshot(params: {
             ...(terminalComplete && typeof updatedAt === "number"
                 ? { updatedAt }
                 : {}),
-            activeLeafMessageId: assistantMessageId,
+            ...(options?.request
+                ? {
+                      spaceId: options.request.spaceId,
+                      revision: meta.revision,
+                      branchRevision: meta.branchRevision,
+                      activeLeafMessageId: meta.activeLeafMessageId ?? null,
+                  }
+                : { activeLeafMessageId: assistantMessageId }),
         },
         messages: [
             ...existingMessages.filter((m) => m.id !== assistantMessageId),
@@ -558,16 +600,14 @@ export function mergeCanonicalConversation(params: {
     return {
         ...params.canonical,
         messages: params.canonical.messages.map((message) => {
-            const failureReason = message.id ===
-                    params.currentFailure?.assistantMessageId
-                ? currentFailureReason
-                : message.status === "failed"
-                ? previousFailureReasons?.get(message.id) ??
-                    message.failureReason
-                : message.failureReason;
-            if (
-                !failureReason || failureReason === message.failureReason
-            ) {
+            const failureReason =
+                message.id === params.currentFailure?.assistantMessageId
+                    ? currentFailureReason
+                    : message.status === "failed"
+                      ? (previousFailureReasons?.get(message.id) ??
+                        message.failureReason)
+                      : message.failureReason;
+            if (!failureReason || failureReason === message.failureReason) {
                 return message;
             }
             return { ...message, failureReason };
@@ -588,8 +628,8 @@ export function shouldApplyCanonicalConversation(params: {
 }): boolean {
     if (!params.isAborted && !params.isFailed) return true;
     if (!params.assistantMessageId) return true;
-    const response = params.canonicalMessages.find((message) =>
-        message.id === params.assistantMessageId
+    const response = params.canonicalMessages.find(
+        (message) => message.id === params.assistantMessageId,
     );
     return response !== undefined && response.status !== "streaming";
 }
@@ -635,9 +675,11 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
             const opts = latestRef.current;
 
             if (
-                (!text && atts.length === 0 &&
+                (!text &&
+                    atts.length === 0 &&
                     !sendOptions?.regenerateMessageId) ||
-                abortRef.current !== null || !opts.user
+                abortRef.current !== null ||
+                !opts.user
             ) {
                 return false;
             }
@@ -647,8 +689,8 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 return false;
             }
 
-            const model = opts.models.find((m) =>
-                m.id === opts.selectedModelId
+            const model = opts.models.find(
+                (m) => m.id === opts.selectedModelId,
             );
             if (!model) {
                 opts.setError("当前选择的模型不可用，请重新选择。");
@@ -675,33 +717,41 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
             const currentConversation = opts.conversation;
             const effectiveHistoryEnabled =
                 currentConversation?.conversation.historyEnabled ??
-                    opts.newConvHistoryEnabled;
+                opts.newConvHistoryEnabled;
             const effectiveSystemInstruction =
                 currentConversation?.conversation.systemInstruction ??
-                    opts.newConvSystemInstruction;
+                opts.newConvSystemInstruction;
             const now = Date.now();
 
             function publishStream() {
                 if (!acc.meta || currentEpoch !== epochRef.current) return;
-                const meta = acc.meta;
                 const donePayload = acc.donePayload;
+                const meta =
+                    donePayload && donePayload.activeLeafMessageId !== undefined
+                        ? {
+                              ...acc.meta,
+                              activeLeafMessageId:
+                                  donePayload.activeLeafMessageId,
+                              branchRevision: donePayload.branchRevision,
+                          }
+                        : acc.meta;
                 latestRef.current.setConversation((previous) =>
                     createOptimisticStreamSnapshot({
                         previous,
                         meta: donePayload?.assistantMessageId
                             ? {
-                                ...meta,
-                                assistantMessageId:
-                                    donePayload.assistantMessageId,
-                            }
+                                  ...meta,
+                                  assistantMessageId:
+                                      donePayload.assistantMessageId,
+                              }
                             : meta,
                         userId: currentUser.id,
                         submittedText,
                         attachments: atts,
                         liveText: acc.liveText,
                         liveParts: acc.liveParts,
-                        providerId: donePayload?.providerId ??
-                            model!.providerId,
+                        providerId:
+                            donePayload?.providerId ?? model!.providerId,
                         modelId: donePayload?.modelId ?? model!.modelId,
                         isAborted: controller.signal.aborted,
                         isFailed: acc.streamFailed,
@@ -716,7 +766,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                         effectiveHistoryEnabled,
                         effectiveSystemInstruction,
                         options: sendOptions,
-                    })
+                    }),
                 );
             }
 
@@ -747,6 +797,12 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 // Any control frame cancels pending rAF and synchronously flushes
                 // accumulated tokens alongside the control state.
                 tokenBatcher.cancel();
+                if (
+                    parseResult.event === "meta" &&
+                    acc.meta &&
+                    currentEpoch === epochRef.current
+                )
+                    sendOptions?.onMeta?.(acc.meta);
                 if (parseResult.event === "meta" && acc.meta?.temporaryLease) {
                     latestRef.current.onTemporaryLease?.(
                         acc.meta.conversationId,
@@ -769,24 +825,34 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     method: "POST",
                     credentials: "same-origin",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        conversationId: currentConversation?.conversation.id,
-                        providerId: model.providerId,
-                        modelId: model.modelId,
-                        message: submittedText,
-                        parentMessageId: sendOptions?.parentMessageId,
-                        editMessageId: sendOptions?.editMessageId,
-                        regenerateMessageId: sendOptions?.regenerateMessageId,
-                        historyEnabled: effectiveHistoryEnabled,
-                        systemInstruction: effectiveSystemInstruction ??
-                            undefined,
-                        attachments: atts.length > 0 ? atts : undefined,
-                        tools: model.supportsTools ? currentTools : undefined,
-                        reasoningEffort: gen.reasoningEffort,
-                        temperature: gen.temperature,
-                        topP: gen.topP,
-                        maxTokens: gen.maxTokens,
-                    }),
+                    body: JSON.stringify(
+                        sendOptions?.request ?? {
+                            conversationId:
+                                currentConversation?.conversation.id,
+                            expectedBranchRevision:currentConversation?.conversation.branchRevision,
+                            expectedActiveLeafMessageId:currentConversation?currentConversation.conversation.activeLeafMessageId??null:undefined,
+                            expectedRevision:currentConversation?.conversation.revision,
+                            configurationId:model.configurationId,
+                            providerId: model.providerId,
+                            modelId: model.modelId,
+                            message: submittedText,
+                            parentMessageId: sendOptions?.parentMessageId,
+                            editMessageId: sendOptions?.editMessageId,
+                            regenerateMessageId:
+                                sendOptions?.regenerateMessageId,
+                            historyEnabled: effectiveHistoryEnabled,
+                            systemInstruction:
+                                effectiveSystemInstruction ?? undefined,
+                            attachments: atts.length > 0 ? atts : undefined,
+                            tools: model.supportsTools
+                                ? currentTools
+                                : undefined,
+                            reasoningEffort: gen.reasoningEffort,
+                            temperature: gen.temperature,
+                            topP: gen.topP,
+                            maxTokens: gen.maxTokens,
+                        },
+                    ),
                     signal: controller.signal,
                 }).catch(rethrowChatTransportError);
 
@@ -800,8 +866,8 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     throw new Error(
                         response.status === 401
                             ? "登录已过期，请重新登录。"
-                            : payload?.message ??
-                                `请求失败（HTTP ${response.status}）`,
+                            : (payload?.message ??
+                                  `请求失败（HTTP ${response.status}）`),
                     );
                 }
 
@@ -857,16 +923,20 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
 
                 // Restore input on any stream failure
                 if (
-                    acc.streamFailed && currentEpoch === epochRef.current &&
+                    acc.streamFailed &&
+                    currentEpoch === epochRef.current &&
                     !sendOptions?.regenerateMessageId
                 ) {
                     latestRef.current.setInput?.(submittedText);
                 }
 
-                const completedNormally = acc.receivedDone &&
-                    !controller.signal.aborted && !acc.streamFailed;
+                const completedNormally =
+                    acc.receivedDone &&
+                    !controller.signal.aborted &&
+                    !acc.streamFailed;
 
                 if (completedNormally) {
+                    if(currentEpoch===epochRef.current)sendOptions?.onComplete?.();
                     // Terminal optimistic state (`status: "complete"` + usage) has already
                     // been committed on `done`; release streaming immediately with zero tail latency.
                     if (abortRef.current === controller) {
@@ -880,7 +950,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                             .then((items) => {
                                 if (
                                     latestRef.current.user?.id ===
-                                        currentUser.id
+                                    currentUser.id
                                 ) {
                                     latestRef.current.setHistory(items);
                                 }

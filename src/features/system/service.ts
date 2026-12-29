@@ -1,3 +1,5 @@
+import { collectAiAssets, reserveAiFile, withAiRestoreLock } from "../../db/ai-asset-cleanup.ts";
+import { freezeBackupTasks, installAiBackup, prepareAiBackup } from "./ai-backup.ts";
 import { backup, DatabaseSync } from "node:sqlite";
 import {
     mkdir,
@@ -5,6 +7,7 @@ import {
     readFile,
     rename,
     rm,
+    stat,
     writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -16,9 +19,9 @@ import {
 import * as fflate from "fflate";
 import { logger } from "@logger";
 import { DatabaseStore } from "../../db/database.ts";
+import { SOURCE_LIMITS } from "../../shared/ai/sources.ts";
 import { migrateDatabase } from "../../db/migrate-runner.ts";
 import { backfillDocumentMaterializedData } from "../../db/m4-backfill.ts";
-import { cleanupLegacyInlineAiMessageBlobs } from "../../db/ai-parts-cleanup.ts";
 import { migrateInlineBlobsToDisk } from "../../db/blob-migrator.ts";
 import { aiModels, aiProviders } from "../../db/ai-schema.ts";
 import { auditLogs, documents, users, webapps } from "../../db/schema.ts";
@@ -39,12 +42,30 @@ import type {
     SystemSettingsDto,
 } from "./types.ts";
 import { SystemSettingsStore } from "./settings-store.ts";
-import { validateBackupConsistency } from "./backup-validator.ts";
+import {
+    BackupValidationError,
+    validateAiBackup,
+    validateBackupConsistency,
+} from "./backup-validator.ts";
 import {
     type ConfigImportPreviewDto,
     isThemeId,
     THEME_IDS,
+    WALLPAPER_MAX_BYTES,
 } from "../../shared/contracts.ts";
+
+const MAX_ARCHIVE_BYTES = 500 * 1024 * 1024;
+const MAX_EXPANDED_BYTES = 1024 * 1024 * 1024;
+
+function entryLimit(path: string): number {
+    if (path === "database.sqlite") return 100 * 1024 * 1024;
+    if (path.startsWith("assets/wallpapers/")) return WALLPAPER_MAX_BYTES;
+    if (path.startsWith("assets/icons/")) return 2 * 1024 * 1024;
+    if (path.startsWith("assets/document-assets/")) return 25 * 1024 * 1024;
+    if (path.startsWith("assets/avatars/")) return 10 * 1024 * 1024;
+    if (path.startsWith("assets/ai-blobs/")) return SOURCE_LIMITS.file;
+    return 1024 * 1024;
+}
 
 const ConfigExportImportSchema = v.object({
     version: v.literal("1.0.0", "不兼容的配置文件版本"),
@@ -178,13 +199,15 @@ export class SystemService {
         this.#documentAssetStore = deps.documentAssetStore;
         this.#documentLockGrants = deps.documentLockGrants;
         this.#auth = deps.auth;
-        this.#avatarAssetStore = deps.avatarAssetStore ??
+        this.#avatarAssetStore =
+            deps.avatarAssetStore ??
             new AvatarAssetStore(
                 this.#store.storagePath === ":memory:"
                     ? ":memory:"
                     : join(dirname(this.#store.storagePath), "avatars"),
             );
-        this.#aiBlobStore = deps.aiBlobStore ??
+        this.#aiBlobStore =
+            deps.aiBlobStore ??
             new AiBlobStore(
                 this.#store.storagePath === ":memory:"
                     ? ":memory:"
@@ -280,8 +303,11 @@ export class SystemService {
         const settings = await this.#settingsStore.get();
         return await this.#store.read(async (db) => {
             const countOf = async (table: SQLiteTable, cond?: SQL) => {
-                const [row] = await db.select({ count: count() }).from(table)
-                    .where(cond).all();
+                const [row] = await db
+                    .select({ count: count() })
+                    .from(table)
+                    .where(cond)
+                    .all();
                 return row?.count ?? 0;
             };
             const [
@@ -416,9 +442,7 @@ export class SystemService {
         };
     }
 
-    async importConfig(
-        config: unknown,
-    ): Promise<ConfigImportResultDto> {
+    async importConfig(config: unknown): Promise<ConfigImportResultDto> {
         const cfg = this.#parseConfig(config);
         return await this.#withLock(async () => {
             const providersToImport = cfg.systemAiProviders;
@@ -541,7 +565,7 @@ export class SystemService {
                                 }
                             }
                         }
-                    })
+                    }),
                 );
             }
 
@@ -552,8 +576,8 @@ export class SystemService {
 
             return {
                 settings: updatedSettings,
-                importedProvidersCount: createdProvidersCount +
-                    updatedProvidersCount,
+                importedProvidersCount:
+                    createdProvidersCount + updatedProvidersCount,
                 createdProvidersCount,
                 updatedProvidersCount,
                 importedModelsCount,
@@ -599,7 +623,8 @@ export class SystemService {
             await backup(native, snapshotPath);
             const countTable = (name: string) =>
                 Number(
-                    native.prepare(`SELECT count(*) AS total FROM ${name}`)
+                    native
+                        .prepare(`SELECT count(*) AS total FROM ${name}`)
                         .all()[0]?.total ?? 0,
                 );
             return {
@@ -627,18 +652,22 @@ export class SystemService {
             Set<string>
         > = {
             "document-assets": new Set<string>(),
-            "avatars": new Set<string>(),
+            avatars: new Set<string>(),
             "ai-blobs": new Set<string>(),
         };
         const hasTable = (name: string) =>
-            db.prepare(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?",
-            ).all(name).length > 0;
+            db
+                .prepare(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?",
+                )
+                .all(name).length > 0;
         const getColumns = (table: string) =>
             new Set(
-                (db.prepare(`PRAGMA table_info(${table})`).all() as Array<
-                    { name: string }
-                >).map((c) => c.name),
+                (
+                    db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+                        name: string;
+                    }>
+                ).map((c) => c.name),
             );
         const recordRef = (
             bucket: Set<string>,
@@ -652,9 +681,11 @@ export class SystemService {
         if (hasTable("document_assets")) {
             const cols = getColumns("document_assets");
             if (cols.has("storage_ref")) {
-                const rows = db.prepare(
-                    "SELECT storage_ref AS storageRef FROM document_assets WHERE storage_ref IS NOT NULL",
-                ).all() as Array<{ storageRef: string | null }>;
+                const rows = db
+                    .prepare(
+                        "SELECT storage_ref AS storageRef FROM document_assets WHERE storage_ref IS NOT NULL",
+                    )
+                    .all() as Array<{ storageRef: string | null }>;
                 for (const row of rows) {
                     recordRef(referenced["document-assets"], row.storageRef);
                 }
@@ -665,13 +696,15 @@ export class SystemService {
             const hasOrig = cols.has("original_storage_ref");
             const hasDisp = cols.has("display_storage_ref");
             if (hasOrig || hasDisp) {
-                const rows = db.prepare(
-                    `SELECT ${
-                        hasOrig ? "original_storage_ref" : "NULL"
-                    } AS origRef, ${
-                        hasDisp ? "display_storage_ref" : "NULL"
-                    } AS dispRef FROM user_avatars`,
-                ).all() as Array<{
+                const rows = db
+                    .prepare(
+                        `SELECT ${
+                            hasOrig ? "original_storage_ref" : "NULL"
+                        } AS origRef, ${
+                            hasDisp ? "display_storage_ref" : "NULL"
+                        } AS dispRef FROM user_avatars`,
+                    )
+                    .all() as Array<{
                     origRef: string | null;
                     dispRef: string | null;
                 }>;
@@ -684,9 +717,11 @@ export class SystemService {
         if (hasTable("ai_blobs")) {
             const cols = getColumns("ai_blobs");
             if (cols.has("storage_ref")) {
-                const rows = db.prepare(
-                    "SELECT storage_ref AS storageRef FROM ai_blobs WHERE storage_ref IS NOT NULL",
-                ).all() as Array<{ storageRef: string | null }>;
+                const rows = db
+                    .prepare(
+                        "SELECT storage_ref AS storageRef FROM ai_blobs WHERE storage_ref IS NOT NULL",
+                    )
+                    .all() as Array<{ storageRef: string | null }>;
                 for (const row of rows) {
                     recordRef(referenced["ai-blobs"], row.storageRef);
                 }
@@ -698,6 +733,7 @@ export class SystemService {
     async #packageArchive(
         snapshotPath: string,
         counts: BackupManifest["counts"],
+        rescueWarnings?: string[],
     ): Promise<Uint8Array> {
         try {
             let referencedFiles: Record<
@@ -707,10 +743,13 @@ export class SystemService {
             const copy = new DatabaseSync(snapshotPath);
             try {
                 copy.exec("PRAGMA journal_mode=DELETE");
+                prepareAiBackup(copy);
                 referencedFiles = this.#collectReferencedBinaryAssets(copy);
             } finally {
                 copy.close();
             }
+            if (!rescueWarnings && (await stat(snapshotPath)).size > entryLimit("database.sqlite"))
+                throw new BackupValidationError("备份数据库超过大小限制");
             const dbBuf = await readFile(snapshotPath);
             const dbBytes = new Uint8Array(
                 dbBuf.buffer,
@@ -729,11 +768,9 @@ export class SystemService {
             };
             for (const [kind, dir] of this.#assetDirs()) {
                 try {
-                    for (
-                        const entry of await readdir(dir, {
-                            withFileTypes: true,
-                        })
-                    ) {
+                    for (const entry of await readdir(dir, {
+                        withFileTypes: true,
+                    })) {
                         if (!entry.isFile()) continue;
                         if (
                             kind === "wallpapers" &&
@@ -751,7 +788,8 @@ export class SystemService {
                         ) {
                             continue;
                         }
-                        const storeRaw = kind === "document-assets" ||
+                        const storeRaw =
+                            kind === "document-assets" ||
                             kind === "avatars" ||
                             kind === "ai-blobs";
                         const assetBuf = await readFile(join(dir, entry.name));
@@ -797,6 +835,36 @@ export class SystemService {
                 counts,
                 assets,
             };
+            // Verify the packaged bytes against the snapshot, not the live DB.
+            const aiFiles: Record<string, Uint8Array> = {};
+            for (const name of referencedFiles["ai-blobs"]) {
+                const path = `assets/ai-blobs/${name}`;
+                const entry = zipFiles[path];
+                if (Array.isArray(entry) && entry[0] instanceof Uint8Array)
+                    aiFiles[path] = entry[0];
+            }
+            const snapshot = new DatabaseSync(snapshotPath, { readOnly: true });
+            try {
+                validateAiBackup({ db: snapshot, manifest, files: aiFiles });
+            } catch (error) {
+                // Never relax validation for downloads or incoming archives. A
+                // rescue copy preserves damaged bytes and records what is absent.
+                if (!rescueWarnings || !(error instanceof BackupValidationError))
+                    throw error;
+                const missing = [...referencedFiles["ai-blobs"]].filter(
+                    (name) => !aiFiles[`assets/ai-blobs/${name}`],
+                );
+                const unavailable = snapshot
+                    .prepare("SELECT id FROM ai_blobs WHERE state='missing'")
+                    .all()
+                    .map((row) => row.id);
+                Object.assign(manifest, {
+                    rescue: { error: error.message, missing, unavailable },
+                });
+                rescueWarnings.push(`恢复前快照中的 AI 附件不完整：${error.message}`);
+            } finally {
+                snapshot.close();
+            }
             zipFiles["manifest.json"] = [
                 new TextEncoder().encode(JSON.stringify(manifest)),
                 { level: 6 },
@@ -807,12 +875,24 @@ export class SystemService {
                 ),
                 { level: 6 },
             ];
-            return await new Promise<Uint8Array>((resolve, reject) => {
-                fflate.zip(
-                    zipFiles,
-                    (error, output) => error ? reject(error) : resolve(output),
+            if (!rescueWarnings) {
+                let expanded = 0;
+                for (const [path, entry] of Object.entries(zipFiles)) {
+                    const bytes = Array.isArray(entry) ? entry[0] : entry;
+                    if (!(bytes instanceof Uint8Array)) throw new Error("备份资源无效");
+                    expanded += bytes.length;
+                    if (bytes.length > entryLimit(path) || expanded > MAX_EXPANDED_BYTES)
+                        throw new BackupValidationError(`备份资源超过大小限制：${path}`);
+                }
+            }
+            const archive = await new Promise<Uint8Array>((resolve, reject) => {
+                fflate.zip(zipFiles, (error, output) =>
+                    error ? reject(error) : resolve(output),
                 );
             });
+            if (!rescueWarnings && archive.length > MAX_ARCHIVE_BYTES)
+                throw new BackupValidationError("备份文件不能超过 500 MB");
+            return archive;
         } finally {
             await rm(snapshotPath).catch((error) => {
                 if (!isNotFoundError(error)) {
@@ -826,11 +906,10 @@ export class SystemService {
         }
     }
 
-    async #archive(native: DatabaseSync): Promise<Uint8Array> {
-        const { snapshotPath, counts } = await this.#captureSnapshotAndCounts(
-            native,
-        );
-        return await this.#packageArchive(snapshotPath, counts);
+    async #rescueArchive(native: DatabaseSync, warnings: string[]): Promise<Uint8Array> {
+        const { snapshotPath, counts } =
+            await this.#captureSnapshotAndCounts(native);
+        return await this.#packageArchive(snapshotPath, counts, warnings);
     }
 
     async createFullBackupZip(): Promise<Uint8Array> {
@@ -850,7 +929,7 @@ export class SystemService {
         settings: SystemSettingsDto;
         warnings: string[];
     }> {
-        if (zipBytes.length > 500 * 1024 * 1024) {
+        if (zipBytes.length > MAX_ARCHIVE_BYTES) {
             throw new Error("备份文件不能超过 500 MB");
         }
         const files: fflate.Unzipped = {};
@@ -859,8 +938,9 @@ export class SystemService {
         const unzip = new fflate.Unzip((file) => {
             const path = file.name;
             const asset =
-                /^assets\/(wallpapers|icons|document-assets|avatars|ai-blobs)\/([A-Za-z0-9_.-]+)$/
-                    .exec(path);
+                /^assets\/(wallpapers|icons|document-assets|avatars|ai-blobs)\/([A-Za-z0-9_.-]+)$/.exec(
+                    path,
+                );
             if (
                 ![
                     "database.sqlite",
@@ -872,19 +952,7 @@ export class SystemService {
                 throw new Error("备份包含无效资源路径");
             }
             if (path in files) throw new Error("备份包含重复路径");
-            const limit = path === "database.sqlite"
-                ? 100 * 1024 * 1024
-                : asset?.[1] === "wallpapers"
-                ? 5 * 1024 * 1024
-                : asset?.[1] === "icons"
-                ? 2 * 1024 * 1024
-                : asset?.[1] === "document-assets"
-                ? 25 * 1024 * 1024
-                : asset?.[1] === "avatars"
-                ? 10 * 1024 * 1024
-                : asset?.[1] === "ai-blobs"
-                ? 5 * 1024 * 1024
-                : 1024 * 1024;
+            const limit = entryLimit(path);
             if (file.originalSize !== undefined && file.originalSize > limit) {
                 throw new Error("备份资源超过大小限制");
             }
@@ -895,7 +963,7 @@ export class SystemService {
                 if (error) throw error;
                 length += chunk.length;
                 total += chunk.length;
-                if (length > limit || total > 1024 * 1024 * 1024) {
+                if (length > limit || total > MAX_EXPANDED_BYTES) {
                     throw new Error("备份解压后超过大小限制");
                 }
                 chunks.push(chunk.slice());
@@ -921,7 +989,8 @@ export class SystemService {
             throw new Error("备份 ZIP 未完整解包");
         }
         if (
-            !files["manifest.json"] || !files["database.sqlite"] ||
+            !files["manifest.json"] ||
+            !files["database.sqlite"] ||
             !files["assets/system-settings.json"]
         ) {
             throw new Error("备份文件不完整，缺少必要的数据或配置文件");
@@ -962,30 +1031,49 @@ export class SystemService {
             ) {
                 throw new Error("备份中的 SQLite 数据库完整性校验失败");
             }
-            const backupMigration = testDb.prepare(
-                "SELECT hash, created_at FROM __drizzle_migrations ORDER BY id DESC LIMIT 1",
-            ).all()[0];
+            const backupMigration = testDb
+                .prepare(
+                    "SELECT hash, created_at FROM __drizzle_migrations ORDER BY id DESC LIMIT 1",
+                )
+                .all()[0];
             // deno-lint-ignore require-await
-            const currentMigrations = await this.#store.exclusiveNative(async (
-                native,
-            ) => native.prepare(
-                "SELECT hash, created_at FROM __drizzle_migrations ORDER BY id",
-            ).all());
+            const currentMigrations = await this.#store.exclusiveNative(
+                async (native) =>
+                    native
+                        .prepare(
+                            "SELECT hash, created_at FROM __drizzle_migrations ORDER BY id",
+                        )
+                        .all(),
+            );
             const currentHash = currentMigrations.at(-1)?.hash;
-            const hasLegacyData = testDb.prepare(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='notes'",
-            ).all().length > 0;
-            const knownMigration = currentMigrations.some((migration) =>
-                migration.hash === backupMigration?.hash &&
-                migration.created_at === backupMigration?.created_at
+            const hasLegacyData =
+                testDb
+                    .prepare(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='notes'",
+                    )
+                    .all().length > 0;
+            const knownMigration = currentMigrations.some(
+                (migration) =>
+                    migration.hash === backupMigration?.hash &&
+                    migration.created_at === backupMigration?.created_at,
             );
             const isOlderKnownMigration = Boolean(
                 knownMigration && backupMigration?.hash !== currentHash,
             );
+            // Version 2 introduced external binary storage. A known older v2
+            // snapshot must already have that schema before we upgrade its copy.
+            const externalStorage = testDb
+                .prepare(
+                    "SELECT 1 FROM pragma_table_info('ai_blobs') WHERE name='storage_ref'",
+                )
+                .get();
             if (
-                !backupMigration || !knownMigration ||
-                (isOlderKnownMigration && manifest.version !== "1.0.0" &&
-                    !hasLegacyData)
+                !backupMigration ||
+                !knownMigration ||
+                (isOlderKnownMigration &&
+                    manifest.version !== "1.0.0" &&
+                    !hasLegacyData &&
+                    !externalStorage)
             ) {
                 throw new Error("备份数据库迁移版本与当前服务不兼容");
             }
@@ -998,14 +1086,13 @@ export class SystemService {
                     DROP TABLE IF EXISTS notes;
                 `);
                 validateBackupConsistency({ files, manifest, db: testDb });
-                files["database.sqlite"] = await this.#snapshotNative(testDb);
                 manifest.counts = {
                     users: manifest.counts.users,
                     webapps: manifest.counts.webapps,
                     documents: Number(
-                        testDb.prepare(
-                            "SELECT count(*) AS total FROM documents",
-                        ).all()[0]?.total ?? 0,
+                        testDb
+                            .prepare("SELECT count(*) AS total FROM documents")
+                            .all()[0]?.total ?? 0,
                     ),
                     auditLogs: manifest.counts.auditLogs,
                     aiProviders: manifest.counts.aiProviders,
@@ -1014,13 +1101,16 @@ export class SystemService {
                 warnings.push(
                     "备份包含旧版便签数据；便签、便签版本历史与旧首页布局已忽略，不会恢复。现有文档数据已保留。",
                 );
-            } else if (isOlderKnownMigration && manifest.version === "1.0.0") {
+            } else if (isOlderKnownMigration) {
                 await migrateDatabase(new DatabaseStore(testDb));
                 validateBackupConsistency({ files, manifest, db: testDb });
-                files["database.sqlite"] = await this.#snapshotNative(testDb);
             } else {
                 validateBackupConsistency({ files, manifest, db: testDb });
             }
+            // Older archives may contain live queue rows. Freeze before installation.
+            const frozen = freezeBackupTasks(testDb);
+            if (frozen || hasLegacyData || isOlderKnownMigration)
+                files["database.sqlite"] = await this.#snapshotNative(testDb);
         } finally {
             testDb.close();
         }
@@ -1053,11 +1143,25 @@ export class SystemService {
             snapshotPath: string;
             staged: StagedAssetDir[];
             memSnapshots: MemoryAssetSnapshot[];
+            installedAi: string[];
         },
     ): Promise<never> {
         const failures: unknown[] = [];
         try {
+            // Preserve the retry journal across rollback, even if unlink fails.
+            if (ctx.installedAi.length) {
+                const previous = new DatabaseSync(":memory:");
+                try {
+                    previous.deserialize(ctx.currentBytes);
+                    for (const ref of ctx.installedAi) reserveAiFile(previous, ref);
+                    ctx.currentBytes = previous.serialize();
+                } finally {
+                    previous.close();
+                }
+            }
             await replace(ctx.currentBytes);
+            for (const ref of ctx.installedAi)
+                await this.#aiBlobStore.remove(ref).catch(() => {});
         } catch (cause) {
             failures.push(cause);
         }
@@ -1117,15 +1221,14 @@ export class SystemService {
         snapshotPath: string;
         warnings: string[];
     }> {
-        const { files, manifest, settings, warnings } = await this.#unpack(
-            zipBytes,
-        );
+        const { files, manifest, settings, warnings } =
+            await this.#unpack(zipBytes);
         const runRestore = async () => {
-            const committed = await this.#store.exclusiveNative(
+            const install = () => this.#store.exclusiveRestore(
                 async (native, replace) => {
                     const currentBytes = await this.#snapshotNative(native);
                     const previousSettings = await this.#settingsStore.get();
-                    const snapshot = await this.#archive(native);
+                    const snapshot = await this.#rescueArchive(native, warnings);
                     const snapshotPath = await makeTempFile({
                         ...(this.#store.storagePath === ":memory:"
                             ? {}
@@ -1136,21 +1239,22 @@ export class SystemService {
                     await writeFile(snapshotPath, snapshot);
 
                     const staged: StagedAssetDir[] = [];
-                    const memSnapshots: MemoryAssetSnapshot[] = this
-                        .#memoryAssetStores().map(([kind, store]) => ({
+                    const installedAi: string[] = [];
+                    const memSnapshots: MemoryAssetSnapshot[] =
+                        this.#memoryAssetStores().filter(([kind]) => kind !== "ai-blobs").map(([kind, store]) => ({
                             kind,
                             store,
                             previous: store.snapshotMemory(),
                         }));
                     try {
                         for (const [kind, dir] of this.#assetDirs()) {
+                            if (kind === "ai-blobs") continue;
                             await mkdir(dirname(dir), { recursive: true });
                             const stage = await makeTempDir({
                                 dir: dirname(dir),
                                 prefix: ".searcher-assets-",
                             });
-                            const old =
-                                `${dir}.before-restore-${crypto.randomUUID()}`;
+                            const old = `${dir}.before-restore-${crypto.randomUUID()}`;
                             const item: StagedAssetDir = {
                                 dir,
                                 stage,
@@ -1201,7 +1305,24 @@ export class SystemService {
                             }
                             mem.store.restoreMemory(next);
                         }
-                        await replace(files["database.sqlite"]);
+                        const incoming = new DatabaseSync(":memory:");
+                        try {
+                            incoming.deserialize(files["database.sqlite"]);
+                            await installAiBackup(native, incoming, files, this.#aiBlobStore, installedAi);
+                            // Finish verification before any reader or queued write
+                            // can see the candidate database.
+                            const candidate = new DatabaseStore(incoming);
+                            await migrateDatabase(candidate);
+                            await backfillDocumentMaterializedData(candidate);
+                            await migrateInlineBlobsToDisk(candidate, {
+                                avatarStore: this.#avatarAssetStore,
+                                aiBlobStore: this.#aiBlobStore,
+                                restoring: true,
+                            });
+                            await replace(incoming.serialize());
+                        } finally {
+                            incoming.close();
+                        }
                         this.#auth?.clearSessionCache();
                         this.#documentLockGrants?.clearAll();
                         await this.#settingsStore.update(settings);
@@ -1217,6 +1338,7 @@ export class SystemService {
                             previousSettings,
                             snapshotPath,
                             staged,
+                            installedAi,
                             memSnapshots,
                         });
                     } finally {
@@ -1229,46 +1351,24 @@ export class SystemService {
                             }).catch(() => {});
                         }
                     }
-                    return {
-                        currentBytes,
-                        previousSettings,
-                        snapshotPath,
-                        staged,
-                        memSnapshots,
-                    };
+                    return { snapshotPath, staged };
                 },
             );
+            const committed = await withAiRestoreLock(this.#store, this.#aiBlobStore, install);
 
-            let postRestoreOk = false;
-            try {
-                // Run post-restore migration, materialization backfill, legacy parts_json cleanup,
-                // and inline blob disk offload outside exclusiveNative to avoid nested store.run().
-                await migrateDatabase(this.#store);
-                await backfillDocumentMaterializedData(this.#store);
-                const cleaned = await cleanupLegacyInlineAiMessageBlobs(
-                    this.#store,
-                );
-                await migrateInlineBlobsToDisk(this.#store, {
-                    avatarStore: this.#avatarAssetStore,
-                    aiBlobStore: this.#aiBlobStore,
-                    extraFreedBytes: cleaned.freedBytes,
-                });
-                postRestoreOk = true;
-            } catch (error) {
-                await this.#store.exclusiveNative((_native, replace) =>
-                    this.#rollbackRestore(error, replace, committed)
-                );
-            } finally {
-                this.#wallpaperService?.invalidateCache();
-                this.#iconService?.invalidateCache();
-                if (postRestoreOk) {
-                    for (const item of committed.staged) {
-                        if (item.moved) {
-                            await rm(item.old, { recursive: true, force: true })
-                                .catch(() => {});
-                        }
-                    }
+            for (const item of committed.staged) {
+                if (item.moved) {
+                    await rm(item.old, {
+                        recursive: true,
+                        force: true,
+                    }).catch(() => {});
                 }
+            }
+            try {
+                await collectAiAssets(this.#store, this.#aiBlobStore);
+            } catch (error) {
+                logger.warn({ event: "backup-restore-ai-cleanup-deferred", error: String(error) });
+                warnings.push("数据已还原，旧 AI 文件清理未完成，将在后续清理时重试。");
             }
             return {
                 manifest,

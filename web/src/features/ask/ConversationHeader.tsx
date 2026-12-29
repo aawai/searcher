@@ -1,4 +1,16 @@
 import { memo, useRef, useState } from "react";
+import { visibleMessageText } from "@shared/ai/projection.ts";
+import { readConversation } from "./useConversationView.ts";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "../../components/ui/alert-dialog.tsx";
 import { createPortal } from "react-dom";
 import {
     Bookmark,
@@ -39,9 +51,56 @@ import {
     SHORTCUTS,
 } from "../shortcuts/shortcut-catalog.ts";
 
+type ExportFormat = "markdown" | "json";
+
+export async function prepareBranchExport(
+    conversation: AiConversationDto,
+    branch: readonly AiMessageDto[],
+    leafId: string | null | undefined,
+    format: ExportFormat,
+) {
+    const leaf = branch.at(-1);
+    if (!leaf || (leafId && leaf.id !== leafId))
+        throw new Error("找不到指定分支");
+    // Snapshot the viewed path, not the persisted active leaf. A full read
+    // may include other branches or a newer continuation from another tab.
+    let loaded: Map<string, AiMessageDto> | undefined;
+    if (branch.some((message) => message.unloaded)) {
+        const data = await readConversation(conversation.id, undefined, true);
+        if (data.conversation.id !== conversation.id ||
+            data.conversation.userId !== conversation.userId)
+            throw new Error("对话已变更");
+        loaded = new Map(data.messages.map((message) => [message.id, message]));
+    }
+    const messages = branch.map((row, index) => {
+        const message = loaded ? loaded.get(row.id) : row;
+        if (!message || message.unloaded || message.conversationId !== conversation.id ||
+            message.parentMessageId !== row.parentMessageId ||
+            (message.parentMessageId && message.parentMessageId !== branch[index - 1]?.id))
+            throw new Error("分支正文不完整");
+        const { id, parentMessageId, role, createdAt, status } = message;
+        return {
+            id, parentMessageId, role, createdAt, status,
+            content: visibleMessageText(message),
+        };
+    }).filter((message) => message.role !== "system");
+    const { id, title, createdAt, updatedAt } = conversation;
+    if (format === "markdown") {
+        return `# ${title || "新对话"}\n\n` + messages.map((message) =>
+            `### ${message.role === "user" ? "用户" : "AI"} (${new Date(message.createdAt).toLocaleString()})\n\n${message.content}\n\n---\n\n`
+        ).join("");
+    }
+    return JSON.stringify({
+        conversation: { id, title, createdAt, updatedAt, activeLeafMessageId: leaf.id },
+        messages,
+        exportedAt: new Date().toISOString(),
+    }, null, 2);
+}
+
 interface ConversationHeaderProps {
     conversation: AiConversationDto | null;
     messages: AiMessageDto[];
+    exportLeafId?: string | null;
     mapTurns?: readonly ConversationMapTurn[];
     activeTurnId?: string | null;
     onSelectTurn?: (userMessageId: string) => void;
@@ -61,6 +120,7 @@ interface ConversationHeaderProps {
     searchFocusKey?: number;
     onSearchOpenChange?: (open: boolean) => void;
     searchMessages?: AiMessageDto[];
+    searchStatus?: string;
     onSelectSearchMessage?: (messageId: string) => void;
     // New conversation draft options:
     isNewConversationTemporary?: boolean;
@@ -138,6 +198,7 @@ export function AskHeaderNavControls({
 export const ConversationHeader = memo(function ConversationHeader({
     conversation,
     messages,
+    exportLeafId = conversation?.activeLeafMessageId,
     mapTurns = [],
     activeTurnId = null,
     onSelectTurn,
@@ -157,6 +218,7 @@ export const ConversationHeader = memo(function ConversationHeader({
     searchFocusKey = 0,
     onSearchOpenChange,
     searchMessages,
+    searchStatus,
     onSelectSearchMessage,
     isNewConversationTemporary = false,
     newConversationInstruction = null,
@@ -213,40 +275,38 @@ export const ConversationHeader = memo(function ConversationHeader({
                 </Tooltip>
             )
             : null;
-    function handleExport(format: "markdown" | "json") {
-        if (!messages.length) return;
-        const isMd = format === "markdown";
-        const content = isMd
-            ? `# ${title}\n\n${
-                messages.map((m) =>
-                    `### ${m.role === "user" ? "用户" : "AI"} (${
-                        new Date(m.createdAt).toLocaleString()
-                    })\n\n${m.content}\n\n---\n\n`
-                ).join("")
-            }`
-            : JSON.stringify(
-                {
-                    conversation,
-                    messages,
-                    exportedAt: new Date().toISOString(),
-                },
-                null,
-                2,
+    const [exporting, setExporting] = useState(false);
+    const exportTarget = exportLeafId ?? messages.at(-1)?.id;
+    const [failedExport, setFailedExport] = useState<{
+        format: ExportFormat;
+        conversationId: string;
+        leafId?: string;
+    } | null>(null);
+    async function handleExport(format: ExportFormat) {
+        if (!conversation || exporting) return;
+        setExporting(true);
+        setFailedExport(null);
+        try {
+            const content = await prepareBranchExport(
+                conversation, messages, exportLeafId, format,
             );
-        const url = URL.createObjectURL(
-            new Blob([content], {
-                type: isMd
-                    ? "text/markdown;charset=utf-8"
-                    : "application/json;charset=utf-8",
-            }),
-        );
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${title.replace(/[\/\\?%*:|"<>]/g, "_")}.${
-            isMd ? "md" : "json"
-        }`;
-        a.click();
-        URL.revokeObjectURL(url);
+            const isMd = format === "markdown";
+            const url = URL.createObjectURL(new Blob([content], {
+                type: isMd ? "text/markdown;charset=utf-8" : "application/json;charset=utf-8",
+            }));
+            try {
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${title.replace(/[/\\?%*:|"<>]/g, "_")}.${isMd ? "md" : "json"}`;
+                a.click();
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+        } catch {
+            setFailedExport({ format, conversationId: conversation.id, leafId: exportTarget });
+        } finally {
+            setExporting(false);
+        }
     }
 
     const mergedIntoTitlebar = Boolean(
@@ -389,11 +449,12 @@ export const ConversationHeader = memo(function ConversationHeader({
                         open={searchOpen}
                         focusKey={searchFocusKey}
                         onOpenChange={(next) => {
-                            if (onSearchOpenChange) onSearchOpenChange(next);
-                            else if (next) onOpenSearch();
+                            if (next) onOpenSearch();
+                            else onSearchOpenChange?.(false);
                         }}
                         conversationId={conversation?.id ?? null}
                         messages={searchMessages ?? messages}
+                        status={searchStatus}
                         onSelectMessage={(msgId) =>
                             onSelectSearchMessage?.(msgId)}
                         platform={platform}
@@ -492,7 +553,8 @@ export const ConversationHeader = memo(function ConversationHeader({
                             <>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
-                                    onClick={() => handleExport("markdown")}
+                                    disabled={exporting || !conversation}
+                                    onClick={() => void handleExport("markdown")}
                                 >
                                     <ChromeIcon
                                         name="download"
@@ -504,7 +566,8 @@ export const ConversationHeader = memo(function ConversationHeader({
                                     <span>导出 Markdown</span>
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
-                                    onClick={() => handleExport("json")}
+                                    disabled={exporting || !conversation}
+                                    onClick={() => void handleExport("json")}
                                 >
                                     <FileCode
                                         size="1em"
@@ -537,6 +600,32 @@ export const ConversationHeader = memo(function ConversationHeader({
                     </DropdownMenuContent>
                 </DropdownMenu>
             </div>
+
+            <AlertDialog
+                open={failedExport !== null &&
+                    failedExport.conversationId === conversation?.id &&
+                    failedExport.leafId === exportTarget}
+                onOpenChange={(open) => {
+                    if (!open) setFailedExport(null);
+                }}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>导出失败</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            无法下载完整分支，请重试。
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>取消</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => {
+                            if (failedExport) void handleExport(failedExport.format);
+                        }}>
+                            重试
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
 
             <SystemInstructionDialog
                 open={instructionOpen}

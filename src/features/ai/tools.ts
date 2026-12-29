@@ -495,6 +495,9 @@ export async function executeToolCall(
                     sources: [{
                         type: "document",
                         documentId: document.id,
+                        version: document.version,
+                        start: safeOffset,
+                        end: nextOffset,
                         title: document.displayTitle,
                         snippet: content.slice(0, 200),
                     }],
@@ -525,7 +528,7 @@ export async function executeToolCall(
                 );
                 if (document.isLocked) continue;
                 const title = document.displayTitle;
-                const snippet = item.snippet;
+                const snippet = document.snippet;
                 const overhead = title.length + snippet.length;
                 const allowedPreview = Math.max(
                     0,
@@ -553,6 +556,8 @@ export async function executeToolCall(
                 sources.push({
                     type: "document",
                     documentId: document.id,
+                    version: document.version,
+                    ...(preview ? { start: 0, end: preview.length } : {}),
                     title,
                     snippet,
                 });

@@ -3,41 +3,24 @@ import { assertEquals, assertStringIncludes } from "@std/assert";
 import { ThreadPrimitive } from "@assistant-ui/react";
 import { withMounted } from "../../testing/react.ts";
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
-import { formatMentionedNotesMessage } from "./NoteMentionPicker.tsx";
+import { legacyMentionFixture } from "./test-helpers.ts";
 import { SearcherAssistantRuntimeProvider } from "./assistant-runtime.tsx";
 import {
     SearcherUserMessage,
     USER_PROMPT_COLLAPSE_HEIGHT,
 } from "./SearcherUserMessage.tsx";
-import { makeAiMessage } from "./test-helpers.ts";
-
-function setTextareaValue(
-    textarea: HTMLTextAreaElement,
-    value: string,
-    win: {
-        HTMLTextAreaElement: { prototype: object };
-    },
-) {
-    const setter = Object.getOwnPropertyDescriptor(
-        win.HTMLTextAreaElement.prototype,
-        "value",
-    )?.set;
-    if (setter) {
-        setter.call(textarea, value);
-    } else {
-        textarea.value = value;
-    }
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
-}
+import { makeAiMessage, setInputValue } from "./test-helpers.ts";
 
 function renderUserThread(
     messageContent: string,
     onEditMessage: (editMessageId: string, newText: string) => Promise<void>,
+    projection?: string,
 ) {
     const userMsg = makeAiMessage({
         id: "u-1",
         role: "user",
         content: messageContent,
+        projection,
         createdAt: 100,
     });
     return (
@@ -63,8 +46,8 @@ function renderUserThread(
     );
 }
 
-test("SearcherUserMessage: M3.5 renders collapsible referenced note chips and preserves or removes notes on edit-resend", async () => {
-    const original = formatMentionedNotesMessage(
+test("SearcherUserMessage: M3.5 renders collapsible referenced note chips and keeps legacy notes readable without replaying them on edit-resend", async () => {
+    const original = legacyMentionFixture(
         [
             {
                 id: "n-1",
@@ -125,10 +108,7 @@ test("SearcherUserMessage: M3.5 renders collapsible referenced note chips and pr
             toggleBtn.click();
         });
         assertEquals(toggleBtn.getAttribute("aria-expanded"), "true");
-        assertStringIncludes(
-            ctx.host.textContent ?? "",
-            "第一季度目标详情",
-        );
+        assertStringIncludes(ctx.host.textContent ?? "", "第一季度目标详情");
 
         // Enter edit mode: textarea shows ONLY real user question, chips shown above with remove buttons
         const editBtn = ctx.mustQuery<HTMLButtonElement>(
@@ -145,9 +125,12 @@ test("SearcherUserMessage: M3.5 renders collapsible referenced note chips and pr
         );
         assertEquals(textarea.value, "请对比这两份笔记的重点");
 
-        // Edit text WITHOUT removing notes -> zero silent data loss
+        assertStringIncludes(
+            ctx.host.textContent ?? "",
+            "旧引用仍保留在原消息",
+        );
         await ctx.actFlush(() => {
-            setTextareaValue(textarea, "只列 3 条行动建议", ctx.env.win);
+            setInputValue(textarea, "只列 3 条行动建议", ctx.env.win);
         });
         const saveBtn = ctx.mustQuery<HTMLButtonElement>(
             'button[type="submit"]',
@@ -159,59 +142,7 @@ test("SearcherUserMessage: M3.5 renders collapsible referenced note chips and pr
 
         assertEquals(editedPayloads.length, 1);
         assertEquals(editedPayloads[0].id, "u-1");
-        assertStringIncludes(
-            editedPayloads[0].text,
-            "<referenced_notes>\n[引用笔记 1] 季度规划\n第一季度目标详情",
-        );
-        assertStringIncludes(
-            editedPayloads[0].text,
-            "[引用笔记 2] 复盘报告\n复盘核心数据",
-        );
-        assertStringIncludes(
-            editedPayloads[0].text,
-            "</referenced_notes>\n\n只列 3 条行动建议",
-        );
-
-        // Re-enter edit mode, remove the first note chip, and save -> renumbered remaining note preserved
-        const editBtn2 = ctx.mustQuery<HTMLButtonElement>(
-            'button[aria-label="编辑提问"]',
-            ctx.host,
-        );
-        await ctx.actFlush(() => {
-            editBtn2.click();
-        });
-        const removeFirstBtn = ctx.mustQuery<HTMLButtonElement>(
-            'button[aria-label="移除引用文档：季度规划"]',
-            ctx.host,
-        );
-        await ctx.actFlush(() => {
-            removeFirstBtn.click();
-        });
-        const textarea2 = ctx.mustQuery<HTMLTextAreaElement>(
-            'textarea[aria-label="编辑提问内容"]',
-            ctx.host,
-        );
-        await ctx.actFlush(() => {
-            setTextareaValue(textarea2, "只分析复盘报告", ctx.env.win);
-        });
-        const saveBtn2 = ctx.mustQuery<HTMLButtonElement>(
-            'button[type="submit"]',
-            ctx.host,
-        );
-        await ctx.actFlush(() => {
-            saveBtn2.click();
-        });
-
-        assertEquals(editedPayloads.length, 2);
-        assertEquals(editedPayloads[1].text.includes("季度规划"), false);
-        assertStringIncludes(
-            editedPayloads[1].text,
-            "<referenced_notes>\n[引用笔记 1] 复盘报告\n复盘核心数据",
-        );
-        assertStringIncludes(
-            editedPayloads[1].text,
-            "</referenced_notes>\n\n只分析复盘报告",
-        );
+        assertEquals(editedPayloads[0].text, "只列 3 条行动建议");
     });
 });
 
@@ -233,9 +164,8 @@ test("SearcherUserMessage: M3.3 folds tall prompts over 240px and auto-expands o
 
         try {
             await ctx.render(
-                renderUserThread(
-                    "很长的提问内容\n".repeat(30),
-                    () => Promise.resolve(),
+                renderUserThread("很长的提问内容\n".repeat(30), () =>
+                    Promise.resolve(),
                 ),
             );
             await ctx.actFlush(() => {}, 20);
@@ -413,3 +343,23 @@ test("SearcherUserMessage: image attachments open ImagePreviewDialog with multi-
         assertEquals(document.querySelector(".ask-image-lightbox"), null);
     });
 });
+
+test.each([
+    ["<referenced_notes>\n[引用笔记 1] 文件\n内容\n</referenced_notes>\n私密尾部\n</referenced_notes>\n问题", ""],
+    ["<referenced_notes>\n[引用笔记 1] 文件\n缺少结束符", ""],
+    ["讨论 </referenced_notes> 标记", "讨论 </referenced_notes> 标记"],
+])("编辑无法安全拆分的旧引用时要求重输，不改动普通讨论：%s", async (raw, expected) => {
+    await withMounted(async (ctx) => {
+        await ctx.render(renderUserThread(raw, async () => {}), 20);
+        await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('button[aria-label="编辑提问"]').click());
+        assertEquals(ctx.mustQuery<HTMLTextAreaElement>("textarea").value, expected);
+        assertEquals(ctx.mustQuery<HTMLButtonElement>('button[type="submit"]').disabled, !expected);
+        if (!expected) assertStringIncludes(ctx.host.textContent ?? "", "请重新输入");
+    });
+});
+
+test("编辑提问只回填存储的安全摘录", () => withMounted(async (ctx) => {
+    await ctx.render(renderUserThread("敏感原文", async () => {}, "公开问题"));
+    await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('button[aria-label="编辑提问"]').click());
+    assertEquals(ctx.mustQuery<HTMLTextAreaElement>("textarea").value, "公开问题");
+}));

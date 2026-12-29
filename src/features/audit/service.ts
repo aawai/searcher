@@ -2,10 +2,12 @@ import type { DatabaseStore } from "../../db/database.ts";
 import { auditLogs, users } from "../../db/schema.ts";
 import { and, desc, eq, or, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
-import type {
-    AuditAction,
-    AuditLogDto,
-    AuditTargetType,
+import {
+    AUDIT_CATEGORY_PREFIXES,
+    type AuditAction,
+    type AuditCategory,
+    type AuditLogDto,
+    type AuditTargetType,
 } from "@shared/contracts.ts";
 
 export interface RecordAuditOptions {
@@ -27,8 +29,6 @@ function parseMetadata(json: string | null): Record<string, unknown> | null {
         return null;
     }
 }
-
-export type AuditCategory = "user" | "system" | "ai";
 
 export interface ListAuditOptions {
     limit?: number;
@@ -142,16 +142,12 @@ export class AuditService {
             if (options.action) {
                 conditions.push(eq(auditLogs.action, options.action));
             }
-            if (options.category === "user") {
-                conditions.push(likeLiteral(auditLogs.action, "admin.user.%"));
-            } else if (options.category === "system") {
-                const systemCond = or(
-                    likeLiteral(auditLogs.action, "admin.system.%"),
-                    likeLiteral(auditLogs.action, "admin.backup.%"),
-                );
-                if (systemCond) conditions.push(systemCond);
-            } else if (options.category === "ai") {
-                conditions.push(likeLiteral(auditLogs.action, "ai.%"));
+            if (options.category) {
+                const prefixes = AUDIT_CATEGORY_PREFIXES[options.category];
+                const condition = or(...prefixes.map((prefix) =>
+                    likeLiteral(auditLogs.action, prefix + "%")
+                ));
+                if (condition) conditions.push(condition);
             }
             if (options.actorUserId) {
                 conditions.push(eq(auditLogs.actorUserId, options.actorUserId));

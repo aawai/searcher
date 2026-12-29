@@ -1,6 +1,6 @@
 # AI 对话与空间演进方案
 
-> **状态：讨论汇总 · 待评审，未实施。** 面向日常问答、长期兴趣、学习与专业工作。本文中的 V1～V5 是能力阶段，不是发布版本或工期承诺。
+> **状态：产品讨论基线。** 按后续[落地实施方案](AI_CONVERSATION_IMPLEMENTATION_PLAN.md)调整阶段顺序，实际验证与未放行项见[验收记录](AI_CONVERSATION_ACCEPTANCE.md)。面向日常问答、长期兴趣、学习与专业工作。本文中的 V1～V5 是能力阶段，不是发布版本或工期承诺。
 >
 > 依据：[产品原则](../../README.md) · [视觉语言](../design/VISUAL_LANGUAGE.md) · [UI 验收清单](../design/UI_CHECKLIST.md)。
 

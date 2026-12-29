@@ -86,6 +86,7 @@ import {
     Copy,
     Download,
     History,
+    Link2,
     Lock,
     MoreHorizontal,
     Paperclip,
@@ -171,6 +172,7 @@ import {
 } from "./slash-menu.ts";
 import { EditorBlockHandle } from "./EditorBlockHandle.tsx";
 import { useWindowManager } from "../windowing/window-context.tsx";
+import { plainParagraphRange, sourceAiRange } from "./editor-ai-range.ts";
 import { SELECTION_SURROUNDING_CHARS } from "./editor-ai-helpers.ts";
 import { useAiModels } from "../omnibox/useAiModels.ts";
 import { matchesShortcut, SHORTCUTS } from "../shortcuts/shortcut-catalog.ts";
@@ -221,6 +223,11 @@ const DocumentAttachmentsPanel = lazy(() =>
     import("./DocumentAttachmentsPanel.tsx").then((m) => ({
         default: m.DocumentAttachmentsPanel,
     }))
+);
+const DocumentArtifacts = lazy(() =>
+    import("../ask/ArtifactPanel.tsx").then((m) => ({
+        default: m.DocumentArtifacts,
+    })),
 );
 const DocumentAttachmentPreviewDialog = lazy(() =>
     import("./DocumentAttachmentPreviewDialog.tsx").then((m) => ({
@@ -962,6 +969,8 @@ export function DocumentEditor({
 
     const aiModels = useAiModels(Boolean(userId));
     const [historyOpen, setHistoryOpen] = useState(false);
+    const [artifactsOpen, setArtifactsOpen] = useState(false);
+    const artifactsRef = useRef<HTMLButtonElement>(null);
     const [lockDialogMode, setLockDialogMode] = useState<
         DocumentLockDialogMode | null
     >(null);
@@ -2531,8 +2540,10 @@ export function DocumentEditor({
                 docRef: state.doc,
             };
         } else if (viewMode === "source" && sourceTextareaRef.current) {
-            const { selectionStart: start, selectionEnd: end, value } =
-                sourceTextareaRef.current;
+            const { selectionStart, selectionEnd } = sourceTextareaRef.current;
+            const value = snapshot.body;
+            const range = sourceAiRange(value, selectionStart, selectionEnd);
+            const { start, end } = range;
             const hasSelection = end > start;
             if (hasSelection) {
                 selectedText = value.slice(start, end).trim();
@@ -2549,10 +2560,8 @@ export function DocumentEditor({
             }
             nextTarget = {
                 mode: "source",
-                start,
-                end,
+                ...range,
                 hasSelection: Boolean(selectedText),
-                bodySnapshot: snapshot.body,
             };
         }
 
@@ -2635,8 +2644,9 @@ export function DocumentEditor({
             }
         } else if (range?.mode === "source" && viewMode === "source") {
             const current = session.getSnapshot().body;
-            const lineEndIdx = current.indexOf("\n", range.end);
-            const insertAt = lineEndIdx === -1 ? current.length : lineEndIdx;
+            const lineEnd = /[\r\n]/g;
+            lineEnd.lastIndex = range.end;
+            const insertAt = lineEnd.exec(current)?.index ?? current.length;
             spliceSource(insertAt, insertAt, `\n\n${text}`, current);
             return;
         }
@@ -2676,16 +2686,48 @@ export function DocumentEditor({
     ) => {
         if (!onAskWithNote) return;
         let latest = session.getSnapshot();
-        if (!latest.document?.id || latest.saveStatus === "dirty") {
+        if (isAiTargetStale || latest.document?.isLocked) return;
+        if (
+            !latest.document?.id ||
+            latest.saveStatus === "dirty" ||
+            latest.saveStatus === "saving"
+        ) {
             await session.save("manual");
             latest = session.getSnapshot();
         }
-        const id = latest.document?.id ?? documentId;
-        if (!id) return;
+        if (
+            !latest.document ||
+            latest.saveStatus !== "saved" ||
+            latest.document.isLocked ||
+            latest.body !== aiAssistContext.noteBody
+        ) {
+            setUploadError("文档已变动或保存失败，请先核对正文再提问。");
+            return;
+        }
+        const { id, version } = latest.document;
+        const selected = aiAssistContext.selectedText;
+        let range: { start: number; end: number } | undefined;
+        if (aiAssistTarget?.hasSelection) {
+            if (aiAssistTarget.mode === "source") {
+                const { start, end } = aiAssistTarget;
+                if (latest.body.slice(start, end).trim() === selected) {
+                    range = { start, end };
+                }
+            } else {
+                const { docRef, from, to } = aiAssistTarget;
+                range = plainParagraphRange(docRef, from, to, latest.body);
+            }
+        }
+        if (selected && !range) {
+            setUploadError("选区无法唯一定位，请切换到源码模式后重新选择。");
+            return;
+        }
         setAiAssistOpen(false);
         onAskWithNote({
             note: {
                 id,
+                version,
+                ...range,
                 displayTitle: documentDisplayTitle(latest.title, latest.body),
             },
             draft,
@@ -3075,6 +3117,18 @@ export function DocumentEditor({
                                 <span>立即锁定</span>
                             </Button>
                         )}
+                        {userId &&
+                            snapshot.document &&
+                            snapshot.document.kind !== "inbox" &&
+                            !snapshot.document.isLocked && (
+                                <EditorIconButton
+                                    buttonRef={artifactsRef}
+                                    label="成果与对话"
+                                    pressed={artifactsOpen}
+                                    icon={<Link2 size="1em" className="icon-sm" />}
+                                    onClick={() => setArtifactsOpen(true)}
+                                />
+                            )}
                         {!snapshot.document?.isLocked && (
                             <EditorAiAssistTrigger
                                 buttonRef={aiAssistButtonRef}
@@ -3974,6 +4028,14 @@ export function DocumentEditor({
                 onApplyTitle={handleAiApplyTitle}
                 onAskWithNote={onAskWithNote ? handleAiAskWithNote : undefined}
             />
+            {artifactsOpen && snapshot.document && !snapshot.document.isLocked && (
+                <Suspense fallback={null}>
+                    <DocumentArtifacts
+                        document={snapshot.document}
+                        onClose={() => setArtifactsOpen(false)}
+                    />
+                </Suspense>
+            )}
             <DocumentHistoryDialog
                 open={historyOpen}
                 onOpenChange={setHistoryOpen}

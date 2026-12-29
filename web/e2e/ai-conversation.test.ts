@@ -1,0 +1,1116 @@
+import type { DocumentDto } from "../../src/shared/documents.ts";
+import type { ArtifactLink } from "../../src/shared/ai/artifacts.ts";
+import sharp from "sharp";
+import { createRandomId } from "../src/lib/random-id.ts";
+import { AiSpaceService } from "../../src/features/ai/space-service.ts";
+import { aiModels, aiProviders } from "../../src/db/ai-schema.ts";
+import { join } from "node:path";
+import type { Page } from "playwright";
+import { expect, test } from "vitest";
+import { encryptApiKey } from "../../src/features/ai/crypto.ts";
+import {
+    mockWebSearch,
+    scopedEnv,
+    startFakeAiProvider,
+} from "./helpers/fake-ai.ts";
+import {
+    apiRequest,
+    FIXTURE_MARKDOWN_CONTENT,
+    openE2eHarness,
+    seedAiSessionUser,
+    type E2eHarness,
+} from "./helpers/production-app.ts";
+import { runE2eStep } from "./helpers/step.ts";
+import { assertTouchSlot } from "./helpers/touch-target.ts";
+
+const action = (page: Page, name: string) =>
+    page.locator('[data-ask-action="' + name + '"]');
+const input = (page: Page) => page.locator(".ask-composer__textarea");
+const dialog = (page: Page) => page.getByRole("dialog");
+const viewport = { width: 1400, height: 944 };
+const reply = "receipt-728";
+const fixture = {
+    modelId: "mock-model-standard",
+    firstWords: "local ",
+    lastWords: reply,
+};
+async function setup(harness: E2eHarness, origin: string, username: string) {
+    const user = await seedAiSessionUser(harness.app, username, {
+        plainAppearance: true,
+    });
+    const cipher = await encryptApiKey("sk-fake");
+    await harness.app.store.nativeTransaction((db) => {
+        db.prepare(
+            "UPDATE ai_providers SET base_url=?,encrypted_api_key=? WHERE id=?",
+        ).run(origin + "/v1", cipher, user.providerId);
+    });
+    return {
+        user,
+        options: {
+            storageState: await harness.sessionOf(user),
+            viewport,
+            reducedMotion: "reduce" as const,
+        },
+    };
+}
+async function send(page: Page, text: string) {
+    await input(page).fill(text);
+    await action(page, "send").click();
+}
+async function closed(page: Page, trigger: string) {
+    await page.keyboard.press("Escape");
+    await dialog(page).waitFor({ state: "hidden" });
+    await page.waitForFunction(
+        (name) =>
+            document.activeElement?.getAttribute("data-ask-action") === name,
+        trigger,
+    );
+}
+async function shot(page: Page, label: string) {
+    const dir = process.env.E2E_EVIDENCE_DIR;
+    if (dir)
+        await page.screenshot({
+            path: join(dir, "conversation-" + label + ".png"),
+            animations: "disabled",
+        });
+}
+
+test("空间导入、按版本预览、明确重核对与旁支返回，不改变主线草稿", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
+        keepExisting: true,
+    });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { options } = await setup(harness, fake.origin, "ai_space_flow");
+    const { page } = await harness.newPage(options);
+    const instruction = "Prefer train numbers. SPACE-INSTRUCTION-39";
+    const material = "North line Q-772 departs at 09:30.";
+    const space = page.locator("[data-ask-space]");
+    await runE2eStep("import only on explicit submission", async () => {
+        await page.goto(harness.origin + "/ask");
+        await action(page, "create-space").click();
+        await dialog(page).locator('[name="name"]').fill("North line");
+        await dialog(page).locator('[name="instruction"]').fill(instruction);
+        await dialog(page).locator('[type="submit"]').click();
+        await space.getByRole("heading", { name: "North line" }).waitFor();
+        await action(page, "space-sources").click();
+        await action(page, "add-source").click();
+        await page
+            .locator('[data-ask-field="source-kind"]')
+            .selectOption("text");
+        await page
+            .locator('[data-ask-field="source-title"]')
+            .fill("Schedule 2026");
+        await page.locator('[data-ask-field="source-body"]').fill(material);
+        await action(page, "preview-source").click();
+        await action(page, "import-source").waitFor();
+        const response = await page.request.get(
+            harness.origin + "/api/ai/sources",
+        );
+        expect((await response.json()).data).toEqual([]);
+        await action(page, "import-source").click();
+        await action(page, "view-source").click();
+        await dialog(page)
+            .getByText(material, { exact: false })
+            .first()
+            .waitFor();
+        await shot(page, "source");
+        await closed(page, "view-source");
+        await action(page, "space-chat").click();
+    });
+    await runE2eStep(
+        "a changed question needs a fresh preview, dismissal keeps input",
+        async () => {
+            await input(page).fill("Q-772?");
+            await action(page, "context").click();
+            await action(page, "select-sources").click();
+            const choice = dialog(page)
+                .locator("[data-ask-source]")
+                .filter({ hasText: "Schedule 2026" });
+            await choice.getByRole("checkbox").click();
+            await dialog(page)
+                .locator('[data-ask-preview="ready"]')
+                .getByText(/Schedule 2026/)
+                .first()
+                .waitFor();
+            await closed(page, "context");
+            await send(page, "Q-772 departure?");
+            await action(page, "confirm-send").waitFor();
+            await page.keyboard.press("Escape");
+            await action(page, "confirm-send").waitFor({ state: "hidden" });
+            expect(await input(page).inputValue()).toBe("Q-772 departure?");
+            expect(fake.chatBodies).toHaveLength(0);
+            await action(page, "send").click();
+            await action(page, "confirm-send").click();
+            await page.waitForURL(/\/ask\/[^/]+$/);
+            await page
+                .locator("[data-answer-id]")
+                .filter({ hasText: reply })
+                .first()
+                .waitFor();
+            await page
+                .locator("[data-ask-open-space] small")
+                .filter({ hasText: /^1$/ })
+                .waitFor();
+            const sent = fake.chatBodies.filter((body) => body.stream);
+            expect(sent).toHaveLength(1);
+            expect(JSON.stringify(sent[0].messages)).toContain(instruction);
+            expect(JSON.stringify(sent[0].messages)).toContain(material);
+        },
+    );
+    await runE2eStep(
+        "side thread does not replace the active path or main draft",
+        async () => {
+            const answer = page.locator("[data-answer-id]").first();
+            const active = await answer.getAttribute("data-answer-id");
+            const id = new URL(page.url()).pathname.split("/")[2];
+            await input(page).fill("unsent on main");
+            await answer.hover();
+            await page
+                .locator(
+                    '[data-message-id="' +
+                        active +
+                        '"] [data-ask-action="message-menu"]',
+                )
+                .click();
+            await action(page, "side").click();
+            await action(page, "return-from-side").waitFor();
+            await send(page, "only on side");
+            await page
+                .locator("[data-answer-id]")
+                .filter({ hasText: reply })
+                .nth(1)
+                .waitFor();
+            await action(page, "return-from-side").click();
+            await expect
+                .poll(() => input(page).inputValue())
+                .toBe("unsent on main");
+            expect(
+                await page.locator("[data-answer-id]").allTextContents(),
+            ).toHaveLength(1);
+            const state = await harness.app.store.nativeTransaction((db) =>
+                db
+                    .prepare(
+                        "SELECT c.active_leaf_message_id AS leaf, q.parent_message_id AS parent, q.side_thread_id AS side FROM ai_conversations c JOIN ai_messages q ON q.conversation_id=c.id WHERE c.id=? AND q.content=?",
+                    )
+                    .get(id, "only on side"),
+            );
+            expect(state).toMatchObject({
+                leaf: active,
+                parent: active,
+                side: expect.any(String),
+            });
+            await page.reload();
+            await expect
+                .poll(() => input(page).inputValue())
+                .toBe("unsent on main");
+            expect(fake.chatBodies.filter((b) => b.stream)).toHaveLength(2);
+        },
+    );
+});
+
+test("跨端 A→B→A：离线重连保留草稿，已提交的排队续问停在原处且可找回", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
+        keepExisting: true,
+    });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(
+        harness,
+        fake.origin,
+        "ai_two_devices",
+    );
+    const { page } = await harness.newPage(options);
+    const peer = await harness.newPage(options);
+    const path = harness.origin + "/ask/" + user.conversationId;
+    const db = harness.app.store;
+    const state = () =>
+        db.nativeTransaction((sql) =>
+            sql
+                .prepare(
+                    "SELECT active_leaf_message_id AS leaf, branch_revision AS revision FROM ai_conversations WHERE id=?",
+                )
+                .get(user.conversationId),
+        );
+    const taskStates = () =>
+        db.nativeTransaction((sql) =>
+            sql
+                .prepare(
+                    "SELECT status FROM ai_tasks WHERE conversation_id=? ORDER BY created_at,id",
+                )
+                .all(user.conversationId)
+                .map((row) => row.status),
+        );
+    await Promise.all([page.goto(path), peer.page.goto(path)]);
+    const initial = await state();
+    const release = fake.hold();
+    try {
+        await runE2eStep(
+            "dispatch one background turn and queue its successor",
+            async () => {
+                await action(page, "advanced").click();
+                await action(page, "background").click();
+                await send(page, "held-question");
+                await action(page, "queue").waitFor();
+                await expect
+                    .poll(() => fake.chatBodies.filter((b) => b.stream).length)
+                    .toBe(1);
+                await action(page, "queue").click();
+                await send(page, "queued-question");
+                await expect.poll(taskStates).toEqual(["running", "queued"]);
+                await page.reload();
+                await action(page, "queue").waitFor();
+                await input(page).fill("draft before offline");
+                await page.context().setOffline(true);
+                await page.waitForFunction(() => !navigator.onLine);
+            },
+        );
+        await runE2eStep(
+            "second session changes active leaf twice",
+            async () => {
+                for (const [offset, leaf] of [
+                    user.userMessageId,
+                    user.assistantMessageId,
+                ].entries()) {
+                    const changed = await peer.context.request.patch(
+                        harness.origin +
+                            "/api/ai/conversations/" +
+                            user.conversationId,
+                        {
+                            headers: { Origin: harness.origin },
+                            data: {
+                                activeLeafMessageId: leaf,
+                                expectedBranchRevision:
+                                    Number(initial!.revision) + offset,
+                            },
+                        },
+                    );
+                    if (!changed.ok()) throw Error(await changed.text());
+                    expect((await state())?.leaf).toBe(leaf);
+                }
+                await page.context().setOffline(false);
+                await action(page, "queue").waitFor();
+                expect(await input(page).inputValue()).toBe(
+                    "draft before offline",
+                );
+            },
+        );
+    } finally {
+        release();
+    }
+    await runE2eStep(
+        "failed successor stays recoverable, result remains linked to original parent",
+        async () => {
+            await expect.poll(taskStates).toEqual(["succeeded", "failed"]);
+            expect(await state()).toMatchObject({
+                leaf: user.assistantMessageId,
+                revision: Number(initial!.revision) + 2,
+            });
+            const held = await db.nativeTransaction((sql) =>
+                sql
+                    .prepare(
+                        "SELECT q.parent_message_id AS parent, a.content AS result FROM ai_messages q JOIN ai_messages a ON a.parent_message_id=q.id WHERE q.conversation_id=? AND q.content=?",
+                    )
+                    .get(user.conversationId, "held-question"),
+            );
+            expect(held).toMatchObject({
+                parent: user.assistantMessageId,
+                result: expect.stringContaining(reply),
+            });
+            await action(page, "tasks").click();
+            const failed = dialog(page).locator(
+                '[data-ask-task-status="failed"]',
+            );
+            await failed
+                .locator('[data-ask-action="recover-question"]')
+                .click();
+            await expect
+                .poll(() => failed.locator("textarea").inputValue())
+                .toBe("queued-question");
+            await shot(page, "queue");
+            await closed(page, "tasks");
+            expect(await input(page).inputValue()).toBe("draft before offline");
+            expect(fake.chatBodies.filter((b) => b.stream)).toHaveLength(1);
+            await send(page, "explicit continuation");
+            await page
+                .locator("[data-answer-id]")
+                .filter({ hasText: reply })
+                .first()
+                .waitFor();
+            const next = await db.nativeTransaction((sql) =>
+                sql
+                    .prepare(
+                        "SELECT parent_message_id AS parent FROM ai_messages WHERE conversation_id=? AND content=?",
+                    )
+                    .get(user.conversationId, "explicit continuation"),
+            );
+            expect(next?.parent).toBe(user.assistantMessageId);
+            const requests = fake.chatBodies.filter((b) => b.stream);
+            expect(requests).toHaveLength(2);
+            expect(JSON.stringify(requests[1])).not.toMatch(
+                /queued-question|held-question|receipt-728/,
+            );
+        },
+    );
+});
+
+test("四种风格的浅深色、触控窄窗、减少动效与 Escape 焦点回收", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
+        keepExisting: true,
+    });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(
+        harness,
+        fake.origin,
+        "ai_appearance",
+    );
+    for (const narrow of [false, true]) {
+        const { page, context } = await harness.newPage({
+            ...options,
+            hasTouch: narrow,
+            viewport: narrow ? { width: 390, height: 844 } : viewport,
+            reducedMotion: narrow ? "reduce" : "no-preference",
+        });
+        for (const visualStyle of ["standard", "vivid", "pebble", "retro"]) {
+            for (const theme of ["light", "dark"]) {
+                const label = [
+                    visualStyle,
+                    theme,
+                    narrow ? "narrow" : "desktop",
+                ].join("-");
+                await runE2eStep(label, async () => {
+                    const saved = await context.request.patch(
+                        harness.origin + "/api/preferences",
+                        {
+                            headers: { Origin: harness.origin },
+                            data: {
+                                visualStyle,
+                                theme,
+                                accent: "rose",
+                                botanicalScene: null,
+                            },
+                        },
+                    );
+                    if (!saved.ok()) throw Error(await saved.text());
+                    await page.goto(
+                        harness.origin + "/ask/" + user.conversationId,
+                    );
+                    await page.waitForFunction(
+                        ([style, mode]) => {
+                            const data = document.documentElement.dataset;
+                            return (
+                                (data.visualStyle ?? "standard") === style &&
+                                data.theme === mode
+                            );
+                        },
+                        [visualStyle, theme],
+                    );
+                    await page
+                        .locator(
+                            '[data-message-id="' +
+                                user.assistantMessageId +
+                                '"]',
+                        )
+                        .waitFor();
+                    await action(page, "image-create").waitFor();
+                    await page.evaluate(async () => {
+                        await document.fonts.ready;
+                    });
+                    const rail = page.locator(".ask-composer-rail");
+                    expect(
+                        await rail.evaluate(
+                            (el) => el.scrollWidth <= el.clientWidth + 1,
+                        ),
+                    ).toBe(true);
+                    const inspect = action(page, "context");
+                    if (narrow) {
+                        for (const name of [
+                            "context",
+                            "image-create",
+                            "image-gallery",
+                            "advanced",
+                        ])
+                            await assertTouchSlot(action(page, name));
+                        await inspect.tap();
+                    } else {
+                        await inspect.focus();
+                        await page.keyboard.press("Enter");
+                    }
+                    await dialog(page)
+                        .locator('[data-ask-preview="ready"]')
+                        .waitFor();
+                    expect(
+                        await dialog(page).evaluate((el) => {
+                            const b = el.getBoundingClientRect();
+                            return (
+                                b.left >= -1 &&
+                                b.right <= innerWidth + 1 &&
+                                b.top >= -1 &&
+                                b.bottom <= innerHeight + 1 &&
+                                el.scrollWidth <= el.clientWidth + 1
+                            );
+                        }),
+                    ).toBe(true);
+                    await shot(page, label + "-context");
+                    await closed(page, "context");
+                    await shot(page, label);
+                    await action(page, "image-create").click();
+                    await dialog(page)
+                        .locator("textarea")
+                        .fill("valley watercolor");
+                    expect(
+                        await action(page, "image-submit").isDisabled(),
+                    ).toBe(true);
+                    await closed(page, "image-create");
+                });
+            }
+        }
+    }
+    expect(fake.chatBodies).toEqual([]);
+});
+
+test("文本模型只建议生图，独立入口和确认入口分别调用所选图片模型，回退后可下载", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
+        keepExisting: true,
+    });
+    const graphic = await sharp({
+        create: { width: 256, height: 192, channels: 3, background: "#287e96" },
+    })
+        .png()
+        .toBuffer();
+    const requests: unknown[] = [];
+    const proposal = "a train by a lake";
+    const approved = "edit: a train in the snow";
+    const direct = "a blue station sign";
+    const question = "Suggest a scene. PRIVATE-AB42";
+    await using fake = await startFakeAiProvider({
+        ...fixture,
+        toolCalls: [
+            {
+                id: "tool-1",
+                name: "generate_image",
+                arguments: { prompt: proposal, count: 1 },
+            },
+        ],
+        async images(request) {
+            requests.push(await request.json());
+            return Response.json({
+                data: [{ b64_json: graphic.toString("base64") }],
+            });
+        },
+    });
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(
+        harness,
+        fake.origin,
+        "ai_picture_flow",
+    );
+    const { page, context } = await harness.newPage(options);
+    const target = "picture-" + createRandomId();
+    const model = "local-image-1";
+    await harness.app.store.run(async (db) => {
+        await db
+            .insert(aiModels)
+            .values({
+                id: target,
+                providerId: user.providerId,
+                modelId: model,
+                displayName: "Local Gallery",
+                supportsText: false,
+                supportsStreaming: false,
+                updatedAt: Date.now(),
+            })
+            .run();
+    });
+    const changed = await context.request.patch(
+        harness.origin + "/api/ai/models/" + target,
+        {
+            headers: { Origin: harness.origin },
+            data: { supportsImageGeneration: true, imageProtocol: "openai" },
+        },
+    );
+    if (!changed.ok()) throw Error(await changed.text());
+    const path = harness.origin + "/ask/" + user.conversationId;
+    const description = dialog(page).locator("textarea");
+    const chooseModel = () =>
+        dialog(page).locator("select").first().selectOption(target);
+    const images = page.locator(".image-studio-message img");
+    const generate = async (prompt: string, index: number) => {
+        await description.fill(prompt);
+        await chooseModel();
+        expect(requests).toHaveLength(index);
+        await action(page, "image-submit").click();
+        await action(page, "image-result").click();
+        await images.nth(index).waitFor();
+        await images
+            .nth(index)
+            .evaluate((img: HTMLImageElement) => img.decode());
+        expect(requests).toHaveLength(index + 1);
+        expect(requests[index]).toMatchObject({ model, prompt });
+        expect(requests[index]).not.toHaveProperty("messages");
+        expect(JSON.stringify(requests[index])).not.toContain("PRIVATE-AB42");
+    };
+    await runE2eStep("direct generation does not dispatch a chat", async () => {
+        await page.goto(path);
+        await page
+            .locator(
+                '[data-ask-conversation="' +
+                    user.conversationId +
+                    '"][aria-current="page"]',
+            )
+            .waitFor();
+        await action(page, "image-create").click();
+        await generate(direct, 0);
+        expect(fake.chatBodies).toHaveLength(0);
+    });
+    await runE2eStep(
+        "proposal is inert until edited and confirmed",
+        async () => {
+            fake.release();
+            await action(page, "settings").click();
+            await page.locator('[data-ask-tool="images"]').click();
+            await page.keyboard.press("Escape");
+            await send(page, question);
+            await action(page, "image-review").waitFor();
+            expect(
+                fake.chatBodies
+                    .find((b) => b.stream)
+                    ?.tools?.some((t) => t.function.name === "generate_image"),
+            ).toBe(true);
+            expect(requests).toHaveLength(1);
+            await action(page, "image-review").click();
+            expect(await description.inputValue()).toBe(proposal);
+            await shot(page, "review-proposal");
+            await page.keyboard.press("Escape");
+            await dialog(page).waitFor({ state: "hidden" });
+            expect(requests).toHaveLength(1);
+            await action(page, "image-review").click();
+            await generate(approved, 1);
+            await action(page, "image-dismiss").click();
+            await action(page, "image-review").waitFor({ state: "hidden" });
+            expect(requests).toHaveLength(2);
+        },
+    );
+    await runE2eStep(
+        "read-only rollback keeps originals accessible",
+        async () => {
+            using _hold = scopedEnv("AI_ROLLOUT", "*=read");
+            await page.reload();
+            await action(page, "image-gallery").click();
+            const gallery = dialog(page).locator(".image-studio-grid button");
+            await gallery.nth(1).waitFor();
+            expect(await gallery.count()).toBe(2);
+            expect(await action(page, "image-create").count()).toBe(0);
+            await gallery.first().click();
+            const file = await dialog(page)
+                .locator("a[download]")
+                .getAttribute("href");
+            const response = await context.request.get(
+                new URL(file!, harness.origin).href,
+            );
+            expect(response.status()).toBe(200);
+            expect(await response.body()).toEqual(graphic);
+            expect(requests).toHaveLength(2);
+        },
+    );
+});
+
+test("首页普通检索不请求 AI，显式选择图片模板只转交画面草稿", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
+        keepExisting: true,
+    });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { options } = await setup(harness, fake.origin, "ai_home_choice");
+    const { page, context } = await harness.newPage(options);
+    await mockWebSearch(context, { suggestions: [] });
+    const outbound: string[] = [];
+    context.on("request", (req) => {
+        const url = new URL(req.url());
+        if (req.method() === "POST" && url.pathname.startsWith("/api/ai/"))
+            outbound.push(url.pathname);
+    });
+    const query = page.locator("#search-query");
+    const prompt = "Lakeside station";
+    const imageQuery = "/生图 " + prompt;
+    await page.clock.install();
+    await runE2eStep(
+        "ordinary search retains literal @ and slash",
+        async () => {
+            for (const text of ["@文档 Sample", imageQuery]) {
+                await page.goto(harness.origin);
+                await query.fill(text);
+                await query.press("Enter");
+                await page.waitForURL(/bing\.com\/search/);
+                expect(new URL(page.url()).searchParams.get("q")).toBe(text);
+                expect(outbound).toEqual([]);
+            }
+        },
+    );
+    await runE2eStep("copy completion does not dismiss the newly opened workbench", async () => {
+        await page.goto(harness.origin);
+        await query.waitFor();
+        await page.keyboard.press("Control+k");
+        const palette = page.locator(".command-palette-input");
+        await palette.fill("123+456");
+        await page.locator(".command-palette-calc-value").waitFor();
+        await action(page, "palette-workbench").waitFor();
+        await palette.press("Enter");
+        await page.locator(".command-palette-badge--copied").waitFor();
+        await action(page, "palette-workbench").press("Enter");
+        await action(page, "workbench-draft").waitFor();
+        await page.clock.fastForward(800);
+        expect(await action(page, "workbench-draft").inputValue()).toBe("123+456");
+        await page.keyboard.press("Escape");
+    });
+    await runE2eStep(
+        "explicit handoff never dispatches the template",
+        async () => {
+            await page.goto(harness.origin);
+            await query.fill(imageQuery);
+            await action(page, "home-workbench").first().click();
+            await dialog(page).locator('[data-ask-template="image"]').click();
+            const edited = prompt + " at dusk";
+            await action(page, "workbench-draft").fill(edited);
+            await action(page, "template-apply").click();
+            await action(page, "apply-workbench").click();
+            await page.waitForURL(/\/ask(?:\?|$)/);
+            const text = page.locator(".image-studio textarea");
+            expect(await text.inputValue()).toBe(edited);
+            expect(
+                await page.evaluate(() => JSON.stringify(history.state)),
+            ).not.toContain(prompt);
+            expect(await action(page, "image-submit").isEnabled()).toBe(false);
+            expect(outbound).toEqual([]);
+            expect(fake.chatBodies).toHaveLength(0);
+            await page.keyboard.press("Escape");
+            await dialog(page).waitFor({ state: "hidden" });
+            await input(page).waitFor();
+        },
+    );
+});
+
+test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追加一次，撤销保留对端修改", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
+        keepExisting: true,
+    });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(
+        harness,
+        fake.origin,
+        "ai_document_conflict",
+    );
+    const { page } = await harness.newPage(options);
+    const peer = await harness.newPage(options);
+    const path = harness.origin + "/ask/" + user.conversationId;
+    const title = "Station log 977";
+    const base = "Line 1";
+    const local = "entry-local-728";
+    const remote = "entry-peer-914";
+    const accept = (tab: Page) => dialog(tab).locator('button[type="submit"]');
+    await Promise.all([page.goto(path), peer.page.goto(path)]);
+    const target = await apiRequest<DocumentDto>(
+        page,
+        "/api/documents",
+        "POST",
+        { title, body: base },
+    );
+    const current = () =>
+        apiRequest<DocumentDto>(peer.page, "/api/documents/" + target.id);
+    const prepare = async (tab: Page, draft: string) => {
+        await tab
+            .locator('[data-answer-id="' + user.assistantMessageId + '"]')
+            .hover();
+        await action(tab, "save-answer").click();
+        await dialog(tab).locator("textarea.artifact-body").fill(draft);
+        await action(tab, "preview-document").click();
+        await dialog(tab)
+            .locator(".artifact-preview")
+            .filter({ hasText: draft })
+            .waitFor();
+        await action(tab, "append-document").click();
+        await dialog(tab).getByRole("radio").filter({ hasText: title }).click();
+        await dialog(tab)
+            .locator(".artifact-diff ins")
+            .filter({ hasText: draft })
+            .waitFor();
+    };
+    await runE2eStep(
+        "both devices review the same revision before any write",
+        async () => {
+            await Promise.all([
+                prepare(page, local),
+                prepare(peer.page, remote),
+            ]);
+            expect((await current()).body).toBe(base);
+            await accept(peer.page).click();
+            await action(peer.page, "undo-document").waitFor();
+            await accept(page).click();
+            await action(page, "refresh-document").waitFor();
+            expect(await accept(page).isEnabled()).toBe(false);
+            expect((await current()).body).toContain(remote);
+            expect((await current()).body).not.toContain(local);
+            await shot(page, "document-conflict");
+        },
+    );
+    await runE2eStep(
+        "refresh diff, commit, replay, undo and reject",
+        async () => {
+            const before = await current();
+            await action(page, "refresh-document").click();
+            const diff = dialog(page).locator(".artifact-diff");
+            await diff.filter({ hasText: remote }).waitFor();
+            expect(await diff.textContent()).toContain(local);
+            const response = page.waitForResponse(
+                (res) =>
+                    res.request().method() === "POST" &&
+                    new URL(res.url()).pathname === "/api/ai/artifacts",
+            );
+            await accept(page).click();
+            await action(page, "undo-document").waitFor();
+            const body = (await response).request().postDataJSON();
+            await apiRequest(page, "/api/ai/artifacts", "POST", body);
+            const saved = await current();
+            expect(saved.body).toContain(remote);
+            expect(saved.body.split(local)).toHaveLength(2);
+            expect(saved.version).toBe(before.version + 1);
+            const links = await apiRequest<ArtifactLink[]>(
+                peer.page,
+                "/api/ai/artifacts?documentId=" + target.id,
+            );
+            expect(
+                links.some(
+                    (row) =>
+                        row.messageId === user.assistantMessageId &&
+                        row.conversationId === user.conversationId,
+                ),
+            ).toBe(true);
+            await action(page, "undo-document").click();
+            await diff.waitFor();
+            await action(page, "discard-document").click();
+            await dialog(page).waitFor({ state: "hidden" });
+            const restored = await current();
+            expect(restored.body).toBe(before.body);
+            expect(restored.version).toBe(saved.version + 1);
+            expect(fake.chatBodies).toHaveLength(0);
+        },
+    );
+});
+
+test("跨服务商并行回答，拒绝综合不外发且只沿所选候选续写", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
+        keepExisting: true,
+    });
+    await using first = await startFakeAiProvider(fixture);
+    await using second = await startFakeAiProvider({
+        modelId: "second-chat",
+        firstWords: "peer ",
+        lastWords: "signal-552",
+    });
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(
+        harness,
+        first.origin,
+        "ai_compare_choice",
+    );
+    const question = "compare-question-812";
+    const history = "private-history-894";
+    await harness.app.store.nativeTransaction((db) => {
+        const prior = createRandomId();
+        db.prepare(
+            "INSERT INTO ai_messages(id,conversation_id,role,content,created_at) VALUES(?,?,'user',?,1)",
+        ).run(prior, user.conversationId, history);
+        db.prepare(
+            "UPDATE ai_messages SET content=?,parent_message_id=? WHERE id=?",
+        ).run(question, prior, user.userMessageId);
+    });
+    const otherProvider = createRandomId();
+    const otherModel = createRandomId();
+    const cipher = await encryptApiKey("sk-other");
+    await harness.app.store.run(async (db) => {
+        const now = Date.now();
+        await db
+            .insert(aiProviders)
+            .values({
+                id: otherProvider,
+                ownerUserId: user.id,
+                scope: "user",
+                name: "Other service",
+                baseUrl: second.origin + "/v1",
+                encryptedApiKey: cipher,
+                createdAt: now,
+                updatedAt: now,
+            })
+            .run();
+        await db
+            .insert(aiModels)
+            .values({
+                id: otherModel,
+                providerId: otherProvider,
+                modelId: "second-chat",
+                displayName: "Peer",
+                supportsText: true,
+                supportsStreaming: true,
+                updatedAt: now,
+            })
+            .run();
+    });
+    const { page } = await harness.newPage(options);
+    const mode = (name: string) =>
+        page.locator('[data-comparison-mode="' + name + '"]');
+    const target = (pk: string) =>
+        page
+            .locator('[data-comparison-target="' + pk + '"]')
+            .getByRole("checkbox");
+    const answers = page.locator("[data-comparison-answer]");
+    const choice = answers.filter({ hasText: reply });
+    let parent: string | null = null;
+    await runE2eStep(
+        "two local endpoints each receive just the question",
+        async () => {
+            await page.goto(harness.origin + "/ask/" + user.conversationId);
+            await action(page, "advanced").click();
+            await action(page, "compare").click();
+            await mode("parallel").click();
+            await target(user.modelId).click();
+            await target(otherModel).click();
+            expect(await action(page, "comparison-send").isEnabled()).toBe(
+                false,
+            );
+            expect(first.chatBodies).toHaveLength(0);
+            expect(second.chatBodies).toHaveLength(0);
+            await action(page, "comparison-approve").click();
+            first.hold();
+            second.hold();
+            try {
+                await action(page, "comparison-send").click();
+                await expect
+                    .poll(() => [
+                        first.chatBodies.length,
+                        second.chatBodies.length,
+                    ])
+                    .toEqual([1, 1]);
+                for (const endpoint of [first, second]) {
+                    const { stream, messages } = endpoint.chatBodies[0];
+                    expect(stream).toBe(true);
+                    expect(messages.map((m) => m.role)).toEqual(["system", "user"]);
+                    expect(JSON.parse(String(messages[1].content))).toEqual({
+                        问题: question,
+                        候选回答: [],
+                        参考资料: [],
+                    });
+                    const sent = JSON.stringify(messages);
+                    expect(sent).not.toContain(history);
+                    expect(sent).not.toContain(FIXTURE_MARKDOWN_CONTENT.split("\n")[0]);
+                }
+            } finally {
+                first.release();
+                second.release();
+            }
+            await choice.waitFor();
+            await answers.filter({ hasText: "signal-552" }).waitFor();
+            parent = await choice.getAttribute("data-comparison-answer");
+            expect(parent).toBeTruthy();
+            expect(await answers.count()).toBe(3);
+            await shot(page, "compare-receivers");
+        },
+    );
+    await runE2eStep(
+        "decline forwarding and choose only one branch",
+        async () => {
+            await mode("synthesis").click();
+            await answers
+                .filter({ hasText: "signal-552" })
+                .getByRole("checkbox")
+                .click();
+            await target(user.modelId).click();
+            expect(await action(page, "comparison-send").isEnabled()).toBe(
+                false,
+            );
+            await mode("local").click();
+            await choice
+                .locator('[data-ask-action="comparison-continue"]')
+                .click();
+            await page.locator('[data-answer-id="' + parent + '"]').waitFor();
+            expect(first.chatBodies).toHaveLength(1);
+            expect(second.chatBodies).toHaveLength(1);
+            await send(page, "follow-candidate-961");
+            await expect
+                .poll(() => first.chatBodies.filter((r) => r.stream).length)
+                .toBe(2);
+            const sent = JSON.stringify(
+                first.chatBodies.filter((r) => r.stream)[1].messages,
+            );
+            expect(sent).toContain(reply);
+            expect(sent).toContain("follow-candidate-961");
+            expect(sent).not.toContain("signal-552");
+            expect(second.chatBodies).toHaveLength(1);
+            await expect
+                .poll(() =>
+                    harness.app.store.nativeTransaction(
+                        (db) =>
+                            db
+                                .prepare(
+                                    "SELECT parent_message_id AS parent FROM ai_messages WHERE conversation_id=? AND content=?",
+                                )
+                                .get(
+                                    user.conversationId,
+                                    "follow-candidate-961",
+                                )?.parent,
+                    ),
+                )
+                .toBe(parent);
+        },
+    );
+});
+
+test("仅用选定版本做本地资料研究：改计划须重新同意，回看核验报告不重发", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
+        keepExisting: true,
+    });
+    const claim = "arrival confirmed";
+    const material = "Train A77 arrives at 09:30.";
+    await using fake = await startFakeAiProvider({
+        ...fixture,
+        titleReply: JSON.stringify({
+            analysis: [{ text: claim, refs: ["S1"] }],
+            disputes: [],
+            uncovered: "",
+        }),
+    });
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(
+        harness,
+        fake.origin,
+        "ai_research_choice",
+    );
+    const { page } = await harness.newPage(options);
+    const space = await new AiSpaceService(harness.app.store).create(user.id, {
+        name: "Timetable",
+    });
+    const path = harness.origin + "/ask/" + user.conversationId;
+    await page.goto(path);
+    const add = async (title: string, text: string) => {
+        const result = await apiRequest<{ versionId: string; taskId: string }>(
+            page,
+            "/api/ai/spaces/" + space.id + "/sources",
+            "POST",
+            { title, kind: "text", text },
+        );
+        await expect
+            .poll(
+                async () =>
+                    (
+                        await apiRequest<{ status: string }>(
+                            page,
+                            "/api/ai/tasks/" + result.taskId,
+                        )
+                    ).status,
+            )
+            .toBe("succeeded");
+        return result.versionId;
+    };
+    const version = await add("Main line", material);
+    await add("Not selected", "Train A77 PRIVATE-X42 arrives at 17:40.");
+    const plan = page.locator('[data-ask-field="research-plan"]');
+    await runE2eStep(
+        "a changed plan clears consent and unrelated evidence stays out",
+        async () => {
+            await action(page, "advanced").click();
+            await action(page, "research").click();
+            await plan.fill("Train");
+            await page
+                .locator('[data-ask-source="' + version + '"]')
+                .getByRole("checkbox")
+                .click();
+            await action(page, "research-approve").click();
+            expect(await action(page, "research-submit").isEnabled()).toBe(
+                true,
+            );
+            await plan.fill("Train A77");
+            expect(await action(page, "research-submit").isEnabled()).toBe(
+                false,
+            );
+            expect(fake.chatBodies).toHaveLength(0);
+            await action(page, "research-approve").click();
+            await action(page, "research-submit").click();
+            await page.locator('[data-research-status="succeeded"]').waitFor();
+            expect(fake.chatBodies).toHaveLength(1);
+            const sent = JSON.stringify(fake.chatBodies[0].messages);
+            expect(sent).toContain(material);
+            expect(sent).not.toContain("PRIVATE-X42");
+            await shot(page, "research-receipt");
+        },
+    );
+    await runE2eStep(
+        "persist the report once and reopen its exact message",
+        async () => {
+            await action(page, "research-save").click();
+            const report = page
+                .locator("[data-answer-id]")
+                .filter({ hasText: claim });
+            await report.waitFor();
+            const mid = await report.getAttribute("data-answer-id");
+            expect(mid).not.toBe(user.assistantMessageId);
+            await page.reload();
+            await page
+                .locator('[data-answer-id="' + mid + '"]')
+                .filter({ hasText: claim })
+                .waitFor();
+            expect(fake.chatBodies).toHaveLength(1);
+        },
+    );
+});
+
+test("会话地图跳到早期区段后，跳到最新跨过未载入区段且不更改续写位置", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using harness = await openE2eHarness();
+    const user = await seedAiSessionUser(harness.app, "ai_long_reader", { plainAppearance: true });
+    const tail = "FINAL-REPLY-382";
+    const store = harness.app.store;
+    await store.nativeTransaction((db) => {
+        const insert = db.prepare(
+            "INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,created_at) VALUES(?,?,?,?,?,?)",
+        );
+        let parent: string | null = null;
+        for (let i = 0; i < 120; i++) {
+            const id = "earlier-" + i;
+            insert.run(id, user.conversationId, parent, i % 2 ? "assistant" : "user", "MARK-" + i, i + 1);
+            parent = id;
+        }
+        db.prepare("UPDATE ai_messages SET parent_message_id=? WHERE id=?").run(parent, user.userMessageId);
+        db.prepare("UPDATE ai_messages SET content=? WHERE id=?").run(tail, user.assistantMessageId);
+    });
+    const state = () => store.nativeTransaction((db) => db.prepare(
+        "SELECT active_leaf_message_id,branch_revision FROM ai_conversations WHERE id=?",
+    ).get(user.conversationId));
+    const before = await state();
+    const { page } = await harness.newPage({
+        viewport: { width: 390, height: 844 }, reducedMotion: "reduce",
+        storageState: await harness.sessionOf(user),
+    });
+    const last = page.locator('[data-message-id="' + user.assistantMessageId + '"]');
+    await runE2eStep("navigate the map to a disconnected earlier window", async () => {
+        await page.goto(harness.origin + "/ask/" + user.conversationId);
+        await last.waitFor();
+        await page.locator(".ask-header__map-trigger").click();
+        await page.locator('[data-turn-id="earlier-0"]').click();
+        await page.locator('[data-message-id="earlier-0"]').waitFor();
+        await last.waitFor({ state: "detached" });
+    });
+    await runE2eStep("jump to the actual final answer without moving the continuation", async () => {
+        await page.locator(".ask-jump-latest").click();
+        await last.waitFor();
+        await page.waitForFunction((id) => {
+            const el = document.querySelector('[data-message-id="' + id + '"]');
+            const box = el?.getBoundingClientRect();
+            const composer = document.querySelector(".ask-composer__textarea");
+            return box && composer && box.top > 0 && box.top < composer.getBoundingClientRect().top;
+        }, user.assistantMessageId);
+        expect(await last.textContent()).toContain(tail);
+        expect(await state()).toEqual(before);
+        await shot(page, "map-latest");
+    });
+});

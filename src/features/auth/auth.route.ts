@@ -329,6 +329,7 @@ export function registerAuthRoutes(
         const token = c.get("sessionToken");
         deps.documentLockGrants?.revokeSession(token);
         if (token) await auth.revokeSession(token);
+        await deps.ai?.tasks.revokeUser(c.get("user").id);
         clearSessionCookie(c);
         // Omit "storage" so offline document drafts (IndexedDB) and guest appearance preferences (localStorage) survive logout.
         c.header("Clear-Site-Data", '"cookies", "cache"');

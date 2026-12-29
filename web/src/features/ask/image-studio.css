@@ -1,0 +1,118 @@
+.image-studio,
+.image-studio-panel {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--foreground);
+    font-size: var(--font-body-size);
+}
+.image-studio-panel {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.image-studio-panel p {
+    margin: 0;
+    white-space: pre-wrap;
+    line-height: 1.55;
+}
+.image-studio-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+.image-studio .image-studio-tools:first-child {
+    justify-content: space-between;
+}
+.image-studio-panel label:not(.image-studio-tools) {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+.image-studio-panel :is(textarea, select, input) {
+    min-width: 0;
+    width: 100%;
+    min-height: 44px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: var(--space-2);
+    color: var(--foreground);
+    background: var(--background);
+    font: inherit;
+}
+.image-studio-fields,
+.image-studio-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+    align-items: end;
+    gap: var(--space-2);
+}
+.image-studio-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+}
+.image-studio-compare {
+    display: flex;
+    gap: var(--space-2);
+}
+.image-studio-grid .button,
+.image-studio-message.button,
+.image-studio-compare .button {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    flex-shrink: 1;
+    white-space: normal;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    max-width: 100%;
+    padding: var(--space-1);
+    font-size: var(--font-metadata-size);
+}
+.image-studio-message.button {
+    max-width: min(100%, 320px);
+}
+.image-studio-grid img,
+.image-studio-compare img,
+.image-studio-message img,
+.image-studio-proof {
+    object-fit: contain;
+    background: var(--surface-stage);
+    border-radius: var(--radius);
+    max-width: 100%;
+    width: 100%;
+    aspect-ratio: 1;
+}
+.image-studio-proof {
+    height: 145px;
+    aspect-ratio: auto;
+}
+.image-studio-meta {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.image-studio :is(button:not([role="checkbox"]), a, summary) {
+    min-height: 44px;
+    cursor: pointer;
+}
+.image-studio :is(a, summary) {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.image-studio :focus-visible,
+.image-studio-message:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+@media (max-width: 480px) {
+    .image-studio-compare {
+        flex-direction: column;
+    }
+    .image-studio-compare img {
+        max-height: 30dvh;
+    }
+}

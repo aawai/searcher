@@ -1,4 +1,6 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
+import { DraftStore } from "../features/ask/draft-store.ts";
+import { draftKeys, epochKey, ownerPrefix } from "./session-drafts.ts";
 import { assertEquals, assertRejects } from "@std/assert";
 import { act, createElement } from "react";
 import type { UserDto } from "@shared/contracts.ts";
@@ -943,6 +945,7 @@ test("M2.1 SWR auth: optimistic cached user renders at 0ms, gates mutations & ap
                 // Optimistic user shell at 0ms, authConfirmed=false, /admin strictly blocked.
                 assertEquals(latest!.user?.id, "alice");
                 assertEquals(latest!.authConfirmed, false);
+                assertEquals(latest!.aiHandoff, null);
                 assertEquals(ctx.query("#admin-secret"), null);
                 assertEquals(ctx.host.textContent?.includes("加载中…"), true);
 
@@ -979,6 +982,7 @@ test("M2.1 SWR auth: optimistic cached user renders at 0ms, gates mutations & ap
                 assertEquals(mutationDone, true);
                 assertEquals(latest!.authConfirmed, true);
                 assertEquals(await latest!.awaitSessionConfirmed(), true);
+                assertEquals(latest!.aiHandoff?.owner, "alice");
                 assertEquals(ctx.query("#admin-secret")?.textContent, "ADMIN");
                 assertEquals(
                     calls.includes("PATCH /api/documents/1"),
@@ -1109,6 +1113,7 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
                             null,
                         );
                         assertEquals(latest!.authConfirmed, true);
+                        assertEquals(latest!.aiHandoff?.owner ?? null, outcome === "mismatch" ? "bob" : null);
                         if (outcome === "mismatch") {
                             assertEquals(latest!.user?.id, "bob");
                             assertEquals(
@@ -1140,6 +1145,286 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
     }
 });
 
+for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote relogout", "remote late relogout", "remote failed relogout", "remote chained relogout", "remote parallel relogout", "remote during relogout", "remote scan relogout", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
+    const sameAccount = scenario !== "switched";
+    if (typeof globalThis.indexedDB === "undefined") setupMockIndexedDB();
+    // Each simulated browser has independent disk and unpublished account fences.
+    const alice: UserDto = { id: "first-" + scenario, username: "alice", displayName: "Alice", role: "user" };
+    const bob = sameAccount ? alice : { ...alice, id: "second", username: "bob" };
+    let retries = 0;
+    const logout = Promise.withResolvers<Response>();
+    await withMockFetch((input) => {
+        const url = typeof input === "string" ? input : "url" in input ? input.url : input.href;
+        if (url === "/api/auth/logout") return logout.promise;
+        if (url === "/api/auth/session") {
+            if (++retries === 2) return Promise.resolve(new Response(JSON.stringify({ status: false }), { status: 503 }));
+            return Promise.resolve(okEnvelopeResponse({ user: alice }));
+        }
+        return Promise.resolve(okEnvelopeResponse({ ok: true }));
+    }, async () => {
+        await withMounted(async (ctx) => {
+            let state!: AuthState;
+            function Probe() {
+                state = useAppState();
+                return null;
+            }
+            await ctx.render(createElement(AppState, null, createElement(Probe)));
+            const handoff = state.aiHandoff;
+            assertEquals(handoff?.owner, alice.id);
+            await ctx.actFlush(async () => { await state.retryConnection(); });
+            assertEquals(state.connectionError, true);
+            assertEquals(state.aiHandoff === handoff, true);
+            await ctx.actFlush(async () => { await state.retryConnection(); });
+            assertEquals(state.connectionError, false);
+            assertEquals(state.aiHandoff === handoff, true);
+            const first = ownerPrefix(alice.id) + "data:question";
+            const second = ownerPrefix(bob.id) + "data:new-question";
+            localStorage.setItem(first, "draft");
+            const old = new DraftStore(alice.id);
+            const disconnectOld = old.connect(() => {});
+            const oldScope = { conversationId: "old", branchId: null, newId: "" };
+            const oldBody = { text: "departing", attachments: false, refs: [] };
+            const base = old.save(oldScope, false, undefined, oldBody);
+            disconnectOld(); // simulate a different window without shared in-memory invalidation
+            // Keep AppState and DraftStore on their original module instance.
+            // Only the departing tab owns the pending logout and its lease.
+            const remote = scenario.startsWith("remote");
+            if (remote) vi.resetModules();
+            const finish = remote
+                ? (await import("./session-drafts.ts")).captureDraftCleanup(alice.id)
+                : undefined;
+            // Two windows can start logout in the same generation before
+            // either response arrives. They share a token but own separate slots.
+            const parallel = ["remote parallel relogout", "remote during relogout", "remote scan relogout"].includes(scenario);
+            if (parallel) vi.resetModules();
+            const sibling = parallel
+                ? (await import("./session-drafts.ts")).captureDraftCleanup(alice.id)
+                : undefined;
+            const pending = finish ? undefined : state.logout({ force: true });
+            const edited = old.save(oldScope, false, base, { ...oldBody, text: "during logout" });
+            assertEquals(edited?.text, "during logout");
+            await ctx.actFlush(() => {
+                globalThis.dispatchEvent(new window.Event("searcher:auth-expired"));
+            });
+            assertEquals(state.user, null);
+            const relogout = scenario.endsWith("relogout");
+            const remoteQuota = scenario === "remote quota" || relogout;
+            const set = localStorage.setItem.bind(localStorage);
+            const blocked = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+                if (relogout && key.startsWith(ownerPrefix(alice.id) + "logout:") &&
+                    localStorage.getItem(first) !== null &&
+                    value.length > (localStorage.getItem(key)?.length ?? 0)) throw new Error("quota");
+                if (key === epochKey(alice.id) && (scenario === "quota" ||
+                    (remoteQuota && localStorage.getItem(first) !== null))) throw new Error("quota");
+                set(key, value);
+            });
+            const clock = scenario === "remote expired"
+                ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000)
+                : undefined;
+            await ctx.actFlush(() => state.login(bob));
+            const store = new DraftStore(bob.id);
+            const disconnect = store.connect(() => {});
+            clock?.mockRestore();
+            if (!remoteQuota) blocked.mockRestore();
+            if (scenario === "remote expired") {
+                assertEquals(draftKeys(localStorage, ownerPrefix(alice.id) + "logout:"), []);
+            } else assertEquals(store.list(), []);
+            const scope = { conversationId: null, branchId: null, newId: "new" };
+            const draft = store.save(scope, false, undefined, { text: "new", attachments: false, refs: [] });
+            localStorage.setItem(second, "new");
+            if (relogout) {
+                // A has a suspended logout, B signed in again with no room for
+                // the epoch, and C resumes that same login in a fresh document.
+                assertEquals(localStorage.getItem(epochKey(alice.id)), null);
+                vi.resetModules();
+                const tab = await import("./session-drafts.ts");
+                const resumed = tab.resumeDraftEpoch(localStorage, alice.id);
+                assertEquals(resumed, state.authSession.draftEpoch);
+                assertEquals(resumed, store.epoch);
+                const revoke = tab.captureDraftCleanup(alice.id);
+                if (scenario === "remote during relogout" || scenario === "remote scan relogout") {
+                    // Adopt C's T -> U slot either just before B frees space or
+                    // while B scans the remaining slot to retry its publication.
+                    vi.resetModules();
+                    const nextTab = await import("./session-drafts.ts");
+                    const { DraftStore: NextStore } = await import("../features/ask/draft-store.ts");
+                    const latest = new NextStore(alice.id);
+                    let stop: (() => void) | undefined;
+                    let started = false;
+                    const adopt = () => {
+                        started = true;
+                        nextTab.renewDraftSession(alice.id);
+                        stop = latest.connect(() => {});
+                        latest.save(scope, false, undefined, { ...oldBody, text: "during sweep" });
+                    };
+                    const scan = scenario === "remote scan relogout";
+                    const prefix = ownerPrefix(alice.id) + "logout:";
+                    const get = localStorage.getItem.bind(localStorage);
+                    const remove = localStorage.removeItem.bind(localStorage);
+                    const sweep = vi.spyOn(localStorage, "removeItem").mockImplementation((key) => {
+                        if (!scan && !started && key === first) adopt();
+                        remove(key);
+                    });
+                    const read = vi.spyOn(localStorage, "getItem").mockImplementation((key) => {
+                        if (scan && !started && key.startsWith(prefix) && !get(first) &&
+                            draftKeys(localStorage, prefix).length === 1) adopt();
+                        return get(key);
+                    });
+                    try {
+                        sibling!(true);
+                    } finally {
+                        read.mockRestore();
+                        sweep.mockRestore();
+                        blocked.mockRestore();
+                    }
+                    const key = epochKey(alice.id);
+                    const newValue = localStorage.getItem(key);
+                    assertEquals(Boolean(latest.epoch && latest.epoch !== resumed), true);
+                    assertEquals(newValue, latest.epoch);
+                    await ctx.actFlush(() => {
+                        window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue }));
+                    });
+                    assertEquals(latest.active, true);
+                    assertEquals(store.active, false);
+                    revoke(true);
+                    finish!(true);
+                    assertEquals(localStorage.getItem(key), latest.epoch);
+                    stop?.();
+                    disconnect();
+                    const reopened = new NextStore(alice.id);
+                    const close = reopened.connect(() => {});
+                    assertEquals(reopened.list().map((r) => r.text), ["during sweep"]);
+                    close();
+                    return;
+                }
+                if (scenario === "remote failed relogout" || scenario === "remote chained relogout") {
+                    // B still remembers T. A fresh tab may have adopted U and
+                    // handed the same full storage slot on to the next logout.
+                    let last = resumed;
+                    let latestLogout: ((success: boolean) => void) | undefined;
+                    if (scenario === "remote chained relogout") {
+                        vi.resetModules();
+                        const another = await import("./session-drafts.ts");
+                        another.renewDraftSession(alice.id);
+                        last = another.resumeDraftEpoch(localStorage, alice.id);
+                        assertEquals(Boolean(last && last !== resumed), true);
+                        latestLogout = another.captureDraftCleanup(alice.id);
+                    }
+                    await ctx.actFlush(() => { globalThis.dispatchEvent(new window.Event("searcher:auth-expired")); });
+                    await ctx.actFlush(() => state.login(alice));
+                    disconnect();
+                    const current = state.authSession.draftEpoch;
+                    assertEquals(Boolean(current && current !== resumed && current !== last), true);
+                    const fresh = new DraftStore(alice.id);
+                    const closeFresh = fresh.connect(() => {});
+                    const latest = fresh.save(scope, false, undefined, { ...oldBody, text: "newest login" });
+                    if (!latestLogout) revoke(false); // C's failure must not roll back an adopted lease.
+                    finish!(true);
+                    blocked.mockRestore();
+                    if (latestLogout) {
+                        revoke(true);
+                        latestLogout(true);
+                    }
+                    const key = epochKey(alice.id);
+                    const newValue = localStorage.getItem(key);
+                    assertEquals(newValue, current);
+                    await ctx.actFlush(() => {
+                        window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue }));
+                    });
+                    assertEquals(state.aiHandoff?.owner, alice.id);
+                    assertEquals(fresh.active, true);
+                    assertEquals(fresh.get(latest!.revision)?.text, "newest login");
+                    closeFresh();
+                    const reopened = new DraftStore(alice.id);
+                    const stop = reopened.connect(() => {});
+                    assertEquals(reopened.get(latest!.revision)?.text, "newest login");
+                    stop();
+                    return;
+                }
+                if (scenario === "remote late relogout") {
+                    // A returns while C is still waiting for its logout response.
+                    // Once space is available, a new login in B must not join C.
+                    finish!(true);
+                    blocked.mockRestore();
+                    assertEquals(localStorage.getItem(epochKey(alice.id)), resumed);
+                    await ctx.actFlush(() => { globalThis.dispatchEvent(new window.Event("searcher:auth-expired")); });
+                    await ctx.actFlush(() => state.login(alice));
+                    disconnect();
+                    const fresh = new DraftStore(alice.id);
+                    const closeFresh = fresh.connect(() => {});
+                    const latest = fresh.save(scope, false, undefined, { ...oldBody, text: "after second login" });
+                    const current = state.authSession.draftEpoch;
+                    assertEquals(Boolean(current && current !== resumed), true);
+                    revoke(true);
+                    assertEquals(localStorage.getItem(epochKey(alice.id)), current);
+                    assertEquals(state.user?.id, alice.id);
+                    assertEquals(fresh.active, true);
+                    assertEquals(fresh.get(latest!.revision)?.text, "after second login");
+                    closeFresh();
+                    const reopened = new DraftStore(alice.id);
+                    const stop = reopened.connect(() => {});
+                    assertEquals(reopened.list().map((r) => r.text), ["after second login"]);
+                    assertEquals(draftKeys(localStorage, ownerPrefix(alice.id) + "logout:"), []);
+                    stop();
+                    return;
+                }
+                revoke(true);
+                blocked.mockRestore();
+                const key = epochKey(alice.id);
+                const newValue = localStorage.getItem(key);
+                assertEquals(Boolean(newValue && newValue !== resumed), true);
+                await ctx.actFlush(() => {
+                    window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue }));
+                });
+                assertEquals(state.user, null);
+                assertEquals(state.aiHandoff, null);
+                assertEquals(store.active, false);
+                finish!(true);
+                sibling?.(true);
+                assertEquals(localStorage.getItem(key), newValue);
+                assertEquals(draftKeys(localStorage, ownerPrefix(alice.id) + "data:"), []);
+                disconnect();
+                return;
+            }
+            if (scenario === "remote quota") {
+                assertEquals(localStorage.getItem(epochKey(alice.id)), null);
+            }
+            await ctx.actFlush(async () => {
+                finish?.(true);
+                if (scenario === "remote quota") blocked.mockRestore();
+                logout.resolve(okEnvelopeResponse({ ok: true }));
+                await pending;
+            });
+            assertEquals(old.save(oldScope, false, edited, oldBody), undefined);
+            assertEquals(old.active, false);
+            const reopened = new DraftStore(alice.id);
+            const close = reopened.connect(() => {});
+            assertEquals(reopened.list().map(r => r.text), sameAccount ? ["new"] : []);
+            close();
+            assertEquals(localStorage.getItem(first), null);
+            assertEquals(localStorage.getItem(second), "new");
+            if (sameAccount) {
+                const newValue = localStorage.getItem(epochKey(alice.id));
+                assertEquals(Boolean(newValue), true);
+                await ctx.actFlush(() => {
+                    window.dispatchEvent(Object.assign(new window.Event("storage"), { key: epochKey(alice.id), newValue }));
+                });
+                assertEquals(state.aiHandoff?.owner, alice.id);
+            }
+            assertEquals(store.active, true);
+            assertEquals(store.get(draft!.revision)?.text, "new");
+            assertEquals(store.save(scope, false, draft, { text: "edited", attachments: false, refs: [] })?.text, "edited");
+            disconnect();
+            assertEquals(state.aiHandoff?.owner, bob.id);
+            await ctx.actFlush(() => {
+                window.dispatchEvent(Object.assign(new window.Event("storage"), { key: epochKey(bob.id) }));
+            });
+            assertEquals(state.aiHandoff, null);
+            assertEquals(state.user, null);
+        });
+    });
+});
+
 test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until retryConnection confirms or rejects", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
@@ -1153,7 +1438,7 @@ test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until r
         role: "user",
     };
 
-    for (const retryOutcome of ["200", "401"] as const) {
+    for (const retryOutcome of ["200", "401", "login"] as const) {
         let sessionAttempts = 0;
         const calls: string[] = [];
         const fetchMock: typeof fetch = (input, init) => {
@@ -1224,6 +1509,7 @@ test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until r
 
                         assertEquals(latest!.connectionError, true);
                         assertEquals(latest!.authConfirmed, false);
+                        assertEquals(latest!.aiHandoff, null);
                         assertEquals(sessionConfirmGate.isHeld(), true);
 
                         let mutationDone = false;
@@ -1248,14 +1534,18 @@ test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until r
                         );
 
                         await act(async () => {
-                            await latest!.retryConnection();
+                            if (retryOutcome === "login") latest!.login(alice);
+                            else await latest!.retryConnection();
                             await rejected;
                             await flushMicrotasks(8);
                         });
 
                         assertEquals(latest!.authConfirmed, true);
-                        if (retryOutcome === "200") {
+                        if (retryOutcome !== "401") {
                             assertEquals(latest!.connectionError, false);
+                            assertEquals(latest!.user?.id, alice.id);
+                            assertEquals(latest!.aiHandoff !== null, true);
+                            if (retryOutcome === "login") assertEquals(sessionAttempts, 1);
                             assertEquals(mutationDone, true);
                             assertEquals(
                                 calls.includes("PATCH /api/documents/7"),

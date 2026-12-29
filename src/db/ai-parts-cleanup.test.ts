@@ -12,124 +12,133 @@ test("cleanupLegacyInlineAiMessageBlobs strips only backed image data and preser
     await withTestStore(async (store) => {
         await insertTestUser(store, { id: "u1", username: "cleanup_user" });
         await store.run(async (db) => {
-            await db.insert(aiConversations).values({
-                id: "c1",
-                userId: "u1",
-                title: "Legacy Cleanup",
-                createdAt: 1000,
-                updatedAt: 1000,
-            }).run();
-
-            await db.insert(aiBlobs).values([
-                {
-                    id: "blob-exists-1",
+            await db
+                .insert(aiConversations)
+                .values({
+                    id: "c1",
                     userId: "u1",
-                    conversationId: "c1",
-                    mimeType: "image/png",
-                    data: SAMPLE_IMAGE_DATA_URL,
-                    size: 68,
+                    title: "Legacy Cleanup",
                     createdAt: 1000,
-                },
-                {
-                    id: "blob-exists-2",
-                    userId: "u1",
-                    conversationId: "c1",
-                    mimeType: "image/png",
-                    data: SAMPLE_IMAGE_DATA_URL,
-                    size: 68,
-                    createdAt: 1000,
-                },
-            ]).run();
+                    updatedAt: 1000,
+                })
+                .run();
 
-            await db.insert(aiMessages).values([
-                {
-                    id: "m1-backed-and-text",
-                    conversationId: "c1",
-                    role: "user",
-                    content: "backed + text",
-                    partsJson: JSON.stringify([
-                        { type: "text", text: "see attached" },
-                        {
-                            type: "attachment",
-                            id: "blob-exists-1",
-                            name: "photo.png",
-                            mimeType: "image/png",
-                            size: 68,
-                            url: "/api/ai/blobs/blob-exists-1",
-                            data: SAMPLE_IMAGE_DATA_URL,
-                        },
-                        {
-                            type: "attachment",
-                            id: "txt-1",
-                            name: "notes.md",
-                            mimeType: "text/markdown",
-                            size: 40,
-                            data: SAMPLE_IMAGE_DATA_URL,
-                        },
-                    ]),
-                    createdAt: 1000,
-                },
-                {
-                    id: "m2-orphan-only",
-                    conversationId: "c1",
-                    role: "user",
-                    content: "orphan only",
-                    partsJson: JSON.stringify([
-                        {
-                            type: "attachment",
-                            id: "blob-missing",
-                            name: "orphan.png",
-                            mimeType: "image/png",
-                            size: 68,
-                            url: "/api/ai/blobs/blob-missing",
-                            data: SAMPLE_IMAGE_DATA_URL,
-                        },
-                    ]),
-                    createdAt: 1001,
-                },
-                {
-                    id: "m3-mixed-backed-and-orphan",
-                    conversationId: "c1",
-                    role: "user",
-                    content: "mixed",
-                    partsJson: JSON.stringify([
-                        {
-                            type: "attachment",
-                            id: "blob-exists-2",
-                            name: "kept-in-blobs.png",
-                            mimeType: "image/png",
-                            size: 68,
-                            url: "/api/ai/blobs/blob-exists-2",
-                            data: SAMPLE_IMAGE_DATA_URL,
-                        },
-                        {
-                            type: "attachment",
-                            id: "blob-missing-2",
-                            name: "orphan2.png",
-                            mimeType: "image/png",
-                            size: 68,
-                            data: SAMPLE_IMAGE_DATA_URL,
-                        },
-                        {
-                            type: "attachment",
-                            id: "",
-                            name: "empty-id.png",
-                            mimeType: "image/png",
-                            size: 68,
-                            data: SAMPLE_IMAGE_DATA_URL,
-                        },
-                    ]),
-                    createdAt: 1002,
-                },
-                {
-                    id: "m4-malformed",
-                    conversationId: "c1",
-                    role: "user",
-                    content: "broken json",
-                    partsJson: `[{"data":"${SAMPLE_IMAGE_DATA_URL}`,
-                    createdAt: 1003,
-                },
-            ]).run();
+            await db
+                .insert(aiBlobs)
+                .values([
+                    {
+                        id: "blob-exists-1",
+                        userId: "u1",
+                        conversationId: "c1",
+                        mimeType: "image/png",
+                        data: SAMPLE_IMAGE_DATA_URL,
+                        size: 70,
+                        createdAt: 1000,
+                    },
+                    {
+                        id: "blob-exists-2",
+                        userId: "u1",
+                        conversationId: "c1",
+                        mimeType: "image/png",
+                        data: SAMPLE_IMAGE_DATA_URL,
+                        size: 70,
+                        createdAt: 1000,
+                    },
+                ])
+                .run();
+
+            await db
+                .insert(aiMessages)
+                .values([
+                    {
+                        id: "m1-backed-and-text",
+                        conversationId: "c1",
+                        role: "user",
+                        content: "backed + text",
+                        partsJson: JSON.stringify([
+                            { type: "text", text: "see attached" },
+                            {
+                                type: "attachment",
+                                id: "blob-exists-1",
+                                name: "photo.png",
+                                mimeType: "image/png",
+                                size: 68,
+                                url: "/api/ai/blobs/blob-exists-1",
+                                data: SAMPLE_IMAGE_DATA_URL,
+                            },
+                            {
+                                type: "attachment",
+                                id: "txt-1",
+                                name: "notes.md",
+                                mimeType: "text/markdown",
+                                size: 40,
+                                data: SAMPLE_IMAGE_DATA_URL,
+                            },
+                        ]),
+                        createdAt: 1000,
+                    },
+                    {
+                        id: "m2-orphan-only",
+                        conversationId: "c1",
+                        role: "user",
+                        content: "orphan only",
+                        partsJson: JSON.stringify([
+                            {
+                                type: "attachment",
+                                id: "blob-missing",
+                                name: "orphan.png",
+                                mimeType: "image/png",
+                                size: 68,
+                                url: "/api/ai/blobs/blob-missing",
+                                data: SAMPLE_IMAGE_DATA_URL,
+                            },
+                        ]),
+                        createdAt: 1001,
+                    },
+                    {
+                        id: "m3-mixed-backed-and-orphan",
+                        conversationId: "c1",
+                        role: "user",
+                        content: "mixed",
+                        partsJson: JSON.stringify([
+                            {
+                                type: "attachment",
+                                id: "blob-exists-2",
+                                name: "kept-in-blobs.png",
+                                mimeType: "image/png",
+                                size: 68,
+                                url: "/api/ai/blobs/blob-exists-2",
+                                data: SAMPLE_IMAGE_DATA_URL,
+                            },
+                            {
+                                type: "attachment",
+                                id: "blob-missing-2",
+                                name: "orphan2.png",
+                                mimeType: "image/png",
+                                size: 68,
+                                data: SAMPLE_IMAGE_DATA_URL,
+                            },
+                            {
+                                type: "attachment",
+                                id: "",
+                                name: "empty-id.png",
+                                mimeType: "image/png",
+                                size: 68,
+                                data: SAMPLE_IMAGE_DATA_URL,
+                            },
+                        ]),
+                        createdAt: 1002,
+                    },
+                    {
+                        id: "m4-malformed",
+                        conversationId: "c1",
+                        role: "user",
+                        content: "broken json",
+                        partsJson: `[{"data":"${SAMPLE_IMAGE_DATA_URL}`,
+                        createdAt: 1003,
+                    },
+                ])
+                .run();
         });
 
         const first = await cleanupLegacyInlineAiMessageBlobs(store);
@@ -142,7 +151,7 @@ test("cleanupLegacyInlineAiMessageBlobs strips only backed image data and preser
         );
 
         const rows = await store.run((db) =>
-            db.select().from(aiMessages).orderBy(aiMessages.id).all()
+            db.select().from(aiMessages).orderBy(aiMessages.id).all(),
         );
         const byId = new Map(rows.map((r) => [r.id, r]));
 
@@ -190,23 +199,29 @@ test("cleanupLegacyInlineAiMessageBlobs paginates past >100 orphan rows without 
     await withTestStore(async (store) => {
         await insertTestUser(store, { id: "u1", username: "pager_user" });
         await store.run(async (db) => {
-            await db.insert(aiConversations).values({
-                id: "c1",
-                userId: "u1",
-                title: "Pagination",
-                createdAt: 1000,
-                updatedAt: 1000,
-            }).run();
+            await db
+                .insert(aiConversations)
+                .values({
+                    id: "c1",
+                    userId: "u1",
+                    title: "Pagination",
+                    createdAt: 1000,
+                    updatedAt: 1000,
+                })
+                .run();
 
-            await db.insert(aiBlobs).values({
-                id: "blob-after-orphans",
-                userId: "u1",
-                conversationId: "c1",
-                mimeType: "image/png",
-                data: SAMPLE_IMAGE_DATA_URL,
-                size: 68,
-                createdAt: 1000,
-            }).run();
+            await db
+                .insert(aiBlobs)
+                .values({
+                    id: "blob-after-orphans",
+                    userId: "u1",
+                    conversationId: "c1",
+                    mimeType: "image/png",
+                    data: SAMPLE_IMAGE_DATA_URL,
+                    size: 70,
+                    createdAt: 1000,
+                })
+                .run();
 
             const orphanRows = Array.from({ length: 120 }, (_, i) => ({
                 id: `msg_${i.toString().padStart(3, "0")}`,
@@ -226,27 +241,30 @@ test("cleanupLegacyInlineAiMessageBlobs paginates past >100 orphan rows without 
                 createdAt: 1000 + i,
             }));
 
-            await db.insert(aiMessages).values([
-                ...orphanRows,
-                {
-                    id: "msg_999_backed",
-                    conversationId: "c1",
-                    role: "user",
-                    content: "backed past page 1",
-                    partsJson: JSON.stringify([
-                        {
-                            type: "attachment",
-                            id: "blob-after-orphans",
-                            name: "after.png",
-                            mimeType: "image/png",
-                            size: 68,
-                            url: "/api/ai/blobs/blob-after-orphans",
-                            data: SAMPLE_IMAGE_DATA_URL,
-                        },
-                    ]),
-                    createdAt: 2000,
-                },
-            ]).run();
+            await db
+                .insert(aiMessages)
+                .values([
+                    ...orphanRows,
+                    {
+                        id: "msg_999_backed",
+                        conversationId: "c1",
+                        role: "user",
+                        content: "backed past page 1",
+                        partsJson: JSON.stringify([
+                            {
+                                type: "attachment",
+                                id: "blob-after-orphans",
+                                name: "after.png",
+                                mimeType: "image/png",
+                                size: 68,
+                                url: "/api/ai/blobs/blob-after-orphans",
+                                data: SAMPLE_IMAGE_DATA_URL,
+                            },
+                        ]),
+                        createdAt: 2000,
+                    },
+                ])
+                .run();
         });
 
         const first = await cleanupLegacyInlineAiMessageBlobs(store);
@@ -264,7 +282,7 @@ test("cleanupLegacyInlineAiMessageBlobs paginates past >100 orphan rows without 
                 .from(aiMessages)
                 .where(eq(aiMessages.id, "msg_999_backed"))
                 .limit(1)
-                .all()
+                .all(),
         );
         assertExists(cleaned?.partsJson);
         const parsed = JSON.parse(cleaned.partsJson);
@@ -277,7 +295,7 @@ test("cleanupLegacyInlineAiMessageBlobs paginates past >100 orphan rows without 
                 .from(aiMessages)
                 .where(eq(aiMessages.id, "msg_000"))
                 .limit(1)
-                .all()
+                .all(),
         );
         assertExists(stillOrphan?.partsJson);
         assertEquals(
@@ -303,50 +321,56 @@ test("cleanupLegacyInlineAiMessageBlobs matches uppercase DATA:IMAGE/ data URLs"
         );
         await insertTestUser(store, { id: "u1", username: "upper_user" });
         await store.run(async (db) => {
-            await db.insert(aiConversations).values({
-                id: "c1",
-                userId: "u1",
-                title: "Uppercase Data URL",
-                createdAt: 1000,
-                updatedAt: 1000,
-            }).run();
-            await db.insert(aiBlobs).values({
-                id: "blob-upper",
-                userId: "u1",
-                conversationId: "c1",
-                mimeType: "image/png",
-                data: uppercaseDataUrl,
-                size: 68,
-                createdAt: 1000,
-            }).run();
-            await db.insert(aiMessages).values({
-                id: "m-upper",
-                conversationId: "c1",
-                role: "user",
-                content: "uppercase",
-                partsJson: JSON.stringify([
-                    {
-                        type: "attachment",
-                        id: "blob-upper",
-                        name: "upper.png",
-                        mimeType: "IMAGE/PNG",
-                        size: 68,
-                        url: "/api/ai/blobs/blob-upper",
-                        data: uppercaseDataUrl,
-                    },
-                ]),
-                createdAt: 1000,
-            }).run();
+            await db
+                .insert(aiConversations)
+                .values({
+                    id: "c1",
+                    userId: "u1",
+                    title: "Uppercase Data URL",
+                    createdAt: 1000,
+                    updatedAt: 1000,
+                })
+                .run();
+            await db
+                .insert(aiBlobs)
+                .values({
+                    id: "blob-upper",
+                    userId: "u1",
+                    conversationId: "c1",
+                    mimeType: "image/png",
+                    data: uppercaseDataUrl,
+                    size: 70,
+                    createdAt: 1000,
+                })
+                .run();
+            await db
+                .insert(aiMessages)
+                .values({
+                    id: "m-upper",
+                    conversationId: "c1",
+                    role: "user",
+                    content: "uppercase",
+                    partsJson: JSON.stringify([
+                        {
+                            type: "attachment",
+                            id: "blob-upper",
+                            name: "upper.png",
+                            mimeType: "IMAGE/PNG",
+                            size: 68,
+                            url: "/api/ai/blobs/blob-upper",
+                            data: uppercaseDataUrl,
+                        },
+                    ]),
+                    createdAt: 1000,
+                })
+                .run();
         });
 
         const first = await cleanupLegacyInlineAiMessageBlobs(store);
         assertEquals(first.scanned, 1);
         assertEquals(first.cleanedMessages, 1);
         assertEquals(first.strippedAttachments, 1);
-        assertEquals(
-            first.freedBytes,
-            `,"data":"${uppercaseDataUrl}"`.length,
-        );
+        assertEquals(first.freedBytes, `,"data":"${uppercaseDataUrl}"`.length);
 
         const [row] = await store.run((db) =>
             db
@@ -354,7 +378,7 @@ test("cleanupLegacyInlineAiMessageBlobs matches uppercase DATA:IMAGE/ data URLs"
                 .from(aiMessages)
                 .where(eq(aiMessages.id, "m-upper"))
                 .limit(1)
-                .all()
+                .all(),
         );
         assertExists(row?.partsJson);
         const parsed = JSON.parse(row.partsJson);
@@ -368,5 +392,67 @@ test("cleanupLegacyInlineAiMessageBlobs matches uppercase DATA:IMAGE/ data URLs"
             strippedAttachments: 0,
             freedBytes: 0,
         });
+    });
+});
+
+test("legacy cleanup never strips mismatched bytes or a different conversation's original", async () => {
+    await withTestStore(async (store) => {
+        await insertTestUser(store, { id: "u1", username: "legacy" });
+        await store.nativeTransaction((db) => {
+            db.exec(
+                "INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES('own','u1','own',1,1),('other','u1','other',1,1)",
+            );
+            db.prepare(
+                "INSERT INTO ai_blobs(id,user_id,conversation_id,mime_type,data,size,created_at) VALUES('blob','u1','own','image/png',?,70,1)",
+            ).run(SAMPLE_IMAGE_DATA_URL);
+            const message = db.prepare(
+                "INSERT INTO ai_messages(id,conversation_id,role,content,parts_json,created_at) VALUES(?,?,'user','',?,1)",
+            );
+            for (const conversation of ["own", "other"]) {
+                message.run(
+                    conversation,
+                    conversation,
+                    JSON.stringify([
+                        {
+                            type: "attachment",
+                            id: "blob",
+                            mimeType: "image/png",
+                            data:
+                                conversation === "own"
+                                    ? "data:image/png;base64,AA=="
+                                    : SAMPLE_IMAGE_DATA_URL,
+                        },
+                    ]),
+                );
+            }
+        });
+        await cleanupLegacyInlineAiMessageBlobs(store);
+        const rows = await store.read((db) =>
+            db.select().from(aiMessages).all(),
+        );
+        for (const row of rows)
+            assertEquals(
+                JSON.parse(row.partsJson!)[0].data,
+                row.id === "own"
+                    ? "data:image/png;base64,AA=="
+                    : SAMPLE_IMAGE_DATA_URL,
+            );
+    });
+});
+
+
+test("legacy cleanup preserves the message copy when original length is inconsistent", async () => {
+    await withTestStore(async (store) => {
+        await insertTestUser(store, { id: "u1", username: "badlength" });
+        await store.nativeTransaction((db) => {
+            db.exec("INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES('chat','u1','Chat',1,1)");
+            db.prepare("INSERT INTO ai_blobs(id,user_id,conversation_id,mime_type,data,size,created_at) VALUES('blob','u1','chat','image/png',?,68,1)").run(SAMPLE_IMAGE_DATA_URL);
+            db.prepare("INSERT INTO ai_messages(id,conversation_id,role,content,parts_json,created_at) VALUES('msg','chat','user','',?,1)").run(
+                JSON.stringify([{ type: "attachment", id: "blob", mimeType: "image/png", data: SAMPLE_IMAGE_DATA_URL }]),
+            );
+        });
+        await cleanupLegacyInlineAiMessageBlobs(store);
+        const [row] = await store.read((db) => db.select().from(aiMessages).all());
+        assertEquals(JSON.parse(row.partsJson!)[0].data, SAMPLE_IMAGE_DATA_URL);
     });
 });

@@ -156,6 +156,10 @@ export function sseResponse(
     });
 }
 
+export function requestPath(input: RequestInfo | URL): string {
+    return typeof input === "string" ? input : "url" in input ? input.url : input.href;
+}
+
 export async function withMockFetch<T>(
     handler: typeof globalThis.fetch,
     fn: () => Promise<T> | T,

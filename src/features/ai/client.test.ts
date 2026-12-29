@@ -29,6 +29,15 @@ function collectClientEvents(fetchFn: typeof fetch, baseUrl = BASE_URL) {
     );
 }
 
+test("AI Client: EOF needs a finish reason or a sentinel", async () => {
+    const partial = 'data: {"choices":[{"delta":{"content":"OK"}}]}\n\n';
+    const stop = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n';
+    assertEquals((await collectClientEvents(sseBodyFetch(partial))).at(-1)?.type, "error");
+    assertEquals((await collectClientEvents(sseBodyFetch(partial + stop))).at(-1), {
+        type: "done", finishReason: "stop",
+    });
+});
+
 test("AI Client: SSE errors and malformed chunks terminate with error after partial output", async () => {
     for (
         const payload of [

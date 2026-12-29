@@ -1,9 +1,11 @@
+import { useAiAccess } from "./ai-access.tsx";
 import {
     createContext,
     memo,
     useCallback,
     useContext,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -62,8 +64,6 @@ import { ReasoningSelector } from "./ReasoningSelector.tsx";
 import { GenerationSettings } from "./GenerationSettings.tsx";
 import { useAttachmentError } from "./assistant-runtime.tsx";
 import {
-    fetchMentionedNoteBodies,
-    formatMentionedNotesMessage,
     MAX_MENTIONED_NOTES,
     type MentionedNoteItem,
     NoteMentionPicker,
@@ -87,6 +87,10 @@ export interface SearcherComposerProps {
     models: AiModelDto[];
     modelOptions: ModelOption[];
     selectedModelId: string | null;
+    supportsVision?: boolean;
+    supportsTools?: boolean;
+    supportsNativeSearch?: boolean;
+    reasoningModel?: AiModelDto | null;
     onSelectModel: (id: string) => void;
     generationConfig: GenerationConfig;
     onChangeGenerationConfig: (cfg: GenerationConfig) => void;
@@ -100,14 +104,18 @@ export interface SearcherComposerProps {
     isDefaultGenerationConfig?: boolean;
     layoutMode?: ComposerLayoutMode;
     draftKey?: number;
-    mentionCommand?: { note: MentionedNoteItem; version: number };
+    mentions?: readonly MentionedNoteItem[];
+    onMentionsChange?: (items: MentionedNoteItem[]) => void;
+    extras?: React.ReactNode;
+    sendDisabled?: boolean;
+    sendLabel?: string;
 }
 
 const TOOL_OPTIONS: readonly {
     key: keyof ToolsConfig;
     id: string;
     label: string;
-    capability?: "documents" | "webSearch";
+    capability?: "documents" | "apps" | "webSearch";
 }[] = [
     {
         key: "documents",
@@ -115,7 +123,8 @@ const TOOL_OPTIONS: readonly {
         label: "搜索文档",
         capability: "documents",
     },
-    { key: "apps", id: "tool-apps", label: "搜索应用" },
+    { key: "apps", id: "tool-apps", label: "搜索应用", capability: "apps" },
+    { key: "images", id: "tool-images", label: "建议生成图片（确认后执行）" },
     {
         key: "webSearch",
         id: "tool-web",
@@ -129,7 +138,7 @@ function ComposerAttachmentChip() {
     const attachmentId = useAuiState((s) => s.attachment.id);
     const attachmentName = useAuiState((s) => s.attachment.name);
     const image = useAuiState((s) =>
-        s.attachment.content?.find((part) => part.type === "image")
+        s.attachment.content?.find((part) => part.type === "image"),
     );
     const status = useAuiState((s) => s.attachment.status);
     const isError = status?.type === "incomplete";
@@ -141,14 +150,27 @@ function ComposerAttachmentChip() {
                 isError ? "is-error" : ""
             }`}
         >
-            {isPreviewableImage
-                ? (
-                    <button
-                        type="button"
-                        className="ask-composer__attachment-preview-btn inline-flex min-w-0 cursor-zoom-in items-center gap-1.5 rounded-[7px] border-0 bg-transparent p-0 font-[inherit] text-inherit"
-                        aria-label={`预览图片：${attachmentName}`}
-                        onClick={() => onPreviewImage?.(attachmentId)}
-                    >
+            {isPreviewableImage ? (
+                <button
+                    type="button"
+                    className="ask-composer__attachment-preview-btn inline-flex min-w-0 cursor-zoom-in items-center gap-1.5 rounded-[7px] border-0 bg-transparent p-0 font-[inherit] text-inherit"
+                    aria-label={`预览图片：${attachmentName}`}
+                    onClick={() => onPreviewImage?.(attachmentId)}
+                >
+                    <img
+                        src={image.image}
+                        alt={attachmentName || "图片附件预览"}
+                        width={28}
+                        height={28}
+                        className="ask-attachment-preview h-7 w-7 shrink-0 rounded-[7px] object-cover"
+                    />
+                    <span className="ask-composer__attachment-name min-w-0 truncate">
+                        <AttachmentPrimitive.Name />
+                    </span>
+                </button>
+            ) : (
+                <>
+                    {image?.type === "image" && (
                         <img
                             src={image.image}
                             alt={attachmentName || "图片附件预览"}
@@ -156,36 +178,21 @@ function ComposerAttachmentChip() {
                             height={28}
                             className="ask-attachment-preview h-7 w-7 shrink-0 rounded-[7px] object-cover"
                         />
-                        <span className="ask-composer__attachment-name min-w-0 truncate">
-                            <AttachmentPrimitive.Name />
-                        </span>
-                    </button>
-                )
-                : (
-                    <>
-                        {image?.type === "image" && (
-                            <img
-                                src={image.image}
-                                alt={attachmentName || "图片附件预览"}
-                                width={28}
-                                height={28}
-                                className="ask-attachment-preview h-7 w-7 shrink-0 rounded-[7px] object-cover"
-                            />
-                        )}
-                        {isError && (
-                            <ChromeIcon
-                                name="alert-circle"
-                                fallback={AlertCircle}
-                                size="1em"
-                                className="icon-sm shrink-0"
-                                aria-hidden="true"
-                            />
-                        )}
-                        <span className="ask-composer__attachment-name min-w-0 truncate">
-                            <AttachmentPrimitive.Name />
-                        </span>
-                    </>
-                )}
+                    )}
+                    {isError && (
+                        <ChromeIcon
+                            name="alert-circle"
+                            fallback={AlertCircle}
+                            size="1em"
+                            className="icon-sm shrink-0"
+                            aria-hidden="true"
+                        />
+                    )}
+                    <span className="ask-composer__attachment-name min-w-0 truncate">
+                        <AttachmentPrimitive.Name />
+                    </span>
+                </>
+            )}
             <AttachmentPrimitive.Remove asChild>
                 <Button
                     type="button"
@@ -194,7 +201,13 @@ function ComposerAttachmentChip() {
                     className="ask-composer__attachment-remove shrink-0 text-inherit"
                     aria-label="移除附件"
                 >
-                    <ChromeIcon name="close" fallback={X} size="1em" className="icon-sm" aria-hidden="true" />
+                    <ChromeIcon
+                        name="close"
+                        fallback={X}
+                        size="1em"
+                        className="icon-sm"
+                        aria-hidden="true"
+                    />
                 </Button>
             </AttachmentPrimitive.Remove>
         </AttachmentPrimitive.Root>
@@ -209,6 +222,10 @@ export const SearcherComposer = memo(function SearcherComposer({
     models,
     modelOptions,
     selectedModelId,
+    supportsVision: vision,
+    supportsTools: tools,
+    supportsNativeSearch,
+    reasoningModel,
     onSelectModel,
     generationConfig,
     onChangeGenerationConfig,
@@ -220,22 +237,31 @@ export const SearcherComposer = memo(function SearcherComposer({
     isDefaultGenerationConfig,
     layoutMode = "full",
     draftKey,
-    mentionCommand,
+    mentions: mentionedNotes = [],
+    onMentionsChange,
+    extras,
+    sendDisabled = false,
+    sendLabel,
 }: SearcherComposerProps) {
+    const can = useAiAccess();
     const activeModel = models.find((m) => m.id === selectedModelId);
-    const supportsVision = activeModel?.supportsVision ?? false;
-    const supportsTools = activeModel?.supportsTools ?? false;
+    const supportsVision = vision ?? activeModel?.supportsVision ?? false;
+    const supportsTools = tools ?? activeModel?.supportsTools ?? false;
     const nativeWebSearchMode = activeModel?.nativeWebSearchMode ?? "disabled";
-    const hasNativeWebSearch = nativeWebSearchMode !== "disabled";
+    const hasNativeWebSearch = supportsNativeSearch ?? nativeWebSearchMode !== "disabled";
     const hasExternalWebSearch = capabilities?.tools.webSearch === true;
-    const webSearchAvailable = (supportsTools && hasExternalWebSearch) ||
-        hasNativeWebSearch;
-    const showGeminiConflictHint = nativeWebSearchMode === "gemini_native" &&
+    const webSearchAvailable =
+        (supportsTools && hasExternalWebSearch) || hasNativeWebSearch;
+    const showGeminiConflictHint =
+        nativeWebSearchMode === "gemini_native" &&
         !hasExternalWebSearch &&
         Boolean(toolsConfig.webSearch) &&
-        Boolean(toolsConfig.documents || toolsConfig.apps);
-    const availableReasoningLevels = activeModel?.supportsReasoning
-        ? (activeModel.reasoningEfforts ?? [])
+        Boolean(
+            toolsConfig.documents || toolsConfig.apps || toolsConfig.images,
+        );
+    const reasoning = reasoningModel === undefined ? activeModel : reasoningModel;
+    const availableReasoningLevels = reasoning?.supportsReasoning
+        ? (reasoning.reasoningEfforts ?? [])
         : [];
 
     const aui = useAui();
@@ -244,9 +270,8 @@ export const SearcherComposer = memo(function SearcherComposer({
     const [isDraggingFiles, setIsDraggingFiles] = useState(false);
     const dragDepthRef = useRef(0);
     const containerRef = useRef<HTMLDivElement | null>(null);
-    const [composerAnchorEl, setComposerAnchorEl] = useState<
-        HTMLDivElement | null
-    >(null);
+    const [composerAnchorEl, setComposerAnchorEl] =
+        useState<HTMLDivElement | null>(null);
     const setComposerContainerRef = useCallback(
         (node: HTMLDivElement | null) => {
             containerRef.current = node;
@@ -262,11 +287,12 @@ export const SearcherComposer = memo(function SearcherComposer({
         const el = textareaRef.current;
         if (!el || el.disabled) return;
         const active = document.activeElement;
-        const ownTitlebar = el.closest(".window-frame")?.querySelector(
-            ".window-frame__titlebar",
-        );
+        const ownTitlebar = el
+            .closest(".window-frame")
+            ?.querySelector(".window-frame__titlebar");
         if (
-            !active || active === document.body ||
+            !active ||
+            active === document.body ||
             active === document.documentElement ||
             (ownTitlebar && active === ownTitlebar)
         ) {
@@ -280,66 +306,42 @@ export const SearcherComposer = memo(function SearcherComposer({
     const [isMultiline, setIsMultiline] = useState(false);
     const [stickyExpanded, setStickyExpanded] = useState(false);
     const [previewImageId, setPreviewImageId] = useState<string | null>(null);
-    const [mentionedNotes, setMentionedNotes] = useState<MentionedNoteItem[]>(
-        [],
-    );
-    const [isResolvingMentions, setIsResolvingMentions] = useState(false);
-    const [mentionError, setMentionError] = useState<string | null>(null);
-
     const lastDraftKeyRef = useRef(draftKey);
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (draftKey === lastDraftKeyRef.current) return;
         lastDraftKeyRef.current = draftKey;
         dragDepthRef.current = 0;
         setIsDraggingFiles(false);
         setStickyExpanded(false);
         setIsMultiline(false);
-        setMentionedNotes([]);
-        setMentionError(null);
         setPreviewImageId(null);
     }, [draftKey]);
 
-    const lastMentionVersionRef = useRef(0);
-    useEffect(() => {
-        if (
-            !mentionCommand ||
-            mentionCommand.version === lastMentionVersionRef.current
-        ) return;
-        lastMentionVersionRef.current = mentionCommand.version;
-        setMentionError(null);
-        setMentionedNotes((prev) => {
-            if (prev.some((item) => item.id === mentionCommand.note.id)) {
-                return prev;
-            }
-            if (prev.length >= MAX_MENTIONED_NOTES) return prev;
-            return [...prev, mentionCommand.note];
-        });
-    }, [mentionCommand]);
-
-    const isThreadRunning = useAuiState((s) => s.thread.isRunning);
     const composerText = useAuiState((s) => s.composer.text);
     const composerAttachments = useAuiState((s) => s.composer.attachments);
     const hasPendingAttachments = pendingAttachments.length > 0;
-    const composerAttachmentCount = composerAttachments.length +
-        pendingAttachments.length;
-    const isComposerEmpty = composerText.trim().length === 0 &&
-        composerAttachments.length === 0;
+    const composerAttachmentCount =
+        composerAttachments.length + pendingAttachments.length;
+    const isComposerEmpty =
+        composerText.trim().length === 0 && composerAttachments.length === 0;
 
     const previewableImages = useMemo<ImagePreviewItem[]>(
         () =>
             composerAttachments.flatMap((att) => {
                 if (att.status?.type === "incomplete") return [];
-                const imgPart = att.content?.find((part) =>
-                    part.type === "image"
+                const imgPart = att.content?.find(
+                    (part) => part.type === "image",
                 );
                 if (!imgPart || imgPart.type !== "image" || !imgPart.image) {
                     return [];
                 }
-                return [{
-                    id: att.id,
-                    src: imgPart.image,
-                    name: att.name || "图片",
-                }];
+                return [
+                    {
+                        id: att.id,
+                        src: imgPart.image,
+                        name: att.name || "图片",
+                    },
+                ];
             }),
         [composerAttachments],
     );
@@ -347,54 +349,20 @@ export const SearcherComposer = memo(function SearcherComposer({
         ? previewableImages.findIndex((item) => item.id === previewImageId)
         : -1;
 
-    const handleToggleMentionedNote = useCallback((note: MentionedNoteItem) => {
-        setMentionError(null);
-        setMentionedNotes((prev) => {
-            if (prev.some((item) => item.id === note.id)) {
-                return prev.filter((item) => item.id !== note.id);
-            }
-            if (prev.length >= MAX_MENTIONED_NOTES) return prev;
-            return [...prev, note];
-        });
-    }, []);
-
-    const handleRemoveMentionedNote = useCallback((id: string) => {
-        setMentionError(null);
-        setMentionedNotes((prev) => prev.filter((item) => item.id !== id));
-    }, []);
-
-    const handleSendWithMentions = async () => {
-        if (
-            mentionedNotes.length === 0 || isResolvingMentions ||
-            hasPendingAttachments || isThreadRunning || isComposerEmpty
-        ) {
-            return;
-        }
-        setIsResolvingMentions(true);
-        setMentionError(null);
-        try {
-            const resolved = await fetchMentionedNoteBodies(mentionedNotes);
-            const enriched = formatMentionedNotesMessage(
-                resolved,
-                composerText,
-            );
-            setMentionedNotes([]);
-            aui.composer.setText(enriched);
-            aui.composer.send();
-        } catch (err: unknown) {
-            setMentionError(
-                err instanceof Error ? err.message : "读取文档失败，请重试",
-            );
-        } finally {
-            setIsResolvingMentions(false);
-        }
+    const handleRemoveMentionedNote = (id: string) =>
+        onMentionsChange?.(mentionedNotes.filter((item) => item.id !== id));
+    const handleToggleMentionedNote = (note: MentionedNoteItem) => {
+        if (mentionedNotes.some((item) => item.id === note.id))
+            handleRemoveMentionedNote(note.id);
+        else if (mentionedNotes.length < MAX_MENTIONED_NOTES)
+            onMentionsChange?.([...mentionedNotes, note]);
     };
 
     const hasFileTransfer = (e: React.DragEvent) =>
         Boolean(
             e.dataTransfer &&
-                (e.dataTransfer.types?.includes("Files") ||
-                    (e.dataTransfer.files && e.dataTransfer.files.length > 0)),
+            (e.dataTransfer.types?.includes("Files") ||
+                (e.dataTransfer.files && e.dataTransfer.files.length > 0)),
         );
 
     const handleDragEnter = (e: React.DragEvent) => {
@@ -430,6 +398,7 @@ export const SearcherComposer = memo(function SearcherComposer({
         e.preventDefault();
         preloadDocumentParser();
         for (const file of files) {
+            if (lastDraftKeyRef.current !== draftKey) break;
             try {
                 await aui.composer.addAttachment(file);
             } catch {
@@ -452,39 +421,41 @@ export const SearcherComposer = memo(function SearcherComposer({
         };
     }, [isDraggingFiles]);
 
-    const activeTools = TOOL_OPTIONS.filter((opt) => {
-        if (!toolsConfig[opt.key]) return false;
-        if (opt.key === "webSearch") return webSearchAvailable;
-        return supportsTools &&
-            (!opt.capability || capabilities?.tools[opt.capability] !== false);
-    });
-    const hasError = Boolean(attachmentError || mentionError);
+    const activeTools = TOOL_OPTIONS.filter((opt) => toolsConfig[opt.key]);
+    const hasError = Boolean(attachmentError);
 
-    const canFitInCompactSingleLine = useCallback((text: string): boolean | null => {
-        if (text.length === 0) return true;
-        if (text.includes("\n")) return false;
-        const compactWidth = compactContentWidthRef.current;
-        const el = textareaRef.current;
-        if (compactWidth === null || compactWidth <= 0 || !el) return null;
-        try {
-            if (!measureCanvasRef.current && typeof document !== "undefined") {
-                measureCanvasRef.current = document.createElement("canvas");
+    const canFitInCompactSingleLine = useCallback(
+        (text: string): boolean | null => {
+            if (text.length === 0) return true;
+            if (text.includes("\n")) return false;
+            const compactWidth = compactContentWidthRef.current;
+            const el = textareaRef.current;
+            if (compactWidth === null || compactWidth <= 0 || !el) return null;
+            try {
+                if (
+                    !measureCanvasRef.current &&
+                    typeof document !== "undefined"
+                ) {
+                    measureCanvasRef.current = document.createElement("canvas");
+                }
+                const ctx = measureCanvasRef.current?.getContext?.("2d");
+                if (!ctx) return null;
+                const style = globalThis.getComputedStyle?.(el);
+                const font =
+                    style?.font && style.font.trim().length > 0
+                        ? style.font
+                        : `${style?.fontWeight || "400"} ${
+                              style?.fontSize || "15px"
+                          } ${style?.fontFamily || "sans-serif"}`;
+                ctx.font = font;
+                const measuredWidth = ctx.measureText(text).width;
+                return measuredWidth <= Math.max(0, compactWidth - 16);
+            } catch {
+                return null;
             }
-            const ctx = measureCanvasRef.current?.getContext?.("2d");
-            if (!ctx) return null;
-            const style = globalThis.getComputedStyle?.(el);
-            const font = style?.font && style.font.trim().length > 0
-                ? style.font
-                : `${style?.fontWeight || "400"} ${
-                    style?.fontSize || "15px"
-                } ${style?.fontFamily || "sans-serif"}`;
-            ctx.font = font;
-            const measuredWidth = ctx.measureText(text).width;
-            return measuredWidth <= Math.max(0, compactWidth - 16);
-        } catch {
-            return null;
-        }
-    }, []);
+        },
+        [],
+    );
 
     const measureMultiline = useCallback(() => {
         if (layoutMode !== "adaptive") return;
@@ -496,12 +467,12 @@ export const SearcherComposer = memo(function SearcherComposer({
         const style = globalThis.getComputedStyle?.(el);
         const paddingX = style
             ? (parseFloat(style.paddingLeft) || 0) +
-                (parseFloat(style.paddingRight) || 0)
+              (parseFloat(style.paddingRight) || 0)
             : 12;
         const isSurfaceCompact =
-            el.closest(".ask-composer-surface")?.getAttribute(
-                "data-composer-compact",
-            ) === "true";
+            el
+                .closest(".ask-composer-surface")
+                ?.getAttribute("data-composer-compact") === "true";
         if (isSurfaceCompact && el.clientWidth > 0) {
             compactContentWidthRef.current = Math.max(
                 0,
@@ -515,7 +486,7 @@ export const SearcherComposer = memo(function SearcherComposer({
         const lineHeight = style ? parseFloat(style.lineHeight) || 24 : 24;
         const paddingY = style
             ? (parseFloat(style.paddingTop) || 0) +
-                (parseFloat(style.paddingBottom) || 0)
+              (parseFloat(style.paddingBottom) || 0)
             : 8;
         const minHeight = style ? parseFloat(style.minHeight) || 0 : 0;
         const singleLineHeight = lineHeight + paddingY;
@@ -526,7 +497,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                 wasMultiline: prev,
                 minHeight,
                 lineHeight,
-            })
+            }),
         );
     }, [layoutMode, composerText]);
 
@@ -537,7 +508,8 @@ export const SearcherComposer = memo(function SearcherComposer({
     useEffect(() => {
         const el = textareaRef.current;
         if (
-            layoutMode !== "adaptive" || !el ||
+            layoutMode !== "adaptive" ||
+            !el ||
             typeof ResizeObserver === "undefined"
         ) {
             return;
@@ -568,11 +540,12 @@ export const SearcherComposer = memo(function SearcherComposer({
                 text: composerText,
                 isMultiline,
                 isFocused,
-                fitsCompactSingleLine: !isFocused && prev
-                    ? canFitInCompactSingleLine(composerText)
-                    : null,
+                fitsCompactSingleLine:
+                    !isFocused && prev
+                        ? canFitInCompactSingleLine(composerText)
+                        : null,
                 wasSticky: prev,
-            })
+            }),
         );
     }, [
         layoutMode,
@@ -596,31 +569,26 @@ export const SearcherComposer = memo(function SearcherComposer({
     const isCompact = layoutMode === "adaptive" && !isExpanded;
     const sendTooltip = hasPendingAttachments
         ? "文档解析中…"
-        : isResolvingMentions
-        ? "读取文档中…"
-        : "发送（Enter）";
+        : (sendLabel ?? "发送（Enter）");
     const sendTrigger = (
         <TooltipTrigger
             render={
                 <Button
-                    type={mentionedNotes.length > 0 || hasPendingAttachments
-                        ? "button"
-                        : undefined}
+                    type={
+                        hasPendingAttachments || sendDisabled
+                            ? "button"
+                            : undefined
+                    }
                     variant="default"
                     size="icon"
                     focusableWhenDisabled
-                    disabled={hasPendingAttachments
-                        ? true
-                        : mentionedNotes.length > 0
-                        ? isResolvingMentions || isComposerEmpty
-                        : undefined}
+                    disabled={
+                        hasPendingAttachments || sendDisabled || isComposerEmpty
+                    }
                     className="ask-composer__send-btn"
                     data-ask-action="send"
                     data-empty={isComposerEmpty ? "true" : undefined}
                     aria-label={sendTooltip}
-                    onClick={mentionedNotes.length > 0 && !hasPendingAttachments
-                        ? () => void handleSendWithMentions()
-                        : undefined}
                 />
             }
         >
@@ -657,15 +625,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
                 onSubmitCapture={(e) => {
-                    if (hasPendingAttachments) {
+                    if (hasPendingAttachments || sendDisabled) {
                         e.preventDefault();
                         e.stopPropagation();
-                        return;
-                    }
-                    if (mentionedNotes.length > 0) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        void handleSendWithMentions();
                     }
                 }}
             >
@@ -729,9 +691,10 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 type="button"
                                 className="ask-composer__note-chip-remove inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-pill)] border-0 bg-transparent p-0 text-inherit"
                                 aria-label={`移除引用文档：${note.displayTitle}`}
-                                disabled={isResolvingMentions}
+
                                 onClick={() =>
-                                    handleRemoveMentionedNote(note.id)}
+                                    handleRemoveMentionedNote(note.id)
+                                }
                             >
                                 <ChromeIcon
                                     name="close"
@@ -746,7 +709,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                 </div>
 
                 {/* User-Visible Attachment / Mention Error Banner */}
-                {(attachmentError || mentionError) && (
+                {attachmentError && (
                     <div
                         role="alert"
                         className="ask-composer__attachment-error mx-1 mb-1 flex items-center gap-2 rounded-[12px] py-1.5 pr-1.5 pl-3 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]"
@@ -759,7 +722,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                             aria-hidden="true"
                         />
                         <span className="ask-composer__attachment-error-msg min-w-0 flex-1 [overflow-wrap:anywhere]">
-                            {attachmentError || mentionError}
+                            {attachmentError}
                         </span>
                         <Button
                             type="button"
@@ -767,7 +730,6 @@ export const SearcherComposer = memo(function SearcherComposer({
                             size="icon"
                             onClick={() => {
                                 clearAttachmentError();
-                                setMentionError(null);
                             }}
                             className="ask-composer__attachment-error-close shrink-0 text-inherit"
                             aria-label="关闭错误提示"
@@ -793,7 +755,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                     aria-label="向 AI 提问"
                     onKeyDownCapture={(e) => {
                         if (
-                            (hasPendingAttachments || mentionedNotes.length > 0) &&
+                            (hasPendingAttachments || sendDisabled) &&
                             e.key === "Enter" &&
                             !e.shiftKey &&
                             !e.nativeEvent.isComposing &&
@@ -801,9 +763,6 @@ export const SearcherComposer = memo(function SearcherComposer({
                         ) {
                             e.preventDefault();
                             e.stopPropagation();
-                            if (!hasPendingAttachments) {
-                                void handleSendWithMentions();
-                            }
                         }
                     }}
                 />
@@ -822,10 +781,13 @@ export const SearcherComposer = memo(function SearcherComposer({
                                             size="icon"
                                             className="ask-composer__icon-btn"
                                             onClick={() =>
-                                                preloadDocumentParser()}
-                                            aria-label={supportsVision
-                                                ? "添加图片或文件"
-                                                : "添加文件"}
+                                                preloadDocumentParser()
+                                            }
+                                            aria-label={
+                                                supportsVision
+                                                    ? "添加图片或文件"
+                                                    : "添加文件"
+                                            }
                                         />
                                     }
                                 >
@@ -839,9 +801,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 </TooltipTrigger>
                             </ComposerPrimitive.AddAttachment>
                             <TooltipContent>
-                                {supportsVision
-                                    ? "添加图片或文件"
-                                    : "添加文件"}
+                                {supportsVision ? "添加图片或文件" : "添加文件"}
                             </TooltipContent>
                         </Tooltip>
 
@@ -849,7 +809,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                         <NoteMentionPicker
                             selectedNotes={mentionedNotes}
                             onToggleNote={handleToggleMentionedNote}
-                            disabled={isResolvingMentions}
+
                             popoverAnchor={composerAnchorEl}
                         />
 
@@ -866,20 +826,23 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                     size="icon"
                                                     className="ask-composer__icon-btn"
                                                     data-ask-action="settings"
-                                                    data-tools-active={activeTools
-                                                            .length > 0
-                                                        ? "true"
-                                                        : undefined}
-                                                    aria-label={activeTools
-                                                            .length > 0
-                                                        ? `更多设置（已启用：${
-                                                            activeTools.map((
-                                                                t,
-                                                            ) => t.label).join(
-                                                                "、",
-                                                            )
-                                                        }）`
-                                                        : "更多设置（推理、搜索与生成）"}
+                                                    data-tools-active={
+                                                        activeTools.length > 0
+                                                            ? "true"
+                                                            : undefined
+                                                    }
+                                                    aria-label={
+                                                        activeTools.length > 0
+                                                            ? `更多设置（已启用：${activeTools
+                                                                  .map(
+                                                                      (t) =>
+                                                                          t.label,
+                                                                  )
+                                                                  .join(
+                                                                      "、",
+                                                                  )}）`
+                                                            : "更多设置（推理、搜索与生成）"
+                                                    }
                                                 />
                                             }
                                         />
@@ -901,10 +864,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 </TooltipTrigger>
                                 <TooltipContent>
                                     {activeTools.length > 0
-                                        ? `更多设置 · 已启用：${
-                                            activeTools.map((t) => t.label)
-                                                .join("、")
-                                        }`
+                                        ? `更多设置 · 已启用：${activeTools
+                                              .map((t) => t.label)
+                                              .join("、")}`
                                         : "更多设置"}
                                 </TooltipContent>
                             </Tooltip>
@@ -915,9 +877,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 collisionPadding={12}
                                 anchor={composerAnchorEl ?? undefined}
                                 className="ask-composer__settings-panel flex flex-col gap-3 overflow-y-auto overscroll-contain"
-                                data-compact-composer={isCompact
-                                    ? "true"
-                                    : undefined}
+                                data-compact-composer={
+                                    isCompact ? "true" : undefined
+                                }
                                 aria-label="问答设置"
                             >
                                 <section className="ask-composer__tools-panel">
@@ -934,77 +896,84 @@ export const SearcherComposer = memo(function SearcherComposer({
                                     )}
                                     <div className="ask-composer__tool-options flex flex-col">
                                         {TOOL_OPTIONS.map((opt) => {
-                                            const isWebSearch = opt.key ===
-                                                "webSearch";
+                                            if (
+                                                opt.key === "images" &&
+                                                !toolsConfig.images &&
+                                                !can("images", "send")
+                                            )
+                                                return null;
+                                            const isWebSearch =
+                                                opt.key === "webSearch";
                                             const unconfigured = isWebSearch
                                                 ? !webSearchAvailable
                                                 : opt.capability !==
-                                                        undefined &&
-                                                    capabilities?.tools[
-                                                            opt.capability
-                                                        ] === false;
+                                                      undefined &&
+                                                  capabilities?.tools[
+                                                      opt.capability
+                                                  ] === false;
                                             const optionDisabled = isWebSearch
                                                 ? !webSearchAvailable
                                                 : !supportsTools ||
-                                                    unconfigured;
+                                                  unconfigured;
                                             const toolNote = isWebSearch
                                                 ? !webSearchAvailable
                                                     ? "未配置"
                                                     : null
                                                 : unconfigured
-                                                ? "未配置"
-                                                : null;
+                                                  ? "未配置"
+                                                  : null;
                                             return (
                                                 <div
                                                     key={opt.key}
                                                     className="ask-composer__tool-option flex min-h-[var(--control-height)] items-center justify-between gap-3"
                                                 >
-                                                    {opt.capability
-                                                        ? (
-                                                            <div className="ask-composer__tool-label flex min-w-0 flex-1 flex-col">
-                                                                <label
-                                                                    htmlFor={opt
-                                                                        .id}
-                                                                >
-                                                                    {opt.label}
-                                                                </label>
-                                                                {toolNote &&
-                                                                    (
-                                                                        <span className="ask-composer__tool-note text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
-                                                                            {toolNote}
-                                                                        </span>
-                                                                    )}
-                                                            </div>
-                                                        )
-                                                        : (
+                                                    {opt.capability ? (
+                                                        <div className="ask-composer__tool-label flex min-w-0 flex-1 flex-col">
                                                             <label
                                                                 htmlFor={opt.id}
-                                                                className="min-w-0 flex-1"
                                                             >
                                                                 {opt.label}
                                                             </label>
-                                                        )}
+                                                            {toolNote && (
+                                                                <span className="ask-composer__tool-note text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                                                                    {toolNote}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    ) : (
+                                                        <label
+                                                            htmlFor={opt.id}
+                                                            className="min-w-0 flex-1"
+                                                        >
+                                                            {opt.label}
+                                                        </label>
+                                                    )}
                                                     <Switch
                                                         id={opt.id}
                                                         data-ask-tool={opt.key}
                                                         aria-label={opt.label}
                                                         size="sm"
-                                                        disabled={optionDisabled}
-                                                        checked={!optionDisabled &&
+                                                        disabled={
+                                                            optionDisabled && !toolsConfig[opt.key]
+                                                        }
+                                                        checked={
                                                             Boolean(
                                                                 toolsConfig[
                                                                     opt.key
                                                                 ],
-                                                            )}
+                                                            )
+                                                        }
                                                         onCheckedChange={(
                                                             checked,
-                                                        ) => onChangeToolsConfig(
-                                                            {
-                                                                ...toolsConfig,
-                                                                [opt.key]:
-                                                                    checked,
-                                                            },
-                                                        )}
+                                                        ) =>
+                                                            onChangeToolsConfig(
+                                                                {
+                                                                    ...toolsConfig,
+                                                                    [opt.key]:
+                                                                        checked,
+                                                                },
+                                                            )
+                                                        }
                                                     />
                                                 </div>
                                             );
@@ -1015,29 +984,36 @@ export const SearcherComposer = memo(function SearcherComposer({
                                             className="ask-composer__tools-unavailable m-0 mb-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                             role="status"
                                         >
-                                            Gemini 原生联网与本地工具冲突，本次仅联网搜索
+                                            Gemini
+                                            原生联网不能与其他工具同时使用，请关闭其中一项。
                                         </p>
                                     )}
                                 </section>
 
                                 <ReasoningSelector
                                     className="ask-composer__popover-reasoning"
-                                    model={activeModel}
+                                    model={reasoning ?? undefined}
                                     value={generationConfig.reasoningEffort}
                                     onChange={(reasoningEffort) =>
                                         onChangeGenerationConfig({
                                             ...generationConfig,
                                             reasoningEffort,
-                                        })}
+                                        })
+                                    }
                                 />
                                 <GenerationSettings
                                     config={generationConfig}
                                     onChange={onChangeGenerationConfig}
                                     model={activeModel}
-                                    isReasoningStrict={activeModel
-                                        ?.isReasoningStrict}
-                                    onSaveDefault={onSaveDefaultGenerationConfig}
-                                    onResetDefault={onResetDefaultGenerationConfig}
+                                    isReasoningStrict={
+                                        activeModel?.isReasoningStrict
+                                    }
+                                    onSaveDefault={
+                                        onSaveDefaultGenerationConfig
+                                    }
+                                    onResetDefault={
+                                        onResetDefaultGenerationConfig
+                                    }
                                     isDefault={isDefaultGenerationConfig}
                                 />
                             </PopoverContent>
@@ -1058,7 +1034,8 @@ export const SearcherComposer = memo(function SearcherComposer({
                                             onChangeToolsConfig({
                                                 ...toolsConfig,
                                                 [tool.key]: false,
-                                            })}
+                                            })
+                                        }
                                     >
                                         <span>{tool.label}</span>
                                         <ChromeIcon
@@ -1092,11 +1069,10 @@ export const SearcherComposer = memo(function SearcherComposer({
                                     <span className="model-pill-label">
                                         {generationConfig.reasoningEffort
                                             ? (REASONING_EFFORT_LABELS[
-                                                generationConfig
-                                                    .reasoningEffort
-                                            ] ??
-                                                generationConfig
-                                                    .reasoningEffort)
+                                                  generationConfig
+                                                      .reasoningEffort
+                                              ] ??
+                                              generationConfig.reasoningEffort)
                                             : "默认"}
                                     </span>
                                     <ChromeIcon
@@ -1115,18 +1091,20 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 >
                                     <DropdownMenuRadioGroup
                                         aria-label="推理强度"
-                                        value={generationConfig
-                                            .reasoningEffort ?? "default"}
+                                        value={
+                                            generationConfig.reasoningEffort ??
+                                            "default"
+                                        }
                                         onValueChange={(next) =>
                                             onChangeGenerationConfig({
                                                 ...generationConfig,
                                                 reasoningEffort:
-                                                    availableReasoningLevels
-                                                        .find(
-                                                            (level) =>
-                                                                level === next,
-                                                        ),
-                                            })}
+                                                    availableReasoningLevels.find(
+                                                        (level) =>
+                                                            level === next,
+                                                    ),
+                                            })
+                                        }
                                     >
                                         <DropdownMenuRadioItem
                                             value="default"
@@ -1165,14 +1143,13 @@ export const SearcherComposer = memo(function SearcherComposer({
                         />
                         <ThreadPrimitive.If running={false}>
                             <Tooltip>
-                                {mentionedNotes.length > 0 ||
-                                        hasPendingAttachments
-                                    ? sendTrigger
-                                    : (
-                                        <ComposerPrimitive.Send asChild>
-                                            {sendTrigger}
-                                        </ComposerPrimitive.Send>
-                                    )}
+                                {sendDisabled || hasPendingAttachments ? (
+                                    sendTrigger
+                                ) : (
+                                    <ComposerPrimitive.Send asChild>
+                                        {sendTrigger}
+                                    </ComposerPrimitive.Send>
+                                )}
                                 <TooltipContent>{sendTooltip}</TooltipContent>
                             </Tooltip>
                         </ThreadPrimitive.If>
@@ -1205,6 +1182,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                     </div>
                 </div>
             </ComposerPrimitive.Root>
+            {extras}
             {previewableImages.length > 0 && (
                 <ImagePreviewDialog
                     open={previewInitialIndex >= 0}

@@ -33,22 +33,24 @@ function deltaToolCallLine(
     query: string,
     name = "web_search",
 ): string {
-    return `data: ${
-        JSON.stringify({
-            choices: [{
+    return `data: ${JSON.stringify({
+        choices: [
+            {
                 delta: {
-                    tool_calls: [{
-                        index: 0,
-                        id,
-                        function: {
-                            name,
-                            arguments: JSON.stringify({ query }),
+                    tool_calls: [
+                        {
+                            index: 0,
+                            id,
+                            function: {
+                                name,
+                                arguments: JSON.stringify({ query }),
+                            },
                         },
-                    }],
+                    ],
                 },
-            }],
-        })
-    }`;
+            },
+        ],
+    })}`;
 }
 
 async function runToolChatScenario(options: {
@@ -70,7 +72,9 @@ async function runToolChatScenario(options: {
         if (url.endsWith("/models")) {
             return Promise.resolve(
                 new Response(
-                    JSON.stringify({ data: [{ id: "deepseek-flash" }] }),
+                    JSON.stringify({
+                        data: [{ id: "deepseek-flash", supports_tools: true }],
+                    }),
                     { status: 200 },
                 ),
             );
@@ -79,11 +83,14 @@ async function runToolChatScenario(options: {
             return Promise.resolve(
                 new Response(
                     JSON.stringify({
-                        organic: [{
-                            title: "检索结果",
-                            link: "https://example.com/result",
-                            snippet: options.searchSnippet ?? "检索到的内容。",
-                        }],
+                        organic: [
+                            {
+                                title: "检索结果",
+                                link: "https://example.com/result",
+                                snippet:
+                                    options.searchSnippet ?? "检索到的内容。",
+                            },
+                        ],
                     }),
                     { status: 200 },
                 ),
@@ -136,14 +143,12 @@ async function runToolChatScenario(options: {
         let doneEvent: { assistantMessageId: string; status: string } | null =
             null;
 
-        for await (
-            const ev of service.streamChat(ADMIN_USER.id, {
-                providerId: provider.id,
-                modelId: model.modelId,
-                message: options.message,
-                tools: { webSearch: true },
-            })
-        ) {
+        for await (const ev of service.streamChat(ADMIN_USER.id, {
+            providerId: provider.id,
+            modelId: model.modelId,
+            message: options.message,
+            tools: { webSearch: true },
+        })) {
             if (ev.event === "meta") {
                 assistantMessageId = (ev.data as { assistantMessageId: string })
                     .assistantMessageId;
@@ -160,10 +165,11 @@ async function runToolChatScenario(options: {
         }
 
         const [saved] = await store.read((db) =>
-            db.select()
+            db
+                .select()
                 .from(aiMessages)
                 .where(eq(aiMessages.id, assistantMessageId))
-                .all()
+                .all(),
         );
 
         return {
@@ -210,7 +216,9 @@ test("tool-synthesis: RawToolMarkupStreamGuard suppresses split DSML tokens with
         guard2.push("前缀"),
         guard2.push("<｜"),
         guard2.push("｜DSML｜"),
-        guard2.push('｜ calls><｜｜DSML｜｜ invoke name="web_search"></｜｜DSML｜｜ calls>'),
+        guard2.push(
+            '｜ calls><｜｜DSML｜｜ invoke name="web_search"></｜｜DSML｜｜ calls>',
+        ),
         guard2.flush(),
     ].join("");
     assertEquals(guard2.suppressed, true);
@@ -323,8 +331,8 @@ test("AiChatStreamOrchestrator: tool-round opening text still runs forced synthe
     const round2Messages = result.chatRequests[1].messages as Array<
         Record<string, unknown>
     >;
-    const round1Assistant = round2Messages.find((m) =>
-        m.role === "assistant" && Array.isArray(m.tool_calls)
+    const round1Assistant = round2Messages.find(
+        (m) => m.role === "assistant" && Array.isArray(m.tool_calls),
     );
     assertEquals(round1Assistant?.content, openingText);
 

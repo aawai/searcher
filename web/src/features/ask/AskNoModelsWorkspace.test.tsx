@@ -39,7 +39,7 @@ test("AskNoModelsWorkspace: renders a single page h1 and an h2 empty state for s
 
     const h2Matches = html.match(/<h2\b[^>]*>.*?<\/h2>/g) ?? [];
     assertEquals(h2Matches.length, 1);
-    assertEquals(h2Matches[0]?.includes("暂无可用模型"), true);
+    assertEquals(h2Matches[0]?.includes("对话模型"), true);
 
     assertEquals(
         html.includes("请添加服务商，或联系管理员。"),

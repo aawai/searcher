@@ -158,7 +158,7 @@ export function SessionsSection({
     const handleConfirmLogoutCurrent = async () => {
         setLogoutCurrentPending(true);
         try {
-            const loggedOut = await logout();
+            const loggedOut = await logout({ force: true });
             if (!mountedRef.current || !loggedOut || authSession.isCurrent()) {
                 return;
             }
@@ -336,6 +336,7 @@ export function SessionsSection({
                 open={logoutCurrentOpen}
                 pending={logoutCurrentPending}
                 title="退出当前设备"
+                description="退出将清除本机未发送的 AI 草稿。文档草稿将保留在本浏览器。"
                 pendingLabel="退出中…"
                 onCancel={() => setLogoutCurrentOpen(false)}
                 onConfirm={handleConfirmLogoutCurrent}

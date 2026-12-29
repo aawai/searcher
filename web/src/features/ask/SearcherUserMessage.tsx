@@ -1,3 +1,4 @@
+import { MessageActions } from "./AnswerActions.tsx";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
     ActionBarPrimitive,
@@ -15,16 +16,12 @@ import {
     Copy,
     FileText,
     Pencil,
-    X,
 } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import { Textarea } from "../../components/ui/textarea.tsx";
 import type { AiMessageDto } from "./types.ts";
-import {
-    buildReferencedNotesMessage,
-    type ParsedReferencedNote,
-    parseReferencedNotesMessage,
-} from "./referenced-notes.ts";
+import { parseReferencedNotesMessage } from "@shared/ai/referenced-notes.ts";
+import { visibleMessageText } from "@shared/ai/projection.ts";
 import {
     ImagePreviewDialog,
     type ImagePreviewItem,
@@ -89,28 +86,20 @@ export function AskBranchPager({
 }
 
 function UserMessageEditComposer({
-    initialNotes,
     initialText,
+    legacy,
 }: {
-    initialNotes: readonly ParsedReferencedNote[];
     initialText: string;
+    legacy: boolean;
 }) {
     const aui = useAui();
-    const [editNotes, setEditNotes] = useState<ParsedReferencedNote[]>(() => [
-        ...initialNotes,
-    ]);
     const [editText, setEditText] = useState(initialText);
-
-    const canSubmit = editText.trim().length > 0 || editNotes.length > 0;
-
+    const canSubmit = editText.trim().length > 0;
     const handleSaveAndSend = () => {
         if (!canSubmit) return;
-        const payload = buildReferencedNotesMessage(editNotes, editText);
-        if (!payload) return;
-        aui.composer.setText(payload);
+        aui.composer.setText(editText.trim());
         aui.composer.send();
     };
-
     return (
         <form
             className="ask-user-edit-wrap flex w-full min-w-0 flex-col gap-2"
@@ -119,52 +108,12 @@ function UserMessageEditComposer({
                 handleSaveAndSend();
             }}
         >
-            {editNotes.length > 0 && (
-                <div
-                    className="ask-user-edit-notes inline-flex min-w-0 flex-wrap items-center gap-1"
-                    aria-label="编辑时保留的引用文档"
-                >
-                    {editNotes.map((note) => (
-                        <span
-                            key={note.id}
-                            className="ask-user-ref-chip ask-user-ref-chip--editable inline-flex min-h-[var(--control-compact-height)] max-w-[220px] items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--border)] bg-[var(--surface)] pr-[3px] pl-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--foreground)]"
-                        >
-                            <ChromeIcon
-                                name="file-text"
-                                fallback={FileText}
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span className="ask-user-ref-chip__title min-w-0 truncate">
-                                {note.title}
-                            </span>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="ask-user-ref-chip__remove h-5 min-h-5 w-5 min-w-5 shrink-0 rounded-[var(--radius-pill)] text-[var(--muted)]"
-                                aria-label={`移除引用文档：${note.title}`}
-                                onClick={() =>
-                                    setEditNotes((prev) =>
-                                        prev.filter((item) =>
-                                            item.id !== note.id
-                                        )
-                                    )}
-                            >
-                                <ChromeIcon
-                                    name="close"
-                                    fallback={X}
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                            </Button>
-                        </span>
-                    ))}
-                </div>
+            {legacy && (
+                <p className="ask-scope-hint">
+                    {!initialText && "无法提取原问题，请重新输入。"}
+                    旧引用仍保留在原消息。重新发送只带问题，如需引用请重新选择文档。
+                </p>
             )}
-
             <Textarea
                 aria-label="编辑提问内容"
                 placeholder="输入问题…"
@@ -216,8 +165,9 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
         if (typeof content === "string") return content;
         if (Array.isArray(content)) {
             return content
-                .filter((c: { type: string; text?: string }) =>
-                    c.type === "text" && typeof c.text === "string"
+                .filter(
+                    (c: { type: string; text?: string }) =>
+                        c.type === "text" && typeof c.text === "string",
                 )
                 .map((c: { text: string }) => c.text)
                 .join("\n");
@@ -230,6 +180,12 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
     const CopyIcon = copied ? Check : Copy;
 
     const messageText = rawMessage?.content ?? contentText;
+    const projected = useMemo(
+        () => editing
+            ? visibleMessageText(rawMessage ?? { role: "user", content: messageText })
+            : messageText,
+        [editing, messageText, rawMessage],
+    );
     const parsed = useMemo(
         () => parseReferencedNotesMessage(messageText),
         [messageText],
@@ -292,14 +248,15 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
     );
 
     const isCollapsed = !editing && isPromptOverflowing && !promptExpanded;
-    const showTextBlock = !parsed.hasReferencedNotes ||
-        parsed.userText.trim().length > 0;
+    const showTextBlock =
+        !parsed.hasReferencedNotes || parsed.userText.trim().length > 0;
     const showBubble = editing || attachmentParts.length > 0 || showTextBlock;
 
     return (
         <MessagePrimitive.Root
             className="ask-user-msg-container relative mx-auto flex w-full flex-col items-end"
             data-message-id={rawMessage?.id}
+            data-excluded={rawMessage?.excluded || undefined}
             aria-label="用户提问"
         >
             {/* Collapsible referenced notes chips right-aligned above the bubble in read mode */}
@@ -388,9 +345,8 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                             {attachmentParts.map((part) => {
                                 if (part.type !== "attachment") return null;
                                 const src = part.data || part.url;
-                                const isImg = part.mimeType.startsWith(
-                                    "image/",
-                                );
+                                const isImg =
+                                    part.mimeType.startsWith("image/");
                                 if (isImg && src) {
                                     const imageIdx = imageAttachments.findIndex(
                                         (item) => item.id === part.id,
@@ -406,7 +362,8 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                                                     imageIdx >= 0
                                                         ? imageIdx
                                                         : 0,
-                                                )}
+                                                )
+                                            }
                                         >
                                             <img
                                                 src={src}
@@ -442,14 +399,13 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                         </div>
                     )}
 
-                    {editing
-                        ? (
-                            <UserMessageEditComposer
-                                initialNotes={parsed.notes}
-                                initialText={parsed.userText}
-                            />
-                        )
-                        : showTextBlock && (
+                    {editing ? (
+                        <UserMessageEditComposer
+                            legacy={projected !== messageText}
+                            initialText={projected}
+                        />
+                    ) : (
+                        showTextBlock && (
                             <>
                                 <div
                                     ref={textRef}
@@ -458,9 +414,11 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                                     }`}
                                 >
                                     <div className="ask-user-text text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-normal [overflow-wrap:anywhere] whitespace-pre-wrap select-text">
-                                        {parsed.hasReferencedNotes
-                                            ? parsed.userText
-                                            : <MessagePrimitive.Content />}
+                                        {parsed.hasReferencedNotes ? (
+                                            parsed.userText
+                                        ) : (
+                                            <MessagePrimitive.Content />
+                                        )}
                                     </div>
                                 </div>
                                 {isPromptOverflowing && (
@@ -472,16 +430,18 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                                             className="ask-user-expand-btn -ml-2 min-h-[var(--control-compact-height)] px-2 text-[length:var(--font-metadata-size)] font-medium text-[var(--muted)]"
                                             aria-expanded={promptExpanded}
                                             onClick={() =>
-                                                setPromptExpanded((prev) =>
-                                                    !prev
-                                                )}
+                                                setPromptExpanded(
+                                                    (prev) => !prev,
+                                                )
+                                            }
                                         >
                                             {promptExpanded ? "收起" : "展开"}
                                         </Button>
                                     </div>
                                 )}
                             </>
-                        )}
+                        )
+                    )}
                 </div>
             )}
 
@@ -528,6 +488,9 @@ export const SearcherUserMessage = memo(function SearcherUserMessage() {
                                 />
                             </Button>
                         </ActionBarPrimitive.Edit>
+                    )}
+                    {rawMessage && !editing && (
+                        <MessageActions message={rawMessage} />
                     )}
                 </ActionBarPrimitive.Root>
             </div>

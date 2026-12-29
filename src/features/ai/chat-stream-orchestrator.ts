@@ -1,84 +1,87 @@
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
-import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
-import {
-    aiBlobs,
-    aiConversations,
-    aiMessages,
-    aiModels,
-    aiProviders,
-} from "../../db/ai-schema.ts";
+import type { DatabaseStore } from "../../db/database.ts";
 import {
     type AiBlobStore,
     encodeBytesToBase64,
 } from "../../internal/storage/binary-asset-store.ts";
+import {
+    prepareChat,
+    roundTokens,
+    backgroundMessage,
+    reauthorizeChat,
+    checkChatReferences,
+    type PreparedChat,
+    type ChatTarget,
+} from "./chat-plan.ts";
+import {
+    openChat,
+    stageTurn,
+    commitTurn,
+    committedResult,
+    retainsAssistant,
+    checkTaskAnswer,
+    type TerminalData,
+} from "./chat-persistence.ts";
+import { readAiAsset, collectAiAssets } from "./asset-service.ts";
+import { publishAiChange } from "./ai-events.ts";
+import { imageProposalPart } from "./image-proposal.ts";
+import { verifyEvidence } from "./evidence.ts";
+import { analyzeBatches } from "./full-analysis.ts";
+import { markMemoriesUsed } from "./space-service.ts";
+import type { TaskCompletion, TaskContext } from "./task-executor.ts";
+import { projectMessage } from "@shared/ai/projection.ts";
+export type { PreparedChat } from "./chat-plan.ts";
+
 import { decryptApiKey } from "./crypto.ts";
 import {
-    type OpenAIChatMessage,
     type StreamEvent,
+    isProviderRejection,
+    outputIncomplete,
     streamOpenAIChat,
 } from "./client.ts";
 import { streamOpenAIResponses } from "./responses-client.ts";
 import { streamGeminiSearch } from "./gemini-search-client.ts";
 import type { AiStreamDonePayload } from "@shared/contracts.ts";
+import { defaultAiBlobStore } from "./attachments.ts";
 import {
-    buildProviderGenerationParams,
-    resolveEffectiveGenerationConfig,
-} from "./reasoning.ts";
-import {
-    isStrictReasoningModel,
-    type NativeWebSearchMode,
-    parseModelMetadata,
-    resolveEffectiveCapabilityFromMetadata,
-    resolveNativeWebSearchModeFromMetadata,
-    resolveReasoningTransportFromMetadata,
-} from "./model-capabilities.ts";
-import {
-    defaultAiBlobStore,
-    processAndStoreAttachments,
-    validateAttachments,
-} from "./attachments.ts";
-import {
-    buildToolDefinitions,
     executeToolCall,
     resolveCanonicalToolName,
 } from "./tools.ts";
-import type {
-    ChatStreamRequest,
-    MessageContentPart,
-    ToolsConfig,
-} from "./types.ts";
+import type { ChatStreamRequest, MessageContentPart } from "./types.ts";
 import type { ActiveStreamTracker } from "./active-stream-tracker.ts";
 import type { AiProviderService } from "./provider-service.ts";
-import type { AiConversationService } from "./conversation-service.ts";
-import {
-    type AiTemporaryLeaseService,
-    TEMP_LEASE_TTL_MS,
-} from "./temporary-lease-service.ts";
+import { type AiTemporaryLeaseService } from "./temporary-lease-service.ts";
 import type { AiWebSearchService } from "./web-search/service.ts";
-import type { WebSearchCapabilitiesSummary } from "./web-search/types.ts";
 import {
     buildFinalSynthesisMessages,
     type CollectedToolEvidence,
     RawToolMarkupStreamGuard,
-    stripRawToolMarkup,
 } from "./tool-synthesis.ts";
 import { AiServiceError } from "./errors.ts";
 
+interface ChatStreamOptions {
+    attachmentsValidated?: boolean;
+    prepared?: PreparedChat;
+    task?: TaskContext;
+    live?: boolean;
+    finish?: (completion: TaskCompletion) => void;
+    step?: (value: string) => Promise<void>;
+}
+
 export type ChatStreamEvent =
     | {
-        event:
-            | "meta"
-            | "token"
-            | "tool-call"
-            | "tool-result"
-            | "sources"
-            | "error";
-        data: unknown;
-    }
+          event:
+              | "meta"
+              | "token"
+              | "tool-call"
+              | "tool-result"
+              | "sources"
+              | "error";
+          data: unknown;
+      }
     | {
-        event: "done";
-        data: AiStreamDonePayload;
-    };
+          event: "done";
+          data: AiStreamDonePayload;
+      };
 
 export interface AiChatStreamOrchestratorDeps {
     store: DatabaseStore;
@@ -87,17 +90,20 @@ export interface AiChatStreamOrchestratorDeps {
     fetchFn: typeof fetch;
     activeStreams: ActiveStreamTracker;
     providers: AiProviderService;
-    conversations: AiConversationService;
     temporaryLeases: AiTemporaryLeaseService;
     webSearch: AiWebSearchService;
     getAiBlobs?: () => AiBlobStore;
 }
 
-type ActiveWebSearchChannel =
-    | "none"
-    | "external"
-    | "openai_responses"
-    | "gemini_native";
+export const publicWebRecipient = {
+    providerId: "public-web",
+    modelId: "fetch-webpage",
+};
+
+export function chatSearchRecipient(search: PreparedChat["search"]) {
+    if (search.channel !== "external" || !search.recipient) return undefined;
+    return { providerId: "search:" + search.recipient, modelId: "web-search" };
+}
 
 export class AiChatStreamOrchestrator {
     readonly #store: DatabaseStore;
@@ -106,7 +112,6 @@ export class AiChatStreamOrchestrator {
     readonly #fetchFn: typeof fetch;
     readonly #activeStreams: ActiveStreamTracker;
     readonly #providers: AiProviderService;
-    readonly #conversations: AiConversationService;
     readonly #temporaryLeases: AiTemporaryLeaseService;
     readonly #webSearch: AiWebSearchService;
     readonly #getAiBlobs: () => AiBlobStore;
@@ -118,7 +123,6 @@ export class AiChatStreamOrchestrator {
         this.#fetchFn = deps.fetchFn;
         this.#activeStreams = deps.activeStreams;
         this.#providers = deps.providers;
-        this.#conversations = deps.conversations;
         this.#temporaryLeases = deps.temporaryLeases;
         this.#webSearch = deps.webSearch;
         const fallbackStore = deps.getAiBlobs
@@ -127,550 +131,164 @@ export class AiChatStreamOrchestrator {
         this.#getAiBlobs = deps.getAiBlobs ?? (() => fallbackStore!);
     }
 
-    #resolveWebSearchChannel(
-        model: typeof aiModels.$inferSelect,
-        requestTools: ToolsConfig | undefined,
-        externalSummary: WebSearchCapabilitiesSummary,
-        nativeMode: NativeWebSearchMode,
-    ): ActiveWebSearchChannel {
-        if (!requestTools?.webSearch) return "none";
-
-        const canUseExternal = model.supportsTools &&
-            externalSummary.externalConfigured;
-        const canUseNative = nativeMode !== "disabled";
-        const hasLocalTools = Boolean(
-            requestTools.documents || requestTools.apps,
-        );
-
-        // Gemini native grounding cannot safely mix custom functionDeclarations
-        // in the same request; prefer external search when available.
-        if (
-            nativeMode === "gemini_native" &&
-            hasLocalTools &&
-            canUseExternal
-        ) {
-            return "external";
-        }
-        if (
-            canUseNative &&
-            (!canUseExternal || externalSummary.preferNative)
-        ) {
-            return nativeMode;
-        }
-        if (canUseExternal) {
-            return "external";
-        }
-        return "none";
-    }
-
-    async #buildLlmMessages(params: {
-        userId: string;
-        systemInstruction?: string;
-        branchChain: typeof aiMessages.$inferSelect[];
-        model: typeof aiModels.$inferSelect;
-        request: ChatStreamRequest;
-        hasImages: boolean;
-        attachmentParts: Awaited<ReturnType<typeof processAndStoreAttachments>>;
-    }): Promise<OpenAIChatMessage[]> {
-        const {
-            userId,
-            systemInstruction,
-            branchChain,
-            model,
-            request,
-            hasImages,
-            attachmentParts,
-        } = params;
-        const llmMessages: OpenAIChatMessage[] = [];
-        if (systemInstruction) {
-            llmMessages.push({
-                role: "system",
-                content: systemInstruction,
-            });
-        }
-
-        // Pre-parse user message parts once and batch-fetch all distinct historical image blobs.
-        const parsedPartsByMsgId = new Map<string, unknown[]>();
-        const blobIdSet = new Set<string>();
-        for (const m of branchChain) {
-            if (m.role === "user" && m.partsJson) {
-                try {
-                    const parts = JSON.parse(m.partsJson);
-                    if (Array.isArray(parts)) {
-                        parsedPartsByMsgId.set(m.id, parts);
-                        if (model.supportsVision) {
-                            for (const p of parts) {
-                                if (
-                                    p &&
-                                    typeof p === "object" &&
-                                    p.type === "attachment" &&
-                                    p.mimeType?.startsWith("image/") &&
-                                    typeof p.id === "string" &&
-                                    p.id.length > 0
-                                ) {
-                                    blobIdSet.add(p.id);
-                                }
-                            }
-                        }
-                    }
-                } catch {
-                    // fallback to plain content below
-                }
-            }
-        }
-
-        const blobMap = new Map<string, string>();
-        if (blobIdSet.size > 0) {
-            const blobIds = Array.from(blobIdSet);
-            const rows = await this.#store.read(async (db) => {
-                return await db
-                    .select({
-                        id: aiBlobs.id,
-                        mimeType: aiBlobs.mimeType,
-                        storageRef: aiBlobs.storageRef,
-                        data: aiBlobs.data,
-                    })
-                    .from(aiBlobs)
-                    .where(
-                        and(
-                            inArray(aiBlobs.id, blobIds),
-                            eq(aiBlobs.userId, userId),
-                        ),
-                    )
-                    .all();
-            });
-            const blobStore = this.#getAiBlobs();
-            for (const row of rows) {
-                if (row.storageRef) {
-                    const bytes = await blobStore.readBytes(row.storageRef);
-                    if (bytes) {
-                        blobMap.set(
-                            row.id,
-                            `data:${row.mimeType};base64,${
-                                encodeBytesToBase64(bytes)
-                            }`,
-                        );
-                    }
-                } else if (row.data) {
-                    blobMap.set(row.id, row.data);
-                }
-            }
-        }
-
-        for (const m of branchChain) {
-            const parts = parsedPartsByMsgId.get(m.id);
-            if (parts) {
-                const blocks: Array<
-                    | { type: "text"; text: string }
-                    | {
-                        type: "image_url";
-                        image_url: { url: string };
-                    }
-                > = [];
-                for (const rawPart of parts) {
-                    const p = rawPart as {
-                        type?: string;
-                        id?: string;
-                        name?: string;
-                        mimeType?: string;
-                        data?: string;
-                        text?: string;
-                    };
-                    if (
-                        p.type === "attachment" &&
-                        p.mimeType?.startsWith("image/")
-                    ) {
-                        if (model.supportsVision) {
-                            const data = p.id ? blobMap.get(p.id) : undefined;
-                            if (data) {
-                                blocks.push({
-                                    type: "image_url",
-                                    image_url: { url: data },
-                                });
-                            }
-                        } else {
-                            blocks.push({
-                                type: "text",
-                                text: `[Attached image: ${p.name}]`,
-                            });
-                        }
-                    } else if (p.type === "attachment" && p.data) {
-                        blocks.push({
-                            type: "text",
-                            text: `[Attached file: ${p.name}]\n${p.data}\n`,
-                        });
-                    } else if (p.type === "text" && p.text) {
-                        blocks.push({ type: "text", text: p.text });
-                    }
-                }
-                if (blocks.length > 0) {
-                    llmMessages.push({
-                        role: "user",
-                        content: blocks,
-                    });
-                    continue;
-                }
-            }
-            const sanitizedContent = m.role === "assistant"
-                ? stripRawToolMarkup(m.content)
-                : m.content;
-            if (m.role === "assistant" && !sanitizedContent) {
-                continue;
-            }
-            llmMessages.push({
-                role: m.role as "system" | "user" | "assistant",
-                content: sanitizedContent,
-            });
-        }
-
-        if (!request.regenerateMessageId) {
-            if (model.supportsVision && hasImages) {
-                const blocks: Array<
-                    | { type: "text"; text: string }
-                    | { type: "image_url"; image_url: { url: string } }
-                > = [];
-                for (const att of attachmentParts) {
-                    if (att.mimeType.startsWith("image/") && att.data) {
-                        blocks.push({
-                            type: "image_url",
-                            image_url: { url: att.data },
-                        });
-                    } else if (att.data) {
-                        blocks.push({
-                            type: "text",
-                            text: `[Attached file: ${att.name}]\n${att.data}\n`,
-                        });
-                    }
-                }
-                if (request.message) {
-                    blocks.push({ type: "text", text: request.message });
-                }
-                llmMessages.push({ role: "user", content: blocks });
-            } else {
-                let userText = request.message;
-                const textAtts = attachmentParts.filter((a) =>
-                    !a.mimeType.startsWith("image/") && a.data
+    async #loadHistoryImages(userId: string, plan: PreparedChat) {
+        for (const [id, image] of plan.historyImages) {
+            const asset = await readAiAsset(
+                this.#store,
+                this.#getAiBlobs(),
+                userId,
+                id,
+                { kind: "conversation", id: plan.branch!.id },
+            );
+            if (!asset)
+                throw new AiServiceError(
+                    "历史图片不可用，请排除图片或重新选择。",
+                    409,
                 );
-                if (textAtts.length > 0) {
-                    const prefix = textAtts.map((a) =>
-                        `[Attached file: ${a.name}]\n${a.data}\n`
-                    ).join("\n");
-                    userText = `${prefix}\n${userText}`;
-                }
-                llmMessages.push({ role: "user", content: userText });
-            }
+            image.url = "data:" + asset.mimeType + ";base64," + encodeBytesToBase64(asset.bytes);
         }
-
-        return llmMessages;
     }
 
+    prepare(
+        userId: string,
+        request: ChatStreamRequest,
+        preview = false,
+        recoveredTaskId?: string,
+    ) {
+        return prepareChat(
+            {
+                store: this.#store,
+                providers: this.#providers,
+                webSearch: this.#webSearch,
+                now: this.#now,
+            },
+            userId,
+            request,
+            { preview, recoveredTaskId },
+        );
+    }
+    reauthorize(userId: string, plan: PreparedChat) {
+        return reauthorizeChat(
+            {
+                store: this.#store,
+                providers: this.#providers,
+                webSearch: this.#webSearch,
+                now: this.#now,
+            },
+            userId,
+            plan,
+        );
+    }
+    checkReadable(userId: string, request: ChatStreamRequest) {
+        return this.#store.nativeTransaction((db) =>
+            checkChatReferences(db, userId, request, this.#now()),
+        );
+    }
+    committedResult(
+        userId: string,
+        conversationId: string,
+        id: string,
+        taskId: string,
+    ) {
+        return this.#store.nativeTransaction((db) => {
+            checkTaskAnswer(db, userId, taskId, this.#now);
+            return committedResult(db, userId, conversationId, id, taskId);
+        });
+    }
     async *streamChat(
         userId: string,
         request: ChatStreamRequest,
         signal?: AbortSignal,
-        resolvedTarget?: {
-            provider: typeof aiProviders.$inferSelect;
-            model: typeof aiModels.$inferSelect;
-        },
-        options?: { attachmentsValidated?: boolean },
+        resolvedTarget?: ChatTarget,
+        options?: ChatStreamOptions,
     ): AsyncGenerator<ChatStreamEvent, void, unknown> {
-        // 0. Preliminary validation (zero mutations on 4xx)
         if (
             !request.regenerateMessageId &&
             !request.message &&
-            (!request.attachments || request.attachments.length === 0)
-        ) {
-            throw new AiServiceError("消息内容不能为空", 400);
-        }
-
-        if (
-            !options?.attachmentsValidated &&
-            request.attachments &&
-            request.attachments.length > 0
-        ) {
-            validateAttachments(request.attachments);
-        }
-
-        // 1. Resolve Target Provider & Model (reuse pre-validated result when provided)
-        const { provider, model } = resolvedTarget ??
-            await this.#providers.resolveTargetModel(
+            !request.attachments?.length
+        )
+            throw new AiServiceError("消息内容不能为空");
+        const plan =
+            options?.prepared ??
+            (await prepareChat(
+                {
+                    store: this.#store,
+                    providers: this.#providers,
+                    webSearch: this.#webSearch,
+                    now: this.#now,
+                },
                 userId,
-                request.providerId,
-                request.modelId,
-            );
-
-        // Check image capability: non-vision models reject images before mutations
-        const hasImages = Boolean(
-            request.attachments &&
-                request.attachments.some((a) =>
-                    a.type === "image" ||
-                    a.mimeType.toLowerCase().startsWith("image/")
-                ),
-        );
-        if (hasImages && !model.supportsVision) {
-            throw new AiServiceError("当前模型不支持识别图片", 400);
+                request,
+                {
+                    target: resolvedTarget,
+                    validated: options?.attachmentsValidated,
+                },
+            ));
+        const events = this.#generate(userId, plan, signal, options);
+        if (options?.task && !options.live) {
+            // Durable readers go through the transactionally guarded task snapshot.
+            yield* events;
+            return;
         }
-
-        // Load user defaults from preferences
-        const userDefaults = await this.#providers.loadUserAiDefaults(userId);
-
-        const metadata = parseModelMetadata(model.metadataJson);
-        const capability = resolveEffectiveCapabilityFromMetadata(
-            metadata,
-            model.modelId,
-        );
-        const transport = resolveReasoningTransportFromMetadata(metadata);
-        const nativeWebSearchMode = resolveNativeWebSearchModeFromMetadata(
-            metadata,
-        );
-        const isReasoningStrict = isStrictReasoningModel(
-            model.modelId,
-            metadata,
-        );
-
-        // Resolve generation params with strict precedence: request -> per-model user default -> global default -> model default
-        const resolvedConfig = resolveEffectiveGenerationConfig({
-            requestConfig: {
-                reasoningEffort: request.reasoningEffort,
-                temperature: request.temperature,
-                topP: request.topP,
-                maxTokens: request.maxTokens,
-            },
-            userDefaults,
-            modelId: model.modelId,
-            modelDbId: model.id,
-            capability,
-            transport,
-            isReasoningStrict,
-        });
-
-        // Build generation params before any DB mutation (throws 400 if strict reasoning receives temp/topP)
-        const generationParams = buildProviderGenerationParams(
-            resolvedConfig,
-            capability,
-            transport,
-            { isReasoningStrict },
-        );
-
-        const now = this.#now();
-        const existingConvId = request.conversationId;
-        let convId: string;
-        const historyEnabled = request.historyEnabled ?? true;
-        let systemInstruction = request.systemInstruction;
-        let title = "新对话";
-
-        let userMsgParentId: string | null = null;
-        let variantGroupId: string | null = null;
-        let branchStartParentId: string | null = null;
-        const branchChain: typeof aiMessages.$inferSelect[] = [];
-        let registered = false;
-        let createdNewConv = false;
-        let metaYielded = false;
-        let temporaryLease: { id: string; expiresAt: number } | undefined;
-        let pendingAssistantId: string | undefined;
-
-        try {
-            // 2. Validate conversation & targets BEFORE blob storage or any DB mutations
-            if (existingConvId) {
-                convId = existingConvId;
-                const existing = await this.#store.run(async (db) => {
-                    const conv = await this.#conversations.requireConversation(
-                        db,
-                        userId,
-                        existingConvId,
-                    );
-                    this.#activeStreams.register(existingConvId);
-                    registered = true;
-                    return conv;
-                });
-                title = existing.title;
-                if (!systemInstruction && existing.systemInstruction) {
-                    systemInstruction = existing.systemInstruction;
-                }
-
-                const allMsgs = await this.#store.run(
-                    async (db: SearchDatabase) => {
-                        return await db
-                            .select()
-                            .from(aiMessages)
-                            .where(
-                                eq(aiMessages.conversationId, existingConvId),
-                            )
-                            .all();
-                    },
+        for await (const event of events) {
+            if (
+                event.event !== "error" &&
+                event.event !== "done" &&
+                event.event !== "meta"
+            ) {
+                await this.#store.nativeTransaction((db) =>
+                    plan.guard(db, false),
                 );
-                const msgMap = new Map(allMsgs.map((m) => [m.id, m]));
-
-                if (request.regenerateMessageId) {
-                    const targetMsg = msgMap.get(request.regenerateMessageId);
-                    if (!targetMsg || targetMsg.role !== "assistant") {
-                        throw new AiServiceError(
-                            "原回答不存在，无法重新生成",
-                            404,
-                        );
-                    }
-                    variantGroupId = targetMsg.variantGroupId ?? targetMsg.id;
-                    userMsgParentId = targetMsg.parentMessageId;
-                    branchStartParentId = targetMsg.parentMessageId;
-                } else if (request.editMessageId) {
-                    const editedMsg = msgMap.get(request.editMessageId);
-                    if (!editedMsg || editedMsg.role !== "user") {
-                        throw new AiServiceError("原消息不存在，无法编辑", 404);
-                    }
-                    userMsgParentId = editedMsg.parentMessageId;
-                    branchStartParentId = editedMsg.parentMessageId;
-                } else if (request.parentMessageId) {
-                    const parentMsg = msgMap.get(request.parentMessageId);
-                    if (!parentMsg) {
-                        throw new AiServiceError("关联的消息不存在", 404);
-                    }
-                    userMsgParentId = request.parentMessageId;
-                    branchStartParentId = request.parentMessageId;
-                } else {
-                    userMsgParentId = existing.activeLeafMessageId ?? null;
-                    branchStartParentId = existing.activeLeafMessageId ?? null;
-                }
-
-                let currId: string | null = branchStartParentId;
-                const visited = new Set<string>();
-                while (currId && !visited.has(currId)) {
-                    visited.add(currId);
-                    const m = msgMap.get(currId);
-                    if (!m) break;
-                    branchChain.unshift(m);
-                    currId = m.parentMessageId;
-                }
-            } else {
-                if (
-                    request.regenerateMessageId ||
-                    request.editMessageId ||
-                    request.parentMessageId
-                ) {
-                    throw new AiServiceError("请先指定所属对话", 400);
-                }
-                const newConvId = crypto.randomUUID();
-                convId = newConvId;
-                title = request.message.trim().slice(0, 30) || "新对话";
-                temporaryLease = historyEnabled ? undefined : {
-                    id: crypto.randomUUID(),
-                    expiresAt: now + TEMP_LEASE_TTL_MS,
-                };
-                await this.#store.nativeTransaction((native) => {
-                    native.prepare(`insert into ai_conversations
-                    (id, user_id, title, history_enabled, system_instruction, deleted_at, created_at, updated_at)
-                    values (?, ?, ?, ?, ?, null, ?, ?)`)
-                        .run(
-                            newConvId,
-                            userId,
-                            title,
-                            historyEnabled ? 1 : 0,
-                            systemInstruction ?? null,
-                            now,
-                            now,
-                        );
-                    if (temporaryLease) {
-                        native.prepare(`insert into ai_temporary_leases
-                        (id, conversation_id, user_id, expires_at, claimed, released)
-                        values (?, ?, ?, ?, 0, 0)`)
-                            .run(
-                                temporaryLease.id,
-                                newConvId,
-                                userId,
-                                temporaryLease.expiresAt,
-                            );
-                    }
-                    this.#activeStreams.register(newConvId);
-                    registered = true;
-                    createdNewConv = true;
-                });
             }
+            yield event;
+        }
+    }
 
-            // 3. Process and store attachments safely tied to conversation
-            const attachmentParts = await processAndStoreAttachments(
-                userId,
-                convId,
-                request.attachments,
-                this.#store,
-                { validated: true },
-                this.#getAiBlobs(),
-            );
-
-            // 4. Insert new user message if not regenerate
-            let userMsgId: string;
-            if (!request.regenerateMessageId) {
-                userMsgId = crypto.randomUUID();
-                const userParts: MessageContentPart[] = [];
-                if (request.message) {
-                    userParts.push({ type: "text", text: request.message });
-                }
-                for (const att of attachmentParts) {
-                    if (
-                        att.mimeType.toLowerCase().startsWith("image/") &&
-                        att.id &&
-                        att.url?.startsWith("/api/ai/blobs/")
-                    ) {
-                        userParts.push({
-                            type: "attachment",
-                            id: att.id,
-                            name: att.name,
-                            mimeType: att.mimeType,
-                            size: att.size,
-                            url: att.url,
-                        });
-                    } else {
-                        userParts.push(att);
-                    }
-                }
-
-                await this.#store.run(async (db: SearchDatabase) => {
-                    await db.insert(aiMessages).values({
-                        id: userMsgId,
-                        conversationId: convId!,
-                        parentMessageId: userMsgParentId,
-                        role: "user",
-                        content: request.message,
-                        partsJson: userParts.length > 0
-                            ? JSON.stringify(userParts)
-                            : null,
-                        providerId: null,
-                        modelId: null,
-                        status: "complete",
-                        variantGroupId: null,
-                        inputTokens: null,
-                        outputTokens: null,
-                        createdAt: now,
-                    }).run();
-                });
-            } else {
-                userMsgId = branchStartParentId ?? "";
-            }
-
-            // 5. Create Assistant message (status: "streaming")
-            const assistantMsgId = crypto.randomUUID();
-            const assistantParentId = !request.regenerateMessageId
-                ? userMsgId
-                : branchStartParentId;
-
-            await this.#store.run(async (db: SearchDatabase) => {
-                await db.insert(aiMessages).values({
-                    id: assistantMsgId,
-                    conversationId: convId!,
-                    parentMessageId: assistantParentId,
-                    role: "assistant",
-                    content: "",
-                    partsJson: null,
-                    providerId: provider.id,
-                    modelId: model.modelId,
-                    status: "streaming",
-                    variantGroupId,
-                    inputTokens: null,
-                    outputTokens: null,
-                    createdAt: this.#now(),
-                }).run();
+    async *#generate(
+        userId: string,
+        plan: PreparedChat,
+        signal?: AbortSignal,
+        options?: ChatStreamOptions,
+    ): AsyncGenerator<ChatStreamEvent, void, unknown> {
+        const { request } = plan;
+        const supportsTools = plan.required.includes("tools");
+        const task = options?.task;
+        const { provider, model } = plan.target;
+        const { variantGroupId } = plan;
+        const { generationParams } = plan;
+        const now = this.#now();
+        let convId: string | undefined;
+        let created = false;
+        let metaYielded = false;
+        let pendingAssistantId: string | undefined;
+        let registered = false;
+        try {
+            const opened = await this.#store.nativeTransaction((db) => {
+                plan.guard(db, true);
+                const result = openChat(db, userId, plan, now, task?.taskId);
+                this.#activeStreams.register(result.id);
+                registered = true;
+                return result;
             });
+            convId = opened.id;
+            created = opened.created;
+            // Newly staged questions are not other conversations, even before the first answer is committed.
+            plan.spaceOptions.omitConversationId = opened.id;
+            const turn = await stageTurn(
+                this.#store,
+                this.#getAiBlobs(),
+                plan,
+                userId,
+                opened.id,
+                now,
+                task?.taskId,
+            );
+            const {
+                assistantMessageId: assistantMsgId,
+                userMessageId: userMsgId,
+                before,
+            } = turn;
             pendingAssistantId = assistantMsgId;
-
-            // Emit meta event
             metaYielded = true;
             yield {
                 event: "meta",
@@ -679,54 +297,87 @@ export class AiChatStreamOrchestrator {
                     messageId: assistantMsgId,
                     userMessageId: userMsgId,
                     assistantMessageId: assistantMsgId,
-                    title,
+                    title: opened.title,
                     providerId: provider.id,
                     modelId: model.modelId,
-                    ...(temporaryLease ? { temporaryLease } : {}),
+                    branchRevision: before.branchRevision,
+                    revision: before.revision,
+                    activeLeafMessageId: before.activeLeafMessageId,
+                    taskId: task?.taskId,
+                    temporaryLease: opened.temporaryLease,
+                    verification: plan.manifest.verification,
                 },
             };
-
-            // 6. Prepare LLM message history with attachment replay
-            const llmMessages = await this.#buildLlmMessages({
-                userId,
-                systemInstruction,
-                branchChain,
-                model,
-                request,
-                hasImages,
-                attachmentParts,
-            });
-
-            const webSearchSummary = await this.#webSearch
-                .getCapabilitiesSummary();
-            const searchChannel = this.#resolveWebSearchChannel(
-                model,
-                request.tools,
-                webSearchSummary,
-                nativeWebSearchMode,
-            );
-            const effectiveToolDefs = searchChannel === "gemini_native"
-                ? []
-                : searchChannel === "openai_responses"
-                ? buildToolDefinitions(
-                    {
-                        documents: request.tools?.documents,
-                        apps: request.tools?.apps,
-                        webSearch: false,
-                    },
-                    model.supportsTools,
-                    false,
-                )
-                : buildToolDefinitions(
-                    request.tools,
-                    model.supportsTools,
-                    searchChannel === "external",
-                );
-            const externalSearchExecutor = searchChannel === "external"
-                ? (query: string, toolSignal?: AbortSignal) =>
-                    this.#webSearch.executeSearch(query, toolSignal)
+            await this.#loadHistoryImages(userId, plan);
+            const llmMessages = plan.messages.slice();
+            let remainingExternal = plan.externalCalls;
+            const searchChannel = plan.search.channel;
+            const effectiveToolDefs = plan.toolDefinitions;
+            // A search is settled only after its body is consumed. Transport failures
+            // must escape the tool's recoverable error path and stop further dispatch.
+            let ledgerFailure: unknown;
+            const meteredFetch = (
+                recipient: typeof publicWebRecipient,
+                onAccepted?: (attempt: string) => void,
+            ): typeof fetch => {
+                if (!task)
+                    return async (input, init) => {
+                        await this.#store.nativeTransaction((db) =>
+                            plan.guard(db, false),
+                        );
+                        return this.#fetchFn(input, init);
+                    };
+                return async (input, init) => {
+                    init?.signal?.throwIfAborted();
+                    if (plan.evidence.batches.length && remainingExternal-- <= 0)
+                        throw new AiServiceError("本次联网调用已达确认上限。", 409);
+                    try {
+                        const attempt = await task.reserve(recipient);
+                        init?.signal?.throwIfAborted();
+                        await task.dispatch(attempt);
+                        const response = await this.#fetchFn(input, init);
+                        if (
+                            response.status === 202 ||
+                            response.status === 408 ||
+                            response.status >= 500
+                        ) {
+                            await response.body?.cancel();
+                            throw new AiServiceError(
+                                "联网请求结果未知，请核对用量。",
+                                502,
+                            );
+                        }
+                        if (response.ok && onAccepted) onAccepted(attempt);
+                        else await task.settle(attempt, {});
+                        return response;
+                    } catch (error) {
+                        ledgerFailure = error;
+                        throw error;
+                    }
+                };
+            };
+            const recipient = chatSearchRecipient(plan.search);
+            const webpageFetch = recipient && meteredFetch(publicWebRecipient);
+            const externalSearchExecutor = recipient
+                ? async (query: string, toolSignal?: AbortSignal) => {
+                      let pending: string | undefined;
+                      try {
+                          const result = await this.#webSearch.executeSearch(
+                              query,
+                              toolSignal,
+                              plan.search.configuration,
+                              meteredFetch(recipient, (id) => {
+                                  pending = id;
+                              }),
+                          );
+                          if (pending) await task!.settle(pending, {});
+                          return result;
+                      } catch (error) {
+                          if (pending) ledgerFailure = error;
+                          throw error;
+                      }
+                  }
                 : undefined;
-
             // 7. Stream and multi-round tool loop
             const apiKey = await decryptApiKey(
                 provider.encryptedApiKey,
@@ -734,16 +385,14 @@ export class AiChatStreamOrchestrator {
             );
 
             let fullContent = "";
+            let failure: string | undefined;
             let finalStatus: "complete" | "interrupted" | "failed" = "complete";
             let completedNormally = false;
             let donePayloadToEmit: AiStreamDonePayload | null = null;
             let totalInputTokens = 0;
             let totalOutputTokens = 0;
             const assistantParts: MessageContentPart[] = [];
-            const MAX_TOOL_ROUNDS = searchChannel === "gemini_native" ? 1 : 5;
-            const baseMessages: OpenAIChatMessage[] = llmMessages.map((m) => ({
-                ...m,
-            }));
+            const MAX_TOOL_ROUNDS = plan.toolRounds;
             const collectedEvidence: CollectedToolEvidence[] = [];
             const streamStartedAt = Date.now();
             let firstTokenMs: number | null = null;
@@ -752,9 +401,10 @@ export class AiChatStreamOrchestrator {
             let hadToolCalls = false;
             let rawMarkupLeaked = false;
             let needsFinalSynthesis = false;
-            const recordUsage = (
-                chunk: { inputTokens?: number; outputTokens?: number },
-            ) => {
+            const recordUsage = (chunk: {
+                inputTokens?: number;
+                outputTokens?: number;
+            }) => {
                 if (typeof chunk.inputTokens === "number") {
                     totalInputTokens += chunk.inputTokens;
                 }
@@ -764,149 +414,239 @@ export class AiChatStreamOrchestrator {
             };
 
             try {
-                // Up to MAX_TOOL_ROUNDS with tools, plus an optional forced final round without tools
-                // if tool calls occurred (or raw tool markup leaked) without producing a post-tool textual answer.
-                for (let round = 1; round <= MAX_TOOL_ROUNDS + 1; round++) {
-                    const isFinalForcedRound = round > MAX_TOOL_ROUNDS;
-                    if (isFinalForcedRound && !needsFinalSynthesis) {
-                        break;
-                    }
-                    const roundMessages = isFinalForcedRound
-                        ? buildFinalSynthesisMessages(
-                            baseMessages,
-                            collectedEvidence,
-                        )
-                        : llmMessages;
-                    const requestPayload = {
-                        model: model.modelId,
-                        messages: roundMessages,
-                        ...generationParams,
-                        tools: !isFinalForcedRound &&
-                                effectiveToolDefs.length > 0
-                            ? effectiveToolDefs
-                            : undefined,
-                    };
-                    const stream: AsyncGenerator<StreamEvent, void, unknown> =
-                        searchChannel === "openai_responses" &&
-                            !isFinalForcedRound
-                            ? streamOpenAIResponses(
-                                provider.baseUrl,
-                                apiKey,
-                                requestPayload,
-                                this.#fetchFn,
-                                signal,
-                            )
-                            : searchChannel === "gemini_native" &&
-                                    !isFinalForcedRound
-                            ? streamGeminiSearch(
-                                provider.baseUrl,
-                                apiKey,
-                                requestPayload,
-                                this.#fetchFn,
-                                signal,
-                            )
-                            : streamOpenAIChat(
-                                provider.baseUrl,
-                                apiKey,
-                                requestPayload,
-                                this.#fetchFn,
-                                signal,
-                            );
-
-                    let roundHadToolCalls = false;
-                    let roundContent = "";
-                    const hadPriorRoundContent = fullContent.trim().length > 0;
-                    let roundSeparatorEmitted = false;
-                    const markupGuard = new RawToolMarkupStreamGuard();
-                    const appendSafeText = function* (
-                        safe: string,
-                    ): Generator<ChatStreamEvent, void, unknown> {
-                        if (!safe) return;
-                        if (
-                            hadPriorRoundContent &&
-                            !roundSeparatorEmitted &&
-                            safe.trim().length > 0
-                        ) {
-                            roundSeparatorEmitted = true;
-                            const trailing = fullContent.endsWith("\n\n")
-                                ? 2
-                                : fullContent.endsWith("\n")
-                                ? 1
-                                : 0;
-                            const leading = safe.startsWith("\n\n")
-                                ? 2
-                                : safe.startsWith("\n")
-                                ? 1
-                                : 0;
-                            const needed = Math.max(
-                                0,
-                                2 - (trailing + leading),
-                            );
-                            if (needed > 0) {
-                                const sep = "\n".repeat(needed);
-                                fullContent += sep;
-                                yield { event: "token", data: sep };
-                            }
-                        }
-                        if (firstTokenMs === null) {
-                            firstTokenMs = Math.max(
-                                0,
-                                Date.now() - streamStartedAt,
-                            );
-                        }
-                        roundContent += safe;
-                        fullContent += safe;
-                        yield { event: "token", data: safe };
-                    };
-                    const emitSafeToken = function* (
-                        rawToken: string,
-                    ): Generator<ChatStreamEvent, void, unknown> {
-                        yield* appendSafeText(markupGuard.push(rawToken));
-                    };
-                    for await (const chunk of stream) {
-                        if (signal?.aborted) {
-                            finalStatus = "interrupted";
-                            yield { event: "error", data: "请求已中断" };
+                plan.manifest.estimatedTokens = 0;
+                let material = plan.evidenceText;
+                if (plan.evidence.batches.length) {
+                    if (!task || !options?.step)
+                        throw new AiServiceError(
+                            "全文分析需要通过可恢复的任务执行。",
+                            409,
+                        );
+                    material = await analyzeBatches(
+                        plan,
+                        apiKey,
+                        this.#fetchFn,
+                        task,
+                        options.step,
+                        recordUsage,
+                    );
+                }
+                const background = backgroundMessage(plan.contextText, material);
+                if (background.length)
+                    llmMessages.splice(Math.max(0, llmMessages.length - 1), 0, ...background);
+                const baseMessages = llmMessages.slice();
+                if (
+                    plan.manifest.mode === "strict" &&
+                    !plan.evidence.chunks.some((c) => !c.generated)
+                ) {
+                    fullContent =
+                        "所选资料中没有找到足以核验的原文，暂时无法下结论。";
+                } else {
+                    // Up to MAX_TOOL_ROUNDS with tools, plus an optional forced final round without tools
+                    // if tool calls occurred (or raw tool markup leaked) without producing a post-tool textual answer.
+                    for (let round = 1; round <= MAX_TOOL_ROUNDS + 1; round++) {
+                        const isFinalForcedRound = round > MAX_TOOL_ROUNDS;
+                        if (isFinalForcedRound && !needsFinalSynthesis) {
                             break;
                         }
+                        const roundMessages = isFinalForcedRound
+                            ? buildFinalSynthesisMessages(
+                                  baseMessages,
+                                  collectedEvidence,
+                              )
+                            : llmMessages;
+                        const requestPayload = {
+                            model: model.modelId,
+                            messages: roundMessages,
+                            ...generationParams,
+                            tools:
+                                !isFinalForcedRound &&
+                                effectiveToolDefs.length > 0
+                                    ? effectiveToolDefs
+                                    : undefined,
+                        };
+                        if (signal?.aborted) {
+                            finalStatus = "interrupted";
+                            break;
+                        }
+                        const { reservedTokens, capacity } = plan.manifest;
+                        const roundInput = roundTokens(roundMessages) +
+                            (requestPayload.tools ? plan.toolTokens : 0);
+                        if (roundInput + reservedTokens > (capacity ?? 128000)) {
+                            finalStatus = "failed";
+                            failure =
+                                "本轮上下文和回答预留超出容量，请减少资料或更换模型。";
+                            yield { event: "error", data: failure };
+                            break;
+                        }
+                        if (round === 1 && plan.space.memories.length)
+                            await markMemoriesUsed(
+                                this.#store,
+                                userId,
+                                plan.space.memories,
+                            );
+                        if (!task) {
+                            await this.reauthorize(userId, plan);
+                            await this.#store.nativeTransaction((db) =>
+                                plan.guard(db, false),
+                            );
+                        }
+                        const attempt = await task?.reserve();
+                        if (attempt && task) await task.dispatch(attempt);
+                        plan.manifest.estimatedTokens += roundInput;
+                        const stream: AsyncGenerator<
+                            StreamEvent,
+                            void,
+                            unknown
+                        > =
+                            searchChannel === "openai_responses" &&
+                            !isFinalForcedRound
+                                ? streamOpenAIResponses(
+                                      provider.baseUrl,
+                                      apiKey,
+                                      requestPayload,
+                                      this.#fetchFn,
+                                      signal,
+                                  )
+                                : searchChannel === "gemini_native" &&
+                                    !isFinalForcedRound
+                                  ? streamGeminiSearch(
+                                        provider.baseUrl,
+                                        apiKey,
+                                        requestPayload,
+                                        this.#fetchFn,
+                                        signal,
+                                    )
+                                  : streamOpenAIChat(
+                                        provider.baseUrl,
+                                        apiKey,
+                                        requestPayload,
+                                        this.#fetchFn,
+                                        signal,
+                                    );
 
-                        if (chunk.type === "token" && chunk.token) {
-                            yield* emitSafeToken(chunk.token);
-                        } else if (
-                            chunk.type === "native_tool_start" &&
-                            chunk.callId
-                        ) {
-                            nativeToolStarts.set(chunk.callId, Date.now());
-                            const args = chunk.args ?? {};
-                            yield {
-                                event: "tool-call",
-                                data: {
+                        let roundHadToolCalls = false;
+                        let roundContent = "";
+                        const hadPriorRoundContent =
+                            fullContent.trim().length > 0;
+                        let roundSeparatorEmitted = false;
+                        const markupGuard = new RawToolMarkupStreamGuard();
+                        const appendSafeText = function* (
+                            safe: string,
+                        ): Generator<ChatStreamEvent, void, unknown> {
+                            if (!safe) return;
+                            if (
+                                hadPriorRoundContent &&
+                                !roundSeparatorEmitted &&
+                                safe.trim().length > 0
+                            ) {
+                                roundSeparatorEmitted = true;
+                                const trailing = fullContent.endsWith("\n\n")
+                                    ? 2
+                                    : fullContent.endsWith("\n")
+                                      ? 1
+                                      : 0;
+                                const leading = safe.startsWith("\n\n")
+                                    ? 2
+                                    : safe.startsWith("\n")
+                                      ? 1
+                                      : 0;
+                                const needed = Math.max(
+                                    0,
+                                    2 - (trailing + leading),
+                                );
+                                if (needed > 0) {
+                                    const sep = "\n".repeat(needed);
+                                    fullContent += sep;
+                                    yield { event: "token", data: sep };
+                                }
+                            }
+                            if (firstTokenMs === null) {
+                                firstTokenMs = Math.max(
+                                    0,
+                                    Date.now() - streamStartedAt,
+                                );
+                            }
+                            roundContent += safe;
+                            fullContent += safe;
+                            if (plan.manifest.mode !== "strict")
+                                yield { event: "token", data: safe };
+                        };
+                        const emitSafeToken = function* (
+                            rawToken: string,
+                        ): Generator<ChatStreamEvent, void, unknown> {
+                            yield* appendSafeText(markupGuard.push(rawToken));
+                        };
+                        for await (const chunk of stream) {
+                            if (
+                                chunk.type === "done" ||
+                                chunk.type === "tool_calls" ||
+                                isProviderRejection(chunk)
+                            ) {
+                                recordUsage(chunk);
+                                if (task && attempt)
+                                    await task.settle(attempt, {
+                                        inputTokens: chunk.inputTokens,
+                                        outputTokens: chunk.outputTokens,
+                                    });
+                            }
+                            if (signal?.aborted) {
+                                finalStatus = "interrupted";
+                                yield { event: "error", data: "请求已中断" };
+                                break;
+                            }
+
+                            if (chunk.type === "token" && chunk.token) {
+                                yield* emitSafeToken(chunk.token);
+                            } else if (
+                                chunk.type === "native_tool_start" &&
+                                chunk.callId
+                            ) {
+                                nativeToolStarts.set(chunk.callId, Date.now());
+                                const args = chunk.args ?? {};
+                                yield {
+                                    event: "tool-call",
+                                    data: {
+                                        callId: chunk.callId,
+                                        toolName: "webSearch",
+                                        args,
+                                    },
+                                };
+                                assistantParts.push({
+                                    type: "tool-call",
                                     callId: chunk.callId,
                                     toolName: "webSearch",
                                     args,
-                                },
-                            };
-                            assistantParts.push({
-                                type: "tool-call",
-                                callId: chunk.callId,
-                                toolName: "webSearch",
-                                args,
-                            });
-                        } else if (
-                            chunk.type === "native_tool_end" &&
-                            chunk.callId
-                        ) {
-                            const started = nativeToolStarts.get(chunk.callId);
-                            const durationMs = started !== undefined
-                                ? Math.max(0, Date.now() - started)
-                                : undefined;
-                            if (durationMs !== undefined) {
-                                totalToolDurationMs += durationMs;
-                                nativeToolStarts.delete(chunk.callId);
-                            }
-                            yield {
-                                event: "tool-result",
-                                data: {
+                                });
+                            } else if (
+                                chunk.type === "native_tool_end" &&
+                                chunk.callId
+                            ) {
+                                const started = nativeToolStarts.get(
+                                    chunk.callId,
+                                );
+                                const durationMs =
+                                    started !== undefined
+                                        ? Math.max(0, Date.now() - started)
+                                        : undefined;
+                                if (durationMs !== undefined) {
+                                    totalToolDurationMs += durationMs;
+                                    nativeToolStarts.delete(chunk.callId);
+                                }
+                                yield {
+                                    event: "tool-result",
+                                    data: {
+                                        callId: chunk.callId,
+                                        toolName: "webSearch",
+                                        result: chunk.result,
+                                        error: chunk.error,
+                                        ...(durationMs !== undefined
+                                            ? { durationMs }
+                                            : {}),
+                                    },
+                                };
+                                assistantParts.push({
+                                    type: "tool-result",
                                     callId: chunk.callId,
                                     toolName: "webSearch",
                                     result: chunk.result,
@@ -914,231 +654,328 @@ export class AiChatStreamOrchestrator {
                                     ...(durationMs !== undefined
                                         ? { durationMs }
                                         : {}),
-                                },
-                            };
-                            assistantParts.push({
-                                type: "tool-result",
-                                callId: chunk.callId,
-                                toolName: "webSearch",
-                                result: chunk.result,
-                                error: chunk.error,
-                                ...(durationMs !== undefined
-                                    ? { durationMs }
-                                    : {}),
-                            });
-                        } else if (
-                            chunk.type === "sources" &&
-                            chunk.sources &&
-                            chunk.sources.length > 0
-                        ) {
-                            yield {
-                                event: "sources",
-                                data: { sources: chunk.sources },
-                            };
-                            assistantParts.push({
-                                type: "sources",
-                                sources: chunk.sources,
-                            });
-                        } else if (
-                            !isFinalForcedRound &&
-                            chunk.type === "tool_calls" &&
-                            chunk.toolCalls &&
-                            chunk.toolCalls.length > 0
-                        ) {
-                            roundHadToolCalls = true;
-                            hadToolCalls = true;
-                            recordUsage(chunk);
-                            yield* appendSafeText(markupGuard.flush());
-
-                            const toolCallMessages: Array<{
-                                id: string;
-                                type: "function";
-                                function: { name: string; arguments: string };
-                            }> = [];
-
-                            for (const tc of chunk.toolCalls) {
-                                let parsedArgs: Record<string, unknown> = {};
-                                try {
-                                    parsedArgs = JSON.parse(
-                                        tc.arguments || "{}",
-                                    );
-                                } catch {
-                                    parsedArgs = { raw: tc.arguments };
-                                }
-
-                                const canonicalName:
-                                    | "documents"
-                                    | "apps"
-                                    | "webSearch" =
-                                        resolveCanonicalToolName(tc.name) ??
-                                            "webSearch";
-
+                                });
+                            } else if (
+                                chunk.type === "sources" &&
+                                chunk.sources &&
+                                chunk.sources.length > 0
+                            ) {
                                 yield {
-                                    event: "tool-call",
-                                    data: {
-                                        callId: tc.id,
-                                        toolName: canonicalName,
-                                        args: parsedArgs,
-                                    },
+                                    event: "sources",
+                                    data: { sources: chunk.sources },
                                 };
+                                assistantParts.push({
+                                    type: "sources",
+                                    sources: chunk.sources,
+                                });
+                            } else if (
+                                !isFinalForcedRound &&
+                                chunk.type === "tool_calls" &&
+                                chunk.toolCalls &&
+                                chunk.toolCalls.length > 0
+                            ) {
+                                yield* appendSafeText(markupGuard.flush());
 
-                                const toolStartedAt = Date.now();
-                                const execResult = await executeToolCall(
-                                    tc.name,
-                                    parsedArgs,
-                                    {
-                                        userId,
-                                        store: this.#store,
-                                        allowedTools: request.tools,
-                                        webSearchExecutor:
-                                            externalSearchExecutor,
-                                        signal,
-                                        fetchFn: this.#fetchFn,
-                                    },
-                                );
-                                const toolDurationMs = Math.max(
-                                    0,
-                                    Date.now() - toolStartedAt,
-                                );
-                                totalToolDurationMs += toolDurationMs;
-
-                                yield {
-                                    event: "tool-result",
-                                    data: {
-                                        callId: tc.id,
-                                        toolName: canonicalName,
-                                        result: execResult.result,
-                                        error: execResult.error,
-                                        durationMs: toolDurationMs,
-                                    },
-                                };
-
-                                if (
-                                    execResult.sources &&
-                                    execResult.sources.length > 0
-                                ) {
-                                    yield {
-                                        event: "sources",
-                                        data: { sources: execResult.sources },
+                                const toolCallMessages: Array<{
+                                    id: string;
+                                    type: "function";
+                                    function: {
+                                        name: string;
+                                        arguments: string;
                                     };
-                                    assistantParts.push({
-                                        type: "sources",
-                                        sources: execResult.sources,
+                                }> = [];
+
+                                for (const tc of chunk.toolCalls) {
+                                    let parsedArgs: Record<string, unknown> =
+                                        {};
+                                    try {
+                                        parsedArgs = JSON.parse(
+                                            tc.arguments || "{}",
+                                        );
+                                    } catch {
+                                        parsedArgs = { raw: tc.arguments };
+                                    }
+
+                                    if (
+                                        tc.name === "generate_image" ||
+                                        tc.name === "edit_image"
+                                    ) {
+                                        const proposal =
+                                            request.tools?.images &&
+                                            supportsTools
+                                                ? imageProposalPart(
+                                                      tc.name,
+                                                      parsedArgs,
+                                                  )
+                                                : null;
+                                        if (!proposal)
+                                            throw new AiServiceError(
+                                                "本次未授权生图建议，或参数不完整。",
+                                            );
+                                        assistantParts.push(proposal);
+                                        yield* appendSafeText(
+                                            proposal.edit
+                                                ? "已准备好改图建议，请选择原图并确认。"
+                                                : "已准备好生图建议，请核对提示词和接收方。",
+                                        );
+                                        continue;
+                                    }
+                                    roundHadToolCalls = true;
+                                    hadToolCalls = true;
+                                    toolCallMessages.push({
+                                        id: tc.id,
+                                        type: "function",
+                                        function: {
+                                            name: tc.name,
+                                            arguments: tc.arguments,
+                                        },
+                                    });
+                                    const canonicalName =
+                                        resolveCanonicalToolName(tc.name);
+                                    if (
+                                        !canonicalName ||
+                                        (canonicalName === "webSearch" &&
+                                            !externalSearchExecutor)
+                                    ) {
+                                        llmMessages.push({
+                                            role: "tool",
+                                            tool_call_id: tc.id,
+                                            content: JSON.stringify({
+                                                error: "本轮不支持该工具调用",
+                                            }),
+                                        });
+                                        continue;
+                                    }
+
+                                    yield {
+                                        event: "tool-call",
+                                        data: {
+                                            callId: tc.id,
+                                            toolName: canonicalName,
+                                            args: parsedArgs,
+                                        },
+                                    };
+
+                                    const toolStartedAt = Date.now();
+                                    if (plan.manifest.mode === "strict")
+                                        throw new AiServiceError(
+                                            "仅依据资料时不允许调用外部工具",
+                                            409,
+                                        );
+                                    const execResult = await executeToolCall(
+                                        tc.name,
+                                        parsedArgs,
+                                        {
+                                            userId,
+                                            store: this.#store,
+                                            allowedTools: request.tools,
+                                            webSearchExecutor:
+                                                externalSearchExecutor,
+                                            signal,
+                                            fetchFn: webpageFetch,
+                                        },
+                                    );
+                                    if (ledgerFailure) throw ledgerFailure;
+                                    for (const source of execResult.sources ??
+                                        []) {
+                                        if (source.type !== "document")
+                                            continue;
+                                        if (source.version === undefined)
+                                            throw new AiServiceError(
+                                                "引用文档缺少版本",
+                                                409,
+                                            );
+                                        plan.manifest.references.push({
+                                            type: "document",
+                                            id: source.documentId,
+                                            title: source.title,
+                                            version: source.version,
+                                            start: source.start,
+                                            end: source.end,
+                                            policy: "once",
+                                            origin: "tool",
+                                            reason: "工具读取",
+                                        });
+                                    }
+                                    const toolDurationMs = Math.max(
+                                        0,
+                                        Date.now() - toolStartedAt,
+                                    );
+                                    totalToolDurationMs += toolDurationMs;
+
+                                    yield {
+                                        event: "tool-result",
+                                        data: {
+                                            callId: tc.id,
+                                            toolName: canonicalName,
+                                            result:
+                                                canonicalName === "documents"
+                                                    ? undefined
+                                                    : execResult.result,
+                                            error: execResult.error,
+                                            durationMs: toolDurationMs,
+                                        },
+                                    };
+
+                                    if (
+                                        execResult.sources &&
+                                        execResult.sources.length > 0
+                                    ) {
+                                        yield {
+                                            event: "sources",
+                                            data: {
+                                                sources: execResult.sources,
+                                            },
+                                        };
+                                        assistantParts.push({
+                                            type: "sources",
+                                            sources: execResult.sources.map(
+                                                (source) =>
+                                                    source.type === "document"
+                                                        ? {
+                                                              ...source,
+                                                              snippet:
+                                                                  undefined,
+                                                          }
+                                                        : source,
+                                            ),
+                                        });
+                                    }
+
+                                    assistantParts.push(
+                                        {
+                                            type: "tool-call",
+                                            callId: tc.id,
+                                            toolName: canonicalName,
+                                            args: parsedArgs,
+                                        },
+                                        {
+                                            type: "tool-result",
+                                            callId: tc.id,
+                                            toolName: canonicalName,
+                                            result:
+                                                canonicalName === "documents"
+                                                    ? undefined
+                                                    : execResult.result,
+                                            error: execResult.error,
+                                            durationMs: toolDurationMs,
+                                        },
+                                    );
+
+                                    const serializedToolOutput =
+                                        typeof execResult.result === "string"
+                                            ? execResult.result
+                                            : JSON.stringify(
+                                                  execResult.result ?? {
+                                                      error: execResult.error,
+                                                  },
+                                              );
+                                    collectedEvidence.push({
+                                        toolName: tc.name,
+                                        args: parsedArgs,
+                                        output: serializedToolOutput,
+                                    });
+                                    llmMessages.push({
+                                        role: "tool",
+                                        tool_call_id: tc.id,
+                                        content: serializedToolOutput,
                                     });
                                 }
 
-                                assistantParts.push(
+                                if (!roundHadToolCalls) break;
+                                llmMessages.splice(
+                                    llmMessages.length -
+                                        toolCallMessages.length,
+                                    0,
                                     {
-                                        type: "tool-call",
-                                        callId: tc.id,
-                                        toolName: canonicalName,
-                                        args: parsedArgs,
-                                    },
-                                    {
-                                        type: "tool-result",
-                                        callId: tc.id,
-                                        toolName: canonicalName,
-                                        result: execResult.result,
-                                        error: execResult.error,
-                                        durationMs: toolDurationMs,
+                                        role: "assistant",
+                                        content: roundContent,
+                                        tool_calls: toolCallMessages,
                                     },
                                 );
 
-                                toolCallMessages.push({
-                                    id: tc.id,
-                                    type: "function",
-                                    function: {
-                                        name: tc.name,
-                                        arguments: tc.arguments,
-                                    },
-                                });
-
-                                const serializedToolOutput =
-                                    typeof execResult.result === "string"
-                                        ? execResult.result
-                                        : JSON.stringify(
-                                            execResult.result ?? {
-                                                error: execResult.error,
-                                            },
-                                        );
-                                collectedEvidence.push({
-                                    toolName: tc.name,
-                                    args: parsedArgs,
-                                    output: serializedToolOutput,
-                                });
-                                llmMessages.push({
-                                    role: "tool",
-                                    tool_call_id: tc.id,
-                                    content: serializedToolOutput,
-                                });
+                                break; // re-invoke next round
+                            } else if (chunk.type === "done") {
+                                yield* appendSafeText(markupGuard.flush());
+                                if (outputIncomplete(chunk)) {
+                                    finalStatus = "interrupted";
+                                    failure =
+                                        "服务商提前结束了输出，请缩小范围后重试。";
+                                    yield { event: "error", data: failure };
+                                } else finalStatus = "complete";
+                                break;
+                            } else if (chunk.type === "error") {
+                                finalStatus = signal?.aborted
+                                    ? "interrupted"
+                                    : "failed";
+                                failure = chunk.error;
+                                yield { event: "error", data: failure };
+                                break;
                             }
+                        }
 
-                            llmMessages.splice(
-                                llmMessages.length - toolCallMessages.length,
-                                0,
-                                {
-                                    role: "assistant",
-                                    content: roundContent,
-                                    tool_calls: toolCallMessages,
-                                },
-                            );
+                        if (markupGuard.suppressed) {
+                            rawMarkupLeaked = true;
+                        }
 
-                            break; // re-invoke next round
-                        } else if (chunk.type === "done") {
-                            yield* appendSafeText(markupGuard.flush());
-                            recordUsage(chunk);
-                            finalStatus = "complete";
-                            break;
-                        } else if (chunk.type === "error") {
-                            finalStatus = signal?.aborted
-                                ? "interrupted"
-                                : "failed";
-                            yield { event: "error", data: chunk.error };
+                        if (roundHadToolCalls) {
+                            needsFinalSynthesis = true;
+                        } else if (roundContent.trim().length > 0) {
+                            needsFinalSynthesis = false;
+                        } else if (hadToolCalls || rawMarkupLeaked) {
+                            needsFinalSynthesis = true;
+                        }
+
+                        if (
+                            finalStatus !== "complete" ||
+                            signal?.aborted ||
+                            isFinalForcedRound
+                        ) {
                             break;
                         }
-                    }
-
-                    if (markupGuard.suppressed) {
-                        rawMarkupLeaked = true;
-                    }
-
-                    if (roundHadToolCalls) {
-                        needsFinalSynthesis = true;
-                    } else if (roundContent.trim().length > 0) {
-                        needsFinalSynthesis = false;
-                    } else if (hadToolCalls || rawMarkupLeaked) {
-                        needsFinalSynthesis = true;
+                        if (roundHadToolCalls && remainingExternal <= 0 && plan.externalCalls)
+                            round = MAX_TOOL_ROUNDS;
+                        if (!roundHadToolCalls) {
+                            if (needsFinalSynthesis) {
+                                round = MAX_TOOL_ROUNDS;
+                                continue;
+                            }
+                            break;
+                        }
                     }
 
                     if (
-                        finalStatus !== "complete" ||
-                        signal?.aborted ||
-                        isFinalForcedRound
+                        (hadToolCalls || rawMarkupLeaked) &&
+                        needsFinalSynthesis &&
+                        finalStatus === "complete"
                     ) {
-                        break;
-                    }
-                    if (!roundHadToolCalls) {
-                        if (needsFinalSynthesis) {
-                            round = MAX_TOOL_ROUNDS;
-                            continue;
-                        }
-                        break;
+                        finalStatus = "failed";
+                        yield {
+                            event: "error",
+                            data: "工具调用次数过多，未能生成完整回答，请重试",
+                        };
                     }
                 }
-
                 if (
-                    (hadToolCalls || rawMarkupLeaked) &&
-                    needsFinalSynthesis &&
-                    finalStatus === "complete"
+                    finalStatus === "complete" &&
+                    !signal?.aborted &&
+                    (plan.manifest.mode === "strict" ||
+                        plan.evidence.chunks.length)
                 ) {
-                    finalStatus = "failed";
-                    yield {
-                        event: "error",
-                        data: "工具调用次数过多，未能生成完整回答，请重试",
-                    };
+                    fullContent = verifyEvidence(
+                        projectMessage("assistant", fullContent),
+                        plan.evidence.chunks,
+                        plan.manifest,
+                    );
+                    if (plan.manifest.mode === "strict")
+                        yield { event: "token", data: fullContent };
                 }
                 completedNormally = true;
-            } catch {
+            } catch (error) {
+                failure =
+                    error instanceof AiServiceError
+                        ? error.message
+                        : "回答生成失败，请核对任务状态。";
                 finalStatus = signal?.aborted ? "interrupted" : "failed";
                 yield {
                     event: "error",
@@ -1156,6 +993,11 @@ export class AiChatStreamOrchestrator {
                     finalStatus = "interrupted";
                 }
 
+                if (
+                    plan.manifest.mode === "strict" &&
+                    plan.manifest.verification === "pending"
+                )
+                    fullContent = "";
                 if (fullContent) {
                     assistantParts.unshift({ type: "text", text: fullContent });
                 }
@@ -1169,111 +1011,111 @@ export class AiChatStreamOrchestrator {
                     ...timingMetrics,
                 });
 
-                // Commit to DB BEFORE yielding done!
-                await this.#store.run(async (db: SearchDatabase) => {
-                    await db.update(aiMessages)
-                        .set({
-                            content: fullContent,
-                            partsJson: assistantParts.length > 0
-                                ? JSON.stringify(assistantParts)
-                                : null,
-                            status: finalStatus,
-                            inputTokens: totalInputTokens > 0
-                                ? totalInputTokens
-                                : null,
-                            outputTokens: totalOutputTokens > 0
-                                ? totalOutputTokens
-                                : null,
-                        })
-                        .where(eq(aiMessages.id, assistantMsgId))
-                        .run();
-
-                    await db.update(aiConversations)
-                        .set({
-                            activeLeafMessageId: assistantMsgId,
-                            updatedAt: finishedNow,
-                        })
-                        .where(eq(aiConversations.id, convId!))
-                        .run();
-                });
-                pendingAssistantId = undefined;
-
-                // Prepare done event to yield OUTSIDE finally so early gen.return()
-                // never suspends cleanup in outer finally.
-                if (
-                    completedNormally &&
-                    finalStatus === "complete" &&
-                    !signal?.aborted
-                ) {
-                    const finalInputTokens = totalInputTokens > 0
-                        ? totalInputTokens
-                        : null;
-                    const finalOutputTokens = totalOutputTokens > 0
-                        ? totalOutputTokens
-                        : null;
-                    donePayloadToEmit = {
-                        conversationId: convId!,
-                        assistantMessageId: assistantMsgId,
-                        status: "complete",
-                        providerId: provider.id,
-                        modelId: model.modelId,
-                        variantGroupId,
-                        inputTokens: finalInputTokens,
-                        outputTokens: finalOutputTokens,
-                        usage: {
-                            inputTokens: finalInputTokens,
-                            outputTokens: finalOutputTokens,
+                const terminal: TerminalData = {
+                    id: assistantMsgId,
+                    before,
+                    userId,
+                    plan,
+                    status: finalStatus,
+                    content: fullContent,
+                    parts: assistantParts,
+                    inputTokens: totalInputTokens,
+                    outputTokens: totalOutputTokens,
+                    now: finishedNow,
+                };
+                if (task && options?.finish) {
+                    options.finish({
+                        status:
+                            finalStatus === "complete"
+                                ? "succeeded"
+                                : fullContent
+                                  ? "partial"
+                                  : "failed",
+                        resultId: retainsAssistant(finalStatus, fullContent)
+                            ? assistantMsgId
+                            : undefined,
+                        advance: {
+                            branchRevision: before.branchRevision + 1,
+                            revision: before.revision,
                         },
-                        timing: timingMetrics,
-                        updatedAt: finishedNow,
-                        activeLeafMessageId: assistantMsgId,
-                    };
+                        reason: failure,
+                        commit: (db) => {
+                            commitTurn(db, terminal);
+                        },
+                        commitCancelled: (db) => {
+                            commitTurn(db, terminal, true);
+                        },
+                    });
+                    pendingAssistantId = undefined;
+                } else {
+                    await this.reauthorize(userId, plan);
+                    const saved = await this.#store.nativeTransaction((db) => {
+                        plan.guard(db, false);
+                        return commitTurn(db, terminal);
+                    });
+                    pendingAssistantId = undefined;
+                    publishAiChange(
+                        userId,
+                        "conversation",
+                        opened.id,
+                        before.revision,
+                    );
+                    if (
+                        completedNormally &&
+                        finalStatus === "complete" &&
+                        !signal?.aborted
+                    ) {
+                        const usage = {
+                            inputTokens: totalInputTokens || null,
+                            outputTokens: totalOutputTokens || null,
+                        };
+                        donePayloadToEmit = {
+                            conversationId: opened.id,
+                            assistantMessageId: assistantMsgId,
+                            status: "complete",
+                            providerId: provider.id,
+                            modelId: model.modelId,
+                            variantGroupId,
+                            ...usage,
+                            usage,
+                            timing: timingMetrics,
+                            updatedAt: finishedNow,
+                            advanced: saved.advanced,
+                            revision: saved.branch.revision,
+                            activeLeafMessageId:
+                                saved.branch.activeLeafMessageId,
+                            branchRevision: saved.branch.branchRevision,
+                        };
+                    }
                 }
             }
-            if (donePayloadToEmit && !signal?.aborted) {
-                yield {
-                    event: "done",
-                    data: donePayloadToEmit,
-                };
-            }
+            if (donePayloadToEmit && !signal?.aborted)
+                yield { event: "done", data: donePayloadToEmit };
         } finally {
-            if (registered) {
+            if (registered && convId) {
                 try {
-                    if (createdNewConv && historyEnabled && !metaYielded) {
-                        const refs = await this.#store.run(async (db) => {
-                            const blobRows = await db
-                                .select({ storageRef: aiBlobs.storageRef })
-                                .from(aiBlobs)
-                                .where(and(
-                                    eq(aiBlobs.conversationId, convId!),
-                                    isNotNull(aiBlobs.storageRef),
-                                ))
-                                .all();
-                            await db.delete(aiConversations).where(
-                                eq(aiConversations.id, convId!),
-                            ).run();
-                            return blobRows
-                                .map((r) => r.storageRef)
-                                .filter((r): r is string => r !== null);
-                        });
-                        const blobStore = this.#getAiBlobs();
-                        await Promise.all(
-                            refs.map((ref) =>
-                                blobStore.remove(ref).catch(() => {})
-                            ),
+                    if (!metaYielded && created && plan.history) {
+                        await this.#store.nativeTransaction((db) =>
+                            db
+                                .prepare(
+                                    `DELETE FROM ai_conversations WHERE id=? AND user_id=?
+                                     AND NOT EXISTS (SELECT 1 FROM ai_messages WHERE conversation_id=ai_conversations.id)`,
+                                )
+                                .run(convId!, userId),
                         );
-                    } else if (pendingAssistantId) {
-                        await this.#store.run(async (db) => {
-                            await db.update(aiMessages).set({
-                                status: "interrupted",
-                            }).where(and(
-                                eq(aiMessages.id, pendingAssistantId!),
-                                eq(aiMessages.status, "streaming"),
-                            )).run();
+                        await collectAiAssets(this.#store, this.#getAiBlobs());
+                    } else if (!task && pendingAssistantId) {
+                        await this.#store.nativeTransaction((db) => {
+                            db.prepare(
+                                "DELETE FROM ai_messages WHERE id=? AND status='streaming' AND content=''",
+                            ).run(pendingAssistantId!);
+                            db.prepare(
+                                "UPDATE ai_messages SET status='interrupted' WHERE id=? AND status='streaming'",
+                            ).run(pendingAssistantId!);
                         });
                     }
                 } finally {
-                    await this.#temporaryLeases.finishStream(convId!);
+                    await this.#temporaryLeases.finishStream(convId);
                 }
             }
         }

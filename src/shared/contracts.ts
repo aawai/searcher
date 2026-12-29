@@ -130,6 +130,7 @@ export const DARK_WALLPAPER_MODES = [
     "custom",
 ] as const;
 export type DarkWallpaperMode = (typeof DARK_WALLPAPER_MODES)[number];
+export const WALLPAPER_MAX_BYTES = 5 * 1024 * 1024;
 export const DEFAULT_DARK_WALLPAPER_MODE: DarkWallpaperMode = "follow";
 
 export function normalizeDarkWallpaperMode(raw: unknown): DarkWallpaperMode {
@@ -222,6 +223,9 @@ export const AUDIT_ACTIONS = [
     "admin.user.enable",
     "admin.user.reset_password",
     "admin.user.delete",
+    "document.lock.setup",
+    "document.lock.password_change",
+    "document.lock.password_reset",
     "admin.system.settings_update",
     "admin.system.config_export",
     "admin.system.config_import",
@@ -236,7 +240,19 @@ export const AUDIT_ACTIONS = [
     "ai.web_search.delete",
 ] as const;
 export type AuditAction = typeof AUDIT_ACTIONS[number];
-export const AUDIT_TARGET_TYPES = ["user", "system", "ai_provider"] as const;
+export const AUDIT_CATEGORIES = ["user", "system", "ai"] as const;
+export type AuditCategory = typeof AUDIT_CATEGORIES[number];
+export const AUDIT_CATEGORY_PREFIXES: Record<AuditCategory, readonly string[]> = {
+    user: ["admin.user.", "document.lock."],
+    system: ["admin.system.", "admin.backup."],
+    ai: ["ai."],
+};
+export const AUDIT_TARGET_TYPES = [
+    "user",
+    "user_document_lock",
+    "system",
+    "ai_provider",
+] as const;
 export type AuditTargetType = typeof AUDIT_TARGET_TYPES[number];
 /** Rows written before an action was renamed keep their stored string. */
 export interface AuditLogDto {
@@ -381,7 +397,10 @@ export interface AiStreamDonePayload {
     usage: AiStreamUsageDto;
     timing?: AiStreamTimingDto;
     updatedAt: number;
-    activeLeafMessageId: string;
+    activeLeafMessageId: string | null;
+    revision?: number;
+    branchRevision?: number;
+    advanced?: boolean;
 }
 
 export * from "./documents.ts";

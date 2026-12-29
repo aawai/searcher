@@ -85,6 +85,7 @@ export function AccountContent(
             />
 
             <SecurityPasswordSection
+                userId={user.id}
                 host={host}
                 isForcedReset={isForcedReset}
                 logout={logout}

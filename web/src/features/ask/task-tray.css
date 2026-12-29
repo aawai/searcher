@@ -1,0 +1,61 @@
+.chat-task-trigger,
+.chat-task-tray button {
+    min-height: 44px;
+    min-width: 44px;
+}
+.chat-task-tray {
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+    font-size: var(--font-body-size);
+}
+.chat-task-tray ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.chat-task-tray li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--border);
+}
+.chat-task-tray summary {
+    cursor: pointer;
+    padding-block: var(--space-2);
+}
+.chat-task-tray textarea {
+    width: 100%;
+    background: var(--surface-soft);
+    color: inherit;
+    border: 1px solid var(--border);
+    border-radius: var(--control-radius);
+    padding: var(--space-2);
+}
+.chat-task-tray p {
+    margin: var(--space-1) 0;
+    line-height: 1.5;
+}
+.chat-task-line,
+.chat-task-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+    justify-content: space-between;
+}
+.chat-task-actions {
+    justify-content: flex-end;
+}
+.chat-task-line strong {
+    min-width: 0;
+    flex: 1 1 12em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.chat-task-info {
+    color: var(--muted);
+    line-height: 1.5;
+}

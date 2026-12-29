@@ -297,7 +297,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
             }, { conversationId });
 
             await page.route(
-                `**/api/ai/conversations/${conversationId}`,
+                url=>url.pathname===`/api/ai/conversations/${conversationId}`,
                 (route) =>
                     canonicalConversation
                         ? route.fulfill({
@@ -487,6 +487,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
                 documents: true,
                 apps: true,
                 webSearch: false,
+                images:false,
             });
             // e2e-copy-ok: legacy UI control pending dedicated hook
             const documentCitation = page.getByRole("button", {
@@ -550,6 +551,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
                 documents: false,
                 apps: true,
                 webSearch: false,
+                images:false,
             });
             assertEquals(requests[3].tools, requests[2].tools);
         },

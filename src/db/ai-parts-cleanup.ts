@@ -1,6 +1,12 @@
 import { and, asc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import type { DatabaseStore } from "./database.ts";
-import { aiBlobs, aiMessages } from "./ai-schema.ts";
+import { createHash } from "node:crypto";
+import {
+    type AiBlobStore,
+    decodeBase64ToBytes,
+} from "../internal/storage/binary-asset-store.ts";
+import { aiAssetHolds } from "./ai-asset-schema.ts";
+import { aiBlobs, aiMessages, aiConversations } from "./ai-schema.ts";
 
 const CLEANUP_BATCH_SIZE = 100;
 const BLOB_LOOKUP_CHUNK_SIZE = 500;
@@ -12,9 +18,10 @@ export interface AiPartsCleanupSummary {
     freedBytes: number;
 }
 
-function isInlineImageAttachment(
-    part: unknown,
-): part is Record<string, unknown> & {
+function isInlineImageAttachment(part: unknown): part is Record<
+    string,
+    unknown
+> & {
     type: "attachment";
     id: string;
     data: string;
@@ -28,26 +35,28 @@ function isInlineImageAttachment(
     if (typeof candidate.data !== "string" || candidate.data.length === 0) {
         return false;
     }
-    const mimeType = typeof candidate.mimeType === "string"
-        ? candidate.mimeType.toLowerCase()
-        : "";
+    const mimeType =
+        typeof candidate.mimeType === "string"
+            ? candidate.mimeType.toLowerCase()
+            : "";
     const isImageMime = mimeType.startsWith("image/");
     if (mimeType.length > 0 && !isImageMime) {
         return false;
     }
-    const isImageDataUrl = candidate.data.toLowerCase().startsWith(
-        "data:image/",
-    );
+    const isImageDataUrl = candidate.data
+        .toLowerCase()
+        .startsWith("data:image/");
     return isImageDataUrl || isImageMime;
 }
 
 /**
  * Idempotently strips redundant inline base64 `data` from legacy
  * `ai_messages.parts_json` image attachment entries ONLY when the referenced
- * `id` is confirmed present in `ai_blobs` (zero image loss).
+ * original is verified against bytes held by this exact conversation.
  */
 export async function cleanupLegacyInlineAiMessageBlobs(
     store: DatabaseStore,
+    blobs?: AiBlobStore,
 ): Promise<AiPartsCleanupSummary> {
     const encoder = new TextEncoder();
     let scanned = 0;
@@ -70,6 +79,7 @@ export async function cleanupLegacyInlineAiMessageBlobs(
             const rows = await db
                 .select({
                     id: aiMessages.id,
+                    conversationId: aiMessages.conversationId,
                     partsJson: aiMessages.partsJson,
                 })
                 .from(aiMessages)
@@ -90,6 +100,7 @@ export async function cleanupLegacyInlineAiMessageBlobs(
 
             const parsedRows: Array<{
                 id: string;
+                conversationId: string;
                 rawPartsJson: string;
                 parts: unknown[];
             }> = [];
@@ -114,13 +125,14 @@ export async function cleanupLegacyInlineAiMessageBlobs(
                 if (hasCandidate) {
                     parsedRows.push({
                         id: row.id,
+                        conversationId: row.conversationId,
                         rawPartsJson: row.partsJson,
                         parts: parsed,
                     });
                 }
             }
 
-            const existingBlobIds = new Set<string>();
+            const originals = new Map<string, Map<string, string>>();
             if (candidateBlobIds.size > 0) {
                 const allIds = Array.from(candidateBlobIds);
                 for (
@@ -130,12 +142,56 @@ export async function cleanupLegacyInlineAiMessageBlobs(
                 ) {
                     const chunk = allIds.slice(i, i + BLOB_LOOKUP_CHUNK_SIZE);
                     const found = await db
-                        .select({ id: aiBlobs.id })
+                        .select({
+                            id: aiBlobs.id,
+                            conversationId: aiConversations.id,
+                            data: aiBlobs.data,
+                            ref: aiBlobs.storageRef,
+                            sha: aiBlobs.sha256,
+                            size: aiBlobs.size,
+                        })
                         .from(aiBlobs)
-                        .where(inArray(aiBlobs.id, chunk))
+                        .innerJoin(
+                            aiAssetHolds,
+                            eq(aiAssetHolds.assetId, aiBlobs.id),
+                        )
+                        .innerJoin(
+                            aiConversations,
+                            and(
+                                eq(
+                                    aiConversations.id,
+                                    aiAssetHolds.conversationId,
+                                ),
+                                eq(aiConversations.userId, aiBlobs.userId),
+                            ),
+                        )
+                        .where(
+                            and(
+                                inArray(aiBlobs.id, chunk),
+                                eq(aiAssetHolds.kind, "conversation"),
+                                eq(aiAssetHolds.holderId, aiConversations.id),
+                                inArray(aiBlobs.state, ["ready", "legacy"]),
+                            ),
+                        )
                         .all();
                     for (const blob of found) {
-                        existingBlobIds.add(blob.id);
+                        const bytes = blob.ref
+                            ? await blobs?.readBytes(blob.ref)
+                            : blob.data
+                              ? decodeBase64ToBytes(blob.data)
+                              : null;
+                        if (!bytes?.length || bytes.length !== blob.size) continue;
+                        const digest = createHash("sha256")
+                            .update(bytes)
+                            .digest("hex");
+                        if (blob.sha !== null && blob.sha !== digest) continue;
+                        let lookup = originals.get(blob.conversationId);
+                        if (!lookup)
+                            originals.set(
+                                blob.conversationId,
+                                (lookup = new Map()),
+                            );
+                        lookup.set(blob.id, digest);
                     }
                 }
             }
@@ -150,10 +206,21 @@ export async function cleanupLegacyInlineAiMessageBlobs(
             for (const row of parsedRows) {
                 let rowStripped = 0;
                 const nextParts = row.parts.map((part) => {
-                    if (
-                        isInlineImageAttachment(part) &&
-                        existingBlobIds.has(part.id)
-                    ) {
+                    if (isInlineImageAttachment(part)) {
+                        const expected = originals
+                            .get(row.conversationId)
+                            ?.get(part.id);
+                        if (!expected) return part;
+                        try {
+                            if (
+                                createHash("sha256")
+                                    .update(decodeBase64ToBytes(part.data))
+                                    .digest("hex") !== expected
+                            )
+                                return part;
+                        } catch {
+                            return part;
+                        }
                         rowStripped++;
                         const copy: Record<string, unknown> = { ...part };
                         delete copy.data;
@@ -208,7 +275,8 @@ export async function cleanupLegacyInlineAiMessageBlobs(
         freedBytes += batchResult.freed;
 
         if (
-            batchResult.rowCount < CLEANUP_BATCH_SIZE || !batchResult.nextCursor
+            batchResult.rowCount < CLEANUP_BATCH_SIZE ||
+            !batchResult.nextCursor
         ) {
             break;
         }

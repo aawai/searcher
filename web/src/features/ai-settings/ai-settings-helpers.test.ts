@@ -1,9 +1,6 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
-import type {
-    AiModelDto,
-    AiProviderDto,
-} from "@shared/ai/types.ts";
+import type { AiModelDto, AiProviderDto } from "@shared/ai/types.ts";
 import {
     buildModelCapabilitySummary,
     buildReasoningOverride,
@@ -61,28 +58,26 @@ const makeModel = (
 });
 
 test("capability source, reasoning effort labels, and describeReasoning", () => {
-    for (
-        const [source, label] of [
-            ["manual", "手动配置"],
-            ["provider", "自动发现"],
-            ["preset", "内置预设"],
-            ["inferred", "名称推断"],
-            [undefined, "未知"],
-        ] as const
-    ) assertEquals(getCapabilitySourceLabel(source), label);
+    for (const [source, label] of [
+        ["manual", "手动配置"],
+        ["provider", "自动发现"],
+        ["preset", "内置预设"],
+        ["inferred", "名称推断"],
+        [undefined, "未知"],
+    ] as const)
+        assertEquals(getCapabilitySourceLabel(source), label);
 
-    for (
-        const [effort, label] of [
-            ["none", "关闭"],
-            ["minimal", "极低"],
-            ["low", "低"],
-            ["medium", "中"],
-            ["high", "高"],
-            ["xhigh", "极高"],
-            ["max", "最高"],
-            ["auto", "自动"],
-        ] as const
-    ) assertEquals(getReasoningEffortLabel(effort), label);
+    for (const [effort, label] of [
+        ["none", "关闭"],
+        ["minimal", "极低"],
+        ["low", "低"],
+        ["medium", "中"],
+        ["high", "高"],
+        ["xhigh", "极高"],
+        ["max", "最高"],
+        ["auto", "自动"],
+    ] as const)
+        assertEquals(getReasoningEffortLabel(effort), label);
 
     const expectDesc = (
         input: Parameters<typeof describeReasoning>[0],
@@ -151,12 +146,14 @@ test("model usability, filtering, capability summary, and batch toggle candidate
         makeModel("claude-3-7", { displayName: "Claude Sonnet" }),
     ];
     assertEquals(filterProviderModels(searchModels, "   ").length, 2);
-    assertEquals(filterProviderModels(searchModels, "OMNI").map((m) => m.id), [
-        "gpt-4o",
-    ]);
-    assertEquals(filterProviderModels(searchModels, "3-7").map((m) => m.id), [
-        "claude-3-7",
-    ]);
+    assertEquals(
+        filterProviderModels(searchModels, "OMNI").map((m) => m.id),
+        ["gpt-4o"],
+    );
+    assertEquals(
+        filterProviderModels(searchModels, "3-7").map((m) => m.id),
+        ["claude-3-7"],
+    );
 
     assertEquals(
         buildModelCapabilitySummary(makeModel("m1", { supportsVision: true })),
@@ -169,14 +166,36 @@ test("model usability, filtering, capability summary, and batch toggle candidate
         "",
     );
 
+    assertEquals(
+        buildModelCapabilitySummary(
+            makeModel("edit-only", {
+                supportsTools: false,
+                supportsImageEditing: true,
+            }),
+        ),
+        "图片编辑",
+    );
+    assertEquals(
+        buildModelCapabilitySummary(
+            makeModel("generation-only", {
+                supportsTools: false,
+                supportsImageGeneration: true,
+            }),
+        ),
+        "生图",
+    );
+    assertEquals(
+        resolveInitialReasoningConfig(makeModel("o1-2024-12-17")).enabled,
+        false,
+    );
     const batchModels = [
         makeModel("both-on", { enabled: true, visibleToUsers: true }),
         makeModel("admin-only", { enabled: true, visibleToUsers: false }),
         makeModel("both-off", { enabled: false, visibleToUsers: false }),
     ];
     const ids = (scope: "user" | "system", target: boolean) =>
-        selectBatchToggleCandidates(scope, batchModels, target).map((m) =>
-            m.id
+        selectBatchToggleCandidates(scope, batchModels, target).map(
+            (m) => m.id,
         );
     assertEquals(ids("user", true), ["admin-only", "both-off"]);
     assertEquals(ids("user", false), ["both-on"]);
@@ -218,10 +237,11 @@ test("reasoning config resolution, level toggling, and override payload construc
         toggle: Parameters<typeof toggleReasoningLevel>[2],
         expLevels: Parameters<typeof toggleReasoningLevel>[0],
         expDef: Parameters<typeof toggleReasoningLevel>[1],
-    ) => assertEquals(toggleReasoningLevel(levels, def, toggle), {
-        levels: expLevels,
-        defaultLevel: expDef,
-    });
+    ) =>
+        assertEquals(toggleReasoningLevel(levels, def, toggle), {
+            levels: expLevels,
+            defaultLevel: expDef,
+        });
     expectToggle(["low", "medium"], "low", "low", ["medium"], "medium");
     expectToggle(["medium"], "medium", "medium", [], null);
     expectToggle([], null, "high", ["high"], "high");

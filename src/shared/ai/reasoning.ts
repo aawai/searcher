@@ -7,6 +7,7 @@ import {
     CANONICAL_REASONING_EFFORTS,
     getTransportSupportedLevels,
     isStrictReasoningModel,
+    outputTokenLimit,
     type ReasoningCapability,
     type ReasoningEffort,
     type ReasoningTransport,
@@ -321,7 +322,7 @@ export function buildProviderGenerationParams(
     config: GenerationConfig,
     capability: ReasoningCapability,
     transport: ReasoningTransport = { type: "openai_reasoning_effort" },
-    options?: { isReasoningStrict?: boolean },
+    options?: { isReasoningStrict?: boolean; modelId?: string },
 ): Record<string, unknown> {
     if (
         config.temperature !== undefined &&
@@ -359,7 +360,11 @@ export function buildProviderGenerationParams(
     }
 
     if (config.maxTokens !== undefined) {
-        result.max_tokens = config.maxTokens;
+        Object.assign(result, outputTokenLimit(
+            options?.modelId ?? "",
+            config.maxTokens,
+            options?.isReasoningStrict,
+        ));
     }
 
     const reasoningPayload = mapReasoningTransport(
