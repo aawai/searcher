@@ -39,6 +39,158 @@ function fulfill500(route: Route, message: string) {
     });
 }
 
+test("B05 browsing preserves original Markdown; adopted versions isolate undo", async () => {
+    await using harness = await openE2eHarness({ domOnly: true });
+    const body = "## 阅读标题\n\n第一行  \n第二行\n\n\n末段";
+    await using session = await openDocumentPage(
+        harness,
+        "editor_baseline_tester",
+        async ({ note }) => [
+            await note({ title: "无末尾换行", body }),
+            await note({ title: "有末尾换行", body: body + "\n" }),
+        ],
+    );
+    const { page, fixture: [a, b] } = session;
+    const writes: string[] = [];
+    page.on("request", (request) => {
+        const path = new URL(request.url()).pathname;
+        if (request.method() === "PATCH" && [a, b].some((doc) =>
+            path === "/api/documents/" + doc.id
+        )) writes.push(path);
+    });
+    const panel = await openNoteRows(page);
+    const live = page.locator(".document-editor-container .ProseMirror");
+    const source = page.locator('[data-notes-field="source"]');
+    const saved = page.locator('.document-save-status[data-status="saved"]');
+    const read = (id: string) =>
+        apiRequest<DocumentDto>(page, "/api/documents/" + id);
+    const remote = async (id: string, body: string) => {
+        const { version } = await read(id);
+        const result = await page.context().request.patch(
+            harness.origin + "/api/documents/" + id,
+            { headers: { Origin: harness.origin }, data: { body, version } },
+        );
+        assert(result.ok());
+    };
+    await runE2eStep("Cold open, pooled switches, outline and all modes", async () => {
+        for (const doc of [a, b, a, b]) {
+            await panel.locator('[data-document-id="' + doc.id + '"] h4 button').click();
+            await page.waitForFunction((title) =>
+                document.querySelector<HTMLInputElement>('[data-notes-field="title"]')?.value === title,
+                doc.title,
+            );
+            await saved.waitFor();
+            await live.locator("h2").click();
+            // e2e-copy-ok: localized outline trigger
+            const toggle = page.getByRole("button", { name: "大纲", exact: true });
+            if (await toggle.getAttribute("aria-pressed") !== "true") await toggle.click();
+            await page.locator(".document-outline-item-btn").first().click();
+            await switchDocumentMode(page, "page");
+            await live.locator("h2").click();
+            await switchDocumentMode(page, "source");
+            assertEquals(await source.inputValue(), doc.body);
+            await switchDocumentMode(page, "continuous");
+            await live.locator("h2").waitFor();
+        }
+        // Observe beyond the 1500ms autosave debounce, not just a render tick.
+        await page.waitForTimeout(1800);
+        assertEquals(writes, []);
+        const drafts = await page.evaluate(() => {
+            const { promise, resolve, reject } = Promise.withResolvers<string[]>();
+            const db = indexedDB.open("searcher-client");
+            db.onerror = () => reject(db.error);
+            db.onsuccess = () => {
+                const keys = db.result.transaction("state").objectStore("state").getAllKeys();
+                keys.onerror = () => reject(keys.error);
+                keys.onsuccess = () => resolve(keys.result.map(String).filter((key) =>
+                    key.startsWith("text:document:draft:")
+                ));
+                db.result.close();
+            };
+            return promise;
+        });
+        assertEquals(drafts, []);
+        for (const doc of [a, b]) {
+            const current = await read(doc.id);
+            assertEquals(current.body, doc.body);
+            assertEquals(current.updatedAt, doc.updatedAt);
+            assertEquals(current.version, doc.version);
+        }
+    });
+    await runE2eStep("Block menu returns keyboard focus and undo restores original bytes", async () => {
+        const heading = live.locator("h2");
+        await heading.hover({ position: { x: 20, y: 8 } });
+        await page.locator(".editor-block-handle").click();
+        // e2e-copy-ok: keyboard block menu contract
+        await page.getByRole("menuitem", { name: "向下移动", exact: true }).press("Enter");
+        assert(await live.evaluate((node) => node === document.activeElement));
+        assertEquals(await live.locator("p + h2").count(), 1);
+        await page.keyboard.press("Control+z");
+        assertEquals(await live.locator("p + h2").count(), 0);
+        await saved.waitFor();
+    });
+    await runE2eStep("Pasting into the rich editor creates a single undoable edit", async () => {
+        await live.press("Control+End");
+        await live.evaluate((node) => {
+            const clipboardData = new DataTransfer();
+            clipboardData.setData("text/plain", "粘贴正文");
+            node.dispatchEvent(new ClipboardEvent("paste", {
+                clipboardData,
+                bubbles: true,
+                cancelable: true,
+            }));
+        });
+        assertStringIncludes(await live.innerText(), "粘贴正文");
+        await live.press("Control+z");
+        assert(!(await live.innerText()).includes("粘贴正文"));
+        await saved.waitFor();
+    });
+    await runE2eStep("Remote change resets rich and source undo and redo", async () => {
+        for (const mode of ["continuous", "page", "source"] as const) {
+            await switchDocumentMode(page, mode);
+            const input = mode === "source" ? source : live;
+            const local = "本地输入" + mode;
+            await input.fill(local);
+            await waitForDocument(page, b.id, (doc) => doc.body.includes(local));
+            await saved.waitFor();
+            const replacement = "远端正文" + mode;
+            await remote(b.id, replacement);
+            await page.waitForFunction((value) => {
+                const ta = document.querySelector<HTMLTextAreaElement>('[data-notes-field="source"]');
+                return (ta?.value ?? document.querySelector(".document-editor-container .ProseMirror")?.textContent) === value;
+            }, replacement);
+            const before = await read(b.id);
+            const count = writes.length;
+            await input.press("Control+z");
+            await input.press("Control+Shift+z");
+            await page.waitForTimeout(1800);
+            assertEquals(writes.length, count);
+            assertEquals((await read(b.id)).version, before.version);
+            const value = () => mode === "source" ? source.inputValue() : live.textContent();
+            assertEquals(await value(), replacement);
+            await input.press("Control+End");
+            const cdp = await page.context().newCDPSession(page);
+            try {
+                await cdp.send("Input.imeSetComposition", {
+                    text: "xin",
+                    selectionStart: 3,
+                    selectionEnd: 3,
+                });
+                await cdp.send("Input.insertText", { text: "新" });
+            } finally {
+                await cdp.detach();
+            }
+            assertEquals(await value(), replacement + "新");
+            await input.press("Control+z");
+            assertEquals(await value(), replacement);
+            await saved.waitFor();
+        }
+        await source.press("Control+End");
+        await source.press("Enter");
+        await waitForDocument(page, b.id, (doc) => doc.body === "远端正文source\n");
+    });
+});
+
 test("production documents editor lifecycle contracts", async () => {
     await using harness = await openE2eHarness({
         domOnly: true,
@@ -346,6 +498,18 @@ test("production documents editor lifecycle contracts", async () => {
                 assertStringIncludes(text, expected);
             }
 
+            await conflict.locator(".conflict-merge-toggle").click();
+            const merge = conflict.locator(".conflict-merge-body textarea");
+            const oversized = "界".repeat(1_000_001);
+            await merge.fill(oversized);
+            await conflict.locator('[data-conflict-action="merge"]').click();
+            await page.getByRole("alertdialog").locator('[data-conflict-action="confirm"]').click();
+            await conflict.getByRole("alert").waitFor();
+            assertEquals((await merge.inputValue()).length, oversized.length);
+            const unchanged = await readDocument(doc.id);
+            assertEquals(unchanged.body, "Remote update performed on server");
+            assertEquals(unchanged.version, doc.version + 1);
+            await conflict.locator(".conflict-merge-toggle").click();
             await resolveConflict("server");
             await page.waitForFunction(() =>
                 document.querySelector<HTMLTextAreaElement>(
@@ -409,6 +573,7 @@ test("production documents editor lifecycle contracts", async () => {
             await history.getByRole("button", { name: /^#2(?!\d)/ }).waitFor();
             await history.getByRole("button", { name: /^#1(?!\d)/ }).click();
             await btn(history, "恢复").click();
+            await btn(history, "确认恢复").click();
             await history.waitFor({ state: "detached" });
             const restored = await waitForDocument(
                 page,

@@ -43,6 +43,23 @@ function createSubHarness(
     return { sources, subscriptions };
 }
 
+test("document updates preserve independent position and access changes", () => {
+    const { sources, subscriptions } = createSubHarness();
+    const received: unknown[] = [];
+    subscriptions.subscribeAll((event) => received.push(event));
+    const local: unknown[] = [];
+    subscriptions.subscribe("a", (v, restricted) => local.push([v, restricted]));
+    const base = { documentId: "a", version: 3, updatedAt: 1 };
+    const events = [
+        { ...base, positionRevision: 4 },
+        { ...base, restricted: true },
+    ];
+    for (const event of events) sources[0].emit(JSON.stringify(event));
+    assertEquals(received, events);
+    assertEquals(local, [[3, undefined], [3, true]]);
+    subscriptions.dispose();
+});
+
 test("documents/document-event-subscriptions: one source routes updates by document id", () => {
     const { sources, subscriptions } = createSubHarness();
     const first: number[] = [];
@@ -180,7 +197,9 @@ test("documents/document-event-subscriptions: scheduleConnect defers EventSource
 test("documents/document-event-subscriptions: subscribeLock delivers valid lock events and ignores malformed payloads", () => {
     const { sources, subscriptions } = createSubHarness();
     const events: string[] = [];
-    const unsub = subscriptions.subscribeLock((ev) => events.push(ev.type));
+    const unsub = subscriptions.subscribeLock((ev) =>
+        events.push(ev.documentId ?? ev.type),
+    );
     assertEquals(sources.length, 1);
 
     const emitLock = (data: unknown) => {
@@ -194,8 +213,15 @@ test("documents/document-event-subscriptions: subscribeLock delivers valid lock 
     emitLock(JSON.stringify({ type: "relocked", updatedAt: "bad" }));
     emitLock(JSON.stringify({ type: "relocked", updatedAt: 123 }));
     emitLock(JSON.stringify({ type: "policy_changed", updatedAt: 456 }));
+    emitLock(
+        JSON.stringify({
+            type: "relocked",
+            updatedAt: 789,
+            documentId: "first",
+        }),
+    );
 
-    assertEquals(events, ["relocked", "policy_changed"]);
+    assertEquals(events, ["relocked", "policy_changed", "first"]);
     unsub();
     assertEquals(sources[0].closed, true);
     subscriptions.dispose();

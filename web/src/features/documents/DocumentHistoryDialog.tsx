@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import type { DocumentVersionDto } from "@shared/documents.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+    DOCUMENT_VERSION_PAGE_SIZE,
+    type DocumentCleanupPreview,
+    type DocumentDto,
+    type DocumentRestorePreview,
+    type DocumentVersionDetail,
+    type DocumentVersionDto,
+} from "@shared/documents.ts";
 import {
     Dialog,
     DialogClose,
@@ -13,207 +20,515 @@ import {
     LoadingState,
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
+import { ApiError } from "../../lib/api.ts";
+import { useDocumentReadOnly } from "./document-readonly.ts";
+import type { DocumentSession } from "./document-session-types.ts";
+import { DocumentDifference } from "./DocumentDifference.tsx";
 
-export interface DocumentHistoryDialogProps {
-    open: boolean;
+interface HistoryProps {
+    session: DocumentSession;
+    userId: string;
+    current: DocumentDto;
+    revision: number;
     onOpenChange: (open: boolean) => void;
-    onLoadVersions: () => Promise<DocumentVersionDto[]>;
-    onRestoreVersion: (version: number) => Promise<boolean>;
-    isDirty: boolean;
-    onSaveDirtyFirst: () => Promise<boolean>;
+    onChanged?: () => void;
 }
 
-const REASON_LABELS: Record<string, string> = {
+const REASONS = {
     manual: "手动保存",
-    snapshot: "自动保存",
+    snapshot: "自动快照",
     conflict_resolution: "处理冲突",
     restore: "版本恢复",
     system: "系统保存",
 };
+const SOURCES = { manual: "人工", ai: "AI", mixed: "人工与 AI" };
 
 export function DocumentHistoryDialog({
-    open,
+    session,
+    userId,
+    current,
+    revision,
     onOpenChange,
-    onLoadVersions,
-    onRestoreVersion,
-    isDirty,
-    onSaveDirtyFirst,
-}: DocumentHistoryDialogProps) {
+    onChanged,
+}: HistoryProps) {
+    const readOnly = useDocumentReadOnly(userId, current.id);
     const [versions, setVersions] = useState<DocumentVersionDto[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [selectedVersion, setSelectedVersion] = useState<
-        DocumentVersionDto | null
-    >(null);
-    const [restoring, setRestoring] = useState(false);
-    const onLoadVersionsRef = useRef(onLoadVersions);
-    onLoadVersionsRef.current = onLoadVersions;
-
-    useEffect(() => {
-        if (!open) {
-            setSelectedVersion(null);
-            return;
-        }
-        let cancelled = false;
-        setLoading(true);
-        setError(null);
-        onLoadVersionsRef.current()
-            .then((list) => {
-                if (cancelled) return;
-                const sorted = [...list].sort((a, b) => b.version - a.version);
-                setVersions(sorted);
-                setSelectedVersion((prev) =>
-                    (prev &&
-                        sorted.find((v) =>
-                            v.id === prev.id || v.version === prev.version
-                        )) || sorted[0] || null
-                );
-            })
-            .catch((err) => {
-                if (!cancelled) {
-                    setError(
-                        err instanceof Error ? err.message : "获取版本历史失败",
-                    );
-                }
-            })
-            .finally(() => {
-                if (!cancelled) setLoading(false);
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [open]);
-
-    const handleRestore = async (version: DocumentVersionDto) => {
-        setRestoring(true);
-        setError(null);
-        try {
-            if (isDirty && !await onSaveDirtyFirst()) {
-                setError("当前修改保存失败，已取消恢复");
+    const [cursor, setCursor] = useState<number>();
+    const [loading, setLoading] = useState(true);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const [notice, setNotice] = useState("");
+    const [selected, setSelected] = useState<DocumentVersionDetail>();
+    const [baseline, setBaseline] = useState<DocumentVersionDetail>();
+    const [pending, setPending] = useState<number>();
+    const [plan, setPlan] = useState<
+        DocumentRestorePreview | DocumentCleanupPreview
+    >();
+    const [original, setOriginal] = useState(false);
+    const selection = useRef(0);
+    const mounted = useRef(false);
+    const compare = baseline ?? current;
+    const fail = useCallback(
+        (err: unknown) => {
+            if (!mounted.current) return;
+            if (
+                err instanceof ApiError &&
+                [401, 403, 404, 423].includes(err.code)
+            ) {
+                onOpenChange(false);
                 return;
             }
-            if (await onRestoreVersion(version.version)) onOpenChange(false);
-            else setError("恢复失败，请重试");
-        } catch (err) {
+            setPlan(undefined);
             setError(
-                err instanceof Error ? err.message : "恢复失败，请重试",
+                err instanceof Error ? err.message : "读取版本失败，请重试",
             );
+        },
+        [onOpenChange],
+    );
+
+    const load = useCallback(
+        async (before?: number) => {
+            setLoading(true);
+            setError("");
+            try {
+                const list = await session.listVersions(before);
+                if (!mounted.current) return;
+                setVersions((prev) => (before ? [...prev, ...list] : list));
+                setCursor(
+                    list.length === DOCUMENT_VERSION_PAGE_SIZE
+                        ? list.at(-1)?.version
+                        : undefined,
+                );
+            } catch (err) {
+                fail(err);
+            } finally {
+                if (mounted.current) setLoading(false);
+            }
+        },
+        [session, fail],
+    );
+    useEffect(() => {
+        mounted.current = true;
+        void load();
+        return () => {
+            mounted.current = false;
+            selection.current++;
+        };
+    }, [load]);
+    useEffect(() => {
+        setPlan(undefined);
+    }, [readOnly]);
+
+    const select = async (row: DocumentVersionDto) => {
+        const request = ++selection.current;
+        setError("");
+        setNotice("");
+        setPlan(undefined);
+        setOriginal(false);
+        setPending(row.version);
+        try {
+            const detail =
+                row.id === selected?.id
+                    ? selected
+                    : row.id === baseline?.id
+                      ? baseline
+                      : await session.versionDetail(row.version);
+            if (request !== selection.current) return;
+            setSelected(detail);
+            if (detail.id === baseline?.id) setBaseline(undefined);
+        } catch (err) {
+            if (request === selection.current) fail(err);
         } finally {
-            setRestoring(false);
+            if (request === selection.current) setPending(undefined);
         }
     };
-
+    const prepare = async (cleanup: boolean) => {
+        if (!selected || busy || readOnly) return;
+        setBusy(true);
+        setError("");
+        setNotice("");
+        setOriginal(false);
+        try {
+            const preview = cleanup
+                ? await session.previewCleanup(
+                      selected.version,
+                      current.version,
+                  )
+                : await session.previewRestore(
+                      selected.version,
+                      current.version,
+                  );
+            if (mounted.current) setPlan(preview);
+        } catch (err) {
+            fail(err);
+        } finally {
+            setBusy(false);
+        }
+    };
+    const applyVersionPlan = async () => {
+        if (!plan || busy || readOnly) return;
+        setBusy(true);
+        try {
+            if ("files" in plan) {
+                await session.cleanupVersion(plan, revision);
+                if (!mounted.current) return;
+                setVersions((rows) =>
+                    rows.filter((row) => row.version !== plan.targetVersion),
+                );
+                setSelected(undefined);
+                setPlan(undefined);
+                setNotice(
+                    `已清理 #${plan.targetVersion}，实际释放空间以存储用量为准`,
+                );
+            } else if (await session.restoreVersion(plan, revision)) {
+                onChanged?.();
+                if (mounted.current) onOpenChange(false);
+            } else {
+                throw new Error(
+                    session.getSnapshot().error || "当前文档已变化，请重新比较",
+                );
+            }
+        } catch (err) {
+            fail(err);
+        } finally {
+            setBusy(false);
+        }
+    };
+    const copy = async (text: string) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            setNotice("已复制原文");
+        } catch {
+            setError("无法访问剪贴板，请查看原文并手动复制");
+        }
+    };
+    const blocked =
+        plan &&
+        "missing" in plan &&
+        (plan.overLimit || plan.missing.length > 0);
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="document-history-dialog flex flex-col gap-[var(--space-4)] overflow-hidden">
+        <Dialog open onOpenChange={onOpenChange}>
+            <DialogContent className="document-history-dialog flex h-[75dvh] flex-col gap-3 overflow-hidden">
                 <DialogHeader>
                     <DialogTitle>历史版本</DialogTitle>
                 </DialogHeader>
+                <p className="m-0 text-[var(--muted)]">
+                    普通编辑最多每 10 分钟自动留一份，不逐键记录。恢复前会保护当前版本。
+                </p>
                 {error && (
                     <StatusBanner tone="error" density="compact">
                         {error}
                     </StatusBanner>
                 )}
-                <div className="document-history-body flex min-h-0 flex-1 flex-col gap-[var(--space-4)]">
-                    <div className="document-history-list-pane flex min-h-0 flex-col gap-2">
-                        {loading
-                            ? (
+                {notice && <div role="status">{notice}</div>}
+                <div className="document-history-body flex min-h-0 flex-1 flex-col gap-3">
+                    <div className="document-history-list-pane flex min-h-0 flex-col">
+                        <div className="document-history-versions flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1">
+                            {versions.map((row) => (
+                                <Button
+                                    type="button"
+                                    key={row.id}
+                                    className="document-history-version h-auto shrink-0 flex-col items-stretch gap-0 py-2 text-start"
+                                    variant={
+                                        (pending ?? selected?.version) ===
+                                        row.version
+                                            ? "outline"
+                                            : "ghost"
+                                    }
+                                    aria-pressed={
+                                        (pending ?? selected?.version) ===
+                                        row.version
+                                    }
+                                    disabled={busy}
+                                    onClick={() => void select(row)}
+                                >
+                                    <span>
+                                        #{row.version} · {REASONS[row.reason]}
+                                        {row.protected && " · 已保护"}
+                                    </span>
+                                    <span className="font-normal text-[var(--muted)] tabular-nums">
+                                        {new Date(row.createdAt).toLocaleString(
+                                            "zh-CN",
+                                            {
+                                                dateStyle: "short",
+                                                timeStyle: "short",
+                                            },
+                                        )}
+                                    </span>
+                                    <span className="font-normal">
+                                        {row.source
+                                            ? SOURCES[row.source]
+                                            : "来源未知"}
+                                    </span>
+                                </Button>
+                            ))}
+                            {loading ? (
                                 <LoadingState density="compact">
                                     加载中…
                                 </LoadingState>
-                            )
-                            : (
-                                <div className="document-history-versions -m-1 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1">
-                                    {versions.length === 0
-                                        ? (
-                                            <p className="m-0 py-[var(--space-4)] text-center text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--muted)]">
-                                                暂无版本
-                                            </p>
-                                        )
-                                        : versions.map((ver) => {
-                                            const selected =
-                                                selectedVersion?.id === ver.id;
-                                            return (
-                                                <Button
-                                                    key={ver.id}
-                                                    type="button"
-                                                    variant={selected
-                                                        ? "outline"
-                                                        : "ghost"}
-                                                    aria-pressed={selected}
-                                                    className="document-history-version flex-col items-stretch justify-center gap-0 py-2 text-start"
-                                                    onClick={() =>
-                                                        setSelectedVersion(ver)}
-                                                >
-                                                    <span className="flex items-center justify-between gap-2 tabular-nums">
-                                                        <span>
-                                                            #{ver.version}
-                                                        </span>
-                                                        <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-normal text-[var(--muted)]">
-                                                            {REASON_LABELS[
-                                                                ver.reason
-                                                            ] ?? ver.reason}
-                                                        </span>
-                                                    </span>
-                                                    <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-normal text-[var(--muted)] tabular-nums">
-                                                        {new Date(ver.createdAt)
-                                                            .toLocaleString(
-                                                                "zh-CN",
-                                                                {
-                                                                    month:
-                                                                        "2-digit",
-                                                                    day: "2-digit",
-                                                                    hour:
-                                                                        "2-digit",
-                                                                    minute:
-                                                                        "2-digit",
-                                                                },
-                                                            )}
-                                                    </span>
-                                                </Button>
-                                            );
-                                        })}
-                                </div>
-                            )}
-                    </div>
-                    {selectedVersion && (
-                        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-                            <div className="flex items-start justify-between gap-[var(--space-3)]">
-                                <div className="flex min-w-0 flex-col">
-                                    <h4 className="m-0 wrap-anywhere text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium text-[var(--foreground)]">
-                                        {selectedVersion.title || "无标题文档"}
-                                    </h4>
-                                    <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums">
-                                        #{selectedVersion.version} ·{" "}
-                                        {new Date(selectedVersion.createdAt)
-                                            .toLocaleString("zh-CN")}
-                                    </span>
-                                </div>
+                            ) : cursor ? (
                                 <Button
-                                    type="button"
-                                    variant="default"
-                                    size="sm"
-                                    disabled={restoring}
-                                    onClick={() =>
-                                        void handleRestore(selectedVersion)}
+                                    variant="ghost"
+                                    onClick={() => void load(cursor)}
                                 >
-                                    {restoring ? "恢复中…" : "恢复"}
+                                    加载更早版本
                                 </Button>
-                            </div>
-                            <div className="min-h-0 flex-1 overflow-y-auto rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] p-[var(--space-3)]">
-                                <pre className="m-0 font-[family-name:var(--font-mono)] text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] wrap-anywhere whitespace-pre-wrap text-[var(--foreground)]">
-                                    {selectedVersion.body || "无正文"}
-                                </pre>
-                            </div>
+                            ) : (
+                                !versions.length &&
+                                (error ? (
+                                    <Button
+                                        variant="outline"
+                                        onClick={() => void load()}
+                                    >
+                                        重试
+                                    </Button>
+                                ) : (
+                                    "暂无版本"
+                                ))
+                            )}
                         </div>
-                    )}
+                    </div>
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto wrap-anywhere">
+                        {pending ? (
+                            <LoadingState density="compact">
+                                正在读取 #{pending}…
+                            </LoadingState>
+                        ) : selected ? (
+                            <>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <strong>
+                                        {original
+                                            ? `#${selected.version} 原文`
+                                            : `${baseline ? "历史" : "当前"} #${compare.version} 与 #${selected.version}`}
+                                    </strong>
+                                    {!plan && (
+                                        <>
+                                            <Button
+                                                size="sm"
+                                                variant="ghost"
+                                                onClick={() =>
+                                                    setOriginal(!original)
+                                                }
+                                            >
+                                                {original
+                                                    ? "查看差异"
+                                                    : "查看原文"}
+                                            </Button>
+                                            <Button
+                                                size="sm"
+                                                variant="ghost"
+                                                onClick={() =>
+                                                    void copy(selected.body)
+                                                }
+                                            >
+                                                复制正文
+                                            </Button>
+                                            {selected.title && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() =>
+                                                        void copy(
+                                                            selected.title!,
+                                                        )
+                                                    }
+                                                >
+                                                    复制标题
+                                                </Button>
+                                            )}
+                                        </>
+                                    )}
+                                </div>
+                                {!plan && (
+                                    <div className="flex flex-wrap gap-2">
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => {
+                                                setBaseline(
+                                                    baseline
+                                                        ? undefined
+                                                        : selected,
+                                                );
+                                                setOriginal(false);
+                                            }}
+                                        >
+                                            {baseline
+                                                ? "与当前版本比较"
+                                                : "与另一份历史比较"}
+                                        </Button>
+                                        {baseline &&
+                                            baseline.id !== selected.id && (
+                                                <Button
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={() => {
+                                                        setSelected(baseline);
+                                                        setBaseline(selected);
+                                                    }}
+                                                >
+                                                    交换版本
+                                                </Button>
+                                            )}
+                                    </div>
+                                )}
+                                {baseline?.id === selected.id ? (
+                                    <p>
+                                        请选择另一份历史版本，与 #
+                                        {baseline.version} 比较。
+                                    </p>
+                                ) : plan && "files" in plan ? (
+                                    <div className="space-y-2" role="status">
+                                        <p>
+                                            仅历史附件占用{" "}
+                                            {plan.historyBytes.toLocaleString()}{" "}
+                                            字节，预计释放{" "}
+                                            {plan.releaseBytes.toLocaleString()}{" "}
+                                            字节。
+                                        </p>
+                                        <p>
+                                            永久删除 #{plan.targetVersion}
+                                            {plan.protected && " 保护点"}
+                                            ，将无法再恢复此版本。此操作不可撤销。
+                                        </p>
+                                        {plan.files.length > 0 && (
+                                            <>
+                                                <strong>
+                                                    同时删除以下附件
+                                                </strong>
+                                                <ul>
+                                                    {plan.files.map((file) => (
+                                                        <li key={file.assetId}>
+                                                            {file.originalName}
+                                                            （
+                                                            {file.byteSize.toLocaleString()}{" "}
+                                                            字节）
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            </>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <>
+                                        {plan && (
+                                            <div role="status">
+                                                {plan.overLimit && (
+                                                    <p>
+                                                        恢复后附件数量超限，请先整理附件。
+                                                    </p>
+                                                )}
+                                                {plan.missing.length > 0 && (
+                                                    <>
+                                                        <strong>
+                                                            无法读取以下附件，不能完整恢复
+                                                        </strong>
+                                                        <ul>
+                                                            {plan.missing.map(
+                                                                (name) => (
+                                                                    <li
+                                                                        key={
+                                                                            name
+                                                                        }
+                                                                    >
+                                                                        {name}
+                                                                    </li>
+                                                                ),
+                                                            )}
+                                                        </ul>
+                                                    </>
+                                                )}
+                                                {!blocked &&
+                                                    `将用 #${plan.targetVersion} 替换当前标题和正文，保留 #${plan.version} 供反悔。`}
+                                            </div>
+                                        )}
+                                        {original ? (
+                                            <div className="whitespace-pre-wrap">
+                                                <strong>
+                                                    {selected.title || "无标题"}
+                                                </strong>
+                                                <p>
+                                                    {selected.body || "无正文"}
+                                                </p>
+                                            </div>
+                                        ) : (
+                                            <div className="space-y-2">
+                                                <p className="text-[var(--muted)]">
+                                                    <del>删除</del> ·{" "}
+                                                    <ins>新增</ins>
+                                                </p>
+                                                <strong>标题</strong>
+                                                <DocumentDifference
+                                                    from={compare.title ?? ""}
+                                                    to={selected.title ?? ""}
+                                                />
+                                                <strong>正文</strong>
+                                                <DocumentDifference
+                                                    from={compare.body}
+                                                    to={selected.body}
+                                                />
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </>
+                        ) : (
+                            <p>选择历史版本，查看标题和正文的差异。</p>
+                        )}
+                    </div>
                 </div>
                 <DialogFooter>
-                    <DialogClose
-                        render={<Button type="button" variant="outline" />}
-                    >
-                        关闭
-                    </DialogClose>
+                    {plan && !readOnly ? (
+                        <>
+                            <Button
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() => setPlan(undefined)}
+                            >
+                                取消
+                            </Button>
+                            {!blocked && (
+                                <Button
+                                    disabled={busy}
+                                    onClick={() => void applyVersionPlan()}
+                                >
+                                    {"files" in plan
+                                        ? "永久清理此版本"
+                                        : "确认恢复"}
+                                </Button>
+                            )}
+                        </>
+                    ) : (
+                        <>
+                            <DialogClose
+                                render={
+                                    <Button type="button" variant="outline" />
+                                }
+                            >
+                                关闭
+                            </DialogClose>
+                            {!readOnly && selected && !pending && !baseline && (
+                                <>
+                                    <Button
+                                        variant="ghost"
+                                        disabled={busy}
+                                        onClick={() => void prepare(true)}
+                                    >
+                                        占用与清理
+                                    </Button>
+                                    <Button
+                                        disabled={
+                                            busy ||
+                                            current.version === selected.version
+                                        }
+                                        onClick={() => void prepare(false)}
+                                    >
+                                        恢复
+                                    </Button>
+                                </>
+                            )}
+                        </>
+                    )}
                 </DialogFooter>
             </DialogContent>
         </Dialog>

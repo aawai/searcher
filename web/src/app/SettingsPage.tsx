@@ -609,6 +609,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                     </div>
                     {user && (
                         <DataPortabilitySection
+                            key={user.id}
                             active={host.active}
                             onNotify={showToast}
                         >

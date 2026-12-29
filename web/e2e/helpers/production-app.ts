@@ -219,11 +219,19 @@ export async function apiJson<T = unknown>(
 ): Promise<{ status: number; ok: boolean; data: T }> {
     return await page.evaluate(
         async ({ path, method, body }) => {
+            const headers = new Headers();
+            if (body !== undefined) headers.set("Content-Type", "application/json");
+            if (
+                path.startsWith("/api/document") ||
+                path.startsWith("/api/portability/documents") ||
+                path.startsWith("/api/ai/artifacts")
+            ) {
+                const me = await fetch("/api/auth/me", { cache: "no-store" });
+                if (me.ok) headers.set("X-Expected-User-Id", (await me.json()).data.user.id);
+            }
             const response = await fetch(path, {
                 method,
-                headers: body === undefined
-                    ? undefined
-                    : { "Content-Type": "application/json" },
+                headers,
                 body: body === undefined ? undefined : JSON.stringify(body),
             });
             const text = await response.text();

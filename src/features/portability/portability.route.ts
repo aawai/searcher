@@ -5,6 +5,7 @@ import { failResponse } from "@internal/hono/middleware/response.ts";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { MAX_BOOKMARK_HTML_BYTES } from "./bookmarks-html.ts";
 import { PortabilityService } from "./service.ts";
+import { ImportError } from "./archive.ts";
 
 async function readBookmarkHtmlFile(
     c: Context<AppEnv>,
@@ -101,7 +102,16 @@ export function registerPortabilityRoutes(
     // GET /api/portability/export
     routes.get("/api/portability/export", async (c) => {
         const user = c.get("user");
-        const zipBytes = await service.exportUserDataZip(user.id);
+        const report = { missingAssets: 0 };
+        let zipBytes: Uint8Array;
+        try {
+            zipBytes = await service.exportUserDataZip(user.id, report);
+        } catch (error) {
+            if (error instanceof ImportError)
+                return failResponse(c, STATUS_CODE.BadRequest, error.message);
+            throw error;
+        }
+        c.header("X-Missing-Assets", String(report.missingAssets));
         const now = deps.now ? new Date(deps.now()) : new Date();
         const dateStr = now.toISOString().slice(0, 10);
 

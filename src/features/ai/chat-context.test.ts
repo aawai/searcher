@@ -146,6 +146,48 @@ test("限定 A 时排除 B 的历史、背景、工具和联网；只有逐字�
     );
 });
 
+test("文档选区只发送该版本选中内容，缺边界、空区间和过期版本均不外发", async () => {
+    const sent: string[] = [];
+    await withAiService(
+        {
+            mock: {
+                models: ["gpt-4o"],
+                onChat: ({ body }) => {
+                    sent.push(JSON.stringify(body));
+                    return answer("已核对");
+                },
+            },
+        },
+        async ({ store, service }) => {
+            const docs = new DocumentsService(store);
+            const body = "邻文 LEFT-741\r\n选中 SELECT-633\n邻文 RIGHT-215";
+            const { id, version } = await docs.create(user, { title: "标题 TITLE-910", body });
+            const start = body.indexOf("选中");
+            const end = body.indexOf("\n邻文");
+            const ref = { type: "document" as const, id, version, start, end };
+            const request: ChatStreamRequest = {
+                message: "核对所选内容",
+                tools: { documents: true },
+                context: { references: [ref] },
+            };
+            const preview = await service.chat.preview(user, request);
+            expect(preview.references).toMatchObject([{ ...ref, origin: "selection" }]);
+            expect(sent).toEqual([]);
+            await collectChatStream(service.streamChat(user, { ...request, previewId: preview.previewId }));
+            expect(sent[0]).toContain("选中 SELECT-633");
+            expect(sent[0]).not.toMatch(/LEFT-741|RIGHT-215|TITLE-910|lookup_documents/);
+            for (const partial of [{ version: undefined }, { start: undefined }, { end: undefined }, { end: start }, { end: body.length + 1 }]) {
+                await expect(service.chat.preview(user, {
+                    ...request, context: { references: [{ ...ref, ...partial }] },
+                })).rejects.toMatchObject({ statusCode: 409 });
+            }
+            await docs.update(user, id, { version, body: "其他文段\n" + body });
+            await expect(collectChatStream(service.streamChat(user, request))).rejects.toMatchObject({ statusCode: 409 });
+            expect(sent).toHaveLength(1);
+        },
+    );
+});
+
 test("快照不跟随，跟随不接受过时预览；摘要排除、跨账户和锁定在外发前生效", async () => {
     const sent: string[] = [];
     await withAiService(

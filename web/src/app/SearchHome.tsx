@@ -1,9 +1,6 @@
-import type { HomeContinueDto } from "@shared/contracts.ts";
-import type {
-    CreateDocumentInput,
-    DocumentDto,
-    UpdateDocumentInput,
-} from "@shared/documents.ts";
+import { useHomeCapture } from "../features/share/useHomeCapture.tsx";
+
+import type { DocumentDto, UpdateDocumentInput } from "@shared/documents.ts";
 import {
     DEFAULT_WALLPAPER_PRESENTATION,
     wallpaperPresentation,
@@ -20,6 +17,7 @@ import {
     useCallback,
     useEffect,
     useLayoutEffect,
+    useMemo,
     useReducer,
     useRef,
     useState,
@@ -53,6 +51,7 @@ import type {
     HomeNoteTaskSaverDeps,
 } from "../features/home-layouts/home-note-task-saver.ts";
 import {
+    createHomeNoteAccess,
     fetchHomeNote,
     fetchHomeNotes,
     fetchHomeNotesWithFallback,
@@ -62,6 +61,7 @@ import {
     restoreNote,
     trashNote,
 } from "../features/home-layouts/home-notes-api.ts";
+import { mergeInboxFetch } from "../features/home-layouts/home-inbox.ts";
 import {
     OFFLINE_SNAPSHOT_KEYS,
     readSnapshot,
@@ -93,6 +93,7 @@ import type {
     DocumentEditorTaskBridge,
     PendingTaskToggle,
 } from "../features/documents/document-session-types.ts";
+import type { PrivateDocumentLeave } from "../features/documents/use-private-document-leave.tsx";
 import "../features/workspace/documents-workspace.css";
 import { HomeWorkspaceContent } from "../features/workspace/HomeWorkspaceContent.tsx";
 import { LibraryWindowBody } from "../features/workspace/LibraryWindowBody.tsx";
@@ -101,9 +102,14 @@ import type {
     LibraryWindowId,
     LibraryWindows,
 } from "../features/windowing/library-windows.ts";
+import {
+    clearDocumentLocate,
+    clearUserLocate,
+} from "../features/documents/document-locate.ts";
 import { useWindowManager } from "../features/windowing/window-context.tsx";
 import { rectFromElement } from "../features/windowing/window-motion.ts";
 import { api, ApiError, json } from "../lib/api.ts";
+import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import { createDeferred } from "../lib/deferred.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
 import { routes } from "./routes.ts";
@@ -118,6 +124,10 @@ const WorkbenchDialog = lazy(
 );
 import type { NavigationIntent } from "./navigation-guards.tsx";
 import { errorMessage, openWebAppUrl, useAppState } from "./state.tsx";
+import {
+    captureDocumentWrite,
+    READ_ONLY_MESSAGE,
+} from "../features/documents/document-readonly.ts";
 import { notifyTrashChange, subscribeTrashChanges } from "./trash-events.ts";
 
 import type {
@@ -125,7 +135,11 @@ import type {
     AppSessionRouteIntent,
 } from "../components/searcher/AppSessionProvider.tsx";
 import type { AppSessionOptions } from "../components/searcher/useAppSession.ts";
-import { useHomeLeaveGuard } from "./use-home-leave-guard.ts";
+import {
+    useHomeLeaveGuard,
+    useNotesLeaveIntent,
+    usePrivateLockGuard,
+} from "./use-home-leave-guard.ts";
 import {
     AppFormDialog,
     type AppFormTarget,
@@ -152,7 +166,7 @@ import {
 
 type RouteIntent =
     | { kind: "openDocument"; id: string }
-    | { kind: "share"; note: SharedNote };
+    | { kind: "share"; note: SharedNote; ownerId: string };
 
 function readRouteIntent(state: unknown): RouteIntent | null {
     if (!state || typeof state !== "object") return null;
@@ -163,7 +177,13 @@ function readRouteIntent(state: unknown): RouteIntent | null {
     )
         return { kind: "openDocument", id: state.openDocumentId };
     if ("sharedNote" in state && isSharedNote(state.sharedNote)) {
-        return { kind: "share", note: state.sharedNote };
+        if ("ownerId" in state && typeof state.ownerId === "string") {
+            return {
+                kind: "share",
+                note: state.sharedNote,
+                ownerId: state.ownerId,
+            };
+        }
     }
     return null;
 }
@@ -224,8 +244,7 @@ export function DesktopHost({
         setAppearance,
         loadWebApps,
     } = useAppState();
-    const authConfirmedRef = useRef(authConfirmed);
-    authConfirmedRef.current = authConfirmed;
+    const authConfirmedRef = useCommittedRef(authConfirmed);
     const aiAvailable = !!aiHandoff && aiModels.length > 0;
     const inlineAnswer = useInlineAnswer({
         aiHandoff,
@@ -233,8 +252,7 @@ export function DesktopHost({
         active,
     });
     const overlayActive = useEscapeLayerActive("overlay");
-    const currentUserIdRef = useRef<string | null>(user?.id ?? null);
-    currentUserIdRef.current = user?.id ?? null;
+    const currentUserIdRef = useCommittedRef(user?.id ?? null);
     const componentMountedRef = useRef(true);
     useEffect(() => {
         componentMountedRef.current = true;
@@ -256,12 +274,31 @@ export function DesktopHost({
     const [isCheckingConnections, setIsCheckingConnections] = useState(false);
     const [apps, setApps] = useState<ExtendedWebApp[]>([]);
     const [groups, setGroups] = useState<WebAppGroup[]>([]);
-    const [homeNotes, setHomeNotes] = useState<HomeNoteItem[]>([]);
-    const notesRef = useRef(homeNotes);
-    notesRef.current = homeNotes;
+    const [editorDraft, setEditorDraft] = useState<DocumentEditorDraftSync | null>(null);
+    const homeAccess = useMemo(() => createHomeNoteAccess(user?.id, (id, version) => {
+        if (!componentMountedRef.current || currentUserIdRef.current !== user?.id) return;
+        setEditorDraft((draft) =>
+            draft?.document.id === id && draft.document.version <= version ? null : draft
+        );
+        if (editorTaskBridgeRef.current?.documentId === id) {
+            editorTaskBridgeRef.current = null;
+        }
+        replaceHomeNotes((items) => items.filter((item) =>
+            item.id !== id || item.version > version
+        ));
+    }), [user?.id, currentUserIdRef]);
+    const accessRef = useCommittedRef(homeAccess);
+    const [homeNotes, replaceHomeNotes] = useState<HomeNoteItem[]>([]);
+    const setHomeNotes = useCallback((
+        update: HomeNoteItem[] | ((items: HomeNoteItem[]) => HomeNoteItem[]),
+    ) => {
+        replaceHomeNotes((items) => accessRef.current.filter(
+            typeof update === "function" ? update(items) : update,
+        ));
+    }, [accessRef]);
+    const notesRef = useCommittedRef(homeNotes);
     const [inboxNote, setInboxNote] = useState<HomeNoteItem | null>(null);
-    const inboxRef = useRef<HomeNoteItem | null>(null);
-    inboxRef.current = inboxNote;
+    const inboxRef = useCommittedRef(inboxNote);
     const inboxFetchInFlightRef = useRef(false);
     const [notesLoading, setHomeNotesLoading] = useState(true);
     const [notesError, setHomeNotesError] = useState("");
@@ -272,16 +309,24 @@ export function DesktopHost({
     const [notesLoadedUserId, setNotesLoadedUserId] = useState<string | null>(
         null,
     );
-    const [cachedContinue, setCachedContinue] = useState<{
-        owner: string;
-        data: HomeContinueDto;
-    } | null>(null);
+
     const [appsOwnerId, setAppsOwnerId] = useState<string | null>(null);
     const [reloadApps, setReloadApps] = useState(0);
     const ownsCurrentUserData = Boolean(user && appsOwnerId === user.id);
     const currentApps = ownsCurrentUserData ? apps : EMPTY_APPS;
     const currentGroups = ownsCurrentUserData ? groups : EMPTY_GROUPS;
-    const currentNotes = ownsCurrentUserData ? homeNotes : EMPTY_HOME_NOTES;
+    // Draft text is presentation only. Never put it in the server list or its snapshot.
+    const currentNotes = useMemo(() => {
+        if (!ownsCurrentUserData) return EMPTY_HOME_NOTES;
+        if (!editorDraft) return homeNotes;
+        return homeNotes.map((item) => item.id === editorDraft.document.id
+            ? { ...item, title: editorDraft.title, displayTitle: editorDraft.displayTitle, body: editorDraft.body }
+            : item
+        );
+    }, [ownsCurrentUserData, homeNotes, editorDraft]);
+    const currentInbox = inboxNote && editorDraft?.document.id === inboxNote.id
+        ? { ...inboxNote, title: editorDraft.title, displayTitle: editorDraft.displayTitle, body: editorDraft.body }
+        : inboxNote;
     const currentAppsStatus = ownsCurrentUserData ? appsStatus : "loading";
     const currentNotesLoading = !ownsCurrentUserData || notesLoading;
     const appLayout = useAppsLayoutPersistence(user?.id, setApps, setGroups);
@@ -311,6 +356,11 @@ export function DesktopHost({
     const appsWindow = user ? libraryWindows.apps : null;
     const notesWindow = user ? libraryWindows.notes : null;
     const notesOpen = notesWindow !== null;
+    const requestNotesLeave = useNotesLeaveIntent(
+        notesWindow?.node ?? null,
+        libraryState.documents.route,
+        authSession,
+    );
     const notesOpenRef = useRef(notesOpen);
     notesOpenRef.current = notesOpen;
     const locationRef = useRef(location);
@@ -383,6 +433,14 @@ export function DesktopHost({
     const home = useHomeViewport();
     const [appForm, setAppForm] = useState<AppFormTarget | null>(null);
     const dirtyForm = useRef(false);
+    const privateLeave = useRef<PrivateDocumentLeave | null>(null);
+    usePrivateLockGuard(privateLeave, requestNotesLeave);
+    const registerPrivateLeave = useCallback(
+        (guard: PrivateDocumentLeave | null) => {
+            privateLeave.current = guard;
+        },
+        [],
+    );
     const isNoteDirty = useCallback(() => dirtyForm.current, []);
     const [pendingAction, setPendingAction] = useState<PendingAction | null>(
         null,
@@ -410,17 +468,44 @@ export function DesktopHost({
                 intent.reset();
                 return;
             }
+            const guard = privateLeave.current;
+            if (guard && dirtyForm.current) {
+                void requestNotesLeave(guard)?.then((accepted) => {
+                    if (!accepted) intent.reset();
+                    else if (appSession.current?.isDirty)
+                        updatePendingAction({ kind: "route", intent });
+                    else intent.proceed();
+                });
+                return;
+            }
             updatePendingAction({ kind: "route", intent });
         },
-        [updatePendingAction],
+        [requestNotesLeave, updatePendingAction],
     );
     function requestLibrary(action: LibraryAction): Promise<boolean> {
         if (pendingActionRef.current) return Promise.resolve(false);
         if (
             action.type === "select" ||
             (action.type === "documents" && action.action.type === "navigate")
-        )
-            restoreIntentRef.current++;
+        ) restoreIntentRef.current++;
+        const guard = privateLeave.current;
+        if (shouldConfirmLibraryAction(true, action)) {
+            const route =
+                action.type === "select"
+                    ? action.route
+                    : action.type === "documents" &&
+                        action.action.type === "navigate"
+                      ? action.action.route
+                      : null;
+            const same = guard && route?.view === "documents/edit" && route.id === guard.id;
+            const decision = requestNotesLeave(same ? null : guard);
+            if (same) return Promise.resolve(true);
+            if (decision) return decision.then((accepted) => {
+                if (!accepted) return false;
+                dispatchLibrary(action);
+                return true;
+            });
+        }
         if (shouldConfirmLibraryAction(dirtyForm.current, action)) {
             const { promise, resolve } = createDeferred<boolean>();
             updatePendingAction({ kind: "library", action, resolve });
@@ -457,6 +542,9 @@ export function DesktopHost({
         if (!currentUserIdRef.current) return;
         void requestLibrary({ type: "select", selection, route }).then(
             (accepted) => {
+                if (!accepted && user && route?.view === "documents/edit") {
+                    clearDocumentLocate(user.id, route.id);
+                }
                 if (accepted && activeLibrary !== selection.kind) {
                     navigate(`/?view=${selection.kind}`);
                 }
@@ -505,7 +593,8 @@ export function DesktopHost({
             state: null,
         });
         if (intent.kind === "openDocument") openDocumentRef.current(intent.id);
-        else void captureNoteRef.current(intent.note);
+        else if (intent.ownerId === authSession.userId)
+            void captureNoteRef.current(intent.note);
     }, [
         location.hash,
         location.key,
@@ -513,6 +602,7 @@ export function DesktopHost({
         location.search,
         location.state,
         navigate,
+        authSession,
         ownsCurrentUserData,
     ]);
     function requestLibraryEntry(request: "notes" | "apps") {
@@ -605,7 +695,7 @@ export function DesktopHost({
         return () => {
             active = false;
         };
-    }, [notesOpen, user?.id, ownsCurrentUserData, authSession]);
+    }, [notesOpen, user?.id, ownsCurrentUserData, authSession, currentUserIdRef]);
     // Account changes clear old workspace & data; same-account reloads retain it.
     useEffect(() => {
         dirtyForm.current = false;
@@ -620,20 +710,20 @@ export function DesktopHost({
         setInboxNote(null);
         setLoadedUserId(null);
         setNotesLoadedUserId(null);
-        setCachedContinue(null);
+
         setAppsOwnerId(user?.id ?? null);
         setAppsStatus("loading");
         setHomeNotesLoading(Boolean(user));
         setHomeNotesError("");
         setError("");
         editorTaskBridgeRef.current = null;
-        editorDraftRef.current = null;
+        setEditorDraft(null);
     }, [user?.id, cancelPendingAction]);
     const [error, setError] = useState("");
     const [taskConflictId, setTaskConflictId] = useState<string | null>(null);
     const editorTaskBridgeRef = useRef<DocumentEditorTaskBridge | null>(null);
-    const editorDraftRef = useRef<DocumentEditorDraftSync | null>(null);
     function openAskDraft(value: WorkbenchDraft) {
+        if (!authSession.isCurrent()) return;
         const state = aiHandoff?.offerDraft(value);
         if (!state) {
             setError("请先确认登录状态。");
@@ -641,101 +731,24 @@ export function DesktopHost({
         }
         void navigate(routes.ask, { state });
     }
-    const applyEditorDraft = useCallback(
-        (items: HomeNoteItem[]): HomeNoteItem[] => {
-            const draft = editorDraftRef.current;
-            if (!draft) return items;
-            const doc = draft.document;
-            const existing = items.find((item) => item.id === doc.id);
-            if (!doc.isHomeFixed) {
-                return existing
-                    ? items.filter((item) => item.id !== doc.id)
-                    : items;
-            }
-            const base = existing
-                ? {
-                      ...existing,
-                      ...doc,
-                      homeSortOrder: existing.homeSortOrder,
-                      version: Math.max(existing.version, doc.version),
-                  }
-                : doc;
-            const merged: HomeNoteItem = {
-                ...base,
-                title: draft.title,
-                displayTitle: draft.displayTitle,
-                body: draft.body,
-            };
-            if (existing) {
-                const unchanged = (
-                    [
-                        "title",
-                        "displayTitle",
-                        "body",
-                        "version",
-                        "isHomeFixed",
-                        "homeSortOrder",
-                    ] as const
-                ).every((key) => existing[key] === merged[key]);
-                return unchanged
-                    ? items
-                    : items.map((item) =>
-                          item.id === merged.id ? merged : item,
-                      );
-            }
-            return sortNotes([...items, merged]);
-        },
-        [],
-    );
-    const syncServerNoteToEditorDraft = useCallback(
-        (documentId: string, paper: DocumentDto | null) => {
-            const currentDraft = editorDraftRef.current;
-            if (!currentDraft || currentDraft.document.id !== documentId) {
-                return;
-            }
-            editorDraftRef.current = {
-                ...currentDraft,
-                document: paper
-                    ? {
-                          ...paper,
-                          version: Math.max(
-                              currentDraft.document.version,
-                              paper.version,
-                          ),
-                      }
-                    : {
-                          ...currentDraft.document,
-                          isHomeFixed: false,
-                      },
-            };
-        },
-        [],
-    );
     const handleEditorDraftSync = useCallback(
         (draft: DocumentEditorDraftSync | null) => {
-            editorDraftRef.current = draft;
-            if (draft) {
-                setHomeNotes((items) => applyEditorDraft(items));
-                if (draft.document.kind === "inbox") {
-                    setInboxNote((existing) => ({
-                        ...(existing && existing.id === draft.document.id
-                            ? existing
-                            : draft.document),
-                        ...draft.document,
-                        version: Math.max(
-                            existing?.id === draft.document.id
-                                ? existing.version
-                                : 0,
-                            draft.document.version,
-                        ),
-                        title: draft.title,
-                        displayTitle: draft.displayTitle,
-                        body: draft.body,
-                    }));
-                }
+            if (draft && !accessRef.current.acceptVersion(draft.document)) return;
+            setEditorDraft(draft);
+            if (!draft) return;
+            const doc = draft.document;
+            if (doc.kind === "inbox") {
+                setInboxNote((existing) => mergeInboxFetch(existing, doc));
             }
+            setHomeNotes((items) => {
+                const existing = items.find((item) => item.id === doc.id);
+                if (existing && existing.version >= doc.version) return items;
+                if (!doc.isHomeFixed && !existing) return items;
+                const pinned = existing ? { ...doc, homeSortOrder: existing.homeSortOrder } : doc;
+                return setNote(items, doc.id, doc.isHomeFixed ? pinned : null);
+            });
         },
-        [applyEditorDraft],
+        [setHomeNotes, accessRef],
     );
     const applyServerHomeNote = useCallback(
         (
@@ -743,26 +756,10 @@ export function DesktopHost({
             document: DocumentDto | null,
             preserveOrder = false,
         ) => {
+            if (document && !accessRef.current.acceptVersion(document)) return;
             const pinned = document?.isHomeFixed ? document : null;
-            syncServerNoteToEditorDraft(
-                documentId,
-                document?.kind === "inbox" ? document : pinned,
-            );
             if (document?.kind === "inbox") {
                 setInboxNote((existing) => {
-                    const draft = editorDraftRef.current;
-                    if (draft && draft.document.id === document.id) {
-                        return {
-                            ...document,
-                            version: Math.max(
-                                document.version,
-                                draft.document.version,
-                            ),
-                            title: draft.title,
-                            displayTitle: draft.displayTitle,
-                            body: draft.body,
-                        };
-                    }
                     return existing &&
                         existing.id === document.id &&
                         existing.version > document.version
@@ -779,12 +776,10 @@ export function DesktopHost({
                     pinned && existing
                         ? { ...pinned, homeSortOrder: existing.homeSortOrder }
                         : pinned;
-                return applyEditorDraft(
-                    setNote(items, documentId, replacement),
-                );
+                return setNote(items, documentId, replacement);
             });
         },
-        [applyEditorDraft, syncServerNoteToEditorDraft],
+        [setHomeNotes, accessRef],
     );
     const handleEditorDocumentUpdated = useCallback(
         (document: DocumentDto) =>
@@ -800,19 +795,24 @@ export function DesktopHost({
     // Home card checkboxes: optimistic, coalesced per note, rebased on conflict.
     const [taskSaver] = useState(() => {
         const deps: HomeNoteTaskSaverDeps = {
+            currentUserId: () =>
+                componentMountedRef.current ? currentUserIdRef.current : null,
+            readBase: ({ id }, owner) => api<DocumentDto>(
+                `/api/documents/${encodeURIComponent(id)}`,
+                { expectedUserId: owner },
+            ),
             save: (paper, body) => patchNote(paper, { body }),
             render: (paper) => {
+                if (!accessRef.current.acceptVersion(paper)) return;
                 if (paper.kind === "inbox") {
                     setInboxNote(paper);
                 }
                 setHomeNotes((items) => {
                     const current = items.find((item) => item.id === paper.id);
-                    return applyEditorDraft(
-                        setNote(
-                            items,
-                            paper.id,
-                            paper.isHomeFixed && current ? paper : null,
-                        ),
+                    return setNote(
+                        items,
+                        paper.id,
+                        paper.isHomeFixed && current ? paper : null,
                     );
                 });
             },
@@ -836,6 +836,9 @@ export function DesktopHost({
         let loading: Promise<HomeNoteTaskSaver> | undefined;
         return {
             toggle(paper: DocumentDto, index: number, checked: boolean) {
+                const owner = currentUserIdRef.current;
+                if (!owner) return;
+                const canWrite = captureDocumentWrite(owner, paper.id);
                 // Keep the task parser out of the initial home dependency graph.
                 loading ??=
                     import("../features/home-layouts/home-note-task-saver.ts").then(
@@ -843,10 +846,14 @@ export function DesktopHost({
                             createHomeNoteTaskSaver(deps),
                     );
                 void loading
-                    .then((saver) => saver.toggle(paper, index, checked))
-                    .catch(deps.failed);
+                    .then((saver) => {
+                        if (deps.currentUserId() !== owner) return;
+                        if (!canWrite()) setError(READ_ONLY_MESSAGE);
+                        else if (!saver.toggle(paper, index, checked)) deps.conflict(paper);
+                    })
+                    .catch((error) => deps.failed(error));
             },
-            takePending(id: string) {
+            takePending: (id: string) => {
                 if (!loading) return Promise.resolve([]);
                 return loading
                     .then((saver) => saver.takePending(id))
@@ -959,7 +966,7 @@ export function DesktopHost({
             void notesSnapshot.then((cached) => {
                 if (!active || notesResolved || !Array.isArray(cached)) return;
                 notesHasSnapshot = true;
-                setHomeNotes(applyEditorDraft(cached));
+                setHomeNotes(cached);
                 setHomeNotesLoading(false);
             });
         }
@@ -1002,16 +1009,17 @@ export function DesktopHost({
         fetchInboxNote()
             .then((doc) => {
                 if (!active) return;
-                setInboxNote(doc);
+                setInboxNote((current) => mergeInboxFetch(current, doc));
             })
             .catch(() => {});
         fetchHomeNotesWithFallback(
             authConfirmedRef.current ? userId : undefined,
+            homeAccess,
         )
             .then(({ items, fromSnapshot }) => {
                 notesResolved = true;
                 if (!active) return;
-                setHomeNotes(applyEditorDraft(items));
+                setHomeNotes(items);
                 if (fromSnapshot) {
                     setHomeNotesError("连接失败，已显示本地缓存");
                 } else {
@@ -1031,7 +1039,7 @@ export function DesktopHost({
                     if (!active) return;
                     if (Array.isArray(cached)) {
                         if (!notesHasSnapshot) {
-                            setHomeNotes(applyEditorDraft(cached));
+                            setHomeNotes(cached);
                         }
                         setHomeNotesError("连接失败，已显示本地缓存");
                         return;
@@ -1045,7 +1053,7 @@ export function DesktopHost({
         return () => {
             active = false;
         };
-    }, [user?.id, reloadApps, loadWebApps]);
+    }, [user?.id, reloadApps, loadWebApps, homeAccess, authConfirmedRef, setHomeNotes]);
 
     useEffect(() => {
         if (!user) return;
@@ -1098,7 +1106,7 @@ export function DesktopHost({
             void writeSnapshot(
                 user.id,
                 OFFLINE_SNAPSHOT_KEYS.HOME_NOTES,
-                homeNotes,
+                homeAccess.filter(homeNotes),
             );
         }
     }, [
@@ -1107,27 +1115,26 @@ export function DesktopHost({
         ownsCurrentUserData,
         notesLoadedUserId,
         homeNotes,
+        homeAccess,
         notesLoading,
         notesError,
     ]);
     useEffect(() => {
-        if (
-            !user ||
-            !ownsCurrentUserData ||
-            notesLoading ||
-            appsStatus === "loading"
-        )
-            return;
+        if (!user) return;
         const userId = user.id;
         return authSession.documentEvents.subscribeAll((event) => {
+            if (!authSession.isCurrent()) return;
+            if (event.restricted) {
+                void homeAccess.restrict(event.documentId, event.version);
+                return;
+            }
+            if (!ownsCurrentUserData || notesLoading || appsStatus === "loading") return;
             if (inboxRef.current?.id === event.documentId) {
                 if (needsNoteRefresh(inboxRef.current, event.version)) {
-                    fetchInboxNote()
-                        .then((doc) => {
-                            if (currentUserIdRef.current !== userId) return;
-                            setInboxNote(doc);
-                        })
-                        .catch(() => {});
+                    fetchInboxNote().then((doc) => {
+                        if (currentUserIdRef.current !== userId) return;
+                        setInboxNote((current) => mergeInboxFetch(current, doc));
+                    }).catch(() => {});
                 }
             } else if (
                 inboxRef.current === null &&
@@ -1137,60 +1144,33 @@ export function DesktopHost({
                 !inboxFetchInFlightRef.current
             ) {
                 inboxFetchInFlightRef.current = true;
-                fetchInboxNote()
-                    .then((doc) => {
-                        if (currentUserIdRef.current === userId && doc) {
-                            setInboxNote(doc);
-                        }
-                    })
-                    .catch(() => {})
-                    .finally(() => {
-                        inboxFetchInFlightRef.current = false;
-                    });
+                fetchInboxNote().then((doc) => {
+                    if (currentUserIdRef.current === userId && doc) {
+                        setInboxNote((current) => mergeInboxFetch(current, doc));
+                    }
+                }).catch(() => {}).finally(() => {
+                    inboxFetchInFlightRef.current = false;
+                });
             }
             const current = notesRef.current.find(
                 (paper) => paper.id === event.documentId,
             );
             if (!needsNoteRefresh(current, event.version)) return;
-            fetchHomeNote(event.documentId)
-                .then((paper) => {
-                    if (currentUserIdRef.current !== userId) return;
-                    applyServerHomeNote(event.documentId, paper);
-                })
-                .catch(() => {});
+            fetchHomeNote(event.documentId, homeAccess).then((paper) => {
+                if (!authSession.isCurrent() || currentUserIdRef.current !== userId) return;
+                applyServerHomeNote(event.documentId, paper);
+            }).catch(() => {});
         });
-    }, [authSession, user?.id, ownsCurrentUserData, notesLoading, appsStatus]);
+    }, [authSession, user?.id, ownsCurrentUserData, notesLoading, appsStatus, homeAccess, applyServerHomeNote, inboxRef, currentUserIdRef, notesRef]);
     const showContinue = Boolean(user) && appearance.showHomeContinue;
-    const liveContinue = useHomeContinue({
-        userId: user?.id ?? null,
+    const continueCandidates = useHomeContinue({
+        session: authSession,
         enabled: showContinue,
-        events: authSession.documentEvents,
+        authConfirmed,
         // Closing the workspace may have changed what to continue.
         refreshKey: libraryState.selection,
     });
-    useEffect(() => {
-        if (!user || !showContinue) return;
-        let active = true;
-        const userId = user.id;
-        void readSnapshot<HomeContinueDto>(userId, "home-continue").then(
-            (data) => {
-                if (active && data) setCachedContinue({ owner: userId, data });
-            },
-        );
-        return () => {
-            active = false;
-        };
-    }, [user?.id, showContinue]);
-    useEffect(() => {
-        if (user && authConfirmed && liveContinue) {
-            void writeSnapshot(user.id, "home-continue", liveContinue);
-        }
-    }, [user?.id, authConfirmed, liveContinue]);
-    const continueCandidates =
-        liveContinue ??
-        (user && showContinue && cachedContinue?.owner === user.id
-            ? cachedContinue.data
-            : null);
+
 
     async function checkConnections() {
         setIsCheckingConnections(true);
@@ -1286,7 +1266,7 @@ export function DesktopHost({
                     `/api/webapps/${item.id}/restore`,
                     json("POST", {}),
                 ),
-            restoreNote: (item) => restoreNote(item.id),
+            restoreNote: (item) => restoreNote(item.id, homeAccess),
             trashCapture: (item) => trashNote(item),
             formatError: errorMessage,
             onSettled: (
@@ -1325,14 +1305,21 @@ export function DesktopHost({
         paper: HomeNoteItem,
         patch: Omit<UpdateDocumentInput, "version">,
     ) {
+        if (!user || !authSession.isCurrent()) return;
+        if (!captureDocumentWrite(user.id, paper.id)()) {
+            setError(READ_ONLY_MESSAGE);
+            return;
+        }
         const lockKey = `${paper.id}:${JSON.stringify(patch)}`;
         if (updatingNotesRef.current.has(lockKey)) return;
         updatingNotesRef.current.add(lockKey);
         setError("");
         try {
             const updated = await patchNote(paper, patch);
+            if (!authSession.isCurrent()) return;
             applyServerHomeNote(updated.id, updated);
         } catch (e) {
+            if (!authSession.isCurrent()) return;
             if (e instanceof ApiError && e.code === 409 && e.data) {
                 const latest = e.data as DocumentDto;
                 applyServerHomeNote(latest.id, latest);
@@ -1369,11 +1356,9 @@ export function DesktopHost({
             if (isOwnerActive(ownerId)) {
                 setHomeNotes(previous);
                 setError(errorMessage(cause));
-                void fetchHomeNotes({ userId: ownerId })
-                    .then((items) => {
-                        if (isOwnerActive(ownerId)) setHomeNotes(items);
-                    })
-                    .catch(() => {});
+                void fetchHomeNotes({ userId: ownerId, access: homeAccess }).then((items) => {
+                    if (isOwnerActive(ownerId)) setHomeNotes(items);
+                }).catch(() => {});
             }
             throw cause;
         }
@@ -1386,9 +1371,7 @@ export function DesktopHost({
             await trashNote(paper);
             if (!isOwnerActive(ownerId)) return;
             notifyDesktopTrash(ownerId, "documents");
-            if (editorDraftRef.current?.document.id === paper.id) {
-                editorDraftRef.current = null;
-            }
+            setEditorDraft((draft) => draft?.document.id === paper.id ? null : draft);
             if (editorTaskBridgeRef.current?.documentId === paper.id) {
                 editorTaskBridgeRef.current = null;
             }
@@ -1400,26 +1383,26 @@ export function DesktopHost({
             if (isOwnerActive(ownerId)) setError(errorMessage(cause));
         }
     }
+    const captures = useHomeCapture(authSession, authConfirmed, openDocument);
     /**
      * Quick capture — Shift+Enter in the search box or a system share: a new
      * plain note, not pinned or favorited, with an undo.
      */
-    async function captureNote(note: SharedNote): Promise<boolean> {
+    async function captureNote(
+        note: SharedNote,
+        onSaved?: () => void,
+    ): Promise<boolean> {
+        if (note.append) {
+            captures.append(note, onSaved);
+            return false;
+        }
         const ownerId = currentUserIdRef.current;
         if (!ownerId) return false;
         setError("");
         try {
-            const payload: CreateDocumentInput = {
-                ...(note.title ? { title: note.title } : {}),
-                body: note.body,
-                isHomeFixed: false,
-                isFavorite: false,
-            };
-            const created = await api<DocumentDto>(
-                "/api/documents",
-                json("POST", payload),
-            );
-            if (!isOwnerActive(ownerId)) return false;
+            const created = await captures.create(note, onSaved);
+            if (!created || !isOwnerActive(ownerId) || !authSession.isCurrent())
+                return false;
             enqueueUndo(ownerId, {
                 kind: "capture",
                 item: created,
@@ -1438,7 +1421,9 @@ export function DesktopHost({
         return runPinCapture(recordId, {
             pin: async (item) => {
                 const pinned = await patchNote(item, { isHomeFixed: true });
-                const paper = await fetchHomeNote(pinned.id);
+                const paper = homeAccess.acceptVersion(pinned)
+                    ? await fetchHomeNote(pinned.id, homeAccess)
+                    : null;
                 return { pinned, paper };
             },
             onPinned: (_ownerId, paper) => {
@@ -1514,21 +1499,32 @@ export function DesktopHost({
         index: number,
         checked: boolean,
     ) => {
-        const bridge = editorTaskBridgeRef.current;
-        if (
-            bridge?.documentId === paper.id &&
-            bridge.toggleTask(index, checked, paper.body)
-        )
+        if (!user) return;
+        if (!captureDocumentWrite(user.id, paper.id)()) {
+            setError(READ_ONLY_MESSAGE);
             return;
+        }
+        const bridge = editorTaskBridgeRef.current;
+        if (bridge?.documentId === paper.id) {
+            if (!bridge.toggleTask(index, checked, paper.body)) {
+                setError("无法修改待办，请打开文档确认");
+            }
+            return;
+        }
         taskSaver.toggle(paper, index, checked);
     };
     const currentRoute = libraryState.documents.route;
+    useEffect(() => {
+        if (!user) return;
+        const owner = user.id;
+        return () => clearUserLocate(owner);
+    }, [user?.id]);
     const [workbench, setWorkbench] = useState<{
-        owner: string;
+        owner: typeof aiHandoff;
         draft: string;
     }>();
     const currentDocument =
-        notesOpen && currentRoute.view === "documents/edit"
+        ownsCurrentUserData && notesOpen && currentRoute.view === "documents/edit"
             ? currentRoute.id
             : null;
     useEffect(
@@ -1540,9 +1536,9 @@ export function DesktopHost({
     );
     const openWorkbench = useCallback(
         (draft: string) => {
-            if (user) setWorkbench({ owner: user.id, draft });
+            if (aiHandoff) setWorkbench({ owner: aiHandoff, draft });
         },
-        [user],
+        [aiHandoff],
     );
     const editor =
         notesWindow !== null && currentRoute.view !== "documents/root";
@@ -1557,13 +1553,20 @@ export function DesktopHost({
     useEffect(
         () =>
             registerCloseGuard?.("notes", () => {
+                const decision = requestNotesLeave(privateLeave.current, "close");
+                if (decision) {
+                    void decision.then((accepted) => {
+                        if (accepted) windowManager?.close("notes", { confirmed: true });
+                    });
+                    return true;
+                }
                 if (!dirtyForm.current) return false;
                 if (!pendingActionRef.current) {
                     updatePendingAction({ kind: "closeNotes" });
                 }
                 return true;
             }),
-        [registerCloseGuard, updatePendingAction],
+        [registerCloseGuard, updatePendingAction, windowManager, requestNotesLeave],
     );
     const wasLibraryOpen = useRef(false);
     useLayoutEffect(() => {
@@ -1621,6 +1624,7 @@ export function DesktopHost({
                     sidebarTriggerRef,
                     windowLeading: slot.leading,
                     fullScreen: noteFullScreen,
+                    onFullScreenChange: notesWindow?.onFullScreenChange,
                     restoring: !notesRestoreSettled,
                     narrow: slot.narrow,
                     onOpenTrash: (origin) => {
@@ -1628,9 +1632,10 @@ export function DesktopHost({
                         if (rect) {
                             windowManager?.recordOrigin("trash", rect);
                         }
-                        navigate(routes.trash);
+                        void navigate(routes.trash);
                     },
                     onAskWithNote: ({ note, draft, origin }) => {
+                        if (!authSession.isCurrent()) return;
                         const rect = rectFromElement(origin);
                         if (rect) {
                             windowManager?.recordOrigin("ai", rect);
@@ -1658,6 +1663,7 @@ export function DesktopHost({
                             });
                         }
                     },
+                    registerPrivateLeave,
                     onDirtyChange: (dirty) => {
                         dirtyForm.current = dirty;
                     },
@@ -1880,7 +1886,7 @@ export function DesktopHost({
                         <X size="1em" className="icon-md" />
                     </Button>
                 </StatusBanner>
-                {workbench && user?.id === workbench.owner && aiAvailable && (
+                {workbench && aiHandoff === workbench.owner && aiAvailable && (
                     <Suspense fallback={null}>
                         <WorkbenchDialog
                             draft={workbench.draft}
@@ -1906,7 +1912,7 @@ export function DesktopHost({
                         apps={currentApps}
                         groups={currentGroups}
                         homeNotes={currentNotes}
-                        inboxNote={ownsCurrentUserData ? inboxNote : null}
+                        inboxNote={ownsCurrentUserData ? currentInbox : null}
                         notesLoading={currentNotesLoading}
                         onTaskDocumentUpdated={(doc) =>
                             applyServerHomeNote(doc.id, doc, true)
@@ -1939,8 +1945,11 @@ export function DesktopHost({
                         aiAvailable={aiAvailable}
                         inlineAnswer={inlineAnswer}
                         onSearchCommand={runSearchCommand}
-                        onCapture={(text) =>
-                            captureNote({ title: null, body: text })
+                        onCapture={(text, onSaved) =>
+                            captureNote({ title: null, body: text }, onSaved)
+                        }
+                        onAppend={(text, onSaved) =>
+                            captures.append({ title: null, body: text }, onSaved)
                         }
                         appearance={appearance}
                         scheme={resolvedScheme}
@@ -1961,6 +1970,7 @@ export function DesktopHost({
                         onStateChange={onAppSessionStateChange}
                     />
                 </WindowSurfaceProvider>
+                {captures.controls}
                 {undoFeedback}
                 {taskConflictFeedback}
                 {confirmDialog}

@@ -1,4 +1,3 @@
-import { and, eq, isNull } from "drizzle-orm";
 import type { Context } from "hono";
 import { sseResponse } from "@internal/hono/middleware/response.ts";
 import type { Routes } from "@internal/hono/routes.ts";
@@ -15,33 +14,33 @@ import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import {
     DOCUMENT_ATTACHMENT_MAX_BYTES,
     DOCUMENT_BODY_MAX_LENGTH,
+    DOCUMENT_OPERATION_KINDS,
     DOCUMENT_LOCK_PASSWORD_MAX_LENGTH,
     DOCUMENT_LOCK_PASSWORD_MIN_LENGTH,
     DOCUMENT_LOCK_POLICIES,
     DOCUMENT_PAGE_DEFAULT_LIMIT,
     DOCUMENT_PAGE_MAX_LIMIT,
+    DOCUMENT_MOVE_MAX_ITEMS,
     DOCUMENT_TITLE_MAX_LENGTH,
     type DocumentAssetKind,
     type DocumentScope,
 } from "../../shared/documents.ts";
 import { isHttpInlineDispositionAllowed } from "../../shared/document-attachments.ts";
-import {
-    documentAssets,
-    documents as documentsTable,
-} from "../../db/schema.ts";
 import { getClientIp } from "../auth/security.ts";
-import { parseDocumentAssetFsFilename } from "./asset-store.ts";
 import { DocumentAssetsService } from "./assets.ts";
 import {
     DocumentConflictError,
     DocumentEncryptionUnavailableError,
     DocumentHomeOrderConflictError,
+    DocumentPositionConflictError,
     DocumentLockConflictError,
     DocumentLockedError,
     DocumentLockInvalidPasswordError,
     DocumentNotFoundError,
+    DocumentVersionNotFoundError,
     DocumentValidationError,
 } from "./errors.ts";
+import { DocumentOperationConflictError } from "./operations.ts";
 import { normalizeTag } from "./links-tags.ts";
 import {
     DocumentLockGrantStore,
@@ -115,10 +114,22 @@ const Margin = v.pipe(
     v.maxValue(50, "页边距需在 5–50 mm 之间"),
 );
 
+const searchFlag = v.optional(
+    v.pipe(
+        v.picklist(["1", "true", "0", "false"]),
+        v.transform((value) => value === "1" || value === "true"),
+    ),
+);
 const pageQuery = queryFields({ limit: Limit, cursor: v.optional(Id) });
 const entityParam = { id: param(Id) };
 const assetParam = { ...entityParam, assetId: param(Id) };
+const RequestId = v.pipe(
+    v.string(),
+    v.regex(/^[\w.-]{1,128}$/, "请求标识无效"),
+);
 const documentFields = {
+    requestId: v.optional(RequestId),
+    source: v.optional(v.picklist(["manual", "ai", "mixed"])),
     title: v.optional(Title),
     body: v.optional(Body),
     kind: v.optional(v.picklist(["doc", "snippet"])),
@@ -126,7 +137,16 @@ const documentFields = {
     isHomeFixed: v.optional(v.boolean()),
     homeSortOrder: v.optional(Integer),
 };
+const pathNode = v.object({ id: Id, hierarchyRevision: Version });
+const pathSchema = v.pipe(v.array(pathNode), v.maxLength(2));
+const documentPositionSchema = v.object({
+    notebookId: v.nullable(Id),
+    positionRevision: Version,
+    path: pathSchema,
+});
 const positionFields = {
+    targetPath: pathSchema,
+    anchorRevision: v.optional(Version),
     beforeId: v.optional(Id),
     afterId: v.optional(Id),
 };
@@ -156,6 +176,9 @@ async function documentResponse(
     try {
         return await operation();
     } catch (error) {
+        if (error instanceof DocumentVersionNotFoundError) {
+            return c.fail(404, error.message, { reason: "version_missing" });
+        }
         if (error instanceof DocumentNotFoundError) {
             return c.fail(404, error.message);
         }
@@ -174,7 +197,11 @@ async function documentResponse(
         if (error instanceof DocumentValidationError) {
             return c.fail(400, error.message);
         }
-        if (error instanceof DocumentHomeOrderConflictError) {
+        if (
+            error instanceof DocumentPositionConflictError ||
+            error instanceof DocumentHomeOrderConflictError ||
+            error instanceof DocumentOperationConflictError
+        ) {
             return c.fail(409, error.message);
         }
         if (error instanceof DocumentConflictError) {
@@ -539,9 +566,29 @@ export function registerDocumentsRoutes(
     );
     routes.get(
         "/api/documents/search",
-        validator({ ...pageQuery, q: query(v.pipe(v.string(), v.trim())) }),
+        validator({
+            ...pageQuery,
+            ...queryFields({
+                q: v.pipe(v.string(), v.trim(), v.maxLength(200)),
+                scope: v.optional(
+                    v.picklist(["all", "tasks", "snippets", "recent"]),
+                ),
+                sort: v.optional(v.picklist(["relevance", "updated"])),
+                notebookId: v.optional(Id),
+                tag: v.optional(Id),
+                favorite: searchFlag,
+                descendants: searchFlag,
+            }),
+        }),
         (c, data) =>
-            ok(c, (u, token) => documents.search(u, data.q, data, token)),
+            ok(c, (u, token) =>
+                documents.search(
+                    u,
+                    data.q,
+                    { ...data, includeTotal: !data.cursor },
+                    token,
+                ),
+            ),
     );
     routes.get(
         "/api/documents/trash",
@@ -643,10 +690,24 @@ export function registerDocumentsRoutes(
         validator(
             jsonFields({
                 ...documentFields,
+                copyFromId: v.optional(Id),
                 notebookId: v.optional(v.nullable(Id)),
             }),
         ),
-        (c, data) => ok(c, (u) => documents.create(u, data)),
+        (c, data) => ok(c, (u, token) => documents.create(u, data, token)),
+    );
+    routes.get(
+        "/api/document-operations/:kind/:requestId",
+        validator({
+            kind: param(v.picklist(DOCUMENT_OPERATION_KINDS)),
+            requestId: param(RequestId),
+        }),
+        (c, data) => {
+            c.header("Cache-Control", "private, no-store");
+            return ok(c, (u, token) =>
+                documents.operationReceipt(u, data.kind, data.requestId, token),
+            );
+        },
     );
     routes.patch(
         "/api/documents/home-order",
@@ -703,15 +764,59 @@ export function registerDocumentsRoutes(
         (c, data) => noContent(c, (u) => documents.markOpened(u, data.id)),
     );
     routes.post(
+        "/api/document-positions/preview",
+        validator(
+            jsonFields({
+                ids: v.pipe(
+                    v.array(Id),
+                    v.minLength(1),
+                    v.maxLength(DOCUMENT_MOVE_MAX_ITEMS),
+                ),
+            }),
+        ),
+        (c, data) =>
+            ok(c, (u, token) => documents.readPositions(u, data.ids, token)),
+    );
+    routes.post(
+        "/api/document-positions",
+        validator(
+            jsonFields({
+                notebookId: v.nullable(Id),
+                targetPath: pathSchema,
+                items: v.pipe(
+                    v.array(
+                        v.object({ id: Id, source: documentPositionSchema }),
+                    ),
+                    v.minLength(1),
+                    v.maxLength(DOCUMENT_MOVE_MAX_ITEMS),
+                ),
+            }),
+        ),
+        (c, data) => ok(c, (u, token) => documents.moveBatch(u, data, token)),
+    );
+    routes.post(
         "/api/documents/:id/position",
         validator({
             ...entityParam,
             ...jsonFields({
                 notebookId: v.nullable(Id),
+                source: documentPositionSchema,
                 ...positionFields,
             }),
         }),
-        (c, data) => ok(c, (u) => documents.position(u, data.id, data)),
+        (c, data) =>
+            ok(c, (u, token) => documents.position(u, data.id, data, token)),
+    );
+    routes.post(
+        "/api/documents/:id/copy-assets",
+        validator({
+            ...entityParam,
+            ...jsonFields({ sourceId: Id, version: Version, body: Body }),
+        }),
+        (c, data) =>
+            ok(c, (u, token) =>
+                documents.copyLinkedAssets(u, data.id, data, token),
+            ),
     );
     routes.get(
         "/api/documents/:id/backlinks",
@@ -833,9 +938,14 @@ export function registerDocumentsRoutes(
             }),
     );
     routes.get(
+        "/api/documents/:id/revision",
+        validator(entityParam),
+        (c, data) => ok(c, (userId) => documents.revision(userId, data.id)),
+    );
+    routes.get(
         "/api/documents/:id",
         validator(entityParam),
-        (c, data) => ok(c, (u, token) => documents.get(u, data.id, token)),
+        (c, data) => ok(c, (u, token) => documents.get(u, data.id, token, true)),
     );
     routes.patch(
         "/api/documents/:id",
@@ -843,6 +953,10 @@ export function registerDocumentsRoutes(
             ...entityParam,
             ...jsonFields({
                 version: Version,
+                position: v.optional(documentPositionSchema),
+                reviewFingerprint: v.optional(
+                    v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
+                ),
                 ...documentFields,
                 origin: v.optional(
                     v.picklist([
@@ -885,27 +999,106 @@ export function registerDocumentsRoutes(
     );
     routes.get(
         "/api/documents/:id/versions",
-        validator(entityParam),
-        (c, data) => ok(c, (u, token) => documents.versions(u, data.id, token)),
+        validator({ ...entityParam, before: query(v.optional(NumericQuery)) }),
+        (c, data) =>
+            ok(c, (u, token) =>
+                documents.versions(u, data.id, token, data.before),
+            ),
+    );
+    const historyParams = {
+        ...entityParam,
+        targetVersion: param(NumericQuery),
+    };
+    routes.get(
+        "/api/documents/:id/versions/:targetVersion/writing",
+        validator(historyParams),
+        (c, data) =>
+            ok(c, (u) =>
+                documents.checkWritingVersion(u, data.id, data.targetVersion),
+            ),
+    );
+    routes.get(
+        "/api/documents/:id/versions/:targetVersion/editing",
+        validator(historyParams),
+        (c, data) =>
+            ok(c, (u, token) =>
+                documents.checkWritingVersion(
+                    u,
+                    data.id,
+                    data.targetVersion,
+                    token,
+                ),
+            ),
+    );
+    routes.get(
+        "/api/documents/:id/versions/:targetVersion",
+        validator(historyParams),
+        (c, data) =>
+            ok(c, (u, token) =>
+                documents.versionDetail(u, data.id, data.targetVersion, token),
+            ),
     );
     routes.post(
-        "/api/documents/:id/versions/:targetVersion/restore",
-        validator({
-            ...entityParam,
-            targetVersion: param(NumericQuery),
-            version: json(Version),
-        }),
+        "/api/documents/:id/versions/:targetVersion/preview",
+        validator({ ...historyParams, version: json(Version) }),
         (c, data) =>
-            ok(
-                c,
-                (u, token) =>
-                    documents.restoreVersion(
-                        u,
-                        data.id,
-                        data.targetVersion,
-                        data.version,
-                        token,
-                    ),
+            ok(c, (u, token) =>
+                documents.previewRestore(
+                    u,
+                    data.id,
+                    data.targetVersion,
+                    data.version,
+                    token,
+                ),
+            ),
+    );
+    const historyConfirmation = {
+        ...historyParams,
+        version: json(Version),
+        fingerprint: json(v.pipe(v.string(), v.length(64))),
+    };
+    routes.post(
+        "/api/documents/:id/versions/:targetVersion/restore",
+        validator(historyConfirmation),
+        (c, data) =>
+            ok(c, (u, token) =>
+                documents.restoreVersion(
+                    u,
+                    data.id,
+                    data.targetVersion,
+                    data.version,
+                    data.fingerprint,
+                    token,
+                ),
+            ),
+    );
+    routes.post(
+        "/api/documents/:id/versions/:targetVersion/cleanup-preview",
+        validator({ ...historyParams, version: json(Version) }),
+        (c, data) =>
+            ok(c, (u, token) =>
+                documents.previewCleanup(
+                    u,
+                    data.id,
+                    data.targetVersion,
+                    data.version,
+                    token,
+                ),
+            ),
+    );
+    routes.post(
+        "/api/documents/:id/versions/:targetVersion/cleanup",
+        validator(historyConfirmation),
+        (c, data) =>
+            noContent(c, (u, token) =>
+                documents.cleanupVersion(
+                    u,
+                    data.id,
+                    data.targetVersion,
+                    data.version,
+                    data.fingerprint,
+                    token,
+                ),
             ),
     );
 
@@ -998,85 +1191,6 @@ export function registerDocumentsRoutes(
                 const user = c.get("user");
                 const sessionToken = c.get("sessionToken");
                 const ifNoneMatch = c.req.header("if-none-match");
-                if (ifNoneMatch) {
-                    const meta = await deps.store.read(async (db) => {
-                        const [liveDoc] = await db
-                            .select({
-                                id: documentsTable.id,
-                                isLocked: documentsTable.isLocked,
-                            })
-                            .from(documentsTable)
-                            .where(and(
-                                eq(documentsTable.id, data.id),
-                                eq(documentsTable.userId, user.id),
-                                isNull(documentsTable.deletedAt),
-                            ))
-                            .limit(1)
-                            .all();
-                        if (!liveDoc) return null;
-                        if (
-                            liveDoc.isLocked &&
-                            !lockGrants.isUnlocked(
-                                user.id,
-                                sessionToken,
-                                data.id,
-                                { touch: true },
-                            )
-                        ) {
-                            throw new DocumentLockedError();
-                        }
-                        if (liveDoc.isLocked) {
-                            // Never serve 304 for locked document assets.
-                            return "skip-304" as const;
-                        }
-                        const [found] = await db
-                            .select({
-                                id: documentAssets.id,
-                                kind: documentAssets.kind,
-                                mimeType: documentAssets.mimeType,
-                                sha256: documentAssets.sha256,
-                                storageRef: documentAssets.storageRef,
-                            })
-                            .from(documentAssets)
-                            .where(and(
-                                eq(documentAssets.id, data.assetId),
-                                eq(documentAssets.documentId, data.id),
-                                eq(documentAssets.userId, user.id),
-                            ))
-                            .limit(1)
-                            .all();
-                        return found ?? null;
-                    });
-                    if (meta !== "skip-304") {
-                        if (
-                            !meta ||
-                            !parseDocumentAssetFsFilename(meta.storageRef)
-                        ) {
-                            return c.fail(404, "附件不存在");
-                        }
-                        const etag = `"${meta.sha256 || meta.id}"`;
-                        if (matchesIfNoneMatch(ifNoneMatch, etag)) {
-                            const headers: Record<string, string> = {
-                                "Cache-Control": "private, no-cache",
-                                "ETag": etag,
-                                "X-Content-Type-Options": "nosniff",
-                            };
-                            if (meta.kind === "file") {
-                                const allowInline =
-                                    data.disposition === "inline" &&
-                                    isHttpInlineDispositionAllowed(
-                                        meta.mimeType,
-                                    );
-                                headers["Content-Security-Policy"] =
-                                    allowInline &&
-                                        meta.mimeType === "application/pdf"
-                                        ? "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
-                                        : "sandbox";
-                            }
-                            return new Response(null, { status: 304, headers });
-                        }
-                    }
-                }
                 const result = await assets.readStream(
                     user.id,
                     data.id,
@@ -1087,6 +1201,21 @@ export function registerDocumentsRoutes(
                 const cacheHeaders: Record<string, string> = result.isLocked
                     ? { "Cache-Control": "no-store" }
                     : { "Cache-Control": "private, no-cache", "ETag": etag };
+                if (!result.isLocked && matchesIfNoneMatch(ifNoneMatch, etag)) {
+                    await result.stream.cancel();
+                    cacheHeaders["X-Content-Type-Options"] = "nosniff";
+                    if (result.asset.kind === "file") {
+                        cacheHeaders["Content-Security-Policy"] =
+                            data.disposition === "inline" &&
+                            result.asset.mimeType === "application/pdf"
+                                ? "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
+                                : "sandbox";
+                    }
+                    return new Response(null, {
+                        status: 304,
+                        headers: cacheHeaders,
+                    });
+                }
                 if (result.asset.kind === "image") {
                     return new Response(result.stream, {
                         headers: {
@@ -1125,10 +1254,7 @@ export function registerDocumentsRoutes(
         "/api/documents/:id/assets/:assetId",
         validator(assetParam),
         (c, data) =>
-            noContent(
-                c,
-                (u, token) => assets.delete(u, data.id, data.assetId, token),
-            ),
+            ok(c, (u, token) => assets.delete(u, data.id, data.assetId, token)),
     );
 
     routes.get(
@@ -1148,10 +1274,12 @@ export function registerDocumentsRoutes(
             jsonFields({
                 parentId: v.optional(v.nullable(Id), null),
                 ids: v.array(Id),
+                targetPath: pathSchema,
+                revisions: v.array(pathNode),
             }),
         ),
         (c, data) =>
-            ok(c, (u) => notebooks.reorder(u, data.parentId, data.ids)),
+            ok(c, (u) => notebooks.reorder(u, data.parentId, data.ids, data)),
     );
     routes.patch(
         "/api/document-notebooks/:id",
@@ -1164,6 +1292,7 @@ export function registerDocumentsRoutes(
             ...entityParam,
             ...jsonFields({
                 parentId: v.nullable(Id),
+                sourcePath: pathSchema,
                 ...positionFields,
             }),
         }),

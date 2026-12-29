@@ -189,6 +189,41 @@ test("Phase 1: Undo and Redo operations", () =>
         }
     }));
 
+test("Remote and restored content reset history; rejected edits preserve redo", () =>
+    withHappyDomRoot(async ({ root }) => {
+        const changes: MarkdownEditorEvent[] = [];
+        const editor = await createMarkdownEditor(
+            root,
+            "旧文",
+            (event) => changes.push(event),
+            { beforeChange: (body) => !body.includes("拒绝") },
+        );
+        try {
+            insertAtEnd(editor, "本地");
+            editor.replaceMarkdown("远端");
+            assertEquals(editor.undo(), false);
+            insertAtEnd(editor, "输入");
+            assert(editor.undo());
+            assertEquals(changes.at(-1)?.markdown, "远端");
+            const selection = editor.view.state.selection;
+            const accepted = changes.length;
+            insertAtEnd(editor, "拒绝");
+            assertEquals(changes.length, accepted);
+            assert(editor.view.state.selection.eq(selection));
+            assert(editor.redo());
+            assertStringIncludes(editor.view.state.doc.textContent, "输入");
+            assert(editor.undo());
+            editor.replaceMarkdown("历史\n");
+            assertEquals(editor.redo(), false);
+            assertEquals(editor.undo(), false);
+            insertAtEnd(editor, "输入");
+            assert(editor.undo());
+            assertEquals(changes.at(-1)?.markdown, "历史\n");
+        } finally {
+            await editor.destroy();
+        }
+    }));
+
 test("Phase 1: Multi-instance independence", () =>
     withHappyDomRoot(async ({ document }) => {
         const rootA = document.createElement("div");

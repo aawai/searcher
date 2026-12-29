@@ -6,6 +6,7 @@ import {
     DOCUMENT_JSON_MAX_BYTES,
     type DocumentAssetDto,
     type DocumentDto,
+    getNotebookPath,
     type DocumentNotebookDto,
     type DocumentPageDto,
     type DocumentSettingsDto,
@@ -143,6 +144,8 @@ test("Documents HTTP: notebook library/search, conflict current document and tra
     assertEquals(
         await env.status(`/api/document-notebooks/${root.id}/move`, "POST", {
             parentId: child.id,
+            sourcePath: getNotebookPath([root], root.id),
+            targetPath: getNotebookPath([root, child], child.id),
         }),
         400,
     );
@@ -152,6 +155,11 @@ test("Documents HTTP: notebook library/search, conflict current document and tra
         body: "**crossnotebook** ordinary",
         notebookId: child.id,
     });
+    const revisionPath = `/api/documents/${doc.id}/revision`;
+    assertEquals(await env.ok(revisionPath), {
+        id: doc.id, version: doc.version, positionRevision: doc.positionRevision,
+    });
+    assertEquals(await env.status(revisionPath, "GET", undefined, 1), 404);
     assertEquals(
         await env.status(`/api/documents/${doc.id}`, "GET", undefined, 1),
         404,
@@ -201,10 +209,15 @@ test("Documents HTTP: notebook library/search, conflict current document and tra
         ),
         400,
     );
+    const preview = await env.ok<{ fingerprint: string }>(
+        `/api/documents/${doc.id}/versions/1/preview`,
+        "POST",
+        { version: current.version },
+    );
     const restoredVersion = await env.ok<DocumentDto>(
         `/api/documents/${doc.id}/versions/1/restore`,
         "POST",
-        { version: current.version },
+        { version: current.version, fingerprint: preview.fingerprint },
     );
     assertEquals(restoredVersion.body, doc.body);
     assert(restoredVersion.version > current.version);
@@ -212,6 +225,12 @@ test("Documents HTTP: notebook library/search, conflict current document and tra
         `/api/documents/${doc.id}/versions`,
     );
     assert(versions.some((v) => v.reason === "restore"));
+    const verifyUrl = `/api/documents/${doc.id}/versions/${restoredVersion.version}/writing`;
+    assertEquals(await env.status(verifyUrl, "GET", undefined, 1), 404);
+    assert((await env.ok<{ current: boolean }>(verifyUrl)).current);
+    assertEquals(await env.ok(`/api/documents/${doc.id}/versions/1/writing`), {
+        current: false,
+    });
 
     assertEquals(await env.status(`/api/documents/${doc.id}`, "DELETE"), 400);
     assertEquals(
@@ -222,6 +241,8 @@ test("Documents HTTP: notebook library/search, conflict current document and tra
         409,
     );
     assertEquals((await env.deleteDoc(restoredVersion)).status, 200);
+    assertEquals(await env.status(revisionPath), 404);
+    assertEquals(await env.status(`/api/documents/${doc.id}`), 404);
     assertEquals(
         await env.status(`/api/documents/${doc.id}`, "PATCH", {
             version: restoredVersion.version,
@@ -258,6 +279,54 @@ test("Documents HTTP: notebook library/search, conflict current document and tra
         200,
     );
     assertEquals(await env.status(`/api/documents/${doc.id}`), 404);
+});
+
+test("Documents HTTP: review fingerprints reject attachment changes at the same version and missing target bytes", async () => {
+    await using env = await openDocsHttp();
+    const doc = await env.createDoc({ body: "before" });
+    const path = `/api/documents/${doc.id}`;
+    const versions = path + "/versions/" + doc.version;
+    assertEquals(
+        await env.status(versions + "/editing", "GET", undefined, 1),
+        404,
+    );
+    const ai = await env.ok<{ fingerprint: string }>(versions + "/writing");
+    const form = new FormData();
+    form.set(
+        "file",
+        new File([PNG_HEADER], "bound.png", { type: "image/png" }),
+    );
+    const image = await env.ok<DocumentAssetDto>(
+        path + "/assets",
+        "POST",
+        form,
+    );
+    const change = {
+        version: doc.version,
+        body: "reviewed",
+        reviewFingerprint: ai.fingerprint,
+    };
+    assertEquals(await env.status(path, "PATCH", change), 409);
+    assertEquals((await env.ok<DocumentDto>(path)).body, "before");
+    const edited = await env.ok<{ fingerprint: string }>(versions + "/editing");
+    assert(edited.fingerprint !== ai.fingerprint);
+    assertEquals(
+        await env.status(path, "PATCH", {
+            ...change,
+            reviewFingerprint: edited.fingerprint,
+            body: "![missing](asset://not-here)",
+        }),
+        400,
+    );
+    assertEquals((await env.ok<DocumentDto>(path)).version, doc.version);
+    const body = `![bound](asset://${image.assetId})`;
+    const updated = await env.ok<DocumentDto>(path, "PATCH", {
+        ...change,
+        body,
+        reviewFingerprint: edited.fingerprint,
+    });
+    assertEquals(updated.body, body);
+    assertEquals(updated.version, doc.version + 1);
 });
 
 test("Documents HTTP: assets bind owner/document, deny referenced deletion and settings expose no presentation state", async () => {
@@ -702,8 +771,36 @@ test("Documents HTTP: position orders and moves documents without changing their
 
     const root = "/api/documents?scope=uncategorized";
     const target = `/api/documents?scope=notebook&notebookId=${notebook.id}`;
-    const position = (id: string, body: unknown, owner: 0 | 1 = 0) =>
-        env.status(`/api/documents/${id}/position`, "POST", body, owner);
+    const position = (
+        id: string,
+        body: { notebookId?: unknown; beforeId?: string; afterId?: string },
+        owner: 0 | 1 = 0,
+    ) => {
+        const folder = [notebook, otherNotebook].find(
+            (n) => n.id === body.notebookId,
+        );
+        const source = id === a.id ? a : b;
+        return env.status(
+            `/api/documents/${id}/position`,
+            "POST",
+            {
+                ...body,
+                source: {
+                    notebookId: source.notebookId,
+                    positionRevision: source.positionRevision,
+                    path: source.notebookId
+                        ? getNotebookPath([notebook], source.notebookId)
+                        : [],
+                },
+                targetPath: folder ? getNotebookPath([folder], folder.id) : [],
+                anchorRevision:
+                    [a, b, c].find(
+                        (d) => d.id === (body.beforeId ?? body.afterId),
+                    )?.positionRevision ?? 1,
+            },
+            owner,
+        );
+    };
 
     assertEquals(await env.listIds(root), [b.id, a.id]);
 
@@ -718,6 +815,7 @@ test("Documents HTTP: position orders and moves documents without changing their
     assert(event.includes(`"documentId":"${a.id}"`));
     await reader.cancel();
 
+    a.positionRevision++;
     assertEquals(await env.listIds(root), [a.id, b.id]);
     const page = await env.ok<DocumentPageDto>(`${root}&limit=1`);
     assertEquals(page.items.map((i) => i.id), [a.id]);
@@ -733,8 +831,11 @@ test("Documents HTTP: position orders and moves documents without changing their
         200,
     );
     assertEquals(await env.listIds(root), [b.id]);
+    a.positionRevision++;
+    a.notebookId = notebook.id;
     assertEquals(await env.listIds(target), [c.id, a.id]);
     assertEquals(await position(b.id, { notebookId: notebook.id }), 200);
+    b.positionRevision++;
     assertEquals(await env.listIds(target), [b.id, c.id, a.id]);
 
     const moved = await env.ok<DocumentDto>(`/api/documents/${a.id}`);
@@ -794,8 +895,28 @@ test("Documents HTTP: notebook move orders siblings and validates anchors", asyn
     const child = await env.createNb("child", a.id);
     const foreign = await env.createNb("foreign", null, 1);
 
-    const move = (id: string, body: unknown, owner: 0 | 1 = 0) =>
-        env.status(`/api/document-notebooks/${id}/move`, "POST", body, owner);
+    const move = async (
+        id: string,
+        body: { parentId: string | null; beforeId?: string; afterId?: string },
+        owner: 0 | 1 = 0,
+    ) => {
+        const current = await env.ok<DocumentNotebookDto[]>(
+            "/api/document-notebooks",
+        );
+        return env.status(
+            `/api/document-notebooks/${id}/move`,
+            "POST",
+            {
+                ...body,
+                targetPath: getNotebookPath(current, body.parentId),
+                sourcePath: getNotebookPath(current, id),
+                anchorRevision: current.find(
+                    (n) => n.id === (body.beforeId ?? body.afterId),
+                )?.hierarchyRevision,
+            },
+            owner,
+        );
+    };
     const siblings = async (parentId: string | null) =>
         (await env.ok<DocumentNotebookDto[]>("/api/document-notebooks"))
             .filter((i) => i.parentId === parentId)

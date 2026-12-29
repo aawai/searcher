@@ -334,7 +334,7 @@ test("M4.1 DocumentsService write paths keep materialized metadata, tags, links,
         });
         const doc = await service.create("u1", {
             title: "源文档",
-            body: "初始引用 [[知识节点]] #v1tag\n\n- [ ] 初始待办",
+            body: `初始引用 [知识节点](/documents/${target.id}) #v1tag\n\n- [ ] 初始待办`,
         });
 
         assertEquals(await service.listTags("u1"), {
@@ -404,6 +404,8 @@ test("M4.1 DocumentsService write paths keep materialized metadata, tags, links,
             doc.id,
             1,
             withTask.version,
+            (await service.previewRestore("u1", doc.id, 1, withTask.version))
+                .fingerprint,
         );
         assertEquals(restoredV1.displayTitle, "源文档");
         assertEquals(

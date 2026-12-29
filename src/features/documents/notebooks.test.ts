@@ -2,7 +2,33 @@ import { test } from "vitest";
 import { assertEquals, assertObjectMatch, assertRejects } from "@std/assert";
 import { documents } from "../../db/schema.ts";
 import { DocumentNotFoundError, DocumentValidationError } from "./errors.ts";
+import { getNotebookPath } from "../../shared/documents.ts";
+import type { DocumentNotebooksService } from "./notebooks.ts";
 import { openNotebooksService } from "./test-helpers.ts";
+
+async function move(
+    service: DocumentNotebooksService,
+    userId: string,
+    id: string,
+    parentId: string | null,
+    anchor: { beforeId?: string; afterId?: string } = {},
+) {
+    const notebooks = await service.list(userId);
+    const path = (key: string | null) =>
+        notebooks.some((n) => n.id === key)
+            ? getNotebookPath(notebooks, key)
+            : [];
+    return service.move(userId, id, parentId, {
+        ...anchor,
+        sourcePath: path(id),
+        targetPath: path(parentId),
+        anchorRevision: notebooks.find(
+            (n) => n.id === (anchor.beforeId ?? anchor.afterId),
+        )?.hierarchyRevision,
+    });
+}
+
+const emptyOrder = { targetPath: [], revisions: [] };
 
 test("notebooks hierarchy: depth <= 1 enforced on create/move, self-move rejected", async () => {
     await using ctx = await openNotebooksService();
@@ -35,15 +61,15 @@ test("notebooks hierarchy: depth <= 1 enforced on create/move, self-move rejecte
             "不支持嵌套超过两层",
         ],
         [
-            () => service.move(userA, child1.id, child2.id),
+            () => move(service, userA, child1.id, child2.id),
             "不支持嵌套超过两层",
         ],
         [
-            () => service.move(userA, root1.id, root2.id),
+            () => move(service, userA, root1.id, root2.id),
             "包含子文件夹的文件夹不能再移入其他文件夹",
         ],
         [
-            () => service.move(userA, root1.id, root1.id),
+            () => move(service, userA, root1.id, root1.id),
             "不能将文件夹移动到自身",
         ],
     ];
@@ -72,12 +98,15 @@ test("notebooks owner isolation: foreign parent, foreign notebook mutations hidd
             "文件夹不存在",
         ],
         [() => service.delete(userA, notebookB.id), "文件夹不存在"],
-        [() => service.move(userA, notebookB.id, null), "文件夹不存在"],
+        [() => move(service, userA, notebookB.id, null), "文件夹不存在"],
         [
-            () => service.move(userA, notebookA.id, notebookB.id),
+            () => move(service, userA, notebookA.id, notebookB.id),
             "上级文件夹不存在",
         ],
-        [() => service.reorder(userA, notebookB.id, []), "上级文件夹不存在"],
+        [
+            () => service.reorder(userA, notebookB.id, [], emptyOrder),
+            "上级文件夹不存在",
+        ],
     ];
     for (const [op, msg] of hiddenOps) {
         await assertRejects(op, DocumentNotFoundError, msg);
@@ -85,7 +114,7 @@ test("notebooks owner isolation: foreign parent, foreign notebook mutations hidd
 
     assertEquals((await service.list(userA)).map((n) => n.id), [notebookA.id]);
     await assertRejects(
-        () => service.reorder(userA, null, [notebookB.id]),
+        () => service.reorder(userA, null, [notebookB.id], emptyOrder),
         DocumentValidationError,
     );
 });
@@ -146,19 +175,26 @@ test("notebooks reorder: exact siblings coverage, rejects duplicate/missing/fore
     ];
     for (const [ids, msg] of invalidOrders) {
         await assertRejects(
-            () => service.reorder(userA, null, ids),
+            () => service.reorder(userA, null, ids, emptyOrder),
             DocumentValidationError,
             msg,
         );
     }
 
-    const reordered = await service.reorder(userA, null, [
-        root3.id,
-        root2.id,
-        root1.id,
-    ]);
-    assertEquals(reordered.map((r) => r.id), [root3.id, root2.id, root1.id]);
-    assertEquals(reordered.map((r) => r.sortOrder), [0, 1, 2]);
+    const reordered = await service.reorder(
+        userA,
+        null,
+        [root3.id, root2.id, root1.id],
+        { targetPath: [], revisions: [root1, root2, root3] },
+    );
+    assertEquals(
+        reordered.map((r) => r.id),
+        [root3.id, root2.id, root1.id],
+    );
+    assertEquals(
+        reordered.map((r) => r.sortOrder),
+        [0, 1, 2],
+    );
     assertEquals(
         (await service.list(userA)).map((r) => r.id),
         [root3.id, root2.id, root1.id, child1.id],
@@ -179,23 +215,23 @@ test("notebooks move: independent mutation, append to parent scope sortOrder, no
         parentId: root1.id,
     });
 
-    assertObjectMatch(await service.move(userA, child1.id, root2.id), {
+    assertObjectMatch(await move(service, userA, child1.id, root2.id), {
         parentId: root2.id,
         sortOrder: 0,
     });
-    assertObjectMatch(await service.move(userA, child2.id, root2.id), {
+    assertObjectMatch(await move(service, userA, child2.id, root2.id), {
         parentId: root2.id,
         sortOrder: 1,
     });
-    assertObjectMatch(await service.move(userA, child2.id, null), {
+    assertObjectMatch(await move(service, userA, child2.id, null), {
         parentId: null,
         sortOrder: 2,
     });
-    assertObjectMatch(await service.move(userA, child2.id, null), {
+    assertObjectMatch(await move(service, userA, child2.id, null), {
         parentId: null,
         sortOrder: 2,
     });
-    assertObjectMatch(await service.move(userA, root1.id, root2.id), {
+    assertObjectMatch(await move(service, userA, root1.id, root2.id), {
         parentId: root2.id,
         sortOrder: 1,
     });
@@ -217,13 +253,13 @@ test("notebooks move: positions within and across scopes and rejects invalid anc
             .filter((n) => n.parentId === parentId)
             .map((n) => n.id);
 
-    await service.move(userA, c.id, null, { beforeId: a.id });
+    await move(service, userA, c.id, null, { beforeId: a.id });
     assertEquals(await scopeIds(null), [c.id, a.id, b.id]);
-    await service.move(userA, c.id, null, { afterId: a.id });
+    await move(service, userA, c.id, null, { afterId: a.id });
     assertEquals(await scopeIds(null), [a.id, c.id, b.id]);
-    await service.move(userA, a.id, null);
+    await move(service, userA, a.id, null);
     assertEquals(await scopeIds(null), [c.id, b.id, a.id]);
-    await service.move(userA, b.id, a.id, { beforeId: child.id });
+    await move(service, userA, b.id, a.id, { beforeId: child.id });
     assertEquals(await scopeIds(a.id), [b.id, child.id]);
 
     const before = await service.list(userA);
@@ -235,13 +271,13 @@ test("notebooks move: positions within and across scopes and rejects invalid anc
         ]
     ) {
         await assertRejects(
-            () => service.move(userA, b.id, a.id, pos),
+            () => move(service, userA, b.id, a.id, pos),
             DocumentValidationError,
         );
     }
     for (const anchor of [foreign.id, crypto.randomUUID()]) {
         await assertRejects(
-            () => service.move(userA, b.id, a.id, { afterId: anchor }),
+            () => move(service, userA, b.id, a.id, { afterId: anchor }),
             DocumentNotFoundError,
         );
     }

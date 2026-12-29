@@ -95,6 +95,7 @@ export function requireVerifiedAnswer(
     userId: string,
     messageId: string,
     now = Date.now(),
+    committedTarget?: { documentId: string; version: number },
 ): VerifiedAnswer {
     const row = db
         .prepare(`SELECT m.id,m.content,m.conversation_id AS conversationId,m.provider_id AS providerId,
@@ -124,7 +125,7 @@ export function requireVerifiedAnswer(
         (!row.historyEnabled && !db.prepare(
             "SELECT 1 FROM ai_temporary_leases WHERE conversation_id=? AND user_id=? AND released=0 AND expires_at>?",
         ).get(row.conversationId, userId, now)) ||
-        !new ReplayAccess(db, userId, row.conversationId, { now: () => now }).permits(messageId)
+        !new ReplayAccess(db, userId, row.conversationId, { now: () => now, committedTarget }).permits(messageId)
     )
         throw new AiServiceError("回答不存在", 404);
     return { ...row, historyEnabled: Boolean(row.historyEnabled) };

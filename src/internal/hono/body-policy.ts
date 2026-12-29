@@ -63,6 +63,11 @@ export const BACKUP_UPLOAD_POLICY: BodyPolicy = {
     bodyType: "multipart",
 };
 
+const DOCUMENT_IMPORT_POLICY: BodyPolicy = {
+    ...BACKUP_UPLOAD_POLICY,
+    limitMessage: "迁入文件超过 500 MB 上限",
+};
+
 export const DOCUMENT_JSON_POLICY: BodyPolicy = {
     maxSize: DOCUMENT_JSON_MAX_BYTES,
     limitMessage: "文档内容超过 8 MB 上限",
@@ -95,6 +100,8 @@ export function resolveBodyPolicy(method: string, path: string): BodyPolicy {
 
     if (
         (normalizedMethod === "POST" && cleanPath === "/api/documents") ||
+        (normalizedMethod === "POST" &&
+            /^\/api\/documents\/[^/]+\/copy-assets$/.test(cleanPath)) ||
         (normalizedMethod === "PATCH" &&
             /^\/api\/documents\/[^/]+$/.test(cleanPath))
     ) return DOCUMENT_JSON_POLICY;
@@ -105,6 +112,9 @@ export function resolveBodyPolicy(method: string, path: string): BodyPolicy {
         return DOCUMENT_ASSET_UPLOAD_POLICY;
     }
     if (normalizedMethod === "POST") {
+        if (cleanPath === "/api/portability/documents/preview") {
+            return DOCUMENT_IMPORT_POLICY;
+        }
         if (cleanPath === "/api/ai/images/references") return IMAGE_REFERENCE_POLICY;
         if (/^\/api\/ai\/spaces\/[^/]+\/sources\/upload$/.test(cleanPath)) return LARGE_UPLOAD_POLICY;
         if (/^\/api\/ai\/spaces\/[^/]+\/sources$/.test(cleanPath) || cleanPath === "/api/ai/artifacts") return DOCUMENT_JSON_POLICY;

@@ -1,5 +1,8 @@
 import { type FormEvent, useMemo, useState } from "react";
-import type { DocumentNotebookDto } from "@shared/documents.ts";
+import {
+    type DocumentNotebookDto,
+    getNotebookPath,
+} from "@shared/documents.ts";
 import {
     type DocumentNotebookNode,
     documentNotebookTree,
@@ -124,7 +127,11 @@ export function useDocumentNotebookOperations({
         try {
             await api(
                 `/api/document-notebooks/${target.id}/move`,
-                json("POST", { parentId }),
+                json("POST", {
+                    parentId,
+                    sourcePath: getNotebookPath(notebooks, target.id),
+                    targetPath: getNotebookPath(notebooks, parentId),
+                }),
             );
             onChanged();
         } catch (err) {
@@ -167,6 +174,14 @@ export function useDocumentNotebookOperations({
                 json("PUT", {
                     parentId: item.notebook.parentId,
                     ids: newIds,
+                    targetPath: getNotebookPath(
+                        notebooks,
+                        item.notebook.parentId,
+                    ),
+                    revisions: siblings.map(({ id, hierarchyRevision }) => ({
+                        id,
+                        hierarchyRevision,
+                    })),
                 }),
             );
             onChanged();

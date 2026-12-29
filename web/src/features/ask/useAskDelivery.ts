@@ -1,4 +1,4 @@
-import { useCommittedRef } from "./useCommittedRef.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { useAiAccess } from "./ai-access.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
@@ -25,6 +25,7 @@ import type { ConversationView } from "./useConversationView.ts";
 import type { StreamMeta } from "./types.ts";
 
 interface Options {
+    accountId: string | null;
     conversation: AiConversationDto | null;
     messages: AiMessageDto[];
     model: AiModelDto | null;
@@ -218,9 +219,11 @@ export function useAskDelivery(opts: Options) {
                 mode: previous.mode,
                 reading: previous.reading,
                 sources,
-                references: previous.references.filter(
-                    (r) => r.type !== "source" && r.origin !== "tool",
-                ),
+                references: previous.references
+                    .filter((r) => r.type !== "source" && r.origin !== "tool")
+                    .map(({ type, id, version, start, end, policy }) => ({
+                        type, id, version, start, end, policy,
+                    })),
             };
         }
         const inspected = editing ? null : preview.current;
@@ -232,7 +235,11 @@ export function useAskDelivery(opts: Options) {
             !!original?.context?.references.length;
         const authorized = () => {
             const latest = session.current;
-            if (latest.draftIdentity !== opts.draftIdentity) return false;
+            if (
+                latest.draftIdentity !== opts.draftIdentity ||
+                latest.accountId !== opts.accountId ||
+                (!editing && latest.context !== context)
+            ) return false;
             const reason = backgroundDenied() ||
                 (editing ? latest.historyGuard : latest.guard) ||
                 latest.restricted(request.context);
@@ -244,7 +251,10 @@ export function useAskDelivery(opts: Options) {
             if (reviewRequired) {
                 const proposed = await api<ContextPreview>(
                     "/api/ai/context/preview",
-                    json("POST", request),
+                    {
+                        ...json("POST", request),
+                        expectedUserId: opts.accountId ?? undefined,
+                    },
                 );
                 if (
                     intent !== requestId.current ||

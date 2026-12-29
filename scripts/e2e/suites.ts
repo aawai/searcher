@@ -40,6 +40,13 @@ export const suites = {
         "documents-attachments",
         "documents-live-editing",
         "documents-lock",
+        "documents-drafts",
+        "documents-links",
+        "documents-find",
+        "documents-reading",
+        "documents-readonly",
+        "document-search",
+        "document-import",
     ],
     wallpaper: ["wallpaper"],
     bundle: [
@@ -70,6 +77,10 @@ const documentsShardA = new Set<string>([
     "document-vertical-layout",
     "documents-attachments",
     "documents-live-editing",
+    "documents-find",
+    "documents-drafts",
+    "documents-links",
+    "document-import",
 ]);
 
 // Execution partitions, not new affected business domains.

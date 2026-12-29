@@ -10,11 +10,7 @@ import type {
 import { setInputValue } from "./test-helpers.ts";
 
 function makeSummary(id: string, title: string, snippet = "") {
-    const {
-        body: _b,
-        version: _v,
-        ...summary
-    } = makeDocumentDto({
+    const { body: _b, ...summary } = makeDocumentDto({
         id,
         title,
         displayTitle: title,
@@ -37,6 +33,8 @@ test("NoteMentionPicker: renders trigger button, loads recent notes, toggles and
                 items: [
                     makeSummary("n1", "周报草稿", "本周完成了…"),
                     makeSummary("n2", "设计文档", "架构图说明"),
+                    { ...makeSummary("n3", "私密文档"), isLocked: true, locked: false },
+                    { ...makeSummary("n4", "锁定文档"), locked: true },
                 ],
                 nextCursor: null,
             };
@@ -72,6 +70,7 @@ test("NoteMentionPicker: renders trigger button, loads recent notes, toggles and
             {
                 id: "n1",
                 displayTitle: "周报草稿",
+                version: 1,
                 snippet: "本周完成了…",
             },
         ]);

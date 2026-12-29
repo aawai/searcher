@@ -58,12 +58,71 @@ export const noteItemId = (id: string) => `note:${id}`;
 
 /** Loaded state of the notes directly inside one notebook or the root. */
 export interface NodePage {
+    /** Number fetched before filtering stale positions or duplicate rows. */
+    loadedCount: number;
     items: DocumentSummaryDto[];
     nextCursor: string | null;
     status: "loading" | "loaded" | "error";
     error: string | null;
     loadingMore: boolean;
     loadMoreError: string | null;
+}
+
+/** Folder requests finish independently. Publish each page together with any
+ * removals from other folders, even collapsed ones. A late pre-move response
+ * cannot reclaim a note from a more recent position. */
+export function commitTreePage(
+    pages: ReadonlyMap<string, NodePage>,
+    key: string,
+    page: NodePage | null,
+    positions?: ReadonlyMap<string, number>,
+): Map<string, NodePage> {
+    const next = new Map(pages);
+    if (!page) {
+        next.delete(key);
+        return next;
+    }
+    next.set(key, page);
+    if (
+        !page.items.length ||
+        pages.get(key)?.items === page.items
+    )
+        return next;
+
+    // A move across a cursor can put the same ID in both batches. Keep the
+    // winning row's actual index, not the first insertion order of its ID.
+    const incoming = new Map<string, number>();
+    page.items.forEach((note, index) => {
+        if ((positions?.get(note.id) ?? 0) > note.positionRevision) return;
+        const previous = incoming.get(note.id);
+        if (previous === undefined || page.items[previous].positionRevision < note.positionRevision) {
+            incoming.set(note.id, index);
+        }
+    });
+    for (const [otherKey, other] of pages) {
+        if (otherKey === key) continue;
+        const stale = (note: DocumentSummaryDto) => {
+            const index = incoming.get(note.id);
+            if (index === undefined) return false;
+            if (page.items[index].positionRevision > note.positionRevision) return true;
+            incoming.delete(note.id);
+            return false;
+        };
+        const first = other.items.findIndex(stale);
+        if (first < 0) continue;
+        const items = other.items.slice(0, first);
+        for (let i = first + 1; i < other.items.length; i++) {
+            if (!stale(other.items[i])) items.push(other.items[i]);
+        }
+        next.set(otherKey, { ...other, items });
+    }
+    if (incoming.size !== page.items.length) {
+        next.set(key, {
+            ...page,
+            items: page.items.filter((note, index) => incoming.get(note.id) === index),
+        });
+    }
+    return next;
 }
 
 type TreeEntryPayload =

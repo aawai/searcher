@@ -1,0 +1,26 @@
+.dialog-panel.capture-dialog {
+    width: min(calc(100vw - var(--space-6)), 480px);
+}
+.window-frame__overlays .dialog-panel.capture-dialog {
+    width: min(calc(100% - var(--space-6)), 480px);
+}
+
+.capture-dialog__tabs-list > [data-slot="tabs-tab"] {
+    flex: 1;
+}
+
+.capture-dialog__recent-item {
+    align-items: flex-start;
+    width: 100%;
+    text-align: left;
+}
+
+.capture-dialog__success {
+    background: var(--success-soft);
+    border: 1px solid
+        color-mix(in srgb, var(--success) 22%, var(--border-subtle));
+}
+
+.capture-dialog__error {
+    background: var(--danger-soft);
+}

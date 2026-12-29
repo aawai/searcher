@@ -255,10 +255,14 @@ export function documentDisplayTitle(
     return firstReadable(processor.parse(body) as MdastNode) || "无标题文档";
 }
 
-function addAssetUrl(url: string | undefined, refs: Set<string>): void {
+export function documentAssetIdFromUrl(url: string | undefined) {
     if (!url?.startsWith("asset://")) return;
-    const id = url.slice("asset://".length).trim();
-    if (id.length > 0) refs.add(id);
+    return url.slice("asset://".length).trim() || undefined;
+}
+
+function addAssetUrl(url: string | undefined, refs: Set<string>): void {
+    const id = documentAssetIdFromUrl(url);
+    if (id) refs.add(id);
 }
 
 const HTML_IMG_SRC_RE =
@@ -272,8 +276,9 @@ function walkAstForAssets(
 ): void {
     if (!node) return;
 
-    if (node.type === "definition" && node.identifier && node.url) {
-        definitions.set(node.identifier.toLowerCase().trim(), node.url);
+    if (node.type === "definition" && node.identifier) {
+        const key = node.identifier.toLowerCase().trim();
+        if (!definitions.has(key)) definitions.set(key, node.url ?? "");
     } else if (node.type === "image" || node.type === "link") {
         addAssetUrl(node.url, refs);
     } else if (

@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "../../components/ui/button.tsx";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAppState } from "../../app/state.tsx";
 import { authPath, routes } from "../../app/routes.ts";
@@ -7,6 +8,7 @@ import { PageShell } from "../../components/searcher/PageShell.tsx";
 import {
     sharedNote,
     type SharedNoteHandoff,
+    type SharedNote,
     stashSharedNote,
     takeSharedNote,
 } from "./share-capture.ts";
@@ -22,6 +24,7 @@ export function SharePage() {
     const location = useLocation();
     const navigate = useNavigate();
     const handled = useRef(false);
+    const [failed, setFailed] = useState<SharedNote>();
     useEffect(() => {
         if (handled.current) return;
         handled.current = true;
@@ -30,23 +33,60 @@ export function SharePage() {
             ? sharedNote(new URLSearchParams(location.search))
             : stashed;
         if (!note) {
-            navigate(routes.home, { replace: true });
+            void navigate(routes.home, { replace: true });
             return;
         }
         if (!user) {
-            stashSharedNote(note);
-            navigate(
+            if (!stashSharedNote(note)) {
+                setFailed(note);
+                void navigate(routes.share, { replace: true });
+                return;
+            }
+            void navigate(
                 authPath("login", { pathname: routes.share, search: "" }),
                 { replace: true },
             );
             return;
         }
-        const handoff: SharedNoteHandoff = { sharedNote: note };
-        navigate(routes.home, { replace: true, state: handoff });
+        const handoff: SharedNoteHandoff = {
+            sharedNote: note,
+            ownerId: user.id,
+        };
+        void navigate(routes.home, { replace: true, state: handoff });
     }, [location.search, navigate, user]);
     return (
         <PageShell archetype="utility">
-            <LoadingState>正在记录…</LoadingState>
+            {failed ? (
+                <div className="mx-auto flex max-w-lg flex-col gap-3 p-4">
+                    <p role="alert">
+                        本机存储不可用。请先复制分享内容，再登录或重试。
+                    </p>
+                    <div
+                        className="max-h-[50dvh] overflow-auto whitespace-pre-wrap break-words"
+                        tabIndex={0}
+                    >
+                        {[failed.title, failed.body]
+                            .filter(Boolean)
+                            .join("\n\n")}
+                    </div>
+                    <Button
+                        onClick={() => {
+                            if (!stashSharedNote(failed)) return;
+                            void navigate(
+                                authPath("login", {
+                                    pathname: routes.share,
+                                    search: "",
+                                }),
+                                { replace: true },
+                            );
+                        }}
+                    >
+                        重试并登录
+                    </Button>
+                </div>
+            ) : (
+                <LoadingState>正在记录…</LoadingState>
+            )}
         </PageShell>
     );
 }

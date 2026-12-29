@@ -1,0 +1,49 @@
+.document-find {
+    flex: none;
+    max-height: 42%;
+    overflow: auto;
+    padding: var(--space-2) var(--space-3);
+    border-block-end: 1px solid var(--border-subtle);
+    background: var(--surface);
+    font-size: var(--font-body-size);
+}
+.document-find-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    & input {
+        flex: 1 1 10rem;
+        min-width: min(8rem, 100%);
+    }
+    & output {
+        margin-inline: var(--space-1);
+        white-space: nowrap;
+    }
+}
+.document-find-row + .document-find-row {
+    margin-block-start: var(--space-1);
+}
+.document-find-diff {
+    max-height: 16vh;
+    overflow: auto;
+    padding: var(--space-2);
+}
+::highlight(document-hit) {
+    color: HighlightText;
+    background-color: Highlight;
+}
+.document-source-hit {
+    background: color-mix(in srgb, Highlight 35%, transparent);
+    outline: 1px solid Highlight;
+}
+@media print {
+    .document-find,
+    .document-source-hit {
+        display: none;
+    }
+    ::highlight(document-hit) {
+        color: inherit;
+        background-color: transparent;
+    }
+}

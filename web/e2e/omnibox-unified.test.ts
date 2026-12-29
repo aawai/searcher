@@ -142,7 +142,7 @@ test.each([1, 2])("monochrome search keeps focus distinct from a keyboard action
             await page.keyboard.press("Tab");
             const baseline = await checkSearchFocus(input);
             await input.fill(title);
-            const item = page.getByRole("option", { name: title, exact: true });
+            const item = page.getByRole("option").filter({ hasText: title });
             await item.waitFor();
             const action = page.getByRole("listbox").locator(".keyboard-action:visible");
             assertEquals(await action.count(), 0);
@@ -168,6 +168,57 @@ test.each([1, 2])("monochrome search keeps focus distinct from a keyboard action
     });
 });
 
+test("a programmatic suggestion starts a new capture without replacing an unsynced note", async () => {
+    await using harness = await openE2eHarness({ domOnly: true });
+    const user = await seedSessionUser(harness.app, { username: "capture_suggestion", plainAppearance: true });
+    await harness.withPage({
+        storageState: await harness.sessionOf(user),
+        reducedMotion: "reduce",
+    }, async (page, context) => {
+        const old = "Offline reminder 47";
+        const suggestion = "Revised reminder 83";
+        await mockWebSearch(context, { suggestions: [{ text: suggestion, source: "engine" }] });
+        const writes: { body: string; requestId: string }[] = [];
+        await page.route("**/api/documents", (route) => {
+            if (route.request().method() !== "POST") return route.continue();
+            writes.push(route.request().postDataJSON());
+            return writes.length === 1 ? route.abort("internetdisconnected") : route.continue();
+        });
+        const input = await openAndQuery(page, harness.origin, old, new RegExp(suggestion));
+        const dialog = page.locator("[data-document-capture]");
+        // Retrying the same text must reopen the original operation, not send another POST.
+        for (let attempt = 0; attempt < 2; attempt++) {
+            await input.press("Shift+Enter");
+            await dialog.locator('[data-capture-action="reconcile"]').waitFor();
+            assert((await dialog.innerText()).includes(old));
+            await page.keyboard.press("Escape");
+            await dialog.waitFor({ state: "hidden" });
+        }
+        assertEquals(writes.map((item) => item.body), [old]);
+        await input.blur();
+        await input.click();
+        await page.getByRole("option").filter({ hasText: suggestion }).waitFor();
+        await input.press("ArrowUp");
+        await page.getByRole("option", { selected: true }).filter({ hasText: suggestion }).waitFor();
+        const popup = page.waitForEvent("popup");
+        await input.press("Control+Enter");
+        const opened = await popup;
+        await assertBingSearch(opened, suggestion);
+        await opened.close();
+        assertEquals(await input.inputValue(), suggestion);
+        await input.press("Shift+Enter");
+        await page.locator('[data-toast-kind="undo"]').filter({ hasText: suggestion }).waitFor();
+        assertEquals(writes.map((item) => item.body), [old, suggestion]);
+        assert(writes[0].requestId && writes[1].requestId && writes[0].requestId !== writes[1].requestId);
+        const { active } = await documentTotals(page, harness.origin);
+        assertEquals(active.map((doc) => doc.displayTitle), [suggestion]);
+        // e2e-copy-ok: this is the visible recovery action after the dialog was dismissed.
+        await page.getByRole("button", { name: /核对未同步记录/ }).click();
+        await dialog.locator('[data-capture-action="reconcile"]').waitFor();
+        assert((await dialog.innerText()).includes(old));
+    });
+});
+
 test("vivid copy actions stay accessible and a selected snippet overrides quick capture", async () => {
     await using harness = await openE2eHarness();
     const user = await seedSessionUser(harness.app, { username: "copy_actions" });
@@ -188,7 +239,8 @@ test("vivid copy actions stay accessible and a selected snippet overrides quick 
             title, kind: "snippet", body: "```sh\ngit status\n```",
         });
         const input = page.locator("#search-query");
-        const capture = page.locator(".suggestion-capture-btn kbd");
+        const capture = page.locator('[aria-keyshortcuts="Shift+Enter"] kbd');
+        const append = page.locator('[aria-keyshortcuts="Alt+Shift+Enter"] kbd');
         // e2e-copy-ok: the action must be announced even when its visible badge is replaced.
         const copyOption = page.getByRole("option", { name: /复制/ });
         for (const query of ["123+456", title]) {
@@ -201,6 +253,7 @@ test("vivid copy actions stay accessible and a selected snippet overrides quick 
             await option.locator(".keyboard-action").waitFor();
             assert(await copyOption.and(option).isVisible());
             assertEquals(await capture.isVisible(), kind !== "snippet");
+            assert(await append.isVisible());
             await input.press("Escape");
             await input.press("Shift+Tab");
             await page.keyboard.press("Control+k");
@@ -397,7 +450,7 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
         },
         async (page, context) => {
             await mockWebSearch(context);
-            await documentSeed(context, origin).note({
+            const inspiration = await documentSeed(context, origin).note({
                 title: "灵感来源",
                 body: "今天的灵感来源是散步",
             });
@@ -457,14 +510,15 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
                     await openAndQuery(page, origin, "灵感", /灵感网页/);
                     await search.press("ArrowDown");
                     await search.press("ArrowDown");
-                    assertEquals(
-                        await page.getByRole("option", { selected: true })
-                            .textContent(),
-                        "灵感来源",
-                    );
+                    const selected = page.getByRole("option", { selected: true });
+                    assertEquals(await selected.getAttribute("data-omnibox-kind"), "document");
+                    const context = await selected.innerText();
+                    assert(context.includes(inspiration.displayTitle));
+                    assert(context.includes(inspiration.body));
                     await search.press("Enter");
                     await libraryPanel(page).waitFor();
                     assertEquals(new URL(page.url()).pathname, "/");
+                    await page.locator(".ProseMirror").filter({ hasText: inspiration.body }).waitFor();
                 },
             );
 
@@ -680,6 +734,7 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
                         ["Enter", {}],
                         ["Enter", { altKey: true }],
                         ["Enter", { shiftKey: true }],
+                        ["Enter", { altKey: true, shiftKey: true }],
                         ["Enter", { ctrlKey: true }],
                         ["ArrowDown", {}],
                         ["ArrowUp", {}],
@@ -699,6 +754,7 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
                 });
                 // Only Enter is consumed (no implicit submit); candidate-navigation keys stay with the IME.
                 assertEquals(results, [
+                    false,
                     false,
                     false,
                     false,

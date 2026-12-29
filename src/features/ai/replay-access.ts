@@ -12,6 +12,8 @@ export function messageVersion(text: string) {
 }
 
 export interface ReplayPolicy {
+    // Only for an identical, already committed artifact. It must not authorize a new write.
+    committedTarget?: { documentId: string; version: number };
     memories?: readonly { id: string; revision: number }[];
     excludeMemoryIds?: readonly string[];
     sameSpace?: boolean;
@@ -270,6 +272,9 @@ export class ReplayAccess {
             if (this.policy.omittedIds?.includes(ref.id)) unavailable();
             switch (ref.type) {
                 case "document": {
+                    const committed = this.policy.committedTarget;
+                    const ownAdvance = committed && ref.id === committed.documentId &&
+                        ref.version === committed.version - 1;
                     const match = this.db
                         .prepare(`SELECT 1 FROM documents d WHERE d.id=? AND d.user_id=?
                         AND d.deleted_at IS NULL AND d.is_locked=0 AND (d.current_version=? OR (?='snapshot' AND EXISTS
@@ -277,7 +282,7 @@ export class ReplayAccess {
                         .get(
                             ref.id,
                             this.userId,
-                            ref.version ?? null,
+                            ownAdvance ? committed.version : ref.version ?? null,
                             ref.policy ?? null,
                             row.conversationId,
                             ref.version ?? null,

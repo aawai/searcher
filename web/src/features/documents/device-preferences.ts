@@ -132,6 +132,39 @@ export const writeOutlineWidth = (
     value: number,
 ): void => writeWidth(storage, userId, "outlineWidth", value, OUTLINE_WIDTH);
 
+export type ReadingPreferences = Record<
+    "font" | "width",
+    "small" | "normal" | "large"
+>;
+
+export function readReadingPreferences(
+    storage: DevicePreferenceStorage | null,
+    userId: string,
+): ReadingPreferences {
+    const read = (key: keyof ReadingPreferences) => {
+        try {
+            const value = storage?.getItem(preferenceKey(userId, key));
+            return value === "small" || value === "large" ? value : "normal";
+        } catch {
+            return "normal";
+        }
+    };
+    return { font: read("font"), width: read("width") };
+}
+
+export function writeReadingPreferences(
+    storage: DevicePreferenceStorage | null,
+    userId: string,
+    preferences: ReadingPreferences,
+) {
+    try {
+        storage?.setItem(preferenceKey(userId, "font"), preferences.font);
+        storage?.setItem(preferenceKey(userId, "width"), preferences.width);
+    } catch {
+        // A restricted browser can still use these settings in the open editor.
+    }
+}
+
 export const readDevicePreferences = (
     storage: DevicePreferenceStorage | null,
     userId: string,

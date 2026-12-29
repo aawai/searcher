@@ -258,6 +258,7 @@ export function makeDocumentDto(
         notebookId: null,
         isFavorite: false,
         isHomeFixed: false,
+        positionRevision: 1,
         homeSortOrder: 0,
         createdAt: 1000,
         updatedAt: 1000,

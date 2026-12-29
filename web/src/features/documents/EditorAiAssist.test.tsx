@@ -150,8 +150,8 @@ test("EditorAiAssistPanel: streams temporary chat, never silently overwrites, an
                     }}
                     modelsOverride={[makeModel()]}
                     fetchFn={fetchFn}
-                    onAppendToEnd={(text) => appended.push(text)}
-                    onReplaceSelection={(text) => replaced.push(text)}
+                    onAppendToEnd={(text) => { appended.push(text); }}
+                    onReplaceSelection={(text) => { replaced.push(text); }}
                 />
             </EscapeLayerProvider>,
         );
@@ -679,7 +679,7 @@ test.each([false, true, "initial"] as const)("EditorAiAssistPanel: supports mult
                     fetchFn={fetchFn}
                     onAppendToEnd={() => {}}
                     onReplaceSelection={() => {}}
-                    onInsertBelow={(t) => insertedBelow.push(t)}
+                    onInsertBelow={(t) => { insertedBelow.push(t); }}
                 />
             </EscapeLayerProvider>,
         );
@@ -695,7 +695,9 @@ test.each([false, true, "initial"] as const)("EditorAiAssistPanel: supports mult
                 .set!.call(draft, "尚未提交的指令");
             draft.dispatchEvent(new Event("input", { bubbles: true }));
         });
-        // Turn 1: Polish preset
+        const includeContext = mustQuery<HTMLElement>('[role="checkbox"]', host);
+        await actFlush(() => includeContext.click(), 10);
+        // Turn 1: Polish preset with explicit permission for nearby text.
         await actFlush(() => findBtn("润色")!.click(), 40);
         await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
         assertEquals(streamPayloads.length, 1);
@@ -787,16 +789,81 @@ test.each([false, true, "initial"] as const)("EditorAiAssistPanel: supports mult
             </EscapeLayerProvider>,
         );
         await actFlush(() => findBtn("润色")!.click(), 40);
-        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
+        assertEquals(host.querySelector("[data-editor-ai-confirm]"), null);
         assertEquals(findBtn("替换选区"), undefined);
         assertEquals(findBtn("插入下方"), undefined);
-        assert(findBtn("插入末尾") !== undefined);
+        assertEquals(findBtn("插入末尾"), undefined);
+        assertEquals(streamPayloads.length, 3);
         assertStringIncludes(
             host.textContent ?? "",
-            "正文已变动，仅支持复制或插入末尾",
+            "文档已变化，请关闭后重新选择内容",
         );
     });
 });
+
+test("EditorAiAssistPanel: a rejected native edit keeps the suggestion available", () =>
+    withMounted(async ({ host, render, actFlush }) => {
+        let closed = false;
+        await render(<EscapeLayerProvider>
+            <EditorAiAssistPanel open onClose={() => { closed = true; }}
+                context={{ selectedText: "原文", noteTitle: "标题", noteBody: "原文" }}
+                modelsOverride={[makeModel()]}
+                fetchFn={() => Promise.resolve(sseResponse([
+                    { event: "token", data: "保留这条建议" }, { event: "done", data: {} },
+                ]))}
+                onAppendToEnd={() => false}
+                onReplaceSelection={() => false} />
+        </EscapeLayerProvider>);
+        for (const label of ["润色", "确认发送", "替换选区"]) {
+            await actFlush(() => {
+                const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent?.trim() === label);
+                assert(button, label);
+                button.click();
+            }, 20);
+        }
+        assertEquals(closed, false);
+        assertStringIncludes(host.textContent ?? "", "未能应用建议");
+        assertStringIncludes(host.textContent ?? "", "保留这条建议");
+    }));
+
+test("EditorAiAssistPanel: rejection on revalidation blocks writes and never resends document text", () =>
+    withMounted(async ({ host, render, actFlush }) => {
+        const requests: string[] = [];
+        const applied: string[] = [];
+        let allowed = true;
+        await render(<EscapeLayerProvider>
+            <EditorAiAssistPanel open onClose={() => {}}
+                context={{ selectedText: "选中文字", noteTitle: "不应发出的标题", noteBody: "不应发出的全文", beforeSelection: "私有前文", afterSelection: "私有后文" }}
+                modelsOverride={[makeModel()]}
+                verifyTarget={() => Promise.resolve(allowed)}
+                fetchFn={(_input, init) => {
+                    requests.push(String(init?.body));
+                    return Promise.resolve(sseResponse([
+                        { event: "token", data: "建议" }, { event: "done", data: {} },
+                    ]));
+                }}
+                onAppendToEnd={text => { applied.push(text); }}
+                onReplaceSelection={text => { applied.push(text); }} />
+        </EscapeLayerProvider>);
+        const click = (label: string) => actFlush(() => {
+            const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent?.trim() === label);
+            assert(button, label);
+            button.click();
+        }, 20);
+        await click("润色");
+        assertEquals(requests, []);
+        await click("确认发送");
+        assertStringIncludes(requests[0], "选中文字");
+        assert(!requests[0].includes("不应发出的全文"));
+        assert(!requests[0].includes("不应发出的标题"));
+        assert(!requests[0].includes("私有前文"));
+        assert(!requests[0].includes("私有后文"));
+        allowed = false;
+        await click("替换选区");
+        assertEquals(applied, []);
+        assertEquals(requests.length, 1);
+        assertStringIncludes(host.textContent ?? "", "请关闭后重新选择内容");
+    }));
 
 test("EditorAiAssistPanel: structured title candidates, tags/wikilinks chips, and Ask handoff", () => {
     let mode: "title" | "tags-links" = "title";
@@ -843,9 +910,9 @@ test("EditorAiAssistPanel: structured title candidates, tags/wikilinks chips, an
                             knownTags: ["前端", "后端"],
                             knownNoteTitles: ["设计规范", "性能优化"],
                         })}
-                    onAppendToEnd={(t) => appended.push(t)}
+                    onAppendToEnd={(t) => { appended.push(t); }}
                     onReplaceSelection={() => {}}
-                    onApplyTitle={(t) => appliedTitles.push(t)}
+                    onApplyTitle={(t) => { appliedTitles.push(t); }}
                     onAskWithNote={(d) => {
                         askedDrafts.push(d);
                     }}

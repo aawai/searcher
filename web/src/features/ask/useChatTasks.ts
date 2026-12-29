@@ -11,6 +11,7 @@ import { api, ApiError, json } from "../../lib/api.ts";
 
 type Lease = { id: string; expiresAt: number };
 interface Callbacks {
+    expectedUserId?: string;
     onLease: (id: string, lease: Lease) => void;
     onSettled: (task: TaskSnapshot) => void;
 }
@@ -364,7 +365,11 @@ export function createChatObserver(callbacks: Callbacks) {
             observation = reads.signal;
         signal.throwIfAborted();
         if (input.kind !== "chat") throw new Error("仅支持对话任务");
-        const init = { ...json("POST", input), signal };
+        const init = {
+            ...json("POST", input),
+            signal,
+            expectedUserId: callbacks.expectedUserId,
+        };
         let task: TaskSnapshot;
         try {
             task = await api<TaskSnapshot>(root, init);
@@ -459,6 +464,7 @@ export function useChatTasks({
     const observer = useMemo(
         () =>
             createChatObserver({
+                expectedUserId: accountId ?? undefined,
                 onLease: (id, lease) => callbacks.current.onLease(id, lease),
                 onSettled: (task) => callbacks.current.onSettled(task),
             }),

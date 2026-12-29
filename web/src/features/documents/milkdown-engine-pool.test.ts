@@ -26,6 +26,78 @@ function makeBinding(
     };
 }
 
+test("B05: heading IDs, selection and pagination never publish normalized Markdown", () =>
+    withHappyDomRoot(
+        async ({ document }) => {
+            const pool = new MilkdownEnginePool();
+            const viewport = document.createElement("div");
+            const mountPoint = document.createElement("div");
+            viewport.appendChild(mountPoint);
+            document.body.appendChild(viewport);
+            try {
+                for (const sample of [
+                    "正文",
+                    "正文\n",
+                    "一  \n二\n\n\n三",
+                    "| A | B |\n| --- | --- |\n| 1 | 2 |",
+                    "~~~ts\nconst a = 1;\n~~~",
+                    "![图](asset://img-1)",
+                    '[文档.pdf](asset://att-123 "attachment")',
+                    "<!-- pagebreak -->",
+                ]) {
+                    const markdown = "## 标题\n\n" + sample;
+                    for (const reused of [false, true]) {
+                        const changes: string[] = [];
+                        const handle = await pool.createAndAcquire({
+                            userId: "u1",
+                            mountPoint,
+                            viewport,
+                            markdown,
+                            mode: "continuous",
+                            paper: DEFAULT_PAPER_SETTINGS,
+                            binding: makeBinding(
+                                reused ? "next" : "doc",
+                                changes,
+                            ),
+                        });
+                        assert(handle);
+                        assertEquals(handle.reused, reused);
+                        const { editor, pagination } = handle;
+                        const id = reused ? "next" : "doc";
+                        if (sample.startsWith("![")) {
+                            assertEquals(
+                                mountPoint
+                                    .querySelector("img[data-canonical-src]")
+                                    ?.getAttribute("src"),
+                                "/api/documents/" + id + "/assets/img-1",
+                            );
+                        }
+                        const { view } = editor;
+                        view.dispatch(
+                            view.state.tr.setSelection(
+                                TextSelection.create(view.state.doc, 2),
+                            ),
+                        );
+                        pagination.setMode("page");
+                        pagination.setMode("continuous");
+                        assertEquals(editor.undo(), false);
+                        assertEquals(editor.redo(), false);
+                        assertEquals(changes, []);
+                        view.dispatch(view.state.tr.insertText("测试"));
+                        assertEquals(changes.length, 1);
+                        assert(changes[0].includes("测试"));
+                        assert(editor.undo());
+                        assertEquals(changes.at(-1), id + ":" + markdown);
+                        handle.release({ purge: reused });
+                    }
+                }
+            } finally {
+                pool.destroyAll();
+            }
+        },
+        { url: "https://localhost:3000", raf: true },
+    ));
+
 test("MilkdownEnginePool: reuses engine across doc switches, resets undo history, and isolates users", () =>
     withHappyDomRoot(async ({ document }) => {
         const pool = new MilkdownEnginePool({ maxIdle: 1 });

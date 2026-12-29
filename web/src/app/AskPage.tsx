@@ -37,7 +37,7 @@ import "../features/ask/ask-workspace.css";
 import { AskNoModelsWorkspace } from "../features/ask/AskNoModelsWorkspace.tsx";
 import { useAiAccess } from "../features/ask/ai-access.tsx";
 import { useAskSession } from "../features/ask/useAskSession.ts";
-import { useCommittedRef } from "../features/ask/useCommittedRef.ts";
+import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import {
     readConversation,
     conversationUrl as conversationPath,

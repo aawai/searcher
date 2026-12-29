@@ -6,6 +6,7 @@ import {
 } from "@ui-sdk/react/listbox";
 import { AtSign, Check, FileText, Search } from "lucide-react";
 import type { DocumentPageDto, DocumentSummaryDto } from "@shared/documents.ts";
+import { useOptionalAppState } from "../../app/state.tsx";
 import { api } from "../../lib/api.ts";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -38,7 +39,8 @@ export interface MentionedNoteItem {
 
 export type NoteMentionFetcher = <T>(path: string) => Promise<T>;
 
-const defaultFetcher: NoteMentionFetcher = <T,>(path: string) => api<T>(path);
+const defaultFetcher: NoteMentionFetcher = <T,>(path: string) =>
+    api<T>(path, { cache: "no-store" });
 
 export interface NoteMentionPickerProps {
     selectedNotes: readonly MentionedNoteItem[];
@@ -59,6 +61,7 @@ export function NoteMentionPicker({
     popoverAnchor = null,
     fetcher = defaultFetcher,
 }: NoteMentionPickerProps) {
+    const session = useOptionalAppState()?.authSession;
     const [open, setOpen] = useState(defaultOpen);
     const [query, setQuery] = useState("");
     const [items, setItems] = useState<DocumentSummaryDto[]>([]);
@@ -73,11 +76,20 @@ export function NoteMentionPicker({
     useEffect(() => {
         if (!open) return;
 
+        const clear = () => {
+            ++requestSeqRef.current;
+            setItems([]);
+            setQuery("");
+            setOpen(false);
+        };
+        const updated = session?.documentEvents.subscribeAll(clear);
+        const locked = session?.documentEvents.subscribeLock(clear);
         const trimmed = query.trim();
         const seq = ++requestSeqRef.current;
         const delay = trimmed ? 200 : 0;
 
         const timer = setTimeout(() => {
+            if (session && !session.isCurrent()) return;
             setLoading(true);
             setError(null);
             const endpoint = trimmed
@@ -87,8 +99,11 @@ export function NoteMentionPicker({
             void fetcher<DocumentPageDto>(endpoint)
                 .then((page) => {
                     if (requestSeqRef.current !== seq) return;
+                    if (session && !session.isCurrent()) return;
                     setItems(
-                        (page.items ?? []).filter((item) => !item.isLocked),
+                        page.items.filter(
+                            (item) => !item.isLocked && !item.locked,
+                        ),
                     );
                     setLoading(false);
                 })
@@ -103,13 +118,17 @@ export function NoteMentionPicker({
         }, delay);
 
         return () => {
+            ++requestSeqRef.current;
             clearTimeout(timer);
+            updated?.();
+            locked?.();
         };
-    }, [open, query, fetcher]);
+    }, [open, query, fetcher, session]);
 
     const handleOpenChange = (nextOpen: boolean) => {
         setOpen(nextOpen);
         if (!nextOpen) {
+            setItems([]);
             setQuery("");
             setError(null);
         }
@@ -214,6 +233,7 @@ export function NoteMentionPicker({
                             .filter((doc) => selectedIds.has(doc.id))
                             .map((doc) => doc.id)}
                         onValueChange={(nextIds) => {
+                            if (session && !session.isCurrent()) return;
                             const nextSet = new Set(nextIds);
                             const byId = new Map(
                                 items.map((doc) => [doc.id, doc]),
@@ -223,12 +243,17 @@ export function NoteMentionPicker({
                             for (const doc of items) {
                                 const wasSelected = selectedIds.has(doc.id);
                                 const isNowSelected = nextSet.has(doc.id);
-                                if (wasSelected && !isNowSelected) {
+                                if (
+                                    wasSelected &&
+                                    !isNowSelected &&
+                                    doc.version !== undefined
+                                ) {
                                     remainingSlots += 1;
                                     onToggleNote({
                                         id: doc.id,
                                         displayTitle:
                                             doc.displayTitle || "无标题文档",
+                                        version: doc.version,
                                         snippet: doc.snippet,
                                     });
                                 }
@@ -237,12 +262,13 @@ export function NoteMentionPicker({
                                 if (selectedIds.has(id)) continue;
                                 if (remainingSlots <= 0) break;
                                 const doc = byId.get(id);
-                                if (!doc) continue;
+                                if (doc?.version === undefined) continue;
                                 remainingSlots -= 1;
                                 onToggleNote({
                                     id: doc.id,
                                     displayTitle:
                                         doc.displayTitle || "无标题文档",
+                                    version: doc.version,
                                     snippet: doc.snippet,
                                 });
                             }
@@ -250,7 +276,9 @@ export function NoteMentionPicker({
                     >
                         {items.map((doc) => {
                             const isSelected = selectedIds.has(doc.id);
-                            const itemDisabled = !isSelected && atLimit;
+                            const itemDisabled =
+                                !isSelected &&
+                                (atLimit || doc.version === undefined);
                             return (
                                 <ListboxItem
                                     key={doc.id}

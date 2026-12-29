@@ -76,6 +76,11 @@ import {
     pruneReconciledQuickTodos,
 } from "./masthead-quick-todo.ts";
 
+import {
+    isDocumentReadOnly,
+    READ_ONLY_MESSAGE,
+} from "../documents/document-readonly.ts";
+
 const INTERACTIVE_SELECTOR =
     "a, button, input, label, [role='menuitem'], [data-slot='dropdown-menu-trigger']";
 
@@ -84,6 +89,7 @@ export type QuickAddTaskResult =
     | { ok: false; conflict?: boolean; message: string };
 
 export interface MastheadSectionsProps {
+    userId?: string | null;
     notes: readonly HomeNoteItem[];
     inboxNote?: HomeNoteItem | null;
     taskSources?: readonly HomeNoteItem[];
@@ -120,6 +126,7 @@ function makeSyntheticInbox(now: Date): HomeNoteItem {
         notebookId: null,
         isFavorite: false,
         isHomeFixed: false,
+        positionRevision: 1,
         homeSortOrder: -1,
         createdAt: ts,
         updatedAt: ts,
@@ -129,6 +136,7 @@ function makeSyntheticInbox(now: Date): HomeNoteItem {
 }
 
 export function MastheadSections({
+    userId,
     notes,
     inboxNote = null,
     taskSources,
@@ -154,6 +162,7 @@ export function MastheadSections({
     const [todoSweepKey, setTodoSweepKey] = useState(0);
     const todoSweepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [quickTodoText, setQuickTodoText] = useState("");
+    const [rejectedTodos, setRejectedTodos] = useState<string[]>([]);
     const [todoInputFocused, setTodoInputFocused] = useState(false);
     const [todoTargetMenuOpen, setTodoTargetMenuOpen] = useState(false);
     const [selectedTodoTargetId, setSelectedTodoTargetId] = useState<
@@ -235,6 +244,14 @@ export function MastheadSections({
         if (!useInboxByDefault && !targetTodoNote) return;
         const clean = normalizeQuickTodoText(quickTodoText);
         if (!clean) return;
+        if (
+            userId &&
+            targetTodoNote &&
+            isDocumentReadOnly(userId, targetTodoNote.id)
+        ) {
+            setQuickTodoError({ message: READ_ONLY_MESSAGE });
+            return;
+        }
         const entryId = `quick-todo-${++quickTodoSeqRef.current}`;
         const optimisticNoteId = useInboxByDefault && !resolvedPinnedTarget
             ? (inboxNote?.id ?? SYNTHETIC_INBOX_ID)
@@ -301,7 +318,11 @@ export function MastheadSections({
             setOptimisticTodos((prev) =>
                 prev.filter((item) => item.id !== entryId)
             );
-            setQuickTodoText((current) => current.trim() ? current : clean);
+            if (todoInputRef.current?.value.trim()) {
+                setRejectedTodos((items) => [...items, quickTodoText]);
+            } else {
+                setQuickTodoText(quickTodoText);
+            }
             setQuickTodoError({
                 message: result.message,
                 conflict: result.conflict,
@@ -449,6 +470,15 @@ export function MastheadSections({
                         disabled={isOptimistic}
                         aria-label={task.text}
                         onCheckedChange={(nextChecked) => {
+                            if (
+                                userId &&
+                                isDocumentReadOnly(userId, task.noteId)
+                            ) {
+                                setQuickTodoError({
+                                    message: READ_ONLY_MESSAGE,
+                                });
+                                return;
+                            }
                             const checked = Boolean(nextChecked);
                             if (!task.checked && checked) {
                                 setJustCompletedKeys((prev) => {
@@ -766,6 +796,27 @@ export function MastheadSections({
                     )}
                 </form>
             )}
+            {rejectedTodos.map((text, index) => (
+                <div key={index} className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 flex-1 break-words">
+                        未添加：{text}
+                    </span>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={!!quickTodoText.trim()}
+                        onClick={() => {
+                            setQuickTodoText(text);
+                            setRejectedTodos((items) =>
+                                items.filter((_, i) => i !== index),
+                            );
+                            todoInputRef.current?.focus();
+                        }}
+                    >
+                        放回输入框
+                    </Button>
+                </div>
+            ))}
             {quickTodoError && (
                 <div className="home-masthead__quick-todo-error flex items-center gap-[var(--space-2)] mt-[var(--space-1)] text-[var(--danger)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]" role="alert">
                     <span>{quickTodoError.message}</span>

@@ -13,6 +13,7 @@
  *   over quota — never throwing uncaught errors into the main UI flow.
  */
 
+import type { HomeContinueDto } from "@shared/contracts.ts";
 import { createDeferred } from "./deferred.ts";
 
 export const OFFLINE_SNAPSHOT_DB_NAME = "searcher-offline-snapshots";
@@ -22,6 +23,7 @@ export const RECENT_DOC_MAX_ENTRIES = 20;
 
 export const OFFLINE_SNAPSHOT_KEYS = {
     HOME_NOTES: "home-notes",
+    HOME_CONTINUE: "home-continue",
     WEBAPPS: "webapps",
     recentDoc: (docId: string): string => `${RECENT_DOC_KEY_PREFIX}${docId}`,
 } as const;
@@ -343,6 +345,56 @@ export function writeSnapshot<T>(
             }
         } catch {
             // Silent degradation on quota exceeded, abort, or unavailable IDB.
+        }
+    });
+}
+
+/** Keep the read and rewrite in one queue entry so concurrent revocations
+ * cannot restore each other's cards or overwrite a newer snapshot. */
+export function removeHomeNoteSnapshot(
+    userId: string,
+    id: string,
+    version: number,
+): Promise<void> {
+    return redactSnapshot<{ id: string; version: number }[]>(
+        userId,
+        OFFLINE_SNAPSHOT_KEYS.HOME_NOTES,
+        (items) => {
+            const visible = items.filter((item) =>
+                item.id !== id || item.version > version
+            );
+            return visible.length === items.length ? items : visible;
+        },
+    );
+}
+
+export function removeHomeContinueSnapshot(userId: string, id: string) {
+    return redactSnapshot<HomeContinueDto>(
+        userId,
+        OFFLINE_SNAPSHOT_KEYS.HOME_CONTINUE,
+        (data) => data.document?.id === id ? { ...data, document: null } : data,
+    );
+}
+
+function redactSnapshot<T>(
+    userId: string,
+    key: string,
+    redact: (data: T) => T,
+): Promise<void> {
+    return enqueue(async () => {
+        const fullKey = storageKey(userId, key);
+        const db = await openSnapshotDb().catch(() => null);
+        if (!db) return;
+        try {
+            const raw = await idbGet<unknown>(db, fullKey);
+            if (!isSnapshotEnvelope<T>(raw, userId, key)) return;
+            const data = redact(raw.data);
+            if (data !== raw.data) {
+                await idbPut(db, fullKey, { ...raw, data });
+            }
+        } catch {
+            // Never keep an unredacted snapshot if rewriting it fails.
+            await idbDelete(db, fullKey).catch(() => {});
         }
     });
 }

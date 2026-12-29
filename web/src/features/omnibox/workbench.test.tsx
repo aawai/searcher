@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { withMounted } from "../../testing/react.ts";
+import { makeDocumentDto } from "../../testing/helpers.ts";
 import { setInputValue } from "../ask/test-helpers.ts";
 import { defaultSubmitAction } from "./omnibox-model.ts";
 import { AiHandoff } from "../inline-ai/ai-handoff.ts";
@@ -135,6 +136,15 @@ test("slash and @ remain ordinary search; a separate workbench click never trigg
                 newTab: false,
             });
         const query = "/生图 海边";
+        const hit = makeDocumentDto({
+            snippet: "开头摘要",
+            match: {
+                version: 1,
+                title: false,
+                bodyTerms: ["/生图", "海边"],
+                excerpts: ["末尾命令 /生图 海边"],
+            },
+        });
         await render(
             <OpenWorkbench value={open}>
                 <Autocomplete open filter={false} value={query}>
@@ -142,6 +152,11 @@ test("slash and @ remain ordinary search; a separate workbench click never trigg
                         id="wb"
                         view={{
                             groups: [
+                                {
+                                    id: "mine",
+                                    label: "文档",
+                                    items: [{ kind: "document", document: hit }],
+                                },
                                 {
                                     id: "ai",
                                     label: "问 AI",
@@ -158,6 +173,9 @@ test("slash and @ remain ordinary search; a separate workbench click never trigg
                 </Autocomplete>
             </OpenWorkbench>,
         );
+        const result = mustQuery("#wb-0");
+        expect(result.textContent).toContain("末尾命令 /生图 海边");
+        expect(result.textContent).not.toContain(hit.snippet);
         expect(open).not.toHaveBeenCalled();
         await actFlush(() => mustQuery("button").click());
         expect(open).toHaveBeenCalledWith(query);

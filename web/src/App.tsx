@@ -29,6 +29,7 @@ import {
     type Appearance,
     AppState,
     AuthGate,
+    LOGOUT_DRAFT_WARNING,
     errorMessage,
     useAppState,
 } from "./app/state.tsx";
@@ -563,7 +564,11 @@ function Layout() {
         requestDestructiveAction(() => {
             if (!session.isCurrent()) return;
             setLogoutBusy(true);
-            void logout({ force: true })
+            void logout({ force })
+                .then((loggedOut) => {
+                    if (!loggedOut && session.isCurrent())
+                        setLogoutSession(session);
+                })
                 .catch((error) => {
                     if (session.isCurrent()) setError(errorMessage(error));
                 })
@@ -832,10 +837,11 @@ function Layout() {
                 >
                     <AlertDialogContent aria-label="退出登录确认">
                         <AlertDialogHeader>
-                            <AlertDialogTitle>有未同步草稿</AlertDialogTitle>
+                            <AlertDialogTitle>
+                                清除本机草稿并退出？
+                            </AlertDialogTitle>
                             <AlertDialogDescription>
-                                退出将清除本机未发送的 AI
-                                草稿。文档草稿将保留在本浏览器，重新登录后可继续同步。
+                                {LOGOUT_DRAFT_WARNING}
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
@@ -852,7 +858,7 @@ function Layout() {
                                 data-agent-confirm="退出当前账号登录"
                                 onClick={() => void requestLogout(true)}
                             >
-                                退出
+                                清除并退出
                             </AlertDialogAction>
                         </AlertDialogFooter>
                     </AlertDialogContent>

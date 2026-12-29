@@ -181,7 +181,16 @@ export class ArtifactService {
  WHERE l.user_id=? AND (l.kind IN ('artifact','decision') OR (c.id IS NOT NULL AND ${visibleOrigins})) AND ${where.join(" AND ")} ORDER BY l.created_at DESC,l.id`)
                 .all(...args) as unknown as ArtifactLink[];
             const access = new ReplayAccess(db, userId, undefined, { now: this.now });
-            return links.filter((link) => !link.messageId || access.permits(link.messageId));
+            return links.filter((link) => {
+                if (!link.messageId || access.permits(link.messageId)) return true;
+                // Only an answer link committed with this exact write can account
+                // for the advance. Never share its exception with other links.
+                if (link.kind !== "answer" || link.version <= 1 || link.currentVersion !== link.version)
+                    return false;
+                return new ReplayAccess(db, userId, undefined, {
+                    now: this.now, committedTarget: link,
+                }).permits(link.messageId);
+            });
         });
     }
     async mark(userId: string, input: ArtifactMark) {
@@ -276,8 +285,12 @@ export class ArtifactService {
             }
         };
         try {
+            const targetVersion = expectedVersion - 1;
+            const { fingerprint } = await this.documents.previewRestore(
+                userId, documentId, targetVersion, expectedVersion,
+            );
             const doc = await this.documents.restoreVersion(
-                userId, documentId, expectedVersion - 1, expectedVersion, undefined, revert,
+                userId, documentId, targetVersion, expectedVersion, fingerprint, undefined, revert,
             );
             if (state.spaceId) publishAiChange(userId, "space", state.spaceId);
             return doc;
@@ -289,6 +302,34 @@ export class ArtifactService {
             throw error;
         }
     }
+    // A selection write can invalidate its own answer. Reconcile without
+    // replaying the answer or returning any document content.
+    receipt(userId: string, requestId: string) {
+        const id = digest(JSON.stringify([userId, requestId]));
+        return this.store.nativeTransaction((db) => this.lookup(db, userId, id));
+    }
+
+    private lookup(db: DatabaseSync, userId: string, id: string, fingerprint?: string) {
+        const row = db
+            .prepare(
+                "SELECT document_id,version,digest,created_at FROM ai_artifact_receipts WHERE user_id=? AND id=?",
+            )
+            .get(userId, id);
+        if (!row) return null;
+        if (this.now() - Number(row.created_at) >= 7 * 24 * 60 * 60 * 1000)
+            throw new AiServiceError("本次提交已过期，不能重复使用", 409);
+        if (row.digest === "undone")
+            throw new AiServiceError("本次提交已撤销", 409);
+        if (fingerprint !== undefined && row.digest !== fingerprint)
+            throw new AiServiceError("本次提交已用于其他内容", 409);
+        requireDocument(db, userId, String(row.document_id));
+        return {
+            receiptId: id,
+            documentId: String(row.document_id),
+            version: Number(row.version),
+        };
+    }
+
     async save(userId: string, input: ArtifactWrite): Promise<ArtifactReceipt> {
         const { messageId, target, body } = input;
         if (!body.trim()) throw new AiServiceError("正文不能为空");
@@ -306,29 +347,14 @@ export class ArtifactService {
                       ]
                     : target.documentId,
                 target.mode === "create" ? null : target.expectedVersion,
+                // Preserve the original digest for published AI-only receipts.
+                ...(input.source === "mixed" ? ["mixed"] : []),
             ]),
         );
-        const lookup = (db: DatabaseSync) => {
-            const row = db
-                .prepare(
-                    "SELECT document_id,version,digest,created_at FROM ai_artifact_receipts WHERE user_id=? AND id=?",
-                )
-                .get(userId, id);
-            if (!row) return null;
-            if (this.now() - Number(row.created_at) >= 7 * 24 * 60 * 60 * 1000)
-                throw new AiServiceError("本次提交已过期，不能重复使用", 409);
-            if (row.digest !== fingerprint)
-                throw new AiServiceError("本次提交已用于其他内容", 409);
-            requireDocument(db, userId, String(row.document_id));
-            return {
-                receiptId: id,
-                documentId: String(row.document_id),
-                version: Number(row.version),
-            };
-        };
-        const { answer, receipt } = await this.store.nativeTransaction((db) => {
-            const answer = requireVerifiedAnswer(db, userId, messageId, this.now());
-            const receipt = lookup(db);
+        const inspect = (db: DatabaseSync) => {
+            const receipt = this.lookup(db, userId, id, fingerprint);
+            const answer = requireVerifiedAnswer(db, userId, messageId, this.now(),
+                receipt && target.mode !== "create" ? receipt : undefined);
             if (!receipt && target.mode !== "create")
                 requireDocument(
                     db,
@@ -337,11 +363,12 @@ export class ArtifactService {
                     target.expectedVersion,
                 );
             return { answer, receipt };
-        });
+        };
+        const { answer, receipt } = await this.store.nativeTransaction(inspect);
         if (receipt) return receipt;
         const { spaceId } = answer;
         const createdAt = this.now();
-        const commit: DocumentWriteHook = async (tx, document) => {
+        const authorize = async (tx: Parameters<DocumentWriteHook>[0]) => {
             // The document transaction can start after an intervening revocation or competing submit.
             const [live] = await tx
                 .select({
@@ -386,6 +413,9 @@ export class ArtifactService {
             await this.store.read((db) =>
                 requireVerifiedAnswer(DatabaseStore.activeConnection(db), userId, messageId, this.now()),
             );
+        };
+        const commit: DocumentWriteHook = async (tx, document) => {
+            if (target.mode === "create") await authorize(tx);
             const documentId = document.id,
                 version = document.version;
             const [marked] = await tx
@@ -455,7 +485,9 @@ export class ArtifactService {
                               body,
                               kind: target.kind,
                               isHomeFixed: target.isHomeFixed,
+                              source: input.source ?? "ai",
                           },
+                          undefined,
                           commit,
                       )
                     : await this.documents.update(
@@ -476,9 +508,11 @@ export class ArtifactService {
                                         )
                                       : body,
                               origin: "manual",
+                              source: input.source ?? "ai",
                           },
                           undefined,
                           commit,
+                          authorize,
                       );
             if (spaceId) publishAiChange(userId, "space", spaceId);
             return { receiptId: id, documentId: document.id, version: document.version };
@@ -487,10 +521,7 @@ export class ArtifactService {
                 error instanceof DocumentConflictError ||
                 error instanceof DuplicateWrite
             ) {
-                const prior = await this.store.nativeTransaction((db) => {
-                    requireVerifiedAnswer(db, userId, messageId, this.now());
-                    return lookup(db);
-                });
+                const { receipt: prior } = await this.store.nativeTransaction(inspect);
                 if (prior) return prior;
                 if (error instanceof DocumentConflictError) conflict();
             }

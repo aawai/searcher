@@ -9,7 +9,7 @@ afterEach(() => {
     globalThis.fetch = originalFetch;
 });
 
-test("DocumentLockGate: displays title, shows error on wrong password, and invokes onUnlocked on success", async () => {
+test("DocumentLockGate: displays title and awaits server authorization before reporting success", async () => {
     let unlockedCount = 0;
 
     globalThis.fetch = ((_url, init) => {
@@ -58,7 +58,8 @@ test("DocumentLockGate: displays title, shows error on wrong password, and invok
             <DocumentLockGate
                 documentId="doc-secret"
                 displayTitle="财务记录"
-                onUnlocked={() => {
+                verifyGrant={async (authorize) => {
+                    await authorize();
                     unlockedCount++;
                 }}
             />,

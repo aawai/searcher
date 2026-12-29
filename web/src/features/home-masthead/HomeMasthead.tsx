@@ -16,6 +16,7 @@ import type { HomeContinueDto, UserDto, VisualStyle } from "@shared/contracts.ts
 import type { DocumentDto } from "@shared/documents.ts";
 import type { WallpaperPresentation } from "@shared/wallpaper-presentation.ts";
 import { ApiError } from "../../lib/api.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { usePageHost } from "../../app/page-host.tsx";
 import { routes } from "../../app/routes.ts";
 import { Button } from "../../components/ui/button.tsx";
@@ -32,7 +33,12 @@ import { calmDateTimeAttribute } from "../home-calm/calm-clock.ts";
 import { continueEntries } from "../home-calm/continue-line.ts";
 import { useCalmClock } from "../home-calm/useHomeCalm.ts";
 import type { HomeNoteItem } from "../home-layouts/home-notes.ts";
-import { quickAddTask } from "../home-layouts/home-notes-api.ts";
+import { submitHomeTask } from "../home-layouts/home-inbox.ts";
+import {
+    captureDocumentWrite,
+    captureUnresolvedWrite,
+    READ_ONLY_MESSAGE,
+} from "../documents/document-readonly.ts";
 import type { SafeRect } from "../home-layouts/home-viewport.ts";
 import { appendTaskToMarkdown } from "./masthead-quick-todo.ts";
 import {
@@ -239,6 +245,8 @@ export function HomeMasthead({
     }, [user, taskSources, placement.mode, sideCollapsed]);
 
     const quickAddQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
+    const ownerRef = useCommittedRef(identityId);
+    const inboxIdRef = useCommittedRef(inboxNote?.id);
 
     const handleQuickAddTask = useCallback(
         (
@@ -255,18 +263,32 @@ export function HomeMasthead({
                 });
             }
 
-            const queueKey = targetNoteId ?? "__inbox__";
+            const targetId = targetNoteId || inboxNote?.id;
+            const queueKey = targetId ?? "__inbox__";
+            const rejected = { ok: false, message: READ_ONLY_MESSAGE } as const;
+            if (!identityId) return Promise.resolve(rejected);
+            const gate = targetId
+                ? captureDocumentWrite(identityId, targetId)
+                : captureUnresolvedWrite(identityId);
+            const canWrite = (id = targetId) =>
+                ownerRef.current === identityId && (!id || gate(id));
+            if (!canWrite()) return Promise.resolve(rejected);
             const run = async (): Promise<
                 | { ok: true; document: DocumentDto }
                 | { ok: false; conflict?: boolean; message: string }
             > => {
                 try {
-                    const updated = await quickAddTask({
-                        text: rawText,
-                        ...(targetNoteId
-                            ? { targetDocumentId: targetNoteId }
-                            : {}),
-                    });
+                    if (!canWrite()) return rejected;
+                    const updated = await submitHomeTask(
+                        identityId,
+                        targetId,
+                        rawText,
+                        () => inboxIdRef.current,
+                        canWrite,
+                    );
+                    if (!updated || ownerRef.current !== identityId) {
+                        return rejected;
+                    }
                     onTaskDocumentUpdated?.(updated);
                     return { ok: true, document: updated };
                 } catch (cause: unknown) {
@@ -305,7 +327,7 @@ export function HomeMasthead({
             });
             return current;
         },
-        [onTaskDocumentUpdated],
+        [identityId, inboxNote?.id, onTaskDocumentUpdated, ownerRef, inboxIdRef],
     );
 
     const continueList = useMemo(
@@ -733,6 +755,8 @@ export function HomeMasthead({
             {showMastheadSections && (
                 <Suspense fallback={null}>
                     <MastheadSections
+                        key={identityId}
+                        userId={identityId}
                         notes={notes}
                         inboxNote={inboxNote}
                         taskSources={taskSources}

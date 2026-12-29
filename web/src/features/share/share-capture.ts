@@ -13,11 +13,13 @@ export const SHARE_TAG_MAX_LENGTH = 50;
 export interface SharedNote {
     title: string | null;
     body: string;
+    append?: boolean;
 }
 
 /** Router state that hands a share to the home quick-capture flow. */
 export interface SharedNoteHandoff {
     sharedNote: SharedNote;
+    ownerId: string;
 }
 
 // Per tab and never sent anywhere: holds a guest's share across signing in.
@@ -91,7 +93,9 @@ export function sharedNote(params: URLSearchParams): SharedNote | null {
     if (!title && !url && !text && !quote) return null;
     const tags = formatTags(params.get("tags"));
     const body = [url, quote, text, tags].filter(Boolean).join("\n\n");
-    return { title, body };
+    return params.get("mode") === "append"
+        ? { title, body, append: true }
+        : { title, body };
 }
 
 export function isSharedNote(value: unknown): value is SharedNote {
@@ -101,11 +105,12 @@ export function isSharedNote(value: unknown): value is SharedNote {
         typeof body === "string";
 }
 
-export function stashSharedNote(note: SharedNote): void {
+export function stashSharedNote(note: SharedNote): boolean {
     try {
         sessionStorage.setItem(PENDING_KEY, JSON.stringify(note));
+        return true;
     } catch {
-        // Storage may be disabled; the share is then lost at sign-in.
+        return false;
     }
 }
 

@@ -268,6 +268,7 @@ export const searchHistory = sqliteTable("search_history", {
 ]);
 
 export const documentNotebooks = sqliteTable("document_notebooks", {
+    hierarchyRevision: integer("hierarchy_revision").notNull().default(1),
     id: text("id").primaryKey(),
     userId: text("user_id").notNull().references(() => users.id, {
         onDelete: "cascade",
@@ -310,6 +311,8 @@ export const documents = sqliteTable("documents", {
     primaryCommandLang: text("primary_command_lang"),
     currentBody: text("current_body").notNull().default(""),
     currentVersion: integer("current_version").notNull().default(1),
+    contentSource: text("content_source", { enum: ["manual", "ai", "mixed"] }),
+    positionRevision: integer("position_revision").notNull().default(1),
     isFavorite: integer("is_favorite", { mode: "boolean" }).notNull().default(
         false,
     ),
@@ -369,6 +372,8 @@ export const documents = sqliteTable("documents", {
 ]);
 
 export const documentVersions = sqliteTable("document_versions", {
+    protected: integer("protected", { mode: "boolean" }).notNull().default(false),
+    source: text("source", { enum: ["manual", "ai", "mixed"] }),
     id: text("id").primaryKey(),
     documentId: text("document_id").notNull().references(() => documents.id, {
         onDelete: "cascade",
@@ -408,6 +413,34 @@ export const documentVersions = sqliteTable("document_versions", {
     ),
 ]);
 
+// Keep tombstones after permanent deletion: a lost response must never recreate a document.
+export const documentOperations = sqliteTable("document_operations", {
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["create", "copy", "update", "import"] }).notNull(),
+    requestId: text("request_id").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    documentId: text("document_id").notNull(),
+    version: integer("version").notNull(),
+    createdAt: integer("created_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.kind, t.requestId] })]);
+
+// Count committed physical bytes until removal succeeds, even after a document is gone.
+export const documentAssetReclaims = sqliteTable("document_asset_reclaims", {
+    storageRef: text("storage_ref").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    byteSize: integer("byte_size").notNull(),
+    createdAt: integer("created_at").notNull(),
+}, (t) => [index("document_asset_reclaims_user_idx").on(t.userId)]);
+
+// A removed import destination must invalidate retries instead of resolving a new folder by name.
+export const documentImportFolders = sqliteTable("document_import_folders", {
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    batchId: text("batch_id").notNull(),
+    sourceKey: text("source_key").notNull(),
+    targetId: text("target_id").notNull(),
+    hierarchyRevision: integer("hierarchy_revision").notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.batchId, t.sourceKey] })]);
+
 export const documentSettings = sqliteTable("document_settings", {
     documentId: text("document_id").primaryKey().references(
         () => documents.id,
@@ -442,6 +475,10 @@ export const documentSettings = sqliteTable("document_settings", {
 ]);
 
 export const documentAssets = sqliteTable("document_assets", {
+    pasteExpiresAt: integer("paste_expires_at"),
+    pasteKey: text("paste_key"),
+    mounted: integer("mounted", { mode: "boolean" }).notNull().default(true),
+    detached: integer("detached", { mode: "boolean" }).notNull().default(false),
     id: text("id").primaryKey(),
     documentId: text("document_id").notNull().references(() => documents.id, {
         onDelete: "cascade",

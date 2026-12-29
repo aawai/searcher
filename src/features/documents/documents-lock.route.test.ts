@@ -19,6 +19,10 @@ import { executeToolCall } from "../ai/tools.ts";
 import { HomeService } from "../home/service.ts";
 import { PortabilityService } from "../portability/service.ts";
 import { DocumentAssetStore } from "./asset-store.ts";
+import {
+    getDocumentPosition,
+    type DocumentMoveResult,
+} from "../../shared/documents.ts";
 import { DocumentLockGrantStore } from "./lock-grants.ts";
 import { seedUsers } from "./test-helpers.ts";
 import type {
@@ -114,6 +118,103 @@ async function setupAuthedTest() {
 
     return { app, assetStore, lockGrants, session, cookie, call, jsonReq };
 }
+
+test("Documents Lock HTTP: stale create and append receipts do not bypass relocking", async () => {
+    await withScopedEncryptionKey(async () => {
+        const { call, jsonReq } = await setupAuthedTest();
+        const post = <T>(path: string, input: unknown) =>
+            call(path, jsonReq("POST", input)).then(expectOk<T>);
+        const input = { requestId: crypto.randomUUID(), body: "私人事项" };
+        const doc = await post<DocumentDto>("/api/documents", input);
+        const path = "/api/documents/" + doc.id;
+        const edit = {
+            requestId: crypto.randomUUID(),
+            version: doc.version,
+            body: "私人事项和追加",
+        };
+        const saved = await expectOk<DocumentDto>(
+            await call(path, jsonReq("PATCH", edit)),
+        );
+        await post("/api/documents/lock/setup", {
+            password: "doc-lock-password",
+            autoLockPolicy: "idle_10m",
+        });
+        await post(path + "/lock", { version: saved.version });
+        await post("/api/documents/lock/relock", {});
+        await expectFail(
+            await call("/api/document-operations/create/" + input.requestId),
+            423,
+        );
+        await expectFail(
+            await call("/api/document-operations/update/" + edit.requestId),
+            423,
+        );
+        await expectFail(
+            await call("/api/documents", jsonReq("POST", input)),
+            423,
+        );
+        await expectFail(await call(path, jsonReq("PATCH", edit)), 423);
+    });
+});
+
+test("Documents Lock HTTP: position checks grants again after preview and skips protected items", async () => {
+    await withScopedEncryptionKey(async () => {
+        const { call, jsonReq } = await setupAuthedTest();
+        const post = async <T>(path: string, data: unknown) =>
+            expectOk<T>(await call(path, jsonReq("POST", data)));
+        const doc = await post<DocumentDto>("/api/documents", {
+            title: "私密",
+            body: "不得进入位置预览",
+        });
+        const ordinary = await post<DocumentDto>("/api/documents", {
+            title: "普通",
+        });
+        const inbox = await post<DocumentDto>(
+            "/api/documents/inbox/ensure",
+            {},
+        );
+        await post("/api/documents/lock/setup", {
+            password: "doc-lock-password",
+            autoLockPolicy: "idle_10m",
+        });
+        const secret = await post<DocumentDto>(
+            `/api/documents/${doc.id}/lock`,
+            { version: doc.version },
+        );
+        const items = [inbox, ordinary, secret].map((row) => ({
+            id: row.id,
+            source: getDocumentPosition(row, []),
+        }));
+        const target = { notebookId: null, targetPath: [] };
+        await post("/api/documents/lock/relock", {});
+        await expectFail(
+            await call(
+                `/api/documents/${doc.id}/position`,
+                jsonReq("POST", {
+                    source: items[2].source,
+                    ...target,
+                }),
+            ),
+            423,
+        );
+        const results = await post<DocumentMoveResult[]>(
+            "/api/document-positions",
+            { items, ...target },
+        );
+        assertEquals(
+            results.map((r) => r.status),
+            ["skipped", "moved", "skipped"],
+        );
+        const [read] = await post<DocumentDto[]>(
+            "/api/document-positions/preview",
+            { ids: [doc.id] },
+        );
+        assertEquals(read.positionRevision, secret.positionRevision);
+        assertEquals(read.locked, true);
+        assertEquals(read.snippet, "");
+        assertEquals("body" in read, false);
+    });
+});
 
 test("Documents Lock HTTP: end-to-end encryption, gating, anti-double-encrypt, FTS/AI/export isolation, and permanent unlock", async () => {
     await withScopedEncryptionKey(async () => {
@@ -342,6 +443,9 @@ test("Documents Lock HTTP: end-to-end encryption, gating, anti-double-encrypt, F
             await call("/api/documents/search?q=财务账本"),
         );
         assertEquals(searchTitle.items.map((d) => d.id), [created.id]);
+        assertEquals(searchTitle.items[0].match?.title, true);
+        assertEquals(searchTitle.items[0].match?.bodyTerms, []);
+        assertEquals(searchTitle.items[0].match?.excerpts, []);
         const searchSecret = await expectOk<DocumentPageDto>(
             await call("/api/documents/search?q=SECRET999"),
         );
@@ -378,7 +482,10 @@ test("Documents Lock HTTP: end-to-end encryption, gating, anti-double-encrypt, F
         await expectFail(
             await call(
                 `/api/documents/${created.id}/versions/1/restore`,
-                jsonReq("POST", { version: redacted.version }),
+                jsonReq("POST", {
+                    version: redacted.version,
+                    fingerprint: "0".repeat(64),
+                }),
             ),
             423,
         );
@@ -439,7 +546,11 @@ test("Documents Lock HTTP: end-to-end encryption, gating, anti-double-encrypt, F
         const versions = await expectOk<DocumentVersionDto[]>(
             await call(`/api/documents/${created.id}/versions`),
         );
-        assert(versions.every((v) => !v.body.startsWith("v1:")));
+        assert(versions.every((v) => !("body" in v) && !("title" in v)));
+        const detail = await expectOk<{ body: string }>(
+            await call(`/api/documents/${created.id}/versions/1`),
+        );
+        assertEquals(detail.body, created.body);
 
         const unlockedPermanent = await expectOk<DocumentDto>(
             await call(
@@ -619,11 +730,68 @@ test("Documents Lock HTTP: change/reset password, trash/version restore, and loc
             ),
         );
         assertEquals(locked.body, docV2.body);
+        await expectFail(
+            await call(
+                `/api/documents/${doc.id}/versions/${locked.version}/writing`,
+            ),
+            423,
+        );
+        const revision = async () => await expectOk(await call(`/api/documents/${doc.id}/revision`));
+        const expectedRevision = { id: doc.id, version: locked.version, positionRevision: locked.positionRevision };
+        assertEquals(await revision(), expectedRevision);
+        const basisPath = `/api/documents/${doc.id}/versions/${locked.version}/editing`;
+        const editing = await expectOk<{ fingerprint: string }>(
+            await call(basisPath),
+        );
 
+        const firstPreview = await expectOk<{ fingerprint: string }>(
+            await call(
+                `/api/documents/${doc.id}/versions/1/preview`,
+                jsonReq("POST", { version: locked.version }),
+            ),
+        );
+        const staleRestore = () =>
+            call(
+                `/api/documents/${doc.id}/versions/1/restore`,
+                jsonReq("POST", {
+                    version: locked.version,
+                    fingerprint: firstPreview.fingerprint,
+                }),
+            );
+        lockGrants.revokeSession(session.token);
+        assertEquals(await revision(), expectedRevision);
+        await expectFail(await staleRestore(), 423);
+        await expectFail(await call(basisPath), 423);
+        await expectFail(
+            await call(`/api/documents/${doc.id}/versions/1`),
+            423,
+        );
+        lockGrants.grant("u1", session.token, "idle_5m");
+        await expectFail(await staleRestore(), 400);
+        await expectFail(
+            await call(
+                `/api/documents/${doc.id}`,
+                jsonReq("PATCH", {
+                    version: locked.version,
+                    body: "expired editing grant",
+                    reviewFingerprint: editing.fingerprint,
+                }),
+            ),
+            409,
+        );
+        const preview = await expectOk<{ fingerprint: string }>(
+            await call(
+                `/api/documents/${doc.id}/versions/1/preview`,
+                jsonReq("POST", { version: locked.version }),
+            ),
+        );
         const restoredV1 = await expectOk<DocumentDto>(
             await call(
                 `/api/documents/${doc.id}/versions/1/restore`,
-                jsonReq("POST", { version: locked.version }),
+                jsonReq("POST", {
+                    version: locked.version,
+                    fingerprint: preview.fingerprint,
+                }),
             ),
         );
         assertEquals(restoredV1.isLocked, true);

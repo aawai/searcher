@@ -29,7 +29,6 @@ import {
     canSaveInlineAnswerToNote,
     type InlineAnswerView,
 } from "./inline-answer.ts";
-import "../ask/save-to-note-dialog.css";
 import "./inline-ai.css";
 
 // The markdown renderer is a large vendor chunk the home page must not load up front.
@@ -81,7 +80,7 @@ export function InlineAnswerCard(
     const lastView = useRef(view);
     if (view) lastView.current = view;
     const [expanding, setExpanding] = useState(false);
-    const [saveNoteOpen, setSaveNoteOpen] = useState(false);
+    const [savingAnswerId, setSavingAnswerId] = useState<string>();
     const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
         "idle",
     );
@@ -108,6 +107,7 @@ export function InlineAnswerCard(
             copyTimerRef.current = null;
         }
         setCopyState("idle");
+        setSavingAnswerId(undefined);
     }, [resetCopyKey]);
 
     if (!aiHandoff || !presence.mounted || !shown) return null;
@@ -129,6 +129,8 @@ export function InlineAnswerCard(
     const canSaveToNote =
         canSaveInlineAnswerToNote(shown) &&
         !!answer &&
+        conversation?.conversation.id === shown.conversationId &&
+        answer.content === shown.answer &&
         settled &&
         !(
             answer.context?.mode === "strict" &&
@@ -367,7 +369,7 @@ export function InlineAnswerCard(
                         size="sm"
                         className="inline-ai-action"
                         disabled={!canSaveToNote}
-                        onClick={() => setSaveNoteOpen(true)}
+                        onClick={() => setSavingAnswerId(answer?.id)}
                     >
                         <FilePlus2 size="1em" className="icon-sm" />
                         存为文档
@@ -389,10 +391,10 @@ export function InlineAnswerCard(
                 </Button>
             </footer>
             <SaveToNoteDialog
-                open={saveNoteOpen && view !== null && canSaveToNote}
-                messageId={answer?.id??''}
+                open={savingAnswerId === answer?.id && view !== null && canSaveToNote}
+                messageId={answer?.id ?? ""}
                 context={answer?.context}
-                onOpenChange={setSaveNoteOpen}
+                onOpenChange={(open) => setSavingAnswerId(open ? answer?.id : undefined)}
                 content={shown.answer}
                 sources={shown.sources}
                 suggestedTitle={shown.question}

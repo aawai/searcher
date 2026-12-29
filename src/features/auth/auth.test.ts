@@ -125,6 +125,33 @@ test("auth security: multiple configured origins accept same-site requests with 
     );
 });
 
+test("stale tabs cannot use or log out a different cookie account", async () => {
+    await withAuthTestApp(async ({ app, registerUser }) => {
+        const alice = await registerUser("tab_alice");
+        const bob = await registerUser("tab_bob");
+        const headers = {
+            origin: TEST_ORIGIN,
+            cookie: cookieHeader(bob.token),
+            "X-Expected-User-Id": alice.user.id,
+        };
+        for (const path of ["me", "logout"]) {
+            const response = await app.request(`/api/auth/${path}`, {
+                method: path === "logout" ? "POST" : "GET",
+                headers,
+            });
+            assertEquals(response.status, 401);
+            assertEquals(response.headers.get("set-cookie"), null);
+        }
+        const response = await app.request("/api/auth/me", {
+            headers: { ...headers, "X-Expected-User-Id": bob.user.id },
+        });
+        assertEquals(
+            (await expectOk<{ user: UserDto }>(response)).user.id,
+            bob.user.id,
+        );
+    });
+});
+
 test("auth contract: register, me, logout lifecycle with session cookie", async () => {
     await withAuthTestApp(async ({ request, ok, registerUser }) => {
         const alice = await registerUser("alice_contract", {

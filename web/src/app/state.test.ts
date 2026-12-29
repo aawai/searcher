@@ -1,6 +1,7 @@
 import { test, vi } from "vitest";
 import { DraftStore } from "../features/ask/draft-store.ts";
 import { draftKeys, epochKey, ownerPrefix } from "./session-drafts.ts";
+import * as localDrafts from "../features/documents/local-drafts.ts";
 import { assertEquals, assertRejects } from "@std/assert";
 import { act, createElement } from "react";
 import type { UserDto } from "@shared/contracts.ts";
@@ -10,6 +11,7 @@ import {
     readSnapshot,
     writeSnapshot,
 } from "../lib/offline-snapshot.ts";
+import { getLocal, setLocal, deleteLocal } from "../lib/local.ts";
 import { setupMockIndexedDB } from "../lib/test-mock-idb.ts";
 import {
     flushMicrotasks,
@@ -842,6 +844,127 @@ test("M5.1 parallel hydrate: discards prefetched private data when auth userId m
     assertEquals(fallbackResult, { theme: "dark" });
 });
 
+test("logout requires consent for captures and a different tab invalidates the old session", async () => {
+    const original = globalThis.indexedDB;
+    setupMockIndexedDB();
+    const key = "capture:logout-user:pending";
+    const other = "capture:other-user:pending";
+    const user: UserDto = {
+        id: "logout-user",
+        username: "logout-user",
+        displayName: "Alice",
+        role: "user",
+    };
+    let logoutCalls = 0;
+    try {
+        await withMockFetch(
+            async (input, init) => {
+                if (String(input) === "/api/auth/session")
+                    return okEnvelopeResponse({ user });
+                if (String(input) === "/api/auth/logout") {
+                    logoutCalls++;
+                    assertEquals(
+                        new Headers(init?.headers).get("X-Expected-User-Id"),
+                        user.id,
+                    );
+                }
+                return okEnvelopeResponse({});
+            },
+            async () => {
+                await withMounted(async ({ render, actFlush }) => {
+                    let latest!: AuthState;
+                    function Probe() {
+                        latest = useAppState();
+                        return null;
+                    }
+                    await render(
+                        createElement(AppState, null, createElement(Probe)),
+                    );
+                    await setLocal(key, "pending");
+                    await setLocal(other, "other");
+                    assertEquals(await latest.logout(), false);
+                    assertEquals(logoutCalls, 0);
+                    assertEquals(await getLocal(key), "pending");
+                    await actFlush(async () => {
+                        assertEquals(
+                            await latest.logout({ force: true }),
+                            true,
+                        );
+                    });
+                    assertEquals(logoutCalls, 1);
+                    assertEquals(await getLocal(key), undefined);
+                    assertEquals(await getLocal(other), "other");
+                    await actFlush(() => latest.login(user));
+                    const previous = latest.authSession;
+                    await actFlush(() => {
+                        window.dispatchEvent(
+                            Object.assign(new Event("storage"), {
+                                key: "searcher:auth-change",
+                            }),
+                        );
+                    });
+                    assertEquals(previous.isCurrent(), false);
+                    assertEquals(latest.user, null);
+                });
+            },
+        );
+    } finally {
+        await deleteLocal(key);
+        await deleteLocal(other);
+        globalThis.indexedDB = original;
+    }
+});
+
+test("failed IndexedDB cleanup can be retried after logout without repeating logout", async () => {
+    const user = { id: "retry-user", username: "alice", displayName: "Alice", role: "user" };
+    const original = globalThis.indexedDB;
+    setupMockIndexedDB();
+    const kept = "text:document:draft:retry-user:new:kept";
+    const changed = "text:document:draft:retry-user:doc";
+    const capture = "capture:retry-user:before";
+    const later = "capture:retry-user:later";
+    const cleanup = vi.spyOn(localDrafts, "clearDocumentDrafts")
+        .mockRejectedValueOnce(new Error("aborted"));
+    let logoutCalls = 0;
+    try {
+        await withMockFetch(async (url) => {
+            if (String(url) === "/api/auth/logout") logoutCalls++;
+            return okEnvelopeResponse(String(url) === "/api/auth/session" ? { user } : {});
+        }, () => withMounted(async ({ render, actFlush, document }) => {
+            let latest!: AuthState;
+            function Probe() {
+                latest = useAppState();
+                return null;
+            }
+            await render(createElement(AppState, null, createElement(Probe)));
+            await setLocal(capture, "before");
+            await setLocal(changed, { revision: 1, body: "original" });
+            await actFlush(async () => {
+                assertEquals(await latest.logout({ force: true }), true);
+            });
+            assertEquals(latest.user, null);
+            assertEquals(document.body.textContent?.includes("未清除"), true);
+            await setLocal(kept, { revision: 1, body: "new draft" });
+            await setLocal(changed, { revision: 2, body: "new input" });
+            await setLocal(later, "later");
+            await actFlush(async () => {
+                document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
+                await cleanup.mock.results[1].value;
+            });
+            assertEquals(await getLocal(capture), undefined);
+            assertEquals(await getLocal(kept), { revision: 1, body: "new draft" });
+            assertEquals(await getLocal(changed), { revision: 2, body: "new input" });
+            assertEquals(await getLocal(later), "later");
+            assertEquals(logoutCalls, 1);
+            assertEquals(document.body.textContent?.includes("未清除"), false);
+        }));
+    } finally {
+        cleanup.mockRestore();
+        await Promise.all([kept, changed, capture, later].map(deleteLocal));
+        globalThis.indexedDB = original;
+    }
+});
+
 test("M2.1 SWR auth: optimistic cached user renders at 0ms, gates mutations & appearance PATCH until confirmed, and gates /admin", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
@@ -1153,9 +1276,13 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
     const bob = sameAccount ? alice : { ...alice, id: "second", username: "bob" };
     let retries = 0;
     const logout = Promise.withResolvers<Response>();
+    const logoutSent = Promise.withResolvers<void>();
     await withMockFetch((input) => {
         const url = typeof input === "string" ? input : "url" in input ? input.url : input.href;
-        if (url === "/api/auth/logout") return logout.promise;
+        if (url === "/api/auth/logout") {
+            logoutSent.resolve();
+            return logout.promise;
+        }
         if (url === "/api/auth/session") {
             if (++retries === 2) return Promise.resolve(new Response(JSON.stringify({ status: false }), { status: 503 }));
             return Promise.resolve(okEnvelopeResponse({ user: alice }));
@@ -1201,6 +1328,8 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                 ? (await import("./session-drafts.ts")).captureDraftCleanup(alice.id)
                 : undefined;
             const pending = finish ? undefined : state.logout({ force: true });
+            // Wait for the document snapshot before simulating an in-flight logout.
+            if (pending) await logoutSent.promise;
             const edited = old.save(oldScope, false, base, { ...oldBody, text: "during logout" });
             assertEquals(edited?.text, "during logout");
             await ctx.actFlush(() => {

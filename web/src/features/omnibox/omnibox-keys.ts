@@ -12,6 +12,7 @@ export type OmniboxKeyInput = {
     aiAvailable: boolean;
     /** Signed-in user: Shift+Enter can create a note. */
     canCapture: boolean;
+    canAppend: boolean;
     hasText: boolean;
 };
 
@@ -24,7 +25,8 @@ export type OmniboxKeyAction =
     /** Run the selected option, or the default-engine search when none is selected. */
     | { type: "submit"; newTab: boolean }
     | { type: "ask-ai" }
-    | { type: "capture" };
+    | { type: "capture" }
+    | { type: "append" };
 
 const IGNORE: OmniboxKeyAction = { type: "ignore" };
 
@@ -49,7 +51,8 @@ export function decideOmniboxKey(input: OmniboxKeyInput): OmniboxKeyAction {
     if (key !== "Enter") return IGNORE;
     if (input.ctrlKey && input.metaKey) return IGNORE;
     if (altKey) {
-        if (mod || shiftKey) return IGNORE;
+        if (mod) return IGNORE;
+        if (shiftKey) return input.canAppend && input.hasText ? { type: "append" } : IGNORE;
         return input.aiAvailable && input.hasText ? { type: "ask-ai" } : IGNORE;
     }
     if (shiftKey) {

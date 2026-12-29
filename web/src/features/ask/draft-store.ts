@@ -58,6 +58,17 @@ const idOk = (id: unknown): id is string =>
 const offset = (v: unknown): v is number =>
     typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
+// A partial or unversioned selection must never become a whole-document grant.
+export function validDocumentRange(ref: {
+    version?: number;
+    start?: number;
+    end?: number;
+}) {
+    if (ref.start === undefined && ref.end === undefined) return true;
+    return offset(ref.version) && ref.version > 0 &&
+        offset(ref.start) && offset(ref.end) && ref.start < ref.end;
+}
+
 function safeLimits(value?: DraftLimits): DraftLimits | undefined {
     if (!value) return;
     const limits: DraftLimits = {};
@@ -111,6 +122,7 @@ export function safeReferences(
         } else if (
             ["document", "source", "conversation"].includes(ref.type) &&
             idOk(ref.id) &&
+            (ref.type !== "document" || validDocumentRange(ref)) &&
             (ref.version === undefined || offset(ref.version))
         ) {
             result.push({
@@ -122,10 +134,7 @@ export function safeReferences(
                 offset(ref.revision)
                     ? { versionId: ref.versionId, revision: ref.revision }
                     : {}),
-                ...(ref.type === "document" &&
-                offset(ref.start) &&
-                offset(ref.end) &&
-                ref.start < ref.end
+                ...(ref.type === "document" && ref.start !== undefined
                     ? { start: ref.start, end: ref.end }
                     : {}),
             });

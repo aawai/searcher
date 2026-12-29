@@ -171,6 +171,7 @@ test("Documents attachments: upload, inline card, panel, delete guard, AlertDial
 
             const confirmDialog = page.locator('[role="alertdialog"]');
             await confirmDialog.waitFor();
+            assert((await confirmDialog.textContent())?.includes("继续占用空间"));
             await confirmDialog.locator(
                 '[data-notes-action="confirm-delete-attachment"]',
             ).click();

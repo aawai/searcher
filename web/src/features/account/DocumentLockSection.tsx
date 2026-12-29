@@ -32,10 +32,12 @@ import {
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
 import { errorMessage } from "../../app/state.tsx";
+import { useDestructiveAction, useNavigationPending } from "../../app/navigation-guards.tsx";
 import {
     changeDocumentLockPassword,
     DOCUMENT_LOCK_POLICY_OPTIONS,
     fetchDocumentLockStatus,
+    getCachedDocumentLockStatus,
     relockDocumentLockSession,
     resetDocumentLockPassword,
     setupDocumentLockPassword,
@@ -50,6 +52,8 @@ export function DocumentLockSection({
 }: {
     isCurrent: () => boolean;
 }) {
+    const requestAction = useDestructiveAction();
+    const navigationPending = useNavigationPending();
     const [status, setStatus] = useState<DocumentLockStatusDto | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -95,7 +99,7 @@ export function DocumentLockSection({
         setDialogMode(mode);
     };
 
-    const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
+    const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
         e.preventDefault();
         if (saving || !dialogMode) return;
         setDialogError("");
@@ -122,6 +126,12 @@ export function DocumentLockSection({
             return;
         }
 
+        if (!isCurrent()) return;
+        requestAction(savePassword, "private-document");
+    };
+
+    const savePassword = async () => {
+        if (!isCurrent() || !dialogMode) return;
         setSaving(true);
         try {
             if (dialogMode === "setup") {
@@ -152,6 +162,7 @@ export function DocumentLockSection({
     };
 
     const handlePolicyChange = async (value: string) => {
+        if (!isCurrent()) return;
         const policy = value as DocumentAutoLockPolicy;
         setError("");
         setSuccess("");
@@ -164,10 +175,14 @@ export function DocumentLockSection({
     };
 
     const handleRelock = async () => {
+        if (!isCurrent()) return;
         setError("");
         setSuccess("");
         try {
-            await relockDocumentLockSession();
+            // on_leave may already have completed this exact revocation.
+            if (getCachedDocumentLockStatus()?.unlocked !== false) {
+                await relockDocumentLockSession();
+            }
             if (isCurrent()) setSuccess("已重新锁定私密文档");
         } catch (err) {
             if (isCurrent()) setError(errorMessage(err));
@@ -244,7 +259,7 @@ export function DocumentLockSection({
                         value={status.autoLockPolicy}
                         onValueChange={(value) => {
                             if (typeof value === "string") {
-                                void handlePolicyChange(value);
+                                requestAction(() => handlePolicyChange(value), "private-document");
                             }
                         }}
                     >
@@ -276,7 +291,7 @@ export function DocumentLockSection({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => void handleRelock()}
+                        onClick={() => requestAction(handleRelock, "private-document")}
                         data-account-doc-lock-action="relock"
                     >
                         立即锁定
@@ -285,7 +300,7 @@ export function DocumentLockSection({
             )}
 
             <Dialog
-                open={dialogMode !== null}
+                open={dialogMode !== null && !navigationPending}
                 onOpenChange={(open) => {
                     if (!open && !saving) {
                         resetDialog();

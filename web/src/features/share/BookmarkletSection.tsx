@@ -6,6 +6,7 @@ import {
     useState,
 } from "react";
 import { BookmarkPlus, Check, Copy } from "lucide-react";
+import { Switch } from "../../components/ui/switch.tsx";
 import { Button, buttonVariants } from "../../components/ui/button.tsx";
 import {
     SettingsGroup,
@@ -21,7 +22,6 @@ export interface BookmarkletSectionProps {
     origin?: string;
 }
 
-const BOOKMARKLET_LABEL = "剪藏到 Searcher";
 const COPY_FEEDBACK_RESET_MS = 2500;
 
 export function BookmarkletSection({ origin }: BookmarkletSectionProps = {}) {
@@ -30,8 +30,10 @@ export function BookmarkletSection({ origin }: BookmarkletSectionProps = {}) {
             ? globalThis.location.origin
             : "");
     const safeOrigin = normalizeClipperOrigin(resolvedOrigin);
+    const [append, setAppend] = useState(false);
+    const label = append ? "追加到 Searcher" : "剪藏到 Searcher";
     const bookmarklet = safeOrigin
-        ? buildWebClipperBookmarklet(safeOrigin)
+        ? buildWebClipperBookmarklet(safeOrigin, append)
         : null;
 
     const anchorRef = useRef<HTMLAnchorElement | null>(null);
@@ -112,6 +114,20 @@ export function BookmarkletSection({ origin }: BookmarkletSectionProps = {}) {
             footer="点击可剪藏当前网页标题、链接与选中文字。"
         >
             <SettingsRow
+                title="追加到文档"
+                description="启用后，安装的书签会先让你选择目标文档。"
+            >
+                <Switch
+                    aria-label="追加到文档"
+                    checked={append}
+                    onCheckedChange={(checked) => {
+                        setAppend(checked);
+                        setCopyState("idle");
+                        setDragHint(null);
+                    }}
+                />
+            </SettingsRow>
+            <SettingsRow
                 title="拖拽到书签栏"
                 description={safeOrigin
                     ? undefined
@@ -120,34 +136,27 @@ export function BookmarkletSection({ origin }: BookmarkletSectionProps = {}) {
                     ? <span role="status" aria-live="polite">{dragHint}</span>
                     : undefined}
             >
-                {bookmarklet
-                    ? (
-                        <a
-                            ref={anchorRef}
-                            draggable
-                            className={buttonVariants({
-                                variant: "outline",
-                                size: "sm",
-                            })}
-                            aria-label={`${BOOKMARKLET_LABEL}（拖动到浏览器书签栏安装）`}
-                            onClick={handleAnchorClick}
-                            onDragStart={handleAnchorDragStart}
-                        >
-                            <BookmarkPlus size={14} aria-hidden="true" />
-                            <span>{BOOKMARKLET_LABEL}</span>
-                        </a>
-                    )
-                    : (
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled
-                        >
-                            <BookmarkPlus size={14} aria-hidden="true" />
-                            <span>暂不可用</span>
-                        </Button>
-                    )}
+                {bookmarklet ? (
+                    <a
+                        ref={anchorRef}
+                        draggable
+                        className={buttonVariants({
+                            variant: "outline",
+                            size: "sm",
+                        })}
+                        aria-label={`${label}（拖动到浏览器书签栏安装）`}
+                        onClick={handleAnchorClick}
+                        onDragStart={handleAnchorDragStart}
+                    >
+                        <BookmarkPlus size={14} aria-hidden="true" />
+                        <span>{label}</span>
+                    </a>
+                ) : (
+                    <Button type="button" variant="outline" size="sm" disabled>
+                        <BookmarkPlus size={14} aria-hidden="true" />
+                        <span>暂不可用</span>
+                    </Button>
+                )}
             </SettingsRow>
 
             <SettingsRow

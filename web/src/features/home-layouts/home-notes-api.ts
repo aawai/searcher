@@ -12,6 +12,7 @@ import { api, ApiError, json } from "../../lib/api.ts";
 import {
     OFFLINE_SNAPSHOT_KEYS,
     readSnapshot,
+    removeHomeNoteSnapshot,
     writeSnapshot,
 } from "../../lib/offline-snapshot.ts";
 import { type HomeNoteItem, sortNotes } from "./home-notes.ts";
@@ -55,9 +56,13 @@ async function fetchHomeSummaries(): Promise<HomeSummaryItem[]> {
 }
 
 /** Returns null when the document is gone or no longer pinned to home. */
-export async function fetchHomeNote(id: string): Promise<HomeNoteItem | null> {
+export async function fetchHomeNote(
+    id: string,
+    access?: HomeNotesFetchOptions["access"],
+): Promise<HomeNoteItem | null> {
     try {
         const document = await api<DocumentDto>(documentPath(id));
+        if (access && !access.acceptVersion(document)) return null;
         return document.isHomeFixed ? document : null;
     } catch (cause) {
         if (cause instanceof ApiError && cause.code === 404) return null;
@@ -65,7 +70,35 @@ export async function fetchHomeNote(id: string): Promise<HomeNoteItem | null> {
     }
 }
 
+// A restricted version invalidates earlier GETs, cached copies and optimistic
+// rollbacks. Only a newer, public version can appear on home again.
+export function createHomeNoteAccess(
+    userId: string | undefined,
+    onRestrict: (id: string, version: number) => void,
+) {
+    const restricted = new Map<string, number>();
+    const allows = (item: HomeNoteItem) =>
+        !item.isLocked && item.version > (restricted.get(item.id) ?? 0);
+    function restrict(id: string, version: number) {
+        if (version <= (restricted.get(id) ?? 0)) return;
+        restricted.set(id, version);
+        onRestrict(id, version);
+        if (userId) return removeHomeNoteSnapshot(userId, id, version);
+    }
+    return {
+        restrict,
+        acceptVersion(item: HomeNoteItem) {
+            if (item.isLocked) void restrict(item.id, item.version);
+            return allows(item);
+        },
+        filter(items: HomeNoteItem[]) {
+            return items.every(allows) ? items : items.filter(allows);
+        },
+    };
+}
+
 export interface HomeNotesFetchOptions {
+    access?: ReturnType<typeof createHomeNoteAccess>;
     userId?: string | null;
 }
 
@@ -81,14 +114,16 @@ export async function fetchHomeNotes(
     const notes = await Promise.all(
         summaries.map((summary) => {
             if (isFullHomeNote(summary)) {
+                if (options?.access && !options.access.acceptVersion(summary)) return null;
                 return Promise.resolve(summary.isHomeFixed ? summary : null);
             }
-            return fetchHomeNote(summary.id);
+            return fetchHomeNote(summary.id, options?.access);
         }),
     );
-    const sorted = sortNotes(
+    const pinned = sortNotes(
         notes.filter((note): note is HomeNoteItem => note !== null),
     );
+    const sorted = options?.access?.filter(pinned) ?? pinned;
     if (options?.userId) {
         void writeSnapshot(
             options.userId,
@@ -106,9 +141,10 @@ export async function fetchHomeNotes(
  */
 export async function fetchHomeNotesWithFallback(
     userId: string | null | undefined,
+    access?: HomeNotesFetchOptions["access"],
 ): Promise<HomeNotesSnapshotResult> {
     try {
-        const items = await fetchHomeNotes({ userId });
+        const items = await fetchHomeNotes({ userId, access });
         return { items, fromSnapshot: false };
     } catch (cause) {
         if (userId && !(cause instanceof ApiError)) {
@@ -117,7 +153,7 @@ export async function fetchHomeNotesWithFallback(
                 OFFLINE_SNAPSHOT_KEYS.HOME_NOTES,
             );
             if (Array.isArray(cached)) {
-                return { items: cached, fromSnapshot: true };
+                return { items: access?.filter(cached) ?? cached, fromSnapshot: true };
             }
         }
         throw cause;
@@ -157,9 +193,12 @@ export async function trashNote(
 }
 
 /** Restores a trashed document; null when it is no longer pinned to home. */
-export async function restoreNote(id: string): Promise<HomeNoteItem | null> {
+export async function restoreNote(
+    id: string,
+    access: HomeNotesFetchOptions["access"],
+): Promise<HomeNoteItem | null> {
     await api(documentPath(id, "/restore"), { method: "POST" });
-    return fetchHomeNote(id);
+    return fetchHomeNote(id, access);
 }
 
 /** Returns the current user's live inbox document, or null when not yet created. */
@@ -168,17 +207,21 @@ export function fetchInboxNote(): Promise<DocumentDto | null> {
 }
 
 /** Idempotently fetches or creates the current user's protected inbox document. */
-export function ensureInboxNote(): Promise<DocumentDto> {
-    return api<DocumentDto>(`${DOCUMENTS}/inbox/ensure`, { method: "POST" });
+export function ensureInboxNote(userId: string): Promise<DocumentDto> {
+    return api<DocumentDto>(`${DOCUMENTS}/inbox/ensure`, {
+        method: "POST",
+        expectedUserId: userId,
+    });
 }
 
 /** Adds a task item into the inbox (default) or the specified document. */
 export async function quickAddTask(
+    userId: string,
     input: QuickAddTaskInput,
 ): Promise<DocumentDto> {
     const res = await api<QuickAddTaskResultDto>(
         `${DOCUMENTS}/tasks/quick-add`,
-        json("POST", input),
+        { ...json("POST", input), expectedUserId: userId },
     );
     return res.document;
 }

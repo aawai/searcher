@@ -15,6 +15,7 @@ import {
     openNotes,
 } from "./helpers/library.ts";
 import { apiRequest } from "./helpers/production-app.ts";
+import { waitForDocument } from "./helpers/document-state.ts";
 
 const waitDocPatch = (page: Page, id: string) =>
     page.waitForResponse((res) =>
@@ -228,14 +229,8 @@ test("masthead task toggles coalesce into one PATCH, Space toggles a focused tas
                 '.document-editor-container .ProseMirror li[data-item-type="task"]',
             )?.getAttribute("data-checked") === "false"
     );
-    await page.waitForFunction(
-        async (id) => {
-            const doc = (await (await fetch(`/api/documents/${id}`)).json())
-                .data;
-            return typeof doc?.body === "string" &&
-                doc.body.trim() === "- [ ] 甲\n- [x] 乙\n- [x] 丙（补充）";
-        },
-        note.id,
+    await waitForDocument(page, note.id, (doc) =>
+        doc.body.trim() === "- [ ] 甲\n- [x] 乙\n- [x] 丙（补充）"
     );
     assertEquals(
         await tasksList.locator(".home-masthead__task-text").allTextContents(),

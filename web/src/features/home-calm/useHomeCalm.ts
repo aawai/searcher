@@ -1,4 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import {
+    OFFLINE_SNAPSHOT_KEYS,
+    readSnapshot,
+    removeHomeContinueSnapshot,
+    writeSnapshot,
+} from "../../lib/offline-snapshot.ts";
 import type { HomeContinueDto } from "@shared/contracts.ts";
 import { api } from "../../lib/api.ts";
 import type { DocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
@@ -39,22 +45,40 @@ const VISIBILITY_REFRESH_COOLDOWN_MS = 30_000;
  * status surface.
  */
 export function useHomeContinue(
-    { userId, enabled, events, refreshKey }: {
-        userId: string | null;
+    { session, enabled, authConfirmed, refreshKey }: {
+        session: {
+            userId: string | null;
+            documentEvents: DocumentEventSubscriptions;
+            isCurrent: () => boolean;
+        };
         enabled: boolean;
-        events: DocumentEventSubscriptions;
+        authConfirmed: boolean;
         refreshKey: unknown;
     },
 ): HomeContinueDto | null {
     const [state, setState] = useState<
-        { owner: string; data: HomeContinueDto } | null
+        { owner: typeof session; data: HomeContinueDto; live: boolean } | null
     >(null);
-    useEffect(() => {
-        if (!userId || !enabled) return;
-        let active = true;
+    // A live read may win the race with session confirmation. Persist it on
+    // confirmation even if a later refresh fails; never promote an offline read.
+    useLayoutEffect(() => {
+        if (session.userId && authConfirmed && state?.owner === session && state.live && session.isCurrent()) {
+            void writeSnapshot(session.userId, OFFLINE_SNAPSHOT_KEYS.HOME_CONTINUE, state.data);
+        }
+    }, [session, authConfirmed, state]);
+    useLayoutEffect(() => {
+        const { userId, documentEvents } = session;
+        if (!userId) {
+            setState(null);
+            return;
+        }
+        setState((old) => old?.owner === session ? old : null);
+        const key = OFFLINE_SNAPSHOT_KEYS.HOME_CONTINUE;
+        let pendingSnapshot = enabled;
+        const revoked = new Set<string>();
         let controller: AbortController | null = null;
         let debounce: ReturnType<typeof setTimeout> | undefined;
-        let unsubscribe: (() => void) | null = null;
+
         let lastLoadedAt = 0;
         const load = (): Promise<void> => {
             controller?.abort();
@@ -64,8 +88,9 @@ export function useHomeContinue(
             return api<HomeContinueDto>("/api/home/continue", {
                 signal: current.signal,
             }).then((data) => {
-                if (!current.signal.aborted) {
-                    setState({ owner: userId, data });
+                if (!current.signal.aborted && session.isCurrent()) {
+                    pendingSnapshot = false;
+                    setState({ owner: session, data, live: true });
                 }
             }).catch(() => {});
         };
@@ -82,19 +107,43 @@ export function useHomeContinue(
             }
             void load();
         };
-        void load().finally(() => {
-            if (active && !unsubscribe) {
-                unsubscribe = events.subscribeAll(later);
+        // Subscribe before either read, even when the line is hidden. Only a
+        // new server request can safely supply the locked document's title.
+        const unsubscribe = documentEvents.subscribeAll((event) => {
+            if (!session.isCurrent()) return;
+            if (event.restricted) {
+                const id = event.documentId;
+                controller?.abort();
+                if (pendingSnapshot) revoked.add(id);
+                setState((old) =>
+                    old?.owner === session && old.data.document?.id === id
+                        ? { ...old, data: { ...old.data, document: null } }
+                        : old
+                );
+                void removeHomeContinueSnapshot(userId, id);
             }
+            if (enabled) later();
         });
-        document.addEventListener("visibilitychange", onVisible);
+        if (enabled) {
+            void readSnapshot<HomeContinueDto>(userId, key).then((data) => {
+                if (!pendingSnapshot || !session.isCurrent()) return;
+                pendingSnapshot = false;
+                if (!data) return;
+                const visible = data.document && revoked.has(data.document.id)
+                    ? { ...data, document: null }
+                    : data;
+                setState((old) => old ?? { owner: session, data: visible, live: false });
+            });
+            void load();
+            document.addEventListener("visibilitychange", onVisible);
+        }
         return () => {
-            active = false;
+            pendingSnapshot = false;
             controller?.abort();
             clearTimeout(debounce);
-            unsubscribe?.();
+            unsubscribe();
             document.removeEventListener("visibilitychange", onVisible);
         };
-    }, [userId, enabled, events, refreshKey]);
-    return enabled && state && state.owner === userId ? state.data : null;
+    }, [session, enabled, refreshKey]);
+    return enabled && state?.owner === session ? state.data : null;
 }

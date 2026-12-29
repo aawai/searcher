@@ -21,6 +21,7 @@ import {
     type E2eHarness,
 } from "./helpers/production-app.ts";
 import { runE2eStep } from "./helpers/step.ts";
+import { openNoteRows } from "./helpers/library.ts";
 import { assertTouchSlot } from "./helpers/touch-target.ts";
 
 const action = (page: Page, name: string) =>
@@ -689,6 +690,186 @@ test("首页普通检索不请求 AI，显式选择图片模板只转交画面�
             await input(page).waitFor();
         },
     );
+});
+
+test("工作台在文档转私密时收起预览并拒绝迟到的正文", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { options } = await setup(harness, fake.origin, "ai_review_revoke");
+    const { page } = await harness.newPage(options);
+    const connected = page.waitForResponse((res) =>
+        new URL(res.url()).pathname === "/api/documents/events" && res.ok());
+    await page.goto(harness.origin);
+    await connected;
+    const password = "review-lock-test";
+    await apiRequest(page, "/api/documents/lock/setup", "POST", {
+        password, autoLockPolicy: "on_leave", unlockSession: false,
+    });
+    for (const delayed of [false, true]) {
+        const target = await apiRequest<DocumentDto>(page, "/api/documents", "POST", {
+            title: "Preview-" + delayed, body: "Private-409-" + delayed,
+        });
+        await page.locator("#search-query").fill("@文档 Keep my question");
+        await action(page, "home-workbench").first().click();
+        const path = "/api/documents/" + target.id;
+        const release = Promise.withResolvers<void>();
+        const read = Promise.withResolvers<void>();
+        if (delayed) await page.route("**" + path, async (route) => {
+            const response = await route.fetch();
+            read.resolve();
+            await release.promise;
+            await route.fulfill({ response });
+        }, { times: 1 });
+        const preview = dialog(page).locator("textarea[readonly]");
+        try {
+            await dialog(page).locator('[data-ask-document-id="' + target.id + '"]').click();
+            if (delayed) await read.promise;
+            else expect(await preview.inputValue()).toBe(target.body);
+            await apiRequest(page, path + "/lock", "POST", { password });
+            await dialog(page).getByRole("alert").first().waitFor();
+        } finally {
+            release.resolve();
+        }
+        await dialog(page).locator("input[type=text], input:not([type])").first().waitFor();
+        expect(await preview.count()).toBe(0);
+        expect(await dialog(page).locator('[data-ask-document-id="' + target.id + '"]').count()).toBe(0);
+        expect(await action(page, "workbench-draft").inputValue()).toContain("Keep my question");
+        await page.keyboard.press("Escape");
+        await dialog(page).waitFor({ state: "hidden" });
+    }
+    expect(fake.chatBodies).toHaveLength(0);
+});
+
+test("撤销新建与另一个窗口的可编辑访问互斥", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_creation_undo");
+    const { page, context } = await harness.newPage(options);
+    await page.goto(harness.origin + "/ask/" + user.conversationId);
+    await page.locator('[data-answer-id="' + user.assistantMessageId + '"]').hover();
+    await action(page, "save-answer").click();
+    const saved = page.waitForResponse((res) => res.request().method() === "POST" &&
+        new URL(res.url()).pathname === "/api/ai/artifacts");
+    await dialog(page).locator('button[type="submit"]').click();
+    await action(page, "undo-document").waitFor();
+    const id: string = (await (await saved).json()).data.documentId;
+    const path = "/api/documents/" + id;
+    const open = async () => {
+        const other = await context.newPage();
+        await other.goto(harness.origin + "/?view=notes");
+        const panel = await openNoteRows(other);
+        await panel.locator('[data-document-id="' + id + '"] h4 button').click();
+        return other;
+    };
+    const editor = await open();
+    await editor.locator('[data-notes-field="title"]').waitFor();
+    await action(page, "undo-document").click();
+    await dialog(page).getByRole("alert").waitFor();
+    expect((await apiRequest<DocumentDto>(page, path)).version).toBe(1);
+    await editor.close();
+    const release = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    await page.route("**" + path + "?version=*", async (route) => {
+        started.resolve();
+        await release.promise;
+        await route.continue();
+    }, { times: 1 });
+    try {
+        await action(page, "undo-document").click();
+        await started.promise;
+        const opening = await open();
+        await opening.waitForFunction(async (id) => (await navigator.locks.query()).pending?.some(
+            (lock) => lock.name?.endsWith(":" + id) && lock.mode === "shared"), id);
+        expect(await opening.locator('[data-notes-field="title"]').count()).toBe(0);
+        release.resolve();
+        await action(page, "undo-document").waitFor({ state: "hidden" });
+        await opening.waitForFunction(async (id) => !(await navigator.locks.query()).pending?.some(
+            (lock) => lock.name?.endsWith(":" + id)), id);
+        expect(await opening.locator('[data-notes-field="title"]').count()).toBe(0);
+        expect((await page.request.get(harness.origin + path)).status()).toBe(404);
+    } finally {
+        release.resolve();
+    }
+});
+
+test("工作台只发送 CRLF 原文选区，回答可写回同一来源并撤销", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
+        keepExisting: true,
+    });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { options } = await setup(harness, fake.origin, "ai_range_writeback");
+    const { page } = await harness.newPage(options);
+    await page.goto(harness.origin);
+    const selected = "PICK716";
+    const target = await apiRequest<DocumentDto>(page, "/api/documents", "POST", {
+        title: "Hidden title 340",
+        body: "Before-109\r\nZ " + selected + "\r\nAfter-929",
+    });
+    const path = "/api/documents/" + target.id;
+    const current = () => apiRequest<DocumentDto>(page, path);
+    await runE2eStep("map the visible selection back to Markdown before sending", async () => {
+        await page.locator("#search-query").fill("@文档 Explain selection");
+        await action(page, "home-workbench").first().click();
+        await dialog(page).locator('[data-ask-document-id="' + target.id + '"]').click();
+        const source = dialog(page).locator("textarea[readonly]");
+        // Read-only textareas don't support keyboard caret navigation in Chromium.
+        const position = await source.evaluate((el) => {
+            const style = getComputedStyle(el);
+            return {
+                x: parseFloat(style.paddingLeft) + parseFloat(style.fontSize) * 2.5,
+                y: parseFloat(style.paddingTop) + parseFloat(style.lineHeight) * 1.5,
+            };
+        });
+        await source.dblclick({ position });
+        expect(await source.evaluate((el: HTMLTextAreaElement) =>
+            el.value.slice(el.selectionStart, el.selectionEnd),
+        )).toBe(selected);
+        await action(page, "reference-document").click();
+        await action(page, "apply-workbench").click();
+        await expect.poll(() => input(page).inputValue()).toBe("Explain selection");
+        await action(page, "context").click();
+        const preview = dialog(page).locator('[data-ask-preview="ready"]');
+        await preview.getByText(/15–21/).first().waitFor();
+        await closed(page, "context");
+        // Changing a reviewed question requires a fresh confirmation.
+        await send(page, "Explain selection precisely");
+        await action(page, "confirm-send").waitFor();
+        expect(fake.chatBodies).toHaveLength(0);
+        await action(page, "confirm-send").click();
+        await page.locator("[data-answer-id]").filter({ hasText: reply }).first().waitFor();
+        const requests = fake.chatBodies.filter((r) => r.stream);
+        expect(requests).toHaveLength(1);
+        const payload = JSON.stringify(requests[0].messages);
+        expect(payload).toContain("Explain selection precisely");
+        expect(payload).toContain(selected);
+        for (const hidden of ["Z " + selected, "Before-109", "After-929", target.displayTitle])
+            expect(payload).not.toContain(hidden);
+        expect((await current()).version).toBe(target.version);
+    });
+    await runE2eStep("review, write to the source version, and restore its exact bytes", async () => {
+        const edited = "Edited response 139";
+        await page.locator("[data-answer-id]").filter({ hasText: reply }).first().hover();
+        await action(page, "save-answer").click();
+        await dialog(page).locator("textarea.artifact-body").fill(edited);
+        await action(page, "preview-document").click();
+        await dialog(page).locator(".artifact-preview").filter({ hasText: edited }).waitFor();
+        await action(page, "append-document").click();
+        await dialog(page).getByRole("radio").filter({ hasText: target.displayTitle }).click();
+        await dialog(page).locator(".artifact-diff ins").filter({ hasText: edited }).waitFor();
+        await dialog(page).locator('button[type="submit"]').click();
+        await action(page, "undo-document").waitFor();
+        const saved = await current();
+        expect(saved.version).toBe(target.version + 1);
+        expect(saved.body.startsWith(target.body)).toBe(true);
+        expect(saved.body).toContain(edited);
+        const history = await apiRequest<Array<{ version: number; source: string }>>(page, path + "/versions");
+        expect(history).toContainEqual(expect.objectContaining({ version: saved.version, source: "mixed" }));
+        await action(page, "undo-document").click();
+        await expect.poll(current).toMatchObject({ body: target.body, version: saved.version + 1 });
+    });
 });
 
 test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追加一次，撤销保留对端修改", async () => {

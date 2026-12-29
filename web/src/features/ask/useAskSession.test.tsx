@@ -5,6 +5,8 @@ import * as access from "./ai-access.tsx";
 import { DraftStore, scopeKey } from "./draft-store.ts";
 import { deviceKey, ownerPrefix, epochKey } from "../../app/session-drafts.ts";
 import * as network from "../../lib/api.ts";
+import * as appState from "../../app/state.tsx";
+import type { DocumentUpdatedEvent } from "@shared/documents.ts";
 import * as chat from "./useChatTasks.ts";
 import * as spaces from "./SpaceNavigator.tsx";
 import { useAskSession, type AskSession } from "./useAskSession.ts";
@@ -601,6 +603,89 @@ test("an explicit or restored recipient is never switched to accept an image", a
         await actFlush(() => f.session.setVision(true));
         expect(f.session.model?.id).toBe("model");
         expect(f.session.delivery.disabled).toBe(true);
+    });
+});
+
+test("editor handoff waits for an explicit send and sends only the versioned range, including retries", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        const note = { id: "doc", version: 5, start: 0, end: 7100,
+            displayTitle: "private title", snippet: "outside the selection" };
+        const handoff = { takeDraft: vi.fn().mockReturnValueOnce({ draft: "explain", notes: [note] }) };
+        const ref = { type: "document", id: "doc", version: 5, start: 0, end: 7100 };
+        f.read.mockResolvedValue([{ ...ref, title: note.displayTitle }]);
+        await render(<f.Editor handoff={handoff} />);
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        expect(f.session.editor.draft.current?.refs).toEqual([ref]);
+        expect(f.read).toHaveBeenCalledWith("/api/ai/context/references", expect.objectContaining({
+            expectedUserId: "owner",
+            body: expect.not.stringContaining("private title"),
+        }));
+        f.sendImmediate.mockResolvedValueOnce(false);
+        for (const result of [false, true]) {
+            await actFlush(async () => {
+                expect(await f.session.delivery.send("explain")).toBe(result);
+            });
+            expect(f.sendImmediate).toHaveBeenLastCalledWith("explain", undefined,
+                expect.objectContaining({ request: expect.objectContaining({
+                    message: "explain", context: expect.objectContaining({ references: [ref] }),
+                }) }));
+        }
+    });
+});
+
+test("revocation discards late reference labels and stops a retained send callback", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        let current = true;
+        let notify!: (event: DocumentUpdatedEvent) => void;
+        const authSession = {
+            isCurrent: () => current,
+            documentEvents: {
+                subscribeAll(fn: typeof notify) {
+                    notify = fn;
+                    return () => {};
+                },
+                subscribeLock: () => () => {},
+            },
+        };
+        vi.spyOn(appState, "useOptionalAppState").mockReturnValue({
+            authSession,
+        } as unknown as ReturnType<typeof appState.useOptionalAppState>);
+        await render(<f.Editor />);
+        const pending = Promise.withResolvers<unknown>();
+        f.read.mockReturnValueOnce(pending.promise);
+        const note = { id: "doc", version: 2, start: 4, end: 7, displayTitle: "secret" };
+        await actFlush(() => f.session.editor.changeMentions([note]));
+        await actFlush(() => {
+            notify({ documentId: "doc", version: 2, updatedAt: 1, restricted: true });
+            pending.resolve([{ ...note, type: "document", title: "secret" }]);
+        });
+        expect(f.session.editor.mentions[0].displayTitle).toBe("引用不可用");
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(() => f.session.editor.changeMentions([]));
+        const send = f.session.delivery.send;
+        current = false;
+        await actFlush(async () => {
+            expect(await send("explain")).toBe(false);
+        });
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+    });
+});
+
+test("an unversioned selection cannot bind itself to a newer body or be sent", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.changeMentions([
+            { id: "doc", displayTitle: "old", start: 1, end: 4 },
+        ]));
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(async () => {
+            expect(await f.session.delivery.send("explain")).toBe(false);
+        });
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        expect(f.read).not.toHaveBeenCalledWith("/api/ai/context/references", expect.anything());
     });
 });
 

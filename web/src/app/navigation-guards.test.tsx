@@ -12,12 +12,14 @@ import {
 test("navigation guards preserve the original destination until every owner approves", async () => {
     await withMounted(async (ctx) => {
         let additionalGuard = false;
+        let relocked = false;
         function Owner({ name }: { name: string }) {
             const [content, setContent] = useState("draft");
             const blocked = useNavigationGuard({
                 blocks: ({ nextLocation }) =>
                     (nextLocation.pathname === "/ask/2" ||
                         nextLocation.pathname === "/login") &&
+                    (name !== "first" || !relocked) &&
                     (name !== "third" || additionalGuard),
                 warnOnUnload: () => false,
                 onCommit: () => setContent("discarded"),
@@ -154,7 +156,18 @@ test("navigation guards preserve the original destination until every owner appr
             await click("second-cancel");
             assertEquals(text("destructive"), "0");
 
+            // Replacing the relocked owner with a new blocker is not consent.
             await click("destructive");
+            relocked = true;
+            await click("first-approve");
+            additionalGuard = true;
+            await click("second-approve");
+            assertEquals(text("destructive"), "0");
+
+            relocked = false;
+            additionalGuard = false;
+            await click("destructive");
+            relocked = true;
             await nav("/competing");
             assertEquals(router.state.location.pathname, "/trash");
             await click("first-approve");

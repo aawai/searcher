@@ -45,14 +45,20 @@ import {
     useRef,
     useState,
 } from "react";
+import { StatusBanner } from "../components/searcher/semantic.tsx";
+import { Button } from "../components/ui/button.tsx";
 import {
     cleanupLegacyNoteDrafts,
+    LOGOUT_DRAFT_WARNING as DOCUMENT_LOGOUT_WARNING,
+    type DraftCleanup,
+    prepareDraftCleanup,
+    clearDocumentDrafts,
+    revokeDraftAccount,
     hasUnsyncedDocumentDrafts,
 } from "../features/documents/local-drafts.ts";
 import { captureDraftCleanup, epochKey, hasAccountDrafts, renewDraftSession, resumeDraftEpoch } from "./session-drafts.ts";
 import {
     createDocumentEventSubscriptions,
-    type DocumentEventSubscriptions,
     scheduleIdleConnect,
 } from "../features/documents/document-event-subscriptions.ts";
 import type { ExtendedWebApp } from "../features/app-library/library-types.ts";
@@ -76,7 +82,7 @@ import {
     type MastheadBandTone,
     resolveStyledWallpaperAccent,
 } from "../design-system/wallpaper-accent.ts";
-import { api, ApiError, json, sessionConfirmGate } from "../lib/api.ts";
+import { api, ApiError, bindApiAccount, json, sessionConfirmGate } from "../lib/api.ts";
 import { createDeferred } from "../lib/deferred.ts";
 import { deleteLocal, getLocal, setLocal } from "../lib/local.ts";
 import {
@@ -513,6 +519,7 @@ function createAuthSession(
     userId: string | null,
     isCurrent: (session: AuthSession) => boolean,
 ): AuthSession {
+    bindApiAccount(userId);
     const session: AuthSession = {
         generation: ++authGeneration,
         draftEpoch: userId ? readDraftEpoch(userId) : null,
@@ -604,7 +611,7 @@ type AuthSession = {
     draftEpoch: string | null;
     userId: string | null;
     isCurrent: () => boolean;
-    documentEvents: DocumentEventSubscriptions;
+    documentEvents: ReturnType<typeof createDocumentEventSubscriptions>;
     aiHandoff: AiHandoff | null;
 };
 
@@ -696,7 +703,7 @@ export type AuthState = {
     ) => void;
     updateProfile: (user: UserDto) => void;
     /** 登出：有未同步草稿时返回 false 并由调用方弹确认（V-003）。 */
-    logout: (options?: { force?: boolean }) => Promise<boolean>;
+    logout: (options?: { force?: boolean; passwordChanged?: boolean }) => Promise<boolean>;
     /** Session-scoped deduplicated /api/preferences loader. */
     loadPreferences: (options?: {
         force?: boolean;
@@ -746,6 +753,34 @@ export function AuthGate({
     fallback: ReactNode;
 }) {
     return useAppState().authConfirmed ? children : fallback;
+}
+
+export const LOGOUT_DRAFT_WARNING =
+    DOCUMENT_LOGOUT_WARNING + "本机未发送的 AI 草稿也将被清除。";
+
+const AUTH_CHANGE = "searcher:auth-change";
+
+function listenForAccountChange(changed: () => void) {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(AUTH_CHANGE);
+    channel.addEventListener("message", changed);
+    return () => {
+        channel.removeEventListener("message", changed);
+        channel.close();
+    };
+}
+
+function notifyAccountChange() {
+    try {
+        localStorage.setItem(AUTH_CHANGE, crypto.randomUUID());
+    } catch {
+        // Storage may be disabled while cookies and BroadcastChannel still work.
+        if (typeof BroadcastChannel !== "undefined") {
+            const channel = new BroadcastChannel(AUTH_CHANGE);
+            channel.postMessage(null);
+            channel.close();
+        }
+    }
 }
 
 export function AppState({ children }: { children: ReactNode }) {
@@ -913,6 +948,9 @@ export function AppState({ children }: { children: ReactNode }) {
         ) => {
             const previousUserId = userRef.current?.id ?? null;
             const nextUserId = next?.id ?? null;
+            if (previousUserId && (renew || previousUserId !== nextUserId)) {
+                revokeDraftAccount(previousUserId);
+            }
             if (previousUserId && previousUserId !== nextUserId) {
                 void clearUserSnapshots(previousUserId);
             }
@@ -948,8 +986,9 @@ export function AppState({ children }: { children: ReactNode }) {
             // An optimistic cached identity must never receive a transfer channel.
             if (authConfirmedRef.current && nextUserId)
                 sessionRef.current!.aiHandoff ??= new AiHandoff(nextUserId);
+            // A same-object login still replaced every session-scoped capability.
             userRef.current = next;
-            setUser(next);
+            setUser(renew && next ? { ...next } : next);
         },
         [firstFrame, getOrCreateStore, preferencesCache, webAppsCache],
     );
@@ -1186,17 +1225,46 @@ export function AppState({ children }: { children: ReactNode }) {
             setSyncFailed(false);
             setAuthConnectionError(false);
         };
-        const revoked = (event: StorageEvent) => {
-            const id = sessionRef.current?.userId;
-            if (id && (event.key === null || event.key === epochKey(id))) {
-                if (event.newValue && event.newValue === sessionRef.current?.draftEpoch) return;
-                expired();
+        const changed = () => {
+            // Do not erase the new tab's shared account cache or adopt its user.
+            sessionConfirmGate.resolve(false);
+            markConfirmed(false);
+            updateUser(null, true);
+            setSyncFailed(false);
+            setAuthConnectionError(false);
+        };
+        const storage = (event: StorageEvent) => {
+            const session = sessionRef.current!;
+            if (event.key === AUTH_CHANGE || event.key === null ||
+                (session.userId && event.key === epochKey(session.userId) &&
+                    (!event.newValue || event.newValue !== session.draftEpoch))) {
+                changed();
             }
         };
-        window.addEventListener("storage", revoked);
+        // A frozen tab can miss storage events. Keep its editor only if the
+        // browser's auth generation is unchanged across the suspension.
+        const generation = () => {
+            try {
+                return localStorage.getItem(AUTH_CHANGE);
+            } catch {
+                return undefined;
+            }
+        };
+        let suspended: string | null | undefined;
+        const suspend = () => { suspended = generation(); };
+        const resume = (event: PageTransitionEvent) => {
+            if (event.persisted && (suspended === undefined || suspended !== generation())) changed();
+        };
+        const stopChannel = listenForAccountChange(changed);
+        window.addEventListener("storage", storage);
+        window.addEventListener("pagehide", suspend);
+        window.addEventListener("pageshow", resume);
         globalThis.addEventListener("searcher:auth-expired", expired);
         return () => {
-            window.removeEventListener("storage", revoked);
+            stopChannel?.();
+            window.removeEventListener("storage", storage);
+            window.removeEventListener("pagehide", suspend);
+            window.removeEventListener("pageshow", resume);
             globalThis.removeEventListener("searcher:auth-expired", expired);
         };
     }, [clearAuthCache, markConfirmed, updateUser]);
@@ -1436,10 +1504,11 @@ export function AppState({ children }: { children: ReactNode }) {
             nextUser: UserDto,
             options?: { initialPreferences?: RegistrationInitialPreferences },
         ) => {
-            sessionConfirmGate.resolve(true);
+            const previous = sessionRef.current!;
             setAuthConnectionError(false);
             markConfirmed(true);
             renewDraftSession(nextUser.id);
+            notifyAccountChange();
             writeFirstFrameOwner(firstFrame, nextUser.id);
             writeFirstFrameUser(firstFrame, nextUser);
             updateUser(
@@ -1452,6 +1521,12 @@ export function AppState({ children }: { children: ReactNode }) {
                       )
                     : undefined,
             );
+            // Release only the writes queued for this optimistic account. A
+            // concurrent logout also fences off a login with the same id.
+            sessionConfirmGate.resolve(
+                previous.userId === nextUser.id &&
+                previous.draftEpoch === sessionRef.current!.draftEpoch,
+            );
         },
         [firstFrame, markConfirmed, updateUser],
     );
@@ -1463,42 +1538,82 @@ export function AppState({ children }: { children: ReactNode }) {
         [updateUser],
     );
 
-    const logout = useCallback(
-        async (options?: { force?: boolean }) => {
-            const session = sessionRef.current!;
-            if (!session.userId) return true;
-            if (!options?.force) {
-                try {
-                    const hasDrafts = await hasUnsyncedDocumentDrafts(
-                        session.userId,
-                        session.isCurrent,
-                    );
-                    if (!session.isCurrent()) return true;
-                    if (hasDrafts || hasAccountDrafts(session.userId))
-                        return false;
-                } catch {
-                    if (!session.isCurrent()) return true;
-                    throw new Error("无法检查本地草稿，请重试");
-                }
-            }
-            if (!session.isCurrent()) return true;
-            const cleanup = captureDraftCleanup(session.userId);
-            try {
-                await api("/api/auth/logout", { method: "POST" });
-            } catch (error) {
-                cleanup(false);
-                throw error;
-            }
-            cleanup(true);
-            if (!session.isCurrent()) return true;
-            clearAuthCache();
-            updateUser(null);
-            return true;
-        },
-        [clearAuthCache, updateUser],
-    );
-
+    // Cleanup outlives the session that authorized it, including its logout dialog.
+    const [failedCleanup, setFailedCleanup] = useState<DraftCleanup[]>([]);
+    const [retryingCleanup, setRetryingCleanup] = useState(false);
+    const cleanAfterLogout = useCallback(async (plan: DraftCleanup) => {
+        try {
+            await clearDocumentDrafts(plan);
+            setFailedCleanup((plans) => plans.filter((item) => item !== plan));
+        } catch {
+            setFailedCleanup((plans) =>
+                plans.includes(plan) ? plans : [...plans, plan]
+            );
+        }
+    }, []);
     const authSession = sessionRef.current!;
+    const logout = useCallback<AuthState["logout"]>(async (options) => {
+        const session = authSession;
+        if (!session.isCurrent()) return false;
+        if (!session.userId) return true;
+        // Password changes revoke the cookie and settle their own AI lease.
+        // They are not consent to remove local documents or captures.
+        if (options?.passwordChanged) {
+            clearAuthCache();
+            markConfirmed(false);
+            updateUser(null);
+            notifyAccountChange();
+            return true;
+        }
+        if (!options?.force) {
+            try {
+                const hasDrafts = await hasUnsyncedDocumentDrafts(
+                    session.userId,
+                    session.isCurrent,
+                );
+                if (!session.isCurrent()) return false;
+                if (hasDrafts || hasAccountDrafts(session.userId)) return false;
+            } catch {
+                if (!session.isCurrent()) return false;
+                throw new Error(
+                    "无法检查本地草稿，请重试",
+                );
+            }
+        }
+        let plan: DraftCleanup | undefined;
+        if (options?.force) {
+            try {
+                plan = await prepareDraftCleanup(session.userId);
+            } catch {
+                if (!session.isCurrent()) return false;
+                throw new ApiError(0, "无法核对本机草稿，尚未退出，请重试");
+            }
+        }
+        if (!session.isCurrent()) return false;
+        const cleanup = captureDraftCleanup(session.userId);
+        try {
+            await api("/api/auth/logout", {
+                method: "POST",
+                expectedUserId: session.userId,
+            });
+        } catch (error) {
+            cleanup(false);
+            throw error;
+        }
+        cleanup(true);
+        if (!session.isCurrent()) {
+            if (plan) await cleanAfterLogout(plan);
+            return false;
+        }
+        clearAuthCache();
+        markConfirmed(false);
+        updateUser(null);
+        notifyAccountChange();
+        const signedOut = sessionRef.current!;
+        if (plan) await cleanAfterLogout(plan);
+        return signedOut.isCurrent();
+    }, [authSession, cleanAfterLogout, clearAuthCache, markConfirmed, updateUser]);
+
     const appearanceValue = useMemo<AppearanceState>(
         () => ({
             appearance,
@@ -1582,6 +1697,26 @@ export function AppState({ children }: { children: ReactNode }) {
                     >
                         {children}
                     </ConfirmedAccountProvider>
+                    {failedCleanup.length > 0 && (
+                        <StatusBanner tone="error" presentation="floating">
+                            已退出，但本机草稿和快记可能未清除。
+                            {user ? "请退出后重试清除。" : (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={retryingCleanup}
+                                    onClick={async () => {
+                                        setRetryingCleanup(true);
+                                        await Promise.all(failedCleanup.map(cleanAfterLogout));
+                                        setRetryingCleanup(false);
+                                    }}
+                                >
+                                    {retryingCleanup ? "正在清除…" : "重试清除"}
+                                </Button>
+                            )}
+                        </StatusBanner>
+                    )}
                 </AppearanceContext.Provider>
             </AuthSessionContext.Provider>
         </Context.Provider>

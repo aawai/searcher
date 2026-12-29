@@ -28,9 +28,8 @@ import {
 } from "@milkdown/preset-gfm";
 import { history } from "@milkdown/plugin-history";
 import { $prose, getMarkdown } from "@milkdown/utils";
-import { redo, undo } from "@milkdown/prose/history";
-import { Slice } from "@milkdown/prose/model";
-import { Plugin, PluginKey, type Transaction } from "@milkdown/prose/state";
+import { redo, redoDepth, undo, undoDepth } from "@milkdown/prose/history";
+import { EditorState, Plugin, PluginKey } from "@milkdown/prose/state";
 
 import { codeBlockExitPlugin } from "./extensions/code-block-exit.ts";
 import {
@@ -83,59 +82,6 @@ const KNOWN_ORIGINS = new Set<string>([
 const isKnownOrigin = (value: unknown): value is MarkdownEditorChangeOrigin =>
     typeof value === "string" && KNOWN_ORIGINS.has(value);
 
-function resolveTransactionOrigin(
-    tr: Transaction,
-    isReplacing: () => boolean,
-    isInitialized: () => boolean,
-): MarkdownEditorChangeOrigin {
-    if (!isInitialized()) return "initialization";
-    if (isReplacing()) return "programmatic";
-
-    // Walk appendedTransaction chain so GFM fixTables / trailingNode inherit parent origin.
-    let current: unknown = tr;
-    while (current && typeof current === "object" && "getMeta" in current) {
-        const curTr = current as Transaction;
-        const meta = curTr.getMeta(originMetaKey);
-        if (isKnownOrigin(meta)) return meta;
-        current = curTr.getMeta("appendedTransaction");
-    }
-    return "user";
-}
-
-function createChangeOriginPlugin(
-    onChange: ((event: MarkdownEditorEvent) => void) | undefined,
-    isReplacing: () => boolean,
-) {
-    let initialized = false;
-    const plugin = $prose((ctx) =>
-        new Plugin({
-            key: new PluginKey("markdownEditorChangeOriginListener"),
-            state: {
-                init: () => null,
-                apply(tr, _value, _oldState, newState) {
-                    if (!tr.docChanged) return null;
-                    const origin = resolveTransactionOrigin(
-                        tr,
-                        isReplacing,
-                        () => initialized,
-                    );
-                    if (origin !== "initialization" && onChange) {
-                        const markdown = ctx.get(serializerCtx)(newState.doc);
-                        onChange({ markdown, origin });
-                    }
-                    return null;
-                },
-            },
-        })
-    );
-    return {
-        plugin,
-        enable: () => {
-            initialized = true;
-        },
-    };
-}
-
 const softBreakPresentation = $prose(() =>
     new Plugin({
         props: {
@@ -176,11 +122,22 @@ function createDomEventsPlugin(options?: MarkdownEditorOptions) {
                         const key = event as KeyboardEvent;
                         if (
                             !key.isComposing && key.keyCode !== 229 &&
-                            (key.ctrlKey || key.metaKey) && !key.altKey &&
-                            (key.key === "b" || key.key === "B" ||
-                                key.key === "i" || key.key === "I")
+                            (key.ctrlKey || key.metaKey) && !key.altKey
                         ) {
-                            syncNativeTextSelection(view);
+                            const name = key.key.toLowerCase();
+                            if (name === "b" || name === "i") {
+                                syncNativeTextSelection(view);
+                            }
+                            // Do not fall through to a prior mount's native undo.
+                            if (name === "z" || name === "y") {
+                                const depth = name === "y" || key.shiftKey
+                                    ? redoDepth
+                                    : undoDepth;
+                                if (!depth(view.state)) {
+                                    key.preventDefault();
+                                    return true;
+                                }
+                            }
                         }
                         return false;
                     },
@@ -200,15 +157,9 @@ export async function createMarkdownEditor(
     onChange?: (event: MarkdownEditorEvent) => void,
     options?: MarkdownEditorOptions,
 ): Promise<MarkdownEditorHandle> {
-    let isReplacing = false;
     let editor: Editor | null = null;
     const hadHostClass = root.classList.contains("markdown-editor");
     if (!hadHostClass) root.classList.add("markdown-editor");
-
-    const originController = createChangeOriginPlugin(
-        onChange,
-        () => isReplacing,
-    );
 
     try {
         const builder = Editor.make()
@@ -244,7 +195,6 @@ export async function createMarkdownEditor(
             .use(remarkTextStylePlugin)
             .use(textStyleSchema)
             .use(codeBlockExitPlugin)
-            .use(originController.plugin)
             .use(createDomEventsPlugin(options));
 
         if (options?.preserveSoftBreaks) builder.use(softBreakPresentation);
@@ -263,33 +213,65 @@ export async function createMarkdownEditor(
     }
 
     await Promise.resolve();
-    originController.enable();
 
     const view = editor.action((ctx) => ctx.get(editorViewCtx));
+    const serialize = editor.action((ctx) => ctx.get(serializerCtx));
+    let baseline = view.state.doc;
+    let source = markdown;
     let destroyed = false;
+
+    // Classify the root transaction, not individual appended steps. Milkdown
+    // also dispatches non-history heading IDs from inside view.updateState.
+    view.setProps({
+        dispatchTransaction(tr) {
+            const previous = view.state;
+            const next = previous.apply(tr);
+            const explicit = tr.getMeta(originMetaKey);
+            if (
+                !tr.docChanged || next.doc.eq(previous.doc) ||
+                explicit === "initialization" ||
+                (!explicit && tr.getMeta("addToHistory") === false)
+            ) {
+                view.updateState(next);
+                return;
+            }
+            const origin = isKnownOrigin(explicit) ? explicit : "user";
+            let body = serialize(next.doc);
+            // An undo can still carry the edited heading's derived ID until
+            // view.updateState. Compare content only at the history boundary;
+            // depth alone is insufficient when older steps were evicted.
+            if (
+                !undoDepth(next) && redoDepth(next) &&
+                (next.doc.eq(baseline) || body === serialize(baseline))
+            ) body = source;
+            if (origin === "user" && options?.beforeChange?.(body) === false) {
+                // Native input may already have mutated the editable DOM.
+                view.updateState(previous);
+                return;
+            }
+            view.updateState(next);
+            onChange?.({ markdown: body, origin });
+        },
+    });
 
     return {
         getMarkdown: () => editor!.action(getMarkdown()),
+        serializeMarkdown: serialize,
         parseMarkdown: (source: string) =>
             editor!.action((ctx) => ctx.get(parserCtx)(source)) ?? null,
-        replaceMarkdown: (newMarkdown: string) => {
-            isReplacing = true;
-            try {
-                const newDoc = editor!.action((ctx) =>
-                    ctx.get(parserCtx)(newMarkdown)
-                );
-                if (!newDoc) return;
-                const tr = view.state.tr
-                    .replace(
-                        0,
-                        view.state.doc.content.size,
-                        new Slice(newDoc.content, 0, 0),
-                    )
-                    .setMeta(originMetaKey, "programmatic");
-                view.dispatch(tr);
-            } finally {
-                isReplacing = false;
-            }
+        replaceMarkdown: (newMarkdown, notify = true) => {
+            const doc = editor!.action((ctx) => ctx.get(parserCtx)(newMarkdown));
+            if (!doc) return;
+            const fresh = EditorState.create({ doc, plugins: view.state.plugins });
+            // Run schema fixups (including a final page break's editable
+            // paragraph) without exposing a replace step to either stack.
+            view.updateState(fresh.apply(
+                fresh.tr.setMeta(originMetaKey, "initialization")
+                    .setMeta("addToHistory", false),
+            ));
+            baseline = view.state.doc;
+            source = newMarkdown;
+            if (notify) onChange?.({ markdown: source, origin: "programmatic" });
         },
         focus: () => view.focus(),
         undo: () => undo(view.state, view.dispatch),

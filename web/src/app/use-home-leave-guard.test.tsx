@@ -15,7 +15,55 @@ import type {
 import { flushMicrotasks } from "../testing/helpers.ts";
 import { withMounted } from "../testing/react.ts";
 import { NavigationGuardProvider } from "./navigation-guards.tsx";
-import { useHomeLeaveGuard } from "./use-home-leave-guard.ts";
+import { useHomeLeaveGuard, useNotesLeaveIntent } from "./use-home-leave-guard.ts";
+import type { DocumentsRoute } from "../features/workspace/workspace-state.ts";
+
+test("迟到的私密重锁不能关闭新文档、重开的同名窗口或执行被替代的切换", async () => {
+    await withMounted(async ({ render, document }) => {
+        const session = { isCurrent: () => true };
+        const a: DocumentsRoute = { view: "documents/edit", id: "a" };
+        const b: DocumentsRoute = { view: "documents/edit", id: "b" };
+        const original = document.createElement("div");
+        let request!: ReturnType<typeof useNotesLeaveIntent>;
+        function Host({ route, node }: { route: DocumentsRoute; node: HTMLElement }) {
+            request = useNotesLeaveIntent(node, route, session);
+            return null;
+        }
+        const delayed = () => {
+            const gate = Promise.withResolvers<boolean>();
+            const decision = request({ id: "a", leave: () => gate.promise });
+            return () => {
+                gate.resolve(true);
+                return decision;
+            };
+        };
+        await render(<Host route={a} node={original} />);
+        const close = delayed();
+        await render(<Host route={b} node={original} />);
+        assertEquals(await close(), false);
+        await render(<Host route={a} node={original} />);
+        const switchDocument = delayed();
+        await render(<Host route={a} node={document.createElement("div")} />);
+        assertEquals(await switchDocument(), false);
+        const lock = Promise.withResolvers<boolean>();
+        let attempts = 0;
+        const guard = { id: "a", leave: () => {
+            attempts++;
+            return lock.promise;
+        } };
+        const firstClose = request(guard, "close");
+        const duplicate = request(guard, "close");
+        const afterPurge = request(null, "close");
+        lock.resolve(true);
+        assertEquals(await Promise.all([firstClose, duplicate, afterPurge]), [true, false, false]);
+        assertEquals(attempts, 1);
+        const superseded = delayed();
+        assertEquals(request(null), null);
+        assertEquals(await superseded(), false);
+        const current = delayed();
+        assertEquals(await current(), true);
+    });
+});
 
 test("useHomeLeaveGuard: blocks dirty external note when app form is closed and dirty lazy app session when open", async () => {
     await withMounted(async (ctx) => {

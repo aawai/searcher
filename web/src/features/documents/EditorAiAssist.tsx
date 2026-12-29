@@ -31,8 +31,10 @@ import {
 import type { AiModelDto } from "@shared/ai/types.ts";
 import type { DocumentPageDto } from "@shared/documents.ts";
 import { api } from "../../lib/api.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import {
     Select,
@@ -110,10 +112,10 @@ export type StreamFetchFn = (
 const defaultStreamFetch: StreamFetchFn = (input, init) =>
     globalThis.fetch(input, init);
 
-async function defaultFetchTagAndLinkCandidates(): Promise<TagAndLinkCandidates> {
+async function defaultFetchTagAndLinkCandidates(expectedUserId?: string): Promise<TagAndLinkCandidates> {
     const [tagsRes, docsRes] = await Promise.allSettled([
-        api<Array<{ tag: string; count: number }>>("/api/documents/tags"),
-        api<DocumentPageDto>("/api/documents?limit=50"),
+        api<Array<{ tag: string; count: number }>>("/api/documents/tags", { expectedUserId }),
+        api<DocumentPageDto>("/api/documents?limit=50", { expectedUserId }),
     ]);
     const knownTags =
         tagsRes.status === "fulfilled" && Array.isArray(tagsRes.value)
@@ -122,6 +124,7 @@ async function defaultFetchTagAndLinkCandidates(): Promise<TagAndLinkCandidates>
     const knownNoteTitles =
         docsRes.status === "fulfilled" && Array.isArray(docsRes.value?.items)
             ? docsRes.value.items
+                  .filter((d) => !d.isLocked)
                   .map((d) => d.displayTitle || d.title || "")
                   .filter(Boolean)
             : [];
@@ -265,11 +268,12 @@ export interface EditorAiAssistPanelProps {
     fetchCandidatesFn?: () => Promise<TagAndLinkCandidates>;
     hasCursor?: boolean;
     targetStale?: boolean;
-    onAppendToEnd: (text: string) => void;
-    onReplaceSelection: (text: string) => void;
-    onInsertAtCursor?: (text: string) => void;
-    onInsertBelow?: (text: string) => void;
-    onApplyTitle?: (title: string) => void;
+    verifyTarget?: () => Promise<boolean>;
+    onAppendToEnd: (text: string) => boolean | void;
+    onReplaceSelection: (text: string) => boolean | void;
+    onInsertAtCursor?: (text: string) => boolean | void;
+    onInsertBelow?: (text: string) => boolean | void;
+    onApplyTitle?: (title: string) => boolean | void;
     onAskWithNote?: (
         draft?: string,
         origin?: HTMLElement | null,
@@ -315,6 +319,7 @@ export function EditorAiAssistPanel({
     fetchCandidatesFn = defaultFetchTagAndLinkCandidates,
     hasCursor = false,
     targetStale = false,
+    verifyTarget,
     onAppendToEnd,
     onReplaceSelection,
     onInsertAtCursor,
@@ -332,6 +337,7 @@ export function EditorAiAssistPanel({
     const [customInstruction, setCustomInstruction] = useState("");
     const [pending, setPending] = useState<EditorRequest | null>(null);
     const requestEpoch = useRef(0);
+    const [includeContext, setIncludeContext] = useState(false);
     const [output, setOutput] = useState("");
     const [isStreaming, setIsStreaming] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -351,10 +357,23 @@ export function EditorAiAssistPanel({
 
     const inputId = useId();
     const customInputRef = useRef<HTMLInputElement | null>(null);
-    const fetchFnRef = useRef<StreamFetchFn>(fetchFn);
-    fetchFnRef.current = fetchFn;
-    const fetchCandidatesRef = useRef(fetchCandidatesFn);
-    fetchCandidatesRef.current = fetchCandidatesFn;
+    const fetchFnRef = useCommittedRef(fetchFn);
+    const fetchCandidatesRef = useCommittedRef<typeof defaultFetchTagAndLinkCandidates>(fetchCandidatesFn);
+    const stale = useCommittedRef(targetStale || !open || !signedIn);
+    const verify = useCallback(async () => {
+        const token = requestEpoch.current;
+        if (stale.current) return false;
+        try {
+            if (verifyTarget && !await verifyTarget()) {
+                if (requestEpoch.current === token) setError("文档已变化，请关闭后重新选择内容");
+                return false;
+            }
+        } catch {
+            if (requestEpoch.current === token) setError("无法核对文档，请联网后重试");
+            return false;
+        }
+        return !stale.current && requestEpoch.current === token;
+    }, [verifyTarget, stale]);
     const wasOpenRef = useRef(open);
     const abortRef = useRef<AbortController | null>(null);
     const tempLeaseRef = useRef<{
@@ -378,7 +397,7 @@ export function EditorAiAssistPanel({
                 fetchFnRef.current,
             );
         }
-    }, []);
+    }, [fetchFnRef]);
 
     const stopStream = useCallback(() => {
         abortRef.current?.abort();
@@ -392,16 +411,18 @@ export function EditorAiAssistPanel({
     }, []);
     useEffect(() => {
         invalidateRequest();
-    }, [activeModel?.id, activeModel?.configurationId, invalidateRequest]);
+    }, [activeModel?.id, activeModel?.configurationId, targetStale, invalidateRequest]);
 
     const resetSession = useCallback(() => {
         invalidateRequest();
+        setCandidates({ knownTags: [], knownNoteTitles: [] });
         stopStream();
         cleanupTempConversation();
         setError(null);
         setOutput("");
         setCopied(false);
         setTurnCount(0);
+        setIncludeContext(false);
         setPreviewMode("rendered");
         setTruncatedNotice(false);
         setSelectedTags([]);
@@ -417,12 +438,12 @@ export function EditorAiAssistPanel({
     useEscapeLayer(open, handleClose, "overlay");
 
     useEffect(() => {
-        if (wasOpenRef.current && !open) {
+        if ((wasOpenRef.current && !open) || !signedIn) {
             resetSession();
             setCustomInstruction("");
         }
         wasOpenRef.current = open;
-    }, [open, resetSession]);
+    }, [open, signedIn, resetSession]);
 
     useEffect(() => {
         if (!open || !activeModel) return;
@@ -451,18 +472,20 @@ export function EditorAiAssistPanel({
             }
         }, LEASE_RENEW_INTERVAL_MS);
         return () => clearInterval(timer);
-    }, [open, hasTempLease]);
+    }, [open, hasTempLease, fetchFnRef]);
 
-    useEffect(
-        () => () => {
-            abortRef.current?.abort();
-            abortRef.current = null;
-            cleanupTempConversation();
-        },
-        [cleanupTempConversation],
-    );
+    useEffect(() => () => {
+        abortRef.current?.abort();
+        requestEpoch.current++;
+        abortRef.current = null;
+        cleanupTempConversation();
+    }, [cleanupTempConversation]);
 
     const hasSelection = context.selectedText.trim().length > 0;
+    const promptContext = useMemo(() => {
+        if (!hasSelection || includeContext) return context;
+        return { selectedText: context.selectedText, noteTitle: "", noteBody: "" };
+    }, [context, hasSelection, includeContext]);
     const presets = hasSelection
         ? EDITOR_AI_SELECTION_PRESETS
         : EDITOR_AI_NOTE_PRESETS;
@@ -518,6 +541,7 @@ export function EditorAiAssistPanel({
 
     const executeStream = useCallback(
         async (params: EditorRequest) => {
+            if (!await verify()) return "error";
             if (!activeModel) {
                 setError("暂无可用模型，请先在设置中配置。");
                 return "error";
@@ -586,13 +610,17 @@ export function EditorAiAssistPanel({
                     "/api/ai/chat/stream",
                     {
                         method: "POST",
-                        headers: { "Content-Type": "application/json" },
+                        headers: {
+                            "Content-Type": "application/json",
+                            ...(userId ? { "X-Expected-User-Id": userId } : {}),
+                        },
                         credentials: "same-origin",
                         signal: controller.signal,
                         body: JSON.stringify(payload),
                     },
                 );
 
+                if (controller.signal.aborted) return "error";
                 if (!response.ok) {
                     if (response.status === 401) {
                         globalThis.dispatchEvent(
@@ -718,7 +746,7 @@ export function EditorAiAssistPanel({
                 }
             } catch (err: unknown) {
                 statusResult = "error";
-                if (!(err instanceof Error && err.name === "AbortError")) {
+                if (!controller.signal.aborted && !(err instanceof Error && err.name === "AbortError")) {
                     setError(
                         err instanceof Error ? err.message : "AI 生成失败",
                     );
@@ -731,7 +759,7 @@ export function EditorAiAssistPanel({
             }
             return statusResult;
         },
-        [activeModel, invalidateRequest, cleanupTempConversation, turnCount],
+        [activeModel, invalidateRequest, cleanupTempConversation, turnCount, verify, userId, fetchFnRef],
     );
 
     const runPreset = useCallback(
@@ -746,13 +774,13 @@ export function EditorAiAssistPanel({
                     knownNoteTitles: [],
                 };
                 try {
-                    fetchedCandidates = await fetchCandidatesRef.current();
+                    fetchedCandidates = await fetchCandidatesRef.current(userId);
                 } catch {
                     // Continue with empty candidate pools on network error.
                 }
-                if (epoch !== requestEpoch.current) return;
+                if (epoch !== requestEpoch.current || stale.current) return;
                 setCandidates(fetchedCandidates);
-                const built = buildTagAndLinkPrompt(context, fetchedCandidates);
+                const built = buildTagAndLinkPrompt(promptContext, fetchedCandidates);
                 setPending({
                     message: built.prompt,
                     kind: preset.kind,
@@ -764,7 +792,7 @@ export function EditorAiAssistPanel({
 
             const built = buildEditorAiPromptDetail(
                 preset.instruction,
-                context,
+                promptContext,
             );
             setPending({
                 message: built.prompt,
@@ -773,7 +801,7 @@ export function EditorAiAssistPanel({
                 rawInstruction: preset.instruction,
             });
         },
-        [context],
+        [promptContext, userId, fetchCandidatesRef, stale],
     );
 
     const runCustomOrFollowUp = useCallback(
@@ -795,7 +823,7 @@ export function EditorAiAssistPanel({
                 return;
             }
 
-            const built = buildEditorAiPromptDetail(trimmed, context);
+            const built = buildEditorAiPromptDetail(trimmed, promptContext);
             const nextKind: EditorAiPresetKind = hasSelection
                 ? "rewrite"
                 : "generate";
@@ -812,7 +840,7 @@ export function EditorAiAssistPanel({
             turnCount,
             activeKind,
             hasSelection,
-            context,
+            promptContext,
         ],
     );
 
@@ -837,18 +865,18 @@ export function EditorAiAssistPanel({
             return;
         }
 
-        const built = buildEditorAiPromptDetail(lastRun.instruction, context);
+        const built = buildEditorAiPromptDetail(lastRun.instruction, promptContext);
         setPending({
             message: built.prompt,
             kind: lastRun.kind,
             truncated: built.truncated,
             rawInstruction: lastRun.instruction,
         });
-    }, [isStreaming, context]);
+    }, [isStreaming, promptContext]);
 
     const handleCustomSubmit = (e: FormEvent) => {
         e.preventDefault();
-        if (customInstruction.trim() && !isStreaming) {
+        if (customInstruction.trim() && !isStreaming && !pending && !targetStale) {
             runCustomOrFollowUp(customInstruction);
         }
     };
@@ -871,18 +899,18 @@ export function EditorAiAssistPanel({
         }
     };
 
-    const applyOutput = (apply: (text: string) => void) => {
-        if (!output || isStreaming) return;
-        apply(output);
+    const applyOutput = async (apply: (text: string) => boolean | void, value = output) => {
+        if (!value || isStreaming || !await verify()) return;
+        if (apply(value) === false) {
+            setError("未能应用建议，请检查内容长度和插入位置。可复制结果后手动修改。");
+            return;
+        }
         handleClose();
     };
 
     const applyTagsAndLinks = () => {
-        if (isStreaming) return;
         const formatted = formatTagsAndLinksInsert(selectedTags, selectedLinks);
-        if (!formatted) return;
-        onAppendToEnd(formatted);
-        handleClose();
+        void applyOutput(onAppendToEnd, formatted);
     };
 
     const toggleTag = (tag: string) => {
@@ -993,24 +1021,17 @@ export function EditorAiAssistPanel({
         [dragOffset, dragBoundsRef, windowSurface?.overlayHost],
     );
 
-    if (!activeModel) return null;
+    if (!activeModel || !signedIn) return null;
 
     const CopyIcon = copied ? Check : Copy;
     const isRefining = turnCount > 0 && !error;
-    const canShowDiff =
-        hasSelection &&
-        activeKind === "rewrite" &&
-        !isStreaming &&
-        output.length > 0;
-    const canShowStructuredTitles =
-        activeKind === "title" &&
-        !isStreaming &&
-        titleSuggestions.length > 0 &&
-        onApplyTitle !== undefined;
-    const canShowStructuredTagsLinks =
-        activeKind === "tags-links" && !isStreaming && output.length > 0;
-    const showDefaultWriteActions =
-        output.length > 0 &&
+    const canShowDiff = hasSelection && activeKind === "rewrite" &&
+        !isStreaming && output.length > 0;
+    const canShowStructuredTitles = !targetStale && activeKind === "title" &&
+        !isStreaming && titleSuggestions.length > 0 && onApplyTitle !== undefined;
+    const canShowStructuredTagsLinks = !targetStale && activeKind === "tags-links" &&
+        !isStreaming && output.length > 0;
+    const showDefaultWriteActions = !targetStale && output.length > 0 &&
         !(canShowStructuredTitles && previewMode === "rendered") &&
         !(canShowStructuredTagsLinks && previewMode === "rendered");
 
@@ -1142,7 +1163,7 @@ export function EditorAiAssistPanel({
                                             variant="ghost"
                                             size="icon"
                                             aria-label="转到 AI 问答"
-                                            disabled={isStreaming}
+                                            disabled={isStreaming || targetStale}
                                             onClick={(event) => {
                                                 const draft =
                                                     customInstruction.trim() ||
@@ -1161,7 +1182,9 @@ export function EditorAiAssistPanel({
                                         aria-hidden="true"
                                     />
                                 </TooltipTrigger>
-                                <TooltipContent>转到 AI 问答</TooltipContent>
+                                <TooltipContent>
+                                    转到 AI 问答，{hasSelection ? "仅引用选区" : "引用正文"}
+                                </TooltipContent>
                             </Tooltip>
                         )}
                         <Button
@@ -1180,7 +1203,28 @@ export function EditorAiAssistPanel({
                     </div>
                 </div>
 
-                {pending && !isStreaming && (
+                {!pending && !isRefining && !targetStale && (
+                    hasSelection ? (
+                        context.beforeSelection || context.afterSelection ? (
+                            <label className="flex items-center gap-2 text-[var(--muted)]">
+                                <Checkbox
+                                    checked={includeContext}
+                                    disabled={isStreaming || turnCount > 0}
+                                    onCheckedChange={(checked) => {
+                                        invalidateRequest();
+                                        setIncludeContext(checked);
+                                    }}
+                                />
+                                选区外一并发送标题和相邻文字
+                            </label>
+                        ) : <p className="m-0 text-[var(--muted)]">仅发送所选文字。</p>
+                    ) : (
+                        <p className="m-0 text-[var(--muted)]">
+                            将发送标题和正文，长文仅发送部分内容。标签与双链还会发送候选标签和文档标题。
+                        </p>
+                    )
+                )}
+                {pending && !targetStale && !isStreaming && (
                     <section
                         className="flex flex-col gap-2 rounded bg-[var(--surface)] p-3"
                         aria-label="确认发送范围"
@@ -1232,7 +1276,7 @@ export function EditorAiAssistPanel({
                                 variant="outline"
                                 size="sm"
                                 className="min-h-[var(--control-compact-height)]"
-                                disabled={isStreaming}
+                                disabled={isStreaming || targetStale}
                                 onClick={() => void runPreset(preset)}
                             >
                                 {preset.label}
@@ -1285,7 +1329,7 @@ export function EditorAiAssistPanel({
                             type="submit"
                             variant="default"
                             size="sm"
-                            disabled={!!pending || !customInstruction.trim()}
+                            disabled={targetStale || !!pending || !customInstruction.trim()}
                         >
                             {isRefining ? "微调" : "生成"}
                         </Button>
@@ -1301,12 +1345,12 @@ export function EditorAiAssistPanel({
                     </div>
                 )}
 
-                {targetStale && (output.length > 0 || isStreaming) && (
+                {targetStale && (
                     <div
                         className="rounded-[var(--control-radius)] bg-[var(--warning-soft)] px-2 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--warning)]"
                         role="status"
                     >
-                        正文已变动，仅支持复制或插入末尾
+                        文档已变化，请关闭后重新选择内容
                     </div>
                 )}
 
@@ -1409,8 +1453,7 @@ export function EditorAiAssistPanel({
                                         size="sm"
                                         className="h-auto justify-start px-3 py-2 text-left whitespace-normal"
                                         onClick={() => {
-                                            onApplyTitle?.(title);
-                                            handleClose();
+                                            if (onApplyTitle) void applyOutput(onApplyTitle, title);
                                         }}
                                     >
                                         <span>{title}</span>
@@ -1587,8 +1630,8 @@ export function EditorAiAssistPanel({
                                 type="button"
                                 variant="ghost"
                                 size="sm"
-                                disabled={isStreaming}
-                                onClick={() => handleRetry()}
+                                disabled={isStreaming || targetStale}
+                                onClick={() => void handleRetry()}
                                 aria-label="重新生成"
                             >
                                 <RotateCcw

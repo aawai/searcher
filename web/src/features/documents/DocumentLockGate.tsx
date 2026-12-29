@@ -10,14 +10,14 @@ import { unlockDocumentLockSession } from "./document-lock-api.ts";
 export interface DocumentLockGateProps {
     documentId: string;
     displayTitle: string;
-    onUnlocked: () => void;
+    verifyGrant: (authorize: () => Promise<unknown>) => Promise<void>;
     autoFocus?: boolean;
 }
 
 export function DocumentLockGate({
     documentId,
     displayTitle,
-    onUnlocked,
+    verifyGrant,
     autoFocus = true,
 }: DocumentLockGateProps) {
     const [password, setPassword] = useState("");
@@ -45,12 +45,11 @@ export function DocumentLockGate({
         setSubmitting(true);
         setError("");
         try {
-            await unlockDocumentLockSession({
+            await verifyGrant(() => unlockDocumentLockSession({
                 password: trimmed,
                 documentId,
-            });
+            }));
             setPassword("");
-            onUnlocked();
         } catch (err) {
             setError(errorMessage(err));
             inputRef.current?.focus();

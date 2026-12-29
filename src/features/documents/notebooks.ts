@@ -1,8 +1,15 @@
-import { and, asc, eq, isNull, max, ne } from "drizzle-orm";
+import { and, asc, eq, isNull, max, ne, sql } from "drizzle-orm";
 import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
 import { documentNotebooks, documents } from "../../db/schema.ts";
-import type { DocumentNotebookDto } from "../../shared/documents.ts";
-import { DocumentNotFoundError, DocumentValidationError } from "./errors.ts";
+import type {
+    DocumentNotebookDto,
+    NotebookPath,
+} from "../../shared/documents.ts";
+import {
+    DocumentNotFoundError,
+    DocumentPositionConflictError,
+    DocumentValidationError,
+} from "./errors.ts";
 
 export interface CreateNotebookInput {
     name: string;
@@ -10,6 +17,9 @@ export interface CreateNotebookInput {
 }
 
 export interface MoveNotebookPosition {
+    sourcePath: NotebookPath;
+    targetPath: NotebookPath;
+    anchorRevision?: number;
     beforeId?: string;
     afterId?: string;
 }
@@ -23,6 +33,53 @@ function notebookWhere(userId: string, id: string) {
         eq(documentNotebooks.id, id),
         eq(documentNotebooks.userId, userId),
     );
+}
+
+export async function notebookPath(
+    db: DbHandle,
+    userId: string,
+    notebookId: string | null,
+): Promise<NotebookPath> {
+    const path: NotebookPath = [];
+    while (notebookId !== null) {
+        const [node] = await db
+            .select({
+                id: documentNotebooks.id,
+                parentId: documentNotebooks.parentId,
+                hierarchyRevision: documentNotebooks.hierarchyRevision,
+            })
+            .from(documentNotebooks)
+            .where(notebookWhere(userId, notebookId))
+            .limit(1);
+        if (!node) throw new DocumentNotFoundError("文件夹不存在");
+        if (path.length >= 2) throw new DocumentPositionConflictError();
+        path.unshift({
+            id: node.id,
+            hierarchyRevision: node.hierarchyRevision,
+        });
+        notebookId = node.parentId;
+    }
+    return path;
+}
+
+export async function assertNotebookPath(
+    db: DbHandle,
+    userId: string,
+    notebookId: string | null,
+    path: NotebookPath,
+): Promise<void> {
+    const actual = await notebookPath(db, userId, notebookId);
+    if (
+        actual.length !== path.length ||
+        actual.some(
+            (node, i) =>
+                node.id !== path[i].id ||
+                node.hierarchyRevision !== path[i].hierarchyRevision,
+        )
+    )
+        throw new DocumentPositionConflictError(
+            "文件夹已变化，请刷新后重新确认",
+        );
 }
 
 export class DocumentNotebooksService {
@@ -44,6 +101,7 @@ export class DocumentNotebooksService {
     #toDto(row: NotebookRow): DocumentNotebookDto {
         return {
             id: row.id,
+            hierarchyRevision: row.hierarchyRevision,
             parentId: row.parentId,
             name: row.name,
             sortOrder: row.sortOrder,
@@ -179,6 +237,7 @@ export class DocumentNotebooksService {
             const currentTime = this.now();
             const row: NotebookRow = {
                 id: crypto.randomUUID(),
+                hierarchyRevision: 1,
                 userId,
                 parentId,
                 name,
@@ -203,12 +262,17 @@ export class DocumentNotebooksService {
             const currentTime = this.now();
             await tx
                 .update(documentNotebooks)
-                .set({ name: trimmedName, updatedAt: currentTime })
+                .set({
+                    name: trimmedName,
+                    updatedAt: currentTime,
+                    hierarchyRevision: target.hierarchyRevision + 1,
+                })
                 .where(notebookWhere(userId, id))
                 .run();
             return this.#toDto({
                 ...target,
                 name: trimmedName,
+                hierarchyRevision: target.hierarchyRevision + 1,
                 updatedAt: currentTime,
             });
         });
@@ -218,7 +282,7 @@ export class DocumentNotebooksService {
         userId: string,
         id: string,
         parentId: string | null,
-        position: MoveNotebookPosition = {},
+        position: MoveNotebookPosition,
     ): Promise<DocumentNotebookDto> {
         return await this.#tx(async (tx) => {
             const target = await this.#requireNotebook(tx, userId, id);
@@ -275,7 +339,13 @@ export class DocumentNotebooksService {
 
             let insertAt = siblings.length;
             if (anchorId !== undefined) {
-                await this.#requireNotebook(tx, userId, anchorId);
+                const anchor = await this.#requireNotebook(
+                    tx,
+                    userId,
+                    anchorId,
+                );
+                if (anchor.hierarchyRevision !== position.anchorRevision)
+                    throw new DocumentPositionConflictError();
                 const index = siblings.findIndex((s) => s.id === anchorId);
                 if (index < 0) {
                     throw new DocumentValidationError("排序目标不属于目标层级");
@@ -283,12 +353,22 @@ export class DocumentNotebooksService {
                 insertAt = index + (position.afterId !== undefined ? 1 : 0);
             }
 
+            await assertNotebookPath(tx, userId, id, position.sourcePath);
+            await assertNotebookPath(tx, userId, parentId, position.targetPath);
             siblings.splice(insertAt, 0, target);
             const currentTime = this.now();
             for (let i = 0; i < siblings.length; i++) {
                 await tx
                     .update(documentNotebooks)
-                    .set({ parentId, sortOrder: i, updatedAt: currentTime })
+                    .set({
+                        parentId,
+                        sortOrder: i,
+                        updatedAt: currentTime,
+                        hierarchyRevision:
+                            siblings[i].id === id
+                                ? target.hierarchyRevision + 1
+                                : undefined,
+                    })
                     .where(notebookWhere(userId, siblings[i].id))
                     .run();
             }
@@ -297,6 +377,7 @@ export class DocumentNotebooksService {
                 ...target,
                 parentId,
                 sortOrder: insertAt,
+                hierarchyRevision: target.hierarchyRevision + 1,
                 updatedAt: currentTime,
             });
         });
@@ -306,6 +387,7 @@ export class DocumentNotebooksService {
         userId: string,
         parentId: string | null,
         ids: readonly string[],
+        expected: { targetPath: NotebookPath; revisions: NotebookPath },
     ): Promise<DocumentNotebookDto[]> {
         return await this.#tx(async (tx) => {
             if (parentId !== null) {
@@ -344,17 +426,36 @@ export class DocumentNotebooksService {
             }
 
             const currentTime = this.now();
+            await assertNotebookPath(tx, userId, parentId, expected.targetPath);
+            const revisions = new Map(
+                expected.revisions.map((item) => [
+                    item.id,
+                    item.hierarchyRevision,
+                ]),
+            );
+            if (
+                siblings.some(
+                    (row) => row.hierarchyRevision !== revisions.get(row.id),
+                )
+            ) {
+                throw new DocumentPositionConflictError();
+            }
             const result: DocumentNotebookDto[] = [];
             for (let i = 0; i < ids.length; i++) {
                 const sibling = siblingMap.get(ids[i])!;
                 await tx
                     .update(documentNotebooks)
-                    .set({ sortOrder: i, updatedAt: currentTime })
+                    .set({
+                        sortOrder: i,
+                        updatedAt: currentTime,
+                        hierarchyRevision: sibling.hierarchyRevision + 1,
+                    })
                     .where(notebookWhere(userId, sibling.id))
                     .run();
                 result.push(
                     this.#toDto({
                         ...sibling,
+                        hierarchyRevision: sibling.hierarchyRevision + 1,
                         sortOrder: i,
                         updatedAt: currentTime,
                     }),
@@ -398,6 +499,7 @@ export class DocumentNotebooksService {
                     .set({
                         notebookId: null,
                         sortOrder: nextDocumentOrder++,
+                        positionRevision: sql`${documents.positionRevision} + 1`,
                     })
                     .where(
                         and(
@@ -439,6 +541,7 @@ export class DocumentNotebooksService {
                             .set({
                                 parentId: null,
                                 sortOrder: nextSortOrder++,
+                                hierarchyRevision: child.hierarchyRevision + 1,
                                 updatedAt: currentTime,
                             })
                             .where(notebookWhere(userId, child.id))

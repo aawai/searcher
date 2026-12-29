@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef } from "react";
+import { searchContext } from "../documents/document-locate.ts";
 import { OpenWorkbench } from "./workbench.ts";
 import {
     AutocompleteGroup,
@@ -444,6 +445,19 @@ export function OmniboxListbox({
                                                     </span>
                                                 ))}
                                             </code>
+                                        </span>
+                                    ) : item.kind === "document" &&
+                                      item.document.match ? (
+                                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                            <span className="truncate">
+                                                {suggestionLabel(
+                                                    item.document.displayTitle,
+                                                    view.matchingQuery,
+                                                )}
+                                            </span>
+                                            <span className="truncate text-[length:var(--font-metadata-size)] text-[var(--muted)]">
+                                                {searchContext(item.document)}
+                                            </span>
                                         </span>
                                     ) : (
                                         <span className="suggestion-text truncate">

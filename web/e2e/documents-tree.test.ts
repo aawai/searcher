@@ -1,6 +1,7 @@
 import { test } from "vitest";
 import { assert, assertEquals, assertMatch } from "@std/assert";
 import type { BrowserContextOptions, Locator, Page } from "playwright";
+import { getDocumentPosition, getNotebookPath } from "../../src/shared/documents.ts";
 import { libraryWindow } from "./helpers/library.ts";
 import { type DocumentSeed, openTreeFixture } from "./helpers/documents.ts";
 const TOUCH_MOBILE: BrowserContextOptions = {
@@ -67,6 +68,91 @@ function sidebar(page: Page) {
 const expanded = (locator: Locator) => locator.getAttribute("aria-expanded");
 const isFocused = (locator: Locator) =>
     locator.evaluate((el) => el === document.activeElement);
+
+test("批量移动只选已加载页，复核失败项时不重排成功项", async () => {
+    await using fx = await openTreeFixture(sidebar, seed);
+    const { page, ui, context, origin } = fx;
+    await ui.item("读书").click();
+    await ui.item("读书25").waitFor();
+    const choose = ui.button("批量移动");
+    const dialog = page.getByRole("dialog");
+    const check = (title: string) => dialog.getByRole("checkbox", { name: new RegExp(title) });
+    const submit = (name: RegExp) => dialog.getByRole("button", { name }).click();
+    await choose.click();
+    await check("读书25").check();
+    assertEquals(await check("读书01").count(), 0);
+    await submit(/^取消$/);
+    await ui.item("加载更多").click();
+    await ui.item("读书01").waitFor();
+    await choose.click();
+    assertEquals(await check("读书25").isChecked(), false);
+    await check("读书25").check();
+    await check("读书01").check();
+    await submit(/^预览移动（2）/);
+    const seen: string[][] = [];
+    await page.route("**/api/document-positions", async (route) => {
+        const payload = route.request().postDataJSON();
+        seen.push(payload.items.map((item: { id: string }) => item.id));
+        if (seen.length === 1) {
+            const { id, source } = payload.items[1];
+            const raced = await context.request.post(`${origin}/api/documents/${id}/position`, {
+                headers: { Origin: origin },
+                data: { source, notebookId: source.notebookId, targetPath: source.path },
+            });
+            assert(raced.ok());
+        }
+        await route.continue();
+    });
+    await submit(/^确认移动（2）/);
+    await dialog.locator('[data-move-result="moved"]').waitFor();
+    await submit(/^重试失败项（1）/);
+    await submit(/^预览移动（1）/);
+    await submit(/^确认移动（1）/);
+    await submit(/^完成$/);
+    assertEquals(seen[1], [seen[0][1]]);
+    await ui.item("读书01").and(page.locator('[aria-level="1"]')).waitFor();
+    await ui.item("读书25").and(page.locator('[aria-level="1"]')).waitFor();
+    const read = await context.request.get(`${origin}/api/documents?scope=uncategorized`);
+    const { data } = await read.json();
+    assertEquals(data.items.slice(0, 2).map((doc: { id: string }) => doc.id), [seen[0][1], seen[0][0]]);
+});
+
+test("批量移动切换列表不沿用选择，响应丢失后只核实位置", async () => {
+    await using fx = await openTreeFixture(sidebar, async ({ note }) => {
+        const first = await note({ title: "收藏文档", body: "A", isFavorite: true });
+        await note({ title: "最近文档", body: "B" });
+        return first;
+    });
+    const { page, ui, ids, origin, context } = fx;
+    const dialog = page.getByRole("dialog");
+    const checkbox = dialog.locator(`[data-move-id="${ids.id}"]`).getByRole("checkbox");
+    const submit = (name: RegExp) => dialog.getByRole("button", { name }).click();
+    await ui.button("最近").click();
+    await ui.button("批量移动").click();
+    await checkbox.check();
+    await submit(/^取消$/);
+    await ui.button("收藏").click();
+    await ui.button("批量移动").click();
+    await checkbox.waitFor();
+    assertEquals(await checkbox.isChecked(), false);
+    assertEquals(await dialog.getByRole("checkbox").count(), 1);
+    await checkbox.check();
+    await submit(/^预览移动/);
+    let submits = 0;
+    await page.route("**/api/document-positions", async (route) => {
+        submits++;
+        const result = await route.fetch();
+        assert(result.ok());
+        await route.abort("failed");
+    });
+    await submit(/^确认移动/);
+    await submit(/^核实位置$/);
+    await dialog.locator(`[data-move-id="${ids.id}"][data-move-result="skipped"]`).waitFor();
+    await submit(/^完成$/);
+    assertEquals(submits, 1);
+    const response = await context.request.get(`${origin}/api/documents/${ids.id}`);
+    assertEquals((await response.json()).data.positionRevision, ids.positionRevision + 1);
+});
 
 test("笔记本树：结构、键盘、懒加载、根目录与收藏标记", async () => {
     const listRequests: string[] = [];
@@ -174,6 +260,55 @@ test("笔记本树：结构、键盘、懒加载、根目录与收藏标记", as
     assertEquals(await ui.item("散记二").locator("[data-pinned]").count(), 0);
     assertEquals(await pinned.getAttribute("aria-level"), "1");
     assertEquals(await ui.item("未分类").count(), 0);
+});
+
+test("返回目录后重新定位外部移走的当前文档，保留其他文件夹的分页请求", async () => {
+    await using fx = await openTreeFixture(sidebar, async ({ notebook, note }) => {
+        const target = await notebook("归档");
+        const other = await notebook("资料");
+        for (let i = 1; i <= 21; i++) {
+            await note({ title: `资料${i}`, body: "内容", notebookId: other.id });
+        }
+        const doc = await note({ title: "待归档", body: "正文", notebookId: null });
+        return { doc, target, other };
+    });
+    const { page, context, origin, ids, ui } = fx;
+    const notebooks = (await (await context.request.get(`${origin}/api/document-notebooks`)).json()).data;
+    await ui.item("待归档").click();
+    await ui.selected("待归档");
+    await ui.item("资料").click();
+    const more = (url: URL) => url.pathname === "/api/documents" &&
+        url.searchParams.get("notebookId") === ids.other.id && url.searchParams.has("cursor");
+    const gate = Promise.withResolvers<void>();
+    await page.route(more, async (route) => {
+        await gate.promise;
+        await route.continue();
+    });
+    try {
+        const pending = page.waitForRequest((request) => more(new URL(request.url())));
+        await ui.item("加载更多").click();
+        await pending;
+        await ui.search.fill("待归档");
+        await ui.button("打开文档：待归档").waitFor();
+        const moved = await context.request.post(`${origin}/api/documents/${ids.doc.id}/position`, {
+            headers: { Origin: origin },
+            data: {
+                source: getDocumentPosition(ids.doc, notebooks),
+                notebookId: ids.target.id,
+                targetPath: getNotebookPath(notebooks, ids.target.id),
+            },
+        });
+        assert(moved.ok());
+        await ui.search.fill("");
+        await ui.item("归档").and(page.locator('[aria-expanded="true"]')).waitFor();
+        await ui.selected("待归档");
+        await ui.newNote.hover();
+        // e2e-copy-ok: the dynamic create target must identify the destination folder.
+        await page.getByRole("tooltip", { name: "在“归档”中新建文档" }).waitFor();
+    } finally {
+        gate.resolve();
+    }
+    await ui.item("资料1").waitFor();
 });
 
 test("笔记本树：根目录分页", async () => {
@@ -336,9 +471,21 @@ test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切换�
         "pin marker omitted from sidebar list rows",
     );
 
-    // Search is list mode too; clearing restores the previous mode (收藏).
+    // Start on another document so opening the expanded result must navigate.
+    await ui.button("打开文档：散记置顶").click();
+    await page.waitForFunction(() =>
+        document.querySelector<HTMLInputElement>('[data-window-id="notes"] [data-notes-field="title"]')
+            ?.value === "散记置顶"
+    );
     await ui.search.fill("读书笔记");
-    await ui.button("打开文档：新读书笔记").waitFor();
+    await ui.frame.locator('[data-notes-action="clear-empty-query"]').waitFor();
+    assertEquals(await ui.button(/^打开文档：/).count(), 0);
+    await ui.button("扩大到全部文档").click();
+    await ui.button("打开文档：新读书笔记").click();
+    await page.waitForFunction(() =>
+        document.querySelector<HTMLInputElement>('[data-window-id="notes"] [data-notes-field="title"]')
+            ?.value === "新读书笔记"
+    );
     assertEquals(await ui.mode(), "list");
     await expectTooltip(ui.newNote, "新建文档");
     await ui.search.fill("");
@@ -357,8 +504,11 @@ test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切换�
     assertEquals(await expanded(ui.item("阅读")), "true");
     await ui.selected("新读书笔记");
 
-    // Opening a note from the list reveals it in the tree.
+    // The focused notebook still scopes the search. Expand before opening a different folder.
     await ui.search.fill("工作笔记");
+    await ui.frame.locator('[data-notes-action="clear-empty-query"]').waitFor();
+    assertEquals(await ui.button(/^打开文档：/).count(), 0);
+    await ui.button("扩大到全部文档").click();
     await ui.button("打开文档：工作笔记").click();
     await page.waitForFunction(
         (name) =>

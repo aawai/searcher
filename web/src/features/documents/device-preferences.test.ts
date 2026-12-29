@@ -6,6 +6,8 @@ import {
     effectivePaneWidth,
     OUTLINE_WIDTH,
     readDevicePreferences,
+    readReadingPreferences,
+    writeReadingPreferences,
     readOutlineWidth,
     readSidebarCollapsed,
     readSidebarWidth,
@@ -27,6 +29,17 @@ function memoryStorage(): DevicePreferenceStorage {
         },
     };
 }
+
+test("阅读字号和宽度仅在同一设备、账户复用，存储不可用时恢复标准", () => {
+    const device = memoryStorage();
+    const settings = { font: "large", width: "small" } as const;
+    const defaults = { font: "normal", width: "normal" };
+    writeReadingPreferences(device, "alice", settings);
+    assertEquals(readReadingPreferences(device, "alice"), settings);
+    assertEquals(readReadingPreferences(device, "bob"), defaults);
+    assertEquals(readReadingPreferences(memoryStorage(), "alice"), defaults);
+    assertEquals(readReadingPreferences(null, "alice"), defaults);
+});
 
 const DEFAULT_PREFS = { toolbarCollapsed: null, outlineOpen: false };
 

@@ -1,5 +1,5 @@
 import { createRandomId } from "../../lib/random-id.ts";
-import { useCommittedRef } from "./useCommittedRef.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConversationFullData } from "./types.ts";
 import { api, ApiError, json } from "../../lib/api.ts";

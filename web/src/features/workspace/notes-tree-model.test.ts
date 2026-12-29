@@ -7,6 +7,7 @@ import type {
 import { documentNotebookTree } from "./document-notebooks.ts";
 import {
     buildTreeEntries,
+    commitTreePage,
     createTargetTitle,
     indexNoteNotebooks,
     type NodePage,
@@ -20,6 +21,7 @@ const notebook = (
     sortOrder: number,
     parentId: string | null = null,
 ): DocumentNotebookDto => ({
+    hierarchyRevision: 1,
     id,
     name,
     sortOrder,
@@ -32,6 +34,7 @@ const note = (
     notebookId: string | null,
     kind: DocumentSummaryDto["kind"] = "doc",
 ): DocumentSummaryDto => ({
+    positionRevision: 1,
     id,
     title: id,
     displayTitle: id,
@@ -52,6 +55,7 @@ const page = (
     items: DocumentSummaryDto[],
     extra: Partial<NodePage> = {},
 ): NodePage => ({
+    loadedCount: items.length,
     items,
     nextCursor: null,
     status: "loaded",
@@ -59,6 +63,47 @@ const page = (
     loadingMore: false,
     loadMoreError: null,
     ...extra,
+});
+
+test("moving notes merges independent folder responses by revision, not arrival order", () => {
+    const old = page([note("a", "s"), note("b", "s"), note("c", "s")], {
+        nextCursor: "more",
+    });
+    const moved = page(
+        ["a", "c"].map((id) => ({ ...note(id, null), positionRevision: 2 })),
+    );
+    const original = new Map([["nb:s", old]]);
+    const updated = commitTreePage(original, ROOT_KEY, moved);
+    const expected = page([note("b", "s")], { loadedCount: 3, nextCursor: "more" });
+    assertEquals(updated.get("nb:s"), expected);
+    assertEquals(updated.get(ROOT_KEY), moved);
+    const late = commitTreePage(updated, "nb:s", old);
+    assertEquals(late.get("nb:s"), expected);
+    assertEquals(late.get(ROOT_KEY), moved);
+    assertEquals(indexNoteNotebooks(late).get("a"), null);
+});
+
+test("cursor overlap retains the highest position at its own index in a single folder", () => {
+    const old = note("a", null);
+    const moved = { ...old, positionRevision: 2 };
+    const middle = Array.from({ length: 100 }, (_, i) => note(String(i), null));
+    for (const [first, last] of [[old, moved], [moved, old]]) {
+        const rows = page([first, ...middle, last]);
+        const result = commitTreePage(new Map(), ROOT_KEY, rows);
+        assertEquals(result.get(ROOT_KEY)?.items, first === moved ? [moved, ...middle] : [...middle, moved]);
+    }
+});
+
+test("an invalidated placement stays out of late pages without shrinking the refresh window", () => {
+    const rows = Array.from({ length: 40 }, (_, i) => note(String(i), null));
+    const other = page([note("x", "s")], { loadingMore: true, nextCursor: "more" });
+    const floors = new Map([["1", 2]]);
+    const result = commitTreePage(new Map([["nb:s", other]]), ROOT_KEY, page(rows), floors);
+    assertEquals(result.get(ROOT_KEY)?.items, rows.filter((row) => row.id !== "1"));
+    assertEquals(result.get(ROOT_KEY)?.loadedCount, 40);
+    assertEquals(result.get("nb:s"), other);
+    const fresh = [{ ...rows[1], positionRevision: 2 }, rows[0], ...rows.slice(2)];
+    assertEquals(commitTreePage(result, ROOT_KEY, page(fresh), floors).get(ROOT_KEY)?.items, fresh);
 });
 
 const notebooks = [

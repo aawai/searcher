@@ -9,7 +9,15 @@ function notebook(
     sortOrder: number,
     parentId: string | null = null,
 ): DocumentNotebookDto {
-    return { id, name, sortOrder, parentId, createdAt: 0, updatedAt: 0 };
+    return {
+        id,
+        name,
+        hierarchyRevision: 1,
+        sortOrder,
+        parentId,
+        createdAt: 0,
+        updatedAt: 0,
+    };
 }
 
 test("Notebook tree lists roots and their children in picker order", () => {

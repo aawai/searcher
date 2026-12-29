@@ -1,3 +1,7 @@
+import { readdir, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { logger } from "@logger";
+import { documentAssetReclaims, documentAssets } from "../../db/schema.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import {
     BinaryAssetStore,
@@ -11,14 +15,113 @@ export function parseDocumentAssetFsFilename(
     return parseBinaryAssetFsFilename(storageRef);
 }
 
+function directoryForDatabase(path: string) {
+    return path === ":memory:" ? path : path + ".document-assets";
+}
+
 export class DocumentAssetStore extends BinaryAssetStore {
-    constructor(storageDir?: string) {
-        super(storageDir, {
-            defaultSubdir: "document-assets",
-            label: "document asset",
-            memoryOnMemoryDbPath: false,
-        });
+    static forDatabase(path: string) {
+        return new DocumentAssetStore(directoryForDatabase(path));
     }
+
+    constructor(
+        storageDir = directoryForDatabase(
+            process.env.DATABASE_PATH ?? "./data/searcher.sqlite",
+        ),
+    ) {
+        super(storageDir, { label: "document asset" });
+    }
+}
+
+/** All writers take the SQLite write lock before staging, including other processes. */
+export async function sweepDocumentAssetFiles(
+    store: DatabaseStore,
+    assets: DocumentAssetStore,
+): Promise<void> {
+    // Custom paths and the old sibling directory may serve multiple databases.
+    if (
+        !assets.isMemory &&
+        assets.storageDir !== directoryForDatabase(store.storagePath)
+    )
+        return;
+    await assets.withLock(() =>
+        store.run((db) =>
+            db.transaction(
+                async (tx) => {
+                    const held = new Set(
+                        (
+                            await tx
+                                .select({ ref: documentAssets.storageRef })
+                                .from(documentAssets)
+                        ).map(({ ref }) => ref),
+                    );
+                    const files = new Set(await assets.listFiles());
+                    if (!assets.isMemory) {
+                        const legacy = new DocumentAssetStore(
+                            join(dirname(store.storagePath), "document-assets"),
+                        );
+                        // Never move or sweep the legacy directory: another database might still use it.
+                        for (const ref of held) {
+                            const file = parseDocumentAssetFsFilename(ref);
+                            if (!file || files.has(file)) continue;
+                            const bytes = await legacy.readBytes(ref);
+                            if (bytes)
+                                await assets.write(file.slice(0, -4), bytes);
+                        }
+                    }
+                    for (const row of await tx
+                        .select({ ref: documentAssetReclaims.storageRef })
+                        .from(documentAssetReclaims)) {
+                        held.add(row.ref);
+                    }
+                    let failures = 0;
+                    for (const file of files) {
+                        const ref = `fs:${file}`;
+                        if (held.has(ref)) continue;
+                        try {
+                            await assets.remove(ref);
+                        } catch {
+                            failures++;
+                        }
+                    }
+                    if (assets.storageDir !== ":memory:") {
+                        let entries;
+                        try {
+                            entries = await readdir(assets.storageDir, {
+                                withFileTypes: true,
+                            });
+                        } catch (error) {
+                            if (
+                                (error as NodeJS.ErrnoException).code !==
+                                "ENOENT"
+                            )
+                                throw error;
+                        }
+                        for (const entry of entries ?? []) {
+                            if (
+                                !entry.isFile() ||
+                                !/^\.tmp-[0-9a-f-]{36}$/.test(entry.name)
+                            )
+                                continue;
+                            try {
+                                await rm(join(assets.storageDir, entry.name), {
+                                    force: true,
+                                });
+                            } catch {
+                                failures++;
+                            }
+                        }
+                    }
+                    if (failures)
+                        logger.warn(
+                            { failures },
+                            "Document asset cleanup pending next startup",
+                        );
+                },
+                { behavior: "immediate" },
+            ),
+        ),
+    );
 }
 
 /**

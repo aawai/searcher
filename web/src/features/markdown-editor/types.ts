@@ -90,7 +90,9 @@ export interface MarkdownEditorCommandParams {
 export interface MarkdownEditorHandle {
     getMarkdown(): string;
     parseMarkdown(markdown: string): ProseMirrorNode | null;
-    replaceMarkdown(markdown: string): void;
+    serializeMarkdown(doc: ProseMirrorNode): string;
+    /** Start a fresh undo/redo history. A pooled rebind is silent. */
+    replaceMarkdown(markdown: string, notify?: boolean): void;
     focus(): void;
     undo(): boolean;
     redo(): boolean;
@@ -104,6 +106,8 @@ export interface MarkdownEditorHandle {
 }
 
 export interface MarkdownEditorOptions {
+    /** Reject the serialized edit before publishing state or history. */
+    beforeChange?: (markdown: string) => boolean;
     /** Display soft newlines as line breaks, without changing their serialized Markdown. */
     preserveSoftBreaks?: boolean;
     /** Additional Milkdown plugins to register during editor initialization */

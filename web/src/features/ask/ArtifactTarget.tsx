@@ -6,7 +6,7 @@ import {
     RadioGroup,
     RadioGroupItem,
 } from "../../components/ui/radio-group.tsx";
-import { fetchRecentNotes } from "./save-to-note.ts";
+import { fetchRecentNotes, useArtifactSession } from "./save-to-note.ts";
 
 export function ArtifactTarget({
     onChoose,
@@ -17,6 +17,7 @@ export function ArtifactTarget({
     value: string;
     disabled?: boolean;
 }) {
+    const session = useArtifactSession();
     const [query, setQuery] = useState("");
     const [results, setResults] = useState<DocumentSummaryDto[]>();
     const [cursor, setCursor] = useState<string | null>(null);
@@ -25,21 +26,22 @@ export function ArtifactTarget({
     const [error, setError] = useState(false);
     const [reload, setReload] = useState(0);
     useEffect(() => {
+        if (session === null) return;
         const controller = new AbortController();
         const { signal } = controller;
         if (!cursor) setResults(undefined);
         setLoading(true);
         setError(false);
         const search = () =>
-            void fetchRecentNotes(query, signal, cursor).then(
+            void fetchRecentNotes(query, signal, cursor, session?.userId ?? undefined).then(
                 ({ items, nextCursor }) => {
-                    if (signal.aborted) return;
+                    if (signal.aborted || (session && !session.isCurrent())) return;
                     setResults((prev) => cursor && prev ? prev.concat(items) : items);
                     setNext(nextCursor);
                     setLoading(false);
                 },
                 () => {
-                    if (signal.aborted) return;
+                    if (signal.aborted || (session && !session.isCurrent())) return;
                     setError(true);
                     setLoading(false);
                 },
@@ -53,7 +55,8 @@ export function ArtifactTarget({
             clearTimeout(timer);
             controller.abort();
         };
-    }, [query, cursor, reload]);
+    }, [query, cursor, reload, session]);
+    if (session === null) return null;
     return (
         <div className="flex min-w-0 flex-col gap-2">
             <Input

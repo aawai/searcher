@@ -15,7 +15,6 @@ export function sourceAiRange(body: string, start: number, end: number) {
 // In a sequence of plain paragraphs each pair of paragraph boundaries
 // corresponds to exactly two newlines. Reject other Markdown layouts.
 export function plainParagraphRange(doc: Node, from: number, to: number, body: string) {
-    if (doc.content.size !== body.length + 2) return;
     let offset = 0;
     for (let index = 0; index < doc.childCount; index++) {
         const block = doc.child(index);
@@ -30,6 +29,9 @@ export function plainParagraphRange(doc: Node, from: number, to: number, body: s
             offset += inline.nodeSize;
         }
     }
-    if (from >= 1 && to <= body.length + 1 && from < to)
+    // A Markdown serializer may terminate the last paragraph with a newline.
+    // It is outside the selectable node; never guess through other syntax.
+    if (offset < body.length && !/^[\r\n]+$/u.test(body.slice(offset))) return;
+    if (from >= 1 && to <= offset + 1 && from < to)
         return { start: from - 1, end: to - 1 };
 }

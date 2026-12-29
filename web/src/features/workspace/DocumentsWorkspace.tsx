@@ -25,6 +25,7 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
+import { useSidebarSearch } from "./DocumentSearchScope.tsx";
 import { DocumentsSidebar } from "./DocumentsSidebar.tsx";
 import { WindowDrawer } from "../../components/ui/window-drawer.tsx";
 import { WindowOverlay } from "../../components/ui/window-overlay.tsx";
@@ -45,9 +46,6 @@ import { documentLruCache } from "../documents/document-cache.ts";
 import {
     clearCachedDocumentLockStatus,
     fetchDocumentLockStatus,
-    getCachedDocumentLockStatus,
-    relockDocumentLockKeepalive,
-    relockDocumentLockSession,
 } from "../documents/document-lock-api.ts";
 import { documentSelfEchoRegistry } from "../documents/document-self-echo.ts";
 import { MilkdownEnginePool } from "../documents/milkdown-engine-pool.ts";
@@ -56,7 +54,16 @@ import type {
     DocumentEditorTaskBridge,
     PendingTaskToggle,
 } from "../documents/document-session-types.ts";
+import {
+    DocumentVisit,
+    useDocumentTrail,
+} from "../documents/document-navigation.tsx";
+import type { RegisterPrivateLeave } from "../documents/use-private-document-leave.tsx";
 import { WorkspaceActivity } from "./WorkspaceActivity.ts";
+import { DocumentDraftRecovery } from "../documents/DocumentDraftRecovery.tsx";
+import { draftChanged, revokeNewDraft, watchDraftAccount } from "../documents/local-drafts.ts";
+import { checkDraftAccess } from "../documents/draft-access.ts";
+import type { DocumentLocalDraft } from "../documents/document-session-types.ts";
 
 /** A wider sidebar never leaves the editor narrower than at the persistent threshold. */
 const MIN_EDITOR_WIDTH = BREAKPOINTS.notesSidebar - SIDEBAR_WIDTH.default;
@@ -107,11 +114,13 @@ export interface DocumentsWorkspaceProps {
     windowLeading?: HTMLElement | null;
     /** Full screen presents the sidebar as a floating drawer toggled from the titlebar. */
     fullScreen?: boolean;
+    onFullScreenChange?: (fullScreen: boolean) => void;
     /** True while the notes window is still resolving its initial note (e.g. last-opened). */
     restoring?: boolean;
     onOpenTrash: (origin?: HTMLElement | null) => void;
     narrow: boolean;
     onDirtyChange?: (dirty: boolean) => void;
+    registerPrivateLeave?: RegisterPrivateLeave;
     eventSubscriptions?: DocumentEventSubscriptions;
     onDocumentUpdated?: (document: DocumentDto) => void;
     onDraftSync?: (draft: DocumentEditorDraftSync | null) => void;
@@ -190,6 +199,23 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
     >(null);
     const attachmentsTriggerRef = useRef<HTMLButtonElement>(null);
     const [newSession, setNewSession] = useState(0);
+    const [resumeDraft, setResumeDraft] = useState<DocumentLocalDraft>();
+    const resumeDocumentId = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        if (props.state.view !== "documents/new") setResumeDraft(undefined);
+    }, [props.state.view, props.userId]);
+    useEffect(() => {
+        if (!resumeDraft?.operation || !resumeDraft.draftId || !window.BroadcastChannel) return;
+        const { draftId, operation } = resumeDraft;
+        const channel = new window.BroadcastChannel("document-draft-change");
+        channel.onmessage = ({ data }) => {
+            if (data?.userId !== props.userId || data.draftId !== draftId ||
+                data.requestId !== operation.input.requestId) return;
+            revokeNewDraft(props.userId, draftId);
+            setResumeDraft(undefined);
+        };
+        return () => channel.close();
+    }, [props.userId, resumeDraft]);
     const createdId = useRef<string | null>(null);
     // Where notes the sidebar has not loaded live; a new note's notebook is known here.
     const noteNotebooks = useRef(new Map<string, string | null>());
@@ -200,53 +226,15 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         },
         [],
     );
-    const activeLockedDocIdRef = useRef<string | null>(null);
-    const flushBeforeLeaveRef = useRef<(() => Promise<void>) | null>(null);
-    const relockChainRef = useRef<Promise<void>>(Promise.resolve());
-    const registerBeforeLeaveFlush = useCallback(
-        (flush: (() => Promise<void>) | null) => {
-            flushBeforeLeaveRef.current = flush;
-        },
-        [],
-    );
-    const handleEditorDocumentUpdated = useCallback((doc: DocumentDto) => {
-        if (doc.notebookId !== undefined) {
-            noteNotebooks.current.set(doc.id, doc.notebookId);
-        }
-        if (doc.isLocked && !doc.locked) {
-            activeLockedDocIdRef.current = doc.id;
-        } else if (activeLockedDocIdRef.current === doc.id) {
-            activeLockedDocIdRef.current = null;
-        }
-        sidebarPatcherRef.current?.(doc);
-        props.onDocumentUpdated?.(doc);
-    }, [props.onDocumentUpdated]);
-    const relockOnLeaveIfNeeded = useCallback(
-        async (nextDocId?: string | null) => {
-            const status = getCachedDocumentLockStatus();
-            const currentLocked = activeLockedDocIdRef.current;
-            if (
-                status?.autoLockPolicy !== "on_leave" ||
-                !currentLocked ||
-                (nextDocId && currentLocked === nextDocId)
-            ) {
-                await relockChainRef.current;
-                return;
+    const handleEditorDocumentUpdated = useCallback(
+        (doc: DocumentDto) => {
+            if (doc.notebookId !== undefined) {
+                noteNotebooks.current.set(doc.id, doc.notebookId);
             }
-            activeLockedDocIdRef.current = null;
-            const flush = flushBeforeLeaveRef.current;
-            const run = relockChainRef.current.then(async () => {
-                // Flush pending edits before revoking the grant so debounced changes are not dropped with 423.
-                await flush?.().catch(() => {});
-                enginePoolRef.current?.purgeIdle();
-                clearDocumentAssetCache();
-                await relockDocumentLockSession().catch(() => {});
-                setRevision((value) => value + 1);
-            });
-            relockChainRef.current = run;
-            await run;
+            sidebarPatcherRef.current?.(doc);
+            props.onDocumentUpdated?.(doc);
         },
-        [],
+        [props.onDocumentUpdated],
     );
     const enginePoolRef = useRef<MilkdownEnginePool | null>(null);
     if (!enginePoolRef.current) {
@@ -264,16 +252,51 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             clearCachedDocumentLockStatus();
         }
     }, [props.userId]);
-    useEffect(() => () => {
-        enginePoolRef.current?.destroyAll();
-        documentLruCache.clear();
-        documentSelfEchoRegistry.clear();
-        clearDocumentAssetCache();
-        clearCachedDocumentLockStatus();
-    }, []);
-    const currentDocId = props.state.view === "documents/edit"
-        ? props.state.id
-        : null;
+    useEffect(
+        () => () => {
+            enginePoolRef.current?.destroyAll();
+            documentLruCache.clear();
+            documentSelfEchoRegistry.clear();
+            clearDocumentAssetCache();
+            clearCachedDocumentLockStatus();
+        },
+        [],
+    );
+    useEffect(
+        () =>
+            watchDraftAccount(props.userId, () => {
+                setResumeDraft(undefined);
+                enginePoolRef.current?.clearUser(props.userId);
+                documentLruCache.clearUser(props.userId);
+                clearDocumentAssetCache();
+                clearCachedDocumentLockStatus();
+            }),
+        [props.userId],
+    );
+    useEffect(
+        () =>
+            props.eventSubscriptions?.subscribeAll(
+                ({ documentId, restricted }) => {
+                    if (!restricted) return;
+                    if (resumeDraft?.operation && resumeDraft.draftId &&
+                        (!resumeDocumentId.current || resumeDocumentId.current === documentId)) {
+                        // Stop autosave before dropping the editor's recovered input. A
+                        // missing receipt may since have committed in another tab.
+                        revokeNewDraft(props.userId, resumeDraft.draftId);
+                        setResumeDraft(undefined);
+                        void checkDraftAccess(resumeDraft, {
+                            restricted: resumeDocumentId.current === documentId,
+                        }).then(draftChanged);
+                    }
+                    documentLruCache.deleteDocument(props.userId, documentId);
+                    enginePoolRef.current?.purgeIdle();
+                    clearDocumentAssetCache();
+                },
+            ),
+        [props.eventSubscriptions, props.userId, resumeDraft],
+    );
+    const currentDocId =
+        props.state.view === "documents/edit" ? props.state.id : null;
     useEffect(() => {
         if (!props.eventSubscriptions) return;
         return props.eventSubscriptions.subscribeLock(() => {
@@ -283,35 +306,6 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             setRevision((value) => value + 1);
         });
     }, [props.eventSubscriptions]);
-    useEffect(() => {
-        const handlePageHide = () => {
-            const status = getCachedDocumentLockStatus();
-            if (
-                status?.autoLockPolicy === "on_leave" &&
-                activeLockedDocIdRef.current
-            ) {
-                activeLockedDocIdRef.current = null;
-                enginePoolRef.current?.purgeIdle();
-                clearDocumentAssetCache();
-                relockDocumentLockKeepalive();
-            }
-        };
-        window.addEventListener("pagehide", handlePageHide);
-        return () => window.removeEventListener("pagehide", handlePageHide);
-    }, []);
-    const prevDocIdRef = useRef<string | null>(currentDocId);
-    useEffect(() => {
-        const prevDocId = prevDocIdRef.current;
-        prevDocIdRef.current = currentDocId;
-        if (prevDocId && prevDocId !== currentDocId) {
-            void relockOnLeaveIfNeeded(currentDocId);
-        }
-    }, [currentDocId, relockOnLeaveIfNeeded]);
-    useEffect(() => {
-        if (!active) {
-            void relockOnLeaveIfNeeded(null);
-        }
-    }, [active, relockOnLeaveIfNeeded]);
     const refresh = () => setRevision((value) => value + 1);
     const collapseRef = useRef<HTMLButtonElement>(null);
     // The collapse and expand buttons replace each other; focus follows the toggle.
@@ -446,12 +440,22 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
     const drawerWidth = props.narrow
         ? "min(308px, 82cqi)"
         : `min(${pcDrawerWidth}px, 82cqi)`;
+    const openSequence = useRef(0);
+    useEffect(
+        () => () => {
+            openSequence.current++;
+        },
+        [props.userId],
+    );
     const openDocument = async (id: string) => {
-        await relockOnLeaveIfNeeded(id);
+        const sequence = ++openSequence.current;
         const opened = await props.onOpenDocument(id);
+        if (sequence !== openSequence.current) return false;
         if (opened) {
             if (
-                props.scope.type === "tasks" || props.scope.type === "snippets"
+                !props.query.trim() &&
+                (props.scope.type === "tasks" ||
+                    props.scope.type === "snippets")
             ) {
                 props.onScopeChange({ type: "tree" });
             }
@@ -459,6 +463,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         }
         return opened;
     };
+    const trail = useDocumentTrail(props.userId, currentDocId, openDocument);
     const newDocument = async (
         target: {
             notebookId: string | null;
@@ -471,8 +476,8 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             (props.state.target.kind ?? "doc") !== (target.kind ?? "doc") ||
             props.state.target.notebookId !== target.notebookId
         ) {
-            await relockOnLeaveIfNeeded(null);
             if (!await props.onNewDocument(target)) return;
+            setResumeDraft(undefined);
             setNewSession((value) => value + 1);
         }
         if (props.scope.type === "tasks" || props.scope.type === "snippets") {
@@ -487,7 +492,6 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             props.state.view !== "documents/root" &&
             props.onNavigateRoot
         ) {
-            await relockOnLeaveIfNeeded(null);
             if (!await props.onNavigateRoot()) return;
         }
         props.onScopeChange(nextScope);
@@ -561,17 +565,37 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
         )
         : null;
 
+    const search = useSidebarSearch(props.scope);
     const sidebarNav = (
         <nav
             aria-label="文档侧栏"
             id="notes-sidebar"
             data-notes-sidebar=""
+            className="flex flex-col"
         >
+            <DocumentDraftRecovery
+                key={props.userId}
+                userId={props.userId}
+                onResume={async (draft, documentId, valid) => {
+                    if (!draft.target || draft.userId !== props.userId)
+                        return false;
+                    if (!(await props.onNewDocument(draft.target)) || !valid())
+                        return false;
+                    resumeDocumentId.current = documentId;
+                    setResumeDraft(draft);
+                    setNewSession((value) => value + 1);
+                    props.onScopeChange({ type: "tree" });
+                    closeDrawer(false);
+                    return true;
+                }}
+            />
             <DocumentsSidebar
                 state={props.state}
                 dragDisabled={props.fullScreen}
                 userId={props.userId}
                 query={props.query}
+                search={search}
+                revealSearch={() => props.onSidebarOpenChange(true)}
                 onQueryChange={props.onQueryChange}
                 scope={props.scope}
                 onScopeChange={(nextScope) => void handleScopeChange(nextScope)}
@@ -614,6 +638,9 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 : undefined}
         >
             {leadingToggle}
+            {props.windowLeading &&
+                trail.controls &&
+                createPortal(trail.controls, props.windowLeading)}
             {useDrawerMode
                 ? (
                     <WindowDrawer
@@ -725,92 +752,8 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                 />
             </WindowOverlay>
             <main className="documents-editor-pane box-border flex min-h-0 min-w-0 flex-1 overflow-hidden pt-[var(--space-4)]">
-                {props.state.view === "documents/root"
-                    ? props.scope.type === "tasks"
-                        ? (
-                            <Suspense
-                                fallback={
-                                    <EditorPanePlaceholder
-                                        leading={sidebarToggle}
-                                    >
-                                        <LoadingState density="compact">
-                                            加载中…
-                                        </LoadingState>
-                                    </EditorPanePlaceholder>
-                                }
-                            >
-                                <DocumentTasksView
-                                    leading={sidebarToggle}
-                                    revision={revision}
-                                    eventSubscriptions={props.eventSubscriptions}
-                                    onOpenDocument={(id) =>
-                                        void openDocument(id)}
-                                    onChanged={refresh}
-                                    onDocumentUpdated={props.onDocumentUpdated}
-                                />
-                            </Suspense>
-                        )
-                        : props.scope.type === "snippets"
-                        ? (
-                            <Suspense
-                                fallback={
-                                    <EditorPanePlaceholder
-                                        leading={sidebarToggle}
-                                    >
-                                        <LoadingState density="compact">
-                                            加载中…
-                                        </LoadingState>
-                                    </EditorPanePlaceholder>
-                                }
-                            >
-                                <DocumentSnippetsView
-                                    leading={sidebarToggle}
-                                    revision={revision}
-                                    eventSubscriptions={props.eventSubscriptions}
-                                    onOpenDocument={(id) =>
-                                        void openDocument(id)}
-                                    onNewSnippet={() =>
-                                        void newDocument({
-                                            notebookId: null,
-                                            isHomeFixed: false,
-                                            kind: "snippet",
-                                        })}
-                                />
-                            </Suspense>
-                        )
-                        : (
-                            <EditorPanePlaceholder leading={sidebarToggle}>
-                                {props.restoring
-                                    ? (
-                                        <LoadingState density="compact">
-                                            加载中…
-                                        </LoadingState>
-                                    )
-                                    : (
-                                        <EmptyState
-                                            illustration="empty-documents"
-                                            illustrationSize="md"
-                                            title="选择或新建文档"
-                                            headingLevel={3}
-                                            density="compact"
-                                            action={
-                                                <Button
-                                                    type="button"
-                                                    variant="default"
-                                                    onClick={() =>
-                                                        void newDocument({
-                                                            notebookId: null,
-                                                            isHomeFixed: false,
-                                                        })}
-                                                >
-                                                    新建文档
-                                                </Button>
-                                            }
-                                        />
-                                    )}
-                            </EditorPanePlaceholder>
-                        )
-                    : (
+                {props.state.view === "documents/root" ? (
+                    props.scope.type === "tasks" ? (
                         <Suspense
                             fallback={
                                 <EditorPanePlaceholder leading={sidebarToggle}>
@@ -820,16 +763,108 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                 </EditorPanePlaceholder>
                             }
                         >
+                            <DocumentTasksView
+                                userId={props.userId}
+                                leading={sidebarToggle}
+                                revision={revision}
+                                eventSubscriptions={props.eventSubscriptions}
+                                onOpenDocument={(id) => void openDocument(id)}
+                                onChanged={refresh}
+                                onDocumentUpdated={props.onDocumentUpdated}
+                            />
+                        </Suspense>
+                    ) : props.scope.type === "snippets" ? (
+                        <Suspense
+                            fallback={
+                                <EditorPanePlaceholder leading={sidebarToggle}>
+                                    <LoadingState density="compact">
+                                        加载中…
+                                    </LoadingState>
+                                </EditorPanePlaceholder>
+                            }
+                        >
+                            <DocumentSnippetsView
+                                leading={sidebarToggle}
+                                revision={revision}
+                                eventSubscriptions={props.eventSubscriptions}
+                                onOpenDocument={(id) => void openDocument(id)}
+                                onNewSnippet={() =>
+                                    void newDocument({
+                                        notebookId: null,
+                                        isHomeFixed: false,
+                                        kind: "snippet",
+                                    })
+                                }
+                            />
+                        </Suspense>
+                    ) : (
+                        <EditorPanePlaceholder leading={sidebarToggle}>
+                            {props.restoring ? (
+                                <LoadingState density="compact">
+                                    加载中…
+                                </LoadingState>
+                            ) : (
+                                <EmptyState
+                                    illustration="empty-documents"
+                                    illustrationSize="md"
+                                    title="选择或新建文档"
+                                    headingLevel={3}
+                                    density="compact"
+                                    action={
+                                        <Button
+                                            type="button"
+                                            variant="default"
+                                            onClick={() =>
+                                                void newDocument({
+                                                    notebookId: null,
+                                                    isHomeFixed: false,
+                                                })
+                                            }
+                                        >
+                                            新建文档
+                                        </Button>
+                                    }
+                                />
+                            )}
+                        </EditorPanePlaceholder>
+                    )
+                ) : (
+                    <Suspense
+                        fallback={
+                            <EditorPanePlaceholder leading={sidebarToggle}>
+                                <LoadingState density="compact">
+                                    加载中…
+                                </LoadingState>
+                            </EditorPanePlaceholder>
+                        }
+                    >
+                        <DocumentVisit.Provider value={trail.visit}>
                             <DocumentEditor
                                 key={editorKey}
-                                leading={sidebarToggle}
-                                documentId={props.state.view ===
-                                        "documents/edit"
-                                    ? props.state.id
-                                    : undefined}
-                                target={props.state.view === "documents/new"
-                                    ? props.state.target
-                                    : undefined}
+                                resumeDraft={resumeDraft}
+                                fullScreen={props.fullScreen}
+                                onFullScreenChange={props.onFullScreenChange}
+                                leading={
+                                    props.windowLeading || !trail.controls ? (
+                                        sidebarToggle
+                                    ) : (
+                                        <>
+                                            {" "}
+                                            {sidebarToggle}
+                                            {trail.controls}
+                                        </>
+                                    )
+                                }
+                                documentId={
+                                    props.state.view === "documents/edit"
+                                        ? props.state.id
+                                        : undefined
+                                }
+                                target={
+                                    props.state.view === "documents/new"
+                                        ? props.state.target
+                                        : undefined
+                                }
                                 onCreated={(id) => {
                                     createdId.current = id;
                                     if (props.state.view === "documents/new") {
@@ -843,7 +878,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                 }}
                                 onDocumentTrashed={props.onDocumentTrashed}
                                 userId={props.userId}
-                                onOpenDocument={(id) => void openDocument(id)}
+                                onOpenDocument={openDocument}
                                 onDirtyChange={props.onDirtyChange}
                                 onChanged={refresh}
                                 onDocumentUpdated={handleEditorDocumentUpdated}
@@ -880,11 +915,14 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                     : undefined}
                                 eventSubscriptions={props.eventSubscriptions}
                                 enginePool={enginePoolRef.current}
-                                registerBeforeLeaveFlush={registerBeforeLeaveFlush}
+                                registerPrivateLeave={
+                                    props.registerPrivateLeave
+                                }
                                 onAskWithNote={props.onAskWithNote}
                             />
-                        </Suspense>
-                    )}
+                        </DocumentVisit.Provider>
+                    </Suspense>
+                )}
             </main>
         </div>
     );

@@ -33,6 +33,7 @@ import { registerContextRoutes } from "./features/ai/context.route.ts";
 import { registerAuditRoutes } from "./features/audit/audit.route.ts";
 import { registerSearchRoutes } from "./features/search/search.route.ts";
 import { registerWebAppIconsRoutes } from "./features/webapp-icons/webapp-icons.route.ts";
+import { registerDocumentImportRoutes } from "./features/portability/document-import.route.ts";
 import { registerPortabilityRoutes } from "./features/portability/portability.route.ts";
 import { registerSystemRoutes } from "./features/system/system.route.ts";
 import { SystemService } from "./features/system/service.ts";
@@ -402,15 +403,9 @@ export function createApp(
     if (!wallpaperService.store && deps.store) {
         wallpaperService.setStore(deps.store);
     }
-    const documentAssetStore =
-        deps.documentAssets ??
-        new DocumentAssetStore(
-            deps.store.storagePath === ":memory:"
-                ? ":memory:"
-                : join(dirname(deps.store.storagePath), "document-assets"),
-        );
-    const avatarAssetStore =
-        deps.avatarAssets ??
+    const documentAssetStore = deps.documentAssets ??
+        DocumentAssetStore.forDatabase(deps.store.storagePath);
+    const avatarAssetStore = deps.avatarAssets ??
         new AvatarAssetStore(
             deps.store.storagePath === ":memory:"
                 ? ":memory:"
@@ -532,6 +527,14 @@ export function createApp(
         }
         return await compressMiddleware(c, next);
     });
+    // Account-bound JSON must never be served from an HTTP cache after a
+    // cookie switch, bypassing the session middleware's owner comparison.
+    app.use("/api/*", async (c, next) => {
+        await next();
+        if (c.req.header("X-Expected-User-Id") !== undefined) {
+            c.header("Cache-Control", "private, no-store");
+        }
+    });
     app.use("/api/*", createBodyLimitMiddleware());
     app.use("/api/*", createApiSecurityMiddleware({ origin: deps.origin }));
 
@@ -568,6 +571,7 @@ export function createApp(
     registerSearchRoutes(routes, sharedDeps);
     registerWebAppIconsRoutes(routes, sharedDeps);
     registerPortabilityRoutes(routes, sharedDeps);
+    registerDocumentImportRoutes(routes, sharedDeps);
     registerSystemRoutes(routes, sharedDeps, systemService);
     routes.mount(app, [createSessionMiddleware(deps.auth), aiWriteGate]);
     app.on(["GET", "HEAD"], "/assets/*", async (c) => {
