@@ -1019,10 +1019,15 @@ test("pebble: narrow copy results stay aligned and clear the action and selectio
         await apiRequest(page, "/api/documents", "POST", {
             title: "History view", kind: "snippet", body: "```sh\ngit log --oneline --no-merges --date-order --all -5\n```",
         });
+        await apiRequest(page, "/api/documents", "POST", {
+            title: "Track changes", kind: "snippet", body: "```sh\ngit diff --stat --cached -- src/\n```",
+        });
         const input = page.locator("#search-query");
         for (const [kind, query, width] of [
             ["calculator", "-123456789*123456789", 320],
+            ["calculator", "-10000000000*10000000000", 320],
             ["snippet", "Release notes", 320],
+            ["snippet", "Track changes", 320],
             ["snippet", "History view", 481],
         ] as const) {
             await page.setViewportSize({ width, height: 568 });
