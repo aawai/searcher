@@ -1145,7 +1145,7 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
     }
 });
 
-for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote relogout", "remote late relogout", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
+for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote relogout", "remote late relogout", "remote failed relogout", "remote chained relogout", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
     const sameAccount = scenario !== "switched";
     if (typeof globalThis.indexedDB === "undefined") setupMockIndexedDB();
     // Each simulated browser has independent disk and unpublished account fences.
@@ -1235,6 +1235,50 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                 assertEquals(resumed, state.authSession.draftEpoch);
                 assertEquals(resumed, store.epoch);
                 const revoke = tab.captureDraftCleanup(alice.id);
+                if (scenario === "remote failed relogout" || scenario === "remote chained relogout") {
+                    // B still remembers T. A fresh tab may have adopted U and
+                    // handed the same full storage slot on to the next logout.
+                    let last = resumed;
+                    let latestLogout: ((success: boolean) => void) | undefined;
+                    if (scenario === "remote chained relogout") {
+                        vi.resetModules();
+                        const another = await import("./session-drafts.ts");
+                        another.renewDraftSession(alice.id);
+                        last = another.resumeDraftEpoch(localStorage, alice.id);
+                        assertEquals(Boolean(last && last !== resumed), true);
+                        latestLogout = another.captureDraftCleanup(alice.id);
+                    }
+                    await ctx.actFlush(() => { globalThis.dispatchEvent(new window.Event("searcher:auth-expired")); });
+                    await ctx.actFlush(() => state.login(alice));
+                    disconnect();
+                    const current = state.authSession.draftEpoch;
+                    assertEquals(Boolean(current && current !== resumed && current !== last), true);
+                    const fresh = new DraftStore(alice.id);
+                    const closeFresh = fresh.connect(() => {});
+                    const latest = fresh.save(scope, false, undefined, { ...oldBody, text: "newest login" });
+                    if (!latestLogout) revoke(false); // C's failure must not roll back an adopted lease.
+                    finish!(true);
+                    blocked.mockRestore();
+                    if (latestLogout) {
+                        revoke(true);
+                        latestLogout(true);
+                    }
+                    const key = epochKey(alice.id);
+                    const newValue = localStorage.getItem(key);
+                    assertEquals(newValue, current);
+                    await ctx.actFlush(() => {
+                        window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue }));
+                    });
+                    assertEquals(state.aiHandoff?.owner, alice.id);
+                    assertEquals(fresh.active, true);
+                    assertEquals(fresh.get(latest!.revision)?.text, "newest login");
+                    closeFresh();
+                    const reopened = new DraftStore(alice.id);
+                    const stop = reopened.connect(() => {});
+                    assertEquals(reopened.get(latest!.revision)?.text, "newest login");
+                    stop();
+                    return;
+                }
                 if (scenario === "remote late relogout") {
                     // A returns while C is still waiting for its logout response.
                     // Once space is available, a new login in B must not join C.

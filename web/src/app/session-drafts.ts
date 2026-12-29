@@ -77,42 +77,40 @@ function localDeparture(id: string, epoch: string | null) {
         if (lease.epoch === epoch && lease.key.startsWith(pendingPrefix(id))) return lease;
 }
 
-// Keep the fence in this document even when quota prevents publishing it.
-// Retry while the disk still belongs to the same generation; never overwrite
-// a newer fence installed by another tab.
-export function draftEpoch(storage: Storage, id: string) {
-    const key = epochKey(id);
-    const stored = storage.getItem(key);
-    const pending = unpublished.get(id);
-    if (pending?.base === stored) {
-        try {
-            storage.setItem(key, pending.token);
-        } catch {
-            return pending.token;
-        }
+// A failed publication leaves the epoch in memory until space is available.
+function publishEpoch(storage: Storage, id: string, base: string | null, token: string) {
+    try {
+        storage.setItem(epochKey(id), token);
         unpublished.delete(id);
-        return pending.token;
+    } catch {
+        unpublished.set(id, { base, token });
     }
-    if (pending) unpublished.delete(id);
-    return stored;
+    return token;
 }
 
-// A new window joins the most recent login, including one whose epoch has
-// not been published yet. Only session transitions need to enumerate leases.
+export function draftEpoch(storage: Storage, id: string) {
+    // No scan on normal edits. A quota retry must first check for a handoff.
+    return unpublished.has(id) ? resumeDraftEpoch(storage, id) : storage.getItem(epochKey(id));
+}
+
+// Follow the shared chain from disk, not a tab's cached token: the same
+// fixed-size slot may have changed hands several times while this tab slept.
 export function resumeDraftEpoch(storage: Storage, id: string) {
     const disk = storage.getItem(epochKey(id));
     const pending = unpublished.get(id);
-    let next = pending?.base === disk ? pending.token : disk;
     const leases = departures(storage, id);
+    let next = disk;
     for (let i = 0; i < leases.length; i++) {
         const origin = pendingPrefix(id) + draftGeneration(next);
-        const lease = leases.find((l) => l.epoch === next && l.adopted) ??
-            leases.find((l) => l.key.startsWith(origin) && l.epoch !== next);
+        const lease = leases.find((l) => l.key.startsWith(origin) && l.epoch !== next) ??
+            leases.find((l) => l.epoch === next && l.adopted);
         if (!lease) break;
         next = lease.adopted ? lease.token : lease.epoch;
     }
-    if (next && next !== disk) unpublished.set(id, { base: disk, token: next });
-    return draftEpoch(storage, id);
+    if (next === disk && pending?.base === disk) next = pending.token;
+    if (next && next !== disk) return publishEpoch(storage, id, disk, next);
+    if (pending) unpublished.delete(id);
+    return disk;
 }
 
 // Normal logins recover saved drafts. Only a login racing a logout must
@@ -124,8 +122,7 @@ export function renewDraftSession(accountId: string) {
         const leases = departures(storage, accountId).filter((l) => l.epoch === epoch);
         const token = (leases[0] ?? localDeparture(accountId, epoch))?.token;
         if (!token) return;
-        unpublished.set(accountId, { base: storage.getItem(epochKey(accountId)), token });
-        draftEpoch(storage, accountId);
+        publishEpoch(storage, accountId, storage.getItem(epochKey(accountId)), token);
         if (unpublished.has(accountId)) {
             for (const lease of leases) storeDeparture(storage, { ...lease, adopted: true });
         }
@@ -191,17 +188,18 @@ export function captureDraftCleanup(accountId: string) {
             const held = marker && readDeparture(storage, marker.key);
             const owned = held && held.epoch === epoch && held.token === marker?.token;
             if (!success) {
-                if (owned && previous && storage.getItem(epochKey(accountId)) !== epoch)
-                    storeDeparture(storage, previous);
-                else if (owned) storage.removeItem(held.key);
+                if (!owned) return;
+                const disk = storage.getItem(epochKey(accountId));
+                // An adopted lease is the new login's only shared fence while
+                // storage is full. Its predecessor can no longer roll it back.
+                if (held.adopted && disk !== held.token) return;
+                if (!held.adopted && previous && disk !== epoch) storeDeparture(storage, previous);
+                else storage.removeItem(held.key);
                 return;
             }
             if (resumeDraftEpoch(storage, accountId) === epoch) {
-                unpublished.set(accountId, {
-                    base: storage.getItem(epochKey(accountId)),
-                    token: marker?.token ?? createRandomId(),
-                });
-                draftEpoch(storage, accountId);
+                publishEpoch(storage, accountId, storage.getItem(epochKey(accountId)),
+                    marker?.token ?? createRandomId());
             }
             for (const store of draftSessions)
                 if (store.accountId === accountId && store.epoch === epoch) store.invalidate();
