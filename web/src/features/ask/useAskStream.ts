@@ -634,6 +634,11 @@ export function shouldApplyCanonicalConversation(params: {
     return response !== undefined && response.status !== "streaming";
 }
 
+function rethrowChatTransportError(cause: unknown): never {
+    if (!(cause instanceof TypeError)) throw cause;
+    throw new Error("AI 请求失败，请检查网络后重试。", { cause });
+}
+
 /**
  * Hook managing the Ask page streaming request lifecycle, SSE parsing,
  * optimistic snapshot updates, abort handling, and Searcher backend reconciliation.
@@ -849,7 +854,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                         },
                     ),
                     signal: controller.signal,
-                });
+                }).catch(rethrowChatTransportError);
 
                 if (!response.ok || !response.body) {
                     if (response.status === 401) {
@@ -871,9 +876,14 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 let buffer = "";
 
                 while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
+                    let chunk: ReadableStreamReadResult<Uint8Array>;
+                    try {
+                        chunk = await reader.read();
+                    } catch (error) {
+                        rethrowChatTransportError(error);
+                    }
+                    if (chunk.done) break;
+                    buffer += decoder.decode(chunk.value, { stream: true });
                     const blocks = buffer.split(/\r?\n\r?\n/);
                     buffer = blocks.pop() ?? "";
                     for (const b of blocks) handleBlock(b);
@@ -898,10 +908,9 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 tokenBatcher.cancel();
                 if (!controller.signal.aborted) {
                     acc.streamFailed = true;
-                    const failureReason =
-                        e instanceof Error ? e.message : errorMessage(e);
-                    acc.errorMessage = failureReason;
-                    latestRef.current.setError(failureReason);
+                    // A server error frame can arrive just before the connection drops.
+                    acc.errorMessage ??= e instanceof Error ? e.message : errorMessage(e);
+                    latestRef.current.setError(acc.errorMessage);
                     publishStream();
                 }
             } finally {
@@ -954,54 +963,49 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     // Only update conversation state if epoch matches (prevents hijacking on conversation switch)
                     if (acc.meta && currentEpoch === epochRef.current) {
                         const convId = acc.meta.conversationId;
-                        try {
-                            const [currentConv, items] = await Promise.all([
-                                api<ConversationFullData>(
-                                    `/api/ai/conversations/${encodeURIComponent(
-                                        convId,
-                                    )}`,
-                                ),
-                                api<AiConversationDto[]>(
-                                    "/api/ai/conversations",
-                                ),
-                            ]);
-                            if (currentEpoch === epochRef.current) {
-                                // Abort returns before the server finishes persisting its partial answer.
-                                // Keep the observed stream snapshot until canonical data is terminal.
-                                if (
-                                    shouldApplyCanonicalConversation({
-                                        isAborted: controller.signal.aborted,
-                                        isFailed: acc.streamFailed,
-                                        canonicalMessages: currentConv.messages,
-                                        assistantMessageId:
-                                            acc.meta.assistantMessageId,
-                                    })
-                                ) {
-                                    const assistantMessageId =
-                                        acc.meta.assistantMessageId;
-                                    const currentFailure =
-                                        acc.streamFailed &&
+                        const recovered = await Promise.all([
+                            api<ConversationFullData>(
+                                `/api/ai/conversations/${
+                                    encodeURIComponent(convId)
+                                }`,
+                            ),
+                            api<AiConversationDto[]>(
+                                "/api/ai/conversations",
+                            ),
+                        ]).catch(() => null);
+                        // A failed refresh must not replace the stream error or turn a stop into a failure.
+                        if (recovered && currentEpoch === epochRef.current) {
+                            const [currentConv, items] = recovered;
+                            // Abort returns before the server finishes persisting its partial answer.
+                            // Keep the observed stream snapshot until canonical data is terminal.
+                            if (
+                                shouldApplyCanonicalConversation({
+                                    isAborted: controller.signal.aborted,
+                                    isFailed: acc.streamFailed,
+                                    canonicalMessages: currentConv.messages,
+                                    assistantMessageId:
+                                        acc.meta.assistantMessageId,
+                                })
+                            ) {
+                                const assistantMessageId =
+                                    acc.meta.assistantMessageId;
+                                const currentFailure = acc.streamFailed &&
                                         acc.errorMessage &&
                                         assistantMessageId
-                                            ? {
-                                                  assistantMessageId,
-                                                  reason: acc.errorMessage,
-                                              }
-                                            : undefined;
-                                    latestRef.current.setConversation(
-                                        mergeCanonicalConversation({
-                                            canonical: currentConv,
-                                            previous: currentConversation,
-                                            currentFailure,
-                                        }),
-                                    );
-                                }
-                                latestRef.current.setHistory(items);
+                                    ? {
+                                        assistantMessageId,
+                                        reason: acc.errorMessage,
+                                    }
+                                    : undefined;
+                                latestRef.current.setConversation(
+                                    mergeCanonicalConversation({
+                                        canonical: currentConv,
+                                        previous: currentConversation,
+                                        currentFailure,
+                                    }),
+                                );
                             }
-                        } catch (e) {
-                            if (currentEpoch === epochRef.current) {
-                                latestRef.current.setError(errorMessage(e));
-                            }
+                            latestRef.current.setHistory(items);
                         }
                     }
 

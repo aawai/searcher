@@ -69,25 +69,12 @@ const SUGGESTIONS_MAX_HEIGHT = 360;
 const DEFAULT_SUGGESTIONS_GAP = 8;
 const DEFAULT_SUGGESTIONS_MARGIN = 16;
 
-function computeSuggestionsMaxHeight({
-    frameBottom,
-    viewportBottom,
-    gap,
-    margin,
-}: {
-    frameBottom: number;
-    viewportBottom: number;
-    gap: number;
-    margin: number;
-}): number {
-    const suggestionsTop = frameBottom + gap;
-    const hardCeiling = Math.max(
-        0,
-        Math.floor(viewportBottom - suggestionsTop),
+function computeSuggestionsMaxHeight(space: number, margin: number): number {
+    const ceiling = Math.max(0, Math.floor(space));
+    return Math.max(
+        Math.min(SUGGESTIONS_MIN_MAX_HEIGHT, ceiling),
+        Math.min(SUGGESTIONS_MAX_HEIGHT, Math.floor(space - margin)),
     );
-    const available = Math.floor(viewportBottom - margin - suggestionsTop);
-    const usableMin = Math.min(SUGGESTIONS_MIN_MAX_HEIGHT, hardCeiling);
-    return Math.max(usableMin, Math.min(SUGGESTIONS_MAX_HEIGHT, available));
 }
 
 export function SearcherSearchInput(
@@ -169,9 +156,11 @@ export function SearcherSearchInput(
     const frameRef = useRef<HTMLDivElement>(null);
     const suggestionsOuterRef = useRef<HTMLDivElement>(null);
     const suggestionsInnerRef = useRef<HTMLDivElement>(null);
-    const [suggestionsMaxHeight, setSuggestionsMaxHeight] = useState<
-        number | null
-    >(null);
+    const [suggestionsLayout, setSuggestionsLayout] = useState<{
+        side: "top" | "bottom";
+        maxHeight: number;
+    } | null>(null);
+    const suggestionsMaxHeight = suggestionsLayout?.maxHeight ?? null;
     // IME 组合态：组合期间的方向键、Enter 属于输入法候选操作，不能驱动联想或提交。
     const composingRef = useRef(false);
     const [composing, setComposing] = useState(false);
@@ -328,7 +317,7 @@ export function SearcherSearchInput(
 
     useLayoutEffect(() => {
         if (!suggestionPresence.mounted) {
-            setSuggestionsMaxHeight(null);
+            setSuggestionsLayout(null);
             return;
         }
         const frame = frameRef.current;
@@ -358,13 +347,26 @@ export function SearcherSearchInput(
                 vvBottom,
                 globalThis.innerHeight - dockInsetBottom,
             );
-            const next = computeSuggestionsMaxHeight({
-                frameBottom: frame.getBoundingClientRect().bottom,
-                viewportBottom: effectiveBottom,
-                gap,
+            const box = frame.getBoundingClientRect();
+            const below = effectiveBottom - box.bottom - gap;
+            const effectiveTop = Math.max(
+                vv?.offsetTop ?? 0,
+                parseFloat(rootStyle.getPropertyValue("--dock-inset-top")) || 0,
+            );
+            // Leave a gap at the upper viewport edge as well as at the input.
+            const above = box.top - effectiveTop - 2 * gap;
+            const side = below < Math.min(above, SUGGESTIONS_MIN_MAX_HEIGHT)
+                ? "top"
+                : "bottom";
+            const maxHeight = computeSuggestionsMaxHeight(
+                side === "top" ? above : below,
                 margin,
-            });
-            setSuggestionsMaxHeight((prev) => (prev === next ? prev : next));
+            );
+            setSuggestionsLayout((prev) =>
+                prev?.side === side && prev.maxHeight === maxHeight
+                    ? prev
+                    : { side, maxHeight }
+            );
         };
 
         const schedule = () => {
@@ -416,11 +418,12 @@ export function SearcherSearchInput(
         onlineUnavailable,
     ]);
 
-    useEffect(() => {
+    // A flip or a smaller viewport can clip the current row without changing its index.
+    useLayoutEffect(() => {
         if (!isOpen || selectedIndex < 0) return;
         document.getElementById(`${listboxId}-${selectedIndex}`)
             ?.scrollIntoView({ block: "nearest" });
-    }, [isOpen, selectedIndex, listboxId]);
+    }, [isOpen, selectedIndex, listboxId, suggestionsLayout]);
 
     // Global keyboard shortcut focus (/)
     useEffect(() => {
@@ -741,6 +744,7 @@ export function SearcherSearchInput(
                             className="search-frame relative flex items-center w-full h-[var(--search-height)] gap-0 py-[var(--space-search-inset-block)] px-[var(--space-search-inset-inline)] rounded-[var(--search-radius)]"
                             ref={frameRef}
                             data-keyboard-action={keyboardAction}
+                            data-highlight-source={isOpen ? view.selection?.source : undefined}
                         >
                             <EngineSelector
                                 engine={engine}
@@ -877,7 +881,7 @@ export function SearcherSearchInput(
                 </span>
                 <AutocompleteContent
                     anchor={frameRef.current}
-                    side="bottom"
+                    side={suggestionsLayout?.side ?? "bottom"}
                     align="start"
                     sideOffset={DEFAULT_SUGGESTIONS_GAP}
                     className="search-suggestions m-0 border border-[var(--border)] w-[var(--anchor-width,100%)] max-h-[min(360px,var(--available-height,360px))] overflow-y-auto p-1 rounded-[var(--shape-suggestions-radius)] z-[var(--elevation-suggestions)]"

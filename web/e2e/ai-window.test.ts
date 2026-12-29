@@ -1117,6 +1117,16 @@ test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保护与
             await waitComposerValue(page, "失败后应恢复");
             await page.unroute("**/api/ai/chat/stream");
 
+            await page.route("**/api/ai/chat/stream", (route) =>
+                route.abort("internetdisconnected")
+            );
+            await ask(page, "断线后应保留");
+            await waitComposerValue(page, "断线后应保留");
+            const alert = aiWindow(page).locator('.status-banner[role="alert"]');
+            await alert.waitFor();
+            assert(/网络/.test(await alert.innerText()));
+            await page.unroute("**/api/ai/chat/stream");
+
             await composer(page).fill("");
             await page.locator('[data-ask-action="new"]:visible').click();
             await page.waitForURL(harness.origin + "/ask");

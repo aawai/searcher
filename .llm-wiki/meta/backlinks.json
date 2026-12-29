@@ -1652,6 +1652,9 @@
   "sources/obs-2026-12-28-点阵像素-v6-优化方案-待评审": [],
   "sources/obs-2026-12-28-点阵像素-v6-本轮排除植物插画": [],
   "sources/obs-2026-12-28-视觉风格-像素-指点阵像素主题": [],
+  "sources/obs-2026-12-29-vitest-文件去重-视觉分片与资源报告": [],
+  "sources/obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案": [],
+  "sources/obs-2026-12-29-注册夹具需要同步初始-preferences-行": [],
   "sources/searcher-session-token-hash-is-not-salted": [
     "concepts/session-security-and-isolation"
   ],

@@ -38,6 +38,17 @@ test.concurrent.each(VISUAL_STYLE_IDS)("selected settings navigation has an inde
                 cdp,
             );
         }
+        if (style === "pebble") {
+            await page.locator('.accent-swatch-color[data-accent="rose"]').click();
+            const highContrast = page.locator("[data-high-contrast-toggle]");
+            await highContrast.click();
+            await page.locator('html[data-contrast="more"]').waitFor();
+            await checkSelectedFocus(page, `pebble/${theme}/high-contrast`, cdp);
+            await highContrast.click();
+            await page.emulateMedia({ forcedColors: "active" });
+            await checkSelectedFocus(page, `pebble/${theme}/forced`, cdp);
+            await page.emulateMedia({ forcedColors: "none" });
+        }
     }
     if (style !== VISUAL_STYLE_IDS.at(-1)) return;
     await page.locator('.accent-swatch-color[data-accent="wallpaper"]').click();

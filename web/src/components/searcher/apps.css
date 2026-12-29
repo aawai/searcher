@@ -127,23 +127,21 @@
         border: 0;
         background: var(--surface-solid);
         box-shadow: var(--pebble-shadow-card);
-        transition: box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
-            background-color var(--motion-fast) var(--ease-standard),
-            transform var(--pebble-motion-press) var(--pebble-ease-spring);
+        transition: box-shadow var(--motion-base) var(--pebble-ease-spring),
+            background-color var(--motion-fast) var(--ease-standard);
         @media (hover: hover) {
             &:hover {
-                transform: translateY(-2px);
                 background: var(--surface-l3);
                 box-shadow: var(--pebble-shadow-raised-sm);
             }
         }
         &:active {
-            transform: translateY(1px) scale(0.96);
+            transition-duration: var(--pebble-motion-press);
             box-shadow: var(--pebble-shadow-pressed);
         }
         &:is(.is-selected, [data-checked]) {
-            background: var(--surface-l3);
-            box-shadow: var(--pebble-shadow-card), 0 0 0 1.5px var(--pebble-selected-ring);
+            background: var(--accent-soft);
+            box-shadow: inset 0 0 0 1.5px var(--accent);
         }
     }
     [data-visual-style="retro"] [data-slot="radio"].app-ai-candidate-card {

@@ -85,11 +85,13 @@ function parseBlurPx(value: string): number {
     return Number(match[1]);
 }
 
-function assertContrastAA(fg: Rgb, bg: Rgb, label: string): void {
+function assertContrastAA(
+    fg: Rgb, bg: Rgb, label: string, minimum = WCAG_AA_TEXT,
+): void {
     const ratio = contrast(fg, bg);
     assert(
-        ratio >= WCAG_AA_TEXT,
-        `${label} contrast ${ratio.toFixed(2)}:1 < ${WCAG_AA_TEXT}`,
+        ratio >= minimum,
+        `${label} contrast ${ratio.toFixed(4)}:1 < ${minimum}`,
     );
 }
 
@@ -721,7 +723,7 @@ for (const scheme of SCHEMES) {
         }
     });
 
-    test(`pebble ${scheme}: --foreground, --muted, and 7 warm clay accents hold WCAG AA (4.5:1) and APCA |Lc| >= 60`, () => {
+    test(`pebble ${scheme}: --foreground, --muted, and derived accents hold AA; fixed minerals hold 4.75:1 and APCA |Lc| >= 62.1`, () => {
         for (const preset of VIVID_PRESETS) {
             const tokens = cascadeVisualTheme("pebble", scheme, preset);
             const fg = resolveColorValue(tokens, "var(--foreground)");
@@ -747,6 +749,12 @@ for (const scheme of SCHEMES) {
                     `pebble ${scheme}/${preset} --muted on ${surfaceToken}`,
                 );
             }
+            assertContrastAA(
+                resolveColorValue(tokens, "var(--surface-user-note-ink)"),
+                resolveColorValue(tokens, "var(--surface-user-note)"),
+                `pebble ${scheme}/${preset} user note`,
+            );
+            const minimum = preset === "wallpaper" ? WCAG_AA_TEXT : 4.75;
             const accent = resolveColorValue(tokens, "var(--accent)");
             const hover = resolveColorValue(tokens, "var(--accent-hover)");
             const active = resolveColorValue(tokens, "var(--accent-active)");
@@ -759,35 +767,70 @@ for (const scheme of SCHEMES) {
                     accent,
                     resolveColorValue(tokens, `var(${surfaceToken})`),
                     `pebble ${scheme}/${preset} --accent on ${surfaceToken}`,
+                    minimum,
                 );
             }
             assertContrastAA(
                 accent,
                 accentSoftColor(tokens),
                 `pebble ${scheme}/${preset} --accent on --accent-soft`,
+                minimum,
             );
             assertContrastAA(
                 accentFg,
                 accent,
                 `pebble ${scheme}/${preset} --accent-foreground on --accent`,
+                minimum,
             );
             assertContrastAA(
                 accentFg,
                 hover,
                 `pebble ${scheme}/${preset} --accent-foreground on --accent-hover`,
+                minimum,
             );
             assertContrastAA(
                 accentFg,
                 active,
                 `pebble ${scheme}/${preset} --accent-foreground on --accent-active`,
+                minimum,
+            );
+            const faint = resolveColorValue(tokens, "var(--ink-faint)");
+            for (const surface of ["--surface-soft", "--surface-l3"]) {
+                assertContrastAA(
+                    faint,
+                    resolveColorValue(tokens, `var(${surface})`),
+                    `pebble ${scheme}/${preset} faint ink on ${surface}`,
+                );
+            }
+            const keyInk = resolveColorValue(tokens, "var(--pebble-key-ink)");
+            const dockInk = resolveColorValue(tokens, "var(--dock-active-ink)");
+            for (const [ink, fill] of [
+                [keyInk, "--pebble-key-bg"],
+                [keyInk, "--pebble-key-hover"],
+                [keyInk, "--pebble-key-active"],
+                [dockInk, "--dock-active-bg"],
+                [dockInk, "--dock-active-bg-hover"],
+            ] as const) {
+                const bg = resolveColorValue(tokens, `var(${fill})`);
+                const label = `pebble ${scheme}/${preset} ink on ${fill}`;
+                assertContrastAA(ink, bg, label, minimum);
+                if (preset !== "wallpaper") {
+                    assert(Math.abs(apcaLc(ink, bg)) >= 62.1, label + " APCA");
+                }
+            }
+            assertContrastAA(
+                resolveColorValue(tokens, "var(--dock-active-bg)"),
+                resolveColorValue(tokens, "var(--surface-solid)"),
+                `pebble ${scheme}/${preset} active Dock against its tray`,
+                WCAG_GRAPHIC,
             );
             if (preset !== "wallpaper") {
                 const lc = Math.abs(apcaLc(accentFg, accent));
                 assert(
-                    lc >= APCA_INTERACTIVE_MIN,
+                    lc >= 62.1,
                     `pebble ${scheme}/${preset} APCA |Lc| ${
-                        lc.toFixed(1)
-                    } < ${APCA_INTERACTIVE_MIN}`,
+                        lc.toFixed(3)
+                    } < 62.1`,
                 );
             }
         }
@@ -1213,10 +1256,10 @@ test("anti-regression guardrails: wallpaper fallback ink-blue vs blue swatch and
         const danger = resolveColorValue(tokens, "var(--danger)");
         const dist = oklabDistance(rose, danger);
         assert(
-            dist >= ROSE_DANGER_OKLAB_MIN,
+            dist >= 0.0846,
             `pebble ${scheme} rose vs --danger OKLab distance ${
-                dist.toFixed(3)
-            } < ${ROSE_DANGER_OKLAB_MIN}`,
+                dist.toFixed(6)
+            } < 0.0846`,
         );
     }
 });
@@ -1253,7 +1296,7 @@ test("vivid Risograph --syntax-* tokens meet WCAG AA on --surface-code-well acro
     }
 });
 
-test("pebble warm clay --syntax-* tokens meet WCAG AA on --surface-code-well across all static accents", () => {
+test("pebble syntax holds 5.55:1 on the code well across all static accents", () => {
     const syntaxTokens = [
         "--syntax-keyword",
         "--syntax-title",
@@ -1279,6 +1322,7 @@ test("pebble warm clay --syntax-* tokens meet WCAG AA on --surface-code-well acr
                     fg,
                     wellBg,
                     `pebble/${scheme}/${preset} ${token} on --surface-code-well`,
+                    5.55,
                 );
             }
         }

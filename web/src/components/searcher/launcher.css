@@ -676,7 +676,7 @@
             }
         }
     }
-    /* Pebble 2.0 (Honed Stone & Ceramic): 36% squircle keycap plates + variant-safe radius (fixes Dock 0px bug) + 4 gentle motifs. */
+    /* Move the keycap, never its label or pointer target. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .webapp-glyph {
             corner-shape: round;
@@ -686,8 +686,8 @@
             );
             box-shadow: var(--icon-plate-edge), var(--icon-plate-shadow);
             transition:
-                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
-                transform var(--pebble-motion-press) var(--pebble-ease-spring);
+                box-shadow var(--motion-base) var(--pebble-ease-spring),
+                transform var(--motion-base) var(--pebble-ease-spring);
             @supports (corner-shape: squircle) {
                 corner-shape: squircle;
             }
@@ -781,22 +781,20 @@
         }
         @media (hover: hover) {
             .webapp-icon:hover .webapp-glyph {
-                transform: translateY(-2px) scale(1.03);
+                box-shadow: var(--pebble-shadow-raised-md);
             }
         }
         .webapp-icon:active .webapp-glyph {
-            transform: translateY(1px) scale(0.95);
-        }
-        @media (prefers-reduced-motion: reduce) {
-            .webapp-icon:is(:hover, :active) .webapp-glyph {
-                transform: none;
+            box-shadow: var(--pebble-shadow-pressed);
+            transition-duration: var(--pebble-motion-press);
+            @media (prefers-reduced-motion: no-preference) {
+                transform: translateY(1px);
             }
         }
         .launcher-action-glyph,
         .launcher-grid--library .launcher-action-cell .launcher-action-glyph {
             corner-shape: round;
-            border: 1.5px dashed
-                color-mix(in srgb, var(--pebble-control-rim) 72%, transparent);
+            border: 1.5px dashed var(--pebble-control-rim);
             border-radius: var(--radius-launcher-icon);
             background: var(--surface-soft);
             box-shadow: none;
@@ -975,11 +973,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    [data-visual-style="vivid"] .webapp-icon:is(:hover, :active) .webapp-glyph {
-        transform: none;
-        transition: none;
-    }
-    [data-visual-style="retro"] .webapp-icon:is(:hover, :active) .webapp-glyph,
+    :is(
+            [data-visual-style="vivid"],
+            [data-visual-style="pebble"],
+            [data-visual-style="retro"]
+        )
+        .webapp-icon:is(:hover, :active)
+        .webapp-glyph,
     [data-visual-style="retro"]
         :is(
             .launcher-folder-surface,

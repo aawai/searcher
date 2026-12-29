@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-28T09:24:51.796Z",
+  "last_updated": "2026-12-29T09:22:26.137Z",
   "pages": {
     "concepts/abortcontroller-and-request-cancellation": {
       "type": "concept",
@@ -4528,6 +4528,51 @@
       "observed_at": "2026-12-28T06:14:50.514Z",
       "created": "2026-12-28",
       "updated": "2026-12-28"
+    },
+    "sources/obs-2026-12-29-vitest-文件去重-视觉分片与资源报告": {
+      "type": "source",
+      "title": "Observation: Vitest 文件去重、视觉分片与资源报告",
+      "tags": [
+        "testing",
+        "vitest",
+        "e2e"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-29-vitest-文件去重-视觉分片与资源报告",
+      "relevance": "high",
+      "observed_at": "2026-12-29T03:54:03.873Z",
+      "created": "2026-12-29",
+      "updated": "2026-12-29"
+    },
+    "sources/obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案": {
+      "type": "source",
+      "title": "Observation: 柔光鹅卵石 4.0 防退化审核版方案",
+      "tags": [
+        "pebble",
+        "ui",
+        "design"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案",
+      "relevance": "high",
+      "observed_at": "2026-12-29T09:22:26.102Z",
+      "created": "2026-12-29",
+      "updated": "2026-12-29"
+    },
+    "sources/obs-2026-12-29-注册夹具需要同步初始-preferences-行": {
+      "type": "source",
+      "title": "Observation: 注册夹具需要同步初始 preferences 行",
+      "tags": [
+        "vitest",
+        "fixtures",
+        "preferences"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-29-注册夹具需要同步初始-preferences-行",
+      "relevance": "high",
+      "observed_at": "2026-12-29T03:46:41.134Z",
+      "created": "2026-12-29",
+      "updated": "2026-12-29"
     },
     "sources/searcher-session-token-hash-is-not-salted": {
       "type": "source",
