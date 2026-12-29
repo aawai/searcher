@@ -797,9 +797,9 @@ function PaletteItemContent({
             </span>
             {item.kind === "command"
                 ? (
-                    <kbd className="command-palette-kbd inline-flex items-center justify-center min-w-[1.375rem] px-1.5 py-0.5 whitespace-nowrap shrink-0 tabular-nums">
+                    <span className="command-prefix">
                         {item.command.prefix}
-                    </kbd>
+                    </span>
                 )
                 : badge && (
                     <span className="command-palette-badge px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full">

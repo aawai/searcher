@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { BotanicalSpecies } from "@shared/wallpaper.ts";
+import { useCalmClock } from "../../features/home-calm/useHomeCalm.ts";
 import type {
     BackdropPolarity,
     MastheadBands,
@@ -246,6 +247,7 @@ export default function BotanicalSceneCanvas({
     testId,
 }: BotanicalSceneCanvasProps) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const dateKey = formatLocalDateKey(useCalmClock("day"));
     const propsRef = useRef({
         overPhoto,
         backdropPolarity,
@@ -296,9 +298,7 @@ export default function BotanicalSceneCanvas({
             "(prefers-reduced-transparency: reduce)",
         );
 
-        const nowDate = new Date();
-        const dateKey = formatLocalDateKey(nowDate);
-        const localHour = nowDate.getHours();
+        const localHour = new Date().getHours();
         const diurnalWind = resolveDiurnalWindScale(localHour);
         const concreteSpecies = resolveBotanicalSpecies(species, dateKey);
 
@@ -1103,7 +1103,7 @@ export default function BotanicalSceneCanvas({
             onDormantChangeRef.current = null;
             for (const fn of cleanups) fn();
         };
-    }, [species, embedded]);
+    }, [species, embedded, dateKey]);
 
     return (
         <canvas

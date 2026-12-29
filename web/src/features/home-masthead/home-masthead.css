@@ -335,6 +335,10 @@
     line-height: var(--font-masthead-day-line-height);
     padding-block-end: 0.14em;
 }
+.home-masthead__weekday {
+    font-weight: var(--font-label-weight);
+    color: color-mix(in oklab, var(--foreground) 24%, var(--muted));
+}
 .home-masthead__month {
     font-family: var(--font-serif);
     font-size: var(--font-masthead-month-size);
@@ -501,6 +505,9 @@
     }
 }
 /* 3. Section headings */
+.home-masthead__section-title {
+    color: var(--foreground);
+}
 .home-masthead__section-head {
     &::before {
         content: "";
@@ -844,6 +851,17 @@
     [data-visual-style="retro"] {
         .home-masthead {
             text-rendering: auto;
+        }
+        &:not([data-contrast="more"]) .home-masthead[data-wallpaper-image="true"] {
+            & :is(.home-masthead__date-side, .home-masthead__section-head) {
+                --retro-wallpaper-divider: color-mix(in oklab, var(--foreground) 24%, transparent);
+            }
+            & .home-masthead__date-side {
+                border-inline-start-color: var(--retro-wallpaper-divider);
+            }
+            & .home-masthead__section-head::after {
+                background: repeating-linear-gradient(to right, var(--retro-wallpaper-divider) 0 2px, transparent 2px 6px);
+            }
         }
         .home-masthead__time,
         .home-masthead__entry-no,

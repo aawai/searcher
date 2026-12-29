@@ -3,6 +3,11 @@
     max-width: var(--layout-home-search-max);
     position: relative;
 }
+/* The list is portalled: give both surfaces the same icon and text columns. */
+:is(.search-frame, .search-suggestions) {
+    --search-engine-width: 54px;
+    --search-text-gap: var(--space-2);
+}
 .search-frame {
     --search-focus-elevation: 0 2px 5px -2px rgb(15 23 42 / 0.04),
         0 10px 22px -8px rgb(15 23 42 / 0.07);
@@ -105,10 +110,12 @@
     }
 }
 .search-engine {
+    position: relative;
+    width: var(--search-engine-width);
     transition: background var(--motion-fast) var(--ease-standard);
     & :is(.engine-icon, .engine-mark) {
-        filter: saturate(0.22);
-        opacity: 0.78;
+        filter: saturate(0.72);
+        opacity: 0.92;
         transition: filter var(--motion-fast) var(--ease-standard),
             opacity var(--motion-fast) var(--ease-standard);
     }
@@ -165,6 +172,7 @@
     text-overflow: ellipsis;
 }
 .search-suggestions {
+    padding-inline: var(--space-search-inset-inline);
     background: var(--material-thick-sheen), var(--material-thick);
     -webkit-backdrop-filter: var(--material-thick-filter);
     backdrop-filter: var(--material-thick-filter);
@@ -185,10 +193,24 @@
 .search-suggestions-viewport[data-height-animating="true"] {
     overflow: hidden;
 }
+:is(.suggestion-item, .suggestion-capture-btn) {
+    padding-inline-start: 0;
+}
+.suggestion-item-main {
+    display: grid;
+    grid-template-columns: var(--search-engine-width) minmax(0, 1fr);
+    column-gap: var(--search-text-gap);
+    & > :first-child {
+        justify-self: center;
+    }
+}
+.suggestion-group-label {
+    font-weight: var(--font-title-weight);
+}
 .suggestion-item {
     &:is(.active, [aria-selected="true"], [data-highlighted]) {
         background: var(--surface-highlight);
-        & .suggestion-icon {
+        & :is(.suggestion-icon, .command-prefix) {
             color: var(--foreground);
         }
     }
@@ -329,10 +351,27 @@
         max-width: 96px;
     }
 }
+@media (max-width: 480px) {
+    /* Give numeric results and two-line excerpts room before the copy action. */
+    .suggestion-item:is([data-omnibox-kind="calculator"], [data-omnibox-kind="snippet"]) {
+        column-gap: var(--space-1-5);
+        padding-inline-end: var(--space-2);
+        & .suggestion-item-main {
+            grid-template-columns: var(--space-7) minmax(0, 1fr);
+        }
+    }
+    .suggestion-calc-value {
+        font-size: var(--font-body-size);
+    }
+    .suggestion-item[data-omnibox-kind="app"] .suggestion-badge {
+        max-width: min(140px, 38%);
+    }
+}
 @media (pointer: coarse) {
     .search-submit {
         min-height: var(--control-height);
         min-width: var(--control-height);
+        margin-inline-start: calc((var(--touch-hit-size) - var(--control-height)) / 2);
         --touch-target-size: var(--touch-hit-size);
     }
     :is(.search-engine, .model-trigger) {
@@ -346,14 +385,53 @@
             inset: calc((100% - var(--touch-target-size)) / 2);
         }
     }
-    .search-engine {
-        min-width: var(--control-height);
+    .search-engine::after {
+        inset-inline: 0;
     }
     :is(.suggestion-item, .suggestion-capture-btn) {
         min-height: var(--row-min-height);
     }
 }
 @media (forced-colors: none) {
+    /* Standard draws the frame edge as a shadow but the popup edge as a border. */
+    :root:not([data-visual-opaque="true"]) .search-suggestions {
+        padding-inline: calc(var(--space-search-inset-inline) - var(--space-hairline));
+    }
+    :root:not([data-visual-opaque="true"]) .search-frame {
+        & .search-engine::before {
+            content: "";
+            position: absolute;
+            inset-inline-end: 0;
+            inset-block: var(--space-1-5);
+            width: var(--space-hairline);
+            background: var(--border);
+            pointer-events: none;
+            @media (prefers-reduced-motion: no-preference) {
+                transition: opacity var(--motion-fast) var(--ease-standard);
+            }
+        }
+        & .search-engine[data-menu-open="true"]::before {
+            opacity: 0;
+        }
+        @media (hover: hover) {
+            & .search-engine:hover::before {
+                opacity: 0;
+            }
+        }
+        & [data-slot="button"].search-submit:not(:disabled) {
+            background: var(--accent);
+            color: var(--accent-foreground);
+            box-shadow: var(--shadow-button-subtle);
+            @media (hover: hover) {
+                &:hover {
+                    background: var(--accent-hover);
+                }
+            }
+            &:active {
+                background: var(--accent-active);
+            }
+        }
+    }
     /* Vivid Neo-Brutalist search box & submit key (orthogonal to high contrast). */
     [data-visual-style="vivid"] .search-frame {
         background-color: var(--surface-solid);
@@ -373,9 +451,6 @@
             box-shadow: var(--vivid-canvas-shadow-md);
         }
         & .search-engine {
-            position: relative;
-            padding-inline-end: 10px;
-            margin-inline-end: 2px;
             /* Use ::before so @media (pointer: coarse) keeps ::after for 44px touch target. */
             &::before {
                 content: "";
@@ -503,24 +578,6 @@
         background-color: var(--surface-solid);
         box-shadow: none;
     }
-    [data-visual-style="retro"] {
-        /* Shared across the frame and the portalled listbox. */
-        --retro-engine-width: 54px;
-    }
-    [data-visual-style="retro"] .search-suggestions {
-        padding-inline: var(--space-search-inset-inline);
-        & .suggestion-item:has(.suggestion-text) {
-            padding-inline-start: 0;
-            & .suggestion-item-main {
-                display: grid;
-                grid-template-columns: var(--retro-engine-width) minmax(0, 1fr);
-                column-gap: var(--space-1);
-                & :is(.suggestion-icon, .suggestion-app-icon) {
-                    justify-self: center;
-                }
-            }
-        }
-    }
     [data-visual-style="retro"] .search-frame {
         height: var(--search-height);
         min-height: 0;
@@ -553,7 +610,6 @@
         }
         & .search-engine {
             border-radius: 0;
-            width: var(--retro-engine-width);
             background: var(--retro-engine-well-bg);
             border: 0;
             border-inline-end: 1px solid var(--border-subtle);
@@ -563,11 +619,6 @@
             &:is([aria-expanded="true"], [data-open], [data-menu-open="true"]) {
                 background: var(--retro-engine-well-bg);
                 border-inline-end-color: var(--retro-ink-border);
-            }
-            @media (pointer: coarse) {
-                &::after {
-                    inset-inline: 0;
-                }
             }
             &:active {
                 box-shadow: inset 0 0 0 1px var(--retro-ink-border);
@@ -590,11 +641,6 @@
         & :is(.search-engine, [data-slot="button"].search-submit):focus-visible {
             outline: 2px solid var(--ring);
             outline-offset: 1px;
-        }
-        @media (pointer: coarse) {
-            & .search-submit {
-                margin-inline-start: calc((var(--touch-hit-size) - var(--control-height)) / 2);
-            }
         }
         & [data-slot="button"].search-submit:not(:disabled) {
             background: var(--accent);

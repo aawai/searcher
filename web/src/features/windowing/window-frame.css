@@ -260,7 +260,7 @@
     }
 }
 .window-frame__title {
-    font-size: 0.8125rem;
+    font-size: var(--font-body-size);
     font-weight: var(--font-label-weight);
     transition: color var(--motion-fast) var(--ease-standard);
 }

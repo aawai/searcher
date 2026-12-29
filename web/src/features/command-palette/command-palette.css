@@ -28,7 +28,6 @@
     }
 }
 :is(
-    .command-palette-kbd,
     .command-palette-group-label,
     .command-palette-option-subtitle,
     .command-palette-badge
@@ -53,12 +52,8 @@
     border-radius: var(--radius-sm);
     background: var(--surface-chip);
 }
-.command-palette-kbd {
-    background: var(--surface-solid);
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-kbd);
-    font-family: var(--font-mono);
+.command-palette-group-label {
+    font-weight: var(--font-title-weight);
 }
 .command-palette-group + .command-palette-group {
     margin-top: var(--space-2);
@@ -72,11 +67,11 @@
     font-size: var(--font-body-size);
     line-height: var(--font-body-line-height);
     transition: background var(--motion-fast) var(--ease-standard);
-    &:hover {
-        background: var(--surface-hover);
-    }
     &[data-highlighted] {
         background: var(--surface-hover);
+        & .command-prefix {
+            color: inherit;
+        }
         &[data-selection-source="keyboard"] {
             background: var(--window-sidebar-active-bg);
             box-shadow: none;
@@ -132,17 +127,6 @@
             font-weight: 700;
             font-variant-numeric: tabular-nums;
         }
-        .command-palette-kbd {
-            background: var(--surface-solid);
-            color: var(--foreground);
-            border: 1.5px solid var(--vivid-ink-border);
-            box-shadow: var(--shadow-kbd);
-            font-weight: 700;
-        }
-        .command-palette-option[data-highlighted] .command-palette-kbd {
-            background: var(--vivid-secondary);
-            color: var(--vivid-secondary-ink);
-        }
         .command-palette-option {
             margin-inline-end: 3px;
             margin-block-end: 2px;
@@ -163,14 +147,6 @@
             border-radius: 24px;
             border: 0;
             box-shadow: var(--pebble-shadow-raised-lg);
-        }
-        .command-palette-kbd {
-            border-radius: 8px;
-            border: 0;
-            background: var(--surface-soft);
-            box-shadow: inset 0 0 0 1px var(--border-subtle);
-            font-family: var(--font-mono);
-            font-variant-numeric: tabular-nums;
         }
         .command-palette-option {
             border-radius: 16px;
@@ -253,16 +229,6 @@
             font-synthesis-weight: none;
             font-variant-numeric: tabular-nums;
         }
-        .command-palette-kbd {
-            border-radius: 0;
-            background: var(--surface-solid);
-            color: var(--foreground);
-            border: 1px solid var(--retro-ink-border);
-            box-shadow: none;
-            font-family: var(--font-retro-numeric);
-            font-weight: 400;
-            font-synthesis-weight: none;
-        }
         .command-palette-option {
             padding-inline-start: 22px;
             border-radius: 0;
@@ -308,12 +274,6 @@
                 background: var(--retro-invert-ink);
                 color: var(--retro-invert-bg);
                 border-color: var(--retro-invert-ink);
-            }
-            & .command-palette-kbd {
-                background: var(--retro-invert-ink);
-                color: var(--retro-invert-bg);
-                border-color: var(--retro-invert-ink);
-                box-shadow: none;
             }
             &::before {
                 content: "▸";
