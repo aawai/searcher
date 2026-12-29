@@ -118,9 +118,10 @@
     }
 }
 @media (pointer: coarse) {
-    .ask-composer-rail > :is(.button--icon, [data-ask-action="image-gallery"]) {
-        min-inline-size: var(--control-height);
-        margin-inline: var(--space-1);
+    /* Keep adjacent 44px hit areas separate even with narrow fallback glyphs. */
+    .ask-composer-rail > .button {
+        min-inline-size: var(--row-min-height);
+        margin-inline: var(--space-half);
     }
     :is(.ask-assistant-actions, .ask-user-actions)
         > [data-slot="button"].ask-action-icon-btn {
@@ -129,8 +130,8 @@
             inset-inline: calc((100% - var(--touch-hit-size)) / 2);
         }
     }
-    .ask-composer-rail > [data-slot="button"],
+    .ask-composer-rail > .button,
     .ask-session-navigation > [data-slot="button"] {
-        min-height: 40px;
+        min-height: var(--row-min-height);
     }
 }
