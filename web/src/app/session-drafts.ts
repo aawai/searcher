@@ -209,9 +209,12 @@ export function captureDraftCleanup(accountId: string) {
                 if (key.slice(key.lastIndexOf(":") + 1).startsWith(generation))
                     storage.removeItem(key);
             }
+            // The sweep can free the space needed to publish. Keep the epoch
+            // resolved above: removing its slot leaves only older sibling leases.
+            const retry = unpublished.get(accountId);
             if (owned) storage.removeItem(held.key);
-            // Removing departing records may have freed space for the fence.
-            if (unpublished.has(accountId)) draftEpoch(storage, accountId);
+            if (retry && storage.getItem(epochKey(accountId)) === retry.base)
+                publishEpoch(storage, accountId, retry.base, retry.token);
         } catch {
             if (success) {
                 for (const store of draftSessions)

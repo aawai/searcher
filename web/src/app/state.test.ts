@@ -1145,7 +1145,7 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
     }
 });
 
-for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote relogout", "remote late relogout", "remote failed relogout", "remote chained relogout", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
+for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote relogout", "remote late relogout", "remote failed relogout", "remote chained relogout", "remote parallel relogout", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
     const sameAccount = scenario !== "switched";
     if (typeof globalThis.indexedDB === "undefined") setupMockIndexedDB();
     // Each simulated browser has independent disk and unpublished account fences.
@@ -1191,6 +1191,11 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
             const remote = scenario.startsWith("remote");
             if (remote) vi.resetModules();
             const finish = remote
+                ? (await import("./session-drafts.ts")).captureDraftCleanup(alice.id)
+                : undefined;
+            // Two windows can start logout in the same generation before
+            // either response arrives. They share a token but own separate slots.
+            const sibling = scenario === "remote parallel relogout"
                 ? (await import("./session-drafts.ts")).captureDraftCleanup(alice.id)
                 : undefined;
             const pending = finish ? undefined : state.logout({ force: true });
@@ -1318,6 +1323,7 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                 assertEquals(state.aiHandoff, null);
                 assertEquals(store.active, false);
                 finish!(true);
+                sibling?.(true);
                 assertEquals(localStorage.getItem(key), newValue);
                 assertEquals(draftKeys(localStorage, ownerPrefix(alice.id) + "data:"), []);
                 disconnect();
