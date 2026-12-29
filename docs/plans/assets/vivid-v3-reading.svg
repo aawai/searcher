@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="548" viewBox="0 0 1000 548" role="img" aria-labelledby="title desc">
+  <title id="title">撞色 V3 夜间阅读样稿：暗色对话窗口</title>
+  <desc id="desc">蓝色活动窗影与标题方标保留，侧栏仅用细条标示当前对话，用户短问和长问采用相同的折角墨签，长答与列表落在中性纸面。窗口和内容为示意。</desc>
+  <defs>
+    <g id="mark">
+      <path d="M-22 0H0v16H-5V5h-17z" fill="#60a5fa"/>
+    </g>
+    <g id="chat" stroke="currentColor" stroke-width="1.5" fill="none">
+      <path d="M-8-6H8V5H-2L-6 9V5H-8Z"/>
+    </g>
+  </defs>
+  <path fill="#0e0f13" d="M0 0h1000v548H0z"/>
+  <g font-family="Inter, Noto Sans CJK SC, Microsoft YaHei, sans-serif" fill="#f4f4f5">
+    <rect x="27" y="27" width="954" height="502" rx="3" fill="#60a5fa"/>
+    <rect x="23" y="23" width="954" height="502" rx="3" fill="#111319" stroke="#f4f4f5" stroke-width="2"/>
+    <path fill="#181a22" d="M24 67H254V524H24Z"/>
+    <path d="M24 66h952M254 66v458" stroke="#7e8294"/>
+    <rect x="42" y="40" width="9" height="9" fill="#60a5fa"/>
+    <text x="64" y="51" font-size="17" font-weight="700">AI</text>
+    <g stroke="#c4c7d2" stroke-width="2.25" fill="none">
+      <path d="M860 49h13M902 39h11v11h-11zM941 39l12 12m0-12-12 12"/>
+    </g>
+    <g font-size="15">
+      <rect x="40" y="84" width="198" height="38" rx="2" fill="none" stroke="#c4c7d2"/>
+      <path d="M58 103h14m-7-7v14" fill="none" stroke="#f4f4f5" stroke-width="1.7"/>
+      <text x="85" y="109">新建对话</text>
+      <text x="44" y="159" fill="#afb3c2" font-size="14">今天</text>
+      <rect x="39" y="173" width="200" height="40" rx="2" fill="#222a3b"/>
+      <path d="M40 178v30" stroke="#60a5fa" stroke-width="3"/>
+      <use href="#chat" x="61" y="193" color="#60a5fa"/>
+      <text x="81" y="199" font-weight="700">整理发布计划</text>
+      <use href="#chat" x="61" y="237" color="#c4c7d2"/>
+      <text x="81" y="243" fill="#c4c7d2">搜索体验对照</text>
+      <use href="#chat" x="61" y="281" color="#c4c7d2"/>
+      <text x="81" y="287" fill="#c4c7d2">本周工作笔记</text>
+    </g>
+    <g font-size="16">
+      <rect x="698" y="88" width="226" height="42" rx="2" fill="#181a22" stroke="#7e8294"/>
+      <use href="#mark" x="924" y="88"/>
+      <text x="716" y="115">下次发布前需要准备什么？</text>
+      <text x="306" y="164">先核对搜索和文档入口，再整理发布说明。</text>
+      <rect x="398" y="188" width="526" height="97" rx="2" stroke="#7e8294" fill="#181a22"/>
+      <use href="#mark" x="924" y="188"/>
+      <text x="417" y="216">请把昨天的讨论整理成一份可执行的检查清单。</text>
+      <text x="417" y="241">先列影响用户日常操作的项目，说明应该看到什么结果，</text>
+      <text x="417" y="266">再把需要在手机上验证的部分单独列出来。</text>
+      <text x="306" y="328" font-size="21" font-weight="700">发布前检查</text>
+      <path d="M307 349h10v10h-10zM307 381h10v10h-10z" fill="none" stroke="#c4c7d2" stroke-width="1.5"/>
+      <text x="332" y="360">从搜索结果打开文档，确认回到上次阅读的位置。</text>
+      <text x="332" y="392">在手机上展开建议列表，确认键盘没有挡住当前结果。</text>
+      <rect x="306" y="432" width="618" height="60" rx="3" fill="#111319" stroke="#c4c7d2" stroke-width="1.5"/>
+      <text x="326" y="468" fill="#afb3c2">继续提问</text>
+      <rect x="874" y="444" width="36" height="36" rx="2" fill="#20232e"/>
+      <path d="M892 470v-16m-7 7 7-7 7 7" fill="none" stroke="#afb3c2" stroke-width="2"/>
+    </g>
+  </g>
+</svg>

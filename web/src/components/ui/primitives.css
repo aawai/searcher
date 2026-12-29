@@ -1708,19 +1708,16 @@
             font-weight: 700;
             font-variant-numeric: tabular-nums;
         }
-        :is([data-slot="popover-content"], .menu-popup, .dialog-panel, [data-slot="alert-dialog-content"], .sheet) {
+        :is([data-slot="popover-content"], .menu-popup, .dialog-panel, [data-slot="alert-dialog-content"], .sheet),
+        .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel[data-side] {
             background: var(--surface-solid);
             border: 2px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-md);
+            box-shadow: var(--vivid-shadow-sm);
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
-        .window-drawer-layer[data-variant="floating-sidebar"] .window-drawer-panel {
-            background: var(--surface-solid);
-            border: 2px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-md);
-            -webkit-backdrop-filter: none;
-            backdrop-filter: none;
+        :is(.dialog-panel, [data-slot="alert-dialog-content"], .sheet) {
+            box-shadow: var(--vivid-shadow-accent-lg);
         }
         .tooltip-content {
             border-radius: 2px;

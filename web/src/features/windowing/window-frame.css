@@ -401,10 +401,11 @@
     }
     [data-visual-style="vivid"] .window-frame:not(:has([data-window-fullscreen])) {
         border: 1px solid var(--vivid-ink-border-focus);
-        box-shadow: 0 0 0 1px var(--vivid-ink-border-focus), var(--vivid-shadow-accent-lg);
-        &[data-active="false"] {
-            border-color: var(--vivid-ink-border);
-            box-shadow: 0 0 0 1px var(--vivid-ink-border), var(--shadow-l2-framed);
+        box-shadow: 0 0 0 1px var(--vivid-ink-border-focus), var(--vivid-shadow-accent-md);
+        &[data-active="false"],
+        &:where(:root:has(:is(.dialog-backdrop, [data-slot="alert-dialog-backdrop"], .sheet-backdrop):not([hidden])) *) {
+            border-color: var(--vivid-ink-border-quiet);
+            box-shadow: var(--vivid-shadow-sm);
         }
     }
     [data-visual-style="vivid"] .window-frame {
@@ -414,7 +415,7 @@
         & .window-frame__title {
             font-family: var(--font-vivid-display);
             font-weight: 700;
-            letter-spacing: -0.02em;
+            letter-spacing: 0;
             &::before {
                 content: "";
                 display: inline-block;

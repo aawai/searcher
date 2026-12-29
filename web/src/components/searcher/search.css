@@ -331,7 +331,104 @@
             0 10px 24px -8px rgb(15 23 42 / 0.12);
     }
 }
+[data-visual-style="vivid"] {
+    & :is(.search-frame input, .command-palette-input):focus-visible {
+        outline: 2px solid var(--foreground);
+        outline-offset: -2px;
+    }
+    & .search-frame :is(.search-engine, .search-submit):focus-visible {
+        outline: 2px solid var(--foreground);
+        outline-offset: -4px;
+    }
+    & .search-frame input {
+        margin-inline: 3px;
+        padding-inline: calc(var(--search-text-gap) - 3px);
+    }
+    & .command-palette-header {
+        gap: calc(4px + var(--icon-lg) - var(--icon-md));
+        padding-inline-end: 8px;
+        padding-block: 4px;
+    }
+    & .command-palette-input { padding: 8px; }
+    @media (hover: none) and (pointer: coarse) {
+        & .keyboard-action kbd { display: none; }
+        & .command-palette-option { min-height: calc(var(--row-min-height) + var(--space-1)); }
+    }
+    & :is(.search-frame:not([data-keyboard-action]), .command-palette-header:not([data-navigating])) input:focus-visible {
+        --arm: clamp(5px, 2vw, 8px);
+        --ink: linear-gradient(var(--foreground) 0 0);
+        background-image: var(--ink), var(--ink), var(--ink), var(--ink), var(--ink), var(--ink), var(--ink), var(--ink);
+        background-position: left top, right top, left bottom, right bottom;
+        background-origin: border-box;
+        background-size: var(--arm) 4px, var(--arm) 4px, var(--arm) 4px, var(--arm) 4px, 4px var(--arm), 4px var(--arm), 4px var(--arm), 4px var(--arm);
+        background-repeat: no-repeat;
+    }
+    & :is(.suggestion-item, .command-palette-option) {
+        position: relative;
+        column-gap: var(--space-2);
+        /* The replacement keycap is decorative. Keep “复制” in the option's accessible name. */
+        &:has(.keyboard-action) :is(.suggestion-calc-badge, .copy-hint) {
+            position: absolute;
+            clip-path: inset(50%);
+        }
+        &:is([data-highlight-source="keyboard"], [data-highlighted][data-selection-source="keyboard"]) {
+            outline: 2px solid var(--foreground);
+            outline-offset: -2px;
+            background: var(--surface-hover);
+            color: var(--foreground);
+            &::before {
+                content: "";
+                position: absolute;
+                inset-inline-start: 5px;
+                inset-block: 6px;
+                border-inline-start: 3px solid var(--accent);
+                width: 0;
+                border-radius: 0;
+            }
+        }
+    }
+    & .keyboard-action {
+        display: inline-block;
+        padding: 1px 6px;
+        background: var(--vivid-secondary);
+        color: var(--vivid-secondary-ink);
+        font: 700 var(--font-metadata-size)/var(--font-metadata-line-height) var(--font-sans);
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+    & .suggestion-item[data-highlight-source="pointer"] { background: var(--surface-hover); }
+    & .copy-return { display: none; }
+    & .suggestion-calc-badge { max-width: none; white-space: normal; overflow: visible; }
+    & .command-palette-badge { max-width: 32%; white-space: normal; overflow-wrap: anywhere; }
+    & :is(.command-palette-badge--copied, .command-palette-badge.is-failed) { max-width: none; }
+    & .command-prefix { max-width: 40%; white-space: normal; overflow-wrap: anywhere; }
+    & .command-palette-calc-value { overflow-wrap: anywhere; }
+    & :is(.command-palette-lang, .suggestion-snippet-main .lowercase) { max-width: 40%; overflow-wrap: anywhere; }
+    @media (max-width: 480px) {
+        & :is(.suggestion-item, .command-palette-option) { flex-wrap: wrap; row-gap: 2px; }
+        & .suggestion-item-main { flex-basis: 48%; }
+        & .suggestion-item:is([data-omnibox-kind="calculator"], [data-omnibox-kind="snippet"]) .suggestion-item-main {
+            grid-template-columns: var(--search-engine-width) minmax(0, 1fr);
+        }
+        & .command-palette-option > .flex-1 { flex-basis: 40%; }
+        & .keyboard-action { margin-inline-start: auto; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        & :is([data-highlight-source="keyboard"], .command-palette-option[data-selection-source="keyboard"])::before {
+            animation: vivid-index-in 75ms var(--ease-standard);
+        }
+        & :is(.suggestion-calc-badge.is-copied, .command-palette-badge--copied) {
+            animation: vivid-confirm 140ms var(--ease-standard);
+        }
+    }
+}
+@keyframes vivid-index-in { from { transform: translateY(-1px); } }
+@keyframes vivid-confirm { from { opacity: 0; } }
 @media (forced-colors: active) {
+    [data-visual-style="vivid"] {
+        & :is(.search-frame input, .command-palette-input, .search-engine, .search-submit):focus-visible { outline-color: Highlight; }
+        & .keyboard-action { border: 1px solid CanvasText; }
+    }
     :is(.search-frame, .search-suggestions) {
         outline: 1px solid CanvasText;
     }
@@ -439,17 +536,12 @@
         border: 2px solid var(--vivid-ink-border);
         outline: 0;
         box-shadow: var(--vivid-canvas-shadow-md);
-        &:focus-within,
-        &:has(input:focus-visible) {
-            background-color: var(--surface-solid);
-            background-image: none;
-            border-color: var(--vivid-ink-border);
+        &:focus-within, &:has(input:focus-visible), &:focus-within:not(:has(input:focus-visible)) {
+            background: var(--surface-solid);
             outline: 0;
-            box-shadow: var(--vivid-shadow-accent-md);
-        }
-        &:not(:focus-within):hover {
             box-shadow: var(--vivid-canvas-shadow-md);
         }
+        &:has(input[aria-expanded="true"]:focus-visible) { box-shadow: var(--vivid-shadow-sm); }
         & .search-engine {
             /* Use ::before so @media (pointer: coarse) keeps ::after for 44px touch target. */
             &::before {
@@ -471,37 +563,47 @@
             color: var(--vivid-fill-ink);
             border: 1.5px solid var(--vivid-ink-border);
             box-shadow: var(--vivid-shadow-sm);
-            transition: background var(--vivid-motion-press) var(--ease-standard),
-                transform var(--vivid-motion-press) var(--ease-standard),
-                box-shadow var(--vivid-motion-press) var(--ease-standard);
-            @media (hover: hover) {
-                &:hover {
-                    background: var(--vivid-fill);
-                    transform: translate(-1px, -1px);
-                    box-shadow: var(--vivid-shadow-hover-sm);
+            transform: none;
+            &:focus-visible { outline-color: var(--vivid-fill-ink); }
+            @media (prefers-reduced-motion: no-preference) {
+                & > * { transition: translate 110ms var(--ease-standard); }
+                &:active:is(:hover, :focus-visible) > * {
+                    translate: 1.5px 1.5px;
+                    transition-duration: var(--vivid-motion-press);
                 }
             }
-            &:active {
-                transform: translate(2px, 2px);
+            &:active:is(:hover, :focus-visible) {
+                transform: none;
+                box-shadow: none;
+                border-color: var(--foreground);
+            }
+        }
+        &[data-keyboard-action], &:is([data-inline-answer="open"] .search-frame):not(:focus-within) {
+            & [data-slot="button"].search-submit:not(:disabled) {
+                background: var(--surface-solid);
+                color: var(--accent);
+                border-color: currentColor;
+                &:focus-visible { outline-color: var(--foreground); }
                 box-shadow: none;
             }
         }
     }
-    [data-visual-style="vivid"]:not([data-contrast="more"]) .search-suggestions {
+    [data-visual-style="vivid"] .search-suggestions {
         background: var(--surface-solid);
-        border: 2px solid var(--vivid-ink-border);
-        box-shadow: var(--vivid-shadow-md);
-        -webkit-backdrop-filter: none;
-        backdrop-filter: none;
-    }
-    [data-visual-style="vivid"][data-contrast="more"] .search-suggestions {
-        background: var(--surface-solid);
-        border: 2px solid var(--border-control);
+        border: 1px solid var(--vivid-ink-border);
+        padding-inline: calc(var(--space-search-inset-inline) + 1px);
         box-shadow: none;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
+        transition-duration: 110ms;
+        &:is([data-starting-style], [data-ending-style]) { margin-top: -3px; }
+        @starting-style { margin-top: -3px; }
+        @media (prefers-reduced-motion: reduce) {
+            transition: none;
+            &:is([data-starting-style], [data-ending-style]) { margin-top: 0; }
+        }
     }
-    /* Pebble 2.0 (Honed Stone & Ceramic): convex pebble capsule search bar, glazed submit pill, raised suggestions card. */
+
     [data-visual-style="pebble"]:not([data-contrast="more"]) .search-frame {
         border-radius: var(--radius-pill);
         background-color: var(--surface-solid);

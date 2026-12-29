@@ -77,6 +77,7 @@ export interface HomeMastheadProps {
     continueCandidates: HomeContinueDto | null;
     /** appearance.homeMastheadCollapsed — initial state in narrow mode. */
     collapsedByDefault: boolean;
+    editorial: boolean;
     /** Active resolved theme polarity (`"light"` or `"dark"`). */
     scheme: "light" | "dark";
     /**
@@ -126,6 +127,7 @@ export function HomeMasthead({
     showContinue,
     continueCandidates,
     collapsedByDefault,
+    editorial,
     scheme,
     wallpaper,
     viewportWidth,
@@ -155,8 +157,9 @@ export function HomeMasthead({
                 availableRect,
                 searchRect,
                 focalX,
+                editorial,
             }),
-        [viewportWidth, availableRect, searchRect, focalX],
+        [viewportWidth, availableRect, searchRect, focalX, editorial],
     );
 
     // Narrow mode collapse follows cloud preference (`appearance.homeMastheadCollapsed`).

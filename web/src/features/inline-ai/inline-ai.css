@@ -29,23 +29,16 @@
 @media (forced-colors: none) {
     [data-visual-style="vivid"] {
         .inline-ai-card {
-            --inline-ai-top-edge: transparent;
-            background: var(--surface-solid);
-            border: var(--vivid-frame-l2);
-            box-shadow: var(--vivid-canvas-shadow-md);
+            background: var(--vivid-reading-surface);
+            border: var(--vivid-frame-l1);
+            box-shadow: none;
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
-        }
-        .inline-ai-header {
-            border-bottom: var(--vivid-frame-l1);
-        }
-        :is(.inline-ai-sources, .inline-ai-footer) {
-            border-top: var(--vivid-frame-l1);
         }
         .inline-ai-body .ask-assistant-body.markdown :is(h1, h2, h3) {
             font-family: var(--font-vivid-display);
             font-weight: 700;
-            letter-spacing: -0.02em;
+            letter-spacing: normal;
         }
     }
 }

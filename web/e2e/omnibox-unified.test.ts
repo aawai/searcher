@@ -1,4 +1,5 @@
 import { runE2eStep } from "./helpers/step.ts";
+import { checkSearchFocus } from "./helpers/rendered-contrast.ts";
 import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Locator, Page } from "playwright";
@@ -110,6 +111,106 @@ async function documentTotals(page: Page, origin: string) {
         trashed: (await trash.json()).data.items as { id: string }[],
     };
 }
+
+test.each([1, 2])("monochrome search keeps focus distinct from a keyboard action at DPR %i", async (deviceScaleFactor) => {
+    await using harness = await openE2eHarness();
+    const user = await seedSessionUser(harness.app, { username: "print_search" });
+    await harness.withPage({
+        storageState: await harness.sessionOf(user),
+        viewport: { width: 1280, height: 800 },
+        deviceScaleFactor,
+        reducedMotion: "reduce",
+    }, async (page, context) => {
+        const { origin } = harness;
+        await mockWebSearch(context);
+        const title = "Paper folio 29";
+        await documentSeed(context, origin).note({ title, body: "Reading proof" });
+        const input = page.locator("#search-query");
+        for (const theme of ["light", "dark"]) {
+            const response = await context.request.patch(origin + "/api/preferences", {
+                headers: { Origin: origin },
+                data: { visualStyle: "vivid", accent: "mono", theme, botanicalScene: null },
+            });
+            assert(response.ok());
+            await openHome(page, origin);
+            await page.locator('html[data-visual-style="vivid"][data-accent="mono"][data-theme="' + theme + '"]').waitFor();
+            await input.focus();
+            await page.keyboard.press("Shift+Tab");
+            await page.keyboard.press("Tab");
+            const baseline = await checkSearchFocus(input);
+            await input.fill(title);
+            const item = page.getByRole("option", { name: title, exact: true });
+            await item.waitFor();
+            const action = page.getByRole("listbox").locator(".keyboard-action:visible");
+            assertEquals(await action.count(), 0);
+            await input.press("ArrowDown");
+            await item.locator(".keyboard-action").waitFor();
+            assertEquals(await action.count(), 1);
+            await checkSearchFocus(input, baseline);
+            await input.press("Escape");
+            await page.getByRole("listbox").waitFor({ state: "hidden" });
+            assert(await isFocused(input));
+            assertEquals(await input.getAttribute("aria-activedescendant"), null);
+            assertEquals(await input.inputValue(), title);
+            await checkSearchFocus(input);
+            await input.clear();
+            await input.fill(title);
+            await item.waitFor();
+            assertEquals(await action.count(), 0);
+            await input.press("ArrowDown");
+            await input.press("Enter");
+            await libraryPanel(page).waitFor();
+            await page.locator(".ProseMirror").filter({ hasText: "Reading proof" }).waitFor();
+        }
+    });
+});
+
+test("vivid copy actions stay accessible and a selected snippet overrides quick capture", async () => {
+    await using harness = await openE2eHarness();
+    const user = await seedSessionUser(harness.app, { username: "copy_actions" });
+    await harness.withPage({
+        storageState: await harness.sessionOf(user),
+        reducedMotion: "reduce",
+    }, async (page, context) => {
+        await mockWebSearch(context);
+        const { origin } = harness;
+        const response = await context.request.patch(origin + "/api/preferences", {
+            headers: { Origin: origin },
+            data: { visualStyle: "vivid" },
+        });
+        assert(response.ok());
+        await openHome(page, origin);
+        const title = "Release command";
+        await apiRequest(page, "/api/documents", "POST", {
+            title, kind: "snippet", body: "```sh\ngit status\n```",
+        });
+        const input = page.locator("#search-query");
+        const capture = page.locator(".suggestion-capture-btn kbd");
+        // e2e-copy-ok: the action must be announced even when its visible badge is replaced.
+        const copyOption = page.getByRole("option", { name: /复制/ });
+        for (const query of ["123+456", title]) {
+            await input.fill(query);
+            const kind = query === title ? "snippet" : "calculator";
+            const option = page.locator(`[data-omnibox-kind="${kind}"]`);
+            await option.waitFor();
+            await capture.waitFor();
+            await input.press("ArrowDown");
+            await option.locator(".keyboard-action").waitFor();
+            assert(await copyOption.and(option).isVisible());
+            assertEquals(await capture.isVisible(), kind !== "snippet");
+            await input.press("Escape");
+            await input.press("Shift+Tab");
+            await page.keyboard.press("Control+k");
+            const palette = page.locator(".command-palette-input");
+            await palette.fill(query);
+            const selected = page.locator(".command-palette-option:has(.keyboard-action)");
+            await selected.locator(".keyboard-action").waitFor();
+            await copyOption.and(selected).waitFor();
+            await palette.press("Escape");
+            await palette.waitFor({ state: "hidden" });
+        }
+    });
+});
 
 test("unified input keyboard, groups, capture, commands and availability #237", async () => {
     await using harness = await openE2eHarness({ domOnly: true });

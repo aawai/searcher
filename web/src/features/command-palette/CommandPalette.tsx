@@ -40,7 +40,7 @@ import {
     type AnyRetroPixelIconName,
     ChromeIcon,
 } from "../../components/ui/retro-pixel-icons.tsx";
-import { QuickCommandIcon } from "../omnibox/OmniboxListbox.tsx";
+import { KeyboardAction, QuickCommandIcon } from "../omnibox/OmniboxListbox.tsx";
 import { splitSuggestionLabel } from "../omnibox/split-label.ts";
 import { copyTextToClipboard } from "../../lib/clipboard.ts";
 import {
@@ -183,7 +183,10 @@ export function CommandPalette({
         "keyboard" | "pointer"
     >("keyboard");
     const [copiedValue, setCopiedValue] = useState<string | null>(null);
-
+    const [failedId, setFailedId] = useState<string | null>(null);
+    const [composing, setComposing] = useState(false);
+    const copyRequest = useRef(0);
+    const vivid = appearance.visualStyle === "vivid";
     const inputRef = useRef<HTMLInputElement | null>(null);
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const wasOpenRef = useRef(open);
@@ -191,6 +194,7 @@ export function CommandPalette({
     const optionIdPrefix = useId();
 
     const clearCopiedTimer = useCallback(() => {
+        copyRequest.current++;
         if (copiedTimerRef.current !== null) {
             clearTimeout(copiedTimerRef.current);
             copiedTimerRef.current = null;
@@ -206,6 +210,8 @@ export function CommandPalette({
     useEffect(() => {
         if (open && !wasOpenRef.current) {
             clearCopiedTimer();
+            setFailedId(null);
+            setComposing(false);
             setQuery("");
             setPersonal(null);
             setCopiedValue(null);
@@ -313,6 +319,9 @@ export function CommandPalette({
         [flatItems, selectedId],
     );
 
+    const navigating = vivid && open && activeItemId !== null &&
+        selectionSource === "keyboard" && !composing;
+
     const optionDomId = useCallback(
         (id: string) => `${optionIdPrefix}-${encodeURIComponent(id)}`,
         [optionIdPrefix],
@@ -397,6 +406,28 @@ export function CommandPalette({
         }
     }, [closePalette, executeWindowTarget, navigate, setAppearance]);
 
+    const copyItem = useCallback((id: string, value: string, successKey: string) => {
+        clearCopiedTimer();
+        const request = copyRequest.current;
+        setFailedId(null);
+        setCopiedValue(null);
+        const complete = (ok: boolean) => {
+            if (copyRequest.current !== request) return;
+            if (!ok) {
+                setFailedId(id);
+                return;
+            }
+            setCopiedValue(successKey);
+            copiedTimerRef.current = setTimeout(() => {
+                copiedTimerRef.current = null;
+                closePalette(true);
+            }, COPIED_CLOSE_DELAY_MS);
+        };
+        const result = copyTextToClipboard(value);
+        if (vivid) void result.then(complete);
+        else complete(true);
+    }, [clearCopiedTimer, closePalette, vivid]);
+
     const executeItem = useCallback((
         item: CommandPaletteItem,
         options?: { openDocument?: boolean },
@@ -404,13 +435,7 @@ export function CommandPalette({
         switch (item.kind) {
             case "calculator": {
                 const value = item.result.formatted;
-                clearCopiedTimer();
-                void copyTextToClipboard(value);
-                setCopiedValue(`calc:${value}`);
-                copiedTimerRef.current = setTimeout(() => {
-                    copiedTimerRef.current = null;
-                    closePalette(true);
-                }, COPIED_CLOSE_DELAY_MS);
+                copyItem(paletteItemId(item), value, `calc:${value}`);
                 return;
             }
             case "snippet": {
@@ -423,13 +448,7 @@ export function CommandPalette({
                     return;
                 }
                 const id = paletteItemId(item);
-                clearCopiedTimer();
-                void copyTextToClipboard(item.command);
-                setCopiedValue(id);
-                copiedTimerRef.current = setTimeout(() => {
-                    copiedTimerRef.current = null;
-                    closePalette(true);
-                }, COPIED_CLOSE_DELAY_MS);
+                copyItem(id, item.command, id);
                 return;
             }
             case "document":
@@ -485,7 +504,7 @@ export function CommandPalette({
         }
     }, [
         appearance.target,
-        clearCopiedTimer,
+        copyItem,
         closePalette,
         executeCommand,
         executeWindowTarget,
@@ -558,6 +577,7 @@ export function CommandPalette({
                         }
                         clearCopiedTimer();
                         setCopiedValue(null);
+                        setFailedId(null);
                         setQuery(nextQuery);
                         setSelectionSource("keyboard");
                     }}
@@ -575,7 +595,10 @@ export function CommandPalette({
                         if (target) executeItem(target);
                     }}
                 >
-                    <div className="command-palette-header flex items-center gap-3 px-4 py-3 shrink-0 border-b border-[var(--border-subtle)]">
+                    <div
+                        className="command-palette-header flex items-center gap-3 px-4 py-3 shrink-0 border-b border-[var(--border-subtle)]"
+                        data-navigating={navigating || undefined}
+                    >
                         <ChromeIcon
                             name="search"
                             fallback={Search}
@@ -590,6 +613,9 @@ export function CommandPalette({
                             placeholder={signedIn
                                 ? "搜索文档、应用、命令或算式…"
                                 : "搜索窗口、命令或算式…"}
+                            onCompositionStart={() => setComposing(true)}
+                            onCompositionEnd={() => setComposing(false)}
+                            onBlur={() => setComposing(false)}
                             onKeyDown={handleInputKeyDown}
                         />
                     </div>
@@ -616,6 +642,7 @@ export function CommandPalette({
                                 {group.items.map((item) => {
                                     const id = paletteItemId(item);
                                     const selected = id === activeItemId;
+                                    const failed = id === failedId;
                                     return (
                                         <CommandItem
                                             key={id}
@@ -632,6 +659,8 @@ export function CommandPalette({
                                             </span>
                                             <PaletteItemContent
                                                 item={item}
+                                                failed={failed}
+                                                keyboard={navigating && selected}
                                                 copiedValue={copiedValue}
                                                 matchingQuery={query.trim()}
                                             />
@@ -644,7 +673,7 @@ export function CommandPalette({
                 </Command>
 
                 <span className="sr-only" role="status" aria-live="polite">
-                    {copiedValue
+                    {failedId ? "复制失败" : copiedValue
                         ? copiedValue.startsWith("snippet:")
                             ? "已复制片段命令"
                             : `已复制计算结果：${
@@ -657,17 +686,40 @@ export function CommandPalette({
     );
 }
 
+function CopyBadge({ copied, failed, snippet }: {
+    copied: boolean;
+    failed: boolean;
+    snippet?: boolean;
+}) {
+    if (failed) return <span className="command-palette-badge is-failed">复制失败</span>;
+    return copied ? (
+        <span className="command-palette-badge command-palette-badge--copied inline-flex items-center gap-1 px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full">
+            <ChromeIcon name="check" fallback={Check} size="1em" className="icon-sm" aria-hidden="true" />
+            已复制
+        </span>
+    ) : (
+        <span className="command-palette-badge copy-hint px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full">
+            {snippet && <span className="copy-return">↵ </span>}复制
+        </span>
+    );
+}
+
 function PaletteItemContent({
     item,
+    keyboard,
+    failed,
     copiedValue,
     matchingQuery,
 }: {
     item: CommandPaletteItem;
+    keyboard: boolean;
+    failed: boolean;
     copiedValue: string | null;
     matchingQuery: string;
 }) {
     if (item.kind === "calculator") {
         const copied = copiedValue === `calc:${item.result.formatted}`;
+        const feedback = failed || copied;
         return (
             <>
                 <span className="flex-1 min-w-0 flex flex-col gap-0.5">
@@ -678,31 +730,14 @@ function PaletteItemContent({
                         {item.result.expression}
                     </span>
                 </span>
-                <span
-                    className={copied
-                        ? "command-palette-badge command-palette-badge--copied inline-flex items-center gap-1 px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"
-                        : "command-palette-badge px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"}
-                >
-                    {copied
-                        ? (
-                            <>
-                                <ChromeIcon
-                                    name="check"
-                                    fallback={Check}
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />{" "}
-                                已复制
-                            </>
-                        )
-                        : "复制"}
-                </span>
+                <CopyBadge copied={copied} failed={failed} />
+                {keyboard && !feedback && <KeyboardAction label="复制" />}
             </>
         );
     }
     if (item.kind === "snippet") {
         const copied = copiedValue === paletteItemId(item);
+        const feedback = failed || copied;
         return (
             <>
                 <span className="flex-1 min-w-0 flex flex-col gap-0.5">
@@ -743,26 +778,8 @@ function PaletteItemContent({
                         )}
                     </code>
                 </span>
-                <span
-                    className={copied
-                        ? "command-palette-badge command-palette-badge--copied inline-flex items-center gap-1 px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"
-                        : "command-palette-badge px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full"}
-                >
-                    {copied
-                        ? (
-                            <>
-                                <ChromeIcon
-                                    name="check"
-                                    fallback={Check}
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />{" "}
-                                已复制
-                            </>
-                        )
-                        : "↵ 复制"}
-                </span>
+                <CopyBadge copied={copied} failed={failed} snippet />
+                {keyboard && !feedback && <KeyboardAction label="复制" />}
             </>
         );
     }
@@ -806,6 +823,9 @@ function PaletteItemContent({
                         {badge}
                     </span>
                 )}
+            {keyboard && (
+                <KeyboardAction label={item.kind === "command" ? "执行" : item.kind === "window" ? "切换" : "打开"} />
+            )}
         </>
     );
 }

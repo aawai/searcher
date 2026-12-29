@@ -704,7 +704,7 @@ const STYLE_PROFILES: Readonly<Record<AccentVisualStyle, StyleProfile>> = {
                 background: [0x0e, 0x0f, 0x13],
                 surface: [0x18, 0x1a, 0x22],
                 surfaceSoft: [0x23, 0x26, 0x32],
-                extraSurfaces: [[0x11, 0x13, 0x19]],
+                extraSurfaces: [[0x0b, 0x0c, 0x10], [0x12, 0x14, 0x1b]],
                 softMix: 0.13,
             },
         },

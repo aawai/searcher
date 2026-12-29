@@ -150,7 +150,7 @@ export function SearcherSearchInput(
         inputRef?: RefObject<HTMLInputElement | null>;
     },
 ) {
-    const { searchContinuation } = useAppState();
+    const { appearance, searchContinuation } = useAppState();
     const restored = useRef(searchContinuation.current);
     const [query, setQuery] = useState(() => restored.current?.query ?? "");
     const [focused, setFocused] = useState(false);
@@ -174,6 +174,7 @@ export function SearcherSearchInput(
     >(null);
     // IME 组合态：组合期间的方向键、Enter 属于输入法候选操作，不能驱动联想或提交。
     const composingRef = useRef(false);
+    const [composing, setComposing] = useState(false);
     const capturingRef = useRef(false);
     const submittedQueryRef = useRef<string | null>(null);
     const pointerFocusUntilRef = useRef(0);
@@ -188,7 +189,9 @@ export function SearcherSearchInput(
         null,
     );
 
+    const copyRequest = useRef(0);
     function clearCopiedCalc() {
+        copyRequest.current++;
         if (copiedCalcTimerRef.current !== null) {
             clearTimeout(copiedCalcTimerRef.current);
             copiedCalcTimerRef.current = null;
@@ -210,6 +213,7 @@ export function SearcherSearchInput(
 
     useEffect(() => () => {
         cancelDeferredOpen();
+        copyRequest.current++;
         if (copiedCalcTimerRef.current !== null) {
             clearTimeout(copiedCalcTimerRef.current);
             copiedCalcTimerRef.current = null;
@@ -457,7 +461,9 @@ export function SearcherSearchInput(
                 copiedCalcTimerRef.current = null;
             }
             const { expression, formatted } = action.result;
+            const request = ++copyRequest.current;
             void copyTextToClipboard(formatted).then((ok) => {
+                if (request !== copyRequest.current) return;
                 setCopiedCalc({
                     expression,
                     formatted,
@@ -476,7 +482,9 @@ export function SearcherSearchInput(
                 clearTimeout(copiedSnippetTimerRef.current);
                 copiedSnippetTimerRef.current = null;
             }
+            const request = ++copyRequest.current;
             void copyTextToClipboard(action.command).then((ok) => {
+                if (request !== copyRequest.current) return;
                 setCopiedSnippet({
                     id: action.id,
                     status: ok ? "copied" : "failed",
@@ -644,6 +652,14 @@ export function SearcherSearchInput(
         submit(false);
     }
 
+    const keyboardItem = appearance.visualStyle === "vivid" && active &&
+            isOpen && !disabled && !composing &&
+            selection?.source === "keyboard" && selectedIndex >= 0
+        ? items[selectedIndex]
+        : undefined;
+    const keyboardAction = keyboardItem
+        ? itemAction(keyboardItem, resolved, false).type
+        : undefined;
     const view: OmniboxListboxView & {
         captureAction: OmniboxCaptureAction | null;
     } = {
@@ -724,6 +740,7 @@ export function SearcherSearchInput(
                         <div
                             className="search-frame relative flex items-center w-full h-[var(--search-height)] gap-0 py-[var(--space-search-inset-block)] px-[var(--space-search-inset-inline)] rounded-[var(--search-radius)]"
                             ref={frameRef}
+                            data-keyboard-action={keyboardAction}
                         >
                             <EngineSelector
                                 engine={engine}
@@ -747,9 +764,11 @@ export function SearcherSearchInput(
                                 spellCheck={false}
                                 onCompositionStart={() => {
                                     composingRef.current = true;
+                                    setComposing(true);
                                 }}
                                 onCompositionEnd={() => {
                                     composingRef.current = false;
+                                    setComposing(false);
                                 }}
                                 onPointerDown={() => {
                                     pointerFocusUntilRef.current =
@@ -886,6 +905,7 @@ export function SearcherSearchInput(
                             <OmniboxListbox
                                 id={listboxId}
                                 view={visible}
+                                keyboardAction={keyboardAction}
                                 onSelect={(item) =>
                                     run(itemAction(item, resolved, false))}
                                 onHover={(item) => {
@@ -931,12 +951,11 @@ export function SearcherSearchInput(
                                                 {`记为文档：${visible.captureAction.query}`}
                                             </span>
                                         </span>
-                                        <kbd
-                                            className="command-key"
-                                            aria-hidden="true"
-                                        >
-                                            ⇧↵
-                                        </kbd>
+                                        {!composing && items[selectedIndex]?.kind !== "snippet" && (
+                                            <kbd className="command-key" aria-hidden="true">
+                                                ⇧↵
+                                            </kbd>
+                                        )}
                                     </button>
                                 </div>
                             )}

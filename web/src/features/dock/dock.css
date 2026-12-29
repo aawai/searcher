@@ -376,9 +376,6 @@
         color: var(--dock-active-ink);
         box-shadow: var(--dock-active-shadow);
     }
-    [data-visual-style="vivid"] .dock-item[data-active="true"]::after {
-        opacity: 0;
-    }
     [data-visual-style="vivid"] {
         .dock-bar {
             border: 2px solid var(--vivid-ink-border);
@@ -391,14 +388,13 @@
         }
         .dock-item[data-active="true"] {
             border: 1.5px solid var(--vivid-ink-border);
-            box-shadow: var(--vivid-shadow-sm);
         }
         @media (hover: hover) {
             .dock-item:hover:not(:active) {
                 transform: translate(-1px, -1px);
             }
             .dock-item[data-active="true"]:hover:not(:active) {
-                box-shadow: var(--vivid-shadow-hover-sm);
+                background: var(--dock-active-bg-hover);
             }
         }
         .dock-item:active {

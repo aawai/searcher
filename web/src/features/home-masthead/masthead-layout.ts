@@ -3,6 +3,7 @@ import { formatCalmTime } from "../home-calm/calm-clock.ts";
 import type { SafeRect } from "../home-layouts/home-viewport.ts";
 
 export const MASTHEAD_MIN_WIDTH = 296;
+const EDITORIAL_COLUMN_MIN = 254;
 export const MASTHEAD_MAX_WIDTH = 372;
 export const MASTHEAD_VW_RATIO = 0.19;
 export const MASTHEAD_SEARCH_GAP = 32;
@@ -57,6 +58,7 @@ export interface MastheadPlacementInput {
     availableRect: SafeRect;
     searchRect: SafeRect | null;
     focalX?: number;
+    editorial?: boolean;
 }
 
 export type MastheadSideAnchor =
@@ -116,14 +118,16 @@ export interface MastheadStampModel {
     ariaLabel: string;
 }
 
-/** Clamp column width to `clamp(296px, 19vw, 372px)`. */
-export function mastheadColumnWidth(viewportWidth: number): number {
+export function mastheadColumnWidth(
+    viewportWidth: number,
+    minWidth = MASTHEAD_MIN_WIDTH,
+): number {
     if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
-        return MASTHEAD_MIN_WIDTH;
+        return minWidth;
     }
     return Math.min(
         MASTHEAD_MAX_WIDTH,
-        Math.max(MASTHEAD_MIN_WIDTH, viewportWidth * MASTHEAD_VW_RATIO),
+        Math.max(minWidth, viewportWidth * MASTHEAD_VW_RATIO),
     );
 }
 
@@ -191,7 +195,10 @@ export function mastheadPlacement(
         return narrow();
     }
 
-    const columnWidth = mastheadColumnWidth(viewportWidth);
+    const columnWidth = mastheadColumnWidth(
+        viewportWidth,
+        input.editorial ? EDITORIAL_COLUMN_MIN : MASTHEAD_MIN_WIDTH,
+    );
     if (columnWidth > availableRect.width) {
         return narrow();
     }
@@ -221,7 +228,7 @@ export function mastheadPlacement(
         ? search.x - MASTHEAD_SEARCH_GAP - (leftX + columnWidth)
         : rightX - (search.x + search.width + MASTHEAD_SEARCH_GAP);
     const inset = slack > 0
-        ? Math.min(MASTHEAD_EDGE_INSET_MAX, Math.round(slack * 0.4))
+        ? Math.min(slack, MASTHEAD_EDGE_INSET_MAX, Math.round(slack * (input.editorial ? 0.75 : 0.4)))
         : 0;
     const column: SafeRect = {
         x: side === "left" ? leftX + inset : rightX - inset,

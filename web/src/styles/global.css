@@ -577,6 +577,14 @@
             font-family: var(--font-vivid-display);
             font-weight: 700;
         }
+        &:not([data-contrast="more"]) .wordmark-dot {
+            color: var(--vivid-fill);
+            text-shadow: 1.5px 1.5px var(--vivid-secondary);
+        }
+        .app-shell[data-home]:has(.search-frame input:focus) .wordmark-dot {
+            color: var(--foreground);
+            text-shadow: none;
+        }
         .user-avatar-badge {
             border: 1.5px solid var(--vivid-ink-border);
             box-shadow: none;

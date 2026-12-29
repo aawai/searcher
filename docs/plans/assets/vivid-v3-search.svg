@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="360" viewBox="0 0 1000 360" role="img" aria-labelledby="title desc">
+  <title id="title">撞色 V3 搜索提案：输入焦点与当前候选分别表达</title>
+  <desc id="desc">左侧是相同的单墨搜索框，聚焦时输入区出现连续双像素内框和四角套准加粗。右侧是玫红搜索，键盘指向一篇文档，琥珀色小签说明回车将打开文档。均为设计样稿。</desc>
+  <defs>
+    <g id="searchIcon" fill="none" stroke="#fff" stroke-width="2">
+      <circle cx="-2" cy="-2" r="6.5"/><path d="M3 3l6 6"/>
+    </g>
+    <g id="engine" fill="none" stroke="#18181b" stroke-width="1.6">
+      <circle cx="0" cy="0" r="8"/><ellipse cx="0" cy="0" rx="3.5" ry="8"/><path d="M-8 0h16M15 -2l4 4 4-4"/>
+    </g>
+    <g id="mono">
+      <path fill="#18181b" d="M4 4h388v54H4z"/>
+      <rect width="388" height="54" rx="3" fill="#fff" stroke="#18181b" stroke-width="2"/>
+      <use href="#engine" x="22" y="27"/>
+      <path stroke="#b9b9b8" d="M57 9v36"/>
+      <text x="74" y="34" font-size="18">产品路线图</text>
+      <rect x="343" y="8" width="37" height="38" rx="2" fill="#18181b"/>
+      <use href="#searchIcon" x="361" y="27"/>
+    </g>
+    <g id="page" stroke="#18181b" fill="none" stroke-width="1.5">
+      <path d="M-7-9H2L7-4V9H-7ZM2-9V-4H7M-4 0H4M-4 4H2"/>
+    </g>
+  </defs>
+  <path fill="#f5f5f3" d="M0 0h1000v360H0z"/>
+  <g font-family="Inter, Noto Sans CJK SC, Microsoft YaHei, sans-serif" fill="#18181b">
+    <path stroke="#bdbcb7" d="M462 30v300"/>
+    <g font-weight="700" font-size="21">
+      <text x="32" y="45">单墨黑 · 输入焦点</text>
+      <text x="495" y="45">玫红与琥珀 · 键盘选中</text>
+    </g>
+    <g fill="#575652" font-size="14">
+      <text x="33" y="84">静息</text>
+      <text x="33" y="203">输入中</text>
+    </g>
+    <use href="#mono" x="34" y="98"/>
+    <use href="#mono" x="34" y="217"/>
+    <g transform="translate(34 217)" stroke="#18181b" fill="none">
+      <rect x="62" y="7" width="275" height="40" stroke-width="2"/>
+      <path stroke-width="4" d="M62 16V7H71M328 7h9v9M62 38v9h9M328 47h9v-9"/>
+      <path stroke-width="2" d="M167 16v22"/>
+    </g>
+    <g transform="translate(496 74)">
+      <path d="M4 4h464v54H4z" fill="#b5175d"/>
+      <rect width="464" height="54" rx="3" fill="#fff" stroke="#18181b" stroke-width="2"/>
+      <use href="#engine" x="22" y="27"/>
+      <path stroke="#b9b9b8" d="M57 9v36"/>
+      <rect x="62" y="7" width="351" height="40" stroke="#b5175d" stroke-width="2" fill="none"/>
+      <path stroke="#b5175d" fill="none" stroke-width="4" d="M62 16V7H71M404 7h9v9M62 38v9h9M404 47h9v-9"/>
+      <text x="74" y="34" font-size="18">产品路线图</text>
+      <path stroke="#b5175d" stroke-width="2" d="M167 16v22"/>
+      <rect x="419" y="8" width="37" height="38" rx="2" stroke="#18181b" stroke-width="1.5" fill="#b5175d"/>
+      <use href="#searchIcon" x="437" y="27"/>
+      <rect y="66" width="464" height="148" rx="2" fill="#fff" stroke="#18181b"/>
+      <text x="17" y="92" font-size="14" fill="#575652">文档</text>
+      <rect x="9" y="103" width="446" height="48" rx="2" fill="#fcf1f5" stroke="#18181b" stroke-width="2"/>
+      <path d="M16 113h4v28h-4z" fill="#b5175d"/>
+      <use href="#page" x="41" y="127"/>
+      <text x="74" y="133" font-weight="700" font-size="16">产品路线图 · 第一季度</text>
+      <rect x="371" y="114" width="72" height="26" rx="2" fill="#f59e0b"/>
+      <path d="M391 122v8h-11m4-4-4 4 4 4" stroke="#18181b" stroke-width="1.5" fill="none"/>
+      <text x="401" y="132" font-size="14" font-weight="600">打开</text>
+      <use href="#page" x="41" y="178"/>
+      <text x="74" y="184" font-size="16">产品路线图讨论记录</text>
+    </g>
+    <g font-size="14" fill="#575652">
+      <text x="33" y="329">去掉颜色，仍能认出正在输入的位置。</text>
+      <text x="495" y="329">焦点留在输入框，动作提示跟随当前候选。</text>
+    </g>
+  </g>
+</svg>

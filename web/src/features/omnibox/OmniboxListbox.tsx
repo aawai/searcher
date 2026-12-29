@@ -36,6 +36,7 @@ import {
     SHORTCUTS,
 } from "../shortcuts/shortcut-catalog.ts";
 import {
+    type OmniboxAction,
     type OmniboxGroup,
     type OmniboxItem,
     omniboxItemKey,
@@ -221,11 +222,32 @@ function suggestionLabel(label: string, query: string) {
     ));
 }
 
+const actionLabels: Record<OmniboxAction["type"], string> = {
+    "copy-calculation": "复制",
+    "copy-snippet": "复制",
+    "open-document": "打开",
+    "open-folder": "打开",
+    "open-app": "打开",
+    "ask-ai": "提问",
+    command: "执行",
+    fill: "填入",
+    search: "搜索",
+};
+
+export function KeyboardAction({ label }: { label: string }) {
+    return (
+        <span className="keyboard-action" aria-hidden="true">
+            <kbd>↵</kbd> {label}
+        </span>
+    );
+}
+
 /** Grouped options: one flat option sequence for aria-activedescendant. */
 export function OmniboxListbox(
-    { id, view, onSelect, onHover }: {
+    { id, view, keyboardAction, onSelect, onHover }: {
         id: string;
         view: OmniboxListboxView;
+        keyboardAction?: OmniboxAction["type"];
         onSelect?: (item: OmniboxItem) => void;
         onHover?: (item: OmniboxItem) => void;
     },
@@ -469,7 +491,7 @@ export function OmniboxListbox(
                                                 )
                                                 : snippetStatus === "failed"
                                                 ? "复制失败"
-                                                : "↵ 复制"}
+                                                : <><span className="copy-return">↵ </span>复制</>}
                                         </span>
                                     )
                                     : item.kind === "command"
@@ -494,6 +516,10 @@ export function OmniboxListbox(
                                             {badge}
                                         </span>
                                     )}
+                                {selected && view.selection?.source === "keyboard" &&
+                                    keyboardAction && !calcStatus && !snippetStatus && (
+                                    <KeyboardAction label={actionLabels[keyboardAction]} />
+                                )}
                             </AutocompleteItem>
                         );
                     })}

@@ -517,6 +517,11 @@ for (const scheme of SCHEMES) {
                 tokens,
                 "var(--vivid-ink-border)",
             );
+            assertContrastAA(
+                resolveColorValue(tokens, "var(--surface-user-note-ink)"),
+                resolveColorValue(tokens, "var(--surface-user-note)"),
+                `vivid ${scheme}/${preset} question text on annotation paper`,
+            );
             for (
                 const surfaceToken of [
                     "--background",
