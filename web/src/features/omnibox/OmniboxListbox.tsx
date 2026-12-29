@@ -173,7 +173,7 @@ function itemLabel(item: OmniboxItem): string {
         case "online":
             return item.text;
         case "command":
-            return `${item.command.prefix} · ${item.command.action}`;
+            return item.command.action;
     }
 }
 
@@ -203,6 +203,22 @@ function itemBadge(item: OmniboxItem, engine: EngineId): string | null {
         case "command":
             return null;
     }
+}
+
+function suggestionLabel(label: string, query: string) {
+    if (!query) return label;
+    return splitSuggestionLabel(label, query).map((segment, i) => (
+        <span
+            key={i}
+            className={segment.kind === "plain"
+                ? undefined
+                : segment.kind === "completion"
+                ? "suggestion-completion font-[var(--font-title-weight)]"
+                : "suggestion-match"}
+        >
+            {segment.text}
+        </span>
+    ));
 }
 
 /** Grouped options: one flat option sequence for aria-activedescendant. */
@@ -288,9 +304,7 @@ export function OmniboxListbox(
                                     ? view.selection?.source
                                     : undefined}
                                 className={`suggestion-item w-full min-h-[var(--control-height)] flex items-center justify-between gap-[var(--space-3)] px-[var(--space-3)] rounded-[var(--shape-suggestions-inner-radius)] text-[var(--foreground)] text-left text-[length:var(--font-body-size)] cursor-pointer${
-                                    item.kind === "calculator"
-                                        ? " suggestion-item--calculator"
-                                        : item.kind === "snippet"
+                                    item.kind === "snippet" || item.kind === "calculator"
                                         ? " py-[var(--space-1-5)]"
                                         : ""
                                 }${selected ? " active" : ""}`}
@@ -317,12 +331,12 @@ export function OmniboxListbox(
                                     }
                                 }}
                             >
-                                <div className="suggestion-item-main flex items-center gap-[var(--space-2)] min-w-0 flex-1">
+                                <div className="suggestion-item-main items-center min-w-0 flex-1">
                                     <ItemIcon item={item} />
                                     {item.kind === "calculator"
                                         ? (
-                                            <span className="suggestion-calc-main inline-flex items-baseline gap-[var(--space-2)] min-w-0 flex-1">
-                                                <span className="suggestion-calc-value font-mono tabular-nums text-[length:var(--font-search-input-size)] font-semibold text-[var(--accent)] whitespace-nowrap">
+                                            <span className="suggestion-calc-main inline-flex flex-wrap items-baseline gap-x-[var(--space-2)] min-w-0 flex-1">
+                                                <span className="suggestion-calc-value font-mono tabular-nums text-[length:var(--font-search-input-size)] font-semibold text-[var(--accent)] [overflow-wrap:anywhere]">
                                                     = {item.result.formatted}
                                                 </span>
                                                 <span className="suggestion-calc-expr font-mono tabular-nums text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] truncate">
@@ -379,27 +393,13 @@ export function OmniboxListbox(
                                         )
                                         : (
                                             <span className="suggestion-text truncate">
-                                                {item.kind === "ai"
+                                                {item.kind === "ai" ||
+                                                        item.kind === "command"
                                                     ? itemLabel(item)
-                                                    : splitSuggestionLabel(
+                                                    : suggestionLabel(
                                                         itemLabel(item),
                                                         view.matchingQuery,
-                                                    ).map((segment, i) => (
-                                                        <span
-                                                            key={i}
-                                                            className={segment
-                                                                    .kind ===
-                                                                    "plain"
-                                                                ? undefined
-                                                                : segment
-                                                                        .kind ===
-                                                                        "completion"
-                                                                ? "suggestion-completion font-[var(--font-title-weight)]"
-                                                                : `suggestion-${segment.kind}`}
-                                                        >
-                                                            {segment.text}
-                                                        </span>
-                                                    ))}
+                                                    )}
                                             </span>
                                         )}
                                 </div>
@@ -471,6 +471,23 @@ export function OmniboxListbox(
                                                 ? "复制失败"
                                                 : "↵ 复制"}
                                         </span>
+                                    )
+                                    : item.kind === "command"
+                                    ? (
+                                        <span className="command-prefix">
+                                            {view.matchingQuery === "/"
+                                                ? item.command.prefix
+                                                : suggestionLabel(
+                                                    item.command.prefix,
+                                                    view.matchingQuery,
+                                                )}
+                                        </span>
+                                    )
+                                    : item.kind === "ai"
+                                    ? (
+                                        <kbd className="command-key">
+                                            {badge}
+                                        </kbd>
                                     )
                                     : badge && (
                                         <span className="suggestion-badge shrink-0 max-w-[140px] truncate text-[var(--muted)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">

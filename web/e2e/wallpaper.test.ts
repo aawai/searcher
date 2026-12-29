@@ -48,6 +48,91 @@ async function writeCanvasPng(
     );
 }
 
+test("daily ink preview follows local midnight and returning to the tab", async () => {
+    await using harness = await openE2eHarness();
+    const { page } = await harness.newPage({
+        timezoneId: "Asia/Shanghai",
+        reducedMotion: "reduce",
+    });
+    await page.clock.install({ time: new Date("2026-12-21T15:59:00Z") });
+    await page.goto(harness.origin + "/settings/appearance");
+    const preview = page.locator('[data-appearance-preset="xuan-ink"] svg');
+    await preview.waitFor();
+    const currentSpecies = () => preview.evaluate((svg) =>
+        Array.from(document.querySelectorAll<HTMLElement>(".botanical-choice"))
+            .find((choice) => svg.isEqualNode(choice.querySelector("svg")))
+            ?.dataset.species
+    );
+    const first = await currentSpecies();
+    assert(first && first !== "auto");
+    await page.clock.fastForward(61_000);
+    await page.waitForFunction((previous) => {
+        const glyph = document.querySelector('[data-appearance-preset="xuan-ink"] svg');
+        return glyph && !glyph.isEqualNode(document.querySelector(
+            `.botanical-choice[data-species="${previous}"] svg`,
+        ));
+    }, first);
+    const next = await currentSpecies();
+    assert(next && next !== first && next !== "auto");
+    await page.clock.setSystemTime(new Date("2026-12-23T01:00:00Z"));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForFunction((expected) =>
+        document.querySelector('[data-appearance-preset="xuan-ink"] svg')
+            ?.isEqualNode(document.querySelector(
+                `.botanical-choice[data-species="${expected}"] svg`,
+            )), first);
+});
+
+test("retro image wallpaper keeps date and group dividers legible", async () => {
+    await using harness = await openE2eHarness();
+    const user = await harness.app.seedAskFixtureUser();
+    const { page } = await harness.newPage({
+        viewport: { width: 1440, height: 900 },
+        reducedMotion: "reduce",
+    });
+    await loginAndVisit(page, harness.origin, "/settings/appearance", user);
+    await page.locator('[data-visual-style-option="retro"]').click();
+    const path = `${harness.app.tempDir}/retro.png`;
+    await writeCanvasPng(page, path, 640, 360, 0.5);
+    await page.getByTestId("wallpaper-file-input").setInputFiles(path);
+    await page.getByTestId("wallpaper-current-badge").waitFor();
+    await page.getByTestId("wallpaper-dark-mode-follow").click();
+    await page.locator('[data-dock-id="home"]').click();
+    for (const scheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        const masthead = page.locator(
+            `[data-theme="${scheme}"][data-visual-style="retro"] .home-masthead[data-mode="side"][data-wallpaper-image="true"]`,
+        );
+        const column = masthead.locator(`.home-masthead__column[data-ink-polarity="${scheme}"]`);
+        const group = column.locator(".home-masthead__section-head").first();
+        await group.waitFor({ state: "visible" });
+        const { ink, divider, text, dots } = await column.evaluate((el) => {
+            const date = el.querySelector(".home-masthead__date-side")!;
+            const heading = el.querySelector(".home-masthead__section-head")!;
+            const ink = getComputedStyle(date).borderInlineStartColor;
+            const ctx = document.createElement("canvas").getContext("2d")!;
+            const rgba = (color: string) => {
+                ctx.clearRect(0, 0, 1, 1);
+                ctx.fillStyle = color;
+                ctx.fillRect(0, 0, 1, 1);
+                return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+            };
+            return {
+                ink,
+                divider: rgba(ink),
+                text: rgba(getComputedStyle(el).color),
+                dots: getComputedStyle(heading, "::after").backgroundImage,
+            };
+        });
+        assertStringIncludes(dots, ink);
+        assert(divider[3] / 255 >= 0.2, `Divider too faint: ${ink}`);
+        // Canvas unpremultiplication rounds translucent channels.
+        assert(
+            divider.slice(0, 3).every((v, i) => Math.abs(v - text[i]) <= 3),
+            `${scheme} divider ${divider} must follow column ink ${text}`,
+        );
+    }
+});
 test("production wallpaper composition, lifecycle and sync E2E", async () => {
     await using harness = await openE2eHarness({
         app: {

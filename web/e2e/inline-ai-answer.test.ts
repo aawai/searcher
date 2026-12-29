@@ -152,9 +152,9 @@ async function assertNoAiEntry(page: Page, origin: string) {
     assertEquals(await card(page).count(), 0);
     await search.fill("/");
     await page.getByRole("option").first().waitFor();
-    const commands = await page.getByRole("option").allTextContents();
-    assert(
-        !commands.some((text) => text.includes("/ai ·")),
+    assertEquals(
+        await page.getByRole("option", { name: /(?:^|\s)\/ai$/ }).count(),
+        0,
         "/ai is not offered",
     );
     assertEquals(new URL(page.url()).pathname, "/");

@@ -81,12 +81,6 @@
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
     }
-    & .settings-group-title {
-        font-size: var(--font-metadata-size);
-        line-height: var(--font-metadata-line-height);
-        font-weight: var(--font-title-weight);
-        color: var(--muted);
-    }
 }
 .settings-nav {
     position: sticky;
@@ -796,80 +790,118 @@
         background: var(--surface-hover);
     }
 }
+/* Each miniature uses the target preset's swatches, not the active style. */
 .settings-preset-swatch {
-    background: linear-gradient(135deg, var(--preset-canvas) 0%, var(--preset-secondary) 100%);
-    box-shadow: inset 0 0 0 1px var(--border);
+    --preview-ink: light-dark(#18181B, #E4E4E7);
+    display: grid;
+    place-items: center;
+    width: clamp(48px, 10cqi, 68px);
+    height: 42px;
+    overflow: hidden;
+    border: 1px solid color-mix(in oklab, var(--preview-ink) 14%, transparent);
+    border-radius: 7px;
+    background: var(--preset-canvas);
+    & .botanical-choice-glyph {
+        --botanical-ink: var(--preview-ink);
+        --botanical-pigment: var(--preview-ink);
+        inset: auto -3px -2px auto;
+        width: 28px;
+        height: 21px;
+    }
 }
-.settings-preset-swatch__dot {
-    background: var(--preset-accent);
+.settings-preset-swatch__search {
+    position: relative;
+    top: -4px;
+    width: 65%;
+    height: 8px;
+    border-radius: 3px;
+    background: light-dark(white, var(--preset-secondary));
+    box-shadow: 0 1px 3px rgb(15 23 42 / 0.16), 0 0 0 1px color-mix(in oklab, var(--preview-ink) 12%, transparent);
+    &::before,
+    &::after {
+        content: "";
+        position: absolute;
+        border-radius: 50%;
+    }
+    &::before {
+        inset: 50% auto auto 3px;
+        margin-top: -1px;
+        width: 2px;
+        height: 2px;
+        background: var(--preview-ink);
+    }
+    &::after {
+        inset: 2px 2px 2px auto;
+        aspect-ratio: 1;
+        background: var(--preset-accent);
+    }
 }
-/* Quadrant material miniature previews (0 TSX changes) */
 @media (forced-colors: none) {
-    [data-appearance-preset="xuan-ink"] .settings-preset-swatch {
-        border-radius: 6px;
-        box-shadow: 0 2px 6px -2px rgb(15 23 42 / 0.24), inset 0 0 0 1px rgb(15 23 42 / 0.10);
-        & .settings-preset-swatch__dot {
-            border-radius: 9999px;
-        }
-    }
     [data-appearance-preset="vivid-contrast"] .settings-preset-swatch {
+        border-color: var(--preview-ink);
         border-radius: 2px;
-        border: 2px solid #18181B;
-        box-shadow: 2px 2px 0 #18181B;
-        & .settings-preset-swatch__dot {
-            border-radius: 1px;
-            border: 1px solid #18181B;
+        &::before,
+        &::after {
+            content: "";
+            position: absolute;
+            width: 5px;
+            height: 5px;
+            background: linear-gradient(currentColor 0 0) center / 1px 100% no-repeat,
+                linear-gradient(currentColor 0 0) center / 100% 1px no-repeat;
         }
-    }
-    [data-theme="dark"] [data-appearance-preset="vivid-contrast"] .settings-preset-swatch {
-        border-color: #E4E4E7;
-        box-shadow: 2px 2px 0 #000000;
+        &::before {
+            inset: 3px auto auto 3px;
+            color: var(--preset-accent);
+        }
+        &::after {
+            inset: auto 3px 3px auto;
+            color: var(--preset-secondary);
+        }
+        & .settings-preset-swatch__search {
+            height: 10px;
+            border: 1px solid var(--preview-ink);
+            border-radius: 1px;
+            background: var(--preset-canvas);
+            box-shadow: 2px 2px 0 var(--preview-ink);
+            &::after {
+                border-radius: 0;
+            }
+        }
     }
     [data-appearance-preset="soft-pebble"] .settings-preset-swatch {
-        border-radius: 10px;
-        border: 0;
-        background: linear-gradient(145deg, #FDFBF7 0%, #EFECE6 100%);
-        box-shadow: inset 0 1px 0 rgb(255 253 249 / 0.80),
-            inset 0 0 0 1px rgb(35 31 29 / 0.07),
-            0 2px 6px -2px rgb(35 28 22 / 0.14);
-        & .settings-preset-swatch__dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 9999px;
-            box-shadow: inset 0 1px 0 rgb(255 253 249 / 0.24),
-                inset 0 0 0 1px rgb(35 31 29 / 0.10);
+        border-radius: 12px;
+        background: linear-gradient(145deg, var(--preset-secondary), var(--preset-canvas));
+        & .settings-preset-swatch__search {
+            height: 11px;
+            border-radius: 6px;
+            background: var(--preset-secondary);
+            box-shadow: inset 0 1px 0 rgb(255 253 249 / 0.32), 0 2px 4px rgb(35 28 22 / 0.24);
+            &::after {
+                inset: 3px 3px 3px auto;
+                box-shadow: 0 0 0 1px color-mix(in oklab, var(--preview-ink) 12%, transparent);
+            }
         }
-    }
-    [data-theme="dark"] [data-appearance-preset="soft-pebble"] .settings-preset-swatch {
-        background: linear-gradient(145deg, #2B2824 0%, #181614 100%);
-        box-shadow: inset 0 1px 0 rgb(242 236 226 / 0.06),
-            inset 0 0 0 1px rgb(242 236 226 / 0.08),
-            0 3px 8px -2px rgb(6 5 4 / 0.42);
     }
     [data-appearance-preset="retro-handheld"] .settings-preset-swatch {
         border-radius: 0;
-        background:
-            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1' fill='%230B0C0E' fill-opacity='0.22'/%3E%3C/svg%3E") 0 0 / 6px 6px repeat,
-            linear-gradient(180deg, #FFFFFF 0 38%, #F1F2F4 38% 100%);
-        border: 1px solid #14161B;
-        box-shadow: none;
-        & .settings-preset-swatch__dot {
-            width: 6px;
-            height: 6px;
+        border-color: var(--preview-ink);
+        background: radial-gradient(color-mix(in oklab, var(--preview-ink) 28%, transparent) 0.75px, transparent 1px) 0 0 / 3px 3px var(--preset-canvas);
+        & .settings-preset-swatch__search {
+            height: 10px;
+            border: 1px solid var(--preview-ink);
             border-radius: 0;
-            border: 1px solid #14161B;
+            background: var(--preset-secondary);
             box-shadow: none;
-        }
-    }
-    [data-theme="dark"] [data-appearance-preset="retro-handheld"] .settings-preset-swatch {
-        background:
-            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1' fill='%23F5F6F8' fill-opacity='0.24'/%3E%3C/svg%3E") 0 0 / 6px 6px repeat,
-            linear-gradient(180deg, #111318 0 38%, #07080A 38% 100%);
-        border-color: #D4D8E0;
-        box-shadow: none;
-        & .settings-preset-swatch__dot {
-            border-color: #07080A;
-            box-shadow: none;
+            &::before {
+                inset: 0 auto 0 7px;
+                width: 1px;
+                height: auto;
+                margin: 0;
+                border-radius: 0;
+            }
+            &::after {
+                border-radius: 0;
+            }
         }
     }
 }
@@ -881,7 +913,7 @@
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
 }
-@media (max-width: 639px) {
+@container settings-panel (max-width: 580px) {
     .settings-preset-grid {
         grid-template-columns: 1fr;
     }
@@ -933,10 +965,6 @@
             border: 1.5px solid var(--vivid-ink-border);
             box-shadow: var(--shadow-kbd);
             font-weight: 700;
-        }
-        .settings-preset-swatch__dot {
-            border-radius: 2px;
-            border: 1px solid var(--vivid-ink-border);
         }
         .settings-preset-label {
             font-family: var(--font-vivid-display);
@@ -1094,10 +1122,6 @@
         .settings-commands-grid .settings-row:nth-child(n + 3),
         .settings-commands-grid .settings-row:nth-child(even) {
             border-color: var(--border-subtle);
-        }
-        .settings-group-header,
-        .settings-group-footer {
-            padding-inline: var(--space-card-padding);
         }
         .settings-group-title {
             position: relative;

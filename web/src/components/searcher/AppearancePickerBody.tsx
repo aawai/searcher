@@ -17,6 +17,7 @@ import {
     isHighContrastTheme,
 } from "../../design-system/theme.ts";
 import { runThemeIrisTransition } from "../../design-system/theme-transition.ts";
+import { useCalmClock } from "../../features/home-calm/useHomeCalm.ts";
 import { api } from "../../lib/api.ts";
 import { accentLabel, AccentSwatches } from "./AccentSwatches.tsx";
 import { resolveActiveCustomWallpaperSlot } from "./appearance-presets.ts";
@@ -179,13 +180,11 @@ export default function AppearancePickerBody({
         (!isDark || darkWallpaperMode !== "canvas");
     const showWallpaperSection = showDarkModeControls || showThumbnails;
 
-    const { solarTerm, todayAutoSpecies } = useMemo(() => {
-        const todayDateKey = formatLocalDateKey(new Date());
-        return {
-            solarTerm: resolveSolarTerm(todayDateKey).term,
-            todayAutoSpecies: resolveBotanicalSpecies("auto", todayDateKey),
-        };
-    }, [open]);
+    const dateKey = formatLocalDateKey(useCalmClock("day"));
+    const { solarTerm, todayAutoSpecies } = useMemo(() => ({
+        solarTerm: resolveSolarTerm(dateKey).term,
+        todayAutoSpecies: resolveBotanicalSpecies("auto", dateKey),
+    }), [dateKey]);
     const botanicalStatusLabel = hoveredSpecies
         ? (hoveredSpecies === "auto"
             ? `今日${BOTANICAL_SPECIES_LABELS[todayAutoSpecies]} · ${solarTerm}`

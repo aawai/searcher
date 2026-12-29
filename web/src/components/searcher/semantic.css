@@ -1,5 +1,47 @@
 /* Page skeleton, grouped lists and feedback. Contract: docs/design/VISUAL_LANGUAGE.md */
 
+/* Command prefixes are typed text. Only shortcuts look like keys. */
+.command-prefix,
+.command-key {
+    flex-shrink: 0;
+    white-space: nowrap;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--font-metadata-size);
+    line-height: var(--font-metadata-line-height);
+    font-variant-numeric: tabular-nums;
+}
+.command-key {
+    display: inline-block;
+    text-align: center;
+    min-width: 1.375rem;
+    padding: var(--space-half) var(--space-1-5);
+    background: var(--surface-solid);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-kbd);
+}
+@media (forced-colors: none) {
+    [data-visual-style="vivid"] .command-key {
+        color: var(--foreground);
+        border: 1.5px solid var(--vivid-ink-border);
+        font-weight: 700;
+    }
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .command-key {
+        border-radius: 8px;
+        border: 0;
+        background: var(--surface-soft);
+    }
+    [data-visual-style="retro"] .command-key {
+        border-radius: 0;
+        color: var(--foreground);
+        border-color: var(--retro-ink-border);
+        font-family: var(--font-retro-numeric);
+        font-weight: 400;
+        font-synthesis-weight: none;
+    }
+}
+
 /* Shared typography & flex primitives */
 :is(
     .settings-group-footer,
@@ -151,8 +193,8 @@
         margin-top: var(--space-6);
     }
 }
-.settings-group-header {
-    padding-inline: var(--space-1);
+:is(.settings-group-header, .settings-group-footer) {
+    padding-inline: var(--space-card-padding);
 }
 :is(.settings-group-title, .empty-state h2, .empty-state h3) {
     margin: 0;
@@ -162,7 +204,6 @@
 }
 .settings-group-footer {
     margin: 0;
-    padding-inline: var(--space-1);
     color: var(--muted);
 }
 .settings-card.card {
@@ -535,7 +576,7 @@
     }
 }
 [data-slot="popover-content"].appearance-picker {
-    width: 280px;
+    width: 308px;
     max-width: calc(100vw - 2 * var(--space-4));
     max-height: calc(100dvh - 2 * var(--space-4));
     overflow-y: auto;
@@ -563,7 +604,7 @@
     margin: 0;
     font-weight: var(--font-label-weight);
     letter-spacing: 0.02em;
-    color: color-mix(in oklab, var(--foreground) 84%, transparent);
+    color: var(--foreground);
     & > span {
         font-weight: var(--font-body-weight);
         letter-spacing: normal;
@@ -573,7 +614,7 @@
 .appearance-picker-heading--control {
     align-items: center;
     & > span:first-child {
-        font-weight: var(--font-label-weight);
+        font-weight: inherit;
         letter-spacing: inherit;
         color: inherit;
     }
@@ -908,6 +949,10 @@
     align-items: center;
     justify-content: center;
     margin-bottom: var(--space-2);
+}
+.empty-state[data-density="default"] .empty-state__illustration + :is(h2, h3) {
+    font-size: var(--font-title-size);
+    line-height: var(--font-title-line-height);
 }
 .empty-state p {
     margin: 0;
@@ -1429,9 +1474,6 @@
         --scene-edge: rgb(0 0 0 / 0.14);
     }
     [data-contrast="more"] {
-        & .appearance-picker-heading {
-            color: var(--foreground);
-        }
         & .appearance-picker-section + .appearance-picker-section {
             border-block-start-color: var(--border);
         }

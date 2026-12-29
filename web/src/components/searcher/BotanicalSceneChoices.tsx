@@ -74,7 +74,7 @@ const FERN_FRONDS: readonly [string, number][] = [
  * Uses only CSS custom properties (`--botanical-ink`, `--botanical-pigment`)
  * so it stays zero-cost on the initial bundle and adapts to light/dark/high-contrast.
  */
-function BotanicalSpeciesGlyph({ species }: { species: BotanicalSpecies }) {
+export function BotanicalSpeciesGlyph({ species }: { species: BotanicalSpecies }) {
     const content = (() => {
         switch (species) {
             case "auto":

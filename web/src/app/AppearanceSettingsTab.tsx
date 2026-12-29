@@ -42,7 +42,10 @@ import {
     matchAppearancePreset,
     resolveActiveCustomWallpaperSlot,
 } from "../components/searcher/appearance-presets.ts";
-import { BotanicalSceneChoices } from "../components/searcher/BotanicalSceneChoices.tsx";
+import {
+    BotanicalSceneChoices,
+    BotanicalSpeciesGlyph,
+} from "../components/searcher/BotanicalSceneChoices.tsx";
 import {
     ActionGroup,
     SettingsGroup,
@@ -61,6 +64,10 @@ import { focusContainer } from "../components/ui/focus-recovery.ts";
 import { Input } from "../components/ui/input.tsx";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group.tsx";
 import { Switch } from "../components/ui/switch.tsx";
+import {
+    formatLocalDateKey,
+    resolveBotanicalSpecies,
+} from "../components/wallpaper/solar-terms.ts";
 import { WallpaperCompositionDialog } from "../components/wallpaper/WallpaperCompositionDialog.tsx";
 import { WallpaperStageContextPreview } from "../components/wallpaper/WallpaperStageContextPreview.tsx";
 import { WallpaperSurface } from "../components/wallpaper/WallpaperSurface.tsx";
@@ -74,6 +81,7 @@ import {
 import { isHighContrastTheme } from "../design-system/theme.ts";
 import { runThemeIrisTransition } from "../design-system/theme-transition.ts";
 import { resolveBackdropPolarity } from "../design-system/wallpaper-accent.ts";
+import { useCalmClock } from "../features/home-calm/useHomeCalm.ts";
 import { api, ApiError } from "../lib/api.ts";
 import { ConfirmAlertDialog } from "./shared-ui.tsx";
 import { type Appearance, useAppState } from "./state.tsx";
@@ -388,6 +396,7 @@ export function AppearanceSettingsTab({
         setDeviceLocalAppearanceOverride,
     } = useAppState();
     const reducedTransparency = useReducedTransparency();
+    const dateKey = formatLocalDateKey(useCalmClock("day"));
     const highContrast = isHighContrastTheme(appearance.theme);
     const glassDisabled = reducedTransparency || highContrast ||
         isOpaqueVisualStyle(appearance.visualStyle);
@@ -860,7 +869,7 @@ export function AppearanceSettingsTab({
                                     }}
                                 >
                                     <span
-                                        className="settings-preset-swatch relative shrink-0 w-7 h-7 rounded-[var(--control-radius)]"
+                                        className="settings-preset-swatch relative shrink-0"
                                         aria-hidden="true"
                                         style={{
                                             "--preset-canvas": swatch.canvas,
@@ -869,13 +878,22 @@ export function AppearanceSettingsTab({
                                                 swatch.secondary,
                                         } as React.CSSProperties}
                                     >
-                                        <span className="settings-preset-swatch__dot absolute end-[5px] bottom-[5px] w-2 h-2 rounded-full" />
+                                        {preset.fields.botanicalScene && (
+                                            <BotanicalSpeciesGlyph
+                                                species={resolveBotanicalSpecies(
+                                                    appearance.botanicalScene ??
+                                                        preset.fields.botanicalScene,
+                                                    dateKey,
+                                                )}
+                                            />
+                                        )}
+                                        <span className="settings-preset-swatch__search" />
                                     </span>
-                                    <span className="settings-preset-meta flex flex-col gap-px min-w-0">
-                                        <span className="settings-preset-label font-semibold truncate">
+                                    <span className="settings-preset-meta flex flex-col gap-0.5 min-w-0">
+                                        <span className="settings-preset-label font-semibold">
                                             {preset.label}
                                         </span>
-                                        <span className="settings-preset-subtitle text-[var(--muted)] truncate">
+                                        <span className="settings-preset-subtitle text-[var(--muted)]">
                                             {preset.subtitle}
                                         </span>
                                     </span>

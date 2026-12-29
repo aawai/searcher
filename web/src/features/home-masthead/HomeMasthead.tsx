@@ -604,7 +604,7 @@ export function HomeMasthead({
                             {dateParts.day}
                         </span>
                         <span className="home-masthead__date-side flex flex-col gap-[var(--space-1)] pb-[var(--space-2)]">
-                            <span className="home-masthead__weekday font-normal text-[var(--muted)] tracking-[0.16em] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
+                            <span className="home-masthead__weekday tracking-[0.16em] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
                                 {dateParts.weekday}
                             </span>
                             <span className="home-masthead__month font-semibold">

@@ -46,9 +46,14 @@ async function openAndQuery(
     return search;
 }
 
+const commandOption = (page: Page, prefix: string) =>
+    page.getByRole("option", {
+        name: new RegExp("(?:^|\\s)" + RegExp.escape(prefix) + "$"),
+    });
+
 async function runCommand(page: Page, search: Locator, command: string) {
     await search.fill(command);
-    await page.getByRole("option", { name: new RegExp(command) }).waitFor();
+    await commandOption(page, command).waitFor();
     await search.press("ArrowDown");
     await search.press("Enter");
 }
@@ -128,18 +133,19 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
                     0,
                 );
                 await search.fill("/");
-                await guest.getByRole("option", { name: /\/g /, exact: false })
-                    .first().waitFor();
+                await commandOption(guest, "/g").waitFor();
                 assertEquals(await groupIds(guest), ["commands"]);
-                const commands = await guest.getByRole("option")
-                    .allTextContents();
                 for (const hidden of ["/ai", "/trash", "/notes", "/apps"]) {
-                    assert(
-                        !commands.some((text) => text.includes(`${hidden} ·`)),
+                    assertEquals(
+                        await commandOption(guest, hidden).count(),
+                        0,
                         `${hidden} is hidden from guests`,
                     );
                 }
-                assert(commands.some((text) => text.includes("/dark ·")));
+                assertEquals(await commandOption(guest, "/dark").count(), 1);
+                assertEquals(await commandOption(guest, "/hc-light").count(), 1);
+                assertEquals(await commandOption(guest, "/hc-dark").count(), 1);
+                assertEquals(await commandOption(guest, "/hc").count(), 0);
                 assertEquals(
                     guestRequests.filter((url) => PERSONAL.test(url)).length,
                     0,
@@ -519,12 +525,12 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
             await runE2eStep("/ lists commands and executes them", async () => {
                 await openAndQuery(page, origin, "/");
                 assertEquals(await groupIds(page), ["commands"]);
-                const texts = await page.getByRole("option").allTextContents();
                 for (
                     const prefix of ["/g", "/b", "/ba", "/d", "/ai", "/dark"]
                 ) {
-                    assert(
-                        texts.some((text) => text.includes(`${prefix} ·`)),
+                    assertEquals(
+                        await commandOption(page, prefix).count(),
+                        1,
                         `${prefix} listed`,
                     );
                 }
@@ -779,9 +785,7 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
                     assertEquals(await input.inputValue(), "灵感");
                     await input.fill("/");
                     await plain.getByRole("option").first().waitFor();
-                    const texts = await plain.getByRole("option")
-                        .allTextContents();
-                    assert(!texts.some((text) => text.includes("/ai ·")));
+                    assertEquals(await commandOption(plain, "/ai").count(), 0);
                     // Enter is still a plain web search.
                     await input.fill("灵感");
                     // e2e-copy-ok: dynamic fixture entity text
@@ -876,13 +880,13 @@ test("suggestions stay within short/landscape viewport and clear the dock", asyn
                 const input = document.querySelector<HTMLInputElement>(
                     "#search-query",
                 );
-                if (!suggestions || !dock || !input) {
-                    throw new Error(
-                        "Missing search-suggestions, dock-bar, or input",
-                    );
+                const label = suggestions?.querySelector(".suggestion-text");
+                if (!suggestions || !dock || !input || !label) {
+                    throw new Error("Missing search, first suggestion, or dock");
                 }
                 const rect = suggestions.getBoundingClientRect();
                 const dockRect = dock.getBoundingClientRect();
+                const inputStyle = getComputedStyle(input);
                 return {
                     bottom: rect.bottom,
                     height: rect.height,
@@ -892,12 +896,17 @@ test("suggestions stay within short/landscape viewport and clear the dock", asyn
                     docScrollHeight: document.documentElement.scrollHeight,
                     dockTop: dockRect.top,
                     maxHeight: getComputedStyle(suggestions).maxHeight,
-                    inputPaddingStart: getComputedStyle(input)
-                        .paddingInlineStart,
+                    inputStart: input.getBoundingClientRect().left +
+                        parseFloat(inputStyle.borderInlineStartWidth) +
+                        parseFloat(inputStyle.paddingInlineStart),
+                    labelStart: label.getBoundingClientRect().left,
                 };
             });
 
-            assertEquals(landscape.inputPaddingStart, "4px");
+            assert(
+                Math.abs(landscape.inputStart - landscape.labelStart) <= 1,
+                `suggestion text is not aligned: ${JSON.stringify(landscape)}`,
+            );
             assert(
                 landscape.bottom <= landscape.innerHeight,
                 `suggestions overflow viewport: ${JSON.stringify(landscape)}`,
@@ -933,6 +942,44 @@ test("suggestions stay within short/landscape viewport and clear the dock", asyn
                     parseFloat(getComputedStyle(suggestions).maxHeight) > 140;
             });
 
+            await search.fill("-123456789*123456789");
+            await search.press("ArrowDown");
+            const calc = page.locator(
+                '[data-omnibox-kind="calculator"][data-highlight-source="keyboard"]',
+            );
+            const clearance = await calc.evaluate((row) => {
+                const box = row.getBoundingClientRect();
+                const content = row.querySelector(".suggestion-calc-main")!
+                    .getBoundingClientRect();
+                const inset = -parseFloat(getComputedStyle(row).outlineOffset);
+                return Math.min(content.top - box.top, box.bottom - content.bottom) - inset;
+            });
+            assert(clearance > 0, "Wrapped calculation must clear the focus ring");
+            const value = await page.locator(".suggestion-calc-value")
+                .boundingBox();
+            const copy = await page.locator(".suggestion-calc-badge")
+                .boundingBox();
+            assert(
+                value && copy && value.x + value.width < copy.x,
+                "A long calculator result must leave room for the copy action",
+            );
+            await apiRequest(page, "/api/documents", "POST", {
+                title: "Release notes preview",
+                kind: "snippet",
+                body: "```sh\ngit log --oneline --stat\n```",
+            });
+            await search.fill("Release notes");
+            const snippet = page.locator('[data-omnibox-kind="snippet"]');
+            const excerpt = await snippet.locator("code").boundingBox();
+            const action = await snippet.locator(".suggestion-calc-badge")
+                .boundingBox();
+            assert(
+                excerpt && action && Math.abs(excerpt.x - value.x) <= 1 &&
+                    excerpt.x + excerpt.width < action.x,
+                "Narrow snippets must share the calculator text column and clear Copy",
+            );
+            await search.fill("/");
+            await commandOption(page, "/g").waitFor();
             // Resize back to desktop and verify maxHeight expands up to 360px.
             await page.setViewportSize({ width: 1440, height: 900 });
             await page.waitForFunction(() => {

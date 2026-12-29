@@ -739,7 +739,7 @@ export function SearcherSearchInput(
                                 ref={field}
                                 id="search-query"
                                 name="q"
-                                className="flex-1 min-w-0 h-full border-0 outline-none bg-transparent text-[var(--foreground)] caret-[var(--accent)] py-0 ps-[var(--space-1)] pe-[var(--space-2)] text-[length:var(--font-search-input-size)] leading-[var(--font-title-line-height)]"
+                                className="flex-1 min-w-0 h-full border-0 outline-none bg-transparent text-[var(--foreground)] caret-[var(--accent)] py-0 ps-[var(--search-text-gap)] pe-[var(--space-2)] text-[length:var(--font-search-input-size)] leading-[var(--font-title-line-height)]"
                                 autoComplete="off"
                                 enterKeyHint="search"
                                 autoCorrect="off"
@@ -921,7 +921,7 @@ export function SearcherSearchInput(
                                             event.preventDefault()}
                                         onClick={() => void capture()}
                                     >
-                                        <span className="inline-flex items-center gap-2 min-w-0 flex-1">
+                                        <span className="suggestion-item-main items-center min-w-0 flex-1">
                                             <NotebookPen
                                                 size="1em"
                                                 className="icon-sm suggestion-icon"
@@ -932,7 +932,7 @@ export function SearcherSearchInput(
                                             </span>
                                         </span>
                                         <kbd
-                                            className="inline-flex items-center justify-center shrink-0 py-[var(--space-half)] px-[var(--space-1-5)] rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-soft)] text-[var(--muted)] font-[family-name:var(--font-mono)] text-[length:var(--font-metadata-size)] leading-none"
+                                            className="command-key"
                                             aria-hidden="true"
                                         >
                                             ⇧↵
