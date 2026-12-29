@@ -561,6 +561,24 @@ test("space HTTP validators reject missing revisions and empty names; scope come
         expect(memories.data).toMatchObject([
             { scope: "space", spaceId: data.id },
         ]);
+        const postMemory = (body: object) =>
+            app.request("/api/ai/memories", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(body),
+            });
+        const global = { scope: "global", topic: "预算" };
+        expect((await postMemory({ ...global, content: "三千" })).status).toBe(200);
+        for (const invalid of [
+            { scope: "conversation" },
+            { scope: "conversation", conversationId: null },
+            { scope: "global", conversationId: "other" },
+        ]) {
+            for (const action of [{ preview: true }, { content: "五千" }])
+                expect((await postMemory({ ...global, ...invalid, ...action })).status).toBe(400);
+        }
+        const valid = await postMemory({ ...global, conversationId: null, preview: true });
+        expect((await valid.json()).data).toEqual({ conflict: { id: expect.any(String), revision: 1 } });
     }));
 test("unverified answers and invalidated references never survive as memory, history or summary material", () =>
     withAiTestStore(async (store) => {

@@ -36,12 +36,15 @@ export function useSpaces(
         if (event.kind !== "task") refresh();
         onChange?.(event);
     });
-    const { data, error, loading } = useSpaceResource<SpaceSummary[]>(
+    const { data, error, loading, unavailable } = useSpaceResource<SpaceSummary[]>(
         userId ? "/api/ai/spaces" : null,
         epoch,
         userId ?? "",
     );
-    return { spaces: data ?? [], error, loading, refresh, epoch, userId };
+    return {
+        spaces: data ?? [], error, loading, refresh, epoch, userId,
+        ...(unavailable && { unavailable }),
+    };
 }
 export type SpaceState = ReturnType<typeof useSpaces>;
 interface NavigatorProps {

@@ -1,5 +1,7 @@
+import { createDeferred } from "./deferred.ts";
+
 export function readFileAsDataUrl(file: File): Promise<string> {
-    const { promise, resolve, reject } = Promise.withResolvers<string>();
+    const { promise, resolve, reject } = createDeferred<string>();
     const reader = new FileReader();
     reader.onload = () =>
         typeof reader.result === "string"

@@ -124,6 +124,15 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
     const start = Promise.withResolvers<Response>();
     let authorized = true;
     let available = true;
+    let running = false;
+    let denied = false;
+    const reload = Promise.withResolvers<Response>();
+    const extra = {
+        sourceId: "other", versionId: "other-version", revision: 1, available: true, current: true,
+        title: "无关资料", spaceId: "s", version: 1, kind: "text", documentId: null,
+        documentVersion: null, generated: null, size: 1, characters: 1,
+        chunks: 1, gaps: [] as string[], assetId: null, createdAt: 1,
+    } as const;
     let submitted = false;
     const opened: string[] = [];
     await withMockFetch(async (input) => {
@@ -137,17 +146,22 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         if (url.includes("/history/")) return okEnvelopeResponse(authorized
             ? [{ taskId: "A", createdAt: 1 }, { taskId: "B", createdAt: 2 }] : []);
         if (url.endsWith("/channel")) return okEnvelopeResponse({ search: null });
+        if (url.endsWith("/control")) {
+            denied = true;
+            return new Response(null, { status: 403 });
+        }
+        if (denied) return reload.promise;
         if (!available) return new Response(null, { status: 404 });
         return okEnvelopeResponse({
             request: { plan: "研究", sources: [{ sourceId: "s1", versionId: "v1", revision: 1 }], pages: [], spaceId: "s" },
-            task: { status: "succeeded", attempts: [], budget: { maxCalls: 2 } },
+            task: { status: running ? "running" : "succeeded", attempts: [], budget: { maxCalls: 2 } },
             evidence: [{ key: "1", title: "来源", text: "摘录-" + url.at(-1) }],
             gaps: [], finished: true,
         });
     }, () => withMounted(async (ctx) => {
         const { ResearchPanel } = await import("./ResearchPanel.tsx");
         const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
-        const render = (spaceId: string | null) => ctx.render(
+        const render = (spaceId: string | null, added = false) => ctx.render(
             <EscapeLayerProvider>
                 <ResearchPanel conversation={{ id: "c", userId: "u", title: "研究", historyEnabled: true,
                     spaceId, createdAt: 1, updatedAt: 1 }} spaceId={spaceId} models={models} sources={[{
@@ -155,7 +169,7 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
                         title: "资料", spaceId: "s", version: 1, kind: "text", documentId: null,
                         documentVersion: null, generated: null, size: 1, characters: 1,
                         chunks: 1, gaps: [], assetId: null, createdAt: 1,
-                    }]}
+                    }, ...(added ? [extra] : [])]}
                     onOpen={(_, mid) => opened.push(mid)} />
             </EscapeLayerProvider>,
         );
@@ -196,7 +210,26 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         await render("s");
         expect(ctx.document.body.textContent).not.toContain("摘录-B");
         available = true;
+        running = true;
         await render("s");
+        const clickAction = (label: string) => ctx.actFlush(() =>
+            Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent === label)!.click(),
+        );
+        await clickAction("调整范围");
+        await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLTextAreaElement>("textarea"), "保留我的修改"));
+        await ctx.actFlush(() => ctx.mustQuery('fieldset [role="checkbox"]').click());
+        await render("s", true);
+        expect(ctx.mustQuery<HTMLTextAreaElement>("textarea").value).toBe("保留我的修改");
+        expect(ctx.mustQuery('fieldset [role="checkbox"]').getAttribute("aria-checked")).toBe("false");
+        await clickAction("确认范围并继续");
+        expect(ctx.document.body.textContent).not.toContain("摘录-B");
+        expect(ctx.document.querySelector("textarea")).toBeNull();
+        reload.resolve(new Response(null, { status: 403 }));
+        await ctx.actFlush(async () => { await reload.promise; });
+        denied = false;
+        running = false;
+        await change("A");
+        await change("B");
         expect(ctx.document.body.textContent).toContain("摘录-B");
         authorized = false;
         await render(null);

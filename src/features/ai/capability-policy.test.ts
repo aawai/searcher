@@ -665,9 +665,30 @@ it("auto discovery keeps consulting the extension after a discriminator disappea
         first = false;
         const refreshed = await providers.refreshProviderModels(user, provider.id);
         expect(extensions).toBe(2);
+        await providers.updateProvider(user, provider.id, { baseUrl: "https://example.com/v1/" });
+        expect((await providers.listModels(user)).find((m) => m.id === ext.id)).toMatchObject({
+            enabled: true, visibleToUsers: true, isDefault: true,
+        });
+        await providers.updateProvider(user, provider.id, { baseUrl: "https://example.com/v2" });
+        expect(extensions).toBe(3);
         expect(refreshed.find((m) => m.id === ext.id)).toMatchObject({
             enabled: true, visibleToUsers: true, isDefault: true,
         });
+    }));
+
+it("a failed auto probe does not pin the extension for subsequent key changes", () =>
+    withAiTestStore(async (store) => {
+        let first = true;
+        const { providers, provider } = await setup(store, createOpenAIMockFetch({
+            onRequest(url) {
+                if (url.endsWith("/user/models")) return new Response(null, { status: 404 });
+                return Response.json({ data: [{ id: "standard", provider: first ? "cliproxyapi" : undefined,
+                    supports_image_generation: !first }] });
+            },
+        }));
+        first = false;
+        await providers.updateProvider(user, provider.id, { apiKey: "replacement-test-only-key" });
+        expect((await providers.listModels(user))[0].supportsImageGeneration).toBe(true);
     }));
 
 it("failed extension refresh preserves model preferences until withdrawal is confirmed", () =>

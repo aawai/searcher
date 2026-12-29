@@ -555,7 +555,8 @@ export function sourceImpact(
             `SELECT s.id,s.space_id spaceId,p.name,s.revision,s.pending_id pendingId,s.current_id=? AS current FROM ai_sources s JOIN ai_spaces p ON p.id=s.space_id AND p.user_id=s.user_id JOIN ai_source_links l ON l.source_id=s.id WHERE s.user_id=? AND l.version_id=? ORDER BY s.id`,
         )
         .all(v.versionId, userId, v.versionId);
-    const blocked = rows.find((row) => row.current && row.pendingId !== null);
+    // Removing even a historical link advances the revision bound to the index job.
+    const blocked = rows.find((row) => row.pendingId !== null);
     if (blocked)
         throw new AiServiceError(
             `「${String(blocked.name)}」有待索引版本，请等待索引完成或放弃该版本后再删除原件`,

@@ -31,7 +31,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { Textarea } from "../../components/ui/textarea.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { createRandomId } from "../../lib/random-id.ts";
-import { api, json } from "../../lib/api.ts";
+import { api, ApiError, json } from "../../lib/api.ts";
 import { SourcePicker, asSelection } from "./SourcePicker.tsx";
 import { SourceViewer } from "./SourceViewer.tsx";
 import "./research.css";
@@ -167,11 +167,8 @@ function Workspace(props: Saved) {
             {taskId === undefined ? (
                 !error && "读取中…"
             ) : current ? (
-                <Run
-                    key={JSON.stringify([
-                        current,
-                        props.sources.map((s) => [s.versionId, s.revision, s.available, s.current]),
-                    ])}
+                <AuthorizedRun
+                    key={current}
                     {...props}
                     taskId={current}
                     restart={(record) => {
@@ -444,6 +441,24 @@ function Plan({
         </fieldset>
     );
 }
+type RunProps = Saved & { taskId: string; restart: (r: ResearchRecord) => void };
+function AuthorizedRun(props: RunProps) {
+    const [scope, setScope] = useState<readonly SourceSelection[]>();
+    const [previous, setPrevious] = useState(props.sources);
+    const [generation, setGeneration] = useState(0);
+    // Until the first response identifies the scope, any change can revoke it.
+    if (previous !== props.sources) {
+        setPrevious(props.sources);
+        const authorization = (sources: readonly SourceVersion[]) =>
+            JSON.stringify(sources
+                .filter((s) => !scope || scope.some((v) => v.versionId === s.versionId))
+                .sort((a, b) => a.versionId.localeCompare(b.versionId))
+                .map((s) => [s.sourceId, s.versionId, s.revision, s.available, s.current, s.spaceId]));
+        if (authorization(previous) !== authorization(props.sources))
+            setGeneration(generation + 1);
+    }
+    return <Run key={generation} {...props} onScope={setScope} />;
+}
 function Run({
     taskId,
     restart,
@@ -451,7 +466,8 @@ function Run({
     conversation,
     onOpen,
     sources,
-}: Saved & { taskId: string; restart: (r: ResearchRecord) => void }) {
+    onScope,
+}: RunProps & { onScope: (scope: readonly SourceSelection[]) => void }) {
     const can = useAiAccess();
     const mounted = useCurrentResearch();
     const [r, setRecord] = useState<ResearchRecord>();
@@ -473,12 +489,15 @@ function Run({
                     signal: ac.signal,
                 });
                 if (ac.signal.aborted) return;
+                onScope(next.request.sources);
                 setRecord(next);
                 if (isTaskActive(next.task.status))
                     timer = setTimeout(load, 1200);
             } catch (e) {
                 if (!ac.signal.aborted) {
                     setRecord(undefined);
+                    if (e instanceof ApiError && (e.code === 403 || e.code === 404))
+                        revoke();
                     setError(e instanceof Error ? e.message : "无法读取报告");
                 }
             }
@@ -488,13 +507,21 @@ function Run({
             clearTimeout(timer);
             ac.abort();
         };
-    }, [path, busy, epoch]);
+    }, [path, busy, epoch, onScope]);
+    function revoke() {
+        setRecord(undefined);
+        setEdit(undefined);
+        setAnchor(undefined);
+        setStop(false);
+    }
     async function act(fn: () => Promise<void>) {
         setBusy(true);
         setError("");
         try {
             await fn();
         } catch (e) {
+            if (e instanceof ApiError && (e.code === 403 || e.code === 404))
+                revoke();
             setError(e instanceof Error ? e.message : "操作失败");
         } finally {
             setBusy(false);

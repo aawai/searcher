@@ -15,7 +15,7 @@ import {
 } from "@shared/ai/comparison.ts";
 import { visibleMessageText } from "@shared/ai/projection.ts";
 import { isTaskActive, type TaskSnapshot } from "@shared/ai/tasks.ts";
-import { api, json } from "../../lib/api.ts";
+import { api, ApiError, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
@@ -46,6 +46,8 @@ interface Props {
 }
 export function ComparisonPanel(props: Props) {
     const [open, setOpen] = useState(false);
+    const [retryKeys] = useState(() => new Map<string, string>());
+    const [denial, setDenial] = useState<Denial>();
     return (
         <>
             <Button
@@ -66,6 +68,11 @@ export function ComparisonPanel(props: Props) {
                         <Questions
                             key={props.conversation.id}
                             {...props}
+                            retryKeys={retryKeys}
+                            denial={denial}
+                            onDenied={(questionId, message) => setDenial((last) => ({
+                                questionId, message, generation: (last?.generation ?? 0) + 1,
+                            }))}
                             onOpen={(id, mid) => {
                                 setOpen(false);
                                 props.onOpen(id, mid);
@@ -77,7 +84,13 @@ export function ComparisonPanel(props: Props) {
         </>
     );
 }
-function Questions(props: Props) {
+type Denial = { questionId: string; message: string; generation: number };
+type ComparisonSession = Props & {
+    retryKeys: Map<string, string>;
+    denial?: Denial;
+    onDenied: (questionId: string, message: string) => void;
+};
+function Questions(props: ComparisonSession) {
     const questions = props.messages.filter(
         (m) =>
             m.role === "user" &&
@@ -98,9 +111,10 @@ function Questions(props: Props) {
     if (id !== selected) setId(id);
     if (!id) return <p>先在对话中提出一个问题，再选择模型比较回答。</p>;
     const snapshotKey = JSON.stringify([
-        id, props.conversation.revision, props.conversation.branchRevision,
+        props.denial?.questionId === id ? props.denial.generation : 0,
+        id, props.conversation.spaceId, props.conversation.revision, props.conversation.branchRevision,
         props.messages.filter((m) => m.parentMessageId === id && m.excluded).map((m) => m.id),
-        props.sources.map((s) => [s.versionId, s.revision, s.available, s.current]),
+        props.sources.map((s) => [s.sourceId, s.versionId, s.revision, s.available, s.current, s.spaceId]),
     ]);
     const items = questions.map((q, i) => ({
         value: q.id,
@@ -208,7 +222,10 @@ function Comparison({
     sources,
     onOpen,
     questionId,
-}: Props & { questionId: string }) {
+    retryKeys,
+    denial,
+    onDenied,
+}: ComparisonSession & { questionId: string }) {
     const mounted = useRef(false);
     useLayoutEffect(() => {
         mounted.current = true;
@@ -232,10 +249,9 @@ function Comparison({
     const canUseSources = can("knowledge", "send");
     const selected = canUseSources ? selection : [];
     const [consent, setConsent] = useState("");
-    const [error, setError] = useState("");
+    const [error, setError] = useState(denial?.questionId === questionId ? denial.message : "");
     const [busy, setBusy] = useState(false);
     const [refresh, setRefresh] = useState(0);
-    const retry = useRef<{ signature: string; key: string } | null>(null);
     const path = `/api/ai/comparisons/${encodeURIComponent(conversation.id)}/${encodeURIComponent(questionId)}`;
     const active = view?.tasks.find((t) => isTaskActive(t.status));
     useEffect(() => {
@@ -247,12 +263,14 @@ function Comparison({
                     signal: controller.signal,
                 });
                 if (controller.signal.aborted) return;
+                setError("");
                 setView(next);
                 if (next.tasks.some((t) => isTaskActive(t.status)))
                     timer = setTimeout(load, 1500);
             } catch (e) {
                 if (!controller.signal.aborted) {
                     setView(undefined);
+                    reset();
                     setError(failure(e));
                 }
             }
@@ -269,7 +287,9 @@ function Comparison({
         try {
             await fn();
         } catch (e) {
-            setError(failure(e));
+            if (e instanceof ApiError && (e.code === 403 || e.code === 404))
+                onDenied(questionId, failure(e));
+            else setError(failure(e));
         } finally {
             setBusy(false);
         }
@@ -376,27 +396,24 @@ function Comparison({
     }
     async function send() {
         if (!payload || !ready || consent !== signature) return;
-        if (retry.current?.signature !== signature)
-            retry.current = { signature, key: createRandomId() };
+        const requestKey = retryKeys.get(signature) ?? createRandomId();
+        retryKeys.set(signature, requestKey);
         const task = await api<TaskSnapshot>(
             "/api/ai/tasks",
             json("POST", {
                 kind: "comparison",
-                requestKey: retry.current.key,
+                requestKey,
                 payload,
                 confirmUnknownCost: true,
             }),
         );
-        retry.current = null;
+        if (retryKeys.get(signature) === requestKey) retryKeys.delete(signature);
         reset();
         setMode("local");
-        setView({
-            ...view!,
-            tasks: [
-                task,
-                ...view!.tasks.filter((t) => t.taskId !== task.taskId),
-            ],
-        });
+        setView((current) => current && ({
+            ...current,
+            tasks: [task, ...current.tasks.filter((t) => t.taskId !== task.taskId)],
+        }));
         setRefresh((n) => n + 1);
     }
     return (

@@ -784,7 +784,7 @@ test("temporary lease & pre-meta failure: zero orphan disk blobs after finishStr
 
         try {
             // 1. finishStream deferred temporary deletion removes disk blob.
-            const gen = service.streamChat("user", {
+            const startTemporary = () => service.streamChat("user", {
                 providerId: "prov-1",
                 modelId: "gpt-vision",
                 message: "temp image",
@@ -797,6 +797,7 @@ test("temporary lease & pre-meta failure: zero orphan disk blobs after finishStr
                     data: PNG_1X1_DATA_URL,
                 }],
             });
+            const gen = startTemporary();
             const metaEv = await gen.next();
             const meta = metaEv.value?.data as {
                 conversationId: string;
@@ -815,30 +816,14 @@ test("temporary lease & pre-meta failure: zero orphan disk blobs after finishStr
             }
             assertEquals(await blobStore.listFiles(), []);
 
-            // 2. purgeExpiredTemporaryConversations removes disk blob.
-            const expRef = await blobStore.write("expired-blob", PNG_1X1_BYTES);
-            await store.run(async (db) => {
-                await db.insert(aiConversations).values({
-                    id: "expired-conv",
-                    userId: "user",
-                    title: "expired",
-                    historyEnabled: false,
-                    createdAt: now,
-                    updatedAt: now,
-                }).run();
-                await db.insert(aiBlobs).values({
-                    id: "expired-blob",
-                    userId: "user",
-                    conversationId: "expired-conv",
-                    mimeType: "image/png",
-                    storageRef: expRef,
-                    sha256: "deadbeef",
-                    data: null,
-                    size: PNG_1X1_BYTES.byteLength,
-                    createdAt: now,
-                }).run();
-            });
-            assertEquals(await blobStore.listFiles(), ["expired-blob.bin"]);
+            // 2. Expire a real upload. Legacy rows do not prove file ownership.
+            const expiring = startTemporary();
+            while (!(await expiring.next()).done) {
+                // drain
+            }
+            const files = await blobStore.listFiles();
+            assertEquals(files.length, 1);
+            assertEquals(await blobStore.readBytes(`fs:${files[0]}`), PNG_1X1_BYTES);
             now += 60 * 60_000;
             assertEquals(await service.purgeExpiredTemporaryConversations(), 1);
             assertEquals(await blobStore.listFiles(), []);

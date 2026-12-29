@@ -193,6 +193,15 @@ export function checkHistoryAnchors(
             missing();
     }
 }
+export function validateMemoryScope({ scope, spaceId, conversationId }: Pick<
+    MemoryDraft, "scope" | "spaceId" | "conversationId"
+>) {
+    if (
+        (scope === "space") !== !!spaceId ||
+        (scope === "conversation") !== !!conversationId
+    )
+        throw new AiServiceError("请选择记忆范围");
+}
 function topicConflict(
     db: DatabaseSync,
     userId: string,
@@ -546,11 +555,7 @@ export class AiSpaceService {
                 conversationId = null,
                 sourceMessageId = null,
             } = input;
-            if (
-                (scope === "space") !== !!spaceId ||
-                (scope === "conversation") !== !!conversationId
-            )
-                throw new AiServiceError("请选择记忆范围");
+            validateMemoryScope(input);
             if (spaceId) requireSpaceNative(db, userId, spaceId);
             if (conversationId)
                 requireConversationNative(db, userId, conversationId);

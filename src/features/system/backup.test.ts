@@ -22,7 +22,7 @@ import * as fflate from "fflate";
 import { DatabaseSync } from "node:sqlite";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { eq } from "drizzle-orm";
-import { DatabaseStore } from "../../db/database.ts";
+import { DatabaseStore, openDatabase } from "../../db/database.ts";
 import { migrateInlineBlobsToDisk } from "../../db/blob-migrator.ts";
 import { aiBlobs, aiConversations, aiMessages } from "../../db/ai-schema.ts";
 import { documents, preferences, userAvatars, users } from "../../db/schema.ts";
@@ -1052,6 +1052,7 @@ async function seedDiskAvatarAndAiBlob(env: BackupEnv, userId: string) {
             id: blobId,
             userId,
             conversationId: convId,
+            state: "ready",
             mimeType: "image/png",
             storageRef: blobRef,
             sha256: blobSha,
@@ -1060,6 +1061,9 @@ async function seedDiskAvatarAndAiBlob(env: BackupEnv, userId: string) {
             createdAt: env.now,
         });
     });
+    await env.store.nativeTransaction((db) => db.prepare(
+        "INSERT INTO ai_asset_holds(asset_id,kind,holder_id,conversation_id) VALUES(?,'conversation',?,?)",
+    ).run(blobId, convId, convId));
 
     return {
         avatarId,
@@ -1137,6 +1141,12 @@ test("backup 2.0.0: pre-custody disk originals retain their IDs and verified hol
             );
             assertEquals(asset?.bytes, bytes);
             assertEquals(asset?.sha256, await computeSha256Hex(bytes));
+            // An imported legacy path is no longer borrowed once installation
+            // has assigned a private file. The next restore can retire it.
+            const first = await restoredRef(env, "old");
+            await env.systemService.restoreFromBackupZip(zip);
+            assertEquals(await env.aiBlobStore.readBytes(first), null);
+            assertEquals(await env.aiBlobStore.readBytes(await restoredRef(env, "old")), bytes);
         } finally {
             await legacy.close();
         }
@@ -1884,6 +1894,14 @@ test("backup restore rollback: leaves previous DB, disk dirs, and memory stores 
             env.settingsStore.update = async (patch) => {
                 if (shouldFail) {
                     shouldFail = false;
+                    // The candidate already has a ticket for the previous file,
+                    // but the settings failure will put its owner back in service.
+                    const other = openDatabase(env.store.storagePath);
+                    try {
+                        await collectAiAssets(other, new AiBlobStore(env.aiBlobDir));
+                    } finally {
+                        await other.close();
+                    }
                     throw new Error("simulated settings failure");
                 }
                 return await origUpdate(patch);
@@ -2262,6 +2280,86 @@ test("restore keeps damaged local AI bytes in a rescue snapshot without weakenin
         assertEquals(manifest.rescue.missing, [recovered.slice(3)]);
         assertEquals(manifest.rescue.unavailable, [seeded.blobId]);
         assertEquals(await env.aiBlobStore.readBytes(await restoredRef(env, seeded.blobId)), seeded.blobBytes);
+    }, { fileDb: true });
+});
+
+test("a second connection cannot sweep a verified install before publication or from a retired database", async () => {
+    await withBackupEnv("searcher_restore_lock_", async (env) => {
+        const seeded = await seedDiskAvatarAndAiBlob(env, await env.addUser("owner"));
+        const zip = await env.systemService.createFullBackupZip();
+        const other = openDatabase(env.store.storagePath);
+        const files = new AiBlobStore(env.aiBlobDir);
+        const read = env.aiBlobStore.readBytes.bind(env.aiBlobStore);
+        let verified = "";
+        env.aiBlobStore.readBytes = async (ref) => {
+            const bytes = await read(ref);
+            if (ref !== seeded.blobRef) {
+                verified = ref;
+                assertEquals(await collectAiAssets(other, files), 0);
+            }
+            return bytes;
+        };
+        try {
+            await env.systemService.restoreFromBackupZip(zip);
+            assertEquals(verified, await restoredRef(env, seeded.blobId));
+            assertEquals(await collectAiAssets(other, files), 0);
+        } finally {
+            await other.close();
+        }
+        assertEquals(await files.readBytes(verified), seeded.blobBytes);
+    }, { fileDb: true });
+});
+
+test("recovered legacy files stay isolated across restore, including before takeover and after a cascade", async () => {
+    await withBackupEnv("searcher_missing_shared_", async (env) => {
+        const empty = await env.systemService.createFullBackupZip();
+        const bytes = new Uint8Array([1, 2, 3]);
+        const sha = await computeSha256Hex(bytes);
+        const migrate = (store: DatabaseStore) => migrateInlineBlobsToDisk(store, {
+            aiBlobStore: new AiBlobStore(env.aiBlobDir), avatarStore: env.avatarAssetStore,
+        });
+        await withTestStore(async (sibling) => {
+            for (const store of [env.store, sibling]) {
+                const user = await insertTestUser(store, { username: "legacy" });
+                await store.nativeTransaction((db) => db.prepare(
+                    "INSERT INTO ai_blobs(id,user_id,mime_type,storage_ref,sha256,size,created_at) VALUES('old',?,'image/png','fs:old.bin',?,3,1)",
+                ).run(user, sha));
+                await migrate(store);
+                const [missing] = await store.read((db) => db.select().from(aiBlobs).all());
+                assertEquals(missing.state, "missing");
+            }
+            await env.aiBlobStore.write("old", bytes);
+            for (const store of [env.store, sibling]) await migrate(store);
+            const mine = await restoredRef(env, "old");
+            const [other] = await sibling.read((db) => db.select().from(aiBlobs).all());
+            assertEquals(other.storageRef === mine, false);
+            assertEquals(other.storageRef === "fs:old.bin", false);
+            await env.systemService.restoreFromBackupZip(empty);
+            assertEquals(await env.aiBlobStore.readBytes(other.storageRef!), bytes);
+            assertEquals(await env.aiBlobStore.readBytes(mine), null);
+        }, env.dir + "/sibling.sqlite");
+        for (const cascade of [false, true]) {
+            const user = await env.addUser("unclaimed");
+            await env.store.nativeTransaction((db) => db.prepare(
+                "INSERT INTO ai_blobs(id,user_id,mime_type,storage_ref,sha256,size,created_at) VALUES('old',?,'image/png','fs:old.bin',?,3,1)",
+            ).run(user, sha));
+            await env.aiBlobStore.remove("fs:old.bin");
+            await migrate(env.store);
+            await env.aiBlobStore.write("old", bytes);
+            if (cascade) {
+                await env.store.nativeTransaction((db) => db.exec("DELETE FROM users"));
+                await collectAiAssets(env.store, env.aiBlobStore);
+            } else {
+                const retired = openDatabase(env.store.storagePath);
+                try {
+                    await env.systemService.restoreFromBackupZip(empty);
+                    assertEquals(await collectAiAssets(retired, new AiBlobStore(env.aiBlobDir)), 0);
+                } finally {
+                    await retired.close();
+                }
+            }
+            assertEquals(await env.aiBlobStore.readBytes("fs:old.bin"), bytes);
+        }
     }, { fileDb: true });
 });
 

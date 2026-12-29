@@ -2,7 +2,8 @@ import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { withMounted } from "../../testing/react.ts";
 import * as access from "./ai-access.tsx";
-import { epochKey } from "../../app/session-drafts.ts";
+import { DraftStore, scopeKey } from "./draft-store.ts";
+import { deviceKey, ownerPrefix, epochKey } from "../../app/session-drafts.ts";
 import * as network from "../../lib/api.ts";
 import * as chat from "./useChatTasks.ts";
 import * as spaces from "./SpaceNavigator.tsx";
@@ -155,6 +156,37 @@ test("bringing back a conclusion keeps the missing main background restriction",
     });
 });
 
+test("a remote edit preserves the local background but requires a choice before sending", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.replace("question", { background: "private" }));
+        const local = f.session.editor.draft.current!;
+        const writer = new DraftStore("owner");
+        const close = writer.connect(() => {});
+        const other = writer.save(local.scope, false, local, { ...local, text: "edited" })!;
+        close();
+        const prefix = ownerPrefix("owner") + "data:" + localStorage.getItem(deviceKey) + ":" + scopeKey(local.scope);
+        await actFlush(() => {
+            for (const [key, value] of [[prefix + other.revision, JSON.stringify(other)], [prefix + local.revision, null]])
+                window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue: value }));
+        });
+        expect(f.session.editor.selection.background).toBe("private");
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(async () => {
+            expect(await f.session.delivery.send("question")).toBe(false);
+        });
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        await actFlush(() => f.session.editor.draft.choose(local));
+        expect(f.session.delivery.disabled).toBe(false);
+        expect(f.session.editor.selection.background).toBe("private");
+        const reopened = new DraftStore("owner");
+        const disconnect = reopened.connect(() => {});
+        expect(reopened.list().map(r => r.text)).toEqual(["question"]);
+        disconnect();
+    });
+});
+
 test("an unopened orphan space draft can be moved explicitly without replacing the independent draft", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const f = fixture();
@@ -167,6 +199,11 @@ test("an unopened orphan space draft can be moved explicitly without replacing t
         await render(null);
         vi.mocked(spaces.useSpaces).mockReturnValue({ spaces: [], epoch: 1 } as unknown as ReturnType<typeof spaces.useSpaces>);
         await render(<f.Editor />);
+        const failure = vi.spyOn(window.localStorage, "setItem").mockImplementationOnce(() => {
+            throw new Error("quota");
+        });
+        await actFlush(() => f.session.editor.onDraftChange("failed"));
+        failure.mockRestore();
         await actFlush(() => f.session.editor.onDraftChange("independent"));
         const draft = f.session.editor.draft;
         expect(draft.alternatives[0]?.text).toBe("recover");
@@ -174,6 +211,10 @@ test("an unopened orphan space draft can be moved explicitly without replacing t
         expect(f.session.editor.draft.current?.scope.branchId).toBeNull();
         expect(f.session.editor.draft.current?.text).toBe("recover");
         expect(f.session.editor.selection.mode).toBe("strict");
+        expect(f.session.editor.draft.alternatives.map((r) => r.text)).toEqual(["independent"]);
+        await actFlush(f.session.editor.draft.capture());
+        await render(null);
+        await render(<f.Editor />);
         expect(f.session.editor.draft.alternatives.map((r) => r.text)).toEqual(["independent"]);
     });
 });

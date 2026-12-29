@@ -11,7 +11,7 @@ import { aiResponse } from "./ai-response.ts";
 import type { AiService } from "./service.ts";
 import type { MemoryDraft } from "@shared/ai/spaces.ts";
 import { AiServiceError } from "./errors.ts";
-import { AiSpaceService } from "./space-service.ts";
+import { AiSpaceService, validateMemoryScope } from "./space-service.ts";
 import { collectAiAssets } from "./asset-service.ts";
 import { aiEventStream } from "./ai-events.ts";
 
@@ -65,6 +65,7 @@ export function registerSpaceRoutes(
         userId: string,
         input: Omit<MemoryDraft, "content"> & { content?: string; preview?: boolean },
     ) {
+        validateMemoryScope(input);
         if (input.preview)
             return spaces.memoryConflict(
                 userId, input.topic, input.spaceId ?? null, input.conversationId ?? null,

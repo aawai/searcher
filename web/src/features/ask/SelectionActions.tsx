@@ -33,6 +33,7 @@ export interface AnswerSelection {
     text: string;
     start: number;
     end: number;
+    prefix?: string;
 }
 function element(node: Node) {
     return node.nodeType === 1 ? (node as Element) : node.parentElement;
@@ -40,6 +41,7 @@ function element(node: Node) {
 export function selectedAnswer(
     scope: Element,
     range: Range,
+    includePrefix = false,
 ): AnswerSelection | null {
     const answer = element(range.startContainer)?.closest("[data-answer-id]");
     const messageId = answer?.getAttribute("data-answer-id");
@@ -95,7 +97,9 @@ export function selectedAnswer(
     const text = raw.trim();
     if (!text) return null;
     const start = from + raw.length - raw.trimStart().length;
-    return { messageId, text, start, end: start + text.length };
+    const result: AnswerSelection = { messageId, text, start, end: start + text.length };
+    if (includePrefix) result.prefix = body.slice(0, start);
+    return result;
 }
 interface Pick {
     selection: AnswerSelection;
@@ -104,7 +108,9 @@ interface Pick {
 }
 export function SelectionActions({
     onAction,
+    includePrefix,
 }: {
+    includePrefix?: boolean;
     onAction: (action: SelectionAction, selection: AnswerSelection) => void;
 }) {
     const can = useAiAccess();
@@ -184,7 +190,7 @@ export function SelectionActions({
     function apply(action: SelectionAction) {
         const scope = marker.current?.parentElement;
         if (!scope || !pick) return;
-        const current = selectedAnswer(scope, pick.range);
+        const current = selectedAnswer(scope, pick.range, includePrefix);
         setPick(null);
         if (
             !current ||

@@ -85,6 +85,12 @@ export function useConversationView({
     const [loading, setLoading] = useState(false);
     const ticket = useRef(0);
     const navigation = useRef(0);
+    // Follow ordinary continuations unless a pending write can still move
+    // the active branch independently of this later navigation.
+    const accepts = useRef<Set<symbol> | null>(null);
+    function selectPath(path: Cursor | undefined, activeId?: string | null) {
+        setView(!accepts.current?.size && !path?.side && path?.leaf === activeId ? undefined : path);
+    }
     // A refresh may supersede the request, never the reader's navigation intent.
     const pending = useRef<{
         anchor?: string;
@@ -92,6 +98,7 @@ export function useConversationView({
         selectLeaf?: boolean;
         block?: ScrollLogicalPosition;
         accepted?: ConversationFullData["conversation"];
+        path?: Cursor;
         restore?: SideThread;
     }>({});
     function cancelNavigation() {
@@ -138,6 +145,7 @@ export function useConversationView({
         if (fallback !== undefined) root.scrollTop = fallback;
     }, [data, leaf, side]);
     function reset() {
+        accepts.current = null;
         cancelNavigation();
         setView(undefined);
         setFocus(undefined);
@@ -170,10 +178,18 @@ export function useConversationView({
         setFocus(origin.returnAnchor
             ? { messageId: origin.returnAnchor, block: "nearest", restore: true }
             : undefined);
-        setView(origin.returnLeaf === thread.conversation.activeLeafMessageId ||
-            !thread.messages.some((m) => m.id === origin.returnLeaf)
-            ? undefined
-            : { conversationId: thread.conversation.id, leaf: origin.returnLeaf });
+        const path = thread.messages.some((m) => m.id === origin.returnLeaf)
+            ? { conversationId: thread.conversation.id, leaf: origin.returnLeaf }
+            : undefined;
+        selectPath(path, thread.conversation.activeLeafMessageId);
+    }
+    // A user-selected reading path is independent of the server's write target,
+    // even when both refer to the same leaf at the time of selection.
+    function readingCursor(thread: ConversationFullData): Cursor {
+        return current ?? {
+            conversationId: thread.conversation.id,
+            leaf: thread.conversation.activeLeafMessageId ?? null,
+        };
     }
     function choose(
         thread: ConversationFullData,
@@ -187,9 +203,9 @@ export function useConversationView({
             onError("消息已不可用。");
             return;
         }
-        if (scroll && preferred && getActiveBranchMessages(thread.messages, preferred.leaf)
-            .some((m) => m.id === messageId)) {
-            setView(preferred);
+        if (scroll && preferred?.leaf && thread.messages.some((m) => m.id === preferred.leaf) &&
+            getActiveBranchMessages(thread.messages, preferred.leaf).some((m) => m.id === messageId)) {
+            selectPath(preferred, thread.conversation.activeLeafMessageId);
             setFocus({ messageId, block });
             return;
         }
@@ -211,15 +227,13 @@ export function useConversationView({
                       ...sideOrigin(),
                   }
             : undefined;
-        setView(
-            inActive && scroll && !threadId
-                ? undefined
-                : {
-                      conversationId: thread.conversation.id,
-                      leaf: scroll ? resolveLeafForSibling(thread.messages, messageId) : messageId,
-                      side: openedSide,
-                  },
-        );
+        selectPath({
+            conversationId: thread.conversation.id,
+            leaf: !scroll ? messageId
+                : inActive && !threadId ? branch.at(-1)!.id
+                : resolveLeafForSibling(thread.messages, messageId),
+            side: openedSide,
+        }, thread.conversation.activeLeafMessageId);
         setFocus(scroll ? { messageId, block } : undefined);
     }
     async function refresh(
@@ -227,7 +241,7 @@ export function useConversationView({
             anchor?: string;
             full?: boolean;
             selectLeaf?: boolean;
-            locate?: boolean;
+            locate?: Cursor;
             block?: ScrollLogicalPosition;
             restore?: SideThread;
             replaceWindow?: boolean;
@@ -240,6 +254,7 @@ export function useConversationView({
         const seq = ++ticket.current;
         if (options.locate || options.restore) {
             navigation.current++;
+            pending.current.path = options.locate;
             pending.current.restore = options.restore;
             pending.current.block = options.block;
             pending.current.anchor = options.anchor;
@@ -308,13 +323,14 @@ export function useConversationView({
                         : "对话已独立，原空间说明不再生效。",
                 );
             }
-            let preferred = current;
+            let preferred = pending.current.path ?? current;
             if (
-                previous && !current && !restore && !options.afterTask &&
+                previous && !restore && !options.afterTask && !preferred?.side &&
+                (!preferred || preferred.leaf === previous.conversation.activeLeafMessageId) &&
                 previous.conversation.branchRevision !== next.conversation.branchRevision &&
                 hasUnsent()
             ) {
-                preferred = {
+                preferred ??= {
                     conversationId: requested,
                     leaf: previous.conversation.activeLeafMessageId ?? null,
                 };
@@ -365,8 +381,8 @@ export function useConversationView({
         if (!data) return;
         if (data.messages.some((m) => m.id === messageId && !m.unloaded)) {
             cancelNavigation();
-            choose(data, messageId, true, current, block);
-        } else void refresh({ anchor: messageId, locate: true, block });
+            choose(data, messageId, true, readingCursor(data), block);
+        } else void refresh({ anchor: messageId, locate: readingCursor(data), block });
     }
     useEffect(() => {
         if (id && id === routeId && routeMessage) locate(routeMessage);
@@ -376,7 +392,7 @@ export function useConversationView({
         followed.current = null;
         const target = data.messages.find((m) => m.id === messageId);
         if (target?.unloaded) {
-            await refresh({ anchor: messageId, locate: true, selectLeaf: true });
+            await refresh({ anchor: messageId, locate: readingCursor(data), selectLeaf: true });
             return;
         }
         cancelNavigation();
@@ -413,14 +429,17 @@ export function useConversationView({
         setNotice("");
         if (side) returnFromSide(side);
         else {
+            const path = id && active ? { conversationId: id, leaf: active } : undefined;
             setFocus(undefined);
-            setView(undefined);
-            if (data?.messages.some((m) => m.id === active && m.unloaded))
-                void refresh({ anchor: active ?? undefined });
+            selectPath(path, active);
+            if (path && data?.messages.some((m) => m.id === path.leaf && m.unloaded))
+                void refresh({ anchor: path.leaf, locate: path, block: "end" });
         }
     }
     async function accept() {
         if (!conv || !leaf || side || isStreaming) return;
+        const write = Symbol();
+        (accepts.current ??= new Set()).add(write);
         const intent = navigation.current;
         try {
             const row = await api<typeof conv>(
@@ -431,7 +450,7 @@ export function useConversationView({
                 }),
             );
             const latest = live.current?.conversation;
-            if (!latest || latest.id !== conv.id || olderThan(row, latest)) return;
+            if (!accepts.current?.has(write) || !latest || latest.id !== conv.id || olderThan(row, latest)) return;
             setData((old) =>
                 old?.conversation.id === row.id && !olderThan(row, old.conversation)
                     ? { ...old, conversation: row }
@@ -440,13 +459,6 @@ export function useConversationView({
             if (intent !== navigation.current) {
                 if (pending.current.anchor || pending.current.full || pending.current.restore)
                     pending.current.accepted = row;
-                // Returning to the old active branch normally clears the cursor.
-                // Pin it before the successful PATCH changes what “active” means.
-                if (latest.activeLeafMessageId !== row.activeLeafMessageId)
-                    setView((selected) => selected ?? {
-                        conversationId: row.id,
-                        leaf: latest.activeLeafMessageId ?? null,
-                    });
                 return;
             }
             setView(undefined);
@@ -456,6 +468,8 @@ export function useConversationView({
             onError(errorMessage(error));
             if (error instanceof ApiError && error.code === 409)
                 await refresh();
+        } finally {
+            accepts.current?.delete(write);
         }
     }
     async function discard() {

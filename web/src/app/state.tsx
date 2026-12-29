@@ -49,7 +49,7 @@ import {
     cleanupLegacyNoteDrafts,
     hasUnsyncedDocumentDrafts,
 } from "../features/documents/local-drafts.ts";
-import { captureDraftCleanup, clearAccountDrafts, epochKey, hasAccountDrafts } from "./session-drafts.ts";
+import { captureDraftCleanup, epochKey, hasAccountDrafts, renewDraftSession } from "./session-drafts.ts";
 import {
     createDocumentEventSubscriptions,
     type DocumentEventSubscriptions,
@@ -515,6 +515,7 @@ function createAuthSession(
 ): AuthSession {
     const session: AuthSession = {
         generation: ++authGeneration,
+        draftEpoch: userId ? readDraftEpoch(userId) : null,
         userId,
         isCurrent: () => isCurrent(session),
         aiHandoff: null,
@@ -591,8 +592,16 @@ export function normalizeAppearance(
     }
     return result;
 }
+function readDraftEpoch(id: string) {
+    try {
+        return window.localStorage.getItem(epochKey(id));
+    } catch {
+        return null;
+    }
+}
 type AuthSession = {
     generation: number;
+    draftEpoch: string | null;
     userId: string | null;
     isCurrent: () => boolean;
     documentEvents: DocumentEventSubscriptions;
@@ -1179,8 +1188,10 @@ export function AppState({ children }: { children: ReactNode }) {
         };
         const revoked = (event: StorageEvent) => {
             const id = sessionRef.current?.userId;
-            if (id && (event.key === null || event.key === epochKey(id)))
+            if (id && (event.key === null || event.key === epochKey(id))) {
+                if (event.newValue && event.newValue === sessionRef.current?.draftEpoch) return;
                 expired();
+            }
         };
         window.addEventListener("storage", revoked);
         globalThis.addEventListener("searcher:auth-expired", expired);
@@ -1428,6 +1439,7 @@ export function AppState({ children }: { children: ReactNode }) {
             sessionConfirmGate.resolve(true);
             setAuthConnectionError(false);
             markConfirmed(true);
+            renewDraftSession(nextUser.id);
             writeFirstFrameOwner(firstFrame, nextUser.id);
             writeFirstFrameUser(firstFrame, nextUser);
             updateUser(
@@ -1471,12 +1483,14 @@ export function AppState({ children }: { children: ReactNode }) {
             }
             if (!session.isCurrent()) return true;
             const cleanup = captureDraftCleanup(session.userId);
-            await api("/api/auth/logout", { method: "POST" });
-            if (!session.isCurrent()) {
-                cleanup?.();
-                return true;
+            try {
+                await api("/api/auth/logout", { method: "POST" });
+            } catch (error) {
+                cleanup(false);
+                throw error;
             }
-            clearAccountDrafts(session.userId);
+            cleanup(true);
+            if (!session.isCurrent()) return true;
             clearAuthCache();
             updateUser(null);
             return true;

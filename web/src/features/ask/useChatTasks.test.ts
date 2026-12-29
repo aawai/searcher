@@ -263,17 +263,23 @@ it("keeps late terminal mutations quarantined until native stream errors are rea
     expect(settled).toHaveBeenCalledExactlyOnceWith(current);
 });
 
-it("rechecks a cancelled snapshot when a receipt arrives during the read", async () => {
+it.each([false, true])("rechecks a cancelled snapshot when a receipt arrives during the read (reconnecting=%s)", async (reconnecting) => {
     const cancelled = {
         ...base, status: "cancelled", seq: 2,
         attempts: [{ attemptId: "a", status: "unknown", costMicros: null }],
     };
-    request.mockResolvedValueOnce(reply([cancelled]));
+    request.mockResolvedValueOnce(reply([reconnecting ? base : cancelled]));
     await tick();
     const pending = Promise.withResolvers<Response>();
     request.mockReturnValueOnce(pending.promise);
+    if (reconnecting) streams[0]!.onerror({});
     observer.invalidateTask("t");
+    if (reconnecting) {
+        await vi.advanceTimersByTimeAsync(900);
+        expect(request).toHaveBeenCalledTimes(1);
+    }
     await vi.advanceTimersByTimeAsync(100);
+    expect(request).toHaveBeenCalledTimes(2);
     observer.invalidateTask("t");
     const current = {
         ...cancelled, seq: 3,
@@ -283,7 +289,8 @@ it("rechecks a cancelled snapshot when a receipt arrives during the read", async
     pending.resolve(reply(cancelled));
     await vi.advanceTimersByTimeAsync(100);
     expect(observer.getSnapshot().tasks).toEqual([current]);
-    expect(settled).not.toHaveBeenCalled();
+    if (reconnecting) expect(settled).toHaveBeenCalledExactlyOnceWith(cancelled);
+    else expect(settled).not.toHaveBeenCalled();
 });
 
 it("bounds failing stream retries even when snapshot reads keep succeeding", async () => {

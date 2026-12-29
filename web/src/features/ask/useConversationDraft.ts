@@ -27,6 +27,7 @@ interface Options {
     ) => void;
     validateReference: (ref: DraftReference) => boolean;
     onNewDraft?: () => void;
+    hasLocalBackground?: () => boolean;
     availableSpaces?: ReadonlyMap<string, string>;
 }
 interface Editor {
@@ -35,6 +36,7 @@ interface Editor {
     temporary: boolean;
     record?: DraftRecord;
     pending?: DraftRecord;
+    superseded?: boolean;
     missing: boolean;
     invalid: boolean;
 }
@@ -53,6 +55,7 @@ export function useConversationDraft(options: Options) {
         callbacks.current = options;
     });
     const restore = useCallback((e: Editor, record?: DraftRecord) => {
+        e.superseded = false;
         e.missing = !!record?.attachments;
         const refs =
             record?.refs.filter(callbacks.current.validateReference) ?? [];
@@ -76,6 +79,13 @@ export function useConversationDraft(options: Options) {
         owner.current = store;
         const disconnect = store.connect(() => {
             const e = editor.current;
+            if (e?.superseded && e.record && store.active &&
+                !store.hasConflict(e.scope, e.temporary) && store.get(e.record.revision) &&
+                !store.persisted(e.record)) {
+                // Another window sent or cleared the successor. The retained
+                // predecessor must not silently become sendable again.
+                store.remove(e.record);
+            }
             if (
                 e &&
                 (!store.active ||
@@ -83,8 +93,23 @@ export function useConversationDraft(options: Options) {
                         e.record &&
                         !store.get(e.record.revision)))
             ) {
+                const versions = store.list().filter((r) => matches(r, e.scope));
+                const local = e.record;
+                if (
+                    local &&
+                    ((local.attachments && !e.missing) ||
+                        (callbacks.current.hasLocalBackground?.() ?? local.limits?.hadBackground)) &&
+                    versions.some((r) => r.replaces === local.revision)
+                ) {
+                    // Ordinary typing in another tab cannot replace a real file or
+                    // background. Keep a memory-only choice, never revive it on disk.
+                    store.retainLocal(local);
+                    e.superseded = true;
+                    refresh();
+                    return;
+                }
                 resetComposer();
-                restore(e, store.list().find((r) => matches(r, e.scope)));
+                restore(e, versions[0]);
             } else refresh();
         });
         return () => {
@@ -274,10 +299,21 @@ export function useConversationDraft(options: Options) {
             switchDraft(record.scope.newId);
             return;
         }
+        const keepingCurrent = record.revision === e.record?.revision;
+        if (keepingCurrent && e.superseded && !e.store.persisted(record)) {
+            const saved = e.store.save(e.scope, temporary, record, record);
+            if (!saved) return;
+            e.record = saved;
+            if (!e.store.persisted(saved)) {
+                refresh();
+                return;
+            }
+        }
+        e.superseded = false;
         for (const other of versions)
             if (other.revision !== record.revision)
                 e.store.remove(other, temporary);
-        if (e.record?.revision !== record.revision) {
+        if (!keepingCurrent) {
             resetComposer();
             restore(e, record);
         } else refresh();
@@ -292,7 +328,7 @@ export function useConversationDraft(options: Options) {
                 undefined,
                 original,
             );
-            if (saved && !e.store.failed) e.store.remove(original, temporary);
+            if (saved && (temporary || e.store.persisted(saved))) e.store.remove(original, temporary);
         }
         switchDraft(id);
     }
@@ -303,6 +339,7 @@ export function useConversationDraft(options: Options) {
             return owner.current?.hasMemoryDrafts ?? false;
         },
         revoked: !!e && !e.store.active,
+        superseded: !!e?.superseded && versions.length > 1,
         identity: JSON.stringify([accountId, temporary, scopeKey({ conversationId, branchId, newId }), resetId]),
         newDraft,
         change,

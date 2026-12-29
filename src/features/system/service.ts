@@ -1,4 +1,4 @@
-import { collectAiAssets, reserveAiFile } from "../../db/ai-asset-cleanup.ts";
+import { collectAiAssets, reserveAiFile, withAiRestoreLock } from "../../db/ai-asset-cleanup.ts";
 import { freezeBackupTasks, installAiBackup, prepareAiBackup } from "./ai-backup.ts";
 import { backup, DatabaseSync } from "node:sqlite";
 import {
@@ -1224,7 +1224,7 @@ export class SystemService {
         const { files, manifest, settings, warnings } =
             await this.#unpack(zipBytes);
         const runRestore = async () => {
-            const committed = await this.#store.exclusiveNative(
+            const install = () => this.#store.exclusiveNative(
                 async (native, replace) => {
                     const currentBytes = await this.#snapshotNative(native);
                     const previousSettings = await this.#settingsStore.get();
@@ -1354,6 +1354,7 @@ export class SystemService {
                     return { snapshotPath, staged };
                 },
             );
+            const committed = await withAiRestoreLock(this.#store, this.#aiBlobStore, install);
 
             for (const item of committed.staged) {
                 if (item.moved) {

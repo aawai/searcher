@@ -49,6 +49,19 @@ async function setup(
     };
 }
 
+test("reasoning probe checks trailing tokens even after long whitespace", () =>
+    withAiTestStore(async (store) => {
+        let suffix = "0";
+        const run = await setup(store, () => sseResponse([
+            sseContent(" ".repeat(508) + "1507"), sseContent(suffix), SSE_DONE,
+        ]), undefined, true);
+        expect((await run("reasoning", "extra-digit")).status).toBe("failed");
+        suffix = " ".repeat(1024) + "0";
+        expect((await run("reasoning", "late-digit")).status).toBe("failed");
+        suffix = " ".repeat(1024);
+        expect((await run("reasoning", "only-space")).status).toBe("succeeded");
+    }));
+
 test("reasoning probe requires the complete numeric answer", () =>
     withAiTestStore(async (store) => {
         let answer = "";

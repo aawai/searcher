@@ -1,6 +1,6 @@
 import { outputTokenLimit } from "@shared/ai/model-capabilities.ts";
 import type { PreparedChat } from "./chat-plan.ts";
-import { estimateTokens } from "./chat-plan.ts";
+import { backgroundMessage, batchHeading, roundTokens } from "./chat-plan.ts";
 import {
     analysisPrefix,
     analysisOutputLimit,
@@ -80,11 +80,12 @@ export async function analyzeBatches(
         }
         if (records?.size)
             sections.push(
-                `第 ${index + 1} 批\n${[...records.values()].join("\n")}`,
+                batchHeading(index) + [...records.values()].join("\n"),
             );
     }
     const text = analysisPrefix + sections.join("\n\n");
-    const synthesisInput = plan.synthesisBaseTokens + estimateTokens(text);
+    const synthesisInput = plan.synthesisBaseTokens +
+        roundTokens(backgroundMessage(plan.contextText, text));
     manifest.estimatedTokens =
         (manifest.batchInputTokens ?? 0) + synthesisInput;
     if (

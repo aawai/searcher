@@ -175,9 +175,13 @@ test.each([
         } finally { fetcher.mockRestore(); }
     }));
 
-test("跨段定位撞上迟到的续写确认时，以新修订重读同一锚点", () =>
+test.each([
+    { anchor: "c", back: false, expected: "c" },
+    { anchor: "a", back: true, expected: "a" },
+    { anchor: "root", back: true, expected: "a" },
+])("跨段导航与迟到的续写确认竞争时，以新修订重读 $anchor 并保留路径 $expected", ({ anchor, back, expected }) =>
     withMounted(async ({ render, actFlush, host }) => {
-        const { Reader, current } = reader({ conversation: base, messages: unloaded("c") });
+        const { Reader, current } = reader({ conversation: base, messages: unloaded(anchor) });
         const patch = Promise.withResolvers<Response>();
         const window = Promise.withResolvers<Response>();
         const accepted = { ...base, activeLeafMessageId: "end", branchRevision: 2, revision: 2 };
@@ -189,16 +193,45 @@ test("跨段定位撞上迟到的续写确认时，以新修订重读同一锚�
             await render(<Reader />);
             await actFlush(() => current().readLeaf("end"));
             const accepting = current().accept();
-            await actFlush(() => current().locate("c"));
+            if (back) await actFlush(() => current().back());
+            if (anchor !== "a") await actFlush(() => current().locate(anchor));
             await actFlush(async () => {
                 patch.resolve(response(accepted));
                 await accepting;
             });
             await actFlush(() => window.resolve(response({ conversation: base, messages: rows })));
-            expect(fetcher.mock.calls.at(-1)?.[0]).toContain("anchor=c");
-            expect(current().focus?.messageId).toBe("c");
-            expect(current().leaf).toBe("c");
+            expect(fetcher.mock.calls.slice(1).map(([path]) => path)).toEqual([
+                expect.stringContaining("anchor=" + anchor),
+                expect.stringContaining("anchor=" + anchor),
+            ]);
+            expect(current().focus?.messageId).toBe(anchor);
+            expect(current().reading.messages.some((m) => m.id === anchor)).toBe(true);
+            expect(current().leaf).toBe(expected);
             expect(current().loading).toBe(false);
             expect(host.textContent).toBe("end");
+        } finally { fetcher.mockRestore(); }
+    }));
+
+
+test("从回看返回当前分支后，未编辑时仍跟随正常追加的后台回答", () =>
+    withMounted(async ({ render, actFlush, host }) => {
+        const { Reader, current } = reader({ conversation: base, messages: rows });
+        const continued = [
+            ...rows,
+            makeAiMessage({ id: "new-q", role: "user", parentMessageId: "a" }),
+            makeAiMessage({ id: "new-a", role: "assistant", parentMessageId: "new-q" }),
+        ];
+        const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response({
+            conversation: { ...base, activeLeafMessageId: "new-a", branchRevision: 2 },
+            messages: continued,
+        }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().readLeaf("end"));
+            await actFlush(() => current().back());
+            await actFlush(() => current().refresh());
+            expect(host.textContent).toBe("new-a");
+            expect(current().leaf).toBe("new-a");
+            expect(current().reviewing).toBe(false);
         } finally { fetcher.mockRestore(); }
     }));

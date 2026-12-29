@@ -475,3 +475,17 @@ test("刷新核对保留手工摘要，分支变化要求重新核对", async ()
         expect(details.querySelector<HTMLTextAreaElement>('textarea[aria-label="审阅阶段摘要"]')).toBeNull();
     }));
 });
+
+
+test("全文分析展示获准的调用总上限，普通预览保留估算语义", () =>
+    withMounted(async ({ render, host }) => {
+        const show = (context: ContextPreview) => render(
+            <ContextManifest context={context} onOpenMessage={vi.fn()} onOpenDocument={vi.fn()} />,
+        );
+        await show(preview);
+        expect(host.textContent).toContain("预计 1 次调用");
+        await show({ ...preview, reading: "analyze", batchInputTokens: 200, expectedCalls: 5 });
+        expect(host.textContent).toContain("最多 5 次调用");
+        expect(host.textContent).toContain("综合");
+        expect(host.textContent).not.toContain("预计 5 次");
+    }));

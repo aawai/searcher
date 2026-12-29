@@ -6,7 +6,6 @@ import type {
     AiStreamTimingDto,
 } from "@shared/contracts.ts";
 import type {
-    AttachmentPart,
     MessageContentPart,
     MessageStatus,
 } from "./types.ts";
@@ -157,24 +156,15 @@ export async function stageTurn(
         const saved = await store.nativeTransaction((db) => {
             const row = db
                 .prepare(
-                    `SELECT a.id,a.parent_message_id AS question,u.parts_json AS parts FROM ai_messages a JOIN ai_messages u ON u.id=a.parent_message_id AND u.conversation_id=a.conversation_id WHERE a.conversation_id=? AND a.task_id=? AND a.role='assistant' AND a.status='streaming' AND u.role='user'`,
+                    `SELECT a.id,a.parent_message_id AS question FROM ai_messages a JOIN ai_messages u ON u.id=a.parent_message_id AND u.conversation_id=a.conversation_id WHERE a.conversation_id=? AND a.task_id=? AND a.role='assistant' AND a.status='streaming' AND u.role='user'`,
                 )
                 .get(conversationId, taskId);
             if (!row) return null;
             plan.guard(db, true);
             const before = requireBranch(db, userId, conversationId);
-            const userParts: MessageContentPart[] = JSON.parse(
-                String(row.parts ?? "[]"),
-            );
-            const parts: AttachmentPart[] = request.regenerateMessageId
-                ? []
-                : userParts.filter((p) => p.type === "attachment");
-            for (const [i, part] of parts.entries())
-                if (!part.data) part.data = request.attachments?.[i]?.data;
             return {
                 userMessageId: String(row.question),
                 assistantMessageId: String(row.id),
-                parts,
                 before,
             };
         });
@@ -254,7 +244,7 @@ export async function stageTurn(
                     taskId ?? null,
                     now,
                 );
-                return { userMessageId, assistantMessageId, parts, before };
+                return { userMessageId, assistantMessageId, before };
             }),
     );
 }

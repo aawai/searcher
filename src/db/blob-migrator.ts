@@ -5,7 +5,7 @@ import { isNotFoundError } from "../internal/fs/runtime.ts";
 import { and, asc, eq, gt, isNull, or } from "drizzle-orm";
 import type { DatabaseStore } from "./database.ts";
 import { userAvatars } from "./schema.ts";
-import { claimAiFile, collectAiAssets, stageAiFile } from "./ai-asset-cleanup.ts";
+import { claimAiFile, collectAiAssets, discardAiStage, stageAiFile } from "./ai-asset-cleanup.ts";
 import { cleanupLegacyInlineAiMessageBlobs } from "./ai-parts-cleanup.ts";
 import { aiBlobs } from "./ai-schema.ts";
 import {
@@ -357,7 +357,7 @@ async function migrateAiBlobs(
             if (row.state === "ready" && !inline) continue;
             // Pre-upgrade files may also be referenced by another database.
             // Copy rather than move; only the new private path can be retired.
-            const stage = !row.storageRef || row.state === "legacy"
+            const stage = !row.storageRef || row.state === "legacy" || row.state === "missing"
                 ? await stageAiFile(store, blobs, crypto.randomUUID(), bytes)
                 : null;
             const ref = stage?.ref ?? row.storageRef!;
@@ -376,6 +376,7 @@ async function migrateAiBlobs(
                 });
                 if (!updated) {
                     if (restoring) throw new Error(`AI blob changed: ${row.id}`);
+                    if (stage) await discardAiStage(store, blobs, ref);
                     continue;
                 }
                 if (row.data !== null) {
@@ -383,7 +384,7 @@ async function migrateAiBlobs(
                     freedBytes += Buffer.byteLength(row.data);
                 }
             } catch (error) {
-                if (stage) await blobs.remove(ref).catch(() => {});
+                if (stage) await discardAiStage(store, blobs, ref);
                 throw error;
             } finally {
                 stage?.release();

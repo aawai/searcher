@@ -1,4 +1,4 @@
-import { claimAiFile, stageAiFile } from "../../db/ai-asset-cleanup.ts";
+import { claimAiFile, discardAiStage, stageAiFile } from "../../db/ai-asset-cleanup.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { aiAssetHolds as holds } from "../../db/ai-asset-schema.ts";
@@ -67,12 +67,7 @@ export async function withStagedAsset<T>(
                 mimeType,
             });
         } catch (error) {
-            // A callback can throw after its transaction has committed.
-            const unclaimed = await store.nativeTransaction((db) =>
-                db.prepare("SELECT 1 FROM ai_asset_deletions WHERE storage_ref=?")
-                    .get(`stage:${storageRef}`),
-            );
-            if (unclaimed) await blobs.remove(storageRef).catch(() => {});
+            await discardAiStage(store, blobs, storageRef);
             throw error;
         } finally {
             release();
@@ -176,7 +171,7 @@ export function restoreAssetHold(
     if (
         !db
             .prepare(
-                `SELECT 1 FROM ai_blobs WHERE id=? AND user_id=? AND version=? AND state='pending' AND storage_ref IS NOT NULL AND sha256 IS NOT NULL`,
+                `SELECT 1 FROM ai_blobs WHERE id=? AND user_id=? AND version=? AND state='pending' AND storage_ref IS NOT NULL AND sha256 IS NOT NULL AND NOT EXISTS(SELECT 1 FROM ai_asset_deletions WHERE storage_ref='shared:' || ai_blobs.storage_ref)`,
             )
             .get(assetId, userId, version)
     )

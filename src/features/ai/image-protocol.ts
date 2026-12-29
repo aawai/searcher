@@ -140,30 +140,82 @@ export async function receiveOriginal(
         if (header) await accepted(header);
         throw error;
     }
-    const nested = record(json.data);
-    const task = json.task_id ?? json.taskId ?? json.job_id ?? json.jobId ??
-        nested.task_id ?? nested.taskId ?? nested.job_id ?? nested.jobId;
-    const isPending = (value: unknown) => typeof value === "string" &&
-        /^(queued|pending|accepted|submitted|running|processing|in[_ -]?progress|waiting)$/i.test(value.trim());
-    const nestedPending = nested.accepted === true || nested.queued === true ||
-        isPending(nested.status) || isPending(nested.state);
-    const id = task ?? (nestedPending ? nested.id : undefined) ?? json.id ?? nested.id;
-    const receipt = typeof id === "string" || typeof id === "number"
-        ? String(id).trim().slice(0, 200)
-        : "";
-    const pending = response.status === 202 || json.accepted === true || json.queued === true ||
-        nestedPending || isPending(json.status) || isPending(json.state) ||
-        (task != null && ![json.status, json.state, nested.status, nested.state].some(
-            (value) => typeof value === "string" && /^(failed|rejected|cancelled|canceled|error)$/i.test(value.trim()),
-        ));
-    const upstreamId = pending && receipt ? receipt : header;
+    const receipt = pendingReceipt(json, response.status === 202);
+    const upstreamId = receipt || header;
     if (upstreamId) await accepted(upstreamId);
+    if (receipt !== undefined)
+        throw new AiServiceError("上游已受理，请核对结果和费用", 502);
     try {
         return await decodeOriginal(json, fetchFn, usage);
     } catch {
-        if (pending)
-            throw new AiServiceError("上游已受理，请核对结果和费用", 502);
+        return;
     }
+}
+
+function* envelopes(value: unknown) {
+    if (Array.isArray(value)) {
+        for (const item of value) yield record(item);
+    } else if (value && typeof value === "object") yield record(value);
+}
+
+function* imageEnvelopes(json: Record<string, unknown>) {
+    yield* envelopes(json);
+    yield* envelopes(json.data);
+    for (const candidate of envelopes(json.candidates)) {
+        yield candidate;
+        const content = record(candidate.content);
+        yield content;
+        for (const part of envelopes(content.parts)) {
+            yield part;
+            yield* envelopes(part.inlineData ?? part.inline_data);
+        }
+    }
+}
+
+function receiptId(value: unknown) {
+    return typeof value === "string" || typeof value === "number"
+        ? String(value).trim().slice(0, 200)
+        : "";
+}
+
+function listHasImage(data: unknown) {
+    return Array.isArray(data) && data.some((item) =>
+        typeof record(item).b64_json === "string" || typeof record(item).url === "string");
+}
+
+function listHasCandidate(candidates: unknown) {
+    for (const candidate of envelopes(candidates)) {
+        for (const part of envelopes(record(candidate.content).parts)) {
+            if (part.thought !== true && typeof record(part.inlineData ?? part.inline_data).data === "string")
+                return true;
+        }
+    }
+    return false;
+}
+
+// An empty string denotes acceptance without an ID; undefined means no receipt.
+function pendingReceipt(json: Record<string, unknown>, pending: boolean) {
+    let fallback = "", pendingId = "", taskId = "";
+    for (const item of imageEnvelopes(json)) {
+        const states = [item.status, item.state];
+        const active = item.accepted === true || item.queued === true || states.some(
+            (value) => typeof value === "string" &&
+                /^(queued|pending|accepted|submitted|running|processing|in[_ -]?progress|waiting)$/i.test(value.trim()),
+        );
+        const task = receiptId(item.task_id ?? item.taskId ?? item.job_id ?? item.jobId);
+        const id = receiptId(item.id);
+        const finalImage = task && (typeof item.b64_json === "string" || typeof item.url === "string" ||
+            (item === json && (listHasImage(json.data) || listHasCandidate(json.candidates))));
+        if (active || (task && !finalImage && !states.some(
+            (value) => typeof value === "string" && /^(failed|rejected|cancelled|canceled|error)$/i.test(value.trim()),
+        ))) {
+            pending = true;
+            taskId ||= task;
+            if (id) pendingId = id;
+        }
+        fallback ||= id;
+    }
+    return pending ? taskId || pendingId || fallback : undefined;
 }
 async function decodeOriginal(
     json: Record<string, unknown>,

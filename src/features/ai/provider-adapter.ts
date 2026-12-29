@@ -407,7 +407,7 @@ export class CLIProxyAPIHomeAdapter implements ProviderCapabilityAdapter {
                         mergedResult.push(remaining);
                     }
 
-                    return { models: mergedResult, complete: valid && completeCatalog(res, json) };
+                    return { models: mergedResult, complete: valid && completeCatalog(res, json), extended: true };
                 }
             }
         } catch {
@@ -495,14 +495,12 @@ export async function discoverProviderCatalog(
         mode === "cliproxyapi" ||
         (mode === "auto" && hasCLIProxyDiscriminator(baseUrl, standardModels))
     ) {
-        const catalog = await new CLIProxyAPIHomeAdapter().enrichWithUserModels(
+        return new CLIProxyAPIHomeAdapter().enrichWithUserModels(
             baseUrl,
             apiKey,
             standardModels,
             options?.fetchFn,
         );
-        catalog.extended = true;
-        return catalog;
     }
 
     return standard;

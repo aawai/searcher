@@ -70,7 +70,7 @@
 
 ### 迁移与分级启用
 
-1. 停止新任务，留存数据库及文件同一时点的可恢复副本，隔离校验后使用现有迁移流程依次应用 `0062`（AI 实体、FTS、存量持有转换）、`0063`（时长预占）、`0064`（研究记录）、[0065](../../drizzle/0065_nostalgic_wind_dancer.sql)（撤销快照、个人核账、旧文件配额与搜索投影修正）。验证外键、原件长度和校验值，重建可见索引。`backup.test.ts` 覆盖 1.0/2.0 备份、迁移前原件、临时与无主内容排除、恢复失败回滚和付费队列冻结。
+1. 停止新任务，留存数据库及文件同一时点的可恢复副本，隔离校验后使用现有迁移流程依次应用 `0062`（AI 实体、FTS、存量持有转换）、`0063`（时长预占）、`0064`（研究记录）、[0065](../../drizzle/0065_nostalgic_wind_dancer.sql)（撤销快照、个人核账、旧文件配额与搜索投影修正）、[0066](../../drizzle/0066_ai_file_ownership.sql)（历史原件归属与清理保护）。迁移和恢复前为原件独立副本预留磁盘空间；无法确认独占归属的旧待删文件不会自动清理。验证外键、原件长度和校验值，重建可见索引。`backup.test.ts` 覆盖 1.0/2.0 备份、迁移前原件、临时与无主内容排除、恢复失败回滚和付费队列冻结。
 2. [权限开关](../../src/features/ai/rollout.ts)：`AI_ROLLOUT_USERS` 为账户 ID 逗号列表，先明确名单，列表外只读；不设名单则策略适用于所有账户。生产未配 `AI_ROLLOUT` 或配置非法按只读，开发和测试未配置时开放。示例 `*=read,spaces=write,knowledge=write`。按次序设置 `chat,spaces,knowledge,images,artifacts,research,comparison,models`，分 `read → write → send` 启用，组合操作取各能力交集。`send` 不是放弃用户确认或预算约束。普通对话、已生成内容查看、下载、停止、核账和安全清理不因新增能力回退而消失。
 3. 若出现错发、越权、重复扣费风险、覆盖错误、假完整、资产不一致或已批预算超限，立即停新派发、记录影响、排空或中断并核对未知调用；降到只读。新数据与旧程序不兼容时保留现场，前向修复，禁止自动覆盖新写入或重放付费任务。只有审批后才能做生产恢复，先导出增量并说明损失范围。
 
@@ -154,7 +154,7 @@ Linux 7.0.0-48-generic x64，Core Ultra 5 125H，16,220,987,392 B RAM，Node 26.
 
 样本与边界：[固定语料](../../scripts/ai-evidence-v1.ts)、[同题回放](../../scripts/sample-ai-evidence.ts)、[并发写入](../../src/features/ai/artifact-service.test.ts)、[跨模型图片](../../src/features/ai/image-studio.test.ts)。拒答和误引为本地校验器探针，不是商业模型的回答准确率。
 
-## 自动化门禁
+## 自动化门禁（首次集成记录）
 
 | 命令                                                           | 状态 | 实测及原始证据                                                                                                                                                                                                                                                                     |
 | -------------------------------------------------------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -188,7 +188,7 @@ Linux 7.0.0-48-generic x64，Core Ultra 5 125H，16,220,987,392 B RAM，Node 26.
 
 ```sh
 pnpm run lint && pnpm run check:arch && pnpm run check:ui
-pnpm run check:agents && pnpm run check:e2e && pnpm run typecheck
+pnpm run check:agents && pnpm run check:e2e && pnpm run check:compat && pnpm run typecheck
 pnpm run test && pnpm run build && node scripts/check-bundle.ts
 groups=workspace,supplemental,documents,routing,wallpaper,bundle,home-masthead
 E2E_JOBS=3 node scripts/e2e/run.ts "$groups" --skip-build --timeout 5000

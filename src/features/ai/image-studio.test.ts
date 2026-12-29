@@ -582,6 +582,11 @@ test("G3: a signed image link is fetched once without provider credentials and n
 
 test.each([
     [202, { task_id: "async-1" }],
+    [200, { data: [{ status: "processing", id: "async-1", b64_json: "AA==" }] }],
+    [200, { status: "success", data: [{ id: "async-1", status: "processing" }] }],
+    [200, { data: [{ url: "https://example.com/result" }, { jobId: "async-1" }] }],
+    [200, { candidates: [{ content: { parts: [{ queued: true, id: "async-1" }] } }] }],
+    [200, { candidates: [{ state: "running", id: "async-1" }] }],
     [200, { status: "queued", task_id: "async-1" }],
     [200, { data: { state: "processing", id: "async-1" } }],
     [200, { status: "success", id: "wrapper", data: { status: "processing", id: "async-1" } }],
@@ -600,6 +605,15 @@ test.each([
         expect(result.attempts[0]).toMatchObject({ status: "unknown", upstreamId: "async-1" });
         expect((await run(request, "accepted")).taskId).toBe(result.taskId);
         expect(sent).toBe(1);
+    }));
+
+test("a completed image with a task identifier remains usable", () =>
+    withAiTestStore(async (store) => {
+        const bytes = await png("purple");
+        const { run, payload } = await setup(store, () => Response.json({
+            task_id: "finished", status: "completed", data: [{ b64_json: Buffer.from(bytes).toString("base64") }],
+        }));
+        expect((await run({ ...payload, count: 1 }, "completed")).status).toBe("succeeded");
     }));
 
 test("reference uploads gate the actual space before staging and recheck before writing", () =>

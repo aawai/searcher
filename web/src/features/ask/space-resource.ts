@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { api } from "../../lib/api.ts";
+import { api, ApiError } from "../../lib/api.ts";
 export function useSpaceResource<T>(
     path: string | null,
     epoch: number,
@@ -12,6 +12,7 @@ export function useSpaceResource<T>(
         key: string;
         data?: T;
         error?: string;
+        unavailable?: boolean;
     }>();
     useEffect(() => {
         if (!path) {
@@ -28,6 +29,7 @@ export function useSpaceResource<T>(
                 if (!signal.aborted)
                     setSnapshot({
                         key,
+                        unavailable: error instanceof ApiError && [401, 403, 404].includes(error.code),
                         error:
                             error instanceof Error ? error.message : "加载失败",
                     });
@@ -40,6 +42,7 @@ export function useSpaceResource<T>(
         key,
         data: current?.data,
         error: current?.error,
+        unavailable: current?.unavailable,
         loading: !!path && !current,
         refresh,
     };

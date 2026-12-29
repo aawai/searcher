@@ -34,6 +34,8 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
                 id: "repeat", conversationId: "thread", status: "complete", content: "**a**testtest",
             }, {
                 id: "split", conversationId: "thread", status: "complete", content: "**ab**cd abcd",
+            }, {
+                id: "collision", conversationId: "thread", status: "complete", content: "**X** abc a**b**c",
             }],
         } as unknown as AskSession;
         await ctx.render(
@@ -48,6 +50,7 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
                         <p data-answer-id="reply">原始回答</p>
                         <p data-answer-id="repeat"><strong>a</strong>testtest</p>
                         <p data-answer-id="split"><strong>ab</strong>cd abcd</p>
+                        <p data-answer-id="collision"><strong>X</strong> abc a<strong>b</strong>c</p>
                     </AnswerActions>
                 </section>
                 </EscapeLayerProvider>
@@ -115,5 +118,19 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
         });
         await click("追问");
         expect(context).toEqual({ background: "abcd" });
+        await ctx.actFlush(() => {
+            const p = ctx.mustQuery('[data-answer-id="collision"]');
+            const range = ctx.document.createRange();
+            range.setStart(p.childNodes[1], 5);
+            range.setEnd(p.lastChild!, 1);
+            ctx.document.getSelection()!.addRange(range);
+            ctx.document.dispatchEvent(new window.Event("selectionchange"));
+        });
+        await click("追问");
+        expect(context).toEqual({ background: "abc" });
+        await open(2, "追问");
+        expect(context).toEqual({ references: [
+            { type: "message", id: "reply", policy: "once", start: 2, end: 4 },
+        ] });
     }));
 });

@@ -237,6 +237,7 @@ export function createCapabilityExecutor(
                               ? streamGeminiSearch
                               : streamOpenAIResponses;
                     let text = "",
+                        overflow = false,
                         tools = false,
                         sources = false;
                     for await (const event of stream(
@@ -246,8 +247,16 @@ export function createCapabilityExecutor(
                         boundedFetch,
                         signal,
                     )) {
-                        if (event.type === "token" && text.length < 512)
-                            text += event.token ?? "";
+                        // Ignore leading whitespace; beyond the buffer only whitespace is valid.
+                        if (event.type === "token" && !overflow) {
+                            const token = event.token ?? "";
+                            const start = text ? 0 : token.search(/\S/);
+                            if (start >= 0) {
+                                const end = start + 512 - text.length;
+                                text += token.slice(start, end);
+                                overflow = token.length > end && /\S/.test(token.slice(end));
+                            }
+                        }
                         if (event.type === "sources" && event.sources?.length)
                             sources = true;
                         if (
@@ -272,15 +281,15 @@ export function createCapabilityExecutor(
                             reason = "未返回联网来源";
                         else if (
                             purpose === "vision" &&
-                            text
+                            (overflow || text
                                 .toLowerCase()
                                 .trim()
-                                .replace(/[.。]$/, "") !== color
+                                .replace(/[.。]$/, "") !== color)
                         )
                             reason = "未正确识别测试图片";
                         else if (
                             purpose === "reasoning" &&
-                            text.trim() !== "1507"
+                            (overflow || text.trim() !== "1507")
                         )
                             reason = "推理测试未返回正确结果";
                         else if (!text.trim()) reason = "服务商未返回内容";

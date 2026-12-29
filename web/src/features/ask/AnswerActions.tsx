@@ -76,6 +76,8 @@ function referenceFor(
     // Rendered offsets do not identify Markdown source positions.
     const { text, start, end } = selection;
     if (
+        selection.prefix === undefined ||
+        !message.content.startsWith(selection.prefix) ||
         message.content.indexOf(text) !== start ||
         message.content.lastIndexOf(text) !== start
     ) return null;
@@ -225,6 +227,7 @@ export function AnswerActions({
         <ActionsContext.Provider value={actions}>
             {children}
             <SelectionActions
+                includePrefix
                 onAction={(action, selection) => {
                     const message = session.messages.find(
                         (m) => m.id === selection.messageId,

@@ -44,7 +44,7 @@ interface SpaceHomeProps {
     results?: ReactNode;
 }
 export function SpaceHome(props: SpaceHomeProps) {
-    return <SpaceView key={props.spaceId} {...props} />;
+    return <SpaceView key={JSON.stringify([props.state.userId, props.spaceId])} {...props} />;
 }
 function SpaceView({
     spaceId,
@@ -159,20 +159,22 @@ function SpaceView({
                     </div>
                 </form>
             )}
+            {(space || state.loading || (state.error && !state.unavailable)) && (
+                <details
+                    className="ask-space-section"
+                    onToggle={(event) => {
+                        if (event.currentTarget.open) setShowSources(true);
+                    }}
+                >
+                    <summary data-ask-action="space-sources">
+                        参考资料{space ? " · " + space.sourceCount : ""}
+                    </summary>
+                    {showSources &&
+                        (sources ?? <SpaceSources spaceId={spaceId} paused={!space} />)}
+                </details>
+            )}
             {(space || state.loading) && (
                 <>
-                    <details
-                        className="ask-space-section"
-                        onToggle={(event) => {
-                            if (event.currentTarget.open) setShowSources(true);
-                        }}
-                    >
-                        <summary data-ask-action="space-sources">
-                            参考资料{space ? " · " + space.sourceCount : ""}
-                        </summary>
-                        {showSources &&
-                            (sources ?? <SpaceSources spaceId={spaceId} />)}
-                    </details>
                     <details
                         className="ask-space-section"
                         onToggle={(event) => {

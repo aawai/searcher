@@ -1,10 +1,34 @@
 import { expect, test } from "vitest";
+import { collectAiAssets } from "./ai-asset-cleanup.ts";
+import { AiBlobStore } from "../internal/storage/binary-asset-store.ts";
 import {
     applyMigrations,
     seedRawUsers,
     withMigrationStore,
     withNative,
 } from "./migration-test-helpers.ts";
+
+test("0066 protects pre-existing missing and legacy references through last-hold release", () =>
+    withMigrationStore(66, async ({ store, target }) => {
+        await seedRawUsers(store, ["owner"]);
+        const files = new AiBlobStore(":memory:");
+        const bytes = new Uint8Array([1, 2, 3]);
+        await withNative(store, (db) => db.exec(`
+            INSERT INTO ai_blobs(id,user_id,mime_type,storage_ref,size,created_at) VALUES
+                ('missing','owner','image/png','fs:missing.bin',3,1),
+                ('legacy','owner','image/png','fs:legacy.bin',3,1),
+                ('pending','owner','image/png','fs:pending.bin',3,1),
+                ('private','owner','image/png','fs:private.bin',3,1);
+            DELETE FROM ai_asset_holds WHERE asset_id='pending';
+            UPDATE ai_blobs SET state='missing' WHERE id='missing';
+            UPDATE ai_blobs SET state='ready',sha256=hex(zeroblob(32)) WHERE id='private';
+        `));
+        await applyMigrations(store, [target]);
+        for (const name of ["missing", "legacy", "pending", "private"]) await files.write(name, bytes);
+        await withNative(store, (db) => db.exec("DELETE FROM ai_asset_holds"));
+        await collectAiAssets(store, files);
+        expect(await files.listFiles()).toEqual(["legacy.bin", "missing.bin", "pending.bin"]);
+    }));
 
 test("旧账单申报、未核验文件与残留推理投影在升级后不再作为可信数据", () =>
     withMigrationStore(65, async ({ store, target }) => {

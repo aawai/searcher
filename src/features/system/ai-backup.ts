@@ -20,7 +20,9 @@ export async function installAiBackup(
     incoming.exec("DELETE FROM ai_asset_deletions");
     const retire = incoming.prepare("INSERT INTO ai_asset_deletions(storage_ref) VALUES(?)");
     for (const row of live.prepare(
-        "SELECT storage_ref FROM ai_blobs WHERE storage_ref IS NOT NULL UNION SELECT storage_ref FROM ai_asset_deletions",
+        `SELECT storage_ref FROM ai_blobs b WHERE storage_ref IS NOT NULL AND state <> 'legacy'
+            AND NOT EXISTS(SELECT 1 FROM ai_asset_deletions WHERE storage_ref='shared:' || b.storage_ref)
+         UNION SELECT storage_ref FROM ai_asset_deletions WHERE storage_ref GLOB 'fs:*'`,
     ).iterate()) retire.run(row.storage_ref);
 
     const update = incoming.prepare(

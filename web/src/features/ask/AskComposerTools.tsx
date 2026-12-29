@@ -26,6 +26,7 @@ import { DraftNotice } from "./draft-notice.tsx";
 import { toAttachmentInputs } from "./assistant-runtime.tsx";
 import { useSpaceResource } from "./space-resource.ts";
 import { ContextInspector } from "./ContextInspector.tsx";
+import { callSummary } from "./MessageEvidence.tsx";
 import { ImageStudio } from "./ImageStudio.tsx";
 import { ResearchPanel } from "./ResearchPanel.tsx";
 import { ComparisonPanel } from "./ComparisonPanel.tsx";
@@ -148,7 +149,7 @@ function SendReview({ session: { delivery: d } }: Props) {
                     <AlertDialogTitle>核对发送范围</AlertDialogTitle>
                     <AlertDialogDescription>
                         {p &&
-                            `${p.recipient} · ${p.model}，${p.batchInputTokens ? "累计输入" : "输入"}约 ${p.estimatedTokens} Token，预计 ${p.expectedCalls} 次调用，费用未知。`}
+                            `${p.recipient} · ${p.model}，${p.batchInputTokens ? "累计输入" : "输入"}约 ${p.estimatedTokens} Token，${callSummary(p)}，费用未知。`}
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 {p && (

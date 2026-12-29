@@ -11,6 +11,12 @@ import { Button } from "../../components/ui/button.tsx";
 import { SourceViewer } from "./SourceViewer.tsx";
 import "./context-inspector.css";
 
+export function callSummary(context: Pick<MessageContext, "batchInputTokens" | "expectedCalls">) {
+    return context.batchInputTokens
+        ? `最多 ${context.expectedCalls} 次调用（含分批分析与综合）`
+        : `预计 ${context.expectedCalls} 次调用`;
+}
+
 export const modes = {
     normal: "常规",
     strict: "仅依据所选资料",
@@ -235,7 +241,7 @@ export function ContextManifest({
                         ·{" "}
                     </>
                 )}
-                预计调用 {c.expectedCalls} 次
+                {callSummary(c)}
                 {c.batchInputTokens &&
                     `，其中分批核对输入约 ${c.batchInputTokens} Token`}
             </small>

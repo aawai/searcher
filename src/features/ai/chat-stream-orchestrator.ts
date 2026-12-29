@@ -5,7 +5,8 @@ import {
 } from "../../internal/storage/binary-asset-store.ts";
 import {
     prepareChat,
-    estimateTokens,
+    roundTokens,
+    backgroundMessage,
     reauthorizeChat,
     checkChatReferences,
     type PreparedChat,
@@ -27,14 +28,11 @@ import { verifyEvidence } from "./evidence.ts";
 import { analyzeBatches } from "./full-analysis.ts";
 import { markMemoriesUsed } from "./space-service.ts";
 import type { TaskCompletion, TaskContext } from "./task-executor.ts";
-import type { AttachmentPart } from "./types.ts";
-import type { aiMessages } from "../../db/ai-schema.ts";
 import { projectMessage } from "@shared/ai/projection.ts";
 export type { PreparedChat } from "./chat-plan.ts";
 
 import { decryptApiKey } from "./crypto.ts";
 import {
-    type OpenAIChatMessage,
     type StreamEvent,
     isProviderRejection,
     outputIncomplete,
@@ -43,7 +41,7 @@ import {
 import { streamOpenAIResponses } from "./responses-client.ts";
 import { streamGeminiSearch } from "./gemini-search-client.ts";
 import type { AiStreamDonePayload } from "@shared/contracts.ts";
-import { attachmentText, defaultAiBlobStore } from "./attachments.ts";
+import { defaultAiBlobStore } from "./attachments.ts";
 import {
     executeToolCall,
     resolveCanonicalToolName,
@@ -57,25 +55,8 @@ import {
     buildFinalSynthesisMessages,
     type CollectedToolEvidence,
     RawToolMarkupStreamGuard,
-    stripRawToolMarkup,
 } from "./tool-synthesis.ts";
 import { AiServiceError } from "./errors.ts";
-
-function roundTokens(messages: OpenAIChatMessage[]) {
-    let tokens = 0;
-    for (const message of messages) {
-        tokens += 6;
-        if (typeof message.content === "string")
-            tokens += estimateTokens(message.content);
-        else
-            for (const part of message.content)
-                tokens += part.type === "image_url" ? 1024 : estimateTokens(part.text);
-        if (message.tool_calls)
-            tokens += estimateTokens(JSON.stringify(message.tool_calls));
-        if (message.tool_call_id) tokens += estimateTokens(message.tool_call_id);
-    }
-    return tokens;
-}
 
 interface ChatStreamOptions {
     attachmentsValidated?: boolean;
@@ -150,197 +131,22 @@ export class AiChatStreamOrchestrator {
         this.#getAiBlobs = deps.getAiBlobs ?? (() => fallbackStore!);
     }
 
-    async #buildLlmMessages(params: {
-        userId: string;
-        systemInstruction?: string;
-        branchChain: (typeof aiMessages.$inferSelect)[];
-        vision: boolean;
-        request: ChatStreamRequest;
-        hasImages: boolean;
-        attachmentParts: AttachmentPart[];
-    }): Promise<OpenAIChatMessage[]> {
-        const {
-            userId,
-            systemInstruction,
-            branchChain,
-            vision,
-            request,
-            hasImages,
-            attachmentParts,
-        } = params;
-        const llmMessages: OpenAIChatMessage[] = [];
-        if (systemInstruction) {
-            llmMessages.push({
-                role: "system",
-                content: systemInstruction,
-            });
-        }
-
-        // Pre-parse user message parts once and batch-fetch all distinct historical image blobs.
-        const parsedPartsByMsgId = new Map<string, unknown[]>();
-        const blobIdSet = new Set<string>();
-        for (const m of branchChain) {
-            if (m.role === "user" && m.partsJson) {
-                try {
-                    const parts = JSON.parse(m.partsJson);
-                    if (Array.isArray(parts)) {
-                        parsedPartsByMsgId.set(m.id, parts);
-                        if (vision) {
-                            for (const p of parts) {
-                                if (
-                                    p &&
-                                    typeof p === "object" &&
-                                    p.type === "attachment" &&
-                                    p.mimeType?.startsWith("image/") &&
-                                    typeof p.id === "string" &&
-                                    p.id.length > 0
-                                ) {
-                                    blobIdSet.add(p.id);
-                                }
-                            }
-                        }
-                    }
-                } catch {
-                    // fallback to plain content below
-                }
-            }
-        }
-
-        const blobMap = new Map<string, string>();
-        if (blobIdSet.size > 0) {
-            const blobs = this.#getAiBlobs();
-            for (const id of blobIdSet) {
-                const asset = await readAiAsset(
-                    this.#store,
-                    blobs,
-                    userId,
-                    id,
-                    { kind: "conversation", id: branchChain[0].conversationId },
+    async #loadHistoryImages(userId: string, plan: PreparedChat) {
+        for (const [id, image] of plan.historyImages) {
+            const asset = await readAiAsset(
+                this.#store,
+                this.#getAiBlobs(),
+                userId,
+                id,
+                { kind: "conversation", id: plan.branch!.id },
+            );
+            if (!asset)
+                throw new AiServiceError(
+                    "历史图片不可用，请排除图片或重新选择。",
+                    409,
                 );
-                if (!asset)
-                    throw new AiServiceError(
-                        "历史图片不可用，请排除图片或重新选择。",
-                        409,
-                    );
-                blobMap.set(
-                    id,
-                    "data:" +
-                        asset.mimeType +
-                        ";base64," +
-                        encodeBytesToBase64(asset.bytes),
-                );
-            }
+            image.url = "data:" + asset.mimeType + ";base64," + encodeBytesToBase64(asset.bytes);
         }
-
-        for (const m of branchChain) {
-            const parts = parsedPartsByMsgId.get(m.id);
-            if (parts) {
-                const blocks: Array<
-                    | { type: "text"; text: string }
-                    | {
-                          type: "image_url";
-                          image_url: { url: string };
-                      }
-                > = [];
-                for (const rawPart of parts) {
-                    const p = rawPart as {
-                        type?: string;
-                        id?: string;
-                        name?: string;
-                        mimeType?: string;
-                        data?: string;
-                        text?: string;
-                    };
-                    if (
-                        p.type === "attachment" &&
-                        p.mimeType?.startsWith("image/")
-                    ) {
-                        if (vision) {
-                            const data = p.id ? blobMap.get(p.id) : undefined;
-                            if (data) {
-                                blocks.push({
-                                    type: "image_url",
-                                    image_url: { url: data },
-                                });
-                            }
-                        } else {
-                            blocks.push({
-                                type: "text",
-                                text: `[Attached image: ${p.name}]`,
-                            });
-                        }
-                    } else if (p.type === "attachment" && p.data) {
-                        blocks.push({
-                            type: "text",
-                            text: attachmentText(p.name, p.data),
-                        });
-                    } else if (p.type === "text" && p.text) {
-                        blocks.push({ type: "text", text: p.text });
-                    }
-                }
-                if (blocks.length > 0) {
-                    llmMessages.push({
-                        role: "user",
-                        content: blocks,
-                    });
-                    continue;
-                }
-            }
-            const sanitizedContent =
-                m.role === "assistant"
-                    ? stripRawToolMarkup(m.content)
-                    : m.content;
-            if (m.role === "assistant" && !sanitizedContent) {
-                continue;
-            }
-            llmMessages.push({
-                role: m.role as "system" | "user" | "assistant",
-                content: sanitizedContent,
-            });
-        }
-
-        if (
-            !request.regenerateMessageId ||
-            request.context?.mode === "strict"
-        ) {
-            if (vision && hasImages) {
-                const blocks: Array<
-                    | { type: "text"; text: string }
-                    | { type: "image_url"; image_url: { url: string } }
-                > = [];
-                for (const att of attachmentParts) {
-                    if (att.mimeType.startsWith("image/") && att.data) {
-                        blocks.push({
-                            type: "image_url",
-                            image_url: { url: att.data },
-                        });
-                    } else if (att.data) {
-                        blocks.push({
-                            type: "text",
-                            text: attachmentText(att.name, att.data),
-                        });
-                    }
-                }
-                if (request.message) {
-                    blocks.push({ type: "text", text: request.message });
-                }
-                llmMessages.push({ role: "user", content: blocks });
-            } else {
-                let userText = request.message;
-                const textAtts = attachmentParts.filter(
-                    (a) => !a.mimeType.startsWith("image/") && a.data,
-                );
-                if (textAtts.length > 0) {
-                    const prefix = textAtts
-                        .map((a) => attachmentText(a.name, a.data!))
-                        .join("\n");
-                    userText = `${prefix}\n${userText}`;
-                }
-                llmMessages.push({ role: "user", content: userText });
-            }
-        }
-
-        return llmMessages;
     }
 
     prepare(
@@ -448,11 +254,6 @@ export class AiChatStreamOrchestrator {
         const supportsTools = plan.required.includes("tools");
         const task = options?.task;
         const { provider, model } = plan.target;
-        const hasImages = Boolean(
-            request.attachments?.some(
-                (a) => a.type === "image" || a.mimeType.startsWith("image/"),
-            ),
-        );
         const { variantGroupId } = plan;
         const { generationParams } = plan;
         const now = this.#now();
@@ -485,7 +286,6 @@ export class AiChatStreamOrchestrator {
             const {
                 assistantMessageId: assistantMsgId,
                 userMessageId: userMsgId,
-                parts: attachmentParts,
                 before,
             } = turn;
             pendingAssistantId = assistantMsgId;
@@ -508,15 +308,9 @@ export class AiChatStreamOrchestrator {
                     verification: plan.manifest.verification,
                 },
             };
-            const llmMessages = await this.#buildLlmMessages({
-                userId,
-                systemInstruction: plan.instruction,
-                branchChain: plan.chain,
-                vision: plan.required.includes("vision"),
-                request,
-                hasImages,
-                attachmentParts,
-            });
+            await this.#loadHistoryImages(userId, plan);
+            const llmMessages = plan.messages.slice();
+            let remainingExternal = plan.externalCalls;
             const searchChannel = plan.search.channel;
             const effectiveToolDefs = plan.toolDefinitions;
             // A search is settled only after its body is consumed. Transport failures
@@ -535,6 +329,8 @@ export class AiChatStreamOrchestrator {
                     };
                 return async (input, init) => {
                     init?.signal?.throwIfAborted();
+                    if (plan.evidence.batches.length && remainingExternal-- <= 0)
+                        throw new AiServiceError("本次联网调用已达确认上限。", 409);
                     try {
                         const attempt = await task.reserve(recipient);
                         init?.signal?.throwIfAborted();
@@ -596,10 +392,7 @@ export class AiChatStreamOrchestrator {
             let totalInputTokens = 0;
             let totalOutputTokens = 0;
             const assistantParts: MessageContentPart[] = [];
-            const MAX_TOOL_ROUNDS = searchChannel === "gemini_native" ? 1 : 5;
-            const baseMessages: OpenAIChatMessage[] = llmMessages.map((m) => ({
-                ...m,
-            }));
+            const MAX_TOOL_ROUNDS = plan.toolRounds;
             const collectedEvidence: CollectedToolEvidence[] = [];
             const streamStartedAt = Date.now();
             let firstTokenMs: number | null = null;
@@ -639,18 +432,10 @@ export class AiChatStreamOrchestrator {
                     totalInputTokens += analyzed.inputTokens;
                     totalOutputTokens += analyzed.outputTokens;
                 }
-                const background = [...plan.contextText, material]
-                    .filter(Boolean)
-                    .join("\n\n");
-                if (background) {
-                    const pos = Math.max(0, llmMessages.length - 1);
-                    const extra = {
-                        role: "user" as const,
-                        content: background,
-                    };
-                    llmMessages.splice(pos, 0, extra);
-                    baseMessages.splice(pos, 0, extra);
-                }
+                const background = backgroundMessage(plan.contextText, material);
+                if (background.length)
+                    llmMessages.splice(Math.max(0, llmMessages.length - 1), 0, ...background);
+                const baseMessages = llmMessages.slice();
                 if (
                     plan.manifest.mode === "strict" &&
                     !plan.evidence.chunks.some((c) => !c.generated)
@@ -1153,6 +938,8 @@ export class AiChatStreamOrchestrator {
                         ) {
                             break;
                         }
+                        if (roundHadToolCalls && remainingExternal <= 0 && plan.externalCalls)
+                            round = MAX_TOOL_ROUNDS;
                         if (!roundHadToolCalls) {
                             if (needsFinalSynthesis) {
                                 round = MAX_TOOL_ROUNDS;

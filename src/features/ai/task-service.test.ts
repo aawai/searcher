@@ -191,19 +191,31 @@ it.each([true, false])("恢复按未知尝试核账，保留原终态：取消=%
         expect((await restart.usage(owner)).totals[0]).toMatchObject({ settledMicros: 42, reservedMicros: 0 });
     }));
 
-it.each([false, true])("取消后迟到受理编号仍能核账，个人申报并过期=%s", (expired) =>
+it.each(["none", "retention", "lease", "late-lease"])("取消前后收到受理编号仍能核账，清理方式=%s", (mode) =>
     withAiTestStore(async (store) => {
+        const temporary = mode === "lease" || mode === "late-lease";
+        const expired = mode !== "none";
+        if (temporary) await store.nativeTransaction((db) => db.prepare(
+            "insert into ai_conversations(id,user_id,title,created_at,updated_at) values('c',?,'pending',1,1)",
+        ).run(owner));
         let now = 1000;
         const tasks = new AiTaskService({ store, now: () => now });
         const dispatched = Promise.withResolvers<void>();
         const resume = Promise.withResolvers<void>();
         const commit = vi.fn();
+        let accepted!: Parameters<TaskExecutor["execute"]>[0]["accepted"];
         register(tasks, async (ctx) => {
+            if (temporary) {
+                await ctx.bindConversation("c");
+                await ctx.checkpoint({ text: "private" });
+            }
+            accepted = (id, reference) => ctx.accepted(id, reference);
             const id = await ctx.reserve(quote);
             await ctx.dispatch(id);
+            if (mode === "lease") await ctx.accepted(id, "late-id");
             dispatched.resolve();
             await resume.promise;
-            await ctx.accepted(id, "late-id");
+            if (!temporary) await ctx.accepted(id, "late-id");
             return { commit, resultId: "forbidden" };
         });
         const { taskId } = await tasks.submit(owner, request);
@@ -216,7 +228,21 @@ it.each([false, true])("取消后迟到受理编号仍能核账，个人申报�
         const id = stopped.attempts[0].attemptId;
         if (expired) {
             await tasks.reconcile(owner, taskId, id, 0, "个人申报");
-            now += retentionMs + 1;
+            if (temporary) {
+                const conversations = new AiConversationService({
+                    store, now: () => now,
+                    getAiBlobs() { throw new Error("no attachments"); },
+                });
+                const converted = await conversations.updateConversation(owner, "c", {
+                    expectedRevision: 0, historyEnabled: false, confirmTemporary: true,
+                });
+                now = converted.temporaryLease!.expiresAt;
+                await expect(tasks.get(owner, taskId)).rejects.toMatchObject({ statusCode: 404 });
+                expect(await store.nativeTransaction((db) => db.prepare(
+                    "select payload_json,progress_json from ai_tasks where id=?",
+                ).get(taskId))).toMatchObject({ payload_json: null, progress_json: null });
+                if (mode === "late-lease") await accepted(id, "late-id");
+            } else now += retentionMs + 1;
         }
         const restart = new AiTaskService({ store, now: () => now });
         const execute = vi.fn<TaskExecutor["execute"]>();

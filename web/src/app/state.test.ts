@@ -1178,7 +1178,15 @@ for (const sameAccount of [false, true]) test("confirmed retries retain the work
             const first = ownerPrefix(alice.id) + "data:question";
             const second = ownerPrefix(bob.id) + "data:new-question";
             localStorage.setItem(first, "draft");
+            const old = new DraftStore(alice.id);
+            const disconnectOld = old.connect(() => {});
+            const oldScope = { conversationId: "old", branchId: null, newId: "" };
+            const oldBody = { text: "departing", attachments: false, refs: [] };
+            const base = old.save(oldScope, false, undefined, oldBody);
+            disconnectOld(); // simulate a different window without shared in-memory invalidation
             const pending = state.logout({ force: true });
+            const edited = old.save(oldScope, false, base, { ...oldBody, text: "during logout" });
+            assertEquals(edited?.text, "during logout");
             await ctx.actFlush(() => {
                 globalThis.dispatchEvent(new window.Event("searcher:auth-expired"));
             });
@@ -1186,6 +1194,7 @@ for (const sameAccount of [false, true]) test("confirmed retries retain the work
             await ctx.actFlush(() => state.login(bob));
             const store = new DraftStore(bob.id);
             const disconnect = store.connect(() => {});
+            assertEquals(store.list(), []);
             const scope = { conversationId: null, branchId: null, newId: "new" };
             const draft = store.save(scope, false, undefined, { text: "new", attachments: false, refs: [] });
             localStorage.setItem(second, "new");
@@ -1193,8 +1202,21 @@ for (const sameAccount of [false, true]) test("confirmed retries retain the work
                 logout.resolve(okEnvelopeResponse({ ok: true }));
                 await pending;
             });
+            assertEquals(old.save(oldScope, false, edited, oldBody), undefined);
+            assertEquals(old.active, false);
+            const reopened = new DraftStore(alice.id);
+            const close = reopened.connect(() => {});
+            assertEquals(reopened.list().map(r => r.text), sameAccount ? ["new"] : []);
+            close();
             assertEquals(localStorage.getItem(first), null);
             assertEquals(localStorage.getItem(second), "new");
+            if (sameAccount) {
+                const newValue = localStorage.getItem(epochKey(alice.id));
+                await ctx.actFlush(() => {
+                    window.dispatchEvent(Object.assign(new window.Event("storage"), { key: epochKey(alice.id), newValue }));
+                });
+                assertEquals(state.aiHandoff?.owner, alice.id);
+            }
             assertEquals(store.active, true);
             assertEquals(store.get(draft!.revision)?.text, "new");
             assertEquals(store.save(scope, false, draft, { text: "edited", attachments: false, refs: [] })?.text, "edited");

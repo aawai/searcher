@@ -8,7 +8,7 @@ import { SearcherAttachmentAdapter } from "./SearcherAttachmentAdapter.ts";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import * as fflate from "fflate";
 import { ThreadPrimitive, useAui } from "@assistant-ui/react";
-import type { AiModelDto } from "@shared/ai/types.ts";
+import type { AiCapabilitiesDto, AiModelDto } from "@shared/ai/types.ts";
 import { withMounted } from "../../testing/react.ts";
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { SearcherAssistantRuntimeProvider } from "./assistant-runtime.tsx";
@@ -49,10 +49,12 @@ function ComposerHarness({
     mentionCommand,
     onReady,
     incompatible = false,
+    appsAvailable = true,
     onComposer,
 }: {
     onComposer?: (api: ReturnType<typeof useAui>) => void;
     incompatible?: boolean;
+    appsAvailable?: boolean;
     draftKey?: number;
     mentionCommand?: { note: MentionedNoteItem; version: number };
     onReady?: (controls: {
@@ -86,7 +88,7 @@ function ComposerHarness({
             supportsTools={!incompatible}
             toolsConfig={tools}
             onChangeToolsConfig={(next) => setTools({ apps: !!next.apps })}
-            capabilities={null}
+            capabilities={{ tools: { apps: appsAvailable } } as AiCapabilitiesDto}
             layoutMode="adaptive"
             draftKey={draftKey}
             mentions={items}
@@ -101,8 +103,10 @@ function renderComposer({
     onReady,
     onNewMessage = () => Promise.resolve(true),
     incompatible,
+    appsAvailable,
 }: {
     incompatible?: boolean;
+    appsAvailable?: boolean;
     draftKey?: number;
     mentionCommand?: { note: MentionedNoteItem; version: number };
     onReady?: (controls: {
@@ -132,6 +136,7 @@ function renderComposer({
                         }
                         draftKey={draftKey}
                         incompatible={incompatible}
+                        appsAvailable={appsAvailable}
                         mentionCommand={mentionCommand}
                         onReady={onReady}
                     />
@@ -153,6 +158,20 @@ test("an attachment still being decoded cannot complete in another draft", async
     });
 });
 
+test("application search follows server availability even for a tool-capable model", async () => {
+    await withMounted(async (ctx) => {
+        await ctx.render(renderComposer({ appsAvailable: false }));
+        await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('[data-ask-action="settings"]').click());
+        const toggle = () => ctx.mustQuery<HTMLButtonElement>('[data-ask-tool="apps"]', document.body);
+        expect(toggle().disabled).toBe(true);
+        await ctx.actFlush(() => toggle().click());
+        expect(toggle().getAttribute("aria-checked")).toBe("false");
+        await ctx.render(renderComposer({ appsAvailable: true }));
+        await ctx.actFlush(() => toggle().click());
+        expect(toggle().getAttribute("aria-checked")).toBe("true");
+    });
+});
+
 test("incompatible tools stay visibly enabled until switched off", async () => {
     await withMounted(async (ctx) => {
         await ctx.render(renderComposer({ incompatible: true }));
@@ -165,7 +184,7 @@ test("incompatible tools stay visibly enabled until switched off", async () => {
     });
 });
 
-for (const action of ["clear", "choose", "remote", "logout", "localLogout"]) test(action + " removes real composer attachments without restoring their marker", async () => {
+for (const action of ["clear", "choose", "remote", "edit", "logout", "localLogout"]) test(action + " removes real composer attachments without restoring their marker", async () => {
     await withMounted(async (ctx) => {
         let draft!: ReturnType<typeof useConversationDraft>;
         let add!: (file: File) => Promise<void>;
@@ -204,10 +223,10 @@ for (const action of ["clear", "choose", "remote", "logout", "localLogout"]) tes
         const selector = 'button[aria-label="预览图片：private.png"]';
         ctx.mustQuery(selector);
         expect(draft.current?.attachments).toBe(true);
-        if (action === "choose" || action === "remote") {
+        if (action === "choose" || action === "remote" || action === "edit") {
             const store = new DraftStore("clear-owner");
             const close = store.connect(() => {});
-            const other = store.save(draft.current!.scope, false, undefined, {
+            const other = store.save(draft.current!.scope, false, action === "edit" ? draft.current : undefined, {
                 text: "no files", attachments: false, refs: [],
             })!;
             close();
@@ -215,13 +234,18 @@ for (const action of ["clear", "choose", "remote", "logout", "localLogout"]) tes
             await ctx.actFlush(() => {
                 window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue: JSON.stringify(other) }));
             });
-            if (action === "remote") {
+            if (action === "remote" || action === "edit") {
                 const removed = draft.current!;
                 const removedKey = key.slice(0, -other.revision.length) + removed.revision;
                 await ctx.actFlush(() => {
                     localStorage.removeItem(removedKey);
                     window.dispatchEvent(Object.assign(new window.Event("storage"), { key: removedKey, newValue: null }));
                 });
+                if (action === "edit") {
+                    ctx.mustQuery(selector);
+                    expect(draft.superseded).toBe(true);
+                    await ctx.actFlush(() => draft.choose(other));
+                }
             } else await ctx.actFlush(() => draft.choose(other));
             expect(draft.current?.text).toBe("no files");
             expect(draft.current?.attachments).toBe(false);

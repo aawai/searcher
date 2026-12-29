@@ -1,5 +1,7 @@
 import {
+    captureDraftCleanup,
     clearAccountDrafts,
+    renewDraftSession,
     epochKey,
     hasAccountDrafts,
 } from "../../app/session-drafts.ts";
@@ -55,6 +57,26 @@ test("two tabs from one base keep both successors; logout isolates other owners 
             closeB();
             closeOther();
         }
+    });
+});
+
+for (const renewed of [false, true]) test("failed logout keeps concurrent edits after " + (renewed ? "renewal" : "expiry"), async () => {
+    await withDom(() => {
+        const writer = new DraftStore("retry");
+        const close = writer.connect(() => {});
+        const finish = captureDraftCleanup("retry");
+        writer.save(scope, false, undefined, body("edited while waiting"));
+        if (renewed) renewDraftSession("retry");
+        finish(false);
+        if (!renewed) {
+            renewDraftSession("retry");
+            expect(writer.active).toBe(true);
+        }
+        close();
+        const next = new DraftStore("retry");
+        const disconnect = next.connect(() => {});
+        expect(next.list().map(r => r.text)).toEqual(["edited while waiting"]);
+        disconnect();
     });
 });
 

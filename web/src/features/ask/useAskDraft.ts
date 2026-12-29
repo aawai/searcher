@@ -105,6 +105,7 @@ export function useAskDraft(scope: Scope) {
     }, []);
     const draft = useConversationDraft({
         ...scope,
+        hasLocalBackground: () => !!current.current.background?.trim(),
         branchId:
             !conversationId && spaceId ? "space:" + spaceId : scope.branchId,
         validateReference: (ref) =>

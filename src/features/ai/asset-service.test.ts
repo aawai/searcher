@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { unzipSync } from "fflate";
 import { migrateInlineBlobsToDisk } from "../../db/blob-migrator.ts";
 import { withTempDir, withTestStore, insertTestUser } from "../../testing/helpers.ts";
-import type { DatabaseStore } from "../../db/database.ts";
+import { type DatabaseStore, openDatabase } from "../../db/database.ts";
 import {
     AiBlobStore,
     AvatarAssetStore,
@@ -248,6 +248,44 @@ test("a second store cannot sweep an active stage, including a post-commit excep
             })).rejects.toThrow("after commit");
             expect((await readAiAsset(store, other, owner, committed, saved))?.bytes).toEqual(PNG_1X1_BYTES);
         });
+    });
+});
+
+test("late writes after revocation retain a durable cleanup ticket even if unlink fails", async () => {
+    await withTempDir("revoked_stage_", async (dir) => {
+        const path = dir + "/store.sqlite";
+        const blobs = new AiBlobStore(dir + "/files");
+        const sibling = await blobs.write("sibling", PNG_1X1_BYTES);
+        await withTestStore(async (store) => {
+            await insertTestUser(store, { id: owner, username: "staging" });
+            const other = openDatabase(path);
+            const write = blobs.write.bind(blobs);
+            blobs.remove = async () => { throw new Error("busy"); };
+            try {
+                for (const partial of [false, true]) {
+                    blobs.write = async (id, bytes, exclusive) => {
+                        // Simulate recovery by a pre-lock process before creation.
+                        await other.nativeTransaction((db) => db.prepare(
+                            "DELETE FROM ai_asset_deletions WHERE storage_ref IN (?,?)",
+                        ).run(`fs:${id}.bin`, `stage:fs:${id}.bin`));
+                        const ref = await write(id, bytes, exclusive);
+                        if (partial) throw new Error("partial write");
+                        return ref;
+                    };
+                    await expect(withStagedAsset(store, blobs, PNG_1X1_BYTES, "image/png", (asset) =>
+                        store.nativeTransaction((db) => insertAsset(db, owner, asset, saved)),
+                    )).rejects.toThrow(partial ? "partial write" : "reservation lost");
+                }
+            } finally {
+                await other.close();
+            }
+        }, path);
+        await withTestStore(async (store) => {
+            const reopened = new AiBlobStore(blobs.storageDir);
+            expect(await collectAiAssets(store, reopened)).toBe(2);
+            expect(await reopened.listFiles()).toEqual(["sibling.bin"]);
+            expect(await reopened.readBytes(sibling)).toEqual(PNG_1X1_BYTES);
+        }, path);
     });
 });
 

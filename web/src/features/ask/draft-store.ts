@@ -1,5 +1,7 @@
 import {
     deviceKey,
+    draftGeneration,
+    hasDepartingGeneration,
     ownerPrefix,
     epochKey,
     draftKeys,
@@ -41,6 +43,7 @@ export type DraftBody = {
     attachments: boolean;
 };
 export type DraftRecord = DraftBody & {
+    replaces?: string;
     revision: string;
     scope: DraftScope;
     savedAt: number;
@@ -165,7 +168,7 @@ function parseRecord(raw: string, key: string) {
 export class DraftStore {
     private storage: Storage | null = null;
     private dataPrefix = "";
-    private epoch: string | null = null;
+    epoch: string | null = null;
     private records = new Map<string, DraftRecord>();
     private transient = new Map<string, DraftRecord>();
     private protectedRevisions = new Set<string>();
@@ -205,13 +208,15 @@ export class DraftStore {
                 !event.key.startsWith(ownerPrefix(this.accountId))
             )
                 return;
-            if (!event.key || event.key === epochKey(this.accountId))
+            if (!event.key || event.key === epochKey(this.accountId)) {
+                if (event.newValue && event.newValue === this.epoch) return;
                 return this.invalidate();
+            }
             if (event.key.startsWith(this.dataPrefix) && this.active) {
                 const suffix = event.key.slice(this.dataPrefix.length);
                 const revision = suffix.slice(suffix.lastIndexOf(":") + 1);
                 if (event.newValue === null) this.records.delete(revision);
-                else {
+                else if (revision.startsWith(draftGeneration(this.epoch))) {
                     try {
                         const record = parseRecord(event.newValue, suffix);
                         if (record) this.records.set(revision, record);
@@ -251,7 +256,10 @@ export class DraftStore {
         if (!this.storage || this.failed || this.revoked) return;
         const next = new Map<string, DraftRecord>();
         try {
+            const isolated = hasDepartingGeneration(this.storage, this.accountId, this.epoch);
+            const generation = draftGeneration(this.epoch);
             for (const key of draftKeys(this.storage, this.dataPrefix)) {
+                if (isolated && !key.slice(key.lastIndexOf(":") + 1).startsWith(generation)) continue;
                 const raw = this.storage.getItem(key);
                 if (!raw) continue;
                 try {
@@ -297,6 +305,14 @@ export class DraftStore {
     }
     get(revision: string, temporary = false) {
         return (temporary ? this.transient : this.records).get(revision);
+    }
+    persisted(record: DraftRecord) {
+        return !!this.storage && this.records.has(record.revision) &&
+            !this.recoveryKeys.has(record.revision) && !this.protectedRevisions.has(record.revision);
+    }
+    retainLocal(record: DraftRecord) {
+        this.records.set(record.revision, record);
+        this.recoveryKeys.set(record.revision, undefined);
     }
     private key(record: DraftRecord) {
         return this.dataPrefix + scopeKey(record.scope) + record.revision;
@@ -350,6 +366,16 @@ export class DraftStore {
         body: DraftBody,
     ) {
         if (this.revoked) return;
+        if (this.storage) {
+            try {
+                if (this.storage.getItem(epochKey(this.accountId)) !== this.epoch) {
+                    this.invalidate();
+                    return;
+                }
+            } catch {
+                this.failed = true;
+            }
+        }
         const refs = safeReferences(body.refs);
         const limits = safeLimits(body.limits);
         if (!body.text && !refs.length && !body.attachments && !limits) {
@@ -362,7 +388,8 @@ export class DraftStore {
                 newId: scope.conversationId ? "" : scope.newId,
                 branchId: scope.branchId,
             },
-            revision: createRandomId(),
+            revision: draftGeneration(this.epoch) + createRandomId(),
+            replaces: previous?.revision,
             savedAt: Date.now(),
             text: body.text,
             refs,
@@ -377,13 +404,6 @@ export class DraftStore {
             this.protectedRevisions.add(record.revision);
         else if (!temporary && this.storage) {
             try {
-                if (
-                    this.storage.getItem(epochKey(this.accountId)) !==
-                    this.epoch
-                ) {
-                    this.invalidate();
-                    return;
-                }
                 this.storage.setItem(this.key(record), JSON.stringify(record));
                 if (
                     this.storage.getItem(epochKey(this.accountId)) !==

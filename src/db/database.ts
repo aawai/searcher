@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -84,13 +84,15 @@ export class DatabaseStore {
     #readerWaiters: Array<() => void> = [];
     private native: DatabaseSync;
     private readonly path: string;
+    #identity: string | null;
 
     constructor(
         native: DatabaseSync,
-        path = ":memory:",
+        path = native.location() ?? ":memory:",
     ) {
         this.native = native;
         this.path = path;
+        this.#identity = this.#fileIdentity();
         this.#db = createDrizzle(native, this.#statementCache);
     }
 
@@ -109,6 +111,17 @@ export class DatabaseStore {
         for (const reader of activeReadDbs.getStore()?.values() ?? [])
             if (reader.db === db) return reader.native;
         throw new Error("No active database callback");
+    }
+
+    #fileIdentity() {
+        if (this.path === ":memory:") return null;
+        const { dev, ino } = statSync(this.path, { bigint: true });
+        return `${dev}:${ino}`;
+    }
+
+    // A retired inode can still contain deletion tickets for the new live files.
+    isCurrentFile(): boolean {
+        return this.#identity === this.#fileIdentity();
     }
 
     get storagePath(): string {
@@ -337,6 +350,7 @@ export class DatabaseStore {
                 await rename(staged, this.path);
                 this.native = new DatabaseSync(this.path);
                 reopened = true;
+                this.#identity = this.#fileIdentity();
                 this.native.exec(WAL_INIT_PRAGMAS);
                 this.#statementCache.clear();
                 this.#db = createDrizzle(this.native, this.#statementCache);
@@ -354,6 +368,7 @@ export class DatabaseStore {
                     reopenedDb = new DatabaseSync(this.path);
                     reopenedDb.exec(WAL_INIT_PRAGMAS);
                     this.native = reopenedDb;
+                    this.#identity = this.#fileIdentity();
                     this.#statementCache.clear();
                     this.#db = createDrizzle(this.native, this.#statementCache);
                 } catch (rollbackError) {

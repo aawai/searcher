@@ -24,6 +24,8 @@ import type { SpaceContext } from "@shared/ai/spaces.ts";
 import { parseReferencedNotesMessage } from "@shared/ai/referenced-notes.ts";
 import { visibleMessageText } from "@shared/ai/projection.ts";
 import { attachmentText, validateAttachments } from "./attachments.ts";
+import type { OpenAIChatMessage } from "./client.ts";
+import { stripRawToolMarkup } from "./tool-synthesis.ts";
 import { AiServiceError } from "./errors.ts";
 import {
     checkExpectedBranch,
@@ -110,7 +112,10 @@ export interface PreparedChat {
     evidenceText: string;
     synthesisBaseTokens: number;
     contextText: string[];
-    instruction: string;
+    messages: OpenAIChatMessage[];
+    historyImages: Map<string, { url: string }>;
+    toolRounds: number;
+    externalCalls: number;
     chain: MessageRow[];
     parent: string | null;
     variantGroupId: string | null;
@@ -135,6 +140,85 @@ export function estimateTokens(text: string) {
     return Math.ceil(bytes / 4);
 }
 
+export function roundTokens(messages: readonly OpenAIChatMessage[]) {
+    let tokens = 0;
+    for (const message of messages) {
+        tokens += 6;
+        if (typeof message.content === "string")
+            tokens += estimateTokens(message.content);
+        else
+            for (const part of message.content)
+                tokens += part.type === "image_url" ? 1024 : estimateTokens(part.text);
+        if (message.tool_calls)
+            tokens += estimateTokens(JSON.stringify(message.tool_calls));
+        if (message.tool_call_id) tokens += estimateTokens(message.tool_call_id);
+    }
+    return tokens;
+}
+
+function prepareMessages(
+    instruction: string,
+    chain: MessageRow[],
+    hasImages: boolean,
+    question?: ChatStreamRequest,
+) {
+    const messages: OpenAIChatMessage[] = [];
+    // Resolve historical assets only after authorization, once per distinct blob.
+    const historyImages = new Map<string, { url: string }>();
+    if (instruction) messages.push({ role: "system", content: instruction });
+    for (const row of chain) {
+        if (row.role === "assistant") {
+            const content = stripRawToolMarkup(row.content);
+            if (content) messages.push({ role: "assistant", content });
+        } else if (row.partsJson) {
+            const parts: MessageContentPart[] = JSON.parse(row.partsJson);
+            const blocks: Exclude<OpenAIChatMessage["content"], string> = [];
+            for (const part of parts) {
+                if (part.type === "text" && part.text)
+                    blocks.push({ type: "text", text: part.text });
+                if (part.type !== "attachment") continue;
+                if (part.mimeType.startsWith("image/")) {
+                    let image = historyImages.get(part.id);
+                    if (!image) {
+                        image = { url: "" };
+                        historyImages.set(part.id, image);
+                    }
+                    blocks.push({ type: "image_url", image_url: image });
+                } else if (part.data)
+                    blocks.push({ type: "text", text: attachmentText(part.name, part.data) });
+            }
+            messages.push({ role: "user", content: blocks.length ? blocks : row.content });
+        } else messages.push({ role: "user", content: row.content });
+    }
+    if (question) {
+        const { message, attachments = [] } = question;
+        if (hasImages) {
+            const blocks: Exclude<OpenAIChatMessage["content"], string> = [];
+            for (const a of attachments)
+                blocks.push(a.mimeType.toLowerCase().startsWith("image/")
+                    ? { type: "image_url", image_url: { url: a.data } }
+                    : { type: "text", text: attachmentText(a.name, a.data) });
+            if (message) blocks.push({ type: "text", text: message });
+            messages.push({ role: "user", content: blocks });
+        } else if (!attachments.length) {
+            messages.push({ role: "user", content: message });
+        } else {
+            const text = attachments.map((a) => attachmentText(a.name, a.data));
+            text.push(message);
+            messages.push({ role: "user", content: text.join("\n") });
+        }
+    }
+    return { messages, historyImages };
+}
+
+export function batchHeading(index: number) {
+    return `第 ${index + 1} 批\n`;
+}
+
+export function backgroundMessage(context: string[], material: string) {
+    const content = material ? [...context, material].join("\n\n") : context.join("\n\n");
+    return content ? [{ role: "user" as const, content }] : [];
+}
 async function generationPath(
     store: DatabaseStore,
     userId: string,
@@ -404,7 +488,6 @@ function visibleHistory(
 
     excluded: string[],
 ) {
-    let tokens = 0;
     let historicalImage: string | undefined;
     const visible: MessageRow[] = [];
     for (const m of chain) {
@@ -459,14 +542,11 @@ function visibleHistory(
                         continue;
                     }
                     historicalImage ??= part.name;
-                    tokens += 1024;
-                } else if (part.data)
-                    tokens += estimateTokens(attachmentText(part.name, part.data));
+                }
                 attachments.push(part);
             }
         }
         if (!content && !attachments.length) continue;
-        tokens += estimateTokens(content) + 6;
         if (
             content !== m.content ||
             attachments.length ||
@@ -484,7 +564,7 @@ function visibleHistory(
             });
         } else visible.push(m);
     }
-    return { visible, tokens, historicalImage };
+    return { visible, historicalImage };
 }
 
 interface SearchPlan {
@@ -638,7 +718,6 @@ export async function prepareChat(
         : path.chain;
     const {
         visible,
-        tokens: totalTokens,
         historicalImage,
     } = visibleHistory(
         branchRows,
@@ -762,7 +841,6 @@ export async function prepareChat(
     if (search.recipient) permitted.push("联网搜索 · " + search.recipient);
     if (search.channel === "external") permitted.push("公开网页 · 所访问站点");
     if (tools.images) permitted.push("提出生图建议（确认后才会执行）");
-    let tokens = totalTokens;
     const inherited = new Set<string>();
     function inherit(msg: MessageRow) {
         if (msg.role !== "assistant" || !msg.contextJson) return;
@@ -792,7 +870,6 @@ export async function prepareChat(
                     msg.contextJson &&
                     !access.permits(msg.id)
                 ) {
-                    tokens -= estimateTokens(msg.content) + 6;
                     excluded.push("来源已变化的历史回答");
                     continue;
                 }
@@ -858,25 +935,14 @@ export async function prepareChat(
     const toolTokens = toolDefinitions.length
         ? estimateTokens(JSON.stringify(toolDefinitions))
         : 0;
-    const instruction = instructions.join("\n\n");
-    // The envelope already includes the question's message overhead, even
-    // when the question is the last message in the replayed branch.
-    let questionTokens = replayQuestion ? -6 : estimateTokens(request.message);
-    for (const a of request.attachments ?? []) {
-        if (a.type === "image" || a.mimeType.toLowerCase().startsWith("image/"))
-            questionTokens += 1024;
-        else {
-            const text = attachmentText(a.name, a.data);
-            questionTokens += estimateTokens(currentImage ? text : text + "\n");
-        }
-    }
-    const used =
-        tokens +
-        estimateTokens(instruction) +
-        estimateTokens(contextText.join("\n\n")) +
-        toolTokens +
-        questionTokens +
-        16;
+    const { messages, historyImages } = prepareMessages(
+        instructions.join("\n\n"),
+        visible,
+        Boolean(currentImage),
+        replayQuestion ? undefined : request,
+    );
+    const synthesisBaseTokens = roundTokens(messages) + toolTokens;
+    const used = synthesisBaseTokens + roundTokens(backgroundMessage(contextText, ""));
     const evidence = await store.nativeTransaction((db) =>
         selectEvidence(
             db,
@@ -894,19 +960,18 @@ export async function prepareChat(
     const capacityLimit = capacityTokens ?? 128000;
     let batchInputTokens = 0,
         largestBatch = 0;
-    for (const batch of evidence.batches) {
-        const input = batch.messages.reduce(
-            (n, m) => n + estimateTokens(m.content),
-            16,
-        );
+    let analysisEnvelope = analysisPrefix;
+    for (const [index, batch] of evidence.batches.entries()) {
+        if (index) analysisEnvelope += "\n\n";
+        analysisEnvelope += batchHeading(index);
+        const input = roundTokens(batch.messages);
         batchInputTokens += input;
         largestBatch = Math.max(largestBatch, input);
     }
     const synthesisTokens =
-        used +
-        (batchCount
-            ? estimateTokens(analysisPrefix) + batchCount * (batchOutput + 8)
-            : estimateTokens(evidenceText));
+        synthesisBaseTokens +
+        roundTokens(backgroundMessage(contextText, batchCount ? analysisEnvelope : evidenceText)) +
+        batchCount * batchOutput;
     const estimatedTokens = synthesisTokens + batchInputTokens;
     if (
         largestBatch + batchOutput > capacityLimit ||
@@ -917,6 +982,13 @@ export async function prepareChat(
         );
     if (batchCount > 100)
         problems.push("全文核对需要超过 100 次调用，请分次选择资料。");
+    // Keep a separate allowance for outbound HTTP attempts (including redirects)
+    // so a burst of tool calls cannot spend the final model round.
+    const toolRounds = search.channel === "gemini_native" ? 1 : 5;
+    const externalCalls = search.channel === "external" ? 6 : 0;
+    const withTools = batchCount > 0 && (toolDefinitions.length > 0 || search.channel !== "none");
+    const modelCalls = withTools ? toolRounds + 1 : 1;
+    const expectedCalls = batchCount + modelCalls + (withTools ? externalCalls : 0);
     const references = [...resolved.map((r) => r.entry), ...sourceEntries];
     const manifest: MessageContext = {
         spaceId,
@@ -950,7 +1022,7 @@ export async function prepareChat(
         batchInputTokens: batchCount ? batchInputTokens : undefined,
         capacity: capacityTokens,
         reservedTokens: reserved,
-        expectedCalls: evidence.batches.length + 1,
+        expectedCalls,
     };
     const authorizationVersion = digest({
         userId,
@@ -977,6 +1049,7 @@ export async function prepareChat(
         background: ctx.background,
         attachments: request.attachments,
         estimatedTokens,
+        expectedCalls,
         summary: summary?.text,
         exclude: ctx.omittedIds,
         anchors: evidence.anchors.map((a) => a.chunkId),
@@ -989,6 +1062,9 @@ export async function prepareChat(
         permitted,
         problems,
         disclosure: [
+            ...(withTools
+                ? [`全文核对 ${batchCount} 次，工具轮和后续综合最多 ${modelCalls} 次模型调用，外部工具请求最多 ${externalCalls} 次`]
+                : []),
             ...instructions.map((_, i) => `背景 ${i + 1}`),
             ...(request.attachments?.map((a) => a.name) ?? []),
             ...(visible.length ? [`当前分支 ${visible.length} 条消息`] : []),
@@ -1130,9 +1206,12 @@ export async function prepareChat(
         preview,
         evidence,
         evidenceText,
-        synthesisBaseTokens: used,
+        synthesisBaseTokens,
         contextText,
-        instruction,
+        messages,
+        historyImages,
+        toolRounds,
+        externalCalls,
         chain: visible,
         parent: path.parent,
         variantGroupId: path.variantGroupId,

@@ -121,7 +121,10 @@ export function abandon(db: DatabaseSync, id: string) {
         )
         .get(id);
 }
-function redact(db: DatabaseSync, id: string, keepBilling = false) {
+function redact(db: DatabaseSync, id: string) {
+    // Shared usage can remain unknown even after a personal declaration.
+    // Acceptance may arrive after the request itself has been erased.
+    const keepBilling = abandon(db, id);
     db.prepare("delete from ai_research where task_id=?").run(id);
     db.prepare(
         `update ai_tasks set request_hash=null,payload_json=null,
@@ -143,22 +146,19 @@ export function purgeConversationTasks(
     for (const row of db
         .prepare("select id from ai_tasks where conversation_id=?")
         .all(conversationId)) {
-        abandon(db, String(row.id));
         redact(db, String(row.id));
     }
 }
 export function expire(db: DatabaseSync, now: number) {
     for (const row of db
         .prepare(
-            `select id,exists(
-                select 1 from ai_task_attempts a where a.task_id=t.id and a.status='unknown'
-            ) as keep_billing from ai_tasks t where payload_json is not null and status in ('succeeded','failed','partial','cancelled') and updated_at<=? and not exists(
+            `select id from ai_tasks t where payload_json is not null and status in ('succeeded','failed','partial','cancelled') and updated_at<=? and not exists(
                 select 1 from ai_task_attempts a where a.task_id=t.id
                 and a.status in ('unknown','settled') and a.cost_micros is null and a.personal_cost_micros is null
             )`,
         )
         .all(now - retentionMs))
-        redact(db, String(row.id), !!row.keep_billing);
+        redact(db, String(row.id));
     for (const row of db
         .prepare(
             `select distinct conversation_id from ai_tasks t where conversation_id is not null and not exists(select 1 from ai_conversations c where c.id=t.conversation_id and c.user_id=t.user_id and (c.history_enabled=1 or exists(select 1 from ai_temporary_leases l where l.conversation_id=c.id and l.user_id=c.user_id and l.released=0 and l.expires_at>?)))`,

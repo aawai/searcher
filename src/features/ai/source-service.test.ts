@@ -254,6 +254,26 @@ test("共享原件删除预览及提交均不能丢弃另一空间的待索引�
         });
     }));
 
+test("删除共享历史版本须等另一空间的待索引版本处理完毕", () =>
+    fixture(async ({ store, index }) => {
+        const input = { kind: "text", title: "期限", text: "三年" } as const;
+        const a = await index("A", input);
+        const b = await store.nativeTransaction((db) =>
+            stageSource(db, owner, "B", { kind: "reuse", title: "期限", reuse: a }, 1),
+        );
+        const current = await index("B", { ...input, text: "四年", replace: b });
+        await store.nativeTransaction((db) => {
+            const { token } = sourceImpact(db, owner, a);
+            const pending = stageSource(db, owner, "B", {
+                ...input, text: "五年", replace: current,
+            }, 3);
+            expect(() => sourceImpact(db, owner, a)).toThrow("待索引版本");
+            expect(() => deleteOriginal(db, owner, "A", a, token)).toThrow("待索引版本");
+            discardPending(db, owner, "B", pending);
+            deleteOriginal(db, owner, "A", a, token);
+            expect(listSources(db, owner, "B").items[0]?.current?.versionId).toBe(current.versionId);
+        });
+    }));
 test("跨空间复用按正文去重，固定快照另存不跟随当前版本", () =>
     fixture(async ({ store, index }) => {
         const input = { kind: "text", title: "期限", text: "有效期三年" } as const;

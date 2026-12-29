@@ -390,6 +390,59 @@ test("home search stays inside the chosen space and opens the exact message with
     );
 });
 
+test("空间刷新失败暂停导入，重试恢复草稿，确认移除后清空", async () => {
+    await withMockFetch(async (input) => {
+        const path = requestPath(input);
+        if (path.endsWith("/candidates"))
+            return okEnvelopeResponse({ documents: [{ documentId: "d", documentVersion: 1, title: "预算", size: 1, preview: "三千" }], attachments: [] });
+        return path.endsWith("/sources")
+            ? okEnvelopeResponse({ items: [], used: 0, name: "旅行" })
+            : okEnvelopeResponse([]);
+    }, () => withMounted(async (ctx) => {
+        const { SpaceHome } = await import("./SpaceHome.tsx");
+        const space = {
+            id: "s", name: "旅行", instruction: "", revision: 1, createdAt: 1, updatedAt: 1,
+            historySearch: false, toolPreference: "ask" as const, conversationCount: 0, memoryCount: 0, sourceCount: 0,
+        };
+        const render = (status: "ready" | "loading" | "failed" | "removed") => ctx.render(
+            <SpaceHome spaceId="s" state={{
+                userId: "u", spaces: status === "ready" ? [space] : [], epoch: 1,
+                loading: status === "loading", error: status === "failed" ? "失败" : undefined, refresh: vi.fn(),
+            }} onOpenConversation={vi.fn()} onNewConversation={vi.fn()} onClose={vi.fn()} />,
+        );
+        await render("ready");
+        const details = ctx.mustQuery('[data-ask-action="space-sources"]').closest("details")!;
+        await ctx.actFlush(() => {
+            details.open = true;
+            details.dispatchEvent(new Event("toggle"));
+        });
+        await click(ctx, '[data-ask-action="add-source"]');
+        const mode = ctx.mustQuery<HTMLSelectElement>('[data-ask-field="source-kind"]');
+        const select = (value: string) => ctx.actFlush(() => {
+            mode.value = value;
+            mode.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        await select("document");
+        await ctx.actFlush(() => details.querySelector<HTMLElement>('[role="checkbox"]')!.click());
+        await select("text");
+        const body = () => ctx.mustQuery<HTMLTextAreaElement>('[data-ask-field="source-body"]');
+        await ctx.actFlush(() => setInputValue(body(), "另一份草稿", ctx.env.win));
+        const confirm = () => ctx.mustQuery<HTMLButtonElement>('[data-ask-action="import-source"]');
+        for (const status of ["loading", "failed", "loading"] as const) {
+            await render(status);
+            expect(confirm().disabled).toBe(true);
+            expect(body().value).toBe("另一份草稿");
+        }
+        await render("ready");
+        expect(confirm().disabled).toBe(false);
+        expect(body().value).toBe("另一份草稿");
+        await render("removed");
+        expect(ctx.host.querySelector('[data-ask-action="space-sources"]')).toBeNull();
+        await render("ready");
+        expect(ctx.host.querySelector('[data-ask-action="import-source"]')).toBeNull();
+        expect(ctx.host.querySelector('[data-ask-field="source-body"]')).toBeNull();
+    }));
+});
 test("来源撤权后空间决定、记忆及纠正草稿同步失效", async () => {
     let locked = false;
     await withMockFetch(async (input) => {

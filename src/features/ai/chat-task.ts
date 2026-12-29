@@ -150,6 +150,13 @@ export class ChatTaskExecutor implements TaskExecutor {
                 "请等上轮结束，再重新核对全文分析范围与调用次数。",
                 409,
             );
+        if (plan.evidence.batches.length) {
+            const row = db.prepare(
+                "SELECT json_extract(budget_json, '$.maxCalls') AS calls FROM ai_tasks WHERE id=? AND user_id=?",
+            ).get(input.taskId, input.userId);
+            if (Number(row!.calls) < plan.preview.expectedCalls)
+                throw new AiServiceError("任务调用上限不足，请重新核对全文分析和综合次数。", 409);
+        }
         if (plan.branch || plan.history) return;
         const created = createConversation(db, input.userId, plan, now);
         db.prepare(

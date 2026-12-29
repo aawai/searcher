@@ -115,7 +115,7 @@ const TOOL_OPTIONS: readonly {
     key: keyof ToolsConfig;
     id: string;
     label: string;
-    capability?: "documents" | "webSearch";
+    capability?: "documents" | "apps" | "webSearch";
 }[] = [
     {
         key: "documents",
@@ -123,7 +123,7 @@ const TOOL_OPTIONS: readonly {
         label: "搜索文档",
         capability: "documents",
     },
-    { key: "apps", id: "tool-apps", label: "搜索应用" },
+    { key: "apps", id: "tool-apps", label: "搜索应用", capability: "apps" },
     { key: "images", id: "tool-images", label: "建议生成图片（确认后执行）" },
     {
         key: "webSearch",

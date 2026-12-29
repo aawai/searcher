@@ -12,6 +12,7 @@ import type {
 } from "@shared/ai/types.ts";
 import type { ContextPreview, ContextSelection } from "@shared/ai/context.ts";
 import type { SpaceSummary } from "@shared/ai/spaces.ts";
+import { createDeferred } from "../../lib/deferred.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import { api, json } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
@@ -274,7 +275,7 @@ export function useAskDelivery(opts: Options) {
                     onError("发送范围已变化，请重新核对本次使用。");
                     return false;
                 }
-                const { promise, resolve } = Promise.withResolvers<boolean>();
+                const { promise, resolve } = createDeferred<boolean>();
                 const next = { preview: proposed, resolve };
                 pendingReview.current = next;
                 setReview(next);

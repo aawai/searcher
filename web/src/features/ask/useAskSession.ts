@@ -322,6 +322,7 @@ export function useAskSession(options: Options) {
                     : null);
     const guard =
         historyGuard ||
+        (draft.superseded ? "草稿已在其他窗口更新，请先选择保留的版本。" : null) ||
         (vision && modelProblem(true)) ||
         restricted(editor.selection) ||
         editor.referenceError ||
@@ -351,7 +352,7 @@ export function useAskSession(options: Options) {
         guard: guard ?? null,
         historyGuard: historyGuard ?? null,
         restricted,
-        draftIdentity: draft.identity,
+        draftIdentity: draft.superseded ? draft.identity + ":conflict" : draft.identity,
         view,
         tasks,
         signalEpoch: epoch,

@@ -340,7 +340,7 @@ function ImportPanel({
                         placeholder="资料名称"
                         maxLength={240}
                         value={title}
-                        onChange={(e) => setTitle(e.target.value)}
+                        onValueChange={setTitle}
                     />
                     <Textarea
                         data-ask-field="source-body"
@@ -348,7 +348,7 @@ function ImportPanel({
                         placeholder="粘贴文字"
                         maxLength={limits.characters}
                         value={text}
-                        onChange={(e) => setText(e.target.value)}
+                        onValueChange={setText}
                     />
                     <Button
                         data-ask-action="preview-source"
@@ -628,18 +628,18 @@ function useCanImport() {
     return can("spaces", "write") && can("knowledge", "write");
 }
 
-export function SpaceSources({ spaceId }: { spaceId: string }) {
+export function SpaceSources({ spaceId, paused = false }: { spaceId: string; paused?: boolean }) {
     const epoch = useSourceEpoch();
     const base = spaceUrl(spaceId) + "/sources";
     const resource = useSpaceResource<SourceList>(base, epoch);
-    const list = resource.data;
+    const list = paused ? undefined : resource.data;
     const historical = useSpaceResource<SourceVersion[]>(
         list?.items.some((i) => i.current && !i.current.available && i.current.version > 1)
             ? "/api/ai/sources"
             : null,
         epoch,
     );
-    const canImport = useCanImport();
+    const canImport = useCanImport() && !resource.unavailable;
     const [expanded, setAdding] = useState(false);
     const adding = canImport && expanded;
     const [view, setView] = useState<SourceVersion>();

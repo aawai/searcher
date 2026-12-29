@@ -1,9 +1,12 @@
 import { expect, test } from "vitest";
 import { DocumentsService } from "../documents/service.ts";
 import type { SourceSelection } from "@shared/ai/sources.ts";
+import type { OpenAIChatMessage } from "./client.ts";
 import type { ChatStreamRequest } from "./types.ts";
 import {
     TEST_USER,
+    ADMIN_USER,
+    PNG_1X1_DATA_URL,
     SECOND_USER,
     withAiService,
     collectChatStream,
@@ -1022,6 +1025,156 @@ test("临界容量的重新生成不重复计费，附件按外发包装预估�
     });
 });
 
+test("系统、临时背景与重放提问分别计入容量，超出时不创建回答", async () => {
+    let calls = 0;
+    await withAiService({ mock: {
+        models: [{ id: "o3", context_length: 4096 }],
+        onChat() { calls++; return answer("答复"); },
+    } }, async ({ service }) => {
+        for (const length of [3871, 3873]) {
+            const first = (await collectChatStream(service.streamChat(user, {
+                message: "测".repeat(length), systemInstruction: "甲", maxTokens: 200,
+            }))).meta!;
+            const request = {
+                conversationId: first.conversationId, regenerateMessageId: first.messageId,
+                message: "", maxTokens: 200, context: { background: "乙" },
+            };
+            const preview = await service.chat.preview(user, request);
+            expect(preview.estimatedTokens).toBe(length + 25);
+            if (length === 3871) {
+                expect(preview.problems).toEqual([]);
+                await collectChatStream(service.streamChat(user, request));
+            } else {
+                expect(preview.problems.join()).toContain("超出容量");
+                await expect(collectChatStream(service.streamChat(user, request)))
+                    .rejects.toMatchObject({ statusCode: 409 });
+                expect((await service.getConversation(user, first.conversationId)).messages).toHaveLength(2);
+            }
+        }
+        expect(calls).toBe(3);
+    });
+});
+
+test.each([false, true])("附件按实际文本或混合块计数，含图片：%s", async (image) => {
+    let input = 0;
+    await withAiService({ mock: {
+        models: [{ id: "visual", supports_vision: true }],
+        onChat({ body }) {
+            input = 0;
+            for (const message of body.messages as OpenAIChatMessage[]) {
+                input += 6;
+                if (typeof message.content === "string") input += estimateTokens(message.content);
+                else for (const part of message.content)
+                    input += part.type === "text" ? estimateTokens(part.text) : 1024;
+            }
+            return answer("答复");
+        },
+    } }, async ({ service }) => {
+        const request: ChatStreamRequest = {
+            message: "abc", context: { background: "extra" },
+            attachments: [{ id: "a", type: "text", name: "a.txt", mimeType: "text/plain", data: "abc" }],
+        };
+        if (image) request.attachments!.push({
+            id: "b", type: "image", name: "b.png", mimeType: "image/png", data: PNG_1X1_DATA_URL,
+        });
+        const preview = await service.chat.preview(user, request);
+        const first = (await collectChatStream(service.streamChat(user, request))).meta!;
+        expect(preview.estimatedTokens).toBe(input);
+        const replay = { conversationId: first.conversationId, regenerateMessageId: first.messageId, message: "" };
+        const repeated = await service.chat.preview(user, replay);
+        await collectChatStream(service.streamChat(user, replay));
+        expect(repeated.estimatedTokens).toBe(input);
+    });
+});
+
+test("全文分析按实际分批和综合消息计算容量，刚好装下时可以提交", async () => {
+    let calls = 0;
+    await withAiService({ mock: {
+        models: [{ id: "o3", context_length: 4096 }],
+        onChat({ body }) {
+            calls++;
+            return answer(calls === 1
+                ? checkedRecords(body.messages as { content: string }[]).text
+                : "保修 [E1]「保修三年」");
+        },
+    } }, async (fixture) => {
+        const { service } = fixture;
+        const index = await sourceFixture(fixture);
+        const source = await index("保修三年。");
+        const request: ChatStreamRequest = {
+            message: "核对", spaceId: "p", maxTokens: 900,
+            context: { sources: [source], reading: "analyze", background: "abc" },
+        };
+        const small = await service.chat.preview(user, request);
+        const remaining = 4096 - 900 - (small.estimatedTokens - small.batchInputTokens!);
+        request.message += "测".repeat(remaining);
+        const preview = await service.chat.preview(user, request);
+        expect(preview.problems).toEqual([]);
+        expect(preview.expectedCalls).toBe(2);
+        const overflow = await service.chat.preview(user, { ...request, message: request.message + "测" });
+        expect(overflow.problems.join()).toContain("超出容量");
+        const task = await service.tasks.submit(user, {
+            kind: "chat", requestKey: "analysis-boundary", confirmUnknownCost: true,
+            payload: { ...request, previewId: preview.previewId },
+        });
+        expect((await service.tasks.wait(user, task.taskId)).status).toBe("succeeded");
+        expect(calls).toBe(2);
+    });
+});
+
+test.each([1, 15])("全文分析确认包含联网与后续综合，工具请求 %i 次，过低预算在分批前拒绝", async (count) => {
+    let calls = 0, searches = 0;
+    await withAiService({ mock: {
+        models: [{ id: "tool-model", supports_tools: true }],
+        onRequest(url) {
+            if (!url.includes("google.serper.dev")) return null;
+            searches++;
+            return Response.json({ organic: [{ title: "保修", link: "https://example.org", snippet: "三年" }] });
+        },
+        onChat({ body }) {
+            calls++;
+            if (calls <= 2) return answer(checkedRecords(body.messages as { content: string }[]).text);
+            if (calls === 3) return sseResponse([sseChunk({
+                tool_calls: Array.from({ length: count }, (_, index) => ({
+                    index, id: "search-" + index, type: "function",
+                    function: { name: "web_search", arguments: JSON.stringify({ query: "保修" + index }) },
+                })),
+            }), SSE_DONE]);
+            return answer("适用条款 [E1]「保修三年」");
+        },
+    } }, async (fixture) => {
+        const { service } = fixture;
+        await service.saveWebSearchConfig(ADMIN_USER.id, {
+            providerType: "serper", enabled: true, apiKey: "serper-key",
+        });
+        const index = await sourceFixture(fixture);
+        const source = await index("保修三年。" + "服务约定与补充条款。".repeat(1800));
+        const request: ChatStreamRequest = {
+            message: "核对全部条款", spaceId: "p", tools: { webSearch: true },
+            context: { sources: [source], mode: "combined", reading: "analyze" },
+        };
+        const preview = await service.chat.preview(user, request);
+        expect(preview.problems).toEqual([]);
+        expect(preview.expectedCalls).toBeGreaterThanOrEqual(5);
+        expect(preview.disclosure.join()).toContain("后续综合");
+        const submission = {
+            kind: "chat", requestKey: "search-analysis", confirmUnknownCost: true,
+            payload: { ...request, previewId: preview.previewId },
+        };
+        await expect(service.tasks.submit(user, { ...submission, budget: { maxCalls: 3 } }))
+            .rejects.toThrow("调用上限不足");
+        expect(calls).toBe(0);
+        const task = await service.tasks.submit(user, submission);
+        const done = await service.tasks.wait(user, task.taskId);
+        expect(done.status).toBe("succeeded");
+        expect(done.budget.maxCalls).toBe(preview.expectedCalls);
+        expect(searches).toBe(Math.min(count, 6));
+        expect(calls).toBe(4);
+        expect(done.attempts).toHaveLength(calls + searches);
+        expect(done.attempts.length).toBeLessThanOrEqual(preview.expectedCalls);
+    });
+});
+
 test("全文核对综合轮只有 DSML 时不超过用户确认的调用次数", async () => {
     let calls = 0, expected = 0;
     await withAiService({
@@ -1147,8 +1300,8 @@ test.each(["逐项核对", "跨批重放", "无法读取", "否定后带错误",
                         let result = "适用条款 [E1]「保修三年」";
                         if (calls < expected) {
                             input += messages.reduce(
-                                (total, m) => total + estimateTokens(m.content),
-                                16,
+                                (total, m) => total + 6 + estimateTokens(m.content),
+                                0,
                             );
                             const { keys, text } = checkedRecords(messages);
                             result = text;

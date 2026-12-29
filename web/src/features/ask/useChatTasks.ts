@@ -268,9 +268,13 @@ export function createChatObserver(callbacks: Callbacks) {
         }
     }
     function invalidateTask(id: string) {
-        if (ignored.has(id) || streams.has(id) || failures.has(id)) return;
+        if (ignored.has(id) || streams.has(id)) return;
         const waiting = pending.get(id);
-        if (waiting && waiting.timer === undefined) waiting.mode = "dirty";
+        if (waiting && waiting.timer === undefined) {
+            waiting.mode = "dirty";
+            return;
+        }
+        if (failures.has(id)) return;
         if (waiting?.mode === "poll") {
             clearTimeout(waiting.timer);
             pending.delete(id);

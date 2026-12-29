@@ -42,6 +42,7 @@ import {
     type DiscoveredModelWithCapabilities,
     type ProviderCatalog,
     discoverProviderCatalog,
+    normalizeModelsEndpoint,
 } from "./provider-adapter.ts";
 import type {
     AiModelDto,
@@ -285,9 +286,14 @@ export class AiProviderService {
         baseUrl: string,
         apiKey: string,
         discoveryMode: DiscoveryMode,
+        previous?: ProviderRow,
     ): Promise<ProviderCatalog> {
         let discovered: ProviderCatalog;
         try {
+            if (previous && discoveryMode === "auto" &&
+                (previous.discoveryMode ?? "auto") === "auto" &&
+                normalizeModelsEndpoint(baseUrl) === normalizeModelsEndpoint(previous.baseUrl))
+                discoveryMode = await this.#catalogMode(previous);
             discovered = await discoverProviderCatalog(baseUrl, apiKey, {
                 fetchFn: this.#fetchFn,
                 discoveryMode,
@@ -613,10 +619,8 @@ export class AiProviderService {
             discovered = await this.#discoverModels(
                 baseUrl,
                 effectiveKey,
-                discoveryMode === "auto" && baseUrl === existing.baseUrl &&
-                    (existing.discoveryMode ?? "auto") === "auto"
-                    ? await this.#catalogMode(existing)
-                    : discoveryMode,
+                discoveryMode,
+                existing,
             );
             if (input.apiKey !== undefined) {
                 encryptedApiKey = await encryptApiKey(
