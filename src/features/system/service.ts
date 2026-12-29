@@ -1224,7 +1224,7 @@ export class SystemService {
         const { files, manifest, settings, warnings } =
             await this.#unpack(zipBytes);
         const runRestore = async () => {
-            const install = () => this.#store.exclusiveNative(
+            const install = () => this.#store.exclusiveRestore(
                 async (native, replace) => {
                     const currentBytes = await this.#snapshotNative(native);
                     const previousSettings = await this.#settingsStore.get();

@@ -1890,18 +1890,22 @@ test("backup restore rollback: leaves previous DB, disk dirs, and memory stores 
             await env.aiBlobStore.write("keep-blob", keepBlobBytes);
 
             let shouldFail = true;
+            let bindingBlocked = false;
             const origUpdate = env.settingsStore.update.bind(env.settingsStore);
             env.settingsStore.update = async (patch) => {
                 if (shouldFail) {
                     shouldFail = false;
-                    // The candidate already has a ticket for the previous file,
-                    // but the settings failure will put its owner back in service.
-                    const other = openDatabase(env.store.storagePath);
-                    try {
-                        await collectAiAssets(other, new AiBlobStore(env.aiBlobDir));
-                    } finally {
-                        await other.close();
-                    }
+                    // The new database is provisional until settings commit. A new
+                    // connection must not observe it or obstruct the second swap.
+                    await assertRejects(async () => {
+                        const other = openDatabase(env.store.storagePath);
+                        try {
+                            await collectAiAssets(other, new AiBlobStore(env.aiBlobDir));
+                        } finally {
+                            await other.close();
+                        }
+                    }, Error, "database is locked");
+                    bindingBlocked = true;
                     throw new Error("simulated settings failure");
                 }
                 return await origUpdate(patch);
@@ -1920,7 +1924,15 @@ test("backup restore rollback: leaves previous DB, disk dirs, and memory stores 
             )
                 .map((r) => r.username)
                 .sort();
+            assertEquals(bindingBlocked, true);
             assertEquals(names, ["rollback_newer", "rollback_owner"]);
+            const reopened = openDatabase(env.store.storagePath);
+            try {
+                const restored = await reopened.read((db) => db.select({ id: users.id }).from(users).all());
+                assertEquals(restored.some((row) => row.id === nextOwnerId), true);
+            } finally {
+                await reopened.close();
+            }
             assertEquals(nextOwnerId.length > 0, true);
             assertEquals(
                 await env.avatarAssetStore.readBytes("fs:keep-avatar.bin"),

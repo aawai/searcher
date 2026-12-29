@@ -1,6 +1,6 @@
 import { test, vi } from "vitest";
 import { DraftStore } from "../features/ask/draft-store.ts";
-import { epochKey, ownerPrefix } from "./session-drafts.ts";
+import { draftKeys, epochKey, ownerPrefix } from "./session-drafts.ts";
 import { assertEquals, assertRejects } from "@std/assert";
 import { act, createElement } from "react";
 import type { UserDto } from "@shared/contracts.ts";
@@ -1145,7 +1145,7 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
     }
 });
 
-for (const scenario of ["renewed", "quota", "switched"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
+for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
     const sameAccount = scenario !== "switched";
     if (typeof globalThis.indexedDB === "undefined") setupMockIndexedDB();
     const alice: UserDto = { id: "first", username: "alice", displayName: "Alice", role: "user" };
@@ -1185,7 +1185,14 @@ for (const scenario of ["renewed", "quota", "switched"]) test("confirmed retries
             const oldBody = { text: "departing", attachments: false, refs: [] };
             const base = old.save(oldScope, false, undefined, oldBody);
             disconnectOld(); // simulate a different window without shared in-memory invalidation
-            const pending = state.logout({ force: true });
+            // Keep AppState and DraftStore on their original module instance.
+            // Only the departing tab owns the pending logout and its lease.
+            const remote = scenario.startsWith("remote");
+            if (remote) vi.resetModules();
+            const finish = remote
+                ? (await import("./session-drafts.ts")).captureDraftCleanup(alice.id)
+                : undefined;
+            const pending = finish ? undefined : state.logout({ force: true });
             const edited = old.save(oldScope, false, base, { ...oldBody, text: "during logout" });
             assertEquals(edited?.text, "during logout");
             await ctx.actFlush(() => {
@@ -1194,18 +1201,30 @@ for (const scenario of ["renewed", "quota", "switched"]) test("confirmed retries
             assertEquals(state.user, null);
             const set = localStorage.setItem.bind(localStorage);
             const blocked = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
-                if (scenario === "quota" && key === epochKey(alice.id)) throw new Error("quota");
+                if (key === epochKey(alice.id) && (scenario === "quota" ||
+                    (scenario === "remote quota" && localStorage.getItem(first) !== null))) throw new Error("quota");
                 set(key, value);
             });
+            const clock = scenario === "remote expired"
+                ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000)
+                : undefined;
             await ctx.actFlush(() => state.login(bob));
             const store = new DraftStore(bob.id);
             const disconnect = store.connect(() => {});
-            blocked.mockRestore();
-            assertEquals(store.list(), []);
+            clock?.mockRestore();
+            if (scenario !== "remote quota") blocked.mockRestore();
+            if (scenario === "remote expired") {
+                assertEquals(draftKeys(localStorage, ownerPrefix(alice.id) + "logout:"), []);
+            } else assertEquals(store.list(), []);
             const scope = { conversationId: null, branchId: null, newId: "new" };
             const draft = store.save(scope, false, undefined, { text: "new", attachments: false, refs: [] });
             localStorage.setItem(second, "new");
+            if (scenario === "remote quota") {
+                assertEquals(localStorage.getItem(epochKey(alice.id)), null);
+            }
             await ctx.actFlush(async () => {
+                finish?.(true);
+                if (scenario === "remote quota") blocked.mockRestore();
                 logout.resolve(okEnvelopeResponse({ ok: true }));
                 await pending;
             });
@@ -1219,6 +1238,7 @@ for (const scenario of ["renewed", "quota", "switched"]) test("confirmed retries
             assertEquals(localStorage.getItem(second), "new");
             if (sameAccount) {
                 const newValue = localStorage.getItem(epochKey(alice.id));
+                assertEquals(Boolean(newValue), true);
                 await ctx.actFlush(() => {
                     window.dispatchEvent(Object.assign(new window.Event("storage"), { key: epochKey(alice.id), newValue }));
                 });

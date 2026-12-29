@@ -193,6 +193,59 @@ for (const quota of [false, true]) test("a remote edit preserves the local backg
     });
 });
 
+for (const quota of [false, true]) test("a remote space move forks local-only content, quota recovery: " + quota, async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => f.session.setNewSpace("gone"));
+        await actFlush(() => {
+            f.session.editor.replace("local", quota ? { background: "private" } : {});
+            if (!quota) f.session.editor.draft.attachments(1);
+        });
+        const local = f.session.editor.draft.current!;
+        const identity = f.session.editor.draft.identity;
+        const writer = new DraftStore("owner");
+        const close = writer.connect(() => {});
+        const target = { conversationId: null, branchId: null, newId: "moved" };
+        let previous = local;
+        if (quota) {
+            const blocked = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+            previous = writer.save(target, false, local, local)!;
+            blocked.mockRestore();
+        }
+        const moved = writer.save(target, false, previous, { ...local, text: "remote" })!;
+        close();
+        const prefix = ownerPrefix("owner") + "data:" + localStorage.getItem(deviceKey) + ":";
+        const notify = (record: typeof local, newValue: string | null) => {
+            const key = prefix + scopeKey(record.scope) + record.revision;
+            window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue }));
+        };
+        await actFlush(() => {
+            notify(moved, JSON.stringify(moved));
+            notify(local, null);
+        });
+        expect(f.session.editor.draft.identity).toBe(identity);
+        expect(f.session.editor.draft.current).toBe(local);
+        expect(f.session.editor.draft.missing).toBe(false);
+        expect(f.session.delivery.disabled).toBe(true);
+        expect(f.session.editor.draft.versions).toEqual([local]);
+        await actFlush(() => {
+            if (quota) f.session.editor.draft.choose(local);
+            else f.session.editor.onDraftChange("edited");
+        });
+        if (quota) expect(f.session.editor.selection.background).toBe("private");
+        const reopened = new DraftStore("owner");
+        const disconnect = reopened.connect(() => {});
+        expect(reopened.list()).toHaveLength(2);
+        expect(reopened.get(moved.revision)).toMatchObject({ scope: target, text: "remote" });
+        expect(reopened.get(f.session.editor.draft.current!.revision)).toMatchObject({
+            scope: local.scope, text: quota ? "local" : "edited", attachments: !quota,
+        });
+        expect(JSON.stringify(reopened.list())).not.toContain("private");
+        disconnect();
+    });
+});
+
 test("an unopened orphan space draft can be moved explicitly without replacing the independent draft", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const f = fixture();

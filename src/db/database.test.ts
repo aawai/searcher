@@ -260,7 +260,7 @@ test("database: an open cannot create a database in the restore gap; rollback re
         try {
             await migrateDatabase(store);
             await assertRejects(
-                () => store.exclusiveNative((native, replace) => replace(native.serialize())),
+                () => store.exclusiveRestore((native, replace) => replace(native.serialize())),
                 Error,
                 "install interrupted",
             );
@@ -300,7 +300,7 @@ test("database: #replace marks store closed with AggregateError when rollback re
         try {
             const err = await assertRejects(
                 () =>
-                    store.exclusiveNative((_native, replace) =>
+                    store.exclusiveRestore((_native, replace) =>
                         replace(new Uint8Array([1, 2, 3, 4]))
                     ),
                 AggregateError,
@@ -520,7 +520,7 @@ test("database: exclusiveNative and #replace drain active readers, block new rea
                 "read-only connections are active",
             );
 
-            const exclusiveTask = store.exclusiveNative(
+            const exclusiveTask = store.exclusiveRestore(
                 async (_native, replace) => {
                     events.push("exclusive:start");
                     await replace(snapshot);

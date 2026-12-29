@@ -338,105 +338,110 @@ export class DatabaseStore {
             }
         });
     }
-    // Keep SQLite and the asset swap inside the same FIFO maintenance window.
-    exclusiveNative<T>(
-        fn: (
-            native: DatabaseSync,
-            replace: (bytes: Uint8Array) => Promise<void>,
-        ) => Promise<T>,
-    ): Promise<T> {
+    exclusiveNative<T>(fn: (native: DatabaseSync) => Promise<T>): Promise<T> {
         return this.run(async () => {
             await this.#enterDrain();
             try {
-                return await fn(this.native, (bytes) => this.#replace(bytes));
+                return await fn(this.native);
             } finally {
                 this.#exitDrain();
             }
         });
     }
 
-    async #replace(bytes: Uint8Array): Promise<void> {
-        let lock: DatabaseSync | undefined;
-        await this.#enterDrain();
-        try {
-            if (this.path === ":memory:") {
-                this.#statementCache.clear();
-                this.native.deserialize(bytes);
-                this.native.exec("PRAGMA foreign_keys=ON");
-                this.#db = createDrizzle(this.native, this.#statementCache);
-                return;
-            }
-            lock = lockDatabasePath(this.path, true);
-            const staged = `${this.path}.restore-${crypto.randomUUID()}`;
-            const previous = `${this.path}.before-restore-${crypto.randomUUID()}`;
-            await writeFile(staged, bytes, { flag: "wx" });
-            this.#statementCache.clear();
-            this.native.close();
-            let moved = false;
-            let reopened = false;
+    // A restore can publish twice: a failed settings or asset update rolls the
+    // database back. No other process may bind to the intermediate generation.
+    exclusiveRestore<T>(
+        fn: (
+            native: DatabaseSync,
+            replace: (bytes: Uint8Array) => Promise<void>,
+        ) => Promise<T>,
+    ): Promise<T> {
+        return this.exclusiveNative(async (native) => {
+            const lock = this.path === ":memory:" ? undefined : lockDatabasePath(this.path, true);
             try {
-                // close() checkpoints WAL; never attach stale sidecars to the restored file.
+                if (!this.isCurrentFile()) throw new Error("Database was replaced before restore");
+                return await fn(native, (bytes) => this.#replace(bytes));
+            } finally {
+                lock?.close();
+            }
+        });
+    }
+
+    async #replace(bytes: Uint8Array): Promise<void> {
+        if (this.path === ":memory:") {
+            this.#statementCache.clear();
+            this.native.deserialize(bytes);
+            this.native.exec("PRAGMA foreign_keys=ON");
+            this.#db = createDrizzle(this.native, this.#statementCache);
+            return;
+        }
+        const staged = `${this.path}.restore-${crypto.randomUUID()}`;
+        const previous = `${this.path}.before-restore-${crypto.randomUUID()}`;
+        await writeFile(staged, bytes, { flag: "wx" });
+        this.#statementCache.clear();
+        this.native.close();
+        let moved = false;
+        let reopened = false;
+        try {
+            // close() checkpoints WAL; never attach stale sidecars to the restored file.
+            for (const suffix of ["-wal", "-shm"]) {
+                await rm(this.path + suffix, { force: true });
+            }
+            await rename(this.path, previous);
+            moved = true;
+            await rename(staged, this.path);
+            const installed = openWriter(this.path);
+            this.native = installed.native;
+            this.#identity = installed.identity;
+            reopened = true;
+            this.#statementCache.clear();
+            this.#db = createDrizzle(this.native, this.#statementCache);
+        } catch (error) {
+            if (reopened) {
+                this.#statementCache.clear();
+                this.native.close();
+            }
+            let reopenedDb: DatabaseSync | undefined;
+            try {
                 for (const suffix of ["-wal", "-shm"]) {
                     await rm(this.path + suffix, { force: true });
                 }
-                await rename(this.path, previous);
-                moved = true;
-                await rename(staged, this.path);
-                const installed = openWriter(this.path);
-                this.native = installed.native;
-                this.#identity = installed.identity;
-                reopened = true;
+                if (moved) await rename(previous, this.path);
+                const restored = openWriter(this.path);
+                reopenedDb = restored.native;
+                this.native = reopenedDb;
+                this.#identity = restored.identity;
                 this.#statementCache.clear();
                 this.#db = createDrizzle(this.native, this.#statementCache);
-            } catch (error) {
-                if (reopened) {
-                    this.#statementCache.clear();
-                    this.native.close();
-                }
-                let reopenedDb: DatabaseSync | undefined;
-                try {
-                    for (const suffix of ["-wal", "-shm"]) {
-                        await rm(this.path + suffix, { force: true });
+            } catch (rollbackError) {
+                if (reopenedDb) {
+                    try {
+                        reopenedDb.close();
+                    } catch {
+                        // Ignore close failure while failing closed.
                     }
-                    if (moved) await rename(previous, this.path);
-                    const restored = openWriter(this.path);
-                    reopenedDb = restored.native;
-                    this.native = reopenedDb;
-                    this.#identity = restored.identity;
-                    this.#statementCache.clear();
-                    this.#db = createDrizzle(this.native, this.#statementCache);
-                } catch (rollbackError) {
-                    if (reopenedDb) {
-                        try {
-                            reopenedDb.close();
-                        } catch {
-                            // Ignore close failure while failing closed.
-                        }
-                    }
-                    this.#statementCache.clear();
-                    this.#closed = true;
-                    this.#wakeReaderWaiters();
-                    throw new AggregateError(
-                        [error, rollbackError],
-                        "Failed to restore SQLite and rollback failed",
-                    );
                 }
-                throw error;
-            } finally {
-                await rm(staged).catch((error) => {
-                    if (!isNotFoundError(error)) throw error;
-                });
-            }
-            await rm(previous).catch((error) => {
-                console.error(
-                    `Restored SQLite, but could not remove ${previous}`,
-                    error,
+                this.#statementCache.clear();
+                this.#closed = true;
+                this.#wakeReaderWaiters();
+                throw new AggregateError(
+                    [error, rollbackError],
+                    "Failed to restore SQLite and rollback failed",
                 );
-            });
+            }
+            throw error;
         } finally {
-            this.#exitDrain();
-            lock?.close();
+            await rm(staged).catch((error) => {
+                if (!isNotFoundError(error)) throw error;
+            });
         }
+        await rm(previous).catch((error) => {
+            console.error(
+                `Restored SQLite, but could not remove ${previous}`,
+                error,
+            );
+        });
     }
 
     migrate(statements: readonly string[]): void {

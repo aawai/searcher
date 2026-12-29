@@ -137,19 +137,27 @@ export async function receiveOriginal(
         if (header) await accepted(header);
         throw error;
     }
+    const counters = record(json.usage ?? json.usageMetadata);
+    usage.inputTokens = tokens(
+        counters.input_tokens ?? counters.promptTokenCount,
+    );
+    usage.outputTokens = tokens(
+        counters.output_tokens ?? counters.candidatesTokenCount,
+    );
     const output = imageOutput(json);
     const receipt = inspectReceipt(json, output.owners);
     const pending = response.status === 202 || receipt.active;
     const upstreamId = receipt.taskId || (pending && receipt.id) || header;
     if (upstreamId) await accepted(upstreamId);
     // Explicit work in progress wins even when the wrapper reports a failure.
-    if (!pending && receipt.failed) {
+    if (!pending && !receipt.separateTask && receipt.failed) {
         usage.images = 0;
         return;
     }
     if (!pending && !receipt.separateTask) {
         try {
-            return await decodeOriginal(json, output, fetchFn, usage);
+            usage.images = output.count;
+            return await decodeOriginal(output, fetchFn);
         } catch {
             // A job identifier without a verified result is not a terminal failure.
             if (!receipt.taskId) return;
@@ -162,20 +170,6 @@ function* envelopes(value: unknown) {
     if (Array.isArray(value)) {
         for (const item of value) yield record(item);
     } else if (value && typeof value === "object") yield record(value);
-}
-
-function* imageEnvelopes(json: Record<string, unknown>) {
-    yield* envelopes(json);
-    yield* envelopes(json.data);
-    for (const candidate of envelopes(json.candidates)) {
-        yield candidate;
-        const content = record(candidate.content);
-        yield content;
-        for (const part of envelopes(content.parts)) {
-            yield part;
-            yield* envelopes(part.inlineData ?? part.inline_data);
-        }
-    }
 }
 
 function receiptId(value: unknown) {
@@ -210,47 +204,69 @@ function imageOutput(json: Record<string, unknown>) {
     return { count: count || data.length, owners, encoded, url: undefined };
 }
 
+// Only follow the supported OpenAI and Gemini envelope shapes. A failure may
+// cover its descendants (or a single job's whole result), never a sibling job.
 function inspectReceipt(json: Record<string, unknown>, owners: Record<string, unknown>[]) {
-    let active = false, failed = false, separateTask = false;
-    let fallback = "", activeId = "", taskId = "", openTask = "";
-    for (const item of imageEnvelopes(json)) {
-        const states = [item.status, item.state];
-        const processing = item.accepted === true || item.queued === true || states.some(
-            (value) => typeof value === "string" &&
-                /^(queued|pending|accepted|submitted|running|processing|in[_ -]?progress|waiting)$/i.test(value.trim()),
-        );
-        failed ||= states.some((value) => typeof value === "string" &&
-            /^(failed|rejected|cancelled|canceled|error)$/i.test(value.trim()));
+    type Kind = "root" | "candidate" | "content" | "part" | "leaf";
+    let active = false, failedImage = false;
+    let activeTask = "", otherTask = "", imageTask = "", failedTask = "";
+    let activeId = "", fallback = "";
+
+    function visit(
+        item: Record<string, unknown>, kind: Kind, parentTask = "", parentFailed = false,
+    ): boolean {
         const task = receiptId(item.task_id) || receiptId(item.taskId) ||
             receiptId(item.job_id) || receiptId(item.jobId);
+        const sameJob = !task || !parentTask || task === parentTask;
         const id = receiptId(item.id);
-        taskId ||= task;
         fallback ||= id;
-        if (task && !owners.includes(item)) {
-            separateTask = true;
-            openTask ||= task;
-        }
-        if (processing) {
+        const states = [item.status, item.state];
+        if (item.accepted === true || item.queued === true || states.some((value) =>
+            typeof value === "string" &&
+            /^(queued|pending|accepted|submitted|running|processing|in[_ -]?progress|waiting)$/i.test(value.trim()),
+        )) {
             active = true;
+            activeTask ||= task || parentTask;
             activeId ||= id;
         }
+        const failed = (parentFailed && sameJob) || states.some((value) =>
+            typeof value === "string" && /^(failed|rejected|cancelled|canceled|error)$/i.test(value.trim()));
+        let hasChildren = false, allFailed = true;
+        function descend(value: unknown, childKind: Kind) {
+            for (const child of envelopes(value)) {
+                hasChildren = true;
+                if (!visit(child, childKind, task || parentTask, failed)) allFailed = false;
+            }
+        }
+        if (kind === "root") {
+            if (Array.isArray(item)) descend(item, "leaf");
+            descend(item.data, "leaf");
+            descend(item.candidates, "candidate");
+        } else if (kind === "candidate") descend(item.content, "content");
+        else if (kind === "content") descend(item.parts, "part");
+        else if (kind === "part") descend(item.inlineData ?? item.inline_data, "leaf");
+
+        const rejected = failed || (hasChildren && allFailed);
+        const selected = owners.includes(item);
+        if (rejected && selected) failedImage = true;
+        if (task && task !== parentTask) {
+            if (rejected) failedTask ||= task;
+            else if (selected) imageTask ||= task;
+            else otherTask ||= task;
+        }
+        return sameJob && rejected;
     }
-    return { active, failed, separateTask, taskId: openTask || taskId, id: activeId || fallback };
+    visit(json, "root");
+    return {
+        active, failed: failedImage, separateTask: !!otherTask,
+        taskId: activeTask || otherTask || imageTask || failedTask,
+        id: activeId || fallback,
+    };
 }
 async function decodeOriginal(
-    json: Record<string, unknown>,
     output: ReturnType<typeof imageOutput>,
     fetchFn: typeof fetch,
-    usage: AttemptUsage,
 ) {
-    const counters = record(json.usage ?? json.usageMetadata);
-    usage.inputTokens = tokens(
-        counters.input_tokens ?? counters.promptTokenCount,
-    );
-    usage.outputTokens = tokens(
-        counters.output_tokens ?? counters.candidatesTokenCount,
-    );
-    usage.images = output.count;
     const { encoded, url } = output;
     if (typeof encoded === "string")
         return validateOriginal(Uint8Array.fromBase64(encoded));

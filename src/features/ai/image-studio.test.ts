@@ -582,6 +582,9 @@ test("G3: a signed image link is fetched once without provider credentials and n
 
 test.each([
     [202, { task_id: "async-1" }],
+    [200, { data: [{ task_id: "rejected", status: "failed" }, { job_id: "async-1" }] }],
+    [200, { data: [{ job_id: "async-1" }, { task_id: "rejected", status: "failed" }] }],
+    [200, { candidates: [{ status: "failed", taskId: "rejected" }, { jobId: "async-1" }] }],
     [202, { task_id: "async-1", data: [{ url: "https://example.com/result" }] }],
     [200, { task_id: "async-1", url: "https://example.com/tasks/async-1" }],
     [200, { task_id: "async-1", data: [{ b64_json: "AA==" }] }],
@@ -613,13 +616,18 @@ test.each([
 
 test.each([
     { status: "failed", data: { task_id: "declined" } },
+    { status: "failed", task_id: "declined" },
     { task_id: "declined", data: [{ state: "rejected" }] },
 ])("an explicit failure settles the job across envelope levels: %j", (body) =>
     withAiTestStore(async (store) => {
-        const { run, payload } = await setup(store, () => Response.json(body));
+        const { run, payload } = await setup(store, () => Response.json({
+            ...body, usage: { input_tokens: 18, output_tokens: 7 },
+        }));
         const result = await run(payload);
         expect(result.status).toBe("failed");
-        expect(result.attempts[0]).toMatchObject({ status: "settled", images: 0, upstreamId: "declined" });
+        expect(result.attempts[0]).toMatchObject({
+            status: "settled", images: 0, upstreamId: "declined", inputTokens: 18, outputTokens: 7,
+        });
     }));
 
 test("a sibling job is not resolved by the first valid image", () =>

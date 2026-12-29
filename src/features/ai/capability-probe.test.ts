@@ -110,13 +110,16 @@ test("image probes use studio sizes and original limits, and only settle definit
         const png = await sharp({
             create: { width: 1024, height: 1024, channels: 3, background: "#2379ab" },
         }).png({ compressionLevel: 0 }).toBuffer();
-        let status = 200;
+        let status: number | "declined" = 200;
         let request: unknown;
         const run = await setup(store, (_url, init) => {
             if (typeof init?.body !== "string") throw new Error("expected JSON image request");
             request = JSON.parse(init.body);
             if (status === 200) return openaiImageResponse(1, png.toString("base64"));
             if (status === 202) return Response.json({ task_id: "queued", status: "pending" });
+            if (status === "declined") return Response.json({
+                status: "failed", jobId: "declined", usageMetadata: { promptTokenCount: 18, candidatesTokenCount: 7 },
+            });
             return new Response(null, { status });
         });
         const success = await run("imageGeneration", "original");
@@ -127,6 +130,11 @@ test("image probes use studio sizes and original limits, and only settle definit
             expect(result.status).toBe("failed");
             expect(result.attempts[0]).toMatchObject({ status: "settled", images: 0 });
         }
+        status = "declined";
+        const declined = await run("imageGeneration", "declined");
+        expect(declined.attempts[0]).toMatchObject({
+            status: "settled", images: 0, inputTokens: 18, outputTokens: 7,
+        });
         status = 202;
         const pending = await run("imageGeneration", "pending");
         expect(pending.attempts[0]).toMatchObject({ status: "unknown", upstreamId: "queued" });

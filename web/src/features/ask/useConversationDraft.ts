@@ -36,7 +36,7 @@ interface Editor {
     temporary: boolean;
     record?: DraftRecord;
     pending?: DraftRecord;
-    superseded?: boolean;
+    superseded?: "edit" | "move";
     missing: boolean;
     invalid: boolean;
 }
@@ -55,7 +55,7 @@ export function useConversationDraft(options: Options) {
         callbacks.current = options;
     });
     const restore = useCallback((e: Editor, record?: DraftRecord) => {
-        e.superseded = false;
+        e.superseded = undefined;
         e.missing = !!record?.attachments;
         const refs =
             record?.refs.filter(callbacks.current.validateReference) ?? [];
@@ -79,7 +79,7 @@ export function useConversationDraft(options: Options) {
         owner.current = store;
         const disconnect = store.connect(() => {
             const e = editor.current;
-            if (e?.superseded && e.record && store.active &&
+            if (e?.superseded === "edit" && e.record && store.active &&
                 !store.hasConflict(e.scope, e.temporary) && store.get(e.record.revision) &&
                 !store.persisted(e.record)) {
                 // Another window sent or cleared the successor. The retained
@@ -93,23 +93,24 @@ export function useConversationDraft(options: Options) {
                         e.record &&
                         !store.get(e.record.revision)))
             ) {
-                const versions = store.list().filter((r) => matches(r, e.scope));
+                const records = store.list();
                 const local = e.record;
+                const successor = local && records.find((r) => r.replaces === local.revision);
                 if (
-                    local &&
+                    local && successor &&
                     ((local.attachments && !e.missing) ||
-                        (callbacks.current.hasLocalBackground?.() ?? local.limits?.hadBackground)) &&
-                    versions.some((r) => r.replaces === local.revision)
+                        (callbacks.current.hasLocalBackground?.() ?? local.limits?.hadBackground))
                 ) {
-                    // Ordinary typing in another tab cannot replace a real file or
-                    // background. Keep a memory-only choice, never revive it on disk.
+                    // A move forks the draft: keep this editor in its original
+                    // space without resolving or deleting the independent copy
+                    // as if it were another version of this branch.
                     store.retainLocal(local);
-                    e.superseded = true;
+                    e.superseded = matches(successor, e.scope) ? "edit" : "move";
                     refresh();
                     return;
                 }
                 resetComposer();
-                restore(e, versions[0]);
+                restore(e, records.find((r) => matches(r, e.scope)));
             } else refresh();
         });
         return () => {
@@ -309,7 +310,7 @@ export function useConversationDraft(options: Options) {
                 return;
             }
         }
-        e.superseded = false;
+        e.superseded = undefined;
         for (const other of versions)
             if (other.revision !== record.revision)
                 e.store.remove(other, temporary);
