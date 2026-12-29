@@ -1145,10 +1145,11 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
     }
 });
 
-for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote relogout", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
+for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote relogout", "remote late relogout", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
     const sameAccount = scenario !== "switched";
     if (typeof globalThis.indexedDB === "undefined") setupMockIndexedDB();
-    const alice: UserDto = { id: "first", username: "alice", displayName: "Alice", role: "user" };
+    // Each simulated browser has independent disk and unpublished account fences.
+    const alice: UserDto = { id: "first-" + scenario, username: "alice", displayName: "Alice", role: "user" };
     const bob = sameAccount ? alice : { ...alice, id: "second", username: "bob" };
     let retries = 0;
     const logout = Promise.withResolvers<Response>();
@@ -1199,9 +1200,13 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                 globalThis.dispatchEvent(new window.Event("searcher:auth-expired"));
             });
             assertEquals(state.user, null);
-            const remoteQuota = scenario === "remote quota" || scenario === "remote relogout";
+            const relogout = scenario.endsWith("relogout");
+            const remoteQuota = scenario === "remote quota" || relogout;
             const set = localStorage.setItem.bind(localStorage);
             const blocked = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+                if (relogout && key.startsWith(ownerPrefix(alice.id) + "logout:") &&
+                    localStorage.getItem(first) !== null &&
+                    value.length > (localStorage.getItem(key)?.length ?? 0)) throw new Error("quota");
                 if (key === epochKey(alice.id) && (scenario === "quota" ||
                     (remoteQuota && localStorage.getItem(first) !== null))) throw new Error("quota");
                 set(key, value);
@@ -1220,7 +1225,7 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
             const scope = { conversationId: null, branchId: null, newId: "new" };
             const draft = store.save(scope, false, undefined, { text: "new", attachments: false, refs: [] });
             localStorage.setItem(second, "new");
-            if (scenario === "remote relogout") {
+            if (relogout) {
                 // A has a suspended logout, B signed in again with no room for
                 // the epoch, and C resumes that same login in a fresh document.
                 assertEquals(localStorage.getItem(epochKey(alice.id)), null);
@@ -1230,6 +1235,33 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                 assertEquals(resumed, state.authSession.draftEpoch);
                 assertEquals(resumed, store.epoch);
                 const revoke = tab.captureDraftCleanup(alice.id);
+                if (scenario === "remote late relogout") {
+                    // A returns while C is still waiting for its logout response.
+                    // Once space is available, a new login in B must not join C.
+                    finish!(true);
+                    blocked.mockRestore();
+                    assertEquals(localStorage.getItem(epochKey(alice.id)), resumed);
+                    await ctx.actFlush(() => { globalThis.dispatchEvent(new window.Event("searcher:auth-expired")); });
+                    await ctx.actFlush(() => state.login(alice));
+                    disconnect();
+                    const fresh = new DraftStore(alice.id);
+                    const closeFresh = fresh.connect(() => {});
+                    const latest = fresh.save(scope, false, undefined, { ...oldBody, text: "after second login" });
+                    const current = state.authSession.draftEpoch;
+                    assertEquals(Boolean(current && current !== resumed), true);
+                    revoke(true);
+                    assertEquals(localStorage.getItem(epochKey(alice.id)), current);
+                    assertEquals(state.user?.id, alice.id);
+                    assertEquals(fresh.active, true);
+                    assertEquals(fresh.get(latest!.revision)?.text, "after second login");
+                    closeFresh();
+                    const reopened = new DraftStore(alice.id);
+                    const stop = reopened.connect(() => {});
+                    assertEquals(reopened.list().map((r) => r.text), ["after second login"]);
+                    assertEquals(draftKeys(localStorage, ownerPrefix(alice.id) + "logout:"), []);
+                    stop();
+                    return;
+                }
                 revoke(true);
                 blocked.mockRestore();
                 const key = epochKey(alice.id);

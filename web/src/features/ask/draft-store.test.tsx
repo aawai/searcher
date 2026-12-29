@@ -82,22 +82,24 @@ for (const renewed of [false, true]) test("failed logout keeps concurrent edits 
 });
 
 test("an interrupted remote logout isolates drafts only until its marker expires", async () => {
-    await withDom(() => {
+    await withDom(async () => {
         const id = "interrupted";
         const old = new DraftStore(id);
         const close = old.connect(() => {});
         old.save(scope, false, undefined, body("recover me"));
         close();
-        const marker = ownerPrefix(id) + "logout:initial.other-tab";
+        vi.resetModules();
+        const remote = await import("../../app/session-drafts.ts");
+        remote.captureDraftCleanup(id);
+        const [marker] = remote.draftKeys(window.localStorage, ownerPrefix(id) + "logout:");
         const now = Date.now();
-        window.localStorage.setItem(marker, String(now + 60_000));
         renewDraftSession(id);
         const fresh = new DraftStore(id);
         const disconnect = fresh.connect(() => {});
         expect(fresh.list()).toEqual([]);
         fresh.save(scope, false, undefined, body("new"));
         disconnect();
-        const clock = vi.spyOn(Date, "now").mockReturnValue(now + 60_001);
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now + 301_000);
         try {
             renewDraftSession(id);
             const recovered = new DraftStore(id);
