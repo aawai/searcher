@@ -144,8 +144,7 @@ export async function receiveOriginal(
     usage.outputTokens = tokens(
         counters.output_tokens ?? counters.candidatesTokenCount,
     );
-    const output = imageOutput(json);
-    const receipt = inspectReceipt(json, output.owners);
+    const receipt = inspectImages(json);
     const pending = response.status === 202 || receipt.active;
     const upstreamId = receipt.taskId || (pending && receipt.id) || header;
     if (upstreamId) await accepted(upstreamId);
@@ -156,8 +155,8 @@ export async function receiveOriginal(
     }
     if (!pending && !receipt.separateTask) {
         try {
-            usage.images = output.count;
-            return await decodeOriginal(output, fetchFn);
+            usage.images = receipt.count;
+            return await decodeOriginal(receipt, fetchFn);
         } catch {
             // A job identifier without a verified result is not a terminal failure.
             if (!receipt.taskId) return;
@@ -178,43 +177,18 @@ function receiptId(value: unknown) {
         : "";
 }
 
-// One dispatch requests one image. Only a decoded result can resolve a job
-// on its own envelope path, never an unrelated sibling's receipt.
-function imageOutput(json: Record<string, unknown>) {
-    const data = Array.isArray(json.data) ? json.data : [];
-    const first = record(data[0]);
-    if (typeof first.b64_json === "string" || typeof first.url === "string")
-        return { count: data.length, owners: [json, first], encoded: first.b64_json, url: first.url };
-    let count = 0;
-    let encoded: string | undefined;
-    let owners = [json];
-    for (const candidate of envelopes(json.candidates)) {
-        const content = record(candidate.content);
-        for (const part of envelopes(content.parts)) {
-            if (part.thought === true) continue;
-            const inline = record(part.inlineData ?? part.inline_data);
-            if (typeof inline.data !== "string") continue;
-            if (count === 0) {
-                owners = [json, candidate, content, part, inline];
-                encoded = inline.data;
-            }
-            count++;
-        }
-    }
-    return { count: count || data.length, owners, encoded, url: undefined };
-}
-
-// Only follow the supported OpenAI and Gemini envelope shapes. A failure may
-// cover its descendants (or a single job's whole result), never a sibling job.
-function inspectReceipt(json: Record<string, unknown>, owners: Record<string, unknown>[]) {
-    type Kind = "root" | "candidate" | "content" | "part" | "leaf";
-    let active = false, failedImage = false;
+// One dispatch requests one image. Traverse only the supported envelope shapes,
+// so a receipt cannot be counted as an image or settle an unrelated sibling.
+function inspectImages(json: Record<string, unknown>) {
+    type Kind = "root" | "candidate" | "content" | "part" | "image" | "inline" | "receipt";
+    let count = 0, encoded: string | undefined, url: string | undefined;
+    let active = false, activeId = "", fallback = "";
     let activeTask = "", otherTask = "", imageTask = "", failedTask = "";
-    let activeId = "", fallback = "";
 
     function visit(
         item: Record<string, unknown>, kind: Kind, parentTask = "", parentFailed = false,
     ): boolean {
+        const before = count;
         const task = receiptId(item.task_id) || receiptId(item.taskId) ||
             receiptId(item.job_id) || receiptId(item.jobId);
         const sameJob = !task || !parentTask || task === parentTask;
@@ -239,32 +213,43 @@ function inspectReceipt(json: Record<string, unknown>, owners: Record<string, un
             }
         }
         if (kind === "root") {
-            if (Array.isArray(item)) descend(item, "leaf");
-            descend(item.data, "leaf");
+            if (Array.isArray(item)) descend(item, "receipt");
+            descend(item.data, Array.isArray(item.data) ? "image" : "receipt");
             descend(item.candidates, "candidate");
         } else if (kind === "candidate") descend(item.content, "content");
         else if (kind === "content") descend(item.parts, "part");
-        else if (kind === "part") descend(item.inlineData ?? item.inline_data, "leaf");
-
+        else if (kind === "part") {
+            descend(item.inlineData ?? item.inline_data, item.thought === true ? "receipt" : "inline");
+        } else if (!failed && (kind === "image" || kind === "inline")) {
+            const bytes = kind === "inline" ? item.data : item.b64_json;
+            const link = kind === "image" ? item.url : undefined;
+            const body = typeof bytes === "string" && bytes ? bytes : undefined;
+            const address = typeof link === "string" && link ? link : undefined;
+            if (body || address) {
+                if (!count) {
+                    encoded = body;
+                    url = address;
+                }
+                count++;
+            }
+        }
         const rejected = failed || (hasChildren && allFailed);
-        const selected = owners.includes(item);
-        if (rejected && selected) failedImage = true;
         if (task && task !== parentTask) {
             if (rejected) failedTask ||= task;
-            else if (selected) imageTask ||= task;
+            else if (before === 0 && count > 0) imageTask ||= task;
             else otherTask ||= task;
         }
         return sameJob && rejected;
     }
-    visit(json, "root");
+    const failed = visit(json, "root");
     return {
-        active, failed: failedImage, separateTask: !!otherTask,
-        taskId: activeTask || otherTask || imageTask || failedTask,
+        active, failed, separateTask: !!otherTask, count, encoded, url,
+        taskId: activeTask || otherTask || imageTask || (failed ? failedTask : ""),
         id: activeId || fallback,
     };
 }
 async function decodeOriginal(
-    output: ReturnType<typeof imageOutput>,
+    output: ReturnType<typeof inspectImages>,
     fetchFn: typeof fetch,
 ) {
     const { encoded, url } = output;

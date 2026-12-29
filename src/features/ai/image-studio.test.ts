@@ -630,6 +630,28 @@ test.each([
         });
     }));
 
+test.each(["first", "last", "gemini"])("a rejected sibling (%s) neither consumes an image nor skips the next position", (order) =>
+    withAiTestStore(async (store) => {
+        const bytes = (await png("purple")).toBase64();
+        const picture = { b64_json: bytes };
+        const failed = { task_id: "rejected", status: "failed", ...(order === "last" ? {} : picture) };
+        let calls = 0;
+        const { run, payload } = await setup(store, () => {
+            if (++calls > 1) return openaiImageResponse(1, bytes);
+            if (order === "gemini") {
+                const content = { parts: [{ inlineData: { data: bytes } }] };
+                return Response.json({ candidates: [{ ...failed, content }, { content }] });
+            }
+            return Response.json({ data: order === "first" ? [failed, picture] : [picture, failed] });
+        });
+        const result = await run({ ...payload, count: 2 });
+        expect(result.status).toBe("succeeded");
+        expect(result.attempts.map((attempt) => attempt.images)).toEqual([1, 1]);
+        expect(result.attempts[0].upstreamId).not.toBe("rejected");
+        expect(calls).toBe(2);
+        expect((await readGallery(store, owner, {})).items.map((item) => item.position).sort((a, b) => a - b)).toEqual([1, 2]);
+    }));
+
 test("a sibling job is not resolved by the first valid image", () =>
     withAiTestStore(async (store) => {
         const bytes = await png("purple");

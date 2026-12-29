@@ -2,6 +2,7 @@ import {
     deviceKey,
     draftGeneration,
     draftEpoch,
+    resumeDraftEpoch,
     hasDepartingGeneration,
     ownerPrefix,
     epochKey,
@@ -195,7 +196,7 @@ export class DraftStore {
                 device = createRandomId();
                 storage.setItem(deviceKey, device);
             }
-            this.epoch = draftEpoch(storage, this.accountId);
+            this.epoch = resumeDraftEpoch(storage, this.accountId);
             this.dataPrefix =
                 ownerPrefix(this.accountId) + "data:" + device + ":";
             this.storage = storage;

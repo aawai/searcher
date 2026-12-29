@@ -1145,7 +1145,7 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
     }
 });
 
-for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
+for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote relogout", "remote expired"]) test("confirmed retries retain the workspace and late logout clears only the departing owner: " + scenario, async () => {
     const sameAccount = scenario !== "switched";
     if (typeof globalThis.indexedDB === "undefined") setupMockIndexedDB();
     const alice: UserDto = { id: "first", username: "alice", displayName: "Alice", role: "user" };
@@ -1199,10 +1199,11 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                 globalThis.dispatchEvent(new window.Event("searcher:auth-expired"));
             });
             assertEquals(state.user, null);
+            const remoteQuota = scenario === "remote quota" || scenario === "remote relogout";
             const set = localStorage.setItem.bind(localStorage);
             const blocked = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
                 if (key === epochKey(alice.id) && (scenario === "quota" ||
-                    (scenario === "remote quota" && localStorage.getItem(first) !== null))) throw new Error("quota");
+                    (remoteQuota && localStorage.getItem(first) !== null))) throw new Error("quota");
                 set(key, value);
             });
             const clock = scenario === "remote expired"
@@ -1212,13 +1213,40 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
             const store = new DraftStore(bob.id);
             const disconnect = store.connect(() => {});
             clock?.mockRestore();
-            if (scenario !== "remote quota") blocked.mockRestore();
+            if (!remoteQuota) blocked.mockRestore();
             if (scenario === "remote expired") {
                 assertEquals(draftKeys(localStorage, ownerPrefix(alice.id) + "logout:"), []);
             } else assertEquals(store.list(), []);
             const scope = { conversationId: null, branchId: null, newId: "new" };
             const draft = store.save(scope, false, undefined, { text: "new", attachments: false, refs: [] });
             localStorage.setItem(second, "new");
+            if (scenario === "remote relogout") {
+                // A has a suspended logout, B signed in again with no room for
+                // the epoch, and C resumes that same login in a fresh document.
+                assertEquals(localStorage.getItem(epochKey(alice.id)), null);
+                vi.resetModules();
+                const tab = await import("./session-drafts.ts");
+                const resumed = tab.resumeDraftEpoch(localStorage, alice.id);
+                assertEquals(resumed, state.authSession.draftEpoch);
+                assertEquals(resumed, store.epoch);
+                const revoke = tab.captureDraftCleanup(alice.id);
+                revoke(true);
+                blocked.mockRestore();
+                const key = epochKey(alice.id);
+                const newValue = localStorage.getItem(key);
+                assertEquals(Boolean(newValue && newValue !== resumed), true);
+                await ctx.actFlush(() => {
+                    window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue }));
+                });
+                assertEquals(state.user, null);
+                assertEquals(state.aiHandoff, null);
+                assertEquals(store.active, false);
+                finish!(true);
+                assertEquals(localStorage.getItem(key), newValue);
+                assertEquals(draftKeys(localStorage, ownerPrefix(alice.id) + "data:"), []);
+                disconnect();
+                return;
+            }
             if (scenario === "remote quota") {
                 assertEquals(localStorage.getItem(epochKey(alice.id)), null);
             }
