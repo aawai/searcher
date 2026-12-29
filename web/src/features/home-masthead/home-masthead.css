@@ -794,12 +794,16 @@
         .app-shell[data-home="true"][data-masthead-occluded="true"] .home-masthead[data-mode="side"][data-wallpaper-image="true"] :is(.home-masthead__column:not(:hover):not(:focus-within), .home-masthead__stamp:not(:hover):not(:focus-visible)) {
             opacity: 0;
         }
+        .home-masthead__entry-item[data-dragging="true"] {
+            opacity: 1;
+            .home-masthead__entry { transition: none; }
+        }
         .home-masthead__entry {
             border-radius: var(--radius-sm);
             transition: background-color var(--motion-fast) var(--pebble-ease-spring),
                 box-shadow var(--motion-fast) var(--pebble-ease-spring),
                 transform var(--pebble-motion-press) var(--pebble-ease-spring);
-            &:is(:hover, :focus-within) {
+            &:is(:hover, :focus-within):not([data-dragging="true"] *) {
                 background-color: var(--surface-solid);
                 box-shadow: var(--pebble-shadow-card);
             }
@@ -1247,6 +1251,7 @@
         border-block-start-color: transparent;
     }
     &[data-dragging="true"] {
+        position: relative;
         z-index: var(--elevation-local-4);
         opacity: 0.96;
         .home-masthead__entry {

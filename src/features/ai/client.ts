@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { Stream } from "openai/streaming";
+import { isPublicProviderIp, providerFetch } from "./provider-fetch.ts";
 import type { SourceCitation } from "./types.ts";
 
 // Searcher 的文本聊天边界；SDK 类型仅存在于 adapter 内部。
@@ -54,18 +55,22 @@ export function normalizeBaseUrl(rawUrl: string): string {
     } catch {
         throw new OpenAIClientError("服务地址必须是完整的 HTTP(S) 链接");
     }
-    const host = url.hostname.toLowerCase();
-    const loopback = host === "localhost" || host === "127.0.0.1" ||
+    const host = url.hostname.replace(/\.+$/, "");
+    const local = host === "localhost" || host === "127.0.0.1" ||
         host === "[::1]" || host === "100.78.0.1";
-    const literalIp = /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.startsWith("[");
+    const restrictedIp = host.startsWith("[") ||
+        (/^\d+\.\d+\.\d+\.\d+$/.test(host) &&
+            !isPublicProviderIp(host));
+    const internalHttp = url.protocol === "http:" &&
+        (!host.includes(".") || host.endsWith(".lan"));
     if (
-        (url.protocol !== "https:" &&
-            !(loopback && url.protocol === "http:")) ||
+        (url.protocol !== "https:" && url.protocol !== "http:") ||
         url.username || url.password || url.search || url.hash ||
-        (literalIp && !loopback) || /\.(local|internal|localhost)$/.test(host)
+        (!local && (restrictedIp || internalHttp)) ||
+        /\.(local|internal|localhost)$/.test(host)
     ) {
         throw new OpenAIClientError(
-            "服务地址仅支持公网 HTTPS 或本机 HTTP，且不能包含账号密码、查询参数或锚点",
+            "服务地址仅支持公网或本机的 HTTP/HTTPS，且不能包含账号密码、查询参数或锚点",
         );
     }
     return url.href.replace(/\/+$/, "");
@@ -79,7 +84,7 @@ function createClient(
     return new OpenAI({
         baseURL: normalizeBaseUrl(baseUrl),
         apiKey: apiKey.trim(),
-        fetch: fetchFn,
+        fetch: (input, init) => providerFetch(fetchFn, input, init),
         fetchOptions: { redirect: "error" },
         // 原 transport 无请求超时；使用运行时可安全表示的最长 timer。
         timeout: 2 ** 31 - 1,

@@ -1,3 +1,4 @@
+import { providerFetch } from "./provider-fetch.ts";
 import {
     normalizeBaseUrl,
     type OpenAIChatCompletionRequest,
@@ -259,7 +260,7 @@ export async function* streamOpenAIResponses(
             headers["Authorization"] = `Bearer ${apiKey.trim()}`;
         }
 
-        const resp = await fetchFn(endpoint, {
+        const resp = await providerFetch(fetchFn, endpoint, {
             method: "POST",
             headers,
             body: JSON.stringify(body),

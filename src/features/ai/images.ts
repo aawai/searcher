@@ -1,3 +1,4 @@
+import { providerFetch } from "./provider-fetch.ts";
 import sharp from "sharp";
 import {
     buildIconPrompt,
@@ -336,7 +337,7 @@ async function postImageJson(
 ): Promise<unknown> {
     let response: Response;
     try {
-        response = await fetchFn(target, {
+        response = await providerFetch(fetchFn, target, {
             method: "POST",
             redirect: "error",
             signal: AbortSignal.timeout(60_000),
