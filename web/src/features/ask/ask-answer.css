@@ -110,8 +110,8 @@
 
 [data-visual-style="pebble"]:not([data-contrast="more"]) .ask-codeblock {
     border: 0;
-    border-radius: 18px;
-    box-shadow: var(--pebble-shadow-recessed);
+    border-radius: 14px;
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
     .ask-codeblock__header {
         border-block-end: 1px solid var(--border-subtle);
     }

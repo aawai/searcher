@@ -293,6 +293,98 @@ export async function checkSearchFocus(
     return baseline;
 }
 
+// Integrate the 2px stroke along each normal: individual edge pixels include the surround.
+function capContrast(
+    luminance: (x: number, y: number) => number,
+    cx: number, cy: number, radius: number, side: number, inside: number,
+) {
+    let minimum = Infinity;
+    for (let angle = -90; angle <= 90; angle += 0.25) {
+        const radians = angle * Math.PI / 180;
+        const dx = side * Math.cos(radians);
+        const dy = Math.sin(radians);
+        const at = (inset: number) => luminance(
+            cx + dx * (radius - inset), cy + dy * (radius - inset),
+        );
+        let ink = 0;
+        for (let i = 0; i < 32; i++) ink += at((i + 0.5) / 16);
+        minimum = Math.min(minimum, ratio(ink / 32, at(inside)), ratio(ink / 32, at(-1.5)));
+    }
+    return minimum;
+}
+
+/** Compare the same Dock key before and after keyboard focus, including the active app. */
+export async function checkDockFocus(item: Locator, key: "Tab" | "Shift+Tab") {
+    const page = item.page();
+    await settlePresentation(page, item);
+    assert(await item.evaluate((el) => !el.matches(":focus")));
+    const box = await item.boundingBox();
+    assert(box);
+    // The 2px ring straddles the edge of the button by 1px on each side.
+    const radius = box.height / 2 + 1;
+    const center = radius + 2;
+    const clip = {
+        x: box.x + box.width / 2 - center,
+        y: box.y + box.height / 2 - center,
+        width: 2 * center,
+        height: 2 * center,
+    };
+    const before = await sample(page, clip);
+    await page.keyboard.press(key);
+    await settlePresentation(page, item);
+    assert(await item.evaluate((el) => el.matches(":focus-visible")));
+    assertEquals(await item.boundingBox(), box);
+    const { png, luminance } = await sample(page, clip);
+    for (const side of [-1, 1]) {
+        // The inner pixel can already be dark on an active key. Compare the outer
+        // pixel against its unfocused position at all four axis-aligned edges.
+        const edge = center + side * (radius - 0.5);
+        const minimum = Math.min(
+            capContrast(luminance, center, center, radius, side, 3),
+            ratio(luminance(edge, center), before.luminance(edge, center)),
+            ratio(luminance(center, edge), before.luminance(center, edge)),
+        );
+        if (!(minimum >= 3)) await fail(
+            `Dock focus (${key}, side=${side}): ${minimum}:1`, before.png, png,
+        );
+    }
+}
+
+/** Sample across the 2px focus stroke, following the capsule rather than its bounding box. */
+export async function checkSearchTrayFocus(tray: Locator) {
+    const page = tray.page();
+    await settlePresentation(page, tray);
+    const box = await tray.boundingBox();
+    assert(box);
+    const pad = 2;
+    const { png, luminance } = await sample(page, {
+        x: box.x - pad,
+        y: box.y - pad,
+        width: box.width + pad * 2,
+        height: box.height + pad * 2,
+    });
+    const radius = box.height / 2;
+    let minimum = Infinity;
+    for (const side of [-1, 1]) {
+        const cx = side < 0 ? radius : box.width - radius;
+        // A strong inner pixel can hide a faded outer pixel in the radial average.
+        // Check the two columns separately where both pixel centres fall inside the cap.
+        for (let y = 0.5; y < box.height; y++) {
+            if (Math.hypot(radius - 0.5, y - radius) > radius) continue;
+            const at = (d: number) => luminance(pad + cx + side * (radius - d), pad + y);
+            const inside = at(3.5);
+            const outside = at(-1.5);
+            for (const ink of [at(0.5), at(1.5)]) {
+                minimum = Math.min(minimum, ratio(ink, inside), ratio(ink, outside));
+            }
+        }
+        minimum = Math.min(minimum, capContrast(
+            luminance, pad + cx, pad + radius, radius, side, 4.5,
+        ));
+    }
+    if (!(minimum >= 3)) await fail(`Search tray focus: ${minimum}:1`, png);
+}
+
 /** Check both pixels on every straight edge against the same selected surface. */
 export async function checkSelectedFocus(page: Page, label: string, cdp: CDPSession) {
     const item = page.locator('.settings-nav-item[aria-current="page"]');

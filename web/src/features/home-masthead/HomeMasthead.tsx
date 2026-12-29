@@ -12,7 +12,7 @@ import {
     useRef,
     useState,
 } from "react";
-import type { HomeContinueDto, UserDto } from "@shared/contracts.ts";
+import type { HomeContinueDto, UserDto, VisualStyle } from "@shared/contracts.ts";
 import type { DocumentDto } from "@shared/documents.ts";
 import type { WallpaperPresentation } from "@shared/wallpaper-presentation.ts";
 import { ApiError } from "../../lib/api.ts";
@@ -77,7 +77,7 @@ export interface HomeMastheadProps {
     continueCandidates: HomeContinueDto | null;
     /** appearance.homeMastheadCollapsed — initial state in narrow mode. */
     collapsedByDefault: boolean;
-    editorial: boolean;
+    visualStyle: VisualStyle;
     /** Active resolved theme polarity (`"light"` or `"dark"`). */
     scheme: "light" | "dark";
     /**
@@ -127,7 +127,7 @@ export function HomeMasthead({
     showContinue,
     continueCandidates,
     collapsedByDefault,
-    editorial,
+    visualStyle,
     scheme,
     wallpaper,
     viewportWidth,
@@ -144,6 +144,7 @@ export function HomeMasthead({
     onSearchDockChange,
 }: HomeMastheadProps): JSX.Element | null {
     const { Link, active: hostActive } = usePageHost();
+    const editorial = visualStyle === "vivid";
     const now = useCalmClock(showTime ? "minute" : "day");
     const dateParts = useMemo(() => mastheadDateParts(now), [now]);
 
@@ -595,6 +596,13 @@ export function HomeMasthead({
         </Button>
     );
 
+    const clockTime = showTime && (visualStyle === "pebble"
+        ? (
+            <span className="home-masthead__digits">
+                <span>{dateParts.time.slice(0, 2)}</span>:<span>{dateParts.time.slice(3)}</span>
+            </span>
+        )
+        : dateParts.time);
     const clockElement = hasHeader && (
         <time
             className="home-masthead__clock grid grid-cols-[auto_1fr] gap-x-[var(--space-4)] items-end min-w-0"
@@ -621,7 +629,7 @@ export function HomeMasthead({
                             </span>
                             {(showTime || peekTasks) && (
                                 <span className="home-masthead__time inline-flex items-center gap-[var(--space-1)] font-medium tabular-nums text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
-                                    {showTime && dateParts.time}
+                                    {clockTime}
                                     {showTime && peekSeparator}
                                     {peekTasks}
                                     {peekChevron}
@@ -632,7 +640,7 @@ export function HomeMasthead({
                 )
                 : (
                     <span className="home-masthead__time home-masthead__time--solo inline-flex items-center gap-[var(--space-1)] font-medium tabular-nums">
-                        {dateParts.time}
+                        {clockTime}
                         {peekSeparator}
                         {peekTasks}
                         {peekChevron}

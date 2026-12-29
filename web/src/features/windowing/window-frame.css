@@ -402,11 +402,14 @@
     [data-visual-style="vivid"] .window-frame:not(:has([data-window-fullscreen])) {
         border: 1px solid var(--vivid-ink-border-focus);
         box-shadow: 0 0 0 1px var(--vivid-ink-border-focus), var(--vivid-shadow-accent-md);
-        &[data-active="false"],
-        &:where(:root:has(:is(.dialog-backdrop, [data-slot="alert-dialog-backdrop"], .sheet-backdrop):not([hidden])) *) {
-            border-color: var(--vivid-ink-border-quiet);
-            box-shadow: var(--vivid-shadow-sm);
-        }
+    }
+    /* Gate the root :has() by theme so routine list changes don't invalidate the whole page. */
+    [data-visual-style="vivid"] .window-frame[data-active="false"]:not(:has([data-window-fullscreen])),
+    [data-visual-style="vivid"]:where(:root:has(
+        :is(.dialog-backdrop, [data-slot="alert-dialog-backdrop"], .sheet-backdrop):not([hidden])
+    )) .window-frame:not(:has([data-window-fullscreen])) {
+        border-color: var(--vivid-ink-border-quiet);
+        box-shadow: var(--vivid-shadow-sm);
     }
     [data-visual-style="vivid"] .window-frame {
         & .window-frame__titlebar {
@@ -432,7 +435,7 @@
             background: transparent;
         }
     }
-    /* Pebble 3.0 (Honed Ceramic & Hearth Basalt): matte 26px rounded stone shells, A2 serif title (600), quiet ceramic dot. */
+    /* Keep the silhouette and control contrast intact when a window recedes. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) .window-frame {
         & .window-frame__titlebar {
             border-bottom: 1px solid var(--border-subtle);
@@ -452,7 +455,7 @@
                 border-radius: var(--radius-pill);
                 background-color: var(--accent);
                 background-image: none;
-                box-shadow: inset 0 0 0 1px rgb(255 253 249 / 0.18);
+                box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
             }
         }
         &:not(:has([data-window-fullscreen])) {
@@ -467,28 +470,17 @@
         &:not(:has([data-window-fullscreen]))[data-active="false"] {
             background-color: var(--window-shell-inactive-bg);
             background-image: none;
-            box-shadow: var(--pebble-shadow-raised-md);
+            box-shadow: var(--pebble-shadow-raised-sm);
             & .window-frame__title::before {
-                background-color: var(--muted);
-                background-image: none;
-                box-shadow: none;
+                background: transparent;
+                box-shadow: inset 0 0 0 1.5px var(--muted);
             }
         }
-        & .window-frame__controls button {
-            border-radius: var(--radius-pill);
-            background: var(--surface-solid);
-            box-shadow: var(--pebble-shadow-raised-sm);
-            transition: transform var(--pebble-motion-press) var(--pebble-ease-spring),
-                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring);
-            &:active {
-                transform: scale(0.92);
-                box-shadow: var(--pebble-shadow-pressed);
-            }
-            @media (prefers-reduced-motion: reduce) {
-                &:active {
-                    transform: none;
-                }
-            }
+        &[data-interacting="true"]:not(:has([data-window-fullscreen])) {
+            box-shadow: var(--pebble-shadow-raised-lg), 0 0 0 1px var(--border-control);
+        }
+        &:has([data-window-fullscreen], > .window-frame__titlebar [data-window-action="restore"]) {
+            box-shadow: none;
         }
     }
     [data-visual-style="pebble"][data-contrast="more"] .window-frame .window-frame__title {

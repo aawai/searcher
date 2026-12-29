@@ -1,81 +1,79 @@
-/* Soft Pebble 3.0 (Honed Ceramic & Hearth Basalt · pebble): warm organic ceramic & hearth basalt study.
- * Light: warm cream ceramic (#EFECE6) × calm porcelain (#FAF7F1 / #FDFBF7) × recessed stone wells (#E6E1D7) × charcoal ink (#231F1D).
- * Dark:  hearth basalt clay (#181614, OKLCH chroma <= 0.012) × raised basalt (#22201D / #2B2824) × deep recessed wells (#131210) × cream ink (#F2ECE2).
- * 100% solid zero-blur materiality, subtle diffuse daylight/hearth gradients, restrained matte satin glaze (no candy sheen),
+/* Soft Pebble 4.0: solid porcelain trays, glazed controls and flat reading surfaces.
+ * Near-neutral daylight on porcelain, graphite at night. Keep colour on the keys, not the whole scene.
+ * Solid materials, diffuse light and a restrained satin glaze (no backdrop blur).
  * 20-26px/999px pebble geometry, 36% squircle keycaps, serif editorial display typography (A2: Noto Serif SC 400/600),
  * full-round 2px Lucide icons, gentle river-stone spring damping, mineral glazed 6-accent palette (WCAG AA >= 4.75:1, APCA |Lc| >= 62.1),
  * mineral status tokens, and calm inner reading surfaces. */
 
 [data-visual-style="pebble"],
 [data-visual-style="pebble"] [data-accent] {
-    /* Light: warm cream clay × matte ivory porcelain (zero clinical #FFFFFF glare) */
-    --background: #EFECE6;
-    --foreground: #231F1D;
-    --surface: #FAF7F1;
-    --surface-solid: #FAF7F1;
-    --surface-titlebar: #F3EFE8;
-    --surface-soft: #E6E1D7;
-    --surface-highlight: rgb(35 31 29 / 0.055);
-    --surface-l3: #FDFBF7;
-    --surface-grouped-canvas: #EFECE6;
-    --surface-ink-1: #F3EFE8;
-    --surface-document-desk: #EAE5DC;
-    --surface-document-paper: #FCF9F4;
-    --material-solid: #FAF7F1;
-    --window-shell-tint-base: #F3EFE8;
-    --window-shell-solid-tint-base: #F3EFE8;
-    --window-shell-solid-bg: #F3EFE8;
-    --window-shell-inactive-tint-base: #EAE5DC;
-    --window-shell-inactive-bg: #EAE5DC;
-    --window-island-grouped-bg: #F2EEE7;
+    /* Neutral daylight on the desk; keep the cooler tint in the wells. */
+    --background: #ECECED;
+    --foreground: #21262A;
+    --surface: #FBFCFC;
+    --surface-solid: #FBFCFC;
+    --surface-titlebar: #F3F5F6;
+    --surface-soft: #E5EAEC;
+    --surface-highlight: rgb(33 38 40 / 0.055);
+    --surface-l3: #FEFEFE;
+    --surface-grouped-canvas: #ECECED;
+    --surface-ink-1: #F3F5F6;
+    --surface-document-desk: #E8EDEF;
+    --surface-document-paper: #FCFCFB;
+    --material-solid: #FBFCFC;
+    --window-shell-tint-base: #F3F5F6;
+    --window-shell-solid-tint-base: #F3F5F6;
+    --window-shell-solid-bg: #F3F5F6;
+    --window-shell-inactive-tint-base: #E8EDEF;
+    --window-shell-inactive-bg: #E8EDEF;
+    --window-island-grouped-bg: #EFEFF0;
     --window-island-border: transparent;
     --window-island-shadow: var(--pebble-shadow-card);
     --window-island-shadow-inactive: none;
     --window-shell-inner-edge: none;
     --window-shell-inner-edge-inactive: none;
-    --apps-window-canvas: #EFECE6;
-    --surface-stage: #EAE5DC;
+    --apps-window-canvas: #ECECED;
+    --surface-stage: #E8EDEF;
     --surface-control-thumb: var(--surface-l3);
     --surface-control-thumb-ink: var(--foreground);
-    --icon-plate-bg: #FAF7F1;
-    --icon-plate-edge: inset 0 1px 0 rgb(255 253 249 / 0.82), inset 0 0 0 1px rgb(35 31 29 / 0.06);
-    --icon-plate-shadow: 0 3px 9px -3px rgb(35 28 22 / 0.11), 0 1px 2px rgb(35 28 22 / 0.05);
-    --icon-fullbleed-edge: inset 0 1px 0 rgb(255 253 249 / 0.34), inset 0 0 0 1px rgb(35 31 29 / 0.08);
-    --surface-code-well-base: #EAE5DC;
-    --surface-code-well: #EAE5DC;
-    --surface-chip: #EAE5DC;
+    --icon-plate-bg: #FBFCFC;
+    --icon-plate-edge: inset 0 1px 0 rgb(255 255 255 / 0.82), inset 0 0 0 1px rgb(33 38 40 / 0.06);
+    --icon-plate-shadow: 0 3px 9px -3px rgb(24 33 37 / 0.11), 0 1px 2px rgb(24 33 37 / 0.05);
+    --icon-fullbleed-edge: inset 0 1px 0 rgb(255 255 255 / 0.34), inset 0 0 0 1px rgb(33 38 40 / 0.08);
+    --surface-code-well-base: #E8EDEF;
+    --surface-code-well: #E8EDEF;
+    --surface-chip: #E8EDEF;
 
     /* Ink & gentle mineral separation */
-    --muted: #5A544E;
-    --ink-faint: #777068;
-    --border: rgb(35 31 29 / 0.085);
-    --border-subtle: rgb(35 31 29 / 0.055);
-    --border-control: #6E675F;
+    --muted: #515A60;
+    --ink-faint: #5F686E;
+    --border: rgb(33 38 40 / 0.085);
+    --border-subtle: rgb(33 38 40 / 0.055);
+    --border-control: #657075;
     --field-border: transparent;
-    --field-border-hover: rgb(35 31 29 / 0.14);
+    --field-border-hover: rgb(33 38 40 / 0.14);
     --field-border-focus: var(--accent);
-    --border-table-header: rgb(35 31 29 / 0.18);
-    --pebble-edge: rgb(35 31 29 / 0.075);
-    --pebble-control-rim: #827A70;
+    --border-table-header: rgb(33 38 40 / 0.18);
+    --pebble-edge: rgb(33 38 40 / 0.075);
+    --pebble-control-rim: #778186;
 
     /* Mineral status tokens (light: WCAG AA >= 4.88:1 on surfaces) */
     --success: #23694F;
     --warning: #85550D;
-    --danger: #A83324;
+    --danger: #AC1716;
 
     /* Matte honed ceramic shadows & satin glaze (light, zero pillowy inflation / zero candy sheen) */
-    --pebble-surface-sheen: linear-gradient(180deg, rgb(255 253 249 / 0.24) 0%, transparent 56%);
-    --pebble-glaze-overlay: linear-gradient(180deg, rgb(255 253 249 / 0.09) 0%, transparent 52%, rgb(35 28 22 / 0.05) 100%);
-    --pebble-selected-ring: color-mix(in oklab, var(--accent) 36%, transparent);
-    --pebble-titlebar-highlight: inset 0 1px 0 rgb(255 253 249 / 0.65);
-    --pebble-shadow-card: 0 0 0 1px rgb(35 31 29 / 0.055), 0 4px 14px -6px rgb(35 28 22 / 0.075), 0 1px 2px rgb(35 28 22 / 0.04);
-    --pebble-shadow-raised-sm: 0 0 0 1px rgb(35 31 29 / 0.06), inset 0 1px 0 rgb(255 253 249 / 0.78), 0 2px 6px -2px rgb(35 28 22 / 0.09), 0 1px 2px rgb(35 28 22 / 0.05);
-    --pebble-shadow-raised-md: 0 0 0 1px rgb(35 31 29 / 0.06), inset 0 1px 0 rgb(255 253 249 / 0.80), 0 6px 18px -6px rgb(35 28 22 / 0.10), 0 2px 4px -1px rgb(35 28 22 / 0.05);
-    --pebble-shadow-raised-lg: 0 0 0 1px rgb(35 31 29 / 0.065), inset 0 1px 0 rgb(255 253 249 / 0.82), 0 14px 34px -12px rgb(35 28 22 / 0.13), 0 3px 8px -2px rgb(35 28 22 / 0.06);
-    --pebble-shadow-pressed: inset 0 2px 3px rgb(35 28 22 / 0.12), inset 0 0 0 1px rgb(35 31 29 / 0.06);
-    --pebble-shadow-recessed: inset 0 1.5px 3px rgb(35 28 22 / 0.075), inset 0 0 0 1px rgb(35 31 29 / 0.055);
-    --pebble-shadow-accent-pill: inset 0 1px 0 rgb(255 253 249 / 0.16), 0 4px 12px -4px rgb(35 24 18 / 0.18), 0 1px 2px rgb(35 24 18 / 0.10);
-    --pebble-island-contact-shadow: 0 0 0 1px rgb(35 31 29 / 0.065), 0 10px 26px -10px rgb(28 22 16 / 0.16), 0 2px 6px -2px rgb(28 22 16 / 0.08);
+    --pebble-surface-sheen: linear-gradient(165deg, rgb(255 255 255 / 0.24), transparent 56%);
+    --pebble-glaze-overlay: linear-gradient(172deg, rgb(255 255 255 / 0.09) 0%, transparent 52%, rgb(24 33 37 / 0.05) 100%);
+    --pebble-titlebar-highlight: inset 0 1px 0 rgb(255 255 255 / 0.65);
+    --pebble-shadow-card: 0 0 0 1px rgb(33 38 40 / 0.055), 0 4px 14px -6px rgb(24 33 37 / 0.075), 0 1px 2px rgb(24 33 37 / 0.04);
+    --pebble-shadow-raised-sm: 0 0 0 1px rgb(33 38 40 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.78), 0 2px 6px -2px rgb(24 33 37 / 0.09), 0 1px 2px rgb(24 33 37 / 0.05);
+    --pebble-shadow-raised-md: 0 0 0 1px rgb(33 38 40 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.80), 0 6px 18px -6px rgb(24 33 37 / 0.10), 0 2px 4px -1px rgb(24 33 37 / 0.05);
+    --pebble-shadow-raised-lg: 0 0 0 1px rgb(33 38 40 / 0.065), inset 0 1px 0 rgb(255 255 255 / 0.82), 1px 14px 34px -12px rgb(24 33 37 / 0.13), 0 3px 8px -2px rgb(24 33 37 / 0.06);
+    --pebble-shadow-pressed: inset 0 2px 3px rgb(24 33 37 / 0.12), inset 0 0 0 1px rgb(33 38 40 / 0.06);
+    --pebble-shadow-recessed: inset 0 1.5px 3px rgb(24 33 37 / 0.075), inset 0 0 0 1px rgb(33 38 40 / 0.055);
+    --pebble-shadow-accent-pill: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 4px 12px -4px rgb(27 32 35 / 0.18), 0 1px 2px rgb(27 32 35 / 0.10);
+    --pebble-island-contact-shadow: 0 0 0 1px rgb(33 38 40 / 0.065), inset 0 1px 0 rgb(255 255 255 / 0.8), 0 10px 26px -10px rgb(20 29 33 / 0.16), 0 2px 6px -2px rgb(20 29 33 / 0.08);
     --pebble-accent-glow: color-mix(in srgb, var(--accent) 26%, transparent);
     --pebble-accent-glow-strong: color-mix(in srgb, var(--accent) 38%, transparent);
     --pebble-accent-tint-soft: color-mix(in srgb, var(--accent) 16%, transparent);
@@ -83,27 +81,27 @@
     --pebble-accent-tint-strong: color-mix(in srgb, var(--accent) 52%, transparent);
     --pebble-accent-stroke: color-mix(in srgb, var(--accent) 30%, var(--foreground));
 
-    /* Warm clay syntax tokens (light: WCAG AA >= 5.55:1 on #EAE5DC) */
-    --syntax-keyword: var(--accent);
-    --syntax-title: #231F1D;
+    /* Syntax tokens (light: WCAG AA >= 5.55:1 on #E8EDEF) */
+    --syntax-keyword: var(--accent-hover);
+    --syntax-title: #21262A;
     --syntax-string: #18604B;
     --syntax-number: #1F4F8C;
-    --syntax-attr: #8A4815;
+    --syntax-attr: #894815;
     --syntax-builtin: #175870;
-    --syntax-meta: #544E48;
-    --syntax-comment: #5E5852;
+    --syntax-meta: #4B545B;
+    --syntax-comment: #555E65;
     --syntax-addition: #156343;
     --syntax-deletion: #A82334;
 
     /* A2 Study editorial serif display typography & gentle river-stone damping */
     --font-pebble-display: var(--font-serif);
     --font-style-display: var(--font-pebble-display);
-    --pebble-ease-spring: cubic-bezier(0.22, 1.18, 0.36, 1);
-    --pebble-motion-press: 160ms;
+    --pebble-ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --pebble-motion-press: 80ms;
     --style-motion-press: var(--pebble-motion-press);
-    --motion-fast: 160ms;
-    --motion-base: 240ms;
-    --motion-panel: 280ms;
+    --motion-fast: 120ms;
+    --motion-base: 160ms;
+    --motion-panel: 200ms;
     --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
 
     /* Oversized pebble & pill geometry */
@@ -142,18 +140,27 @@
     --shadow-elevation-floating: var(--pebble-shadow-raised-md);
     --shadow-material-edge: none;
     --shadow-control-thumb: var(--pebble-shadow-raised-sm);
-    --shadow-document-paper: 0 2px 12px -4px rgb(35 28 22 / 0.08), 0 0 0 1px rgb(35 31 29 / 0.055);
-    --shadow-field-focus: var(--pebble-shadow-recessed), 0 0 0 1.5px var(--pebble-selected-ring);
+    --shadow-document-paper: 0 2px 12px -4px rgb(24 33 37 / 0.08), 0 0 0 1px rgb(33 38 40 / 0.055);
+    --shadow-field-focus: var(--pebble-shadow-recessed), 0 0 0 2px var(--ring);
     --shadow-kbd: inset 0 0 0 1px var(--border-subtle);
-    --scrollbar-thumb: rgb(35 31 29 / 0.22);
-    --scrollbar-thumb-hover: rgb(35 31 29 / 0.40);
-    --surface-scrim: rgb(35 30 25 / 0.20);
+    --scrollbar-thumb: rgb(33 38 40 / 0.22);
+    --scrollbar-thumb-hover: rgb(33 38 40 / 0.40);
+    --surface-scrim: rgb(24 30 32 / 0.20);
 
-    /* Matte ceramic glazed accents for AI user note & Dock active pill */
-    --surface-user-note: var(--accent);
-    --surface-user-note-ink: var(--accent-foreground);
+    /* Authorship stays visible without giving prose the weight of a primary action. */
+    --surface-user-note: color-mix(in srgb, var(--accent) 4%, var(--surface-titlebar));
+    --surface-user-note-ink: var(--foreground);
     --surface-user-note-border: transparent;
-    --surface-user-note-shadow: var(--pebble-shadow-accent-pill);
+    --surface-user-note-shadow: var(--pebble-titlebar-highlight), 0 1px 2px var(--border-subtle);
+    /* Protect both sides of the tray's antialiased shoulders against the lighter desk. */
+    --pebble-tray-focus: light-dark(
+        color-mix(in oklab, var(--foreground) 68%, var(--accent-hover)),
+        var(--accent-hover)
+    );
+    --pebble-key-bg: var(--accent);
+    --pebble-key-hover: var(--accent-hover);
+    --pebble-key-active: var(--accent-active);
+    --pebble-key-ink: var(--accent-foreground);
     --dock-active-bg: var(--accent);
     --dock-active-bg-hover: var(--accent-hover);
     --dock-active-ink: var(--accent-foreground);
@@ -161,86 +168,86 @@
     --window-sidebar-active-bg: var(--surface-l3);
     --window-sidebar-active-ink: var(--foreground);
     --window-sidebar-active-icon: var(--accent);
-    --window-sidebar-active-bar: transparent;
-    --window-sidebar-active-shadow: var(--pebble-shadow-card);
+    --window-sidebar-active-bar: var(--accent);
+    --window-sidebar-active-shadow: none;
     --window-sidebar-active-shadow-inactive: none;
-    --masthead-display-ink: #231F1D;
-    --masthead-textured-muted: #4A443E;
-    --masthead-muted: #3A3530;
-    --masthead-clear-muted: #231F1D;
-    --masthead-cushion-base: #EFECE6;
+    --masthead-display-ink: #21262A;
+    --masthead-textured-muted: #434B51;
+    --masthead-muted: #363D42;
+    --masthead-clear-muted: #21262A;
+    --masthead-cushion-base: #ECECED;
     --masthead-contrast-text-shadow: none;
     --masthead-contrast-day-text-shadow: none;
-    --wallpaper-accent-foreground: light-dark(#FDFBF7, #171513);
-    --wallpaper-accent-foreground-light: #FDFBF7;
-    --wallpaper-accent-foreground-dark: #171513;
+    --wallpaper-accent-foreground: light-dark(#FEFEFE, #131517);
+    --wallpaper-accent-foreground-light: #FEFEFE;
+    --wallpaper-accent-foreground-dark: #131517;
 }
 
 [data-theme="dark"][data-visual-style="pebble"],
 [data-theme="dark"][data-visual-style="pebble"] [data-accent] {
-    /* Dark B1: hearth basalt clay (all surface OKLCH chroma 0.0043–0.0084 <= 0.012) × warm cream ink */
-    --background: #181614;
-    --foreground: #F2ECE2;
-    --surface: #22201D;
-    --surface-solid: #22201D;
-    --surface-titlebar: #1D1B18;
-    --surface-soft: #131210;
-    --surface-highlight: rgb(242 236 226 / 0.075);
-    --surface-l3: #2B2824;
-    --surface-grouped-canvas: #181614;
-    --surface-ink-1: #1D1B18;
-    --surface-document-desk: #161412;
-    --surface-document-paper: #201E1B;
-    --material-solid: #22201D;
-    --material-dark-base: #1D1B18;
-    --window-shell-tint-base: #1D1B18;
-    --window-shell-solid-tint-base: #1D1B18;
-    --window-shell-solid-bg: #1D1B18;
-    --window-shell-inactive-tint-base: #1A1816;
-    --window-shell-inactive-bg: #1A1816;
-    --window-island-grouped-bg: #1B1917;
-    --apps-window-canvas: #181614;
-    --surface-stage: #151412;
-    --surface-code-well-base: #151412;
-    --surface-code-well: #151412;
-    --surface-chip: #292622;
+    /* Graphite: separate the planes by lightness, not a brown wash (OKLCH C <= 0.012). */
+    --background: #131517;
+    --foreground: #F0F2F3;
+    --surface: #24272A;
+    --surface-solid: #24272A;
+    --surface-titlebar: #1D2023;
+    --surface-soft: #101214;
+    --surface-highlight: rgb(240 242 243 / 0.075);
+    --surface-l3: #2D3034;
+    --surface-grouped-canvas: #131517;
+    --surface-ink-1: #1D2023;
+    --surface-document-desk: #121416;
+    --surface-document-paper: #202326;
+    --surface-user-note: color-mix(in srgb, var(--accent) 5%, #373B40);
+    --material-solid: #24272A;
+    --material-dark-base: #1D2023;
+    --window-shell-tint-base: #1D2023;
+    --window-shell-solid-tint-base: #1D2023;
+    --window-shell-solid-bg: #1D2023;
+    --window-shell-inactive-tint-base: #181A1D;
+    --window-shell-inactive-bg: #181A1D;
+    --window-island-grouped-bg: #1A1D20;
+    --apps-window-canvas: #131517;
+    --surface-stage: #131619;
+    --surface-code-well-base: #131619;
+    --surface-code-well: #131619;
+    --surface-chip: #2A2D31;
     --surface-control-thumb: var(--surface-l3);
     --surface-control-thumb-ink: var(--foreground);
-    --icon-plate-bg: #22201D;
-    --icon-plate-edge: inset 0 1px 0 rgb(242 236 226 / 0.07), inset 0 0 0 1px rgb(242 236 226 / 0.06);
-    --icon-plate-shadow: 0 4px 10px -3px rgb(6 5 4 / 0.44);
-    --icon-fullbleed-edge: inset 0 1px 0 rgb(242 236 226 / 0.14), inset 0 0 0 1px rgb(242 236 226 / 0.07);
+    --icon-plate-bg: #24272A;
+    --icon-plate-edge: inset 0 1px 0 rgb(240 242 243 / 0.07), inset 0 0 0 1px rgb(240 242 243 / 0.06);
+    --icon-plate-shadow: 0 4px 10px -3px rgb(4 6 7 / 0.44);
+    --icon-fullbleed-edge: inset 0 1px 0 rgb(240 242 243 / 0.14), inset 0 0 0 1px rgb(240 242 243 / 0.07);
 
-    --muted: #B1A99E;
-    --ink-faint: #898176;
-    --border: rgb(242 236 226 / 0.085);
-    --border-subtle: rgb(242 236 226 / 0.055);
-    --border-control: #948C81;
+    --muted: #B4BCC2;
+    --ink-faint: #9BA4AB;
+    --border: rgb(240 242 243 / 0.085);
+    --border-subtle: rgb(240 242 243 / 0.055);
+    --border-control: #929BA0;
     --field-border: transparent;
-    --field-border-hover: rgb(242 236 226 / 0.14);
+    --field-border-hover: rgb(240 242 243 / 0.14);
     --field-border-focus: var(--accent);
-    --border-table-header: rgb(242 236 226 / 0.18);
-    --pebble-edge: rgb(242 236 226 / 0.09);
-    --pebble-control-rim: #7D756B;
+    --border-table-header: rgb(240 242 243 / 0.18);
+    --pebble-edge: rgb(240 242 243 / 0.09);
+    --pebble-control-rim: #80898E;
 
     /* Mineral status tokens (dark: WCAG AA >= 5.87:1 on surfaces) */
     --success: #7EC9A6;
     --warning: #E9C074;
-    --danger: #EC897A;
+    --danger: #FF8D7B;
 
-    /* Matte honed hearth basalt shadows & restrained satin glaze */
-    --pebble-surface-sheen: linear-gradient(180deg, rgb(242 236 226 / 0.025) 0%, transparent 52%);
-    --pebble-glaze-overlay: linear-gradient(180deg, rgb(255 253 249 / 0.07) 0%, transparent 50%, rgb(16 12 8 / 0.07) 100%);
-    --pebble-selected-ring: color-mix(in oklab, var(--accent) 40%, transparent);
-    --pebble-titlebar-highlight: inset 0 1px 0 rgb(242 236 226 / 0.05);
-    --pebble-shadow-card: 0 0 0 1px rgb(242 236 226 / 0.06), 0 6px 18px -8px rgb(6 5 4 / 0.42), 0 1px 3px rgb(6 5 4 / 0.24);
-    --pebble-shadow-raised-sm: 0 0 0 1px rgb(242 236 226 / 0.065), inset 0 1px 0 rgb(242 236 226 / 0.045), 0 3px 8px -2px rgb(6 5 4 / 0.36);
-    --pebble-shadow-raised-md: 0 0 0 1px rgb(242 236 226 / 0.07), inset 0 1px 0 rgb(242 236 226 / 0.05), 0 8px 20px -6px rgb(6 5 4 / 0.44);
-    --pebble-shadow-raised-lg: 0 0 0 1px rgb(242 236 226 / 0.075), inset 0 1px 0 rgb(242 236 226 / 0.055), 0 16px 38px -12px rgb(6 5 4 / 0.54), 0 4px 10px -4px rgb(6 5 4 / 0.32);
-    --pebble-shadow-pressed: inset 0 2px 4px rgb(4 3 2 / 0.44), inset 0 0 0 1px rgb(242 236 226 / 0.05);
-    --pebble-shadow-recessed: inset 0 1.5px 3px rgb(4 3 2 / 0.38), inset 0 0 0 1px rgb(242 236 226 / 0.06);
-    --pebble-shadow-accent-pill: inset 0 1px 0 rgb(255 253 249 / 0.16), 0 5px 14px -4px rgb(6 5 4 / 0.42);
-    --pebble-island-contact-shadow: 0 0 0 1px rgb(242 236 226 / 0.09), 0 12px 28px -10px rgb(6 5 4 / 0.50), 0 2px 6px -1px rgb(6 5 4 / 0.30);
+    /* Graphite shadows & restrained satin glaze */
+    --pebble-surface-sheen: linear-gradient(165deg, rgb(240 242 243 / 0.035), transparent 52%);
+    --pebble-glaze-overlay: linear-gradient(172deg, rgb(255 255 255 / 0.07) 0%, transparent 50%, rgb(10 13 15 / 0.07) 100%);
+    --pebble-titlebar-highlight: inset 0 1px 0 rgb(240 242 243 / 0.05);
+    --pebble-shadow-card: 0 0 0 1px rgb(240 242 243 / 0.06), 0 6px 18px -8px rgb(4 6 7 / 0.42), 0 1px 3px rgb(4 6 7 / 0.24);
+    --pebble-shadow-raised-sm: 0 0 0 1px rgb(240 242 243 / 0.065), inset 0 1px 0 rgb(240 242 243 / 0.045), 0 3px 8px -2px rgb(4 6 7 / 0.36);
+    --pebble-shadow-raised-md: 0 0 0 1px rgb(240 242 243 / 0.07), inset 0 1px 0 rgb(240 242 243 / 0.05), 0 8px 20px -6px rgb(4 6 7 / 0.44);
+    --pebble-shadow-raised-lg: 0 0 0 1px rgb(240 242 243 / 0.085), inset 0 1px 0 rgb(240 242 243 / 0.07), 1px 16px 38px -12px rgb(4 6 7 / 0.48), 0 4px 10px -4px rgb(4 6 7 / 0.32);
+    --pebble-shadow-pressed: inset 0 2px 4px rgb(2 3 4 / 0.44), inset 0 0 0 1px rgb(240 242 243 / 0.05);
+    --pebble-shadow-recessed: inset 0 1.5px 3px rgb(2 3 4 / 0.38), inset 0 0 0 1px rgb(240 242 243 / 0.06);
+    --pebble-shadow-accent-pill: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 5px 14px -4px rgb(4 6 7 / 0.42);
+    --pebble-island-contact-shadow: 0 0 0 1px rgb(240 242 243 / 0.09), inset 0 1px 0 rgb(240 242 243 / 0.06), 0 12px 28px -10px rgb(4 6 7 / 0.50), 0 2px 6px -1px rgb(4 6 7 / 0.30);
     --pebble-accent-glow: color-mix(in srgb, var(--accent) 30%, transparent);
     --pebble-accent-glow-strong: color-mix(in srgb, var(--accent) 42%, transparent);
     --pebble-accent-tint-soft: color-mix(in srgb, var(--accent) 20%, transparent);
@@ -248,15 +255,15 @@
     --pebble-accent-tint-strong: color-mix(in srgb, var(--accent) 54%, transparent);
     --pebble-accent-stroke: color-mix(in srgb, var(--accent) 34%, var(--foreground));
 
-    /* Warm clay syntax tokens (dark: WCAG AA >= 6.58:1 on #151412) */
+    /* Syntax tokens (dark: WCAG AA >= 6.58:1 on #131619) */
     --syntax-keyword: var(--accent);
-    --syntax-title: #F2ECE2;
+    --syntax-title: #F0F2F3;
     --syntax-string: #84D4B8;
     --syntax-number: #94C2FF;
     --syntax-attr: #F2B582;
     --syntax-builtin: #82CEE0;
-    --syntax-meta: #B8B2C2;
-    --syntax-comment: #9E98A8;
+    --syntax-meta: #BBC1CA;
+    --syntax-comment: #A1A4AF;
     --syntax-addition: #7EE0B5;
     --syntax-deletion: #FF8896;
 
@@ -266,18 +273,18 @@
     --shadow-elevation-material: var(--pebble-shadow-raised-md);
     --shadow-elevation-floating: var(--pebble-shadow-raised-md);
     --shadow-control-thumb: var(--pebble-shadow-raised-sm);
-    --shadow-document-paper: 0 4px 14px -6px rgb(6 5 4 / 0.36), 0 0 0 1px rgb(242 236 226 / 0.055);
-    --shadow-field-focus: var(--pebble-shadow-recessed), 0 0 0 1.5px var(--pebble-selected-ring);
+    --shadow-document-paper: 0 4px 14px -6px rgb(4 6 7 / 0.36), 0 0 0 1px rgb(240 242 243 / 0.055);
+    --shadow-field-focus: var(--pebble-shadow-recessed), 0 0 0 2px var(--ring);
     --shadow-kbd: inset 0 0 0 1px var(--border-subtle);
-    --scrollbar-thumb: rgb(242 236 226 / 0.22);
-    --scrollbar-thumb-hover: rgb(242 236 226 / 0.40);
-    --surface-scrim: rgb(10 9 7 / 0.48);
+    --scrollbar-thumb: rgb(240 242 243 / 0.22);
+    --scrollbar-thumb-hover: rgb(240 242 243 / 0.40);
+    --surface-scrim: rgb(7 9 10 / 0.48);
     --window-sidebar-active-bg: var(--surface-l3);
-    --masthead-display-ink: #F2ECE2;
-    --masthead-textured-muted: #C8C1B6;
-    --masthead-muted: #DCD6CC;
-    --masthead-clear-muted: #F2ECE2;
-    --masthead-cushion-base: #181614;
+    --masthead-display-ink: #F0F2F3;
+    --masthead-textured-muted: #C7CED2;
+    --masthead-muted: #D9DEE1;
+    --masthead-clear-muted: #F0F2F3;
+    --masthead-cushion-base: #131517;
 }
 
 /* 100% solid zero-blur clay materiality: overrides [data-glass="clear"]. */
@@ -307,7 +314,7 @@
     --material-obsidian-regular: var(--material-dark-base);
     --glass-pearl-fill: 100%;
     --glass-pearl-filter: none;
-    --material-pearl-regular: #FAF7F1;
+    --material-pearl-regular: #FBFCFC;
     --topbar-adaptive-hover-filter: none;
     --canvas-derived-mix: 100%;
     --canvas-derived-filter: none;
@@ -316,27 +323,32 @@
     --masthead-icon-shadow: none;
 }
 
-/* Full-round plump clay icons across the entire interface (0 TSX changes). */
+/* Rounded strokes stay distinct on both ceramic surfaces. */
 @media (forced-colors: none) {
+    /* The high-contrast outline needs the full inset; keep its marker at the edge. */
+    [data-visual-style="pebble"]:not([data-contrast="more"]) {
+        --window-sidebar-active-bar-inset: max(5px, 50% - 7px);
+        --window-sidebar-active-bar-offset: 4px;
+    }
     [data-visual-style="pebble"]:not([data-contrast="more"]) svg.lucide {
         stroke-width: 2;
         stroke-linecap: round;
         stroke-linejoin: round;
     }
-    /* Keep pebble warm/hearth surface-solid, muted inks, and tactile recessed hover on topbar capsules over image wallpapers. */
+    /* Keep the solid topbar controls independent of the photo beneath them. */
     :root:not([data-theme="dark"])[data-visual-style="pebble"]:not([data-contrast="more"]) .topbar[data-ink-polarity] {
-        --surface-solid: #FAF7F1;
-        --foreground: #231F1D;
-        --muted: #5A544E;
-        --ink-faint: #777068;
+        --surface-solid: #FBFCFC;
+        --foreground: #21262A;
+        --muted: #515A60;
+        --ink-faint: #5F686E;
         --topbar-adaptive-hover-bg: var(--surface-soft);
         --topbar-adaptive-hover-shadow: var(--pebble-shadow-recessed);
     }
     :root[data-theme="dark"][data-visual-style="pebble"]:not([data-contrast="more"]) .topbar[data-ink-polarity] {
-        --surface-solid: #22201D;
-        --foreground: #F2ECE2;
-        --muted: #B1A99E;
-        --ink-faint: #898176;
+        --surface-solid: #24272A;
+        --foreground: #F0F2F3;
+        --muted: #B4BCC2;
+        --ink-faint: #9BA4AB;
         --topbar-adaptive-hover-bg: var(--surface-soft);
         --topbar-adaptive-hover-shadow: var(--pebble-shadow-recessed);
     }
@@ -345,18 +357,28 @@
 /* 6 mineral glazed accents (WCAG AA >= 4.75:1, APCA |Lc| >= 62.1, rose vs danger OKLab >= 0.0846). */
 [data-visual-style="pebble"][data-accent="orange"],
 [data-visual-style="pebble"] [data-accent="orange"] {
-    --accent: light-dark(#A44318, #F2A072);
-    --accent-hover: light-dark(#8B3611, #F7B28B);
-    --accent-active: light-dark(#732B0C, #FBC4A4);
-    --accent-foreground: light-dark(#FDFBF7, #171513);
-    --masthead-accent-text: light-dark(#843310, #F7B58F);
+    --accent: light-dark(#A64800, #FFA660);
+    --accent-hover: light-dark(#923F00, #FFBA80);
+    --accent-active: light-dark(#793500, #FFCEA4);
+    --accent-foreground: light-dark(#FEFEFE, #131517);
+    --masthead-accent-text: light-dark(#7B3600, #FFBB81);
+    /* Apricot works under dark glyphs, not as text or as a selection mark on white. */
+    --pebble-key-bg: light-dark(#FFAA5A, var(--accent));
+    --pebble-key-hover: light-dark(#FFBA76, var(--accent-hover));
+    --pebble-key-active: light-dark(#FFA24D, var(--accent-active));
+    --pebble-key-ink: #131517;
+    --dock-active-bg: light-dark(#B45100, var(--accent));
+    --dock-active-bg-hover: light-dark(var(--accent), var(--accent-hover));
+}
+[data-visual-style="pebble"][data-accent="orange"]:not([data-contrast="more"]) {
+    --accent-soft-mix: 7%;
 }
 [data-visual-style="pebble"][data-accent="teal"],
 [data-visual-style="pebble"] [data-accent="teal"] {
     --accent: light-dark(#166B60, #63CEBE);
     --accent-hover: light-dark(#10584F, #7ED9CB);
     --accent-active: light-dark(#0B463F, #9AE3D8);
-    --accent-foreground: light-dark(#FDFBF7, #171513);
+    --accent-foreground: light-dark(#FEFEFE, #131517);
     --masthead-accent-text: light-dark(#0E5249, #82DDD0);
 }
 [data-visual-style="pebble"][data-accent="blue"],
@@ -364,7 +386,7 @@
     --accent: light-dark(#2C589E, #8AB7F2);
     --accent-hover: light-dark(#224885, #A3C7F6);
     --accent-active: light-dark(#1A396B, #BBD7F9);
-    --accent-foreground: light-dark(#FDFBF7, #171513);
+    --accent-foreground: light-dark(#FEFEFE, #131517);
     --masthead-accent-text: light-dark(#20447D, #A5C9F6);
 }
 [data-visual-style="pebble"][data-accent="violet"],
@@ -372,24 +394,24 @@
     --accent: light-dark(#6843A3, #C2AAF4);
     --accent-hover: light-dark(#56358B, #D1BDF8);
     --accent-active: light-dark(#452973, #DFD0FB);
-    --accent-foreground: light-dark(#FDFBF7, #171513);
+    --accent-foreground: light-dark(#FEFEFE, #131517);
     --masthead-accent-text: light-dark(#523285, #D2BFF8);
 }
 [data-visual-style="pebble"][data-accent="rose"],
 [data-visual-style="pebble"] [data-accent="rose"] {
-    --accent: light-dark(#A3295C, #F697C0);
+    --accent: light-dark(#A3295D, #F697C0);
     --accent-hover: light-dark(#88204C, #F9ADCE);
     --accent-active: light-dark(#6E183C, #FCC3DC);
-    --accent-foreground: light-dark(#FDFBF7, #171513);
+    --accent-foreground: light-dark(#FEFEFE, #131517);
     --masthead-accent-text: light-dark(#801D47, #F9B0D0);
 }
 [data-visual-style="pebble"][data-accent="mono"],
 [data-visual-style="pebble"] [data-accent="mono"] {
-    --accent: light-dark(#2B2724, #EAE4DA);
-    --accent-hover: light-dark(#1D1A18, #F3EFE8);
-    --accent-active: light-dark(#110F0E, #FCF9F4);
-    --accent-foreground: light-dark(#FDFBF7, #171513);
-    --masthead-accent-text: light-dark(#1D1A18, #F3EFE8);
+    --accent: light-dark(#292C2D, #E8EBEB);
+    --accent-hover: light-dark(#1B1E1F, #F3F5F6);
+    --accent-active: light-dark(#101212, #FCFCFB);
+    --accent-foreground: light-dark(#FEFEFE, #131517);
+    --masthead-accent-text: light-dark(#1B1E1F, #F3F5F6);
 }
 
 /* Layer C: Pebble + High Contrast — retain pebble geometry & editorial serif font with pure B/W AAA contrast and zero 3D shadows. */
@@ -444,7 +466,6 @@
     --pebble-control-rim: var(--border-control);
     --pebble-surface-sheen: none;
     --pebble-glaze-overlay: none;
-    --pebble-selected-ring: var(--ring);
     --pebble-titlebar-highlight: none;
     --pebble-shadow-card: none;
     --pebble-shadow-raised-sm: none;
@@ -543,6 +564,6 @@
         --motion-base: 140ms;
         --motion-panel: 160ms;
         --pebble-ease-spring: linear;
-        --pebble-motion-press: 80ms;
+        --pebble-motion-press: 0ms;
     }
 }

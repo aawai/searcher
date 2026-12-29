@@ -132,7 +132,7 @@
             &.is-failed { color: var(--danger); flex-shrink: 0; }
         }
     }
-    /* Pebble (柔光鹅卵石): plush 28px clay panel, recessed search well, bouncy pill highlight */
+    /* Match the search tray: selection and keyboard focus are independent. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .command-palette-backdrop {
             background: var(--surface-scrim);
@@ -145,14 +145,29 @@
             border: 0;
             box-shadow: var(--pebble-shadow-raised-lg);
         }
-        .command-palette-option {
-            border-radius: 16px;
+        .command-palette-panel:not(:has([data-highlighted][data-selection-source="keyboard"])) .command-palette-header:has(input:focus-visible) {
+            outline: 2px solid var(--ring);
+            outline-offset: -2px;
+            border-radius: 24px 24px 0 0;
         }
-        .command-palette-option[data-highlighted][data-selection-source="keyboard"] {
-            background: var(--surface-soft);
-            box-shadow: var(--pebble-shadow-recessed);
-            &::before {
-                display: none;
+        .command-palette-calc-value {
+            overflow-wrap: anywhere;
+            @media (width > 480px) { font-family: var(--font-sans); }
+        }
+        .command-palette-option {
+            border-radius: var(--shape-suggestions-inner-radius);
+            transition: none;
+            &[data-highlighted][data-selection-source="keyboard"] {
+                background: var(--accent-soft);
+                outline: 2px solid var(--ring);
+                outline-offset: -2px;
+                &::before {
+                    inset-inline-start: 5px;
+                    inset-block: 0;
+                    margin-block: auto;
+                    width: 3px;
+                    height: 14px;
+                }
             }
         }
     }

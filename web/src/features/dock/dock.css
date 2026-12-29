@@ -405,71 +405,48 @@
             }
         }
     }
-    /* Pebble 2.0 (Honed Stone & Ceramic): honed pill dock with glazed accent active pill and tactile press travel. */
+    /* The active key is the position cue; only background windows need a separate mark. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
-        .dock-bar {
-            background-color: var(--surface-solid);
-            background-image: var(--pebble-surface-sheen);
+        :is(.dock-bar, .dock-ball) {
+            background: var(--pebble-surface-sheen), var(--surface-solid);
             border: 0;
             border-radius: var(--radius-pill);
-            box-shadow: var(--pebble-shadow-raised-lg);
-            -webkit-backdrop-filter: none;
-            backdrop-filter: none;
-        }
-        .dock-ball {
-            background-color: var(--surface-solid);
-            background-image: var(--pebble-surface-sheen);
-            border: 0;
-            border-radius: var(--radius-pill);
-            box-shadow: var(--pebble-shadow-raised-lg);
-            -webkit-backdrop-filter: none;
-            backdrop-filter: none;
-        }
-        .app-shell[data-home][data-wallpaper-image="true"] :is(.dock-bar, .dock-ball) {
             box-shadow: var(--pebble-island-contact-shadow);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
         }
         .dock-item {
             border-radius: var(--radius-pill);
             transition: color var(--motion-fast) var(--ease-standard),
                 background-color var(--motion-fast) var(--ease-standard),
-                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
-                transform var(--pebble-motion-press) var(--pebble-ease-spring);
-            &:hover {
-                background-color: var(--surface-soft);
-                box-shadow: var(--pebble-shadow-recessed);
+                box-shadow var(--motion-base) var(--pebble-ease-spring);
+            &:focus-visible {
+                /* Leave a solid gap between the active fill and the keyboard ring. */
+                outline: 2px solid var(--pebble-tray-focus);
+                outline-offset: -1px;
+                box-shadow: inset 0 0 0 3px var(--surface-solid);
+                transition-property: color, background-color;
             }
-            &:hover > :is(svg, .dock-glyph) {
-                transform: scale(1.06);
+            &[data-active="true"] {
+                background-image: var(--pebble-glaze-overlay);
+                &::after { display: none; }
             }
-            &:active {
-                transform: translateY(1px) scale(0.95);
-                box-shadow: var(--pebble-shadow-pressed);
-            }
-            @media (prefers-reduced-motion: reduce) {
-                &:hover > :is(svg, .dock-glyph),
-                &:active {
-                    transform: none;
-                }
+            @media (hover: hover) {
+                &:hover { background-color: var(--surface-highlight); }
+                &[data-active="true"]:hover { background-color: var(--dock-active-bg-hover); }
             }
         }
-        .dock-item[data-active="true"] {
-            background-color: var(--dock-active-bg);
-            background-image: var(--pebble-glaze-overlay);
-            color: var(--dock-active-ink);
-            box-shadow: var(--dock-active-shadow);
-            &::after {
-                opacity: 0;
-            }
-        }
-        .dock-item[data-active="true"]:hover {
-            background-color: var(--dock-active-bg-hover);
-            box-shadow: var(--dock-active-shadow);
-        }
-        .dock-item[data-active="true"]:active {
-            transform: translateY(1px) scale(0.95);
+        :is(.dock-item, .dock-ball):active {
+            transform: none;
+            background-image: none;
             box-shadow: var(--pebble-shadow-pressed);
-            @media (prefers-reduced-motion: reduce) {
+            transition-duration: var(--pebble-motion-press);
+            & > :is(svg, .dock-glyph) {
                 transform: none;
+                @media (prefers-reduced-motion: no-preference) {
+                    transform: translateY(1px);
+                    transition-duration: var(--pebble-motion-press);
+                }
             }
         }
     }

@@ -153,8 +153,8 @@
         &::before {
             content: "";
             position: absolute;
-            inset-inline-start: 0;
-            inset-block: 5px;
+            inset-inline-start: var(--window-sidebar-active-bar-offset);
+            inset-block: var(--window-sidebar-active-bar-inset);
             width: 3px;
             border-radius: var(--radius-pill);
             background: var(--window-sidebar-active-bar);
@@ -219,6 +219,10 @@
         grid-auto-flow: row;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         grid-auto-rows: 1fr;
+        /* A two-row tray needs the radius of one key plus its inset. */
+        [data-visual-style="pebble"]:not([data-contrast="more"]) & {
+            border-radius: var(--multiline-radius);
+        }
         @media (pointer: coarse) {
             row-gap: calc(var(--space-3) + var(--space-half));
         }
@@ -875,7 +879,7 @@
             height: 11px;
             border-radius: 6px;
             background: var(--preset-secondary);
-            box-shadow: inset 0 1px 0 rgb(255 253 249 / 0.32), 0 2px 4px rgb(35 28 22 / 0.24);
+            box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.32), 0 2px 4px rgb(24 33 37 / 0.24);
             &::after {
                 inset: 3px 3px 3px auto;
                 box-shadow: 0 0 0 1px color-mix(in oklab, var(--preview-ink) 12%, transparent);
@@ -1010,7 +1014,7 @@
             }
         }
     }
-    /* Pebble 3.0 (Honed Ceramic & Hearth Basalt): concentric radii (26→20→18→14px), flat quiet group cards, unified recessed active presets & tab-icon cards. */
+    /* One quiet container per group, with independent selection and keyboard outlines. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
         .settings-panel .settings-card.card {
             background-color: var(--surface);
@@ -1023,55 +1027,32 @@
             font-family: var(--font-pebble-display);
             font-weight: 600;
         }
-        .settings-preset-card {
-            border-radius: 14px;
-            border: 0;
-            background-color: var(--surface-l3);
-            background-image: none;
-            box-shadow: var(--pebble-shadow-card);
-            transition: box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
-                background-color var(--motion-fast) var(--ease-standard),
-                transform var(--pebble-motion-press) var(--pebble-ease-spring);
-            & .settings-preset-swatch {
-                transition: transform var(--pebble-motion-press) var(--pebble-ease-spring);
-            }
-            @media (hover: hover) {
-                &:hover:not(:disabled):not([aria-pressed="true"]) {
-                    background-color: var(--surface-l3);
-                    transform: translateY(-1px);
-                    box-shadow: var(--pebble-shadow-raised-md);
-                }
-            }
-            &:active:not(:disabled):not([aria-pressed="true"]) {
-                transform: translateY(1px) scale(0.98);
-                box-shadow: var(--pebble-shadow-pressed);
-            }
-            &[aria-pressed="true"] {
-                background-color: var(--surface-soft);
-                background-image: none;
-                box-shadow: var(--pebble-shadow-recessed), inset 0 0 0 1.5px var(--pebble-selected-ring);
-                & .settings-preset-swatch {
-                    transform: translateY(-1px) scale(1.03);
-                }
-            }
-            @media (prefers-reduced-motion: reduce) {
-                &:is(:hover, :active):not(:disabled),
-                &[aria-pressed="true"] .settings-preset-swatch {
-                    transform: none;
-                }
-            }
+        .settings-nav-item[aria-current="page"]:focus-visible {
+            outline-offset: -2px;
         }
-        .settings-tab-icon-card {
+        .settings-preset-card { border-radius: 14px; }
+        :is(.settings-preset-card, .settings-tab-icon-card) {
             border: 0;
-            background-color: var(--surface-l3);
-            box-shadow: var(--pebble-shadow-card);
-            &:hover {
-                background-color: var(--surface-l3);
-                box-shadow: var(--pebble-shadow-raised-sm);
+            background: var(--surface-l3);
+            box-shadow: inset 0 0 0 1px var(--border);
+            transition: box-shadow var(--motion-base) var(--pebble-ease-spring),
+                background-color var(--motion-fast) var(--ease-standard);
+            @media (hover: hover) {
+                &:hover:not(:disabled, [aria-pressed="true"], [data-checked]) {
+                    background-color: var(--surface-highlight);
+                }
             }
-            &[data-checked] {
-                background-color: var(--surface-soft);
-                box-shadow: var(--pebble-shadow-recessed), inset 0 0 0 1.5px var(--pebble-selected-ring);
+            &:is([aria-pressed="true"], [data-checked]) {
+                background-color: var(--accent-soft);
+                box-shadow: inset 0 0 0 1.5px var(--accent);
+            }
+            &:active:not(:disabled, [aria-pressed="true"], [data-checked]) {
+                box-shadow: var(--pebble-shadow-pressed);
+                transition-duration: var(--pebble-motion-press);
+            }
+            &:focus-visible {
+                outline: 2px solid var(--foreground);
+                outline-offset: 2px;
             }
         }
     }

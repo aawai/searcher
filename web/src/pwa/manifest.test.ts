@@ -235,18 +235,13 @@ test("theme-color: lookup table matches tokens.css, collapses to single media-le
 
         // Four-quadrant visual styles map to exact page backgrounds with zero getComputedStyle calls
         delete root.dataset.contrast;
-        for (
-            const [style, expectedLight, expectedDark] of [
-                ["vivid", "#F5F5F3", "#0E0F13"],
-                ["pebble", "#EFECE6", "#181614"],
-                ["retro", "#F1F2F4", "#07080A"],
-            ] as const
-        ) {
+        for (const style of ["vivid", "pebble", "retro"] as const) {
+            const { light, dark } = VISUAL_STYLE_BACKGROUND_COLORS[style];
             root.dataset.visualStyle = style;
             syncThemeColor(root, { scheme: "light", highContrast: false });
-            assertEquals(readMetas().map((m) => m.content), [expectedLight]);
+            assertEquals(readMetas().map((m) => m.content), [light]);
             syncThemeColor(root, { scheme: "dark", highContrast: false });
-            assertEquals(readMetas().map((m) => m.content), [expectedDark]);
+            assertEquals(readMetas().map((m) => m.content), [dark]);
             syncThemeColor(root, { scheme: "light", highContrast: true });
             assertEquals(readMetas().map((m) => m.content), ["#FFFFFF"]);
             syncThemeColor(root, { scheme: "dark", highContrast: true });

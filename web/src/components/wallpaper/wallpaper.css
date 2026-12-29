@@ -460,7 +460,7 @@
             }
         }
     }
-    /* Pebble 3.0 (Honed Ceramic & Hearth Basalt): full-bleed zero-blur warm diffuse optics, 6% matte grain, crisp light/dark balance. */
+    /* Broad upper-left daylight belongs only to the canvas, never to photos or their previews. */
     [data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-surface {
         background: var(--background);
     }
@@ -478,14 +478,14 @@
             pointer-events: none;
             background:
                 radial-gradient(
-                    ellipse 76% 52% at 80% 4%,
-                    rgb(255 251 242 / 0.78),
-                    transparent 66%
+                    ellipse 88% 68% at 20% 3%,
+                    rgb(255 255 254 / 0.78),
+                    transparent 71%
                 ),
                 radial-gradient(
-                    ellipse 72% 54% at 14% 96%,
-                    rgb(228 218 202 / 0.36),
-                    transparent 68%
+                    ellipse 72% 66% at 87% 98%,
+                    rgb(207 219 222 / 0.38),
+                    transparent 70%
                 );
         }
     }
@@ -498,14 +498,14 @@
         &::before {
             background:
                 radial-gradient(
-                    ellipse 74% 52% at 80% 4%,
-                    rgb(238 190 144 / 0.055),
-                    transparent 66%
+                    ellipse 84% 65% at 20% 3%,
+                    rgb(222 233 242 / 0.057),
+                    transparent 70%
                 ),
                 radial-gradient(
-                    ellipse 72% 52% at 14% 96%,
-                    rgb(210 175 140 / 0.028),
-                    transparent 68%
+                    ellipse 72% 60% at 86% 98%,
+                    rgb(174 193 208 / 0.028),
+                    transparent 69%
                 );
         }
     }
@@ -530,8 +530,8 @@
             z-index: var(--elevation-local-1);
             pointer-events: none;
             background:
-                linear-gradient(rgb(250 245 236 / 0.05), rgb(250 245 236 / 0.05)),
-                radial-gradient(ellipse 90% 84% at 54% 46%, transparent 58%, rgb(35 28 22 / 0.07) 100%);
+                linear-gradient(rgb(248 249 248 / 0.05), rgb(248 249 248 / 0.05)),
+                radial-gradient(ellipse 90% 84% at 54% 46%, transparent 58%, rgb(24 33 37 / 0.07) 100%);
         }
         & .wallpaper-surface__grain {
             mix-blend-mode: multiply;
@@ -551,15 +551,15 @@
         &::before {
             background: radial-gradient(
                 ellipse 86% 78% at 54% 46%,
-                rgb(24 22 20 / 0.14) 0%,
-                rgb(18 16 14 / 0.56) 100%
+                rgb(19 21 23 / 0.14) 0%,
+                rgb(15 17 19 / 0.56) 100%
             );
         }
         &[data-backdrop-polarity="light"]::before {
             background: radial-gradient(
                 ellipse 84% 76% at 54% 46%,
-                rgb(24 22 20 / 0.26) 0%,
-                rgb(16 14 12 / 0.68) 100%
+                rgb(19 21 23 / 0.26) 0%,
+                rgb(13 15 17 / 0.68) 100%
             );
         }
         & .wallpaper-surface__grain {
@@ -581,7 +581,7 @@
             filter: brightness(0.46) contrast(1.12) saturate(0.90);
         }
     }
-    /* WYSIWYG warm diffuse preview in Settings (keeps composition dialog sharp 1:1 for focal dragging). */
+    /* WYSIWYG diffuse preview in Settings (keeps composition dialog sharp 1:1 for focal dragging). */
     [data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-stage .wallpaper-surface--embedded[data-wallpaper-mode="image"] {
         & .wallpaper-surface__image {
             filter: saturate(0.94) contrast(0.98) brightness(1.01);
@@ -595,8 +595,8 @@
             z-index: var(--elevation-local-1);
             pointer-events: none;
             background:
-                linear-gradient(rgb(250 245 236 / 0.05), rgb(250 245 236 / 0.05)),
-                radial-gradient(ellipse 90% 84% at 54% 46%, transparent 58%, rgb(35 28 22 / 0.07) 100%);
+                linear-gradient(rgb(248 249 248 / 0.05), rgb(248 249 248 / 0.05)),
+                radial-gradient(ellipse 90% 84% at 54% 46%, transparent 58%, rgb(24 33 37 / 0.07) 100%);
         }
     }
     [data-theme="dark"][data-visual-style="pebble"]:not([data-contrast="more"]) .wallpaper-stage:not([data-theme="light"]) .wallpaper-surface--embedded[data-wallpaper-mode="image"],
@@ -610,15 +610,15 @@
         &::before {
             background: radial-gradient(
                 ellipse 86% 78% at 54% 46%,
-                rgb(24 22 20 / 0.14) 0%,
-                rgb(18 16 14 / 0.56) 100%
+                rgb(19 21 23 / 0.14) 0%,
+                rgb(15 17 19 / 0.56) 100%
             );
         }
         &[data-backdrop-polarity="light"]::before {
             background: radial-gradient(
                 ellipse 84% 76% at 54% 46%,
-                rgb(24 22 20 / 0.26) 0%,
-                rgb(16 14 12 / 0.68) 100%
+                rgb(19 21 23 / 0.26) 0%,
+                rgb(13 15 17 / 0.68) 100%
             );
         }
     }

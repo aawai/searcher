@@ -1046,3 +1046,12 @@
 ## [2026-12-28T09:24:51.765Z] observe
 - slug: "obs-2026-12-28-旁路由-openclash-代理-ipv6-流量所需配置与前提", title: "旁路由 OpenClash 代理 IPv6 流量所需配置与前提", relevance: "high"
 
+## [2026-12-29T03:46:41.142Z] observe
+- slug: "obs-2026-12-29-注册夹具需要同步初始-preferences-行", title: "注册夹具需要同步初始 preferences 行", relevance: "high"
+
+## [2026-12-29T03:54:03.875Z] observe
+- slug: "obs-2026-12-29-vitest-文件去重-视觉分片与资源报告", title: "Vitest 文件去重、视觉分片与资源报告", relevance: "high"
+
+## [2026-12-29T09:22:26.105Z] observe
+- slug: "obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案", title: "柔光鹅卵石 4.0 防退化审核版方案", relevance: "high"
+

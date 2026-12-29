@@ -2,6 +2,7 @@ import {
     assertNoHorizontalOverflow,
     settlePresentation,
 } from "./helpers/browser.ts";
+import { checkDockFocus } from "./helpers/rendered-contrast.ts";
 import { assertTouchSlot } from "./helpers/touch-target.ts";
 import { runE2eStep } from "./helpers/step.ts";
 import { test } from "vitest";
@@ -520,6 +521,69 @@ test("settings: drag across the navigation boundary and restore the selected sty
                 node.matches(':focus-visible[aria-selected="true"]'),
             ),
     );
+});
+
+test("pebble: keyboard focus stays distinct from the current Dock app in both directions", async () => {
+    await using harness = await openE2eHarness();
+    await using s = await openAuthenticatedPage(harness, {
+        username: "dock_ring",
+        contextOptions: { ...DESKTOP_1280, reducedMotion: "reduce" },
+    });
+    const { page, context } = s;
+    const { origin } = harness;
+    const home = dockItem(page, "home");
+    for (const [theme, accent] of [["light", "orange"], ["dark", "rose"]]) {
+        const prefs = await context.request.patch(`${origin}/api/preferences`, {
+            headers: { Origin: origin },
+            data: { visualStyle: "pebble", theme, accent },
+        });
+        assert(prefs.ok());
+        await page.goto(origin);
+        await page.locator(`html[data-visual-style="pebble"][data-theme="${theme}"][data-accent="${accent}"]`).waitFor();
+        await home.focus();
+        await checkDockFocus(dockItem(page, "apps"), "Tab");
+        await checkDockFocus(home, "Shift+Tab");
+        assertEquals(await home.getAttribute("data-active"), "true");
+    }
+});
+
+test("pebble: reduced motion keeps the launcher key still on hover and press", async () => {
+    await using harness = await openE2eHarness();
+    const { origin } = harness;
+    let appId = "";
+    await using s = await openAuthenticatedPage(harness, {
+        username: "launcher_motion",
+        contextOptions: { ...DESKTOP_1280, reducedMotion: "reduce" },
+        beforeGoto: async ({ context }) => {
+            const prefs = await context.request.patch(origin + "/api/preferences", {
+                headers: { Origin: origin },
+                data: { visualStyle: "pebble" },
+            });
+            assert(prefs.ok());
+            const app = await createWebApp(context, origin, {
+                name: "静止图标",
+                url: "https://launcher.test/",
+            });
+            appId = app.id;
+        },
+    });
+    const { page } = s;
+    await dockItem(page, "apps").click();
+    const tile = page.locator(`[data-library-apps] [data-app-id="${appId}"]`);
+    const glyph = tile.locator(".webapp-glyph");
+    await settlePresentation(page, tile);
+    const rest = await glyph.boundingBox();
+    assert(rest);
+    await tile.hover();
+    await settlePresentation(page, tile);
+    assert(await tile.evaluate((el) => el.matches(":hover")));
+    assertEquals(await glyph.boundingBox(), rest);
+    await page.mouse.down();
+    await settlePresentation(page, tile);
+    assert(await tile.evaluate((el) => el.matches(":active")));
+    assertEquals(await glyph.boundingBox(), rest);
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
 });
 
 test("workspace dock layout and touch contracts", async () => {

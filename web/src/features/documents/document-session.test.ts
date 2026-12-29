@@ -576,7 +576,7 @@ test("Consumer data-loss guard: save() never returns true on conflict or error",
     const { session } = createHarness({
         onPatch: () =>
             networkFail
-                ? Promise.reject(new Error("Network down"))
+                ? Promise.reject(new TypeError("Failed to fetch"))
                 : makeDocumentDto({ version: 2 }),
     });
 
@@ -585,6 +585,7 @@ test("Consumer data-loss guard: save() never returns true on conflict or error",
 
     assertEquals(await session.save("autosave"), false);
     assertEquals(session.getSnapshot().saveStatus, "error");
+    assertEquals(session.getSnapshot().error, "保存文档失败");
     assertEquals(await session.save("autosave"), false);
 
     networkFail = false;

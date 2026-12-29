@@ -239,8 +239,8 @@
 :is([data-slot="button"].documents-entry[aria-pressed="true"], .documents-tree-row[data-current])::before {
     content: "";
     position: absolute;
-    inset-inline-start: 0;
-    inset-block: 5px;
+    inset-inline-start: var(--window-sidebar-active-bar-offset);
+    inset-block: var(--window-sidebar-active-bar-inset);
     width: 3px;
     border-radius: var(--radius-pill);
     background: var(--window-sidebar-active-bar);
