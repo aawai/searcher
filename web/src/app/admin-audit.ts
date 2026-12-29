@@ -1,19 +1,21 @@
 import {
     AUDIT_ACTIONS,
+    AUDIT_CATEGORIES,
+    AUDIT_CATEGORY_PREFIXES,
     type AuditAction,
+    type AuditCategory as AuditCategoryBase,
     isThemeId,
 } from "@shared/contracts.ts";
 import { SEARCH_ENGINES } from "@shared/engines.ts";
 import { THEME_LABELS } from "../design-system/theme.ts";
+import { DOCUMENT_LOCK_POLICY_OPTIONS } from "../features/documents/document-lock-api.ts";
 
 type AuditActionGroup = "用户" | "系统" | "AI";
-export type AuditCategory = "" | "user" | "system" | "ai";
-export type AuditCategoryKind = "user" | "system" | "ai" | "other";
-type AuditCategoryBase = Exclude<AuditCategory, "">;
+export type AuditCategory = AuditCategoryBase | "";
+export type AuditCategoryKind = AuditCategoryBase | "other";
 
 interface AuditActionMeta {
     label: string;
-    category: AuditCategoryBase;
     /** Overwrites or removes data that cannot be recovered from the log. */
     danger?: true;
 }
@@ -26,42 +28,26 @@ const CATEGORY_TO_GROUP: Readonly<Record<AuditCategoryBase, AuditActionGroup>> =
     };
 
 const AUDIT_ACTION_META: Record<AuditAction, AuditActionMeta> = {
-    "admin.user.create": { label: "创建用户", category: "user" },
-    "admin.user.disable": { label: "禁用用户", category: "user" },
-    "admin.user.enable": { label: "启用用户", category: "user" },
-    "admin.user.reset_password": { label: "重置密码", category: "user" },
-    "admin.user.delete": { label: "删除用户", category: "user", danger: true },
-    "admin.system.settings_update": {
-        label: "修改系统设置",
-        category: "system",
-    },
-    "admin.system.config_export": { label: "导出配置", category: "system" },
-    "admin.system.config_import": {
-        label: "导入配置",
-        category: "system",
-        danger: true,
-    },
-    "admin.backup.create": { label: "创建备份", category: "system" },
-    "admin.backup.restore": {
-        label: "还原备份",
-        category: "system",
-        danger: true,
-    },
-    "ai.provider.create": { label: "添加 AI 服务商", category: "ai" },
-    "ai.provider.update": { label: "修改 AI 服务商", category: "ai" },
-    "ai.provider.delete": {
-        label: "删除 AI 服务商",
-        category: "ai",
-        danger: true,
-    },
-    "ai.provider.refresh": { label: "刷新模型列表", category: "ai" },
-    "ai.model.update": { label: "修改模型", category: "ai" },
-    "ai.web_search.update": { label: "修改联网搜索", category: "ai" },
-    "ai.web_search.delete": {
-        label: "清除联网搜索",
-        category: "ai",
-        danger: true,
-    },
+    "admin.user.create": { label: "创建用户" },
+    "admin.user.disable": { label: "禁用用户" },
+    "admin.user.enable": { label: "启用用户" },
+    "admin.user.reset_password": { label: "重置密码" },
+    "admin.user.delete": { label: "删除用户", danger: true },
+    "document.lock.setup": { label: "设置私密文档密码" },
+    "document.lock.password_change": { label: "修改私密文档密码" },
+    "document.lock.password_reset": { label: "重置私密文档密码" },
+    "admin.system.settings_update": { label: "修改系统设置" },
+    "admin.system.config_export": { label: "导出配置" },
+    "admin.system.config_import": { label: "导入配置", danger: true },
+    "admin.backup.create": { label: "创建备份" },
+    "admin.backup.restore": { label: "还原备份", danger: true },
+    "ai.provider.create": { label: "添加 AI 服务商" },
+    "ai.provider.update": { label: "修改 AI 服务商" },
+    "ai.provider.delete": { label: "删除 AI 服务商", danger: true },
+    "ai.provider.refresh": { label: "刷新模型列表" },
+    "ai.model.update": { label: "修改模型" },
+    "ai.web_search.update": { label: "修改联网搜索" },
+    "ai.web_search.delete": { label: "清除联网搜索", danger: true },
 };
 
 function isAuditAction(action: string): action is AuditAction {
@@ -72,10 +58,10 @@ function isAuditAction(action: string): action is AuditAction {
 export const AUDIT_ACTION_GROUPS: readonly {
     group: AuditActionGroup;
     actions: readonly { value: AuditAction; label: string }[];
-}[] = (["user", "system", "ai"] as const).map((category) => ({
+}[] = AUDIT_CATEGORIES.map((category) => ({
     group: CATEGORY_TO_GROUP[category],
     actions: AUDIT_ACTIONS
-        .filter((action) => AUDIT_ACTION_META[action].category === category)
+        .filter((action) => describeAuditCategory(action) === category)
         .map((action) => ({
             value: action,
             label: AUDIT_ACTION_META[action].label,
@@ -88,15 +74,11 @@ export function parseAuditActionFilter(value: string): AuditAction | "" {
 
 /** Maps an audit action to its top-level category for filtering and visual grouping. */
 export function describeAuditCategory(action: string): AuditCategoryKind {
-    if (isAuditAction(action)) return AUDIT_ACTION_META[action].category;
-    if (action.startsWith("admin.user.")) return "user";
-    if (
-        action.startsWith("admin.system.") ||
-        action.startsWith("admin.backup.")
-    ) {
-        return "system";
+    for (const category of AUDIT_CATEGORIES) {
+        if (AUDIT_CATEGORY_PREFIXES[category].some((p) => action.startsWith(p))) {
+            return category;
+        }
     }
-    if (action.startsWith("ai.")) return "ai";
     return "other";
 }
 
@@ -130,6 +112,7 @@ const TARGET_TYPE_LABELS: Readonly<Record<string, string>> = {
     user: "用户",
     system: "系统",
     ai_provider: "AI 服务商",
+    user_document_lock: "私密文档锁",
 };
 
 /**
@@ -175,6 +158,12 @@ const METADATA_FIELDS: Readonly<
     Record<string, { label: string; format?: (value: unknown) => string }>
 > = {
     displayName: { label: "显示名称" },
+    autoLockPolicy: {
+        label: "自动锁定",
+        format: (value) =>
+            DOCUMENT_LOCK_POLICY_OPTIONS.find((p) => p.value === value)?.label ??
+                String(value),
+    },
     forcedChange: { label: "待改密", format: yesNo },
     softDelete: { label: "保留恢复期", format: yesNo },
     auditRetentionDays: { label: "审计保留", format: withUnit("天") },

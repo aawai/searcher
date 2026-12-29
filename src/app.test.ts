@@ -1,4 +1,4 @@
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, symlink, utimes, writeFile } from "node:fs/promises";
 import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
@@ -722,6 +722,8 @@ test("PWA files: ETag and 304 Not Modified negotiation for unversioned static fi
         await prevRes.text();
         const updatedSw = "self.addEventListener('fetch', () => { return; });";
         await writeFile(swFile, updatedSw, "utf8");
+        const timestamp = new Date("2026-01-01T00:00:00Z");
+        await utimes(swFile, timestamp, timestamp);
         const refreshed = await app.request("/sw.js", {
             headers: { "if-none-match": prevEtag },
         });
@@ -729,5 +731,17 @@ test("PWA files: ETag and 304 Not Modified negotiation for unversioned static fi
         assertEquals(await refreshed.text(), updatedSw);
         const nextEtag = refreshed.headers.get("etag") ?? "";
         assertEquals(nextEtag !== prevEtag, true);
+
+        // A deployment may preserve both byte length and modification time.
+        const replacement = updatedSw.replace("fetch", "click");
+        await writeFile(`${swFile}.new`, replacement);
+        await utimes(`${swFile}.new`, timestamp, timestamp);
+        await rename(`${swFile}.new`, swFile);
+        const deployed = await app.request("/sw.js", {
+            headers: { "if-none-match": nextEtag },
+        });
+        assertEquals(deployed.status, 200);
+        assertEquals(await deployed.text(), replacement);
+        assertEquals(deployed.headers.get("etag") !== nextEtag, true);
     });
 });

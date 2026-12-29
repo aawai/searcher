@@ -1,4 +1,4 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { startHttpServer } from "@internal/fs/runtime.ts";
 import { assertEquals, assertExists } from "@std/assert";
 import type { DatabaseStore } from "../../db/database.ts";
@@ -106,9 +106,55 @@ test("Tools: lookup_documents searches owned live documents and returns compact 
         assertEquals(result.sources, [{
             type: "document",
             documentId: owned.id,
+            version: owned.version,
+            start: 0,
+            end: owned.body.length,
             title: owned.displayTitle,
             snippet: matches[0].snippet,
         }]);
+    });
+});
+
+test("lookup_documents uses the retrieved version even when edited after search", async () => {
+    await withTwoUserStore(async (store) => {
+        const service = new DocumentsService(store);
+        const old = await service.create("u1", {
+            title: "Old plan",
+            body: "obsolete quartz details",
+        });
+        const get = DocumentsService.prototype.get;
+        const spy = vi.spyOn(DocumentsService.prototype, "get")
+            .mockImplementationOnce(async (userId, id) => {
+                await service.update(userId, id, {
+                    version: old.version,
+                    title: "Revised plan",
+                    body: "new details only",
+                });
+                return get.call(service, userId, id);
+            });
+        try {
+            const result = await executeToolCall(
+                "lookup_documents",
+                { query: "quartz" },
+                { userId: "u1", store, allowedTools: { documents: true } },
+            );
+            const latest = await service.get("u1", old.id);
+            assertEquals(latest.version, old.version + 1);
+            const [match] = result.result as LookupDocumentItem[];
+            assertEquals(match.preview, latest.body);
+            assertEquals(match.snippet, latest.snippet);
+            assertEquals(result.sources, [{
+                type: "document",
+                documentId: old.id,
+                version: latest.version,
+                start: 0,
+                end: latest.body.length,
+                title: latest.displayTitle,
+                snippet: latest.snippet,
+            }]);
+        } finally {
+            spy.mockRestore();
+        }
     });
 });
 
@@ -242,7 +288,15 @@ test("Tools: read_document paginates owned notes and enforces owner isolation an
         assertEquals(page1.hasMore, true);
         assertEquals(page1.content, "A".repeat(4_000));
         assertExists(page1Res.sources);
-        assertEquals(page1Res.sources[0].type, "document");
+        assertEquals(page1Res.sources[0], {
+            type: "document",
+            documentId: owned.id,
+            version: owned.version,
+            start: 0,
+            end: page1.nextOffset,
+            title: owned.displayTitle,
+            snippet: page1.content.slice(0, 200),
+        });
 
         const page2 = (await executeToolCall(
             "read_document",

@@ -1,8 +1,11 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { SOURCE_LIMITS } from "../../shared/ai/sources.ts";
 import { test, vi } from "vitest";
 
 const fsStubs = vi.hoisted(() => ({
-    rename: null as null | ((oldPath: string, newPath: string) => Promise<void>),
+    rename: null as
+        | null
+        | ((oldPath: string, newPath: string) => Promise<void>),
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -35,6 +38,18 @@ import {
     withTempDir,
     withTestStore,
 } from "../../testing/helpers.ts";
+import {
+    collectAiAssets,
+    holdAsset,
+    insertAsset,
+    readAiAsset,
+    releaseAsset,
+    withStagedAsset,
+} from "../ai/asset-service.ts";
+import { parseChatRequest } from "../ai/chat-request.ts";
+import { BackupValidationError } from "./backup-validator.ts";
+import { AiTaskService } from "../ai/task-service.ts";
+import { digest } from "../ai/task-state.ts";
 import { SystemService } from "./service.ts";
 import { SystemSettingsStore } from "./settings-store.ts";
 import { AuthService } from "../auth/service.ts";
@@ -360,11 +375,12 @@ test("backup restore: validates before restore and fails closed on corrupted bac
             "资源文件不存在",
         );
         const remainingUsers = await env.store.run((db) =>
-            db.select().from(users).where(eq(users.id, userId)).all()
+            db.select().from(users).where(eq(users.id, userId)).all(),
         );
-        assertEquals(remainingUsers.map((u) => u.displayName), [
-            "Restore User",
-        ]);
+        assertEquals(
+            remainingUsers.map((u) => u.displayName),
+            ["Restore User"],
+        );
         assertEquals(
             (await env.wallpaperService.getWallpaper(wallpaperId, userId))
                 ?.record.id,
@@ -404,9 +420,8 @@ test("backup smoke: roundtrip full backup and restore preserves wallpaper files 
             });
 
             const zipBytes = await env.systemService.createFullBackupZip();
-            const validation = await env.systemService.validateBackupZip(
-                zipBytes,
-            );
+            const validation =
+                await env.systemService.validateBackupZip(zipBytes);
             assertEquals(validation.valid, true);
             assertEquals(validation.manifest?.assets.wallpapersCount, 1);
 
@@ -424,9 +439,8 @@ test("backup smoke: roundtrip full backup and restore preserves wallpaper files 
                 null,
             );
 
-            const restoreResult = await env.systemService.restoreFromBackupZip(
-                zipBytes,
-            );
+            const restoreResult =
+                await env.systemService.restoreFromBackupZip(zipBytes);
             assertEquals(restoreResult.snapshotCreated, true);
             assertEquals(restoreResult.manifest.appName, "Searcher");
             assertEquals(restoreResult.warnings, []);
@@ -439,9 +453,10 @@ test("backup smoke: roundtrip full backup and restore preserves wallpaper files 
             assertEquals(restoredWallpaper?.bytes, PNG_HEADER);
 
             const restoredPrefs = await env.store.run((db) =>
-                db.select({ bg: preferences.backgroundImage })
+                db
+                    .select({ bg: preferences.backgroundImage })
                     .from(preferences)
-                    .all()
+                    .all(),
             );
             assertEquals(restoredPrefs[0]?.bg, `/api/wallpaper/${wallpaperId}`);
             assertEquals(
@@ -525,8 +540,16 @@ test("backup concurrency: concurrent backup and delete produces consistent valid
         const wp1 = await env.savePng(userId);
         const wp2 = await env.savePng(userId);
 
-        await writeFile(`${env.wallpaperDir}/${wp1}.bin.deleting`, "transient-deleting", "utf8");
-        await writeFile(`${env.wallpaperDir}/staging-upload.tmp`, "transient-upload", "utf8");
+        await writeFile(
+            `${env.wallpaperDir}/${wp1}.bin.deleting`,
+            "transient-deleting",
+            "utf8",
+        );
+        await writeFile(
+            `${env.wallpaperDir}/staging-upload.tmp`,
+            "transient-upload",
+            "utf8",
+        );
 
         const [backupZip, deleteResult] = await Promise.all([
             env.systemService.createFullBackupZip(),
@@ -536,8 +559,14 @@ test("backup concurrency: concurrent backup and delete produces consistent valid
         await env.assertValidation(backupZip, true);
 
         const paths = Object.keys(fflate.unzipSync(backupZip));
-        assertEquals(paths.some((p) => p.includes(".deleting")), false);
-        assertEquals(paths.some((p) => p.includes(".tmp")), false);
+        assertEquals(
+            paths.some((p) => p.includes(".deleting")),
+            false,
+        );
+        assertEquals(
+            paths.some((p) => p.includes(".tmp")),
+            false,
+        );
     });
 });
 
@@ -556,9 +585,11 @@ test("legacy backup: accepts old tables, preserves documents and ignores sticky 
             );
             for (const migration of migrations) {
                 legacyStore.migrate(migration.sql);
-                legacyNative.prepare(
-                    "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
-                ).run(migration.hash, migration.folderMillis);
+                legacyNative
+                    .prepare(
+                        "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
+                    )
+                    .run(migration.hash, migration.folderMillis);
             }
             legacyNative.exec(`
                 INSERT INTO users (id, username, display_name, password_hash, created_at, updated_at)
@@ -590,7 +621,9 @@ test("legacy backup: accepts old tables, preserves documents and ignores sticky 
                 assets: { wallpapersCount: 0, iconsCount: 0 },
             });
             const zip = patchZip(baseFiles, {
-                "database.sqlite": await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
+                "database.sqlite": await readFile(legacyPath).then(
+                    (b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength),
+                ),
                 "manifest.json": legacyManifest,
             });
             const validation = await env.systemService.validateBackupZip(zip);
@@ -606,7 +639,9 @@ test("legacy backup: accepts old tables, preserves documents and ignores sticky 
                 "UPDATE __drizzle_migrations SET hash='unknown-release' WHERE id=(SELECT max(id) FROM __drizzle_migrations)",
             );
             const incompatible = patchZip(baseFiles, {
-                "database.sqlite": await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
+                "database.sqlite": await readFile(legacyPath).then(
+                    (b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength),
+                ),
                 "manifest.json": legacyManifest,
             });
             await env.assertValidation(incompatible, false, /迁移版本.*不兼容/);
@@ -634,15 +669,16 @@ test("legacy backup: accepts old tables, preserves documents and ignores sticky 
             );
             await env.store.exclusiveNative((native) => {
                 assertEquals(
-                    native.prepare(
-                        "SELECT name FROM sqlite_master WHERE name IN ('notes', 'note_versions', 'note_layouts', 'notes_fts')",
-                    ).all(),
+                    native
+                        .prepare(
+                            "SELECT name FROM sqlite_master WHERE name IN ('notes', 'note_versions', 'note_layouts', 'notes_fts')",
+                        )
+                        .all(),
                     [],
                 );
-                assertEquals(
-                    native.prepare("SELECT id FROM documents").all(),
-                    [{ id: "kept" }],
-                );
+                assertEquals(native.prepare("SELECT id FROM documents").all(), [
+                    { id: "kept" },
+                ]);
                 assertEquals(
                     native.prepare("SELECT body FROM document_versions").all(),
                     [{ body: "quartz reference" }],
@@ -711,9 +747,10 @@ test("backup restore: serializes with iconService.saveIcon and invalidates icon 
             );
 
             const events: string[] = [];
-            const { rename: origRename } = await vi.importActual<
-                typeof import("node:fs/promises")
-            >("node:fs/promises");
+            const { rename: origRename } =
+                await vi.importActual<typeof import("node:fs/promises")>(
+                    "node:fs/promises",
+                );
             const restoreStarted = Promise.withResolvers<void>();
             const releaseRestore = Promise.withResolvers<void>();
             let sawIconSwap = false;
@@ -731,9 +768,8 @@ test("backup restore: serializes with iconService.saveIcon and invalidates icon 
                 return await origRename(oldPath, newPath);
             };
             try {
-                const restorePromise = systemService.restoreFromBackupZip(
-                    backupZip,
-                );
+                const restorePromise =
+                    systemService.restoreFromBackupZip(backupZip);
                 await restoreStarted.promise;
 
                 const saveIconPromise = iconService
@@ -791,9 +827,8 @@ test("backup prevalidation: validates fs-backed document assets presence, size, 
             });
 
             const zipBytes = await env.systemService.createFullBackupZip();
-            const validation = await env.systemService.validateBackupZip(
-                zipBytes,
-            );
+            const validation =
+                await env.systemService.validateBackupZip(zipBytes);
             assertEquals(validation.valid, true);
             assertEquals(validation.manifest?.assets.documentAssetsCount, 1);
 
@@ -853,9 +888,11 @@ test("backup prevalidation: legacy backup with notes table and sqlite: document_
             );
             for (const migration of migrations) {
                 legacyStore.migrate(migration.sql);
-                legacyNative.prepare(
-                    "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
-                ).run(migration.hash, migration.folderMillis);
+                legacyNative
+                    .prepare(
+                        "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
+                    )
+                    .run(migration.hash, migration.folderMillis);
             }
             legacyNative.exec(`
                 INSERT INTO users (id, username, display_name, password_hash, created_at, updated_at)
@@ -874,7 +911,9 @@ test("backup prevalidation: legacy backup with notes table and sqlite: document_
             `);
             const baseFiles = await env.backupFiles();
             const zip = patchZip(baseFiles, {
-                "database.sqlite": await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
+                "database.sqlite": await readFile(legacyPath).then(
+                    (b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength),
+                ),
                 "manifest.json": enc({
                     version: "1.0.0",
                     createdAt: 1,
@@ -913,7 +952,7 @@ test("backup export: database remains readable and writable during archive packa
             settingsStore.get = async () => {
                 // Runs inside #packageArchive, strictly after exclusiveNative has been released.
                 const existing = await env.store.read((db) =>
-                    db.select({ id: users.id }).from(users).all()
+                    db.select({ id: users.id }).from(users).all(),
                 );
                 concurrentReadCount = existing.length;
                 await insertTestUser(env.store, {
@@ -940,13 +979,22 @@ test("backup export: database remains readable and writable during archive packa
             assertEquals(validation.manifest?.counts.users, 1);
 
             const liveUsers = await env.store.read((db) =>
-                db.select({ id: users.id }).from(users).all()
+                db.select({ id: users.id }).from(users).all(),
             );
             assertEquals(liveUsers.length, 2);
         },
         { fileDb: true },
     );
 });
+
+async function restoredRef(env: BackupEnv, id: string) {
+    const [row] = await env.store.read((db) =>
+        db.select().from(aiBlobs).where(eq(aiBlobs.id, id)).all(),
+    );
+    assertMatch(row.storageRef ?? "", /^fs:[\da-f-]{36}\.bin$/);
+    assertEquals(row.storageRef === `fs:${id}.bin`, false);
+    return row.storageRef!;
+}
 
 async function seedDiskAvatarAndAiBlob(env: BackupEnv, userId: string) {
     const avatarId = crypto.randomUUID();
@@ -955,15 +1003,7 @@ async function seedDiskAvatarAndAiBlob(env: BackupEnv, userId: string) {
     const origBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
     const dispBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 5, 6, 7]);
     const blobBytes = new Uint8Array([
-        0x89,
-        0x50,
-        0x4e,
-        0x47,
-        9,
-        10,
-        11,
-        12,
-        13,
+        0x89, 0x50, 0x4e, 0x47, 9, 10, 11, 12, 13,
     ]);
     const origRef = await env.avatarAssetStore.write(
         `${avatarId}-orig`,
@@ -1036,19 +1076,300 @@ async function seedDiskAvatarAndAiBlob(env: BackupEnv, userId: string) {
     };
 }
 
+test("backup 2.0.0: pre-custody disk originals retain their IDs and verified holds on isolated restore", async () => {
+    await withBackupEnv("searcher_backup_before_custody_", async (env) => {
+        const native = new DatabaseSync(":memory:");
+        const legacy = new DatabaseStore(native);
+        try {
+            native.exec(
+                "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT,hash TEXT NOT NULL,created_at NUMERIC)",
+            );
+            for (const migration of readMigrationFiles({
+                migrationsFolder: "./drizzle",
+            }).slice(0, 62)) {
+                legacy.migrate(migration.sql);
+                native
+                    .prepare(
+                        "INSERT INTO __drizzle_migrations(hash,created_at) VALUES(?,?)",
+                    )
+                    .run(migration.hash, migration.folderMillis);
+            }
+            native.exec(`INSERT INTO users(id,username,display_name,password_hash,created_at,updated_at) VALUES('owner','owner','owner','hash',1,1);
+                INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES('chat','owner','Chat',1,1);
+                INSERT INTO ai_blobs(id,user_id,conversation_id,mime_type,storage_ref,size,created_at) VALUES('old','owner','chat','image/png','fs:old.bin',3,1);`);
+            const files = await env.backupFiles();
+            const manifest = JSON.parse(
+                new TextDecoder().decode(files["manifest.json"]),
+            );
+            manifest.counts.users = 1;
+            manifest.assets.aiBlobsCount = 1;
+            const bytes = new Uint8Array([1, 2, 3]);
+            const zip = patchZip(files, {
+                "database.sqlite": native.serialize(),
+                "manifest.json": enc(manifest),
+                "assets/ai-blobs/old.bin": bytes,
+            });
+            await env.assertValidation(zip, true);
+            assertEquals(
+                await readAiAsset(env.store, env.aiBlobStore, "owner", "old"),
+                null,
+            );
+            const local = await seedDiskAvatarAndAiBlob(env, await env.addUser("previous"));
+            await withTestStore(async (sibling) => {
+                const shared = new AiBlobStore(env.aiBlobDir);
+                const siblingOwner = await insertTestUser(sibling, { username: "sibling" });
+                const other = await seedDiskAvatarAndAiBlob({ ...env, store: sibling, aiBlobStore: shared, avatarAssetStore: new AvatarAssetStore(":memory:") }, siblingOwner);
+                const collision = await shared.write("old", other.blobBytes);
+                await env.systemService.restoreFromBackupZip(zip);
+                assertEquals(await shared.readBytes(local.blobRef), null);
+                assertEquals(await shared.readBytes(collision), other.blobBytes);
+                const original = await shared.readBytes(other.blobRef);
+                assertEquals(original, other.blobBytes);
+                assertEquals(await computeSha256Hex(original!), other.blobSha);
+            }, env.dir + "/sibling.sqlite");
+            const asset = await readAiAsset(
+                env.store,
+                env.aiBlobStore,
+                "owner",
+                "old",
+                { kind: "conversation", id: "chat" },
+            );
+            assertEquals(asset?.bytes, bytes);
+            assertEquals(asset?.sha256, await computeSha256Hex(bytes));
+        } finally {
+            await legacy.close();
+        }
+    }, { fileDb: true });
+});
+
+test("backup and legacy restore freeze paid work before the queue reopens", async () => {
+    await withBackupEnv("searcher_backup_queue_", async (env) => {
+        const owner = await env.addUser("queueowner");
+        const target = { providerId: "local", modelId: "model", authorizationVersion: "v1" };
+        const request = (key: string) => ({
+            kind: "probe", requestKey: key, payload: { key }, confirmUnknownCost: true,
+        });
+        const legacy = await env.store.exclusiveNative(async (db) => {
+            for (const key of ["queued", "prepared", "dispatching"]) {
+                db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,request_hash,kind,payload_json,target_json,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+                    VALUES(?,?,?,?,'probe',?,?,'local','model','{}',1,?,?,?)`)
+                    .run(key, owner, digest(key), digest(request(key)), JSON.stringify(request(key).payload), JSON.stringify(target), key === "queued" ? "queued" : "running", env.now, env.now);
+                if (key !== "queued")
+                    db.prepare(`INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,upper_micros,currency,images,prepared_at)
+                        VALUES(?,?,?,1,'local','model',?,100,'USD',1,?)`)
+                        .run(key, key, owner, key, env.now);
+            }
+            return db.serialize();
+        });
+        const zip = await env.systemService.createFullBackupZip();
+        const files = fflate.unzipSync(zip);
+        const rows = (db: DatabaseSync) => db.prepare("SELECT status FROM ai_tasks ORDER BY id").all().map(r => r.status);
+        assertEquals(await env.store.nativeTransaction(rows), ["running", "running", "queued"]);
+        const snapshot = new DatabaseSync(":memory:");
+        try {
+            snapshot.deserialize(files["database.sqlite"]);
+            assertEquals(rows(snapshot), ["unknown", "cancelled", "cancelled"]);
+        } finally {
+            snapshot.close();
+        }
+        for (const archive of [zip, patchZip(files, { "database.sqlite": legacy })]) {
+            await env.systemService.restoreFromBackupZip(archive);
+            const sent: string[] = [];
+            const tasks = new AiTaskService({ store: env.store });
+            tasks.register("probe", {
+                async authorize() { return target; },
+                async execute(ctx) {
+                    const id = await ctx.reserve({
+                        upperMicros: 100,
+                        currency: "USD",
+                        priceVersion: "v1",
+                    });
+                    await ctx.dispatch(id);
+                    sent.push(ctx.taskId);
+                    return { finalAttempt: { attemptId: id, usage: { costMicros: 50 } } };
+                },
+            });
+            await tasks.recover();
+            const fresh = await tasks.submit(owner, request("fresh"));
+            assertEquals((await tasks.wait(owner, fresh.taskId)).status, "succeeded");
+            for (const key of ["queued", "prepared", "dispatching"]) {
+                const prior = await tasks.submit(owner, request(key));
+                assertEquals(prior.taskId, key);
+                assertEquals(prior.status, key === "dispatching" ? "unknown" : "cancelled");
+                if (key !== "queued") assertEquals(prior.attempts[0].status, key === "prepared" ? "released" : "unknown");
+            }
+            assertEquals(sent, [fresh.taskId]);
+            assertEquals((await tasks.usage(owner)).totals, [
+                { currency: "USD", reservedMicros: 100, settledMicros: 50 },
+            ]);
+        }
+    });
+});
+
+test("backup refuses to export a resource that exceeds the restore limit", async () => {
+    await withBackupEnv("searcher_backup_limit_", async (env) => {
+        await mkdir(env.dir + "/icons", { recursive: true });
+        await writeFile(env.dir + "/icons/icon.png", new Uint8Array(2 * 1024 * 1024 + 1));
+        await assertRejects(() => env.systemService.createFullBackupZip(), BackupValidationError, "超过大小限制");
+    });
+});
+
+test("backup compacts frozen image-only requests without altering live payloads or idempotency", async () => {
+    await withBackupEnv("searcher_backup_payload_", async (env) => {
+        const owner = await env.addUser("payloadowner");
+        const data = "data:image/png;base64," + "A".repeat(128 * 1024);
+        const request = { attachments: [{ id: "a", type: "image", name: "a.png", mimeType: "image/png", data }] };
+        const hash = digest(request);
+        await env.store.nativeTransaction((db) => {
+            db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,request_hash,kind,payload_json,target_json,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+                VALUES('chat',?,?,?,'chat',?,'{}','local','model','{}',1,'succeeded',?,?)`)
+                .run(owner, digest("chat"), hash, JSON.stringify(request), env.now, env.now);
+        });
+        const read = () => env.store.nativeTransaction((db) =>
+            db.prepare("SELECT request_hash,payload_json FROM ai_tasks WHERE id='chat'").get()!);
+        const zip = await env.systemService.createFullBackupZip();
+        assertEquals((await read()).payload_json, JSON.stringify(request));
+        assertEquals(Buffer.from(fflate.unzipSync(zip)["database.sqlite"]).includes(data), false);
+        await env.assertValidation(zip, true);
+        await env.systemService.restoreFromBackupZip(zip);
+        const row = await read();
+        assertEquals(row.request_hash, hash);
+        assertEquals(parseChatRequest(JSON.parse(String(row.payload_json))).attachments?.[0].data, "");
+    });
+});
+
+test("backup strips temporary text, unbound prompts and exclusive files but keeps independent holds", async () => {
+    await withBackupEnv("searcher_backup_private_", async (env) => {
+        const owner = await env.addUser("privateowner");
+        const secret = "temporary-private-marker";
+        await env.store.nativeTransaction((db) => {
+            db.prepare("INSERT INTO ai_conversations(id,user_id,title,history_enabled,created_at,updated_at) VALUES('tmp',?,?,0,1,1)").run(owner, secret);
+            db.prepare("INSERT INTO ai_temporary_leases(id,conversation_id,user_id,expires_at) VALUES('lease','tmp',?,?)").run(owner, env.now + 60000);
+            db.prepare("INSERT INTO ai_messages(id,conversation_id,role,content,created_at) VALUES('msg','tmp','user',?,1)").run(secret);
+            for (const id of ["tmp", "unbound"]) {
+                db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,request_hash,kind,payload_json,target_json,provider_id,model_id,conversation_id,budget_json,confirmed,status,created_at,updated_at)
+                    VALUES(?,?,?,'hash','image',?,?,'local','model',?,'{}',1,'queued',1,1)`)
+                    .run(id, owner, digest(id), JSON.stringify({ historyEnabled: id !== "unbound", prompt: secret }), JSON.stringify({ secret }), id === "tmp" ? id : null);
+            }
+        });
+        const saved = { kind: "saved", id: "saved" } as const;
+        const temp = { kind: "conversation", id: "tmp" } as const;
+        const stage = (share: boolean) => withStagedAsset(env.store, env.aiBlobStore, enc(share ? "kept" : secret), "text/plain", (asset) =>
+            env.store.nativeTransaction((db) => {
+                insertAsset(db, owner, asset, temp);
+                if (share) holdAsset(db, owner, asset.id, saved, temp);
+                return asset.id;
+            }));
+        const exclusive = await stage(false);
+        const shared = await stage(true);
+        const zip = await env.systemService.createFullBackupZip();
+        const files = fflate.unzipSync(zip);
+        assertEquals(files[`assets/ai-blobs/${exclusive}.bin`], undefined);
+        assertEquals(Buffer.from(files["database.sqlite"]).includes(secret), false);
+        assertEquals((await readAiAsset(env.store, env.aiBlobStore, owner, exclusive, temp))?.bytes, enc(secret));
+        await env.systemService.restoreFromBackupZip(zip);
+        assertEquals((await readAiAsset(env.store, env.aiBlobStore, owner, shared, saved))?.bytes, enc("kept"));
+        await env.store.nativeTransaction((db) => {
+            assertEquals(db.prepare("SELECT id FROM ai_conversations").all(), []);
+            assertEquals(db.prepare("SELECT key_hash FROM ai_tasks WHERE payload_json IS NULL ORDER BY id").all().map(r => r.key_hash), [digest("tmp"), digest("unbound")]);
+        });
+    }, { fileDb: true });
+});
+
+test("backup preserves an independently held space original and excludes pending garbage", async () => {
+    await withBackupEnv("searcher_backup_source_", async (env) => {
+        const userId = await env.addUser("sourceowner");
+        const holder = { kind: "source", id: "version" } as const;
+        const bytes = new TextEncoder().encode("source original");
+        const id = await withStagedAsset(
+            env.store,
+            env.aiBlobStore,
+            bytes,
+            "text/plain",
+            (asset) =>
+                env.store.nativeTransaction((db) => {
+                    insertAsset(db, userId, asset, holder);
+                    db.prepare(
+                        "INSERT INTO ai_spaces(id,user_id,name,created_at,updated_at) VALUES('space',?,'Space',1,1)",
+                    ).run(userId);
+                    db.prepare(
+                        "INSERT INTO ai_sources(id,user_id,space_id,title,revision,current_id,updated_at) VALUES('source',?,'space','Source',1,'version',1)",
+                    ).run(userId);
+                    db.prepare(
+                        "INSERT INTO ai_source_versions(id,user_id,title,kind,asset_id,digest,size,characters,gaps,extractor,created_at) VALUES('version',?,'Source','file',?,?,?,?,'[]','markdown-v1',1)",
+                    ).run(
+                        userId,
+                        asset.id,
+                        asset.sha256,
+                        asset.size,
+                        bytes.length,
+                    );
+                    db.exec(
+                        "INSERT INTO ai_source_links(source_id,version_id,version) VALUES('source','version',1)",
+                    );
+                    return asset.id;
+                }),
+        );
+        await env.store.nativeTransaction((db) => db.exec("UPDATE ai_source_versions SET digest='wrong'"));
+        await assertRejects(() => env.systemService.createFullBackupZip(), BackupValidationError, "资料原件");
+        const sha = await computeSha256Hex(bytes);
+        await env.store.nativeTransaction((db) => db.prepare("UPDATE ai_source_versions SET digest=?").run(sha));
+        const deleted = await withStagedAsset(
+            env.store,
+            env.aiBlobStore,
+            bytes,
+            "text/plain",
+            (asset) =>
+                env.store.nativeTransaction((db) => {
+                    const unused = { kind: "saved", id: "unused" } as const;
+                    insertAsset(db, userId, asset, unused);
+                    releaseAsset(db, userId, unused);
+                    return asset.id;
+                }),
+        );
+        const backup = await env.systemService.createFullBackupZip();
+        assertEquals(
+            fflate.unzipSync(backup)[`assets/ai-blobs/${deleted}.bin`],
+            undefined,
+        );
+        await env.store.nativeTransaction((db) =>
+            db.prepare("DELETE FROM users WHERE id=?").run(userId),
+        );
+        await collectAiAssets(env.store, env.aiBlobStore);
+        assertEquals(await env.aiBlobStore.listFiles(), []);
+        await env.systemService.restoreFromBackupZip(backup);
+        assertEquals(
+            await readAiAsset(env.store, env.aiBlobStore, userId, id),
+            null,
+        );
+        assertEquals(
+            (await readAiAsset(env.store, env.aiBlobStore, userId, id, holder))
+                ?.bytes,
+            bytes,
+        );
+    });
+});
+
 test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and restores disk & memory stores", async () => {
     await withBackupEnv(
         "searcher_test_backup_v2_disk_",
         async (env) => {
             const userId = await env.addUser("v2diskuser");
             const seeded = await seedDiskAvatarAndAiBlob(env, userId);
-            await writeFile(`${env.avatarDir}/.tmp-ignored`, "transient", "utf8");
-            await writeFile(`${env.aiBlobDir}/.tmp-ignored`, "transient", "utf8");
+            await writeFile(
+                `${env.avatarDir}/.tmp-ignored`,
+                "transient",
+                "utf8",
+            );
+            await writeFile(
+                `${env.aiBlobDir}/.tmp-ignored`,
+                "transient",
+                "utf8",
+            );
 
             const zipBytes = await env.systemService.createFullBackupZip();
-            const validation = await env.systemService.validateBackupZip(
-                zipBytes,
-            );
+            const validation =
+                await env.systemService.validateBackupZip(zipBytes);
             assertEquals(validation.valid, true);
             assertEquals(validation.manifest?.version, "2.0.0");
             assertEquals(validation.manifest?.assets.avatarsCount, 2);
@@ -1086,9 +1407,8 @@ test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and rest
             );
             assertEquals(await env.aiBlobStore.readBytes(seeded.blobRef), null);
 
-            const restored = await env.systemService.restoreFromBackupZip(
-                zipBytes,
-            );
+            const restored =
+                await env.systemService.restoreFromBackupZip(zipBytes);
             assertEquals(restored.manifest.version, "2.0.0");
             assertEquals(restored.warnings, []);
             assertEquals(
@@ -1100,18 +1420,18 @@ test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and rest
                 seeded.dispBytes,
             );
             assertEquals(
-                await env.aiBlobStore.readBytes(seeded.blobRef),
+                await env.aiBlobStore.readBytes(await restoredRef(env, seeded.blobId)),
                 seeded.blobBytes,
             );
             const [avatarRow] = await env.store.read((db) =>
-                db.select().from(userAvatars).all()
+                db.select().from(userAvatars).all(),
             );
             assertEquals(avatarRow?.originalStorageRef, seeded.origRef);
             assertEquals(avatarRow?.originalData, null);
             const [blobRow] = await env.store.read((db) =>
-                db.select().from(aiBlobs).all()
+                db.select().from(aiBlobs).all(),
             );
-            assertEquals(blobRow?.storageRef, seeded.blobRef);
+            assertEquals(blobRow?.storageRef === seeded.blobRef, false);
             assertEquals(blobRow?.data, null);
         },
         { fileDb: true },
@@ -1124,9 +1444,8 @@ test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and rest
             const seeded = await seedDiskAvatarAndAiBlob(env, userId);
 
             const zipBytes = await env.systemService.createFullBackupZip();
-            const validation = await env.systemService.validateBackupZip(
-                zipBytes,
-            );
+            const validation =
+                await env.systemService.validateBackupZip(zipBytes);
             assertEquals(validation.valid, true);
             assertEquals(validation.manifest?.version, "2.0.0");
             assertEquals(validation.manifest?.assets.avatarsCount, 2);
@@ -1154,7 +1473,7 @@ test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and rest
                 seeded.dispBytes,
             );
             assertEquals(
-                await env.aiBlobStore.readBytes(seeded.blobRef),
+                await env.aiBlobStore.readBytes(await restoredRef(env, seeded.blobId)),
                 seeded.blobBytes,
             );
         },
@@ -1217,6 +1536,13 @@ test("backup 2.0.0 validation: rejects missing, mismatched, extra, count-mismatc
                     /大小/,
                 ],
                 [
+                    {
+                        [`assets/ai-blobs/${seeded.blobId}.bin`]:
+                            seeded.blobBytes.map((value) => value ^ 1),
+                    },
+                    /SHA-256/,
+                ],
+                [
                     { "assets/ai-blobs/extra.bin": new Uint8Array([1, 2, 3]) },
                     /未登记的文件/,
                 ],
@@ -1235,7 +1561,7 @@ test("backup 2.0.0 validation: rejects missing, mismatched, extra, count-mismatc
                 [
                     {
                         [`assets/ai-blobs/${seeded.blobId}.bin`]:
-                            new Uint8Array(5 * 1024 * 1024 + 1),
+                            new Uint8Array(SOURCE_LIMITS.file + 1),
                     },
                     /超过大小限制/,
                 ],
@@ -1293,34 +1619,13 @@ test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json
             const legacyNative = new DatabaseSync(legacyPath);
             const legacyStore = new DatabaseStore(legacyNative);
             const origBytes = new Uint8Array([
-                0x89,
-                0x50,
-                0x4e,
-                0x47,
-                21,
-                22,
-                23,
-                24,
+                0x89, 0x50, 0x4e, 0x47, 21, 22, 23, 24,
             ]);
             const dispBytes = new Uint8Array([
-                0x89,
-                0x50,
-                0x4e,
-                0x47,
-                31,
-                32,
-                33,
+                0x89, 0x50, 0x4e, 0x47, 31, 32, 33,
             ]);
             const rawBlobBytes = new Uint8Array([
-                0x89,
-                0x50,
-                0x4e,
-                0x47,
-                41,
-                42,
-                43,
-                44,
-                45,
+                0x89, 0x50, 0x4e, 0x47, 41, 42, 43, 44, 45,
             ]);
             const blobBase64 = encodeBytesToBase64(rawBlobBytes);
             const avatarId = "legacy-avatar-1";
@@ -1336,60 +1641,76 @@ test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json
                 );
                 for (const migration of migrations) {
                     legacyStore.migrate(migration.sql);
-                    legacyNative.prepare(
-                        "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
-                    ).run(migration.hash, migration.folderMillis);
+                    legacyNative
+                        .prepare(
+                            "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
+                        )
+                        .run(migration.hash, migration.folderMillis);
                 }
-                legacyNative.prepare(`
+                legacyNative
+                    .prepare(`
                     INSERT INTO users (id, username, display_name, password_hash, created_at, updated_at)
                         VALUES ('owner', 'owner', 'Owner', 'hash', 1, 1)
-                `).run();
-                legacyNative.prepare(`
+                `)
+                    .run();
+                legacyNative
+                    .prepare(`
                     INSERT INTO documents (id, user_id, title, current_body, created_at, updated_at)
                         VALUES ('doc-1', 'owner', 'Legacy Note', 'Hello legacy #tag', 1, 1)
-                `).run();
-                legacyNative.prepare(`
+                `)
+                    .run();
+                legacyNative
+                    .prepare(`
                     INSERT INTO user_avatars (
                         user_id, avatar_id,
                         original_mime_type, original_byte_size, original_width, original_height, original_data,
                         display_mime_type, display_byte_size, display_size, display_data,
                         crop_x, crop_y, crop_size, updated_at
                     ) VALUES (?, ?, 'image/png', ?, 64, 64, ?, 'image/png', ?, 64, ?, 0, 0, 1, 1)
-                `).run(
-                    "owner",
-                    avatarId,
-                    origBytes.byteLength,
-                    origBytes,
-                    dispBytes.byteLength,
-                    dispBytes,
-                );
-                legacyNative.prepare(`
+                `)
+                    .run(
+                        "owner",
+                        avatarId,
+                        origBytes.byteLength,
+                        origBytes,
+                        dispBytes.byteLength,
+                        dispBytes,
+                    );
+                legacyNative
+                    .prepare(`
                     INSERT INTO ai_conversations (id, user_id, title, created_at, updated_at)
                         VALUES ('conv-1', 'owner', 'Legacy Chat', 1, 1)
-                `).run();
-                legacyNative.prepare(`
+                `)
+                    .run();
+                legacyNative
+                    .prepare(`
                     INSERT INTO ai_blobs (id, user_id, conversation_id, mime_type, data, size, created_at)
                         VALUES (?, 'owner', 'conv-1', 'image/png', ?, ?, 1)
-                `).run(blobId, blobBase64, rawBlobBytes.byteLength);
-                legacyNative.prepare(`
+                `)
+                    .run(blobId, blobBase64, rawBlobBytes.byteLength);
+                legacyNative
+                    .prepare(`
                     INSERT INTO ai_messages (id, conversation_id, role, content, parts_json, created_at)
                         VALUES ('msg-1', 'conv-1', 'user', 'Look at image', ?, 1)
-                `).run(
-                    JSON.stringify([
-                        {
-                            type: "attachment",
-                            id: blobId,
-                            name: "shot.png",
-                            mimeType: "image/png",
-                            size: rawBlobBytes.byteLength,
-                            url: `/api/ai/blobs/${blobId}`,
-                            data: `data:image/png;base64,${blobBase64}`,
-                        },
-                    ]),
-                );
+                `)
+                    .run(
+                        JSON.stringify([
+                            {
+                                type: "attachment",
+                                id: blobId,
+                                name: "shot.png",
+                                mimeType: "image/png",
+                                size: rawBlobBytes.byteLength,
+                                url: `/api/ai/blobs/${blobId}`,
+                                data: `data:image/png;base64,${blobBase64}`,
+                            },
+                        ]),
+                    );
 
                 const baseFiles = await env.backupFiles();
-                const legacyDbBytes = await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
+                const legacyDbBytes = await readFile(legacyPath).then(
+                    (b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength),
+                );
                 const legacyManifest = enc({
                     version: "1.0.0",
                     createdAt: 1,
@@ -1409,9 +1730,8 @@ test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json
                     "manifest.json": legacyManifest,
                 });
 
-                const validation = await env.systemService.validateBackupZip(
-                    v1Zip,
-                );
+                const validation =
+                    await env.systemService.validateBackupZip(v1Zip);
                 assertEquals(validation.valid, true);
                 assertEquals(validation.manifest?.version, "1.0.0");
                 assertEquals(validation.warnings, []);
@@ -1420,9 +1740,7 @@ test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json
                 const wrongVersionZip = patchZip(baseFiles, {
                     "database.sqlite": legacyDbBytes,
                     "manifest.json": enc({
-                        ...JSON.parse(
-                            new TextDecoder().decode(legacyManifest),
-                        ),
+                        ...JSON.parse(new TextDecoder().decode(legacyManifest)),
                         version: "2.0.0",
                     }),
                 });
@@ -1437,7 +1755,14 @@ test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json
                     "UPDATE __drizzle_migrations SET hash='unknown-future' WHERE id=(SELECT max(id) FROM __drizzle_migrations)",
                 );
                 const unknownZip = patchZip(baseFiles, {
-                    "database.sqlite": await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
+                    "database.sqlite": await readFile(legacyPath).then(
+                        (b) =>
+                            new Uint8Array(
+                                b.buffer,
+                                b.byteOffset,
+                                b.byteLength,
+                            ),
+                    ),
                     "manifest.json": legacyManifest,
                 });
                 await env.assertValidation(
@@ -1447,14 +1772,13 @@ test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json
                 );
 
                 // Restore valid 1.0.0 backup and confirm automatic migration, cleanup, and disk offload.
-                const restored = await env.systemService.restoreFromBackupZip(
-                    v1Zip,
-                );
+                const restored =
+                    await env.systemService.restoreFromBackupZip(v1Zip);
                 assertEquals(restored.manifest.version, "1.0.0");
                 assertEquals(restored.warnings, []);
 
                 const [avatar] = await env.store.read((db) =>
-                    db.select().from(userAvatars).all()
+                    db.select().from(userAvatars).all(),
                 );
                 assertEquals(
                     avatar?.originalStorageRef,
@@ -1488,23 +1812,24 @@ test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json
                 );
 
                 const [blob] = await env.store.read((db) =>
-                    db.select().from(aiBlobs).all()
+                    db.select().from(aiBlobs).all(),
                 );
-                assertEquals(blob?.storageRef, `fs:${blobId}.bin`);
+                assertEquals(blob?.storageRef, await restoredRef(env, blobId));
                 assertEquals(
                     blob?.sha256,
                     await computeSha256Hex(rawBlobBytes),
                 );
                 assertEquals(blob?.data, null);
                 assertEquals(
-                    await env.aiBlobStore.readBytes(`fs:${blobId}.bin`),
+                    await env.aiBlobStore.readBytes(blob.storageRef!),
                     rawBlobBytes,
                 );
 
                 const [msg] = await env.store.read((db) =>
-                    db.select({ partsJson: aiMessages.partsJson }).from(
-                        aiMessages,
-                    ).all()
+                    db
+                        .select({ partsJson: aiMessages.partsJson })
+                        .from(aiMessages)
+                        .all(),
                 );
                 const parsedParts = JSON.parse(msg?.partsJson ?? "[]") as Array<
                     Record<string, unknown>
@@ -1514,10 +1839,13 @@ test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json
                 assertEquals("data" in parsedParts[0], false);
 
                 const [doc] = await env.store.read((db) =>
-                    db.select({
-                        displayTitle: documents.displayTitle,
-                        metaSynced: documents.metaSynced,
-                    }).from(documents).all()
+                    db
+                        .select({
+                            displayTitle: documents.displayTitle,
+                            metaSynced: documents.metaSynced,
+                        })
+                        .from(documents)
+                        .all(),
                 );
                 assertEquals(doc?.displayTitle, "Legacy Note");
                 assertEquals(doc?.metaSynced, 1);
@@ -1566,10 +1894,13 @@ test("backup restore rollback: leaves previous DB, disk dirs, and memory stores 
                 "已自动回滚至还原前状态",
             );
 
-            const names =
-                (await env.store.read((db) =>
-                    db.select({ username: users.username }).from(users).all()
-                )).map((r) => r.username).sort();
+            const names = (
+                await env.store.read((db) =>
+                    db.select({ username: users.username }).from(users).all(),
+                )
+            )
+                .map((r) => r.username)
+                .sort();
             assertEquals(names, ["rollback_newer", "rollback_owner"]);
             assertEquals(nextOwnerId.length > 0, true);
             assertEquals(
@@ -1589,19 +1920,22 @@ test("backup restore rollback: leaves previous DB, disk dirs, and memory stores 
                 seeded.blobBytes,
             );
             assertEquals(
-                (await env.wallpaperService.getWallpaper(
-                    origWallpaperId,
-                    ownerId,
-                ))?.bytes,
+                (
+                    await env.wallpaperService.getWallpaper(
+                        origWallpaperId,
+                        ownerId,
+                    )
+                )?.bytes,
                 PNG_HEADER,
             );
             assertEquals(await env.settingsStore.get(), originalSettings);
 
             const topEntries = await readdir(env.dir);
             assertEquals(
-                topEntries.some((name) =>
-                    name.includes(".searcher-assets-") ||
-                    name.includes(".before-restore-")
+                topEntries.some(
+                    (name) =>
+                        name.includes(".searcher-assets-") ||
+                        name.includes(".before-restore-"),
                 ),
                 false,
             );
@@ -1628,29 +1962,41 @@ test("backup restore rollback: leaves previous DB, disk dirs, and memory stores 
                 );
                 for (const migration of migrations) {
                     legacyStore.migrate(migration.sql);
-                    legacyNative.prepare(
-                        "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
-                    ).run(migration.hash, migration.folderMillis);
+                    legacyNative
+                        .prepare(
+                            "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
+                        )
+                        .run(migration.hash, migration.folderMillis);
                 }
                 const inlineBytes = new Uint8Array([1, 2, 3, 4, 5]);
-                legacyNative.prepare(`
+                legacyNative
+                    .prepare(`
                     INSERT INTO users (id, username, display_name, password_hash, created_at, updated_at)
                         VALUES ('legacy-owner', 'legacy-owner', 'Legacy', 'hash', 1, 1)
-                `).run();
-                legacyNative.prepare(`
+                `)
+                    .run();
+                legacyNative
+                    .prepare(`
                     INSERT INTO user_avatars (
                         user_id, avatar_id,
                         original_mime_type, original_byte_size, original_width, original_height, original_data,
                         display_mime_type, display_byte_size, display_size, display_data,
                         crop_x, crop_y, crop_size, updated_at
                     ) VALUES ('legacy-owner', 'fail-avatar', 'image/png', 5, 1, 1, ?, 'image/png', 5, 1, ?, 0, 0, 1, 1)
-                `).run(inlineBytes, inlineBytes);
+                `)
+                    .run(inlineBytes, inlineBytes);
                 const baseFiles = await env.backupFiles();
                 const v1Zip = fflate.zipSync({
-                    "database.sqlite": await readFile(legacyPath).then((b) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength)),
-                    "assets/system-settings.json": baseFiles[
-                        "assets/system-settings.json"
-                    ],
+                    "database.sqlite": await readFile(legacyPath).then(
+                        (b) =>
+                            new Uint8Array(
+                                b.buffer,
+                                b.byteOffset,
+                                b.byteLength,
+                            ),
+                    ),
+                    "assets/system-settings.json":
+                        baseFiles["assets/system-settings.json"],
                     "manifest.json": enc({
                         version: "1.0.0",
                         createdAt: 1,
@@ -1683,11 +2029,14 @@ test("backup restore rollback: leaves previous DB, disk dirs, and memory stores 
                     env.avatarAssetStore.write = origWrite;
                 }
 
-                const names = (await env.store.read((db) =>
-                    db.select({ username: users.username }).from(users).all()
-                )).map((r) =>
-                    r.username
-                );
+                const names = (
+                    await env.store.read((db) =>
+                        db
+                            .select({ username: users.username })
+                            .from(users)
+                            .all(),
+                    )
+                ).map((r) => r.username);
                 assertEquals(names, ["post_rollback_owner"]);
                 assertEquals(
                     await env.avatarAssetStore.readBytes(seeded.origRef),
@@ -1705,9 +2054,10 @@ test("backup restore rollback: leaves previous DB, disk dirs, and memory stores 
                 );
                 const topEntries = await readdir(env.dir);
                 assertEquals(
-                    topEntries.some((name) =>
-                        name.includes(".searcher-assets-") ||
-                        name.includes(".before-restore-")
+                    topEntries.some(
+                        (name) =>
+                            name.includes(".searcher-assets-") ||
+                            name.includes(".before-restore-"),
                     ),
                     false,
                 );
@@ -1771,13 +2121,18 @@ test("backup export: excludes unregistered .bin files in avatars and ai-blobs an
         async (env) => {
             const userId = await env.addUser("unreg_owner");
             const seeded = await seedDiskAvatarAndAiBlob(env, userId);
-            await writeFile(`${env.avatarDir}/unregistered-avatar.bin`, new Uint8Array([1, 2, 3, 4]));
-            await writeFile(`${env.aiBlobDir}/unregistered-blob.bin`, new Uint8Array([5, 6, 7, 8]));
+            await writeFile(
+                `${env.avatarDir}/unregistered-avatar.bin`,
+                new Uint8Array([1, 2, 3, 4]),
+            );
+            await writeFile(
+                `${env.aiBlobDir}/unregistered-blob.bin`,
+                new Uint8Array([5, 6, 7, 8]),
+            );
 
             const zipBytes = await env.systemService.createFullBackupZip();
-            const validation = await env.systemService.validateBackupZip(
-                zipBytes,
-            );
+            const validation =
+                await env.systemService.validateBackupZip(zipBytes);
             assertEquals(validation.valid, true);
             assertEquals(validation.manifest?.assets.avatarsCount, 2);
             assertEquals(validation.manifest?.assets.aiBlobsCount, 1);
@@ -1876,4 +2231,125 @@ test("backup restore: clears cached auth sessions immediately on commit and roll
         },
         { fileDb: true },
     );
+});
+
+
+test("restore keeps damaged local AI bytes in a rescue snapshot without weakening downloads", async () => {
+    await withBackupEnv("searcher_rescue_ai_", async (env) => {
+        const owner = await env.addUser("rescueowner");
+        const seeded = await seedDiskAvatarAndAiBlob(env, owner);
+        const good = await env.systemService.createFullBackupZip();
+        const path = "assets/ai-blobs/" + seeded.blobId + ".bin";
+        const damaged = new Uint8Array(seeded.blobBytes.length);
+        await env.aiBlobStore.write(seeded.blobId, damaged);
+        await assertRejects(() => env.systemService.createFullBackupZip(), Error, "SHA-256");
+        const result = await env.systemService.restoreFromBackupZip(good);
+        assertMatch(result.warnings.join(""), /SHA-256/);
+        const rescue = await readFile(result.snapshotPath);
+        assertEquals(fflate.unzipSync(rescue)[path], damaged);
+        assertEquals((await env.systemService.validateBackupZip(rescue)).valid, false);
+        const recovered = await restoredRef(env, seeded.blobId);
+        assertEquals(await env.aiBlobStore.readBytes(recovered), seeded.blobBytes);
+        assertEquals(await env.aiBlobStore.readBytes(seeded.blobRef), null);
+
+        await env.aiBlobStore.remove(recovered);
+        await env.store.nativeTransaction((db) => db.exec("UPDATE ai_blobs SET state='missing'"));
+        await assertRejects(() => env.systemService.createFullBackupZip(), Error, "文件状态无效");
+        const restored = await env.systemService.restoreFromBackupZip(good);
+        const files = fflate.unzipSync(await readFile(restored.snapshotPath));
+        const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"]));
+        assertEquals(manifest.rescue.missing, [recovered.slice(3)]);
+        assertEquals(manifest.rescue.unavailable, [seeded.blobId]);
+        assertEquals(await env.aiBlobStore.readBytes(await restoredRef(env, seeded.blobId)), seeded.blobBytes);
+    }, { fileDb: true });
+});
+
+test("installed AI corruption rolls back both the DB and the original files", async () => {
+    await withBackupEnv("searcher_strict_ai_", async (env) => {
+        const seeded = await seedDiskAvatarAndAiBlob(env, await env.addUser("restoreowner"));
+        const good = await env.systemService.createFullBackupZip();
+        const newer = await env.addUser("newer");
+        const read = env.aiBlobStore.readBytes.bind(env.aiBlobStore);
+        env.aiBlobStore.readBytes = (ref) => ref === seeded.blobRef
+            ? read(ref) : Promise.resolve(new Uint8Array(seeded.blobBytes.length));
+        await assertRejects(() => env.systemService.restoreFromBackupZip(good), Error, "已自动回滚");
+        assertEquals(await env.aiBlobStore.listFiles(), [seeded.blobId + ".bin"]);
+        assertEquals(await read(seeded.blobRef), seeded.blobBytes);
+        const rows = await env.store.read((db) => db.select().from(users).where(eq(users.id, newer)).all());
+        assertEquals(rows[0]?.username, "newer");
+    }, { fileDb: true });
+});
+
+test("malformed task JSON blocks downloads and incoming archives but preserves rescue data", async () => {
+    await withBackupEnv("searcher_rescue_tasks_", async (env) => {
+        const owner = await env.addUser("taskowner");
+        const good = await env.systemService.createFullBackupZip();
+        await env.store.nativeTransaction((db) => {
+            db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,request_hash,kind,payload_json,target_json,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+                VALUES('chat',?,?,?,'chat','[broken','{}','local','model','{}',1,'succeeded',?,?)`)
+                .run(owner, digest("chat"), digest("request"), env.now, env.now);
+        });
+        await assertRejects(() => env.systemService.createFullBackupZip(), BackupValidationError, "任务请求 JSON");
+        const result = await env.systemService.restoreFromBackupZip(good);
+        assertMatch(result.warnings.join(""), /任务请求 JSON/);
+        const rescue = await readFile(result.snapshotPath);
+        await env.assertValidation(rescue, false, /任务请求 JSON/);
+        assertEquals(Buffer.from(fflate.unzipSync(rescue)["database.sqlite"]).includes("[broken"), true);
+        await env.assertValidation(await env.systemService.createFullBackupZip(), true);
+    }, { fileDb: true });
+});
+
+test("malformed message JSON blocks downloads but permits a rescue snapshot", async () => {
+    await withBackupEnv("searcher_rescue_parts_", async (env) => {
+        const owner = await env.addUser("partsowner");
+        const good = await env.systemService.createFullBackupZip();
+        await env.store.nativeTransaction((db) => {
+            db.prepare("INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES('chat',?,'Chat',1,1)").run(owner);
+            db.exec("INSERT INTO ai_messages(id,conversation_id,role,content,parts_json,created_at) VALUES('msg','chat','user','text','[broken',1)");
+        });
+        await assertRejects(() => env.systemService.createFullBackupZip(), BackupValidationError, "JSON");
+        const result = await env.systemService.restoreFromBackupZip(good);
+        assertMatch(result.warnings.join(""), /JSON/);
+        const rescue = await readFile(result.snapshotPath);
+        await env.assertValidation(rescue, false, /JSON/);
+        assertEquals(Buffer.from(fflate.unzipSync(rescue)["database.sqlite"]).includes("[broken"), true);
+    }, { fileDb: true });
+});
+
+test("backup rejects a message original held only by an independent save", async () => {
+    await withBackupEnv("searcher_message_hold_", async (env) => {
+        const owner = await env.addUser("messageowner");
+        const seeded = await seedDiskAvatarAndAiBlob(env, owner);
+        await env.store.nativeTransaction((db) => {
+            db.prepare("INSERT INTO ai_messages(id,conversation_id,role,content,parts_json,created_at) VALUES('msg',?,'user','',?,1)").run(
+                seeded.convId,
+                JSON.stringify([{ type: "attachment", id: seeded.blobId }, { type: "attachment", id: "text", data: "hello" }]),
+            );
+        });
+        const files = await env.backupFiles();
+        const db = new DatabaseSync(":memory:");
+        try {
+            db.deserialize(files["database.sqlite"]);
+            db.exec("UPDATE ai_blobs SET state='ready'; INSERT INTO ai_asset_holds(asset_id,kind,holder_id) SELECT id,'saved','save' FROM ai_blobs; DELETE FROM ai_asset_holds WHERE kind='conversation'");
+            await env.assertValidation(patchZip(files, { "database.sqlite": db.serialize() }), false, /消息附件/);
+        } finally {
+            db.close();
+        }
+    });
+});
+
+test("restore interrupts a streaming message without a task", async () => {
+    await withBackupEnv("searcher_orphan_stream_", async (env) => {
+        const owner = await env.addUser("streamowner");
+        const legacy = await env.store.exclusiveNative(async (db) => {
+            db.prepare("INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES('chat',?,'Chat',1,1)").run(owner);
+            db.exec("INSERT INTO ai_messages(id,conversation_id,role,content,status,created_at) VALUES('msg','chat','assistant','partial','streaming',1)");
+            return db.serialize();
+        });
+        const files = await env.backupFiles();
+        await env.systemService.restoreFromBackupZip(patchZip(files, { "database.sqlite": legacy }));
+        const [message] = await env.store.read((db) => db.select().from(aiMessages).all());
+        assertEquals(message.status, "interrupted");
+        assertEquals(message.content, "partial");
+    });
 });

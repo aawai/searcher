@@ -13,7 +13,9 @@ import {
 import { type TestAppContext, withTestApp } from "../../testing/helpers.ts";
 import { DocumentAssetStore } from "../documents/asset-store.ts";
 import { parseBookmarksHtml } from "./bookmarks-html.ts";
-import { sanitizePathSegment } from "./service.ts";
+import { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
+import { insertAsset, withStagedAsset } from "../ai/asset-service.ts";
+import { PortabilityService, sanitizePathSegment } from "./service.ts";
 
 const FIXED_NOW = 1735689600000; // 2025-01-01T00:00:00.000Z
 const TS = { createdAt: FIXED_NOW, updatedAt: FIXED_NOW };
@@ -252,7 +254,29 @@ test("Bookmark import: strict owner isolation between users", async () => {
     });
 });
 
-test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks.html, main-branch conversations, and enforces owner isolation", async () => {
+test("Portable ZIP verifies source originals against the linked version digest", async () => {
+    await withPortabilityApp(async ({ store, seedUser }) => {
+        const owner = (await seedUser("sourceowner")).user.id;
+        const blobs = new AiBlobStore(":memory:");
+        const service = new PortabilityService(store, Date.now, undefined, blobs);
+        const bytes = new TextEncoder().encode("original");
+        await withStagedAsset(store, blobs, bytes, "text/plain", (asset) => store.nativeTransaction((db) => {
+            insertAsset(db, owner, asset, { kind: "source", id: "version" });
+            db.prepare("INSERT INTO ai_spaces(id,user_id,name,created_at,updated_at) VALUES('space',?,'Space',1,1)").run(owner);
+            db.prepare("INSERT INTO ai_sources(id,user_id,space_id,title,revision,current_id,updated_at) VALUES('source',?,'space','Source',1,'version',1)").run(owner);
+            db.prepare("INSERT INTO ai_source_versions(id,user_id,title,kind,asset_id,digest,size,characters,gaps,extractor,created_at) VALUES('version',?,'Source','file',?,?,?,?,'[]','markdown-v1',1)")
+                .run(owner, asset.id, asset.sha256, asset.size, bytes.length);
+            db.exec("INSERT INTO ai_source_links(source_id,version_id,version) VALUES('source','version',1)");
+        }));
+        const originals = async () => Object.keys(fflate.unzipSync(await service.exportUserDataZip(owner)))
+            .filter((path) => path.startsWith("sources/"));
+        assertEquals((await originals()).length, 1);
+        await store.nativeTransaction((db) => db.exec("UPDATE ai_source_versions SET digest='wrong'"));
+        assertEquals(await originals(), []);
+    });
+});
+
+test.each([null, "side"])("Portable ZIP export: packs notes with rewritten relative assets, bookmarks.html, main-branch conversations, and enforces owner isolation (active leaf: %s)", async (activeLeafMessageId) => {
     await withPortabilityApp(async (ctx, assetStore) => {
         const alice = await ctx.seedUser("alice", { displayName: "Alice" });
         const bob = await ctx.seedUser("bob", { displayName: "Bob" });
@@ -381,7 +405,13 @@ test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks
                     id: "conv-main",
                     userId: alice.user.id,
                     title: "Design Chat",
-                    activeLeafMessageId: "m-main-2",
+                    activeLeafMessageId,
+                    ...TS,
+                },
+                {
+                    id: "empty-main",
+                    userId: alice.user.id,
+                    title: "No main",
                     ...TS,
                 },
                 {
@@ -412,6 +442,12 @@ test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks
                     conversationId: "conv-main",
                     role: "user",
                     content: "Hello AI",
+                    partsJson: JSON.stringify([
+                        { type: "attachment", id: "x".repeat(79) + "𠮷", mimeType: "text/csv", data: "unicode" },
+                        { type: "attachment", id: "note", mimeType: "text/markdown", data: "# 你好" },
+                        { type: "attachment", id: "table", mimeType: "text/csv", data: "列,值\n1,2" },
+                        { type: "attachment", id: "unheld", mimeType: "image/png", data: "data:image/png;base64,AA==" },
+                    ]),
                     createdAt: FIXED_NOW,
                 },
                 {
@@ -429,6 +465,18 @@ test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks
                     role: "assistant",
                     content: "ACTIVE BRANCH REPLY",
                     createdAt: FIXED_NOW + 2,
+                },
+                {
+                    id: "side", conversationId: "conv-main", role: "assistant",
+                    sideThreadId: "thread", content: "SIDE", createdAt: FIXED_NOW + 3,
+                },
+                {
+                    id: "pending", conversationId: "conv-main", role: "assistant",
+                    status: "streaming", content: "PENDING", createdAt: FIXED_NOW + 4,
+                },
+                {
+                    id: "system", conversationId: "empty-main", role: "system",
+                    content: "SECRET", createdAt: FIXED_NOW,
                 },
                 {
                     id: "m-bob",
@@ -456,6 +504,10 @@ test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks
         assertEquals(Object.keys(files).sort(), [
             "bookmarks.html",
             "conversations/Design Chat.md",
+            "conversations/No main.md",
+            "conversations/assets/note.md",
+            "conversations/assets/table.csv",
+            "conversations/assets/" + "x".repeat(79) + ".csv",
             "notes/Projects/Q1_Plan/Architecture.md",
             "notes/Projects/Q1_Plan/assets/asset-alice-1.png",
             "notes/Projects/Q1_Plan/assets/asset-alice-2.png",
@@ -493,7 +545,14 @@ test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks
 
         const convMd = decoder.decode(files["conversations/Design Chat.md"]);
         assertEquals(convMd.includes("# Design Chat"), true);
+        assertEquals(convMd.includes("x".repeat(79) + ".csv"), true);
+        assertEquals(decoder.decode(files["conversations/No main.md"]).trim(), "# No main");
+        assertEquals(/SIDE|PENDING/.test(convMd), false);
         assertEquals(convMd.includes("Hello AI"), true);
+        assertEquals(convMd.includes("[附件](<assets/note.md>)"), true);
+        assertEquals(convMd.includes("[附件](<assets/table.csv>)"), true);
+        assertEquals(decoder.decode(files["conversations/assets/note.md"]), "# 你好");
+        assertEquals(decoder.decode(files["conversations/assets/table.csv"]), "列,值\n1,2");
         assertEquals(convMd.includes("ACTIVE BRANCH REPLY"), true);
         assertEquals(convMd.includes("OLD BRANCH REPLY"), false);
         assertEquals(convMd.includes("Bob Secret"), false);

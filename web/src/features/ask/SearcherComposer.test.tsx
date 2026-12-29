@@ -1,5 +1,10 @@
+import { useLayoutEffect, useState as useMentionState } from "react";
+import { clearAccountDrafts, deviceKey, epochKey, ownerPrefix } from "../../app/session-drafts.ts";
+import { DraftStore, scopeKey } from "./draft-store.ts";
+import { useConversationDraft } from "./useConversationDraft.ts";
 import { readFile } from "node:fs/promises";
-import { test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { SearcherAttachmentAdapter } from "./SearcherAttachmentAdapter.ts";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import * as fflate from "fflate";
 import { ThreadPrimitive, useAui } from "@assistant-ui/react";
@@ -34,18 +39,7 @@ const TEST_MODEL: AiModelDto = {
 
 function makePngFile(name = "sample.png"): File {
     const pngBytes = new Uint8Array([
-        0x89,
-        0x50,
-        0x4e,
-        0x47,
-        0x0d,
-        0x0a,
-        0x1a,
-        0x0a,
-        0x00,
-        0x00,
-        0x00,
-        0x0d,
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
     ]);
     return new File([pngBytes], name, { type: "image/png" });
 }
@@ -54,12 +48,23 @@ function ComposerHarness({
     draftKey = 0,
     mentionCommand,
     onReady,
+    incompatible = false,
+    onComposer,
 }: {
+    onComposer?: (api: ReturnType<typeof useAui>) => void;
+    incompatible?: boolean;
     draftKey?: number;
     mentionCommand?: { note: MentionedNoteItem; version: number };
-    onReady?: (controls: { addAttachment: (file: File) => Promise<void> }) => void;
+    onReady?: (controls: {
+        addAttachment: (file: File) => Promise<void>;
+    }) => void;
 }) {
     const aui = useAui();
+    onComposer?.(aui);
+    const [tools, setTools] = useMentionState({ apps: incompatible });
+    const [items, setItems] = useMentionState<MentionedNoteItem[]>(
+        mentionCommand ? [mentionCommand.note] : [],
+    );
     onReady?.({
         addAttachment: (file: File) => aui.composer.addAttachment(file),
     });
@@ -78,12 +83,14 @@ function ComposerHarness({
             onSelectModel={() => {}}
             generationConfig={{}}
             onChangeGenerationConfig={() => {}}
-            toolsConfig={{}}
-            onChangeToolsConfig={() => {}}
+            supportsTools={!incompatible}
+            toolsConfig={tools}
+            onChangeToolsConfig={(next) => setTools({ apps: !!next.apps })}
             capabilities={null}
             layoutMode="adaptive"
             draftKey={draftKey}
-            mentionCommand={mentionCommand}
+            mentions={items}
+            onMentionsChange={setItems}
         />
     );
 }
@@ -93,10 +100,14 @@ function renderComposer({
     mentionCommand,
     onReady,
     onNewMessage = () => Promise.resolve(true),
+    incompatible,
 }: {
+    incompatible?: boolean;
     draftKey?: number;
     mentionCommand?: { note: MentionedNoteItem; version: number };
-    onReady?: (controls: { addAttachment: (file: File) => Promise<void> }) => void;
+    onReady?: (controls: {
+        addAttachment: (file: File) => Promise<void>;
+    }) => void;
     onNewMessage?: () => Promise<boolean>;
 }) {
     const userMsg = makeAiMessage({ id: "u-1", role: "user", content: "hi" });
@@ -114,7 +125,13 @@ function renderComposer({
             >
                 <ThreadPrimitive.Root>
                     <ComposerHarness
+                        key={
+                            String(draftKey) +
+                            ":" +
+                            (mentionCommand?.version ?? 0)
+                        }
                         draftKey={draftKey}
+                        incompatible={incompatible}
                         mentionCommand={mentionCommand}
                         onReady={onReady}
                     />
@@ -123,6 +140,187 @@ function renderComposer({
         </EscapeLayerProvider>
     );
 }
+
+test("an attachment still being decoded cannot complete in another draft", async () => {
+    await withMounted(async () => {
+        const adapter = new SearcherAttachmentAdapter();
+        const pending = adapter.add({ file: makePngFile("old.png") });
+        adapter.reset();
+        const next = adapter.add({ file: makePngFile("new.png") });
+        await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+        await expect(next).resolves.toMatchObject({ name: "new.png" });
+        expect(adapter.count).toBe(1);
+    });
+});
+
+test("incompatible tools stay visibly enabled until switched off", async () => {
+    await withMounted(async (ctx) => {
+        await ctx.render(renderComposer({ incompatible: true }));
+        await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('[data-ask-action="settings"]').click());
+        const toggle = () => ctx.mustQuery<HTMLButtonElement>('[data-ask-tool="apps"]', document.body);
+        expect(toggle().getAttribute("aria-checked")).toBe("true");
+        await ctx.actFlush(() => toggle().click());
+        expect(toggle().getAttribute("aria-checked")).toBe("false");
+        expect(toggle().disabled).toBe(true);
+    });
+});
+
+for (const action of ["clear", "choose", "logout", "localLogout"]) test(action + " removes real composer attachments without restoring their marker", async () => {
+    await withMounted(async (ctx) => {
+        let draft!: ReturnType<typeof useConversationDraft>;
+        let add!: (file: File) => Promise<void>;
+        function Editor() {
+            const [key, setKey] = useMentionState(0);
+            const [command, setCommand] = useMentionState({ text: "", version: 0 });
+            draft = useConversationDraft({
+                accountId: "clear-owner",
+                conversationId: "chat",
+                branchId: null,
+                temporary: false,
+                validateReference: () => true,
+                onRestore: (text) => setCommand((c) => ({ text, version: c.version + 1 })),
+            });
+            useLayoutEffect(() => setKey((value) => value + 1), [draft.identity]);
+            return (
+                <EscapeLayerProvider>
+                    <SearcherAssistantRuntimeProvider
+                        isRunning={false}
+                        messages={[]}
+                        draftKey={key}
+                        draftCommand={command}
+                        onDraftChange={draft.change}
+                        onAttachmentCountChange={draft.attachments}
+                        onNewMessage={async () => true}
+                    >
+                        <ThreadPrimitive.Root>
+                            <ComposerHarness draftKey={key} onReady={(c) => { add = c.addAttachment; }} />
+                        </ThreadPrimitive.Root>
+                    </SearcherAssistantRuntimeProvider>
+                </EscapeLayerProvider>
+            );
+        }
+        await ctx.render(<Editor />);
+        await ctx.actFlush(() => add(makePngFile("private.png")));
+        const selector = 'button[aria-label="预览图片：private.png"]';
+        ctx.mustQuery(selector);
+        expect(draft.current?.attachments).toBe(true);
+        if (action === "choose") {
+            const store = new DraftStore("clear-owner");
+            const close = store.connect(() => {});
+            const other = store.save(draft.current!.scope, false, undefined, {
+                text: "no files", attachments: false, refs: [],
+            })!;
+            close();
+            const key = ownerPrefix("clear-owner") + "data:" + localStorage.getItem(deviceKey) + ":" + scopeKey(other.scope) + other.revision;
+            await ctx.actFlush(() => {
+                window.dispatchEvent(Object.assign(new window.Event("storage"), { key, newValue: JSON.stringify(other) }));
+            });
+            await ctx.actFlush(() => draft.choose(other));
+            expect(draft.current?.text).toBe("no files");
+            expect(draft.current?.attachments).toBe(false);
+        } else if (action === "logout" || action === "localLogout") {
+            await ctx.actFlush(() => {
+                if (action === "localLogout") return clearAccountDrafts("clear-owner");
+                window.dispatchEvent(Object.assign(new window.Event("storage"), { key: epochKey("clear-owner") }));
+            });
+            expect(draft.revoked).toBe(true);
+            expect(draft.current).toBeUndefined();
+        } else {
+            await ctx.actFlush(draft.clear);
+            expect(draft.current).toBeUndefined();
+        }
+        expect(ctx.query(selector)).toBeNull();
+    });
+});
+
+for (const change of ["edit", "switch", "prepare", "restore"]) test("pending composer rollback respects " + change, async () => {
+    await withMounted(async (ctx) => {
+        const result = Promise.withResolvers<boolean>();
+        let aui!: ReturnType<typeof useAui>;
+        let draft!: ReturnType<typeof useConversationDraft>;
+        let submitted = false;
+        function Editor() {
+            const [key, setKey] = useMentionState(0);
+            const [command, setCommand] = useMentionState({ text: "", version: 0 });
+            draft = useConversationDraft({
+                accountId: "pending", conversationId: null, branchId: null, temporary: false,
+                validateReference: () => true,
+                onRestore: (text) => setCommand((c) => ({ text, version: c.version + 1 })),
+            });
+            useLayoutEffect(() => setKey((value) => value + 1), [draft.identity]);
+            return <EscapeLayerProvider>
+                <SearcherAssistantRuntimeProvider
+                    isRunning={false} messages={[]} draftKey={key} draftCommand={command}
+                    onDraftChange={draft.change} onAttachmentCountChange={draft.attachments}
+                    onNewMessage={async (_, files) => {
+                        submitted = files?.[0]?.name === "original.png";
+                        const settle = draft.capture();
+                        const ok = await result.promise;
+                        settle(ok);
+                        return ok;
+                    }}
+                >
+                    <ThreadPrimitive.Root>
+                        <ComposerHarness draftKey={key} onComposer={(api) => { aui = api; }} />
+                    </ThreadPrimitive.Root>
+                </SearcherAssistantRuntimeProvider>
+            </EscapeLayerProvider>;
+        }
+        await ctx.render(<Editor />);
+        await ctx.actFlush(() => aui.composer.addAttachment(makePngFile("original.png")));
+        await ctx.actFlush(() => aui.composer.setText("original"));
+        if (change === "prepare") {
+            const wait = Promise.withResolvers<void>();
+            const send = SearcherAttachmentAdapter.prototype.send;
+            const spy = vi.spyOn(SearcherAttachmentAdapter.prototype, "send").mockImplementationOnce(
+                async function (this: SearcherAttachmentAdapter, attachment) {
+                    await wait.promise;
+                    return send.call(this, attachment);
+                },
+            );
+            try {
+                await ctx.actFlush(() => { aui.composer.send(); });
+                expect(spy).toHaveBeenCalledOnce();
+                await ctx.actFlush(draft.newDraft);
+                await ctx.actFlush(() => wait.resolve());
+                expect(submitted).toBe(false);
+                expect(aui.composer.getState().attachments).toHaveLength(0);
+                expect(draft.alternatives[0]?.text).toBe("original");
+            } finally {
+                spy.mockRestore();
+            }
+            return;
+        }
+        await ctx.actFlush(() => { aui.composer.send(); });
+        expect(submitted).toBe(true);
+        if (change === "restore") {
+            await ctx.actFlush(() => result.resolve(false));
+            expect(aui.composer.getState().text).toBe("original");
+            expect(aui.composer.getState().attachments[0]?.name).toBe("original.png");
+            expect(draft.missing).toBe(false);
+            return;
+        }
+        if (change === "switch") await ctx.actFlush(draft.newDraft);
+        else await ctx.actFlush(() => aui.composer.setText("next"));
+        await ctx.actFlush(() => result.resolve(false));
+        expect(aui.composer.getState().text).toBe(change === "switch" ? "" : "next");
+        expect(aui.composer.getState().attachments).toHaveLength(0);
+        const records = change === "switch" ? draft.alternatives : draft.versions;
+        expect(records.find((r) => r.text === "original")?.attachments).toBe(true);
+    });
+});
+
+test("switching draft keys drops attachments even when the conversation stays new", async () => {
+    await withMounted(async (ctx) => {
+        let add!: (file: File) => Promise<void>;
+        await ctx.render(renderComposer({ onReady: (c) => { add = c.addAttachment; } }));
+        await ctx.actFlush(() => add(makePngFile("private.png")));
+        const selector = 'button[aria-label="预览图片：private.png"]';
+        ctx.mustQuery(selector);
+        await ctx.render(renderComposer({ draftKey: 1 }));
+        assertEquals(ctx.query(selector), null);
+    });
+});
 
 test("SearcherComposer: restores compact form immediately after removing uploaded image and supports image preview", async () => {
     await withMounted(async (ctx) => {
@@ -200,10 +398,11 @@ test("SearcherComposer: restores compact form immediately after removing uploade
         }, 30);
 
         assertEquals(surface.getAttribute("data-composer-compact"), "true");
+        assertEquals(sendCalls, 0);
     });
 });
 
-test("SearcherComposer: resets mention state on draftKey change while preserving same-batch mentionCommand", async () => {
+test("SearcherComposer: renders only the current draft’s structured document references", async () => {
     await withMounted(async (ctx) => {
         const noteA: MentionedNoteItem = {
             id: "note-a",
@@ -222,11 +421,9 @@ test("SearcherComposer: resets mention state on draftKey change while preserving
         );
         await ctx.actFlush(() => {}, 20);
 
-        const surface = ctx.mustQuery<HTMLElement>(
-            ".ask-composer-surface",
-            ctx.host,
-        );
-        assertEquals(surface.getAttribute("data-composer-compact"), null);
+        const surface = () =>
+            ctx.mustQuery<HTMLElement>(".ask-composer-surface", ctx.host);
+        assertEquals(surface().getAttribute("data-composer-compact"), null);
         assertStringIncludes(ctx.host.textContent ?? "", "旧笔记");
 
         // Removing the note immediately restores compact form
@@ -237,7 +434,7 @@ test("SearcherComposer: resets mention state on draftKey change while preserving
         await ctx.actFlush(() => {
             removeNoteBtn.click();
         }, 20);
-        assertEquals(surface.getAttribute("data-composer-compact"), "true");
+        assertEquals(surface().getAttribute("data-composer-compact"), "true");
 
         // Re-add noteA, then switch draftKey together with a new mentionCommand (like AskPage handoff)
         await ctx.render(
@@ -258,18 +455,17 @@ test("SearcherComposer: resets mention state on draftKey change while preserving
         await ctx.actFlush(() => {}, 20);
         assertEquals(ctx.host.textContent?.includes("旧笔记"), false);
         assertStringIncludes(ctx.host.textContent ?? "", "新带入笔记");
-        assertEquals(surface.getAttribute("data-composer-compact"), null);
+        assertEquals(surface().getAttribute("data-composer-compact"), null);
 
         // Switching to a fresh conversation without mentionCommand resets back to compact
         await ctx.render(
             renderComposer({
                 draftKey: 3,
-                mentionCommand: { note: noteB, version: 3 },
             }),
         );
         await ctx.actFlush(() => {}, 20);
         assertEquals(ctx.host.textContent?.includes("新带入笔记"), false);
-        assertEquals(surface.getAttribute("data-composer-compact"), "true");
+        assertEquals(surface().getAttribute("data-composer-compact"), "true");
     });
 });
 
@@ -321,9 +517,9 @@ test("SearcherComposer: shows processing chip and disables send while parsing a 
                     configurable: true,
                 });
                 this.onload?.(
-                    new ProgressEvent("load") as unknown as ProgressEvent<
-                        FileReader
-                    >,
+                    new ProgressEvent(
+                        "load",
+                    ) as unknown as ProgressEvent<FileReader>,
                 );
             };
         };
@@ -344,7 +540,10 @@ test("SearcherComposer: shows processing chip and disables send while parsing a 
                 ".ask-composer__attachment-chip.is-processing",
                 ctx.host,
             );
-            assertStringIncludes(processingChip.textContent ?? "", "report.docx");
+            assertStringIncludes(
+                processingChip.textContent ?? "",
+                "report.docx",
+            );
             assertStringIncludes(processingChip.textContent ?? "", "解析中…");
             const sendBtn = ctx.mustQuery<HTMLButtonElement>(
                 ".ask-composer__send-btn",
@@ -379,7 +578,9 @@ test("SearcherComposer: shows processing chip and disables send while parsing a 
 
 test("SearcherComposer: gates document parser preload behind explicit attachment intent", async () => {
     const source = await readFile(
-        new URL("./SearcherComposer.tsx", import.meta.url), "utf8");
+        new URL("./SearcherComposer.tsx", import.meta.url),
+        "utf8",
+    );
     assertEquals(source.includes("shouldIdlePreloadDocumentParser"), false);
     assertEquals(source.includes("requestIdleCallback"), false);
     assertEquals(

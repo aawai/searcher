@@ -1,4 +1,5 @@
 import { test } from "vitest";
+import { epochKey, ownerPrefix } from "./session-drafts.ts";
 import { assertEquals, assertRejects } from "@std/assert";
 import { act, createElement } from "react";
 import type { UserDto } from "@shared/contracts.ts";
@@ -943,6 +944,7 @@ test("M2.1 SWR auth: optimistic cached user renders at 0ms, gates mutations & ap
                 // Optimistic user shell at 0ms, authConfirmed=false, /admin strictly blocked.
                 assertEquals(latest!.user?.id, "alice");
                 assertEquals(latest!.authConfirmed, false);
+                assertEquals(latest!.aiHandoff, null);
                 assertEquals(ctx.query("#admin-secret"), null);
                 assertEquals(ctx.host.textContent?.includes("加载中…"), true);
 
@@ -979,6 +981,7 @@ test("M2.1 SWR auth: optimistic cached user renders at 0ms, gates mutations & ap
                 assertEquals(mutationDone, true);
                 assertEquals(latest!.authConfirmed, true);
                 assertEquals(await latest!.awaitSessionConfirmed(), true);
+                assertEquals(latest!.aiHandoff?.owner, "alice");
                 assertEquals(ctx.query("#admin-secret")?.textContent, "ADMIN");
                 assertEquals(
                     calls.includes("PATCH /api/documents/1"),
@@ -1109,6 +1112,7 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
                             null,
                         );
                         assertEquals(latest!.authConfirmed, true);
+                        assertEquals(latest!.aiHandoff?.owner ?? null, outcome === "mismatch" ? "bob" : null);
                         if (outcome === "mismatch") {
                             assertEquals(latest!.user?.id, "bob");
                             assertEquals(
@@ -1140,6 +1144,61 @@ test("M2.1 SWR auth: guest/401 or mismatched user cancels queued writes, clears 
     }
 });
 
+test("confirmed retries retain the workspace and late logout clears only the departing owner", async () => {
+    if (typeof globalThis.indexedDB === "undefined") setupMockIndexedDB();
+    const alice: UserDto = { id: "first", username: "alice", displayName: "Alice", role: "user" };
+    const bob = { ...alice, id: "second", username: "bob" };
+    let retries = 0;
+    const logout = Promise.withResolvers<Response>();
+    await withMockFetch((input) => {
+        if (String(input) === "/api/auth/logout") return logout.promise;
+        if (String(input) === "/api/auth/session") {
+            if (++retries === 2) return Promise.resolve(new Response(JSON.stringify({ status: false }), { status: 503 }));
+            return Promise.resolve(okEnvelopeResponse({ user: alice }));
+        }
+        return Promise.resolve(okEnvelopeResponse({ ok: true }));
+    }, async () => {
+        await withMounted(async (ctx) => {
+            let state!: AuthState;
+            function Probe() {
+                state = useAppState();
+                return null;
+            }
+            await ctx.render(createElement(AppState, null, createElement(Probe)));
+            const handoff = state.aiHandoff;
+            assertEquals(handoff?.owner, alice.id);
+            await ctx.actFlush(async () => { await state.retryConnection(); });
+            assertEquals(state.connectionError, true);
+            assertEquals(state.aiHandoff === handoff, true);
+            await ctx.actFlush(async () => { await state.retryConnection(); });
+            assertEquals(state.connectionError, false);
+            assertEquals(state.aiHandoff === handoff, true);
+            const first = ownerPrefix(alice.id) + "data:question";
+            const second = ownerPrefix(bob.id) + "data:question";
+            localStorage.setItem(first, "draft");
+            const pending = state.logout({ force: true });
+            await ctx.actFlush(() => {
+                globalThis.dispatchEvent(new window.Event("searcher:auth-expired"));
+            });
+            assertEquals(state.user, null);
+            await ctx.actFlush(() => state.login(bob));
+            localStorage.setItem(second, "new");
+            await ctx.actFlush(async () => {
+                logout.resolve(okEnvelopeResponse({ ok: true }));
+                await pending;
+            });
+            assertEquals(localStorage.getItem(first), null);
+            assertEquals(localStorage.getItem(second), "new");
+            assertEquals(state.aiHandoff?.owner, bob.id);
+            await ctx.actFlush(() => {
+                window.dispatchEvent(Object.assign(new window.Event("storage"), { key: epochKey(bob.id) }));
+            });
+            assertEquals(state.aiHandoff, null);
+            assertEquals(state.user, null);
+        });
+    });
+});
+
 test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until retryConnection confirms or rejects", async () => {
     if (
         typeof (globalThis as { indexedDB?: unknown }).indexedDB === "undefined"
@@ -1153,7 +1212,7 @@ test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until r
         role: "user",
     };
 
-    for (const retryOutcome of ["200", "401"] as const) {
+    for (const retryOutcome of ["200", "401", "login"] as const) {
         let sessionAttempts = 0;
         const calls: string[] = [];
         const fetchMock: typeof fetch = (input, init) => {
@@ -1224,6 +1283,7 @@ test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until r
 
                         assertEquals(latest!.connectionError, true);
                         assertEquals(latest!.authConfirmed, false);
+                        assertEquals(latest!.aiHandoff, null);
                         assertEquals(sessionConfirmGate.isHeld(), true);
 
                         let mutationDone = false;
@@ -1248,14 +1308,18 @@ test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until r
                         );
 
                         await act(async () => {
-                            await latest!.retryConnection();
+                            if (retryOutcome === "login") latest!.login(alice);
+                            else await latest!.retryConnection();
                             await rejected;
                             await flushMicrotasks(8);
                         });
 
                         assertEquals(latest!.authConfirmed, true);
-                        if (retryOutcome === "200") {
+                        if (retryOutcome !== "401") {
                             assertEquals(latest!.connectionError, false);
+                            assertEquals(latest!.user?.id, alice.id);
+                            assertEquals(latest!.aiHandoff !== null, true);
+                            if (retryOutcome === "login") assertEquals(sessionAttempts, 1);
                             assertEquals(mutationDone, true);
                             assertEquals(
                                 calls.includes("PATCH /api/documents/7"),

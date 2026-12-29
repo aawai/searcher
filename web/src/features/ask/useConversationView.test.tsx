@@ -1,0 +1,172 @@
+import { useState } from "react";
+import { expect, test, vi } from "vitest";
+import { withMounted } from "../../testing/react.ts";
+import { makeAiMessage } from "./test-helpers.ts";
+import type { ConversationFullData } from "./types.ts";
+import { useConversationView, type ConversationView } from "./useConversationView.ts";
+
+test("刷新与未加载锚点竞争时仍定位到当前阅读路径，不截断或切回活动版本", async () => {
+    const conversation = {
+        id: "c-1", userId: "u", title: "标题", historyEnabled: true,
+        systemInstruction: null, activeLeafMessageId: "active", createdAt: 1, updatedAt: 1,
+    };
+    const messages = [
+        makeAiMessage({ id: "root", role: "user" }),
+        makeAiMessage({ id: "active", role: "assistant", parentMessageId: "root" }),
+        makeAiMessage({ id: "alt", role: "assistant", parentMessageId: "root" }),
+        makeAiMessage({ id: "next", role: "user", parentMessageId: "alt" }),
+        makeAiMessage({ id: "leaf", role: "assistant", parentMessageId: "next" }),
+    ];
+    let view: ConversationView;
+    function Harness() {
+        const [data, setData] = useState<ConversationFullData | null>({
+            conversation,
+            messages: messages.map((m) => m.id === "root" ? { ...m, content: "", unloaded: true } : m),
+        });
+        view = useConversationView({ data, setData, onError: vi.fn(), isStreaming: false, hasUnsent: () => false });
+        return <span>{data?.conversation.activeLeafMessageId}</span>;
+    }
+    await withMounted(async (ctx) => {
+        const fetcher = vi.fn(async (url: string) => Response.json({
+            status: true, data: { conversation, messages: url.includes("anchor=root") ? messages : messages.slice(1) },
+        }));
+        vi.stubGlobal("fetch", fetcher);
+        try {
+            await ctx.render(<Harness />);
+            await ctx.actFlush(() => view.readLeaf("leaf"));
+            await ctx.actFlush(() => view.locate("next"));
+            expect(view!.leaf).toBe("leaf");
+            await ctx.actFlush(async () => {
+                view.locate("root");
+                await view.refresh();
+            });
+            expect(view!.focus?.messageId).toBe("root");
+            expect(view!.reading.messages[0].id).toBe("root");
+            expect(view!.leaf).toBe("leaf");
+            expect(view!.reviewing).toBe(true);
+            expect(ctx.host.textContent).toBe("active");
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
+const base = {
+    id: "c-1", userId: "u", title: "标题", historyEnabled: true,
+    activeLeafMessageId: "a", branchRevision: 1, revision: 1,
+    createdAt: 1, updatedAt: 1,
+};
+const rows = [
+    makeAiMessage({ id: "root", role: "user" }),
+    makeAiMessage({ id: "a", role: "assistant", parentMessageId: "root" }),
+    makeAiMessage({ id: "b", role: "assistant", parentMessageId: "root" }),
+    makeAiMessage({ id: "question", role: "user", parentMessageId: "b" }),
+    makeAiMessage({ id: "answer", role: "assistant", parentMessageId: "question" }),
+    makeAiMessage({ id: "follow-up", role: "user", parentMessageId: "answer" }),
+    makeAiMessage({ id: "end", role: "assistant", parentMessageId: "follow-up" }),
+    makeAiMessage({ id: "c", role: "assistant", parentMessageId: "root" }),
+];
+const response = (data: unknown) => Response.json({ status: true, data });
+const unloaded = (id: string) => rows.map((m) =>
+    m.id === id ? { ...m, content: "", unloaded: true } : m
+);
+
+function reader(initial: ConversationFullData, unsent = false) {
+    let view: ConversationView;
+    function Reader() {
+        const [data, setData] = useState<ConversationFullData | null>(initial);
+        view = useConversationView({
+            data, setData, isStreaming: false, hasUnsent: () => unsent,
+            onError: (message) => { if (message) throw new Error(message); },
+        });
+        return <div ref={view.viewport}>{data?.conversation.activeLeafMessageId}</div>;
+    }
+    return { Reader, current: () => view };
+}
+
+test("搜索其他分支的提问保留后续回答，显式选中续写位置才截断路径", () =>
+    withMounted(async ({ render, actFlush, host }) => {
+        const { Reader, current } = reader({ conversation: base, messages: rows });
+        await render(<Reader />);
+        await actFlush(() => current().locate("question"));
+        expect(current().focus?.messageId).toBe("question");
+        expect(current().branch.map((m) => m.id)).toEqual([
+            "root", "b", "question", "answer", "follow-up", "end",
+        ]);
+        expect(host.textContent).toBe("a");
+        await actFlush(() => current().readLeaf("question"));
+        expect(current().leaf).toBe("question");
+    }));
+
+test.each([false, true])("旁支返回恢复早期阅读段和滚动位置，需重新加载=%s", (evict) =>
+    withMounted(async ({ render, actFlush }) => {
+        const conversation = { ...base, activeLeafMessageId: "end" };
+        const messages = unloaded("answer");
+        const { Reader, current } = reader({ conversation, messages });
+        await render(<Reader />);
+        await actFlush(() => current().locate("question"));
+        current().viewport.current!.scrollTop = 125;
+        await actFlush(() => current().startSide("question"));
+        const fetcher = vi.spyOn(globalThis, "fetch");
+        try {
+            if (evict) {
+                fetcher.mockResolvedValueOnce(response({
+                    conversation: { ...conversation, revision: 2 },
+                    messages: messages.map((m) => ["root", "b", "question"].includes(m.id)
+                        ? { ...m, content: "", unloaded: true } : m),
+                }));
+                await actFlush(() => current().refresh());
+                fetcher.mockResolvedValueOnce(response({
+                    conversation: { ...conversation, revision: 2 }, messages,
+                }));
+            }
+            current().viewport.current!.scrollTop = 0;
+            await actFlush(() => current().back());
+            expect(current().side).toBeUndefined();
+            expect(current().leaf).toBe("end");
+            expect(current().reading.head).toBe("question");
+            expect(current().viewport.current!.scrollTop).toBe(125);
+            if (evict) expect(fetcher.mock.calls.at(-1)?.[0]).toContain("anchor=question");
+        } finally { fetcher.mockRestore(); }
+    }));
+
+test("加载公共祖先时对端更改活动叶，保护本地原分支草稿", () =>
+    withMounted(async ({ render, actFlush, host }) => {
+        const { Reader, current } = reader({ conversation: base, messages: unloaded("root") }, true);
+        const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response({
+            conversation: { ...base, activeLeafMessageId: "end", branchRevision: 2 }, messages: rows,
+        }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().locate("root"));
+            expect(current().focus?.messageId).toBe("root");
+            expect(current().leaf).toBe("a");
+            expect(current().notice).toContain("草稿");
+            expect(host.textContent).toBe("end");
+        } finally { fetcher.mockRestore(); }
+    }));
+
+test.each([false, true])("迟到的续写响应不覆盖新阅读选择或较新修订，已刷新=%s", (refresh) =>
+    withMounted(async ({ render, actFlush, host }) => {
+        const { Reader, current } = reader({ conversation: base, messages: rows });
+        const patch = Promise.withResolvers<Response>();
+        const fetcher = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(patch.promise);
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().readLeaf("end"));
+            const accepting = current().accept();
+            await actFlush(() => current().locate("c"));
+            if (refresh) {
+                fetcher.mockResolvedValueOnce(response({
+                    conversation: { ...base, revision: 3, branchRevision: 3 }, messages: rows,
+                }));
+                await actFlush(() => current().refresh());
+            }
+            await actFlush(async () => {
+                patch.resolve(response({ ...base, activeLeafMessageId: "end", branchRevision: 2, revision: 2 }));
+                await accepting;
+            });
+            expect(current().leaf).toBe("c");
+            expect(host.textContent).toBe(refresh ? "a" : "end");
+        } finally { fetcher.mockRestore(); }
+    }));

@@ -6,17 +6,13 @@ import type {
     SourceCitation,
 } from "../ask/types.ts";
 import { makeAiMessage } from "../ask/test-helpers.ts";
+import { AiHandoff, type InlineAnswerLiveEvent } from "./ai-handoff.ts";
 import {
     canCopyInlineAnswer,
     canExpandInlineAnswer,
     canSaveInlineAnswerToNote,
-    clearInlineAnswerLive,
     deriveInlineAnswer,
-    getInlineAnswerLive,
-    type InlineAnswerLiveEvent,
     orderSources,
-    publishInlineAnswerLive,
-    subscribeInlineAnswerLive,
 } from "./inline-answer.ts";
 
 const web = (url: string, title = url): SourceCitation => ({ url, title });
@@ -134,12 +130,13 @@ test("deriveInlineAnswer maps pending, streaming, terminal, interrupted, and err
         conv: ConversationFullData | null,
         isStreaming = false,
         error: string | null = null,
-    ) => deriveInlineAnswer({
-        question: "q",
-        conversation: conv,
-        isStreaming,
-        error,
-    });
+    ) =>
+        deriveInlineAnswer({
+            question: "q",
+            conversation: conv,
+            isStreaming,
+            error,
+        });
 
     assertEquals(
         derive(conversation({ status: "complete", content: "好" })).status,
@@ -161,16 +158,16 @@ test("deriveInlineAnswer maps pending, streaming, terminal, interrupted, and err
     assertEquals(typeof failed.failureReason, "string");
 
     const preMessageErr = derive(null, false, "请求失败 (HTTP 500)");
-    assertEquals([preMessageErr.status, preMessageErr.conversationId], [
-        "failed",
-        null,
-    ]);
+    assertEquals(
+        [preMessageErr.status, preMessageErr.conversationId],
+        ["failed", null],
+    );
 
     const userOnly = derive(conversation(null), true);
-    assertEquals([userOnly.status, userOnly.conversationId], [
-        "pending",
-        "c-1",
-    ]);
+    assertEquals(
+        [userOnly.status, userOnly.conversationId],
+        ["pending", "c-1"],
+    );
 });
 
 test("canExpandInlineAnswer allows expanding as soon as conversationId arrives, including mid-stream", () => {
@@ -233,53 +230,78 @@ test("canCopyInlineAnswer and canSaveInlineAnswerToNote enable whenever non-empt
     assertEquals(canSaveInlineAnswerToNote({ answer: "第一段回答" }), true);
 });
 
-test("inline answer live handoff bus delivers active streaming snapshot, updates, and completion", () => {
-    const convId = "c-live-handoff";
+test("only the issuing login and exact route can consume an expanded answer", () => {
+    const session = new AiHandoff("u");
+    const snapshot = conversation({
+        status: "complete",
+        content: "不写入历史",
+    });
+    const ticket = session.offerAnswer(snapshot);
+    assertEquals(Object.keys(ticket!), ["aiTicket"]);
+    assertEquals(session.peekAnswer("c-1", { conversation: snapshot }), null);
+    assertEquals(session.peekAnswer("wrong", ticket), null);
+    assertEquals(new AiHandoff("other").peekAnswer("c-1", ticket), null);
+    assertEquals(new AiHandoff("u").peekAnswer("c-1", ticket), null);
+    assertEquals(session.peekAnswer("c-1", ticket), snapshot);
+    assertEquals(session.peekAnswer("c-1", ticket), snapshot);
+    session.releaseAnswer(ticket);
+    assertEquals(session.peekAnswer("c-1", ticket), null);
+});
+
+test("inline streams replay to a late subscriber in this login only and drop completion", () => {
+    const session = new AiHandoff("u");
+    const other = new AiHandoff("other");
+    const seen: InlineAnswerLiveEvent[] = [];
+    const foreign: InlineAnswerLiveEvent[] = [];
+    const active = {
+        conversation: conversation({ status: "streaming", content: "第一句" }),
+        isStreaming: true,
+    };
+    const done = {
+        conversation: conversation({
+            status: "complete",
+            content: "第一句，完整结束。",
+        }),
+        isStreaming: false,
+    };
+    session.publish(active);
+    const unsubscribe = session.subscribe("c-1", (event) => seen.push(event));
+    other.subscribe("c-1", (event) => foreign.push(event));
+    assertEquals(seen, [active]);
+    assertEquals(other.offerAnswer(active.conversation), null);
+    other.publish(active);
+    assertEquals(other.getLive("c-1"), null);
+    session.publish(done);
+    assertEquals(seen, [active, done]);
+    assertEquals(foreign, []);
+    assertEquals(session.getLive("c-1"), null);
+    unsubscribe();
+    session.publish(active);
+    assertEquals(seen, [active, done]);
+});
+
+test("logout invalidates unconsumed answers, aborts streams and rejects late callbacks", () => {
+    const session = new AiHandoff("u");
+    const snapshot = conversation({ status: "streaming", content: "未结束" });
+    const ticket = session.offerAnswer(snapshot);
+    let stops = 0;
+    const event = {
+        conversation: snapshot,
+        isStreaming: true,
+        stop: () => {
+            stops++;
+        },
+    };
     const received: InlineAnswerLiveEvent[] = [];
-    const streamingSnap = {
-        ...conversation({ status: "streaming", content: "第一句" }),
-        conversation: {
-            ...conversation(null).conversation,
-            id: convId,
-        },
-    };
-    const doneSnap = {
-        ...conversation({ status: "complete", content: "第一句，完整结束。" }),
-        conversation: {
-            ...conversation(null).conversation,
-            id: convId,
-        },
-    };
-
-    try {
-        publishInlineAnswerLive({
-            conversationId: convId,
-            conversation: streamingSnap,
-            isStreaming: true,
-        });
-        assertEquals(getInlineAnswerLive(convId)?.isStreaming, true);
-
-        // Late subscriber (AskPage mounted after click) receives active snapshot immediately.
-        const unsub = subscribeInlineAnswerLive(convId, (event) => {
-            received.push(event);
-        });
-        assertEquals(received.length, 1);
-        assertEquals(received[0].conversation, streamingSnap);
-        assertEquals(received[0].isStreaming, true);
-
-        // Completion clears active slot and delivers final snapshot.
-        publishInlineAnswerLive({
-            conversationId: convId,
-            conversation: doneSnap,
-            isStreaming: false,
-        });
-        assertEquals(getInlineAnswerLive(convId), null);
-        assertEquals(received.length, 2);
-        assertEquals(received[1].conversation, doneSnap);
-        assertEquals(received[1].isStreaming, false);
-
-        unsub();
-    } finally {
-        clearInlineAnswerLive(convId);
-    }
+    session.publish(event);
+    session.subscribe("c-1", (value) => received.push(value));
+    session.dispose();
+    session.publish(event);
+    session.dispose();
+    assertEquals(stops, 1);
+    assertEquals(received, [event]);
+    assertEquals(session.getLive("c-1"), null);
+    assertEquals(session.peekAnswer("c-1", ticket), null);
+    assertEquals(session.offerAnswer(snapshot), null);
+    assertEquals(new AiHandoff("u").getLive("c-1"), null);
 });

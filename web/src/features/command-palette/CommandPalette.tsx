@@ -33,6 +33,8 @@ import {
 } from "lucide-react";
 import type { PersonalSearchDto } from "@shared/personal-search.ts";
 import { routes } from "../../app/routes.ts";
+import WorkbenchDialog from "../ask/WorkbenchActions.tsx";
+import { Button } from "../../components/ui/button.tsx";
 import { useAppState } from "../../app/state.tsx";
 import { runThemeIrisTransition } from "../../design-system/theme-transition.ts";
 import { WebAppGlyph } from "../../components/searcher/WebAppIcon.tsx";
@@ -40,7 +42,10 @@ import {
     type AnyRetroPixelIconName,
     ChromeIcon,
 } from "../../components/ui/retro-pixel-icons.tsx";
-import { KeyboardAction, QuickCommandIcon } from "../omnibox/OmniboxListbox.tsx";
+import {
+    KeyboardAction,
+    QuickCommandIcon,
+} from "../omnibox/OmniboxListbox.tsx";
 import { splitSuggestionLabel } from "../omnibox/split-label.ts";
 import { copyTextToClipboard } from "../../lib/clipboard.ts";
 import {
@@ -143,9 +148,10 @@ function PaletteItemIcon({ item }: { item: CommandPaletteItem }) {
             />
         );
     }
-    const [pixelName, Icon] = item.kind === "window"
-        ? WINDOW_TARGET_ICONS[item.windowId]
-        : SIMPLE_PALETTE_ICONS[item.kind];
+    const [pixelName, Icon] =
+        item.kind === "window"
+            ? WINDOW_TARGET_ICONS[item.windowId]
+            : SIMPLE_PALETTE_ICONS[item.kind];
     return (
         <ChromeIcon
             name={pixelName}
@@ -167,11 +173,12 @@ export function CommandPalette({
     const navigate = useNavigate();
     const location = useLocation();
     const windowManager = useWindowManager();
-    const { user, appearance, setAppearance } = useAppState();
+    const { user, aiHandoff, appearance, setAppearance } = useAppState();
     const signedIn = Boolean(user);
-    const aiAvailable = signedIn && aiModels.length > 0;
+    const aiAvailable = !!aiHandoff && aiModels.length > 0;
 
     const [query, setQuery] = useState("");
+    const [workbench, setWorkbench] = useState(false);
     const [personal, setPersonal] = useState<PersonalSearchDto | null>(null);
     const [personalDenied, setPersonalDenied] = useState(false);
     const [conversations, setConversations] = useState<
@@ -201,10 +208,13 @@ export function CommandPalette({
         }
     }, []);
 
-    const closePalette = useCallback((restoreFocus = true) => {
-        clearCopiedTimer();
-        onOpenChange(false, restoreFocus);
-    }, [clearCopiedTimer, onOpenChange]);
+    const closePalette = useCallback(
+        (restoreFocus = true) => {
+            clearCopiedTimer();
+            onOpenChange(false, restoreFocus);
+        },
+        [clearCopiedTimer, onOpenChange],
+    );
 
     // Reset transient query/selection state each time the palette reopens.
     useEffect(() => {
@@ -218,6 +228,7 @@ export function CommandPalette({
             setSelectedId(null);
             setSelectionSource("keyboard");
         }
+        if (!open) setWorkbench(false);
         wasOpenRef.current = open;
     }, [open, clearCopiedTimer]);
 
@@ -227,6 +238,7 @@ export function CommandPalette({
         setPersonalDenied(false);
         setConversations([]);
     }, [user?.id]);
+    useEffect(() => setWorkbench(false), [user?.id]);
 
     // Cleanup pending close timer on unmount.
     useEffect(() => clearCopiedTimer, [clearCopiedTimer]);
@@ -237,15 +249,17 @@ export function CommandPalette({
         const controller = new AbortController();
         api<AiConversationDto[]>("/api/ai/conversations", {
             signal: controller.signal,
-        }).then((list) => {
-            if (!controller.signal.aborted) {
-                setConversations(Array.isArray(list) ? list : []);
-            }
-        }).catch(() => {
-            if (!controller.signal.aborted) {
-                setConversations([]);
-            }
-        });
+        })
+            .then((list) => {
+                if (!controller.signal.aborted) {
+                    setConversations(Array.isArray(list) ? list : []);
+                }
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) {
+                    setConversations([]);
+                }
+            });
         return () => controller.abort();
     }, [open, signedIn, user?.id]);
 
@@ -263,19 +277,21 @@ export function CommandPalette({
             api<PersonalSearchDto>(
                 `/api/search/personal?${new URLSearchParams({ q: trimmed })}`,
                 { signal: controller.signal },
-            ).then((result) => {
-                if (controller.signal.aborted) return;
-                setPersonal(result);
-                setPersonalDenied(false);
-                setLoadingPersonal(false);
-            }).catch((cause) => {
-                if (controller.signal.aborted) return;
-                if (cause instanceof ApiError && cause.code === 401) {
-                    setPersonalDenied(true);
-                }
-                setPersonal(null);
-                setLoadingPersonal(false);
-            });
+            )
+                .then((result) => {
+                    if (controller.signal.aborted) return;
+                    setPersonal(result);
+                    setPersonalDenied(false);
+                    setLoadingPersonal(false);
+                })
+                .catch((cause) => {
+                    if (controller.signal.aborted) return;
+                    if (cause instanceof ApiError && cause.code === 401) {
+                        setPersonalDenied(true);
+                    }
+                    setPersonal(null);
+                    setLoadingPersonal(false);
+                });
         }, PERSONAL_SEARCH_DEBOUNCE_MS);
         return () => {
             clearTimeout(timer);
@@ -283,7 +299,8 @@ export function CommandPalette({
         };
     }, [open, signedIn, personalDenied, query]);
 
-    const isHomeActive = location.pathname === routes.home &&
+    const isHomeActive =
+        location.pathname === routes.home &&
         (!windowManager || windowManager.activeId === null);
 
     const groups = useMemo(
@@ -319,8 +336,12 @@ export function CommandPalette({
         [flatItems, selectedId],
     );
 
-    const navigating = vivid && open && activeItemId !== null &&
-        selectionSource === "keyboard" && !composing;
+    const navigating =
+        vivid &&
+        open &&
+        activeItemId !== null &&
+        selectionSource === "keyboard" &&
+        !composing;
 
     const optionDomId = useCallback(
         (id: string) => `${optionIdPrefix}-${encodeURIComponent(id)}`,
@@ -334,183 +355,196 @@ export function CommandPalette({
         });
     }, [open, activeItemId, selectionSource, optionDomId]);
 
-    const recordPaletteOrigin = useCallback((windowId: WindowId) => {
-        if (!windowManager) return;
-        const activeEl = activeItemId
-            ? document.getElementById(optionDomId(activeItemId))
-            : null;
-        const panelEl = document.querySelector<HTMLElement>(
-            ".command-palette-panel",
-        );
-        const rect = rectFromElement(activeEl) ?? rectFromElement(panelEl);
-        if (rect) windowManager.recordOrigin(windowId, rect);
-    }, [activeItemId, optionDomId, windowManager]);
+    const recordPaletteOrigin = useCallback(
+        (windowId: WindowId) => {
+            if (!windowManager) return;
+            const activeEl = activeItemId
+                ? document.getElementById(optionDomId(activeItemId))
+                : null;
+            const panelEl = document.querySelector<HTMLElement>(
+                ".command-palette-panel",
+            );
+            const rect = rectFromElement(activeEl) ?? rectFromElement(panelEl);
+            if (rect) windowManager.recordOrigin(windowId, rect);
+        },
+        [activeItemId, optionDomId, windowManager],
+    );
 
-    const executeWindowTarget = useCallback((target: PaletteWindowTarget) => {
-        if (target !== "home") recordPaletteOrigin(target);
-        closePalette(false);
-        if (target === "home") {
-            if (windowManager) windowManager.showDesktop();
-            else navigate(routes.home);
-            return;
-        }
-        if (windowManager) {
-            windowManager.activate(target);
-            return;
-        }
-        const fallback: Record<
-            Exclude<PaletteWindowTarget, "home">,
-            string
-        > = {
-            settings: routes.settings(),
-            ai: routes.ask,
-            trash: routes.trash,
-            notes: "/?view=notes",
-            apps: "/?view=apps",
-        };
-        navigate(fallback[target]);
-    }, [closePalette, navigate, recordPaletteOrigin, windowManager]);
-
-    const executeCommand = useCallback((command: SearchQuickCommand) => {
-        const { target } = command;
-        switch (target.type) {
-            case "theme":
-                void runThemeIrisTransition(
-                    null,
-                    () => void setAppearance({ theme: target.theme }),
-                );
-                closePalette(true);
-                return;
-            case "route":
-                closePalette(false);
-                navigate(
-                    target.to,
-                    shouldUseViewTransition(target.to)
-                        ? { viewTransition: true }
-                        : undefined,
-                );
-                return;
-            case "library":
-                executeWindowTarget("notes");
-                return;
-            case "apps":
-                executeWindowTarget("apps");
-                return;
-            case "mode":
-                executeWindowTarget("ai");
-                return;
-            case "engine":
-                void setAppearance({ engine: target.engine });
-                executeWindowTarget("home");
-                return;
-        }
-    }, [closePalette, executeWindowTarget, navigate, setAppearance]);
-
-    const copyItem = useCallback((id: string, value: string, successKey: string) => {
-        clearCopiedTimer();
-        const request = copyRequest.current;
-        setFailedId(null);
-        setCopiedValue(null);
-        const complete = (ok: boolean) => {
-            if (copyRequest.current !== request) return;
-            if (!ok) {
-                setFailedId(id);
+    const executeWindowTarget = useCallback(
+        (target: PaletteWindowTarget) => {
+            if (target !== "home") recordPaletteOrigin(target);
+            closePalette(false);
+            if (target === "home") {
+                if (windowManager) windowManager.showDesktop();
+                else navigate(routes.home);
                 return;
             }
-            setCopiedValue(successKey);
-            copiedTimerRef.current = setTimeout(() => {
-                copiedTimerRef.current = null;
-                closePalette(true);
-            }, COPIED_CLOSE_DELAY_MS);
-        };
-        const result = copyTextToClipboard(value);
-        if (vivid) void result.then(complete);
-        else complete(true);
-    }, [clearCopiedTimer, closePalette, vivid]);
-
-    const executeItem = useCallback((
-        item: CommandPaletteItem,
-        options?: { openDocument?: boolean },
-    ) => {
-        switch (item.kind) {
-            case "calculator": {
-                const value = item.result.formatted;
-                copyItem(paletteItemId(item), value, `calc:${value}`);
+            if (windowManager) {
+                windowManager.activate(target);
                 return;
             }
-            case "snippet": {
-                if (options?.openDocument) {
+            const fallback: Record<
+                Exclude<PaletteWindowTarget, "home">,
+                string
+            > = {
+                settings: routes.settings(),
+                ai: routes.ask,
+                trash: routes.trash,
+                notes: "/?view=notes",
+                apps: "/?view=apps",
+            };
+            navigate(fallback[target]);
+        },
+        [closePalette, navigate, recordPaletteOrigin, windowManager],
+    );
+
+    const executeCommand = useCallback(
+        (command: SearchQuickCommand) => {
+            const { target } = command;
+            switch (target.type) {
+                case "theme":
+                    void runThemeIrisTransition(
+                        null,
+                        () => void setAppearance({ theme: target.theme }),
+                    );
+                    closePalette(true);
+                    return;
+                case "route":
+                    closePalette(false);
+                    navigate(
+                        target.to,
+                        shouldUseViewTransition(target.to)
+                            ? { viewTransition: true }
+                            : undefined,
+                    );
+                    return;
+                case "library":
+                    executeWindowTarget("notes");
+                    return;
+                case "apps":
+                    executeWindowTarget("apps");
+                    return;
+                case "mode":
+                    executeWindowTarget("ai");
+                    return;
+                case "engine":
+                    void setAppearance({ engine: target.engine });
+                    executeWindowTarget("home");
+                    return;
+            }
+        },
+        [closePalette, executeWindowTarget, navigate, setAppearance],
+    );
+
+    const copyItem = useCallback(
+        (id: string, value: string, successKey: string) => {
+            clearCopiedTimer();
+            const request = copyRequest.current;
+            setFailedId(null);
+            setCopiedValue(null);
+            const complete = (ok: boolean) => {
+                if (copyRequest.current !== request) return;
+                if (!ok) {
+                    setFailedId(id);
+                    return;
+                }
+                setCopiedValue(successKey);
+                copiedTimerRef.current = setTimeout(() => {
+                    copiedTimerRef.current = null;
+                    closePalette(true);
+                }, COPIED_CLOSE_DELAY_MS);
+            };
+            const result = copyTextToClipboard(value);
+            if (vivid) void result.then(complete);
+            else complete(true);
+        },
+        [clearCopiedTimer, closePalette, vivid],
+    );
+
+    const executeItem = useCallback(
+        (item: CommandPaletteItem, options?: { openDocument?: boolean }) => {
+            switch (item.kind) {
+                case "calculator": {
+                    const value = item.result.formatted;
+                    copyItem(paletteItemId(item), value, `calc:${value}`);
+                    return;
+                }
+                case "snippet": {
+                    if (options?.openDocument) {
+                        recordPaletteOrigin("notes");
+                        closePalette(false);
+                        navigate(routes.home, {
+                            state: { openDocumentId: item.document.id },
+                        });
+                        return;
+                    }
+                    const id = paletteItemId(item);
+                    copyItem(id, item.command, id);
+                    return;
+                }
+                case "document":
                     recordPaletteOrigin("notes");
                     closePalette(false);
                     navigate(routes.home, {
                         state: { openDocumentId: item.document.id },
                     });
                     return;
-                }
-                const id = paletteItemId(item);
-                copyItem(id, item.command, id);
-                return;
-            }
-            case "document":
-                recordPaletteOrigin("notes");
-                closePalette(false);
-                navigate(routes.home, {
-                    state: { openDocumentId: item.document.id },
-                });
-                return;
-            case "app": {
-                const urlStr = /^https?:\/\//i.test(item.app.url)
-                    ? item.app.url
-                    : `https://${item.app.url}`;
-                try {
-                    const url = new URL(urlStr);
-                    if (
-                        url.protocol !== "http:" && url.protocol !== "https:"
-                    ) {
-                        return;
+                case "app": {
+                    const urlStr = /^https?:\/\//i.test(item.app.url)
+                        ? item.app.url
+                        : `https://${item.app.url}`;
+                    try {
+                        const url = new URL(urlStr);
+                        if (
+                            url.protocol !== "http:" &&
+                            url.protocol !== "https:"
+                        ) {
+                            return;
+                        }
+                        const openMode =
+                            (item.app.openMode ?? "global") === "global"
+                                ? appearance.target
+                                : item.app.openMode === "new_tab"
+                                  ? "new_tab"
+                                  : "current";
+                        closePalette(true);
+                        if (openMode === "new_tab") {
+                            globalThis.open(
+                                url.href,
+                                "_blank",
+                                "noopener,noreferrer",
+                            );
+                        } else {
+                            globalThis.location.assign(url.href);
+                        }
+                    } catch {
+                        // Ignore malformed URLs safely.
                     }
-                    const openMode = (item.app.openMode ?? "global") ===
-                            "global"
-                        ? appearance.target
-                        : item.app.openMode === "new_tab"
-                        ? "new_tab"
-                        : "current";
-                    closePalette(true);
-                    if (openMode === "new_tab") {
-                        globalThis.open(
-                            url.href,
-                            "_blank",
-                            "noopener,noreferrer",
-                        );
-                    } else {
-                        globalThis.location.assign(url.href);
-                    }
-                } catch {
-                    // Ignore malformed URLs safely.
+                    return;
                 }
-                return;
+                case "conversation":
+                    recordPaletteOrigin("ai");
+                    closePalette(false);
+                    navigate(routes.askConversation(item.conversation.id));
+                    return;
+                case "window":
+                    executeWindowTarget(item.windowId);
+                    return;
+                case "command":
+                    executeCommand(item.command);
+                    return;
             }
-            case "conversation":
-                recordPaletteOrigin("ai");
-                closePalette(false);
-                navigate(routes.askConversation(item.conversation.id));
-                return;
-            case "window":
-                executeWindowTarget(item.windowId);
-                return;
-            case "command":
-                executeCommand(item.command);
-                return;
-        }
-    }, [
-        appearance.target,
-        copyItem,
-        closePalette,
-        executeCommand,
-        executeWindowTarget,
-        navigate,
-        recordPaletteOrigin,
-    ]);
+        },
+        [
+            appearance.target,
+            copyItem,
+            closePalette,
+            executeCommand,
+            executeWindowTarget,
+            navigate,
+            recordPaletteOrigin,
+        ],
+    );
 
     const handleInputKeyDown = (
         event: React.KeyboardEvent<HTMLInputElement>,
@@ -538,6 +572,19 @@ export function CommandPalette({
         }
     };
 
+    if (open && aiAvailable && workbench)
+        return (
+            <WorkbenchDialog
+                draft={query}
+                onClose={() => setWorkbench(false)}
+                onApply={(value) => {
+                    const state = aiHandoff?.offerDraft(value);
+                    if (!state) return;
+                    closePalette(false);
+                    void navigate(routes.ask, { state });
+                }}
+            />
+        );
     return (
         <Dialog
             open={open}
@@ -554,9 +601,12 @@ export function CommandPalette({
                 backdropClassName="command-palette-backdrop"
                 className="command-palette-panel flex flex-col"
                 initialFocus={inputRef}
-                finalFocus={restoreFocusOnClose
-                    ? () => resolveUsableFocusTarget(previousFocusRef.current)
-                    : false}
+                finalFocus={
+                    restoreFocusOnClose
+                        ? () =>
+                              resolveUsableFocusTarget(previousFocusRef.current)
+                        : false
+                }
                 aria-label="全局快速启动器"
             >
                 <DialogTitle className="sr-only">全局快速启动器</DialogTitle>
@@ -589,8 +639,8 @@ export function CommandPalette({
                         );
                     }}
                     onAction={(value) => {
-                        const target = flatItems.find((item) =>
-                            paletteItemId(item) === value
+                        const target = flatItems.find(
+                            (item) => paletteItemId(item) === value,
                         );
                         if (target) executeItem(target);
                     }}
@@ -610,14 +660,32 @@ export function CommandPalette({
                             ref={inputRef}
                             aria-label="搜索文档、应用、对话、命令或输入算式"
                             className="command-palette-input flex-1 min-w-0 border-0 bg-transparent text-[var(--foreground)] placeholder:text-[var(--muted)]"
-                            placeholder={signedIn
-                                ? "搜索文档、应用、命令或算式…"
-                                : "搜索窗口、命令或算式…"}
+                            placeholder={
+                                signedIn
+                                    ? "搜索文档、应用、命令或算式…"
+                                    : "搜索窗口、命令或算式…"
+                            }
                             onCompositionStart={() => setComposing(true)}
                             onCompositionEnd={() => setComposing(false)}
                             onBlur={() => setComposing(false)}
                             onKeyDown={handleInputKeyDown}
                         />
+                        {aiAvailable && (
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                className="shrink-0 min-h-11"
+                                data-ask-action="palette-workbench"
+                                onClick={() => {
+                                    clearCopiedTimer();
+                                    setCopiedValue(null);
+                                    setWorkbench(true);
+                                }}
+                            >
+                                <Sparkles size="1em" aria-hidden="true" /> AI
+                                工作台
+                            </Button>
+                        )}
                     </div>
 
                     {groups.length === 0 && (
@@ -649,9 +717,11 @@ export function CommandPalette({
                                             id={optionDomId(id)}
                                             value={id}
                                             data-command-id={id}
-                                            data-selection-source={selected
-                                                ? selectionSource
-                                                : undefined}
+                                            data-selection-source={
+                                                selected
+                                                    ? selectionSource
+                                                    : undefined
+                                            }
                                             className="command-palette-option relative flex items-center gap-3 w-full px-3 py-2 cursor-pointer select-none"
                                         >
                                             <span className="inline-flex items-center justify-center icon-lg shrink-0 text-[var(--muted)]">
@@ -660,7 +730,9 @@ export function CommandPalette({
                                             <PaletteItemContent
                                                 item={item}
                                                 failed={failed}
-                                                keyboard={navigating && selected}
+                                                keyboard={
+                                                    navigating && selected
+                                                }
                                                 copiedValue={copiedValue}
                                                 matchingQuery={query.trim()}
                                             />
@@ -673,28 +745,43 @@ export function CommandPalette({
                 </Command>
 
                 <span className="sr-only" role="status" aria-live="polite">
-                    {failedId ? "复制失败" : copiedValue
-                        ? copiedValue.startsWith("snippet:")
-                            ? "已复制片段命令"
-                            : `已复制计算结果：${
-                                copiedValue.slice("calc:".length)
-                            }`
-                        : `共 ${flatItems.length} 项结果`}
+                    {failedId
+                        ? "复制失败"
+                        : copiedValue
+                          ? copiedValue.startsWith("snippet:")
+                              ? "已复制片段命令"
+                              : `已复制计算结果：${copiedValue.slice(
+                                    "calc:".length,
+                                )}`
+                          : `共 ${flatItems.length} 项结果`}
                 </span>
             </DialogContent>
         </Dialog>
     );
 }
 
-function CopyBadge({ copied, failed, snippet }: {
+function CopyBadge({
+    copied,
+    failed,
+    snippet,
+}: {
     copied: boolean;
     failed: boolean;
     snippet?: boolean;
 }) {
-    if (failed) return <span className="command-palette-badge is-failed">复制失败</span>;
+    if (failed)
+        return (
+            <span className="command-palette-badge is-failed">复制失败</span>
+        );
     return copied ? (
         <span className="command-palette-badge command-palette-badge--copied inline-flex items-center gap-1 px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full">
-            <ChromeIcon name="check" fallback={Check} size="1em" className="icon-sm" aria-hidden="true" />
+            <ChromeIcon
+                name="check"
+                fallback={Check}
+                size="1em"
+                className="icon-sm"
+                aria-hidden="true"
+            />
             已复制
         </span>
     ) : (
@@ -749,9 +836,11 @@ function PaletteItemContent({
                             ).map((seg, i) => (
                                 <span
                                     key={i}
-                                    className={seg.kind === "match"
-                                        ? "command-palette-match font-semibold text-[var(--accent)]"
-                                        : undefined}
+                                    className={
+                                        seg.kind === "match"
+                                            ? "command-palette-match font-semibold text-[var(--accent)]"
+                                            : undefined
+                                    }
                                 >
                                     {seg.text}
                                 </span>
@@ -768,9 +857,11 @@ function PaletteItemContent({
                             (seg, i) => (
                                 <span
                                     key={i}
-                                    className={seg.kind === "match"
-                                        ? "command-palette-match font-semibold text-[var(--foreground)]"
-                                        : undefined}
+                                    className={
+                                        seg.kind === "match"
+                                            ? "command-palette-match font-semibold text-[var(--foreground)]"
+                                            : undefined
+                                    }
                                 >
                                     {seg.text}
                                 </span>
@@ -783,25 +874,28 @@ function PaletteItemContent({
             </>
         );
     }
-    const title = item.kind === "document"
-        ? item.document.displayTitle
-        : item.kind === "app"
-        ? item.app.name
-        : item.kind === "conversation"
-        ? item.conversation.title || "未命名"
-        : item.kind === "window"
-        ? item.label
-        : item.command.action;
-    const subtitle = item.kind === "document"
-        ? item.document.snippet
-        : item.kind === "app"
-        ? item.app.url.replace(/^https?:\/\//i, "").replace(/\/$/, "")
-        : undefined;
-    const badge = item.kind === "document"
-        ? item.document.notebookName
-        : item.kind === "window"
-        ? item.statusLabel
-        : null;
+    const title =
+        item.kind === "document"
+            ? item.document.displayTitle
+            : item.kind === "app"
+              ? item.app.name
+              : item.kind === "conversation"
+                ? item.conversation.title || "未命名"
+                : item.kind === "window"
+                  ? item.label
+                  : item.command.action;
+    const subtitle =
+        item.kind === "document"
+            ? item.document.snippet
+            : item.kind === "app"
+              ? item.app.url.replace(/^https?:\/\//i, "").replace(/\/$/, "")
+              : undefined;
+    const badge =
+        item.kind === "document"
+            ? item.document.notebookName
+            : item.kind === "window"
+              ? item.statusLabel
+              : null;
     return (
         <>
             <span className="flex-1 min-w-0 flex flex-col gap-0.5">
@@ -812,19 +906,25 @@ function PaletteItemContent({
                     </span>
                 )}
             </span>
-            {item.kind === "command"
-                ? (
-                    <span className="command-prefix">
-                        {item.command.prefix}
-                    </span>
-                )
-                : badge && (
+            {item.kind === "command" ? (
+                <span className="command-prefix">{item.command.prefix}</span>
+            ) : (
+                badge && (
                     <span className="command-palette-badge px-2 py-0.5 whitespace-nowrap shrink-0 rounded-full">
                         {badge}
                     </span>
-                )}
+                )
+            )}
             {keyboard && (
-                <KeyboardAction label={item.kind === "command" ? "执行" : item.kind === "window" ? "切换" : "打开"} />
+                <KeyboardAction
+                    label={
+                        item.kind === "command"
+                            ? "执行"
+                            : item.kind === "window"
+                              ? "切换"
+                              : "打开"
+                    }
+                />
             )}
         </>
     );

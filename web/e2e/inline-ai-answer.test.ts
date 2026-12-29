@@ -6,7 +6,7 @@ import type { Page } from "playwright";
 import { aiModels } from "../../src/db/ai-schema.ts";
 import { assertNarrowMasthead } from "./helpers/home-search.ts";
 import { visitAsk } from "./helpers/ask.ts";
-import { dockItem, windowFrame } from "./helpers/dock.ts";
+import { dockItem, userMenuTrigger, windowFrame } from "./helpers/dock.ts";
 import { createEvidenceDirectory, layoutThemes } from "./helpers/evidence.ts";
 import {
     mockWebSearch,
@@ -640,6 +640,92 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                     await page.waitForURL(/\/ask\/[^/?]+$/);
                 },
             );
+        },
+    );
+
+    await runE2eStep(
+        "expansion follows the live answer, but account B never paints A's history entry before its 404",
+        async () => {
+            // Logout revokes the real session. Do not reuse the suite's cached cookie.
+            const owner = await seedUser("handoff_writer", true);
+            const next = await harness.app.seedAskFixtureUser({ username: "handoff_reader" });
+            await withHomePage(owner, { script: NO_VIEW_TRANSITIONS }, async (page) => {
+                const question = "私有问题 8765 路线图";
+                const privateText = [question, FIRST_TOKENS, LAST_TOKENS, NOTE_TITLE];
+                const release = fake.hold();
+                const body = page.locator(".ask-assistant-body").first();
+                try {
+                    await askWithAltEnter(page, question);
+                    await card(page).getByText(FIRST_TOKENS).waitFor();
+                    await card(page).locator('[data-inline-ai-action="expand"]').click();
+                    await page.waitForURL(/\/ask\/[^/?]+$/);
+                    await body.filter({ hasText: FIRST_TOKENS }).waitFor();
+                    assert(!(await body.innerText()).includes(LAST_TOKENS));
+                } finally {
+                    release();
+                }
+                await body.filter({ hasText: LAST_TOKENS }).waitFor();
+                const oldUrl = page.url();
+                const path = "/api/ai/conversations/" + new URL(oldUrl).pathname.split("/").pop();
+                const entry = await page.evaluate(() => ({
+                    index: history.state.idx as number,
+                    state: JSON.stringify(history.state),
+                }));
+                for (const text of privateText) assert(!entry.state.includes(text));
+
+                await page.locator('[data-topbar-action="home"]').click();
+                await searchBox(page).waitFor();
+                await userMenuTrigger(page).click();
+                await page.locator('[data-user-menu-item="logout"]').click();
+                await page.locator('a[href^="/login"]:visible').first().click();
+                await page.locator("#auth-username").fill(next.username);
+                await page.locator("#auth-password").fill(next.password);
+                await page.locator('form button[type="submit"]').click();
+                await page.waitForURL(origin + "/");
+                await userMenuTrigger(page).waitFor();
+                const current = await page.request.get(origin + "/api/auth/session");
+                assertEquals((await current.json()).data.user.id, next.userId);
+
+                // Hold B's real read, scan every DOM insertion from before popstate through the first paint.
+                const observer = await page.evaluateHandle((secrets) => {
+                    const contains = (node: Node) => secrets.some((text) => node.textContent?.includes(text));
+                    const result = { leaked: contains(document.body) };
+                    const spy = new MutationObserver((records) => {
+                        for (const record of records) {
+                            if (record.type === "characterData" ? contains(record.target) :
+                                Array.from(record.addedNodes).some(contains)) result.leaked = true;
+                        }
+                    });
+                    spy.observe(document.body, { childList: true, subtree: true, characterData: true });
+                    return { result, spy };
+                }, privateText);
+                const resume = Promise.withResolvers<void>();
+                const match = (url: URL) => url.pathname === path;
+                await page.route(match, async (route) => {
+                    await resume.promise;
+                    await route.continue();
+                });
+                const offset = await page.evaluate((index) => index - history.state.idx, entry.index);
+                assert(offset < 0, "the answer is a previous browser history entry");
+                const requested = page.waitForRequest((req) => match(new URL(req.url())));
+                await page.evaluate((delta) => history.go(delta), offset);
+                const request = await requested;
+                try {
+                    await page.waitForURL(oldUrl);
+                    await page.locator(".ask-page-shell:visible").first().waitFor();
+                    await page.evaluate(() => new Promise<void>((done) =>
+                        requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+                    assertEquals(await observer.evaluate(({ result }) => result.leaked), false);
+                } finally {
+                    resume.resolve();
+                }
+                assertEquals((await request.response())?.status(), 404);
+                assertEquals(await observer.evaluate(({ result, spy }) => {
+                    spy.disconnect();
+                    return result.leaked;
+                }), false);
+                await observer.dispose();
+            });
         },
     );
 

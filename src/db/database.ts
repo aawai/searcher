@@ -19,7 +19,7 @@ const READ_INIT_PRAGMAS =
     "PRAGMA query_only=ON; PRAGMA cache_size=-64000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=268435456; PRAGMA busy_timeout=5000;";
 const activeStores = new AsyncLocalStorage<Set<DatabaseStore>>();
 const activeReadDbs = new AsyncLocalStorage<
-    Map<DatabaseStore, SearchDatabase>
+    Map<DatabaseStore, ReaderEntry>
 >();
 
 interface ReaderEntry {
@@ -92,6 +92,23 @@ export class DatabaseStore {
         this.native = native;
         this.path = path;
         this.#db = createDrizzle(native, this.#statementCache);
+    }
+
+    /** Resolve only handles owned by the current read or write callback, including after restore. */
+    static activeFor(native: DatabaseSync): DatabaseStore | undefined {
+        for (const store of activeStores.getStore() ?? [])
+            if (store.native === native) return store;
+        for (const [store, reader] of activeReadDbs.getStore() ?? [])
+            if (reader.native === native) return store;
+        return undefined;
+    }
+
+    static activeConnection(db: SearchDatabase): DatabaseSync {
+        for (const store of activeStores.getStore() ?? [])
+            if (store.#db === db) return store.native;
+        for (const reader of activeReadDbs.getStore()?.values() ?? [])
+            if (reader.db === db) return reader.native;
+        throw new Error("No active database callback");
     }
 
     get storagePath(): string {
@@ -223,14 +240,14 @@ export class DatabaseStore {
         const activeReads = activeReadDbs.getStore();
         const existingReaderDb = activeReads?.get(this);
         if (existingReaderDb) {
-            return await fn(existingReaderDb);
+            return await fn(existingReaderDb.db);
         }
         if (this.path === ":memory:") {
             return await this.run(fn);
         }
         const entry = await this.#acquireReader();
         const nextReads = new Map(activeReads);
-        nextReads.set(this, entry.db);
+        nextReads.set(this, entry);
         try {
             return await activeReadDbs.run(nextReads, () => fn(entry.db));
         } finally {

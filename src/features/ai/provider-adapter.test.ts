@@ -57,30 +57,28 @@ test("ProviderAdapter: redactSensitiveData and resolveOriginEndpoint", () => {
     assertEquals(redacted.includes("sk-another-token-abc"), false);
     assertEquals(redacted.includes("[REDACTED]"), true);
 
-    for (
-        const [base, path, expected] of [
-            [
-                "https://api.example.com/v1",
-                "/user/models",
-                "https://api.example.com/user/models",
-            ],
-            [
-                "https://api.example.com/v1/",
-                "user/models",
-                "https://api.example.com/user/models",
-            ],
-            [
-                "http://localhost:8080/v1/chat",
-                "/user/models",
-                "http://localhost:8080/user/models",
-            ],
-        ] as const
-    ) {
+    for (const [base, path, expected] of [
+        [
+            "https://api.example.com/v1",
+            "/user/models",
+            "https://api.example.com/user/models",
+        ],
+        [
+            "https://api.example.com/v1/",
+            "user/models",
+            "https://api.example.com/user/models",
+        ],
+        [
+            "http://localhost:8080/v1/chat",
+            "/user/models",
+            "http://localhost:8080/user/models",
+        ],
+    ] as const) {
         assertEquals(resolveOriginEndpoint(base, path), expected);
     }
 });
 
-test("ProviderAdapter: normalizeRawModels honors explicit capability denials before name inference", () => {
+test("ProviderAdapter: normalizeRawModels requires explicit tool and vision declarations", () => {
     const models = normalizeRawModels({
         data: [
             {
@@ -97,21 +95,24 @@ test("ProviderAdapter: normalizeRawModels honors explicit capability denials bef
         ],
     });
     assertEquals(models.length, 3);
-    assertEquals([models[0].supportsVision, models[0].supportsTools], [
-        false,
-        false,
-    ]);
-    assertEquals([models[1].supportsVision, models[1].supportsStreaming], [
-        false,
-        false,
-    ]);
-    assertEquals([
-        models[2].supportsVision,
-        models[2].supportsTools,
-        models[2].supportsStreaming,
-    ], [true, true, true]);
+    assertEquals(
+        [models[0].supportsVision, models[0].supportsTools],
+        [false, false],
+    );
+    assertEquals(
+        [models[1].supportsVision, models[1].supportsStreaming],
+        [false, false],
+    );
+    assertEquals(
+        [
+            models[2].supportsVision,
+            models[2].supportsTools,
+            models[2].supportsStreaming,
+        ],
+        [false, false, true],
+    );
 
-    const inferred = normalizeRawModels({
+    const undeclared = normalizeRawModels({
         data: [
             { id: "claude-sonnet-4-5" },
             { id: "gpt-4.1-mini" },
@@ -122,13 +123,13 @@ test("ProviderAdapter: normalizeRawModels honors explicit capability denials bef
         ],
     });
     assertEquals(
-        inferred.map((m) => [m.id, m.supportsVision]),
+        undeclared.map((m) => [m.id, m.supportsVision]),
         [
-            ["claude-sonnet-4-5", true],
-            ["gpt-4.1-mini", true],
-            ["o3-mini", true],
-            ["grok-3", true],
-            ["llama-4-scout", true],
+            ["claude-sonnet-4-5", false],
+            ["gpt-4.1-mini", false],
+            ["o3-mini", false],
+            ["grok-3", false],
+            ["llama-4-scout", false],
             ["deepseek-chat", false],
         ],
     );
@@ -148,11 +149,15 @@ test("ProviderAdapter: hasCLIProxyDiscriminator distinguishes cliproxy from gene
     );
     assertEquals(
         hasCLIProxyDiscriminator("https://api.example.com/v1", [
-            makeDiscovered("m2", {
-                capabilities: {
-                    reasoning: { status: "supported", levels: ["low"] },
+            makeDiscovered(
+                "m2",
+                {
+                    capabilities: {
+                        reasoning: { status: "supported", levels: ["low"] },
+                    },
                 },
-            }, ["low"]),
+                ["low"],
+            ),
         ]),
         false,
     );
@@ -197,7 +202,10 @@ test("ProviderAdapter: adapters deny credential-bearing redirects on /models and
             (_u, init) => assertEquals(init?.redirect, "error"),
         ),
     );
-    assertEquals(models.map((m) => m.id), ["model-1"]);
+    assertEquals(
+        models.map((m) => m.id),
+        ["model-1"],
+    );
 });
 
 test("ProviderAdapter: Auto mode is /models-first and enriches cliproxy URLs via /user/models", async () => {
@@ -207,24 +215,32 @@ test("ProviderAdapter: Auto mode is /models-first and enriches cliproxy URLs via
         "key",
         {
             discoveryMode: "auto",
-            fetchFn: makeEndpointFetch({
-                "/models": () =>
-                    jsonResponse({
-                        data: [{
-                            id: "generic-model",
-                            capabilities: {
-                                reasoning: {
-                                    status: "supported",
-                                    levels: ["low"],
+            fetchFn: makeEndpointFetch(
+                {
+                    "/models": () =>
+                        jsonResponse({
+                            data: [
+                                {
+                                    id: "generic-model",
+                                    capabilities: {
+                                        reasoning: {
+                                            status: "supported",
+                                            levels: ["low"],
+                                        },
+                                    },
                                 },
-                            },
-                        }],
-                    }),
-            }, (u) => genericUrls.push(u)),
+                            ],
+                        }),
+                },
+                (u) => genericUrls.push(u),
+            ),
         },
     );
     assertEquals(genericUrls, ["https://api.generic-provider.com/v1/models"]);
-    assertEquals(genericModels.map((m) => m.id), ["generic-model"]);
+    assertEquals(
+        genericModels.map((m) => m.id),
+        ["generic-model"],
+    );
 
     const proxyUrls: string[] = [];
     const enriched = await discoverProviderModels(
@@ -232,24 +248,29 @@ test("ProviderAdapter: Auto mode is /models-first and enriches cliproxy URLs via
         "key",
         {
             discoveryMode: "auto",
-            fetchFn: makeEndpointFetch({
-                "/v1/models": () =>
-                    jsonResponse({
-                        data: [{ id: "model-std", name: "Standard Model" }],
-                    }),
-                "/user/models": () =>
-                    jsonResponse({
-                        models: [{
-                            id: "model-std",
-                            capabilities: {
-                                reasoning: {
-                                    status: "supported",
-                                    levels: ["low", "high"],
+            fetchFn: makeEndpointFetch(
+                {
+                    "/v1/models": () =>
+                        jsonResponse({
+                            data: [{ id: "model-std", name: "Standard Model" }],
+                        }),
+                    "/user/models": () =>
+                        jsonResponse({
+                            models: [
+                                {
+                                    id: "model-std",
+                                    capabilities: {
+                                        reasoning: {
+                                            status: "supported",
+                                            levels: ["low", "high"],
+                                        },
+                                    },
                                 },
-                            },
-                        }],
-                    }),
-            }, (u) => proxyUrls.push(u)),
+                            ],
+                        }),
+                },
+                (u) => proxyUrls.push(u),
+            ),
         },
     );
     assertEquals(proxyUrls, [
@@ -269,7 +290,10 @@ test("ProviderAdapter: CLIProxyAPIHomeAdapter preserves standard models and merg
             "/models": () => jsonResponse({ data: [{ id: "standard-model" }] }),
         }),
     );
-    assertEquals(preserved.map((m) => m.id), ["standard-model"]);
+    assertEquals(
+        preserved.map((m) => m.id),
+        ["standard-model"],
+    );
 
     const requested: string[] = [];
     const merged = await discoverProviderModels(
@@ -277,12 +301,15 @@ test("ProviderAdapter: CLIProxyAPIHomeAdapter preserves standard models and merg
         "proxy-key",
         {
             discoveryMode: "cliproxyapi",
-            fetchFn: makeEndpointFetch({
-                "/user/models": () =>
-                    jsonResponse({ models: [{ id: "user-model" }] }),
-                "/models": () =>
-                    jsonResponse({ data: [{ id: "standard-model" }] }),
-            }, (u) => requested.push(u)),
+            fetchFn: makeEndpointFetch(
+                {
+                    "/user/models": () =>
+                        jsonResponse({ models: [{ id: "user-model" }] }),
+                    "/models": () =>
+                        jsonResponse({ data: [{ id: "standard-model" }] }),
+                },
+                (u) => requested.push(u),
+            ),
         },
     );
     assertEquals(requested.sort(), [
@@ -292,5 +319,44 @@ test("ProviderAdapter: CLIProxyAPIHomeAdapter preserves standard models and merg
     assertEquals(merged.map((m) => m.id).sort(), [
         "standard-model",
         "user-model",
+    ]);
+});
+
+test("CLIProxy inherits missing flags and respects explicit true and false", async () => {
+    const declared = { supports_tools: true, supports_vision: true };
+    const models = await discoverProviderModels("https://proxy.example.com/v1", "key", {
+        discoveryMode: "cliproxyapi",
+        fetchFn: makeEndpointFetch({
+            "/v1/models": () => jsonResponse({ data: [
+                { id: "a" }, { id: "b", ...declared }, { id: "c", ...declared },
+            ] }),
+            "/user/models": () => jsonResponse({ models: [
+                { id: "a", ...declared },
+                { id: "b", capabilities: { tools: false, vision: false, streaming: false, text: false } },
+                { id: "c" },
+            ] }),
+        }),
+    });
+    assertEquals(models.map((m) => [m.supportsTools, m.supportsVision, m.supportsStreaming, m.supportsText]), [
+        [true, true, true, true], [false, false, false, false], [true, true, true, true],
+    ]);
+});
+
+test("CLIProxy image declarations include explicit denial and preserve unspecified fields", async () => {
+    const models = await discoverProviderModels("https://proxy.example.com/v1", "key", {
+        discoveryMode: "cliproxyapi",
+        fetchFn: makeEndpointFetch({
+            "/v1/models": () => jsonResponse({ data: [
+                { id: "a", supports_image_editing: true },
+                { id: "b", supports_image_generation: true },
+            ] }),
+            "/user/models": () => jsonResponse({ models: [
+                { id: "a", supports_image_generation: true, supports_image_editing: false },
+                { id: "b", supports_image_editing: true },
+            ] }),
+        }),
+    });
+    assertEquals(models.map((m) => [m.supportsImageGeneration, m.supportsImageEditing]), [
+        [true, false], [true, true],
     ]);
 });

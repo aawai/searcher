@@ -40,33 +40,36 @@ function twoRoundToolMock(
         onChat: ({ callIndex }) =>
             callIndex === 1
                 ? sseResponse([
-                    sseChunk(
-                        {
-                            tool_calls: [{
-                                index: 0,
-                                id: callId,
-                                function: {
-                                    name: "lookup_documents",
-                                    arguments: JSON.stringify({ query }),
-                                },
-                            }],
-                        },
-                        usages.round1
-                            ? {
-                                usage: {
-                                    prompt_tokens: usages.round1.prompt,
-                                    completion_tokens: usages.round1.completion,
-                                },
-                            }
-                            : undefined,
-                    ),
-                    SSE_DONE,
-                ])
+                      sseChunk(
+                          {
+                              tool_calls: [
+                                  {
+                                      index: 0,
+                                      id: callId,
+                                      function: {
+                                          name: "lookup_documents",
+                                          arguments: JSON.stringify({ query }),
+                                      },
+                                  },
+                              ],
+                          },
+                          usages.round1
+                              ? {
+                                    usage: {
+                                        prompt_tokens: usages.round1.prompt,
+                                        completion_tokens:
+                                            usages.round1.completion,
+                                    },
+                                }
+                              : undefined,
+                      ),
+                      SSE_DONE,
+                  ])
                 : sseResponse([
-                    sseContent(finalText),
-                    sseUsage(usages.round2.prompt, usages.round2.completion),
-                    SSE_DONE,
-                ]),
+                      sseContent(finalText),
+                      sseUsage(usages.round2.prompt, usages.round2.completion),
+                      SSE_DONE,
+                  ]),
     };
 }
 
@@ -76,12 +79,14 @@ test("AskWorkspace Phase 2: Reasoning effort validation rejects unsupported mode
         async ({ store, service, providerId }) => {
             await assertRejects(
                 () =>
-                    collectChatStream(service.streamChat("u1", {
-                        providerId,
-                        modelId: "standard-model",
-                        message: "Hello reasoning",
-                        reasoningEffort: "high",
-                    })),
+                    collectChatStream(
+                        service.streamChat("u1", {
+                            providerId,
+                            modelId: "standard-model",
+                            message: "Hello reasoning",
+                            reasoningEffort: "high",
+                        }),
+                    ),
                 Error,
                 "未配置可用的推理强度",
             );
@@ -104,13 +109,18 @@ test("AskWorkspace Phase 2: Manual reasoning override is preserved across provid
         { models: ["custom-oss-model"] },
         async ({ service, providerId }) => {
             const [model] = await service.listModels("u1", providerId);
-            const updated = await service.updateModel("u1", model.id, {
-                reasoningOverride: {
-                    enabled: true,
-                    levels: ["low", "medium", "high"],
-                    defaultLevel: "medium",
+            const updated = await service.updateModel(
+                "u1",
+                model.id,
+                {
+                    reasoningOverride: {
+                        enabled: true,
+                        levels: ["low", "medium", "high"],
+                        defaultLevel: "medium",
+                    },
                 },
-            }, false);
+                false,
+            );
             const [refreshed] = await service.refreshProviderModels(
                 "u1",
                 providerId,
@@ -138,11 +148,13 @@ test("AskWorkspace Phase 3: True parent chain, edit sibling branch, and regenera
             usage: { prompt: 10, completion: 5 },
         },
         async ({ service, providerId }) => {
-            const turn1 = await collectChatStream(service.streamChat("u1", {
-                providerId,
-                modelId: "chat-model",
-                message: "Question 1",
-            }));
+            const turn1 = await collectChatStream(
+                service.streamChat("u1", {
+                    providerId,
+                    modelId: "chat-model",
+                    message: "Question 1",
+                }),
+            );
             const {
                 conversationId: convId,
                 userMessageId: user1Id,
@@ -155,16 +167,16 @@ test("AskWorkspace Phase 3: True parent chain, edit sibling branch, and regenera
             assertEquals(conv1.messages[0].parentMessageId, null);
             assertEquals(conv1.messages[1].parentMessageId, user1Id);
 
-            const turn2 = await collectChatStream(service.streamChat("u1", {
-                conversationId: convId,
-                providerId,
-                modelId: "chat-model",
-                message: "Question 2",
-            }));
-            const {
-                userMessageId: user2Id,
-                assistantMessageId: assistant2Id,
-            } = turn2.meta!;
+            const turn2 = await collectChatStream(
+                service.streamChat("u1", {
+                    conversationId: convId,
+                    providerId,
+                    modelId: "chat-model",
+                    message: "Question 2",
+                }),
+            );
+            const { userMessageId: user2Id, assistantMessageId: assistant2Id } =
+                turn2.meta!;
 
             const conv2 = await service.getConversation("u1", convId);
             assertEquals(conv2.messages.length, 4);
@@ -172,17 +184,19 @@ test("AskWorkspace Phase 3: True parent chain, edit sibling branch, and regenera
             assertEquals(conv2.messages[2].parentMessageId, assistant1Id);
             assertEquals(conv2.messages[3].parentMessageId, user2Id);
 
-            const turn3 = await collectChatStream(service.streamChat("u1", {
-                conversationId: convId,
-                providerId,
-                modelId: "chat-model",
-                editMessageId: user1Id,
-                message: "Edited Question 1",
-            }));
+            const turn3 = await collectChatStream(
+                service.streamChat("u1", {
+                    conversationId: convId,
+                    providerId,
+                    modelId: "chat-model",
+                    editMessageId: user1Id,
+                    message: "Edited Question 1",
+                }),
+            );
             const conv3 = await service.getConversation("u1", convId);
             assertEquals(conv3.messages.length, 6);
-            const editUserMsg = conv3.messages.find((m) =>
-                m.id === turn3.meta!.userMessageId
+            const editUserMsg = conv3.messages.find(
+                (m) => m.id === turn3.meta!.userMessageId,
             );
             assertExists(editUserMsg);
             assertEquals(editUserMsg.parentMessageId, null);
@@ -193,6 +207,7 @@ test("AskWorkspace Phase 3: True parent chain, edit sibling branch, and regenera
 
             const switched = await service.updateConversation("u1", convId, {
                 activeLeafMessageId: assistant2Id,
+                expectedBranchRevision: conv3.conversation.branchRevision,
             });
             assertEquals(switched.activeLeafMessageId, assistant2Id);
         },
@@ -230,8 +245,8 @@ test("AskWorkspace Phase 4: Token usage, system instruction, search and export p
                 conv.conversation.systemInstruction,
                 "You are a fitness expert",
             );
-            const asst = conv.messages.find((m) =>
-                m.id === meta.assistantMessageId
+            const asst = conv.messages.find(
+                (m) => m.id === meta.assistantMessageId,
             );
             assertExists(asst);
             assertEquals([asst.inputTokens, asst.outputTokens], [42, 18]);
@@ -241,9 +256,10 @@ test("AskWorkspace Phase 4: Token usage, system instruction, search and export p
                 meta.conversationId,
                 "workout",
             );
-            assertEquals(searchRes.map((m) => m.content), [
-                "I need a workout plan",
-            ]);
+            assertEquals(
+                searchRes.map((m) => m.content),
+                ["I need a workout plan"],
+            );
 
             const mdExport = await service.exportConversation(
                 "u1",
@@ -251,9 +267,11 @@ test("AskWorkspace Phase 4: Token usage, system instruction, search and export p
                 "markdown",
             );
             assertEquals(mdExport.mimeType, "text/markdown; charset=utf-8");
-            for (
-                const marker of ["### User", "workout plan", "### Assistant"]
-            ) {
+            for (const marker of [
+                "### User",
+                "workout plan",
+                "### Assistant",
+            ]) {
                 assertEquals(mdExport.content.includes(marker), true);
             }
 
@@ -302,13 +320,15 @@ test("AskWorkspace Phase 5: Multi-round tools execution and sources persistence"
             assertExists(meta);
             assertExists(done);
             assertEquals(
-                (events.find((e) => e.event === "tool-call")?.data as {
-                    toolName: string;
-                })?.toolName,
+                (
+                    events.find((e) => e.event === "tool-call")?.data as {
+                        toolName: string;
+                    }
+                )?.toolName,
                 "documents",
             );
-            const toolResultEvent = events.find((e) =>
-                e.event === "tool-result"
+            const toolResultEvent = events.find(
+                (e) => e.event === "tool-result",
             )?.data as {
                 toolName: string;
                 durationMs?: number;
@@ -322,8 +342,7 @@ test("AskWorkspace Phase 5: Multi-round tools execution and sources persistence"
             const timing = done.timing as AiStreamTimingDto | undefined;
             assertExists(timing);
             assert(
-                typeof timing.durationMs === "number" &&
-                    timing.durationMs >= 0,
+                typeof timing.durationMs === "number" && timing.durationMs >= 0,
             );
             assert(
                 typeof timing.firstTokenMs === "number" &&
@@ -338,13 +357,16 @@ test("AskWorkspace Phase 5: Multi-round tools execution and sources persistence"
                 "u1",
                 meta.conversationId,
             );
-            const asst = conv.messages.find((m) =>
-                m.id === meta.assistantMessageId
+            const asst = conv.messages.find(
+                (m) => m.id === meta.assistantMessageId,
             );
             assertExists(asst?.parts);
-            assertEquals(asst.parts.some((p) => p.type === "tool-call"), true);
-            const persistedToolResult = asst.parts.find((p) =>
-                p.type === "tool-result"
+            assertEquals(
+                asst.parts.some((p) => p.type === "tool-call"),
+                true,
+            );
+            const persistedToolResult = asst.parts.find(
+                (p) => p.type === "tool-result",
             );
             assertExists(persistedToolResult);
             assert(
@@ -352,8 +374,8 @@ test("AskWorkspace Phase 5: Multi-round tools execution and sources persistence"
                     typeof persistedToolResult.durationMs === "number" &&
                     persistedToolResult.durationMs >= 0,
             );
-            const persistedMetrics = asst.parts.find((p) =>
-                p.type === "metrics"
+            const persistedMetrics = asst.parts.find(
+                (p) => p.type === "metrics",
             );
             assertExists(persistedMetrics);
             assert(
@@ -394,18 +416,21 @@ test("AskWorkspace: Document source citations stream and persist with document i
             );
             assertExists(meta);
             assertEquals(
-                (events.find((e) => e.event === "tool-call")?.data as {
-                    toolName: string;
-                })?.toolName,
+                (
+                    events.find((e) => e.event === "tool-call")?.data as {
+                        toolName: string;
+                    }
+                )?.toolName,
                 "documents",
             );
 
             const sourceEvent = events.find((e) => e.event === "sources");
             assertExists(sourceEvent);
-            const streamedSource = (sourceEvent.data as {
-                sources: Array<Record<string, unknown>>;
-            })
-                .sources[0];
+            const streamedSource = (
+                sourceEvent.data as {
+                    sources: Array<Record<string, unknown>>;
+                }
+            ).sources[0];
             assertEquals(
                 [
                     streamedSource.type,
@@ -419,11 +444,11 @@ test("AskWorkspace: Document source citations stream and persist with document i
                 "u1",
                 meta.conversationId,
             );
-            const assistant = conv.messages.find((m) =>
-                m.id === meta.assistantMessageId
+            const assistant = conv.messages.find(
+                (m) => m.id === meta.assistantMessageId,
             );
-            const sourcesPart = assistant?.parts?.find((p) =>
-                p.type === "sources"
+            const sourcesPart = assistant?.parts?.find(
+                (p) => p.type === "sources",
             );
             assertExists(sourcesPart);
             const persistedSource = sourcesPart.sources[0];
@@ -432,7 +457,13 @@ test("AskWorkspace: Document source citations stream and persist with document i
                 [persistedSource.documentId, persistedSource.title],
                 [document.id, document.displayTitle],
             );
-            assertEquals<unknown>(persistedSource, streamedSource);
+            assertEquals(persistedSource.version, document.version);
+            assertEquals(persistedSource.snippet, undefined);
+            assert(
+                !JSON.stringify(assistant!.parts).includes(
+                    "Long-form field notes",
+                ),
+            );
             assertEquals(assistant!.content, "The document describes quartz.");
         },
     );
@@ -442,18 +473,22 @@ test("AskWorkspace: Empty message allowed on regenerate", async () => {
     await runWorkspace(
         { models: ["m1"], chatText: "Regenerated" },
         async ({ service, providerId }) => {
-            const first = await collectChatStream(service.streamChat("u1", {
-                providerId,
-                modelId: "m1",
-                message: "First prompt",
-            }));
-            const regen = await collectChatStream(service.streamChat("u1", {
-                conversationId: first.meta!.conversationId,
-                providerId,
-                modelId: "m1",
-                regenerateMessageId: first.meta!.assistantMessageId,
-                message: "",
-            }));
+            const first = await collectChatStream(
+                service.streamChat("u1", {
+                    providerId,
+                    modelId: "m1",
+                    message: "First prompt",
+                }),
+            );
+            const regen = await collectChatStream(
+                service.streamChat("u1", {
+                    conversationId: first.meta!.conversationId,
+                    providerId,
+                    modelId: "m1",
+                    regenerateMessageId: first.meta!.assistantMessageId,
+                    message: "",
+                }),
+            );
             assertEquals(regen.tokens, "Regenerated");
         },
     );
@@ -479,12 +514,14 @@ test("AskWorkspace: Non-vision model rejects image attachments before DB mutatio
 
             await assertRejects(
                 () =>
-                    collectChatStream(service.streamChat("u1", {
-                        providerId,
-                        modelId: "text-only-model",
-                        message: "Look at this image",
-                        attachments: [imageAttachment],
-                    })),
+                    collectChatStream(
+                        service.streamChat("u1", {
+                            providerId,
+                            modelId: "text-only-model",
+                            message: "Look at this image",
+                            attachments: [imageAttachment],
+                        }),
+                    ),
                 Error,
                 "当前模型不支持识别图片",
             );
@@ -496,18 +533,20 @@ test("AskWorkspace: Non-vision model rejects image attachments before DB mutatio
                 );
             });
 
-            const { meta } = await collectChatStream(service.streamChat("u1", {
-                providerId,
-                modelId: "vision-model",
-                message: "Describe this",
-                attachments: [imageAttachment],
-            }));
+            const { meta } = await collectChatStream(
+                service.streamChat("u1", {
+                    providerId,
+                    modelId: "vision-model",
+                    message: "Describe this",
+                    attachments: [imageAttachment],
+                }),
+            );
             const conv = await service.getConversation(
                 "u1",
                 meta!.conversationId,
             );
-            const imgPart = conv.messages[0].parts?.find((p) =>
-                p.type === "attachment"
+            const imgPart = conv.messages[0].parts?.find(
+                (p) => p.type === "attachment",
             ) as { type: string; url?: string; data?: string } | undefined;
             assertExists(imgPart?.url);
             assertEquals(imgPart.data, undefined);
@@ -517,10 +556,14 @@ test("AskWorkspace: Non-vision model rejects image attachments before DB mutatio
 
 test("AskWorkspace: Tool call security, invalid SearXNG URL, and live SearXNG smoke test", async () => {
     await withAiTestStore(async (store) => {
-        const unkRes = await executeToolCall("evil_code_exec", {}, {
-            userId: "u1",
-            store,
-        });
+        const unkRes = await executeToolCall(
+            "evil_code_exec",
+            {},
+            {
+                userId: "u1",
+                store,
+            },
+        );
         assertEquals(unkRes.error?.includes("不支持的工具调用"), true);
 
         const invalidRes = await executeToolCall(
@@ -539,21 +582,26 @@ test("AskWorkspace: Tool call security, invalid SearXNG URL, and live SearXNG sm
         );
 
         let requestedQuery = "";
-        const searxngServer = await startHttpServer((req) => {
-            const u = new URL(req.url);
-            if (u.pathname !== "/search") {
-                return new Response("Not found", { status: 404 });
-            }
-            requestedQuery = u.searchParams.get("q") ?? "";
-            return jsonResponse({
-                results: [{
-                    title: "Searcher Documentation",
-                    url: "https://searcher.internal/docs",
-                    content:
-                        "Complete guide to Ask workspace and Searcher architecture.",
-                }],
-            });
-        }, { port: 0 });
+        const searxngServer = await startHttpServer(
+            (req) => {
+                const u = new URL(req.url);
+                if (u.pathname !== "/search") {
+                    return new Response("Not found", { status: 404 });
+                }
+                requestedQuery = u.searchParams.get("q") ?? "";
+                return jsonResponse({
+                    results: [
+                        {
+                            title: "Searcher Documentation",
+                            url: "https://searcher.internal/docs",
+                            content:
+                                "Complete guide to Ask workspace and Searcher architecture.",
+                        },
+                    ],
+                });
+            },
+            { port: 0 },
+        );
         try {
             const port = searxngServer.port;
             const res = await executeToolCall(

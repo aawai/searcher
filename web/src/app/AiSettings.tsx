@@ -1,7 +1,10 @@
+import { PurposeDefaultsSettings } from "../features/ai-settings/PurposeDefaultsSettings.tsx";
+import { BoundedUsageSettings } from "../features/ask/BoundedUsageSettings.tsx";
 import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import type {
     AiModelDto,
+    UpdateModelInput,
     AiProviderDto,
     NativeWebSearchMode,
 } from "@shared/ai/types.ts";
@@ -23,9 +26,7 @@ import {
 } from "./shared-ui.tsx";
 import { AiIconPromptSettings } from "./AiIconPromptSettings.tsx";
 import { authPath } from "./routes.ts";
-import {
-    selectBatchToggleCandidates,
-} from "../features/ai-settings/ai-settings-helpers.ts";
+import { selectBatchToggleCandidates } from "../features/ai-settings/ai-settings-helpers.ts";
 import {
     ProviderDialog,
     type ProviderSavePayload,
@@ -36,9 +37,7 @@ import { WebSearchSettingsSection } from "../features/ai-settings/WebSearchSetti
 import "./settings.css";
 import "./ai-settings.css";
 
-type ChangeModelResult =
-    | { ok: true }
-    | { ok: false; message: string };
+type ChangeModelResult = { ok: true } | { ok: false; message: string };
 
 function modelEnablePatch(
     scope: AiProviderDto["scope"],
@@ -141,6 +140,9 @@ export function AiSettings({ host }: { host: PageHost }) {
         );
     }
 
+    const verificationProvider = configuringModel
+        ? providers.find((p) => p.id === configuringModel.providerId)
+        : undefined;
     function openProviderModal(providerId: string | null) {
         setEditing(providerId);
         setIsModalOpen(true);
@@ -176,10 +178,10 @@ export function AiSettings({ host }: { host: PageHost }) {
 
     async function updateModelReasoning(
         modelId: string,
-        reasoningOverride: ReasoningOverride | null,
+        reasoningOverride: ReasoningOverride | null | undefined,
         successMessage: string,
         nativeWebSearchMode?: NativeWebSearchMode,
-        supportsVision?: boolean,
+        declarations?: UpdateModelInput,
     ): Promise<string | null> {
         setWorking(true);
         setStatus("");
@@ -191,7 +193,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                     ...(nativeWebSearchMode !== undefined
                         ? { nativeWebSearchMode }
                         : {}),
-                    ...(supportsVision !== undefined ? { supportsVision } : {}),
+                    ...declarations,
                 },
                 { showPageError: false },
             );
@@ -215,30 +217,30 @@ export function AiSettings({ host }: { host: PageHost }) {
                 : "/api/ai/providers";
             const body = payload.editingId
                 ? {
-                    name: payload.name,
-                    baseUrl: payload.baseUrl,
-                    ...(payload.apiKey.trim()
-                        ? { apiKey: payload.apiKey.trim() }
-                        : {}),
-                    ...(user?.role === "admin" ? { scope: payload.scope } : {}),
-                    discoveryMode: payload.discoveryMode,
-                    enabled: payload.enabled,
-                }
+                      name: payload.name,
+                      baseUrl: payload.baseUrl,
+                      ...(payload.apiKey.trim()
+                          ? { apiKey: payload.apiKey.trim() }
+                          : {}),
+                      ...(user?.role === "admin"
+                          ? { scope: payload.scope }
+                          : {}),
+                      discoveryMode: payload.discoveryMode,
+                      enabled: payload.enabled,
+                  }
                 : {
-                    name: payload.name,
-                    baseUrl: payload.baseUrl,
-                    apiKey: payload.apiKey,
-                    scope: payload.scope,
-                    discoveryMode: payload.discoveryMode,
-                };
+                      name: payload.name,
+                      baseUrl: payload.baseUrl,
+                      apiKey: payload.apiKey,
+                      scope: payload.scope,
+                      discoveryMode: payload.discoveryMode,
+                  };
             await api(url, json(payload.editingId ? "PUT" : "POST", body));
             await load();
             notifyAiModelsChanged();
             setEditing(null);
             setIsModalOpen(false);
-            setStatus(
-                payload.editingId ? "已保存" : "已添加服务商",
-            );
+            setStatus(payload.editingId ? "已保存" : "已添加服务商");
             return null;
         } catch (e) {
             return errorMessage(e);
@@ -339,7 +341,7 @@ export function AiSettings({ host }: { host: PageHost }) {
     function openDelete(provider: AiProviderDto) {
         deleteTriggerRef.current =
             document.getElementById("provider-menu-" + provider.id) ??
-                (document.activeElement as HTMLElement | null);
+            (document.activeElement as HTMLElement | null);
         setDeleteTarget(provider);
     }
 
@@ -375,7 +377,7 @@ export function AiSettings({ host }: { host: PageHost }) {
     }
 
     const editingProvider = editing
-        ? providers.find((p) => p.id === editing) ?? null
+        ? (providers.find((p) => p.id === editing) ?? null)
         : null;
     const addProviderButton = (
         <Button
@@ -427,8 +429,10 @@ export function AiSettings({ host }: { host: PageHost }) {
                     key={provider.id}
                     provider={provider}
                     models={models.filter((m) => m.providerId === provider.id)}
-                    manageable={provider.ownerUserId === user.id ||
-                        user.role === "admin"}
+                    manageable={
+                        provider.ownerUserId === user.id ||
+                        user.role === "admin"
+                    }
                     collapsed={collapsedProviders.has(provider.id)}
                     filterValue={modelFilters[provider.id] ?? ""}
                     working={working}
@@ -437,13 +441,15 @@ export function AiSettings({ host }: { host: PageHost }) {
                     pendingModelIds={pendingModelIds}
                     onToggleCollapse={(id) =>
                         setCollapsedProviders((prev) =>
-                            updateSet(prev, id, "toggle")
-                        )}
+                            updateSet(prev, id, "toggle"),
+                        )
+                    }
                     onFilterChange={(providerId, value) =>
                         setModelFilters((prev) => ({
                             ...prev,
                             [providerId]: value,
-                        }))}
+                        }))
+                    }
                     onEditProvider={(p) => openProviderModal(p.id)}
                     onToggleProviderEnabled={(p) =>
                         void runProviderAction(
@@ -457,30 +463,39 @@ export function AiSettings({ host }: { host: PageHost }) {
                                 ? `已启用“${p.name}”`
                                 : `已禁用“${p.name}”`,
                             true,
-                        )}
+                        )
+                    }
                     onRefreshProvider={(id) =>
                         void runProviderAction(
                             () =>
                                 api(
                                     "/api/ai/providers/" +
-                                        encodeURIComponent(id) + "/refresh",
+                                        encodeURIComponent(id) +
+                                        "/refresh",
                                     { method: "POST" },
                                 ),
                             "模型列表已刷新",
-                        )}
+                        )
+                    }
                     onDeleteProvider={openDelete}
                     onToggleModelEnabled={(p, m, checked) =>
-                        void handleToggleModelEnabled(p, m, checked)}
+                        void handleToggleModelEnabled(p, m, checked)
+                    }
                     onToggleModelVisible={(m, checked) =>
-                        void handleToggleModelVisible(m, checked)}
+                        void handleToggleModelVisible(m, checked)
+                    }
                     onSetDefaultModel={(modelId) =>
-                        void changeModel(modelId, { isDefault: true })}
+                        void changeModel(modelId, { isDefault: true })
+                    }
                     onBatchToggleModels={(p, targetModels, enable) =>
-                        void batchToggleModels(p, targetModels, enable)}
+                        void batchToggleModels(p, targetModels, enable)
+                    }
                     onOpenModelConfig={setConfiguringModel}
                 />
             ))}
 
+            <PurposeDefaultsSettings models={models} />
+            <BoundedUsageSettings />
             <SettingsGroup title="扩展能力">
                 <WebSearchSettingsSection
                     isAdmin={user.role === "admin"}
@@ -507,12 +522,19 @@ export function AiSettings({ host }: { host: PageHost }) {
 
             <ReasoningConfigDialog
                 open={configuringModel !== null}
-                model={configuringModel}
-                providerDiscoveryMode={configuringModel
-                    ? providers.find((p) =>
-                        p.id === configuringModel.providerId
-                    )?.discoveryMode
-                    : undefined}
+                model={
+                    models.find((m) => m.id === configuringModel?.id) ?? null
+                }
+                onRefresh={load}
+                providerDiscoveryMode={verificationProvider?.discoveryMode}
+                recipient={
+                    verificationProvider
+                        ? verificationProvider.name +
+                          " · " +
+                          (URL.parse(verificationProvider.baseUrl)?.origin ??
+                              "")
+                        : undefined
+                }
                 working={working}
                 onClose={() => {
                     if (!working) setConfiguringModel(null);
@@ -521,21 +543,25 @@ export function AiSettings({ host }: { host: PageHost }) {
                     modelId,
                     override,
                     nativeWebSearchMode,
-                    supportsVision,
-                ) => updateModelReasoning(
-                    modelId,
-                    override,
-                    "已保存",
-                    nativeWebSearchMode,
-                    supportsVision,
-                )}
+                    declarations,
+                ) =>
+                    updateModelReasoning(
+                        modelId,
+                        override,
+                        "已保存",
+                        nativeWebSearchMode,
+                        declarations,
+                    )
+                }
                 onRevert={(modelId) =>
                     updateModelReasoning(
                         modelId,
-                        null,
+                        undefined,
                         "已恢复自动配置",
-                        "disabled",
-                    )}
+                        undefined,
+                        { resetCapabilities: true },
+                    )
+                }
             />
 
             <ConfirmAlertDialog
@@ -544,9 +570,11 @@ export function AiSettings({ host }: { host: PageHost }) {
                     if (!open) handleCloseDelete();
                 }}
                 title="删除服务商？"
-                description={activeDeleteTarget
-                    ? `将永久删除“${activeDeleteTarget.name}”及关联模型。`
-                    : "将永久删除该服务商及关联模型。"}
+                description={
+                    activeDeleteTarget
+                        ? `将永久删除“${activeDeleteTarget.name}”及关联模型。`
+                        : "将永久删除该服务商及关联模型。"
+                }
                 confirmLabel={isDeleting ? "删除中…" : "删除"}
                 agentConfirm="永久删除该 AI 服务商及其模型配置"
                 busy={isDeleting}

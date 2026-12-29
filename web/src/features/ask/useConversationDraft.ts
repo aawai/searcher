@@ -1,0 +1,321 @@
+import { createRandomId } from "../../lib/random-id.ts";
+import {
+    useCallback,
+    useLayoutEffect,
+    useReducer,
+    useRef,
+    useState,
+} from "react";
+import {
+    DraftStore,
+    scopeKey,
+    type DraftRecord,
+    type DraftLimits,
+    type DraftReference,
+    type DraftScope,
+} from "./draft-store.ts";
+export type { DraftReference } from "./draft-store.ts";
+interface Options {
+    accountId: string | null;
+    conversationId: string | null;
+    branchId: string | null;
+    temporary: boolean;
+    onRestore: (
+        text: string,
+        refs: DraftReference[],
+        limits?: DraftLimits,
+    ) => void;
+    validateReference: (ref: DraftReference) => boolean;
+    onNewDraft?: () => void;
+}
+interface Editor {
+    store: DraftStore;
+    scope: DraftScope;
+    temporary: boolean;
+    record?: DraftRecord;
+    pending?: DraftRecord;
+    missing: boolean;
+    invalid: boolean;
+}
+function matches(record: DraftRecord, scope: DraftScope) {
+    return scopeKey(record.scope) === scopeKey(scope);
+}
+export function useConversationDraft(options: Options) {
+    const { accountId, conversationId, branchId, temporary } = options;
+    const callbacks = useRef(options);
+    const editor = useRef<Editor | null>(null);
+    const owner = useRef<DraftStore | null>(null);
+    const [newId, setNewId] = useState(() => createRandomId());
+    const [resetId, resetComposer] = useReducer((n: number) => n + 1, 0);
+    const [, refresh] = useReducer((n: number) => n + 1, 0);
+    useLayoutEffect(() => {
+        callbacks.current = options;
+    });
+    const restore = useCallback((e: Editor, record?: DraftRecord) => {
+        e.missing = !!record?.attachments;
+        const refs =
+            record?.refs.filter(callbacks.current.validateReference) ?? [];
+        e.invalid = refs.length !== (record?.refs.length ?? 0);
+        e.record =
+            record && e.invalid
+                ? e.store.save(e.scope, e.temporary, record, {
+                      ...record,
+                      refs,
+                  })
+                : record;
+        callbacks.current.onRestore(record?.text ?? "", refs, record?.limits);
+        refresh();
+    }, []);
+    useLayoutEffect(() => {
+        if (!accountId) {
+            callbacks.current.onRestore("", [], undefined);
+            return;
+        }
+        const store = new DraftStore(accountId);
+        owner.current = store;
+        const disconnect = store.connect(() => {
+            const e = editor.current;
+            if (
+                e &&
+                (!store.active ||
+                    (!e.temporary &&
+                        e.record &&
+                        !store.get(e.record.revision) &&
+                        !store.list().some((r) => matches(r, e.scope))))
+            ) {
+                resetComposer();
+                restore(e);
+            } else refresh();
+        });
+        return () => {
+            disconnect();
+            owner.current = null;
+            editor.current = null;
+        };
+    }, [accountId, restore]);
+    useLayoutEffect(() => {
+        const store = owner.current;
+        if (!store) return;
+        const scope = { conversationId, newId, branchId };
+        const last = editor.current;
+        if (
+            last &&
+            last.temporary === temporary &&
+            scopeKey(last.scope) === scopeKey(scope)
+        )
+            return;
+        const e: Editor = {
+            scope,
+            store,
+            temporary,
+            missing: false,
+            invalid: false,
+        };
+        editor.current = e;
+        const migrated =
+            last &&
+            last.temporary !== temporary &&
+            (scopeKey(last.scope) === scopeKey(scope) ||
+                (conversationId === null &&
+                    last.scope.conversationId === null &&
+                    last.scope.newId === newId))
+                ? last.record
+                : undefined;
+        if (
+            temporary &&
+            (!last?.temporary || last.scope.conversationId !== conversationId)
+        )
+            store.forget(scope, true, true);
+        if (migrated) {
+            store.remove(migrated, last!.temporary);
+            restore(e, store.save(scope, temporary, undefined, migrated));
+        } else
+            restore(
+                e,
+                store.list(temporary).find((r) => matches(r, scope)),
+            );
+    }, [accountId, branchId, conversationId, newId, temporary, restore]);
+    const change = useCallback(
+        (
+            text: string,
+            refs?: DraftReference[],
+            attachmentCount?: number,
+            limits?: DraftLimits,
+        ) => {
+            const e = editor.current;
+            if (!e || e.store.accountId !== accountId || !e.store.active)
+                return;
+            const old = e.record;
+            const attachments =
+                attachmentCount === undefined
+                    ? !!old?.attachments
+                    : attachmentCount > 0;
+            const reselected = e.missing && attachmentCount !== undefined;
+            if (reselected) e.missing = false;
+            if (refs) e.invalid = false;
+            if (
+                text === (old?.text ?? "") &&
+                !refs &&
+                attachments === !!old?.attachments
+            ) {
+                if (reselected) refresh();
+                return;
+            }
+            const failed = e.store.failed;
+            const protectedBefore = e.store.protectedDrafts;
+            // A subsequent edit must not overwrite an unacknowledged submission.
+            const previous = old === e.pending ? undefined : old;
+            e.record = e.store.save(e.scope, e.temporary, previous, {
+                text,
+                refs: refs ?? old?.refs ?? [],
+                limits: refs ? limits : old?.limits,
+                attachments,
+            });
+            if (!e.store.active) return;
+            if (
+                !old ||
+                !e.record ||
+                failed !== e.store.failed ||
+                protectedBefore !== e.store.protectedDrafts ||
+                refs ||
+                attachmentCount !== undefined ||
+                e.store.hasConflict(e.scope, e.temporary)
+            )
+                refresh();
+        },
+        [accountId, restore],
+    );
+    const attachments = useCallback(
+        (count: number) => {
+            const e = editor.current;
+            if (!e || (!count && e.missing)) return;
+            change(e.record?.text ?? "", undefined, count);
+        },
+        [change],
+    );
+    const capture = useCallback(() => {
+        const e = editor.current;
+        const record = e?.record;
+        if (e) e.pending = record;
+        return (accepted = true) => {
+            if (!record || !e || e.pending !== record) return;
+            e.pending = undefined;
+            if (owner.current !== e.store || !e.store.active) return;
+            if (!accepted) {
+                if (editor.current === e && e.record === record && record.attachments) {
+                    e.missing = true;
+                    refresh();
+                }
+                return;
+            }
+            e.store.remove(record, e.temporary);
+            const current = editor.current;
+            if (current?.record?.revision === record.revision) restore(current);
+            else refresh();
+        };
+    }, [restore]);
+    // A deletion can finish after navigation or unmount.
+    const store = owner.current?.accountId === accountId ? owner.current : null;
+    const forget = useCallback(
+        (id: string) => {
+            if (!store) return;
+            store.forget(
+                { conversationId: id, newId: "", branchId: null },
+                true,
+            );
+            const e = editor.current;
+            if (e?.store !== store) return;
+            if (e.scope.conversationId === id) restore(e);
+            else refresh();
+        },
+        [store, restore],
+    );
+    const switchDraft = useCallback((id: string) => {
+        callbacks.current.onNewDraft?.();
+        setNewId(id);
+    }, []);
+    const newDraft = useCallback(
+        () => switchDraft(createRandomId()),
+        [switchDraft],
+    );
+    const hasDrafts = useCallback(
+        () => owner.current?.hasDrafts() ?? false,
+        [],
+    );
+    const e = editor.current;
+    const records =
+        e && e.store.accountId === accountId && e.temporary === temporary
+            ? e.store.list(temporary)
+            : [];
+    const versions = records.filter((r) => e && matches(r, e.scope));
+    const alternatives = records.filter(
+        (r) =>
+            r.scope.conversationId === null &&
+            r.scope.newId !== newId &&
+            r.scope.branchId === branchId,
+    );
+    function choose(record: DraftRecord) {
+        if (
+            !e ||
+            e !== editor.current ||
+            !e.store.get(record.revision, temporary)
+        )
+            return;
+        if (!matches(record, e.scope)) {
+            switchDraft(record.scope.newId);
+            return;
+        }
+        for (const other of versions)
+            if (other.revision !== record.revision)
+                e.store.remove(other, temporary);
+        if (e.record?.revision !== record.revision) {
+            resetComposer();
+            restore(e, record);
+        } else refresh();
+    }
+    function makeIndependent() {
+        if (!e || e !== editor.current || !e.store.active || conversationId) return;
+        const id = createRandomId();
+        const original = e.record;
+        if (original) {
+            const saved = e.store.save(
+                { conversationId: null, branchId: null, newId: id },
+                temporary,
+                undefined,
+                original,
+            );
+            if (saved && !e.store.failed) e.store.remove(original, temporary);
+        }
+        switchDraft(id);
+    }
+    return {
+        makeIndependent,
+        revoked: !!e && !e.store.active,
+        identity: JSON.stringify([accountId, temporary, scopeKey({ conversationId, branchId, newId }), resetId]),
+        newDraft,
+        change,
+        attachments,
+        capture,
+        forget,
+        hasDrafts,
+        choose,
+        temporary,
+        versions,
+        alternatives: conversationId === null ? alternatives : [],
+        failed:
+            !!e && (e.store.failed || e.store.protectedDrafts) && !temporary,
+        protectedDrafts: e?.store.protectedDrafts,
+        missing: e?.missing,
+        invalid: e?.invalid,
+        get current() {
+            return e?.record;
+        },
+        clear: () => {
+            if (!e || e !== editor.current) return;
+            e.store.forget(e.scope, false);
+            resetComposer();
+            restore(e);
+        },
+        dismissMissing: () => change(e?.record?.text ?? "", undefined, 0),
+    };
+}

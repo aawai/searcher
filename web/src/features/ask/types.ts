@@ -56,6 +56,10 @@ export interface AttachmentItem extends AttachmentInput {
 
 export interface StreamMeta {
     type: "meta";
+    taskId?: string;
+    activeLeafMessageId?: string | null;
+    branchRevision?: number;
+    revision?: number;
     conversationId: string;
     userMessageId?: string;
     assistantMessageId?: string;

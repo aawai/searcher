@@ -1,5 +1,8 @@
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import * as fflate from "fflate";
+import { mainLeaf } from "../ai/conversation-service.ts";
+import { readAiAsset } from "../ai/asset-service.ts";
+import type { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import { aiConversations, aiMessages } from "../../db/ai-schema.ts";
 import {
@@ -60,13 +63,13 @@ function stripControlChars(input: string): string {
     let out = "";
     for (let i = 0; i < input.length; i++) {
         const code = input.charCodeAt(i);
-        out += (code <= 0x1f || code === 0x7f) ? " " : input[i];
+        out += code <= 0x1f || code === 0x7f ? " " : input[i];
     }
     return out;
 }
 
 export function sanitizePathSegment(raw: string, fallback: string): string {
-    let cleaned = stripControlChars(raw)
+    let cleaned = stripControlChars(raw.toWellFormed())
         .replace(/[/\\<>:"|?*]+/g, "_")
         .replace(/\.\.+/g, "_")
         .replace(/_+/g, "_")
@@ -75,10 +78,11 @@ export function sanitizePathSegment(raw: string, fallback: string): string {
         .replace(/^[._\s]+|[._\s]+$/g, "");
 
     if (cleaned.length > MAX_FILENAME_LENGTH) {
-        cleaned = cleaned.slice(0, MAX_FILENAME_LENGTH).trim().replace(
-            /[._\s]+$/g,
-            "",
-        );
+        cleaned = cleaned
+            .slice(0, MAX_FILENAME_LENGTH)
+            .replace(/[\uD800-\uDBFF]$/, "")
+            .trim()
+            .replace(/[._\s]+$/g, "");
     }
 
     if (!cleaned) {
@@ -182,15 +186,18 @@ export class PortabilityService {
     readonly #store: DatabaseStore;
     readonly #now: () => number;
     readonly #assetStore?: DocumentAssetStore;
+    readonly #aiBlobs?: AiBlobStore;
 
     constructor(
         store: DatabaseStore,
         now: () => number = () => Date.now(),
         assetStore?: DocumentAssetStore,
+        aiBlobs?: AiBlobStore,
     ) {
         this.#store = store;
         this.#now = now;
         this.#assetStore = assetStore;
+        this.#aiBlobs = aiBlobs;
     }
 
     async #loadExistingBookmarks(
@@ -242,7 +249,7 @@ export class PortabilityService {
     ): Promise<BookmarkImportPreviewDto> {
         const parsed = parseBookmarksHtml(html);
         const { existingUrls, groupByName } = await this.#store.run((db) =>
-            this.#loadExistingBookmarks(db, userId)
+            this.#loadExistingBookmarks(db, userId),
         );
 
         const seenUrls = new Set<string>(existingUrls);
@@ -438,7 +445,10 @@ export class PortabilityService {
                         conversationId: aiMessages.conversationId,
                         parentMessageId: aiMessages.parentMessageId,
                         role: aiMessages.role,
+                        status: aiMessages.status,
+                        sideThreadId: aiMessages.sideThreadId,
                         content: aiMessages.content,
+                        parts: aiMessages.partsJson,
                         createdAt: aiMessages.createdAt,
                     })
                     .from(aiMessages)
@@ -451,9 +461,11 @@ export class PortabilityService {
                             eq(aiConversations.userId, userId),
                             isNull(aiConversations.deletedAt),
                             eq(aiConversations.historyEnabled, true),
+                            isNull(aiMessages.sideThreadId),
+                            eq(aiMessages.status, "complete"),
                         ),
                     )
-                    .orderBy(asc(aiMessages.createdAt), asc(aiMessages.id))
+                    .orderBy(asc(aiMessages.createdAt), sql`ai_messages.rowid ASC`)
                     .all(),
             ]);
 
@@ -524,7 +536,7 @@ export class PortabilityService {
 
         const assetsByDoc = new Map<
             string,
-            Map<string, typeof snapshot.assets[number]>
+            Map<string, (typeof snapshot.assets)[number]>
         >();
         for (const asset of snapshot.assets) {
             let map = assetsByDoc.get(asset.documentId);
@@ -564,7 +576,7 @@ export class PortabilityService {
                 const rewrittenExtById = new Map<string, string>();
 
                 const readAssetBytes = async (
-                    asset: typeof snapshot.assets[number],
+                    asset: (typeof snapshot.assets)[number],
                 ): Promise<Uint8Array | null> => {
                     if (
                         !this.#assetStore ||
@@ -628,20 +640,22 @@ export class PortabilityService {
 
             if (unreferencedAttachments.length > 0) {
                 const section = unreferencedAttachments
-                    .map((att) =>
-                        `- [${escapeMarkdownLinkLabel(att.name)}](${att.relPath})`
+                    .map(
+                        (att) =>
+                            `- [${escapeMarkdownLinkLabel(att.name)}](${att.relPath})`,
                     )
                     .join("\n");
-                body = body.length > 0
-                    ? `${body}\n\n## 附件\n\n${section}`
-                    : `## 附件\n\n${section}`;
+                body =
+                    body.length > 0
+                        ? `${body}\n\n## 附件\n\n${section}`
+                        : `## 附件\n\n${section}`;
             }
 
             const explicitTitle = doc.title?.trim();
             const markdown = explicitTitle
-                ? (body.length > 0
+                ? body.length > 0
                     ? `# ${explicitTitle}\n\n${body}`
-                    : `# ${explicitTitle}\n`)
+                    : `# ${explicitTitle}\n`
                 : body;
 
             zipFiles[notePath] = [encoder.encode(markdown), { level: 6 }];
@@ -650,7 +664,7 @@ export class PortabilityService {
         // 3. conversations/<safe-filename>.md (main branch)
         const messagesByConv = new Map<
             string,
-            Array<typeof snapshot.messages[number]>
+            Array<(typeof snapshot.messages)[number]>
         >();
         for (const msg of snapshot.messages) {
             const list = messagesByConv.get(msg.conversationId) ?? [];
@@ -661,30 +675,87 @@ export class PortabilityService {
         for (const conv of snapshot.conversations) {
             const convMsgs = messagesByConv.get(conv.id) ?? [];
             const msgMap = new Map(convMsgs.map((m) => [m.id, m]));
-            const branch: Array<typeof snapshot.messages[number]> = [];
-            const visited = new Set<string>();
-
-            let currId = conv.activeLeafMessageId ??
-                (convMsgs.length > 0 ? convMsgs[convMsgs.length - 1].id : null);
-            while (currId && !visited.has(currId)) {
-                visited.add(currId);
+            const branch: Array<(typeof snapshot.messages)[number]> = [];
+            let currId = mainLeaf(conv.activeLeafMessageId, convMsgs);
+            while (currId) {
                 const msg = msgMap.get(currId);
                 if (!msg) break;
-                branch.unshift(msg);
-                currId = msg.parentMessageId;
+                msgMap.delete(currId);
+                if (msg.role !== "system") branch.push(msg);
+                currId = msg.parentMessageId ?? undefined;
             }
-
-            const msgsToExport = branch.length > 0 ? branch : convMsgs;
             const titleText = conv.title.trim() || "未命名对话";
             const mdLines: string[] = [`# ${titleText}`, ""];
 
-            for (const msg of msgsToExport) {
-                const roleName = msg.role === "user"
-                    ? "User"
-                    : msg.role === "assistant"
-                    ? "Assistant"
-                    : "System";
+            for (const msg of branch.reverse()) {
+                const roleName = msg.role === "user" ? "User" : "Assistant";
                 mdLines.push(`## ${roleName}`, "", msg.content, "");
+                if (!msg.parts) continue;
+                let parts: unknown;
+                try {
+                    parts = JSON.parse(msg.parts);
+                } catch {
+                    continue;
+                }
+                if (!Array.isArray(parts)) continue;
+                for (const part of parts) {
+                    const image = part?.type === "image-result";
+                    if (!image && part?.type !== "attachment") continue;
+                    const id = image ? part.assetId : part.id;
+                    if (
+                        typeof id !== "string" ||
+                        (image && typeof part.imageId !== "string")
+                    )
+                        continue;
+                    const inlineText =
+                        !image &&
+                        typeof part.data === "string" &&
+                        typeof part.mimeType === "string" &&
+                        !part.mimeType.toLowerCase().startsWith("image/");
+                    let bytes: Uint8Array;
+                    let extension: string;
+                    if (inlineText) {
+                        bytes = encoder.encode(part.data);
+                        extension = resolveExportAssetExtension(
+                            typeof part.name === "string" ? part.name : "",
+                            part.mimeType,
+                        );
+                    } else {
+                        if (!this.#aiBlobs) continue;
+                        const asset = await readAiAsset(
+                            this.#store,
+                            this.#aiBlobs,
+                            userId,
+                            id,
+                            image
+                                ? {
+                                      kind: "image",
+                                      id: part.imageId,
+                                      conversationId: conv.id,
+                                  }
+                                : { kind: "conversation", id: conv.id },
+                        );
+                        if (!asset) continue;
+                        bytes = asset.bytes;
+                        extension = mimeTypeToExtension(asset.mimeType);
+                    }
+                    const path = allocateUniquePath(
+                        usedPaths,
+                        "conversations/assets/",
+                        sanitizePathSegment(id, "attachment"),
+                        `.${extension}`,
+                    );
+                    zipFiles[path] = [bytes, { level: inlineText ? 6 : 0 }];
+                    const link = path
+                        .slice("conversations/".length)
+                        .split("/")
+                        .map(encodeURIComponent)
+                        .join("/");
+                    mdLines.push(
+                        `[${image ? "生成图片" : "附件"}](<${link}>)`,
+                        "",
+                    );
+                }
             }
 
             const safeConvTitle = sanitizePathSegment(titleText, "未命名对话");
@@ -700,10 +771,44 @@ export class PortabilityService {
             ];
         }
 
+        // Export each linked original once. Never follow its provenance into a
+        // temporary conversation or export an uncommitted or private document.
+        if (this.#aiBlobs) {
+            const originals = await this.#store.nativeTransaction((db) =>
+                db
+                    .prepare(`SELECT DISTINCT v.id,v.title,v.asset_id,v.digest
+                FROM ai_source_versions v JOIN ai_source_links l ON l.version_id=v.id
+                JOIN ai_sources s ON s.id=l.source_id AND s.user_id=v.user_id
+                JOIN ai_spaces p ON p.id=s.space_id AND p.user_id=v.user_id
+                WHERE v.user_id=? AND p.deleted_at IS NULL AND v.asset_id IS NOT NULL
+                AND v.document_id IS NULL AND v.id IS NOT s.pending_id ORDER BY v.id`)
+                    .all(userId),
+            );
+            const exported = new Set<string>();
+            for (const row of originals) {
+                const id = String(row.asset_id);
+                if (exported.has(id)) continue;
+                const asset = await readAiAsset(
+                    this.#store,
+                    this.#aiBlobs,
+                    userId,
+                    id,
+                    { kind: "source", id: String(row.id) },
+                );
+                if (!asset || asset.sha256 !== row.digest) continue;
+                const path = allocateUniquePath(
+                    usedPaths,
+                    "sources/",
+                    sanitizePathSegment(String(row.title), "source"),
+                    `.${mimeTypeToExtension(asset.mimeType)}`,
+                );
+                zipFiles[path] = [asset.bytes, { level: 0 }];
+                exported.add(id);
+            }
+        }
         return await new Promise<Uint8Array>((resolve, reject) => {
-            fflate.zip(
-                zipFiles,
-                (error, output) => error ? reject(error) : resolve(output),
+            fflate.zip(zipFiles, (error, output) =>
+                error ? reject(error) : resolve(output),
             );
         });
     }

@@ -4,6 +4,7 @@ import { AUDIT_ACTIONS } from "@shared/contracts.ts";
 import {
     AUDIT_ACTION_GROUPS,
     describeAuditAction,
+    describeAuditCategory,
     describeAuditMetadata,
     describeAuditTarget,
     parseAuditActionFilter,
@@ -14,6 +15,18 @@ test("audit actions: the filter offers every recorded action exactly once", () =
         g.actions.map((a) => a.value)
     );
     assertEquals([...offered].sort(), [...AUDIT_ACTIONS].sort());
+});
+
+test("document password operations are named and grouped under the user", () => {
+    assertEquals(describeAuditCategory("document.lock.password_reset"), "user");
+    assertEquals(describeAuditAction("document.lock.password_change").label, "修改私密文档密码");
+    assertEquals(describeAuditTarget("user_document_lock", "u1", null), {
+        label: "私密文档锁",
+        id: "u1",
+    });
+    assertEquals(describeAuditMetadata({ autoLockPolicy: "idle_10m" }), [
+        { label: "自动锁定", value: "10 分钟无操作" },
+    ]);
 });
 
 test("audit actions: unknown stored actions are not shown as their raw key", () => {

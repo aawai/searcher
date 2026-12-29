@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -158,6 +158,7 @@ if (import.meta.main) {
 
     const entries: Array<{ input: string; output: string }> = [
         { input: "src/main.ts", output: "dist/main.js" },
+        { input: "src/features/ai/source-parser.ts", output: "dist/source-parser.js" },
         { input: "src/db/migrate.ts", output: "dist/migrate.js" },
         { input: "src/commands/admin.ts", output: "dist/admin.js" },
     ];
@@ -165,6 +166,10 @@ if (import.meta.main) {
     const distDir = resolve(rootDir, "dist");
     await rm(distDir, { recursive: true, force: true });
     await mkdir(distDir, { recursive: true });
+    await copyFile(
+        new URL(import.meta.resolve("@firecrawl/anydoc-wasm/anydoc_wasm_bg.wasm")),
+        resolve(distDir, "anydoc_wasm_bg.wasm"),
+    );
 
     const emitSourcemap = process.env.BUILD_SOURCEMAP === "1";
 

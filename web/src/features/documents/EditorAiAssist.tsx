@@ -1,3 +1,4 @@
+import { createRandomId } from "../../lib/random-id.ts";
 import { Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
 import {
     type FormEvent,
@@ -114,16 +115,16 @@ async function defaultFetchTagAndLinkCandidates(): Promise<TagAndLinkCandidates>
         api<Array<{ tag: string; count: number }>>("/api/documents/tags"),
         api<DocumentPageDto>("/api/documents?limit=50"),
     ]);
-    const knownTags = tagsRes.status === "fulfilled" &&
-            Array.isArray(tagsRes.value)
-        ? tagsRes.value.map((t) => t.tag)
-        : [];
-    const knownNoteTitles = docsRes.status === "fulfilled" &&
-            Array.isArray(docsRes.value?.items)
-        ? docsRes.value.items.map((d) => d.displayTitle || d.title || "").filter(
-            Boolean,
-        )
-        : [];
+    const knownTags =
+        tagsRes.status === "fulfilled" && Array.isArray(tagsRes.value)
+            ? tagsRes.value.map((t) => t.tag)
+            : [];
+    const knownNoteTitles =
+        docsRes.status === "fulfilled" && Array.isArray(docsRes.value?.items)
+            ? docsRes.value.items
+                  .map((d) => d.displayTitle || d.title || "")
+                  .filter(Boolean)
+            : [];
     return { knownTags, knownNoteTitles };
 }
 
@@ -154,9 +155,9 @@ function releaseTemporaryConversation(
 ): void {
     try {
         void fetchFn(
-            `/api/ai/conversations/${
-                encodeURIComponent(conversationId)
-            }/temporary`,
+            `/api/ai/conversations/${encodeURIComponent(
+                conversationId,
+            )}/temporary`,
             {
                 method: "DELETE",
                 headers: leaseId
@@ -178,9 +179,9 @@ function renewTemporaryLease(
 ): void {
     try {
         void fetchFn(
-            `/api/ai/conversations/${
-                encodeURIComponent(conversationId)
-            }/temporary/leases/${encodeURIComponent(leaseId)}`,
+            `/api/ai/conversations/${encodeURIComponent(
+                conversationId,
+            )}/temporary/leases/${encodeURIComponent(leaseId)}`,
             {
                 method: "PUT",
                 credentials: "same-origin",
@@ -275,7 +276,18 @@ export interface EditorAiAssistPanelProps {
     ) => void | Promise<void>;
 }
 
+interface EditorRequest {
+    message: string;
+    kind: EditorAiPresetKind;
+    conversationId?: string;
+    regenerateMessageId?: string;
+    truncated?: boolean;
+    isFollowUp?: boolean;
+    rawInstruction: string;
+}
+
 interface LastRunMeta {
+    assistantMessageId?: string;
     instruction: string;
     kind: EditorAiPresetKind;
     isFollowUp: boolean;
@@ -315,12 +327,15 @@ export function EditorAiAssistPanel({
     const activeModel = resolveEditorAiModel(models, preferredModelId);
 
     const [customInstruction, setCustomInstruction] = useState("");
+    const [pending, setPending] = useState<EditorRequest | null>(null);
+    const requestEpoch = useRef(0);
     const [output, setOutput] = useState("");
     const [isStreaming, setIsStreaming] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
     const [turnCount, setTurnCount] = useState(0);
-    const [activeKind, setActiveKind] = useState<EditorAiPresetKind>("generate");
+    const [activeKind, setActiveKind] =
+        useState<EditorAiPresetKind>("generate");
     const [previewMode, setPreviewMode] = useState<PreviewViewMode>("rendered");
     const [truncatedNotice, setTruncatedNotice] = useState(false);
     const [hasTempLease, setHasTempLease] = useState(false);
@@ -339,16 +354,19 @@ export function EditorAiAssistPanel({
     fetchCandidatesRef.current = fetchCandidatesFn;
     const wasOpenRef = useRef(open);
     const abortRef = useRef<AbortController | null>(null);
-    const tempLeaseRef = useRef<
-        { conversationId: string; leaseId?: string } | null
-    >(null);
-    const lastAssistantMsgIdRef = useRef<string | null>(null);
+    const tempLeaseRef = useRef<{
+        conversationId: string;
+        leaseId?: string;
+        revision?: number;
+        branchRevision?: number;
+        leaf?: string | null;
+    } | null>(null);
     const lastRunRef = useRef<LastRunMeta | null>(null);
 
     const cleanupTempConversation = useCallback(() => {
         const current = tempLeaseRef.current;
         tempLeaseRef.current = null;
-        lastAssistantMsgIdRef.current = null;
+        lastRunRef.current = null;
         setHasTempLease(false);
         if (current) {
             releaseTemporaryConversation(
@@ -365,10 +383,18 @@ export function EditorAiAssistPanel({
         setIsStreaming(false);
     }, []);
 
+    const invalidateRequest = useCallback(() => {
+        requestEpoch.current++;
+        setPending(null);
+    }, []);
+    useEffect(() => {
+        invalidateRequest();
+    }, [activeModel?.id, activeModel?.configurationId, invalidateRequest]);
+
     const resetSession = useCallback(() => {
+        invalidateRequest();
         stopStream();
         cleanupTempConversation();
-        lastRunRef.current = null;
         setError(null);
         setOutput("");
         setCopied(false);
@@ -377,7 +403,7 @@ export function EditorAiAssistPanel({
         setTruncatedNotice(false);
         setSelectedTags([]);
         setSelectedLinks([]);
-    }, [stopStream, cleanupTempConversation]);
+    }, [stopStream, cleanupTempConversation, invalidateRequest]);
 
     const handleClose = useCallback(() => {
         resetSession();
@@ -424,11 +450,14 @@ export function EditorAiAssistPanel({
         return () => clearInterval(timer);
     }, [open, hasTempLease]);
 
-    useEffect(() => () => {
-        abortRef.current?.abort();
-        abortRef.current = null;
-        cleanupTempConversation();
-    }, [cleanupTempConversation]);
+    useEffect(
+        () => () => {
+            abortRef.current?.abort();
+            abortRef.current = null;
+            cleanupTempConversation();
+        },
+        [cleanupTempConversation],
+    );
 
     const hasSelection = context.selectedText.trim().length > 0;
     const presets = hasSelection
@@ -452,12 +481,12 @@ export function EditorAiAssistPanel({
         () =>
             activeKind === "tags-links" && !isStreaming && output
                 ? parseTagAndLinkSuggestions(output, {
-                    existingBodyTags: existingBodyMeta.tags,
-                    existingBodyLinks: existingBodyMeta.links,
-                    knownTags: candidates.knownTags,
-                    knownNoteTitles: candidates.knownNoteTitles,
-                    currentNoteTitle: context.noteTitle,
-                })
+                      existingBodyTags: existingBodyMeta.tags,
+                      existingBodyLinks: existingBodyMeta.links,
+                      knownTags: candidates.knownTags,
+                      knownNoteTitles: candidates.knownNoteTitles,
+                      currentNoteTitle: context.noteTitle,
+                  })
                 : { tags: [], links: [] },
         [
             activeKind,
@@ -485,27 +514,26 @@ export function EditorAiAssistPanel({
     );
 
     const executeStream = useCallback(
-        async (params: {
-            message: string;
-            kind: EditorAiPresetKind;
-            conversationId?: string;
-            regenerateMessageId?: string;
-            truncated?: boolean;
-            isFollowUp?: boolean;
-            rawInstruction: string;
-        }): Promise<"ok" | "not-found" | "error"> => {
+        async (params: EditorRequest) => {
             if (!activeModel) {
                 setError("暂无可用模型，请先在设置中配置。");
                 return "error";
             }
 
-            stopStream();
+            if (abortRef.current) return "error";
+            invalidateRequest();
             if (!params.conversationId) {
                 cleanupTempConversation();
             }
 
             const controller = new AbortController();
             abortRef.current = controller;
+            const run: LastRunMeta = {
+                instruction: params.rawInstruction,
+                kind: params.kind,
+                isFollowUp: Boolean(params.isFollowUp),
+            };
+            lastRunRef.current = run;
             setIsStreaming(true);
             setError(null);
             setOutput("");
@@ -518,16 +546,27 @@ export function EditorAiAssistPanel({
                 setTruncatedNotice(params.truncated);
             }
 
-            let statusResult: "ok" | "not-found" | "error" = "ok";
+            setCustomInstruction("");
+            let statusResult: "ok" | "error" = "ok";
 
             try {
                 const payload: Record<string, unknown> = {
                     providerId: activeModel.providerId,
                     modelId: activeModel.modelId,
+                    configurationId: activeModel.configurationId,
                     historyEnabled: false,
+                    requestKey: createRandomId(),
+                    confirmUnknownCost: true,
                 };
                 if (params.conversationId) {
                     payload.conversationId = params.conversationId;
+                    const previous = tempLeaseRef.current;
+                    if (previous?.conversationId === params.conversationId) {
+                        payload.expectedRevision = previous.revision;
+                        payload.expectedBranchRevision =
+                            previous.branchRevision;
+                        payload.expectedActiveLeafMessageId = previous.leaf;
+                    }
                 } else {
                     payload.systemInstruction = EDITOR_AI_SYSTEM_INSTRUCTION;
                 }
@@ -555,17 +594,23 @@ export function EditorAiAssistPanel({
                         );
                     }
                     if (response.status === 404 && params.conversationId) {
-                        return "not-found";
+                        cleanupTempConversation();
+                        setTurnCount(0);
+                        throw new Error("临时对话已结束，请重新选择指令。");
                     }
                     let message = `请求失败（HTTP ${response.status}）`;
                     try {
-                        const errJson = await response.json() as {
+                        const errJson = (await response.json()) as {
                             error?: { message?: string };
                             message?: string;
                         };
-                        message = errJson.error?.message ?? errJson.message ??
+                        message =
+                            errJson.error?.message ??
+                            errJson.message ??
                             message;
-                    } catch { /* keep HTTP status fallback */ }
+                    } catch {
+                        /* keep HTTP status fallback */
+                    }
                     throw new Error(message);
                 }
 
@@ -582,38 +627,64 @@ export function EditorAiAssistPanel({
                     if (!parsed || !parsed.ok) return;
 
                     if (
-                        parsed.event === "meta" && parsed.data &&
+                        parsed.event === "meta" &&
+                        parsed.data &&
                         typeof parsed.data === "object"
                     ) {
                         const meta = parsed.data as {
                             conversationId?: unknown;
                             assistantMessageId?: unknown;
+                            revision?: number;
+                            branchRevision?: number;
+                            activeLeafMessageId?: string | null;
                             temporaryLease?: { id?: unknown };
                         };
                         if (typeof meta.conversationId === "string") {
                             const prevLease = tempLeaseRef.current;
                             tempLeaseRef.current = {
                                 conversationId: meta.conversationId,
-                                leaseId: typeof meta.temporaryLease?.id ===
-                                        "string"
-                                    ? meta.temporaryLease.id
-                                    : prevLease?.conversationId ===
+                                revision: meta.revision,
+                                branchRevision: meta.branchRevision,
+                                leaf: meta.activeLeafMessageId,
+                                leaseId:
+                                    typeof meta.temporaryLease?.id === "string"
+                                        ? meta.temporaryLease.id
+                                        : prevLease?.conversationId ===
                                             meta.conversationId
-                                    ? prevLease.leaseId
-                                    : undefined,
+                                          ? prevLease.leaseId
+                                          : undefined,
                             };
                             setHasTempLease(true);
                         }
-                        if (typeof meta.assistantMessageId === "string") {
-                            lastAssistantMsgIdRef.current =
-                                meta.assistantMessageId;
-                        }
+                        run.assistantMessageId =
+                            typeof meta.conversationId === "string" &&
+                            typeof meta.assistantMessageId === "string"
+                                ? meta.assistantMessageId
+                                : undefined;
                     } else if (
                         parsed.event === "token" &&
                         typeof parsed.data === "string"
                     ) {
                         accumulated += parsed.data;
                         setOutput(accumulated);
+                    } else if (
+                        parsed.event === "done" &&
+                        parsed.data &&
+                        typeof parsed.data === "object"
+                    ) {
+                        const done = parsed.data as {
+                            conversationId?: string;
+                            branchRevision?: number;
+                            activeLeafMessageId?: string | null;
+                        };
+                        const lease = tempLeaseRef.current;
+                        if (
+                            lease &&
+                            lease.conversationId === done.conversationId
+                        ) {
+                            lease.branchRevision = done.branchRevision;
+                            lease.leaf = done.activeLeafMessageId;
+                        }
                     } else if (parsed.event === "error") {
                         statusResult = "error";
                         setError(extractSseError(parsed.data));
@@ -637,14 +708,9 @@ export function EditorAiAssistPanel({
                 }
 
                 if (statusResult === "ok" && !controller.signal.aborted) {
-                    lastRunRef.current = {
-                        instruction: params.rawInstruction,
-                        kind: params.kind,
-                        isFollowUp: Boolean(params.isFollowUp),
-                    };
                     if (!params.regenerateMessageId) {
                         setTurnCount((prev) =>
-                            params.isFollowUp ? prev + 1 : 1
+                            params.isFollowUp ? prev + 1 : 1,
                         );
                     }
                 }
@@ -663,11 +729,13 @@ export function EditorAiAssistPanel({
             }
             return statusResult;
         },
-        [activeModel, stopStream, cleanupTempConversation],
+        [activeModel, invalidateRequest, cleanupTempConversation],
     );
 
     const runPreset = useCallback(
         async (preset: EditorAiPreset) => {
+            if (abortRef.current) return;
+            const epoch = ++requestEpoch.current;
             if (preset.kind === "tags-links") {
                 setSelectedTags([]);
                 setSelectedLinks([]);
@@ -680,9 +748,10 @@ export function EditorAiAssistPanel({
                 } catch {
                     // Continue with empty candidate pools on network error.
                 }
+                if (epoch !== requestEpoch.current) return;
                 setCandidates(fetchedCandidates);
                 const built = buildTagAndLinkPrompt(context, fetchedCandidates);
-                await executeStream({
+                setPending({
                     message: built.prompt,
                     kind: preset.kind,
                     truncated: built.truncated,
@@ -695,41 +764,31 @@ export function EditorAiAssistPanel({
                 preset.instruction,
                 context,
             );
-            await executeStream({
+            setPending({
                 message: built.prompt,
                 kind: preset.kind,
                 truncated: built.truncated,
                 rawInstruction: preset.instruction,
             });
         },
-        [context, executeStream],
+        [context],
     );
 
     const runCustomOrFollowUp = useCallback(
-        async (instruction: string) => {
+        (instruction: string) => {
             const trimmed = instruction.trim();
-            if (!trimmed) return;
+            if (!trimmed || abortRef.current) return;
+            requestEpoch.current++;
 
             const existingConvId = tempLeaseRef.current?.conversationId;
             if (turnCount > 0 && existingConvId) {
-                setCustomInstruction("");
-                const result = await executeStream({
+                setPending({
                     message: trimmed,
                     kind: activeKind,
                     conversationId: existingConvId,
                     isFollowUp: true,
                     rawInstruction: trimmed,
                 });
-                if (result === "not-found") {
-                    cleanupTempConversation();
-                    const built = buildEditorAiPromptDetail(trimmed, context);
-                    await executeStream({
-                        message: built.prompt,
-                        kind: hasSelection ? "rewrite" : "generate",
-                        truncated: built.truncated,
-                        rawInstruction: trimmed,
-                    });
-                }
                 return;
             }
 
@@ -737,8 +796,8 @@ export function EditorAiAssistPanel({
             const nextKind: EditorAiPresetKind = hasSelection
                 ? "rewrite"
                 : "generate";
-            setCustomInstruction("");
-            await executeStream({
+
+            setPending({
                 message: built.prompt,
                 kind: nextKind,
                 truncated: built.truncated,
@@ -750,20 +809,19 @@ export function EditorAiAssistPanel({
             activeKind,
             hasSelection,
             context,
-            executeStream,
-            cleanupTempConversation,
         ],
     );
 
-    const handleRetry = useCallback(async () => {
+    const handleRetry = useCallback(() => {
         if (isStreaming) return;
         const convId = tempLeaseRef.current?.conversationId;
-        const msgId = lastAssistantMsgIdRef.current;
         const lastRun = lastRunRef.current;
+        const msgId = lastRun?.assistantMessageId;
         if (!lastRun) return;
+        requestEpoch.current++;
 
         if (convId && msgId) {
-            const result = await executeStream({
+            setPending({
                 message: "",
                 kind: lastRun.kind,
                 conversationId: convId,
@@ -771,28 +829,28 @@ export function EditorAiAssistPanel({
                 isFollowUp: lastRun.isFollowUp,
                 rawInstruction: lastRun.instruction,
             });
-            if (result !== "not-found") return;
-            cleanupTempConversation();
+            return;
         }
 
         const built = buildEditorAiPromptDetail(lastRun.instruction, context);
-        await executeStream({
+        setPending({
             message: built.prompt,
             kind: lastRun.kind,
             truncated: built.truncated,
             rawInstruction: lastRun.instruction,
         });
-    }, [isStreaming, context, executeStream, cleanupTempConversation]);
+    }, [isStreaming, context]);
 
     const handleCustomSubmit = (e: FormEvent) => {
         e.preventDefault();
         if (customInstruction.trim() && !isStreaming) {
-            void runCustomOrFollowUp(customInstruction);
+            runCustomOrFollowUp(customInstruction);
         }
     };
 
     const handleModelChange = (nextModelId: string | null) => {
         if (!nextModelId || nextModelId === activeModel?.id) return;
+        invalidateRequest();
         setPreferredModelId(nextModelId);
         writePreferredEditorAiModelId(getSafeStorage(), userId, nextModelId);
     };
@@ -824,7 +882,7 @@ export function EditorAiAssistPanel({
 
     const toggleTag = (tag: string) => {
         setSelectedTags((prev) =>
-            prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+            prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
         );
     };
 
@@ -832,7 +890,7 @@ export function EditorAiAssistPanel({
         setSelectedLinks((prev) =>
             prev.includes(title)
                 ? prev.filter((t) => t !== title)
-                : [...prev, title]
+                : [...prev, title],
         );
     };
 
@@ -853,10 +911,13 @@ export function EditorAiAssistPanel({
         cleanupDragRef.current = null;
     }, [open]);
 
-    useEffect(() => () => {
-        cleanupDragRef.current?.();
-        cleanupDragRef.current = null;
-    }, []);
+    useEffect(
+        () => () => {
+            cleanupDragRef.current?.();
+            cleanupDragRef.current = null;
+        },
+        [],
+    );
 
     const handleHeaderPointerDown = useCallback(
         (event: React.PointerEvent<HTMLDivElement>) => {
@@ -879,9 +940,9 @@ export function EditorAiAssistPanel({
             const startY = event.clientY;
             const startOffset = dragOffset;
             const panelRect = panel.getBoundingClientRect();
-            const boundsRect =
-                (windowSurface?.overlayHost ?? dragBoundsRef?.current)
-                    ?.getBoundingClientRect();
+            const boundsRect = (
+                windowSurface?.overlayHost ?? dragBoundsRef?.current
+            )?.getBoundingClientRect();
             const pad = 8;
 
             const minLeft = boundsRect ? boundsRect.left + pad : pad;
@@ -931,13 +992,20 @@ export function EditorAiAssistPanel({
 
     const CopyIcon = copied ? Check : Copy;
     const isRefining = turnCount > 0 && !error;
-    const canShowDiff = hasSelection && activeKind === "rewrite" &&
-        !isStreaming && output.length > 0;
-    const canShowStructuredTitles = activeKind === "title" &&
-        !isStreaming && titleSuggestions.length > 0 && onApplyTitle !== undefined;
-    const canShowStructuredTagsLinks = activeKind === "tags-links" &&
-        !isStreaming && output.length > 0;
-    const showDefaultWriteActions = output.length > 0 &&
+    const canShowDiff =
+        hasSelection &&
+        activeKind === "rewrite" &&
+        !isStreaming &&
+        output.length > 0;
+    const canShowStructuredTitles =
+        activeKind === "title" &&
+        !isStreaming &&
+        titleSuggestions.length > 0 &&
+        onApplyTitle !== undefined;
+    const canShowStructuredTagsLinks =
+        activeKind === "tags-links" && !isStreaming && output.length > 0;
+    const showDefaultWriteActions =
+        output.length > 0 &&
         !(canShowStructuredTitles && previewMode === "rendered") &&
         !(canShowStructuredTagsLinks && previewMode === "rendered");
 
@@ -945,8 +1013,8 @@ export function EditorAiAssistPanel({
         hasSelection && selectionAnchorRef?.current,
     );
     const resolvedAnchor = useSelectionAnchor
-        ? selectionAnchorRef?.current ?? undefined
-        : anchorRef?.current ?? undefined;
+        ? (selectionAnchorRef?.current ?? undefined)
+        : (anchorRef?.current ?? undefined);
 
     return (
         <Popover
@@ -994,9 +1062,11 @@ export function EditorAiAssistPanel({
                 collisionPadding={12}
                 className="editor-ai-assist__panel m-0 box-border flex flex-col gap-[var(--space-3)] overflow-y-auto rounded-[var(--radius-lg)] bg-[var(--surface-l3)] bg-none p-[var(--space-3)] text-[var(--foreground)]"
                 data-dragging={isDragging ? "true" : undefined}
-                style={dragOffset.x !== 0 || dragOffset.y !== 0
-                    ? { translate: `${dragOffset.x}px ${dragOffset.y}px` }
-                    : undefined}
+                style={
+                    dragOffset.x !== 0 || dragOffset.y !== 0
+                        ? { translate: `${dragOffset.x}px ${dragOffset.y}px` }
+                        : undefined
+                }
                 initialFocus={getInitialFocus}
                 finalFocus="none"
                 aria-label="AI 写作辅助"
@@ -1027,39 +1097,37 @@ export function EditorAiAssistPanel({
                         )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                        {models.length > 1
-                            ? (
-                                <Select
-                                    value={activeModel.id}
-                                    onValueChange={handleModelChange}
-                                    disabled={isStreaming}
+                        {models.length > 1 ? (
+                            <Select
+                                value={activeModel.id}
+                                onValueChange={handleModelChange}
+                                disabled={isStreaming}
+                            >
+                                <SelectTrigger
+                                    size="sm"
+                                    className="editor-ai-assist__model-select min-h-[var(--control-compact-height)] text-[length:var(--font-metadata-size)]"
+                                    aria-label="选择 AI 模型"
                                 >
-                                    <SelectTrigger
-                                        size="sm"
-                                        className="editor-ai-assist__model-select min-h-[var(--control-compact-height)] text-[length:var(--font-metadata-size)]"
-                                        aria-label="选择 AI 模型"
-                                    >
-                                        <SelectValue>
-                                            {activeModel.displayName}
-                                        </SelectValue>
-                                    </SelectTrigger>
-                                    <SelectContent align="end">
-                                        {models.map((m) => (
-                                            <SelectItem key={m.id} value={m.id}>
-                                                {m.displayName}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            )
-                            : (
-                                <span
-                                    className="max-w-[132px] truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
-                                    title={activeModel.displayName}
-                                >
-                                    {activeModel.displayName}
-                                </span>
-                            )}
+                                    <SelectValue>
+                                        {activeModel.displayName}
+                                    </SelectValue>
+                                </SelectTrigger>
+                                <SelectContent align="end">
+                                    {models.map((m) => (
+                                        <SelectItem key={m.id} value={m.id}>
+                                            {m.displayName}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        ) : (
+                            <span
+                                className="max-w-[132px] truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
+                                title={activeModel.displayName}
+                            >
+                                {activeModel.displayName}
+                            </span>
+                        )}
                         {onAskWithNote && (
                             <Tooltip>
                                 <TooltipTrigger
@@ -1107,7 +1175,46 @@ export function EditorAiAssistPanel({
                     </div>
                 </div>
 
-                {!isRefining && (
+                {pending && !isStreaming && (
+                    <section
+                        className="flex flex-col gap-2 rounded bg-[var(--surface)] p-3"
+                        aria-label="确认发送范围"
+                    >
+                        <strong>
+                            {activeModel.providerName || activeModel.providerId}{" "}
+                            · {activeModel.displayName}
+                        </strong>
+                        <span>
+                            {pending.conversationId
+                                ? "将发送临时对话上下文。"
+                                : "仅用于本次临时对话。"}
+                            费用未知，确认后将发起一次请求。
+                        </span>
+                        <details>
+                            <summary>查看发送内容</summary>
+                            <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere">
+                                {pending.message || pending.rawInstruction}
+                            </pre>
+                        </details>
+                        <div className="flex flex-wrap gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={invalidateRequest}
+                            >
+                                取消
+                            </Button>
+                            <Button
+                                type="button"
+                                data-editor-ai-confirm="send"
+                                onClick={() => void executeStream(pending)}
+                            >
+                                确认发送
+                            </Button>
+                        </div>
+                    </section>
+                )}
+                {!pending && !isRefining && (
                     <div
                         className="flex flex-wrap gap-1"
                         role="group"
@@ -1141,40 +1248,43 @@ export function EditorAiAssistPanel({
                         id={inputId}
                         type="text"
                         value={customInstruction}
-                        onValueChange={setCustomInstruction}
-                        placeholder={isRefining
-                            ? "继续微调，如「再精简一半」「换正式语气」…"
-                            : "输入指令，如「改成要点列表」…"}
+                        onValueChange={(value) => {
+                            invalidateRequest();
+                            setCustomInstruction(value);
+                        }}
+                        placeholder={
+                            isRefining
+                                ? "继续微调，如「再精简一半」「换正式语气」…"
+                                : "输入指令，如「改成要点列表」…"
+                        }
                         className="editor-ai-assist__custom-input min-w-0 flex-1"
                         disabled={isStreaming}
                     />
-                    {isStreaming
-                        ? (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={stopStream}
-                                aria-label="停止生成"
-                            >
-                                <Square
-                                    size="1em"
-                                    className="icon-sm"
-                                    aria-hidden="true"
-                                />
-                                <span>停止</span>
-                            </Button>
-                        )
-                        : (
-                            <Button
-                                type="submit"
-                                variant="default"
-                                size="sm"
-                                disabled={!customInstruction.trim()}
-                            >
-                                {isRefining ? "微调" : "生成"}
-                            </Button>
-                        )}
+                    {isStreaming ? (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={stopStream}
+                            aria-label="停止生成"
+                        >
+                            <Square
+                                size="1em"
+                                className="icon-sm"
+                                aria-hidden="true"
+                            />
+                            <span>停止</span>
+                        </Button>
+                    ) : (
+                        <Button
+                            type="submit"
+                            variant="default"
+                            size="sm"
+                            disabled={!!pending || !customInstruction.trim()}
+                        >
+                            {isRefining ? "微调" : "生成"}
+                        </Button>
+                    )}
                 </form>
 
                 {truncatedNotice && (
@@ -1226,39 +1336,49 @@ export function EditorAiAssistPanel({
                                 >
                                     <Button
                                         type="button"
-                                        variant={previewMode === "rendered"
-                                            ? "outline"
-                                            : "ghost"}
+                                        variant={
+                                            previewMode === "rendered"
+                                                ? "outline"
+                                                : "ghost"
+                                        }
                                         size="sm"
                                         className="min-h-[var(--control-compact-height)] px-2 text-[length:var(--font-metadata-size)]"
-                                        aria-pressed={previewMode ===
-                                            "rendered"}
+                                        aria-pressed={
+                                            previewMode === "rendered"
+                                        }
                                         onClick={() =>
-                                            setPreviewMode("rendered")}
+                                            setPreviewMode("rendered")
+                                        }
                                     >
                                         预览
                                     </Button>
                                     {canShowDiff && (
                                         <Button
                                             type="button"
-                                            variant={previewMode === "diff"
-                                                ? "outline"
-                                                : "ghost"}
+                                            variant={
+                                                previewMode === "diff"
+                                                    ? "outline"
+                                                    : "ghost"
+                                            }
                                             size="sm"
                                             className="min-h-[var(--control-compact-height)] px-2 text-[length:var(--font-metadata-size)]"
-                                            aria-pressed={previewMode ===
-                                                "diff"}
+                                            aria-pressed={
+                                                previewMode === "diff"
+                                            }
                                             onClick={() =>
-                                                setPreviewMode("diff")}
+                                                setPreviewMode("diff")
+                                            }
                                         >
                                             对比
                                         </Button>
                                     )}
                                     <Button
                                         type="button"
-                                        variant={previewMode === "source"
-                                            ? "outline"
-                                            : "ghost"}
+                                        variant={
+                                            previewMode === "source"
+                                                ? "outline"
+                                                : "ghost"
+                                        }
                                         size="sm"
                                         className="min-h-[var(--control-compact-height)] px-2 text-[length:var(--font-metadata-size)]"
                                         aria-pressed={previewMode === "source"}
@@ -1270,203 +1390,188 @@ export function EditorAiAssistPanel({
                             )}
                         </div>
 
-                        {canShowStructuredTitles && previewMode === "rendered"
-                            ? (
-                                <div
-                                    className="flex flex-col gap-2"
-                                    aria-label="推荐标题候选"
-                                >
-                                    {titleSuggestions.map((title) => (
-                                        <Button
-                                            key={title}
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            className="h-auto justify-start px-3 py-2 text-left whitespace-normal"
-                                            onClick={() => {
-                                                onApplyTitle?.(title);
-                                                handleClose();
-                                            }}
-                                        >
-                                            <span>{title}</span>
-                                        </Button>
-                                    ))}
-                                </div>
-                            )
-                            : canShowStructuredTagsLinks &&
-                                    previewMode === "rendered"
-                            ? (
-                                <div
-                                    className="editor-ai-assist__structured-box flex flex-col gap-[var(--space-3)] rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
-                                    aria-label="推荐标签与双链"
-                                >
-                                    {tagLinkSuggestions.tags.length === 0 &&
-                                            tagLinkSuggestions.links.length ===
-                                                0
-                                        ? (
-                                            <div className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
-                                                未找到可新增的合法标签或已有文档关联。
-                                            </div>
-                                        )
-                                        : (
-                                            <>
-                                                {tagLinkSuggestions.tags
-                                                    .length > 0 && (
-                                                    <div className="flex flex-col gap-2">
-                                                        <span className="flex items-center gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
-                                                            <Hash
-                                                                size="1em"
-                                                                className="icon-xs"
-                                                                aria-hidden="true"
-                                                            />
-                                                            推荐标签
-                                                        </span>
-                                                        <div className="flex flex-wrap gap-1">
-                                                            {tagLinkSuggestions
-                                                                .tags.map(
-                                                                    (tag) => {
-                                                                        const checked =
-                                                                            selectedTags
-                                                                                .includes(
-                                                                                    tag
-                                                                                        .value,
-                                                                                );
-                                                                        return (
-                                                                            <Button
-                                                                                key={tag
-                                                                                    .value}
-                                                                                type="button"
-                                                                                variant={checked
-                                                                                    ? "default"
-                                                                                    : "outline"}
-                                                                                size="sm"
-                                                                                className="min-h-[var(--control-compact-height)] gap-1"
-                                                                                aria-pressed={checked}
-                                                                                onClick={() =>
-                                                                                    toggleTag(
-                                                                                        tag
-                                                                                            .value,
-                                                                                    )}
-                                                                            >
-                                                                                #{tag
-                                                                                    .value}
-                                                                                {tag
-                                                                                    .isExisting &&
-                                                                                    (
-                                                                                        <span className="text-[11px] opacity-78">
-                                                                                            已有
-                                                                                        </span>
-                                                                                    )}
-                                                                            </Button>
-                                                                        );
-                                                                    },
-                                                                )}
-                                                        </div>
-                                                    </div>
-                                                )}
-                                                {tagLinkSuggestions.links
-                                                    .length > 0 && (
-                                                    <div className="flex flex-col gap-2">
-                                                        <span className="flex items-center gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
-                                                            <Link2
-                                                                size="1em"
-                                                                className="icon-xs"
-                                                                aria-hidden="true"
-                                                            />
-                                                            关联文档
-                                                        </span>
-                                                        <div className="flex flex-wrap gap-1">
-                                                            {tagLinkSuggestions
-                                                                .links.map(
-                                                                    (link) => {
-                                                                        const checked =
-                                                                            selectedLinks
-                                                                                .includes(
-                                                                                    link
-                                                                                        .title,
-                                                                                );
-                                                                        return (
-                                                                            <Button
-                                                                                key={link
-                                                                                    .title}
-                                                                                type="button"
-                                                                                variant={checked
-                                                                                    ? "default"
-                                                                                    : "outline"}
-                                                                                size="sm"
-                                                                                className="min-h-[var(--control-compact-height)] gap-1"
-                                                                                aria-pressed={checked}
-                                                                                onClick={() =>
-                                                                                    toggleLink(
-                                                                                        link
-                                                                                            .title,
-                                                                                    )}
-                                                                            >
-                                                                                [[{link
-                                                                                    .title}]]
-                                                                            </Button>
-                                                                        );
-                                                                    },
-                                                                )}
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </>
-                                        )}
-                                </div>
-                            )
-                            : previewMode === "diff" && canShowDiff
-                            ? (
-                                <div
-                                    className="editor-ai-assist__preview editor-ai-assist__diff flex-1 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
-                                    aria-label="原文与改写对比"
-                                >
-                                    {diffSegments.map((seg, idx) =>
-                                        seg.type === "delete"
-                                            ? (
-                                                <del
-                                                    key={idx}
-                                                    className="editor-ai-assist__diff-del rounded-[2px] px-[2px] line-through"
-                                                >
-                                                    {seg.text}
-                                                </del>
-                                            )
-                                            : seg.type === "insert"
-                                            ? (
-                                                <ins
-                                                    key={idx}
-                                                    className="editor-ai-assist__diff-ins rounded-[2px] px-[2px] no-underline"
-                                                >
-                                                    {seg.text}
-                                                </ins>
-                                            )
-                                            : (
-                                                <span key={idx}>
-                                                    {seg.text}
+                        {canShowStructuredTitles &&
+                        previewMode === "rendered" ? (
+                            <div
+                                className="flex flex-col gap-2"
+                                aria-label="推荐标题候选"
+                            >
+                                {titleSuggestions.map((title) => (
+                                    <Button
+                                        key={title}
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-auto justify-start px-3 py-2 text-left whitespace-normal"
+                                        onClick={() => {
+                                            onApplyTitle?.(title);
+                                            handleClose();
+                                        }}
+                                    >
+                                        <span>{title}</span>
+                                    </Button>
+                                ))}
+                            </div>
+                        ) : canShowStructuredTagsLinks &&
+                          previewMode === "rendered" ? (
+                            <div
+                                className="editor-ai-assist__structured-box flex flex-col gap-[var(--space-3)] rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
+                                aria-label="推荐标签与双链"
+                            >
+                                {tagLinkSuggestions.tags.length === 0 &&
+                                tagLinkSuggestions.links.length === 0 ? (
+                                    <div className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                                        未找到可新增的合法标签或已有文档关联。
+                                    </div>
+                                ) : (
+                                    <>
+                                        {tagLinkSuggestions.tags.length > 0 && (
+                                            <div className="flex flex-col gap-2">
+                                                <span className="flex items-center gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                                                    <Hash
+                                                        size="1em"
+                                                        className="icon-xs"
+                                                        aria-hidden="true"
+                                                    />
+                                                    推荐标签
                                                 </span>
-                                            )
-                                    )}
-                                </div>
-                            )
-                            : !isStreaming && previewMode === "rendered"
-                            ? (
-                                <div
-                                    className="editor-ai-assist__preview editor-ai-assist__preview--rendered markdown flex-1 overflow-y-auto wrap-anywhere rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
-                                    aria-label="AI 生成结果预览"
-                                >
-                                    <Suspense fallback={<>{output}</>}>
-                                        <LazyNoteMarkdown body={output} />
-                                    </Suspense>
-                                </div>
-                            )
-                            : (
-                                <div
-                                    className="editor-ai-assist__preview flex-1 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
-                                    aria-label="AI 生成结果预览"
-                                >
-                                    {output}
-                                </div>
-                            )}
+                                                <div className="flex flex-wrap gap-1">
+                                                    {tagLinkSuggestions.tags.map(
+                                                        (tag) => {
+                                                            const checked =
+                                                                selectedTags.includes(
+                                                                    tag.value,
+                                                                );
+                                                            return (
+                                                                <Button
+                                                                    key={
+                                                                        tag.value
+                                                                    }
+                                                                    type="button"
+                                                                    variant={
+                                                                        checked
+                                                                            ? "default"
+                                                                            : "outline"
+                                                                    }
+                                                                    size="sm"
+                                                                    className="min-h-[var(--control-compact-height)] gap-1"
+                                                                    aria-pressed={
+                                                                        checked
+                                                                    }
+                                                                    onClick={() =>
+                                                                        toggleTag(
+                                                                            tag.value,
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    #{tag.value}
+                                                                    {tag.isExisting && (
+                                                                        <span className="text-[11px] opacity-78">
+                                                                            已有
+                                                                        </span>
+                                                                    )}
+                                                                </Button>
+                                                            );
+                                                        },
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+                                        {tagLinkSuggestions.links.length >
+                                            0 && (
+                                            <div className="flex flex-col gap-2">
+                                                <span className="flex items-center gap-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                                                    <Link2
+                                                        size="1em"
+                                                        className="icon-xs"
+                                                        aria-hidden="true"
+                                                    />
+                                                    关联文档
+                                                </span>
+                                                <div className="flex flex-wrap gap-1">
+                                                    {tagLinkSuggestions.links.map(
+                                                        (link) => {
+                                                            const checked =
+                                                                selectedLinks.includes(
+                                                                    link.title,
+                                                                );
+                                                            return (
+                                                                <Button
+                                                                    key={
+                                                                        link.title
+                                                                    }
+                                                                    type="button"
+                                                                    variant={
+                                                                        checked
+                                                                            ? "default"
+                                                                            : "outline"
+                                                                    }
+                                                                    size="sm"
+                                                                    className="min-h-[var(--control-compact-height)] gap-1"
+                                                                    aria-pressed={
+                                                                        checked
+                                                                    }
+                                                                    onClick={() =>
+                                                                        toggleLink(
+                                                                            link.title,
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    [[
+                                                                    {link.title}
+                                                                    ]]
+                                                                </Button>
+                                                            );
+                                                        },
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        ) : previewMode === "diff" && canShowDiff ? (
+                            <div
+                                className="editor-ai-assist__preview editor-ai-assist__diff flex-1 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
+                                aria-label="原文与改写对比"
+                            >
+                                {diffSegments.map((seg, idx) =>
+                                    seg.type === "delete" ? (
+                                        <del
+                                            key={idx}
+                                            className="editor-ai-assist__diff-del rounded-[2px] px-[2px] line-through"
+                                        >
+                                            {seg.text}
+                                        </del>
+                                    ) : seg.type === "insert" ? (
+                                        <ins
+                                            key={idx}
+                                            className="editor-ai-assist__diff-ins rounded-[2px] px-[2px] no-underline"
+                                        >
+                                            {seg.text}
+                                        </ins>
+                                    ) : (
+                                        <span key={idx}>{seg.text}</span>
+                                    ),
+                                )}
+                            </div>
+                        ) : !isStreaming && previewMode === "rendered" ? (
+                            <div
+                                className="editor-ai-assist__preview editor-ai-assist__preview--rendered markdown flex-1 overflow-y-auto wrap-anywhere rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
+                                aria-label="AI 生成结果预览"
+                            >
+                                <Suspense fallback={<>{output}</>}>
+                                    <LazyNoteMarkdown body={output} />
+                                </Suspense>
+                            </div>
+                        ) : (
+                            <div
+                                className="editor-ai-assist__preview flex-1 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-[var(--space-3)]"
+                                aria-label="AI 生成结果预览"
+                            >
+                                {output}
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -1478,7 +1583,7 @@ export function EditorAiAssistPanel({
                                 variant="ghost"
                                 size="sm"
                                 disabled={isStreaming}
-                                onClick={() => void handleRetry()}
+                                onClick={() => handleRetry()}
                                 aria-label="重新生成"
                             >
                                 <RotateCcw
@@ -1496,7 +1601,7 @@ export function EditorAiAssistPanel({
                                     disabled={isStreaming}
                                     onClick={resetSession}
                                 >
-                                    重来
+                                    拒绝改动
                                 </Button>
                             )}
                             <Button
@@ -1516,100 +1621,105 @@ export function EditorAiAssistPanel({
 
                         <div className="flex flex-wrap items-center gap-1">
                             {canShowStructuredTagsLinks &&
-                                    previewMode === "rendered"
-                                ? (
-                                    <Button
-                                        type="button"
-                                        variant="default"
-                                        size="sm"
-                                        disabled={isStreaming ||
-                                            (selectedTags.length === 0 &&
-                                                selectedLinks.length === 0)}
-                                        onClick={applyTagsAndLinks}
-                                    >
-                                        <span>应用所选</span>
-                                    </Button>
-                                )
-                                : showDefaultWriteActions && (
+                            previewMode === "rendered" ? (
+                                <Button
+                                    type="button"
+                                    variant="default"
+                                    size="sm"
+                                    disabled={
+                                        isStreaming ||
+                                        (selectedTags.length === 0 &&
+                                            selectedLinks.length === 0)
+                                    }
+                                    onClick={applyTagsAndLinks}
+                                >
+                                    <span>应用所选</span>
+                                </Button>
+                            ) : (
+                                showDefaultWriteActions && (
                                     <>
-                                        {hasSelection && !targetStale
-                                            ? (
-                                                <>
-                                                    {onInsertBelow && (
-                                                        <Button
-                                                            type="button"
-                                                            variant="outline"
-                                                            size="sm"
-                                                            disabled={isStreaming}
-                                                            onClick={() =>
-                                                                applyOutput(
-                                                                    onInsertBelow,
-                                                                )}
-                                                        >
-                                                            <ArrowDownToLine
-                                                                size="1em"
-                                                                className="icon-sm"
-                                                                aria-hidden="true"
-                                                            />
-                                                            <span>
-                                                                插入下方
-                                                            </span>
-                                                        </Button>
-                                                    )}
+                                        {hasSelection && !targetStale ? (
+                                            <>
+                                                {onInsertBelow && (
                                                     <Button
                                                         type="button"
-                                                        variant="default"
+                                                        variant="outline"
                                                         size="sm"
                                                         disabled={isStreaming}
                                                         onClick={() =>
                                                             applyOutput(
-                                                                onReplaceSelection,
-                                                            )}
+                                                                onInsertBelow,
+                                                            )
+                                                        }
                                                     >
-                                                        <Replace
+                                                        <ArrowDownToLine
                                                             size="1em"
                                                             className="icon-sm"
                                                             aria-hidden="true"
                                                         />
-                                                        <span>替换选区</span>
+                                                        <span>插入下方</span>
                                                     </Button>
-                                                </>
-                                            )
-                                            : (
-                                                <>
-                                                    <Button
-                                                        type="button"
-                                                        variant={!targetStale &&
-                                                                hasCursor &&
-                                                                onInsertAtCursor
-                                                            ? "outline"
-                                                            : "default"}
-                                                        size="sm"
-                                                        disabled={isStreaming}
-                                                        onClick={() =>
-                                                            applyOutput(
-                                                                onAppendToEnd,
-                                                            )}
-                                                    >
-                                                        <CornerDownLeft
-                                                            size="1em"
-                                                            className="icon-sm"
-                                                            aria-hidden="true"
-                                                        />
-                                                        <span>插入末尾</span>
-                                                    </Button>
-                                                    {!targetStale &&
+                                                )}
+                                                <Button
+                                                    type="button"
+                                                    variant="default"
+                                                    size="sm"
+                                                    disabled={isStreaming}
+                                                    onClick={() =>
+                                                        applyOutput(
+                                                            onReplaceSelection,
+                                                        )
+                                                    }
+                                                >
+                                                    <Replace
+                                                        size="1em"
+                                                        className="icon-sm"
+                                                        aria-hidden="true"
+                                                    />
+                                                    <span>替换选区</span>
+                                                </Button>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Button
+                                                    type="button"
+                                                    variant={
+                                                        !targetStale &&
                                                         hasCursor &&
-                                                        onInsertAtCursor && (
+                                                        onInsertAtCursor
+                                                            ? "outline"
+                                                            : "default"
+                                                    }
+                                                    size="sm"
+                                                    disabled={isStreaming}
+                                                    onClick={() =>
+                                                        applyOutput(
+                                                            onAppendToEnd,
+                                                        )
+                                                    }
+                                                >
+                                                    <CornerDownLeft
+                                                        size="1em"
+                                                        className="icon-sm"
+                                                        aria-hidden="true"
+                                                    />
+                                                    <span>插入末尾</span>
+                                                </Button>
+                                                {!targetStale &&
+                                                    hasCursor &&
+                                                    onInsertAtCursor && (
                                                         <Button
                                                             type="button"
                                                             variant="default"
                                                             size="sm"
-                                                            disabled={isStreaming}
+                                                            disabled={
+                                                                isStreaming
+                                                            }
                                                             onClick={() =>
                                                                 applyOutput(
                                                                     onInsertAtCursor,
-                                                                )}
+                                                                )
+                                                            }
                                                         >
                                                             <TextCursorInput
                                                                 size="1em"
@@ -1621,10 +1731,11 @@ export function EditorAiAssistPanel({
                                                             </span>
                                                         </Button>
                                                     )}
-                                                </>
-                                            )}
+                                            </>
+                                        )}
                                     </>
-                                )}
+                                )
+                            )}
                         </div>
                     </div>
                 )}

@@ -61,23 +61,64 @@ export interface NativeWebSearchOverride {
 export function isValidNativeWebSearchMode(
     val: unknown,
 ): val is NativeWebSearchMode {
-    return typeof val === "string" &&
-        (NATIVE_WEB_SEARCH_MODES as readonly string[]).includes(val);
+    return (
+        typeof val === "string" &&
+        (NATIVE_WEB_SEARCH_MODES as readonly string[]).includes(val)
+    );
 }
 
 export type ReasoningTransport =
     | { type: "openai_reasoning_effort" }
     | { type: "boolean"; parameter: string }
     | {
-        type: "custom";
-        parameter: string;
-        valueMap: Partial<Record<ReasoningEffort, string | number | boolean>>;
-    }
+          type: "custom";
+          parameter: string;
+          valueMap: Partial<Record<ReasoningEffort, string | number | boolean>>;
+      }
     | { type: "unsupported" };
 
-export interface ModelMetadata {
+const capacityKeys = ["contextWindow", "context_length", "maxInputTokens", "contextLength"] as const;
+type CapacityFields = Partial<Record<(typeof capacityKeys)[number], number>>;
+
+export function capacityFields(raw?: Record<string, unknown>): CapacityFields {
+    const fields: CapacityFields = {};
+    if (raw) {
+        for (const key of capacityKeys) {
+            const value = raw[key];
+            if (typeof value === "number" && Number.isSafeInteger(value) && value > 0)
+                fields[key] = value;
+        }
+    }
+    return fields;
+}
+
+export function modelCapacity(metadataJson?: string | null): number | null {
+    const metadata = parseModelMetadata(metadataJson);
+    for (const key of capacityKeys) {
+        const value = metadata[key];
+        if (value !== undefined) return value;
+    }
+    return null;
+}
+
+export function outputTokenLimit(
+    modelId: string,
+    limit: number,
+    strict = false,
+): { max_tokens: number } | { max_completion_tokens: number } {
+    return strict || /(?:^|\/)(?:o\d+|gpt-5)(?:[-_.]|$)/i.test(modelId)
+        ? { max_completion_tokens: limit }
+        : { max_tokens: limit };
+}
+
+export interface ModelMetadata extends CapacityFields {
     capabilities?: {
         discovered?: {
+            chat?: boolean;
+            tools?: boolean;
+            vision?: boolean;
+            imageGeneration?: boolean;
+            imageEditing?: boolean;
             reasoning?: ReasoningCapability;
             transport?: ReasoningTransport;
         };
@@ -86,6 +127,11 @@ export interface ModelMetadata {
             transport?: ReasoningTransport;
             nativeWebSearch?: NativeWebSearchOverride;
             vision?: boolean;
+            chat?: boolean;
+            tools?: boolean;
+            imageGeneration?: boolean;
+            imageEditing?: boolean;
+            imageProtocol?: "openai" | "gemini";
         };
         transport?: ReasoningTransport;
     };
@@ -98,8 +144,10 @@ export interface ModelMetadata {
 }
 
 export function isValidReasoningEffort(val: unknown): val is ReasoningEffort {
-    return typeof val === "string" &&
-        CANONICAL_REASONING_EFFORTS.includes(val as ReasoningEffort);
+    return (
+        typeof val === "string" &&
+        CANONICAL_REASONING_EFFORTS.includes(val as ReasoningEffort)
+    );
 }
 
 const O_SERIES_PATTERN = /^o[13](?:-(?:mini|preview))?(?:[-_.][a-z0-9]+)*$/i;
@@ -141,15 +189,18 @@ function resolveValidDefault(
  * Third-party models (e.g. DeepSeek, Claude) do not assume OpenAI reasoning_effort
  * without explicit provider capability metadata or manual configuration.
  */
-export const BUILTIN_MODEL_PRESETS: Record<string, {
-    status: ReasoningCapabilityStatus;
-    levels: ReasoningEffort[];
-    defaultLevel?: ReasoningEffort;
-}> = {
-    "o1": O_SERIES_PRESET,
+export const BUILTIN_MODEL_PRESETS: Record<
+    string,
+    {
+        status: ReasoningCapabilityStatus;
+        levels: ReasoningEffort[];
+        defaultLevel?: ReasoningEffort;
+    }
+> = {
+    o1: O_SERIES_PRESET,
     "o1-preview": O_SERIES_PRESET,
     "o1-mini": O_SERIES_PRESET,
-    "o3": O_SERIES_PRESET,
+    o3: O_SERIES_PRESET,
     "o3-mini": O_SERIES_PRESET,
     "gpt-4o": UNSUPPORTED_PRESET,
     "gpt-4o-mini": UNSUPPORTED_PRESET,
@@ -211,7 +262,7 @@ export function validateReasoningTransport(
 export function validateModelMetadata(raw: unknown): ModelMetadata {
     if (!isRecord(raw)) return {};
 
-    const result: ModelMetadata = {};
+    const result: ModelMetadata = capacityFields(raw);
     if (raw.isReasoningStrict === true) result.isReasoningStrict = true;
     if (raw.strictReasoning === true) result.strictReasoning = true;
 
@@ -239,17 +290,19 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
             const discRecord = capsRecord.discovered;
             if (isRecord(discRecord.reasoning)) {
                 const r = discRecord.reasoning;
-                const status = r.status === "supported" ||
-                        r.status === "unsupported" ||
-                        r.status === "unknown"
-                    ? r.status
-                    : "unknown";
-                const source = r.source === "manual" ||
-                        r.source === "provider" ||
-                        r.source === "preset" ||
-                        r.source === "inferred"
-                    ? r.source
-                    : "provider";
+                const status =
+                    r.status === "supported" ||
+                    r.status === "unsupported" ||
+                    r.status === "unknown"
+                        ? r.status
+                        : "unknown";
+                const source =
+                    r.source === "manual" ||
+                    r.source === "provider" ||
+                    r.source === "preset" ||
+                    r.source === "inferred"
+                        ? r.source
+                        : "provider";
                 const levels = filterValidLevels(r.levels);
                 capabilities.discovered = {
                     reasoning: {
@@ -262,6 +315,10 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
                         source,
                     },
                 };
+            }
+            for (const key of ["chat", "tools", "vision", "imageGeneration", "imageEditing"] as const) {
+                if (typeof discRecord[key] === "boolean")
+                    (capabilities.discovered ??= {})[key] = discRecord[key];
             }
             const discTransport = validateReasoningTransport(
                 discRecord.transport,
@@ -311,6 +368,23 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
                     },
                 };
             }
+            for (const key of [
+                "chat",
+                "tools",
+                "imageGeneration",
+                "imageEditing",
+            ] as const) {
+                if (typeof overRecord[key] === "boolean") {
+                    (capabilities.overrides ??= {})[key] = overRecord[key];
+                }
+            }
+            if (
+                overRecord.imageProtocol === "openai" ||
+                overRecord.imageProtocol === "gemini"
+            ) {
+                (capabilities.overrides ??= {}).imageProtocol =
+                    overRecord.imageProtocol;
+            }
             if (typeof overRecord.vision === "boolean") {
                 capabilities.overrides = {
                     ...capabilities.overrides,
@@ -323,7 +397,8 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
         if (capTransport) capabilities.transport = capTransport;
 
         if (
-            capabilities.discovered || capabilities.overrides ||
+            capabilities.discovered ||
+            capabilities.overrides ||
             capabilities.transport
         ) {
             result.capabilities = capabilities;
@@ -399,8 +474,8 @@ export function normalizeRawModelCapabilities(
     }
 
     // 2. Check reasoning_efforts or supported_reasoning_efforts array
-    const effortsArray = rawModel.reasoning_efforts ??
-        rawModel.supported_reasoning_efforts;
+    const effortsArray =
+        rawModel.reasoning_efforts ?? rawModel.supported_reasoning_efforts;
     if (Array.isArray(effortsArray)) {
         return {
             status: "supported",
@@ -450,7 +525,7 @@ export function resolveEffectiveCapability(
             : ["low", "medium", "high"];
         const defaultLevel =
             resolveValidDefault(override.defaultLevel, levels) ??
-                (levels.includes("medium") ? "medium" : levels[0]);
+            (levels.includes("medium") ? "medium" : levels[0]);
         return { status: "supported", levels, defaultLevel, source: "manual" };
     }
 
@@ -484,9 +559,11 @@ export function resolveEffectiveCapability(
     }
 
     // 4. Model-name inference
-    return inferReasoningCapabilityFromName(modelId) ??
-        // 5. Unknown fallback
-        { status: "unknown", levels: [], source: "unknown" };
+    return (
+        inferReasoningCapabilityFromName(modelId) ??
+            // 5. Unknown fallback
+            { status: "unknown", levels: [], source: "unknown" }
+    );
 }
 
 /**
@@ -496,13 +573,34 @@ export function resolveEffectiveCapability(
 export function mergeModelMetadata(
     existingMetadataJson: string | null | undefined,
     discoveredCapability: ReasoningCapability,
-    options?: { discoveryMode?: DiscoveryMode },
+    options?: {
+        discoveryMode?: DiscoveryMode;
+        capacity?: CapacityFields;
+        chat?: boolean;
+        tools?: boolean;
+        vision?: boolean;
+        imageGeneration?: boolean;
+        imageEditing?: boolean;
+    },
 ): string {
     const metadata = parseModelMetadata(existingMetadataJson);
     metadata.capabilities = metadata.capabilities || {};
     metadata.capabilities.discovered = metadata.capabilities.discovered || {};
     metadata.capabilities.discovered.reasoning = discoveredCapability;
+    if (options?.capacity) {
+        for (const key of capacityKeys) delete metadata[key];
+        Object.assign(metadata, capacityFields(options.capacity));
+    }
+    for (const key of ["chat", "tools", "vision"] as const) {
+        if (options?.[key] !== undefined)
+            metadata.capabilities.discovered[key] = options[key];
+    }
 
+    if (options && "imageGeneration" in options)
+        metadata.capabilities.discovered.imageGeneration =
+            options.imageGeneration;
+    if (options && "imageEditing" in options)
+        metadata.capabilities.discovered.imageEditing = options.imageEditing;
     if (options?.discoveryMode) {
         metadata.discoveryMode = options.discoveryMode;
     }
@@ -615,7 +713,7 @@ export function getTransportSupportedLevels(
 
     // Intersect with model capability levels
     return transportSupported.filter((level) =>
-        capability.levels.includes(level)
+        capability.levels.includes(level),
     );
 }
 
@@ -627,13 +725,17 @@ export function resolveReasoningTransport(
     metadataJson?: string | null,
 ): ReasoningTransport {
     const metadata = parseModelMetadata(metadataJson);
-    const rawTransport = metadata.capabilities?.overrides?.transport ??
+    const rawTransport =
+        metadata.capabilities?.overrides?.transport ??
         metadata.capabilities?.discovered?.transport ??
         metadata.capabilities?.transport ??
         metadata.reasoningTransport ??
         metadata.transport;
-    return validateReasoningTransport(rawTransport) ??
-        { type: "openai_reasoning_effort" };
+    return (
+        validateReasoningTransport(rawTransport) ?? {
+            type: "openai_reasoning_effort",
+        }
+    );
 }
 
 /**
@@ -656,25 +758,27 @@ export function populateModelDtoCapabilities(
 } {
     const metadata = parseModelMetadata(model.metadataJson);
     const cap = resolveEffectiveCapability(model.metadataJson, model.modelId);
-    const actualTransport = transport ??
-        resolveReasoningTransport(model.metadataJson);
+    const actualTransport =
+        transport ?? resolveReasoningTransport(model.metadataJson);
     const isStrict = isStrictReasoningModel(model.modelId, metadata);
 
-    const canReason = cap.status === "supported" &&
-        actualTransport.type !== "unsupported";
+    const canReason =
+        cap.status === "supported" && actualTransport.type !== "unsupported";
     const effectiveLevels = canReason
         ? getTransportSupportedLevels(actualTransport, cap)
         : [];
-    const supportsReasoning = canReason &&
-        (cap.levels.length === 0 || effectiveLevels.length > 0);
+    const supportsReasoning =
+        canReason && (cap.levels.length === 0 || effectiveLevels.length > 0);
 
     return {
         supportsReasoning,
         reasoningEfforts: supportsReasoning ? effectiveLevels : [],
-        defaultReasoningEffort: supportsReasoning && cap.defaultLevel &&
-                effectiveLevels.includes(cap.defaultLevel)
-            ? cap.defaultLevel
-            : null,
+        defaultReasoningEffort:
+            supportsReasoning &&
+            cap.defaultLevel &&
+            effectiveLevels.includes(cap.defaultLevel)
+                ? cap.defaultLevel
+                : null,
         reasoningCapabilitySource: cap.source,
         isReasoningStrict: isStrict,
     };

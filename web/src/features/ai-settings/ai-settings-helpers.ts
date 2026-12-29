@@ -1,7 +1,4 @@
-import type {
-    AiModelDto,
-    AiProviderDto,
-} from "@shared/ai/types.ts";
+import type { AiModelDto, AiProviderDto } from "@shared/ai/types.ts";
 import {
     type DiscoveryMode,
     parseModelMetadata,
@@ -63,13 +60,15 @@ export function getReasoningEffortLabel(effort: ReasoningEffort): string {
     }
 }
 
-export function describeReasoning(
-    cap: ReasoningCapability,
-): { label: string; title: string } {
+export function describeReasoning(cap: ReasoningCapability): {
+    label: string;
+    title: string;
+} {
     if (cap.status === "supported") {
-        const levels = cap.levels.length > 0
-            ? cap.levels.map(getReasoningEffortLabel).join("/")
-            : "支持";
+        const levels =
+            cap.levels.length > 0
+                ? cap.levels.map(getReasoningEffortLabel).join("/")
+                : "支持";
         return {
             label: `推理 ${levels}`,
             title: `${getCapabilitySourceLabel(cap.source)} · 默认 ${
@@ -106,17 +105,22 @@ export function filterProviderModels(
     const filterText = rawFilterText.trim();
     if (!filterText) return [...models];
     const q = filterText.toLowerCase();
-    return models.filter((model) =>
-        model.displayName.toLowerCase().includes(q) ||
-        model.modelId.toLowerCase().includes(q)
+    return models.filter(
+        (model) =>
+            model.displayName.toLowerCase().includes(q) ||
+            model.modelId.toLowerCase().includes(q),
     );
 }
 
 export function buildModelCapabilitySummary(model: AiModelDto): string {
     return [
         model.supportsVision ? "视觉" : null,
+        model.supportsImageGeneration ? "生图" : null,
+        model.supportsImageEditing ? "图片编辑" : null,
         model.supportsTools ? "工具" : null,
-    ].filter(Boolean).join(" · ");
+    ]
+        .filter(Boolean)
+        .join(" · ");
 }
 
 export interface ReasoningConfigDraft {
@@ -135,30 +139,31 @@ export function resolveInitialReasoningConfig(
         const nextLevels: ReasoningEffort[] =
             Array.isArray(override.levels) && override.levels.length > 0
                 ? override.levels
-                : (cap.levels.length > 0
-                    ? cap.levels
-                    : [...DEFAULT_REASONING_LEVELS]);
-        const nextDefault = override.defaultLevel ?? cap.defaultLevel ??
-            nextLevels[0] ?? null;
+                : cap.levels.length > 0
+                  ? cap.levels
+                  : [...DEFAULT_REASONING_LEVELS];
+        const nextDefault =
+            override.defaultLevel ?? cap.defaultLevel ?? nextLevels[0] ?? null;
         return {
             enabled: override.enabled,
             levels: nextLevels,
-            defaultLevel: nextDefault && nextLevels.includes(nextDefault)
-                ? nextDefault
-                : nextLevels[0] ?? null,
+            defaultLevel:
+                nextDefault && nextLevels.includes(nextDefault)
+                    ? nextDefault
+                    : (nextLevels[0] ?? null),
         };
     }
 
-    const nextLevels: ReasoningEffort[] = cap.levels.length > 0
-        ? cap.levels
-        : [...DEFAULT_REASONING_LEVELS];
+    const nextLevels: ReasoningEffort[] =
+        cap.levels.length > 0 ? cap.levels : [...DEFAULT_REASONING_LEVELS];
     const nextDefault = cap.defaultLevel ?? nextLevels[0] ?? null;
     return {
-        enabled: cap.status === "supported",
+        enabled: cap.status === "supported" && cap.source !== "inferred",
         levels: nextLevels,
-        defaultLevel: nextDefault && nextLevels.includes(nextDefault)
-            ? nextDefault
-            : nextLevels[0] ?? null,
+        defaultLevel:
+            nextDefault && nextLevels.includes(nextDefault)
+                ? nextDefault
+                : (nextLevels[0] ?? null),
     };
 }
 
@@ -188,8 +193,8 @@ export function buildReasoningOverride(
         enabled && defaultLevel && selectedLevels.includes(defaultLevel)
             ? defaultLevel
             : enabled
-            ? selectedLevels[0]
-            : undefined;
+              ? selectedLevels[0]
+              : undefined;
     return {
         enabled,
         levels: enabled ? [...selectedLevels] : [],

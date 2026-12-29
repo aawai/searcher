@@ -1,0 +1,413 @@
+import { useState } from "react";
+import { afterEach, expect, test, vi } from "vitest";
+import { withMounted } from "../../testing/react.ts";
+import * as access from "./ai-access.tsx";
+import { epochKey } from "../../app/session-drafts.ts";
+import * as network from "../../lib/api.ts";
+import * as chat from "./useChatTasks.ts";
+import * as spaces from "./SpaceNavigator.tsx";
+import { useAskSession, type AskSession } from "./useAskSession.ts";
+import { makeAiMessage } from "./test-helpers.ts";
+import type { ConversationFullData } from "./types.ts";
+import type { ContextPreview } from "@shared/ai/context.ts";
+
+const task = {
+    taskId: "pending",
+    conversationId: "old",
+    progress: { meta: { conversationId: "old", assistantMessageId: "answer" } },
+};
+const message = makeAiMessage({ id: "user", role: "user" });
+const answer = makeAiMessage({
+    id: "answer",
+    role: "assistant",
+    parentMessageId: "user",
+    context: {
+        references: [{ type: "document", id: "original", version: 1 }],
+        mode: "strict",
+        reading: "full",
+    } as unknown as ContextPreview,
+});
+afterEach(() => vi.restoreAllMocks());
+function fixture(existing = false, routeId?: string, queued = false, spaceId?: string, original = answer) {
+    const submit = vi.fn(async () => task);
+    const read = vi.spyOn(network, "api").mockResolvedValue([]);
+    vi.spyOn(spaces, "useSpaces").mockReturnValue({
+        spaces: [{ id: "space", name: "Work" }],
+        epoch: 0,
+    } as unknown as ReturnType<typeof spaces.useSpaces>);
+    vi.spyOn(chat, "useChatTasks").mockReturnValue({
+        tasks: [task], active: queued ? task : null, submit,
+    } as unknown as chat.ChatTaskState);
+    const inputRef = { current: "" };
+    const epoch = { current: 0 };
+    const retryOpen = vi.fn();
+    const onError = vi.fn();
+    const sendImmediate = vi.fn(async () => true);
+    let session!: AskSession;
+    const models = ["model", "special", "space-model"].map((id, i) => ({
+        id, modelId: id, providerId: "p-" + id, enabled: true, visibleToUsers: true,
+        supportsStreaming: true, supportsText: true, supportsVision: i > 0,
+        supportsTools: i > 0, supportsReasoning: i > 0, reasoningEfforts: i ? ["high"] : [],
+        nativeWebSearchMode: i ? "gemini_native" : "disabled",
+    }));
+    function Editor({ owner = "owner", pinned = false, tools = {}, effort, ready = true, handoff }: {
+        owner?: string; pinned?: boolean; tools?: object; effort?: string; ready?: boolean;
+        handoff?: { takeDraft: () => unknown };
+    }) {
+        const [selected, select] = useState("model");
+        const [instruction, setInstruction] = useState<string | null>("private");
+        const [data, setData] = useState<ConversationFullData | null>(
+            existing ? {
+                conversation: { id: "c-1", activeLeafMessageId: "answer", historyEnabled: true, spaceId },
+                messages: [message, original],
+            } as ConversationFullData : null,
+        );
+        session = useAskSession({
+            data, setData, routeId, inputRef, epoch, instruction, retryOpen,
+            sendImmediate, onError,
+            host: { location: { search: "" } },
+            ready, aiHandoff: handoff,
+            historyEnabled: true,
+            accountId: owner,
+            model: models.find(m => m.id === selected), modelPinned: pinned,
+            tools, generation: { reasoningEffort: effort }, models,
+            capabilities: { defaults: { chat: "model", vision: "special", tools: "special",
+                reasoning: "special", nativeWebSearch: "special" }, tools: {} },
+            attachments: { current: 0 },
+            onDraftSwitch: () => {
+                setInstruction(null);
+                epoch.current++;
+            },
+            replaceDraft: (text: string) => { inputRef.current = text; },
+            closeDrawer: () => {},
+            setHistoryEnabled: () => {},
+            onDefault: select,
+        } as unknown as Parameters<typeof useAskSession>[0]);
+        return null;
+    }
+    return {
+        Editor, submit, read, onError, sendImmediate, retryOpen, epoch,
+        get session() { return session; },
+    };
+}
+
+test("failed submission keeps the sent revision and edits; restoring requires the actual file", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => {
+            f.session.editor.onDraftChange("A");
+            f.session.editor.draft.attachments(1);
+            f.session.delivery.setBackground(true);
+        });
+        const pending = Promise.withResolvers<typeof task>();
+        f.submit.mockReturnValueOnce(pending.promise);
+        let sent!: Promise<boolean>;
+        await actFlush(async () => {
+            expect(await f.session.delivery.send("A")).toBe(false);
+        });
+        expect(f.submit).not.toHaveBeenCalled();
+        await actFlush(() => {
+            sent = f.session.delivery.send("A", [{
+                id: "image", name: "image.png", type: "image", mimeType: "image/png", data: "data:image/png;base64,YQ==",
+            }]);
+        });
+        expect(f.submit).toHaveBeenCalledOnce();
+        await actFlush(() => {
+            f.session.editor.onDraftChange("B");
+            f.session.editor.draft.attachments(0);
+        });
+        await actFlush(async () => {
+            pending.reject(new Error("rejected"));
+            expect(await sent).toBe(false);
+        });
+        const d = f.session.editor.draft;
+        expect(d.current?.text).toBe("B");
+        expect(d.current?.attachments).toBe(false);
+        const saved = d.versions.find((r) => r.text === "A")!;
+        expect(saved.attachments).toBe(true);
+        await actFlush(() => d.choose(saved));
+        expect(f.session.editor.draft.missing).toBe(true);
+        expect(f.session.delivery.disabled).toBe(true);
+    });
+});
+
+test("moving an unavailable space draft preserves limits and revalidates references without overwriting an independent draft", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.onDraftChange("independent"));
+        await actFlush(() => f.session.setNewSpace("gone"));
+        const refs = [{ type: "document" as const, id: "doc", version: 1 }];
+        await actFlush(() => {
+            f.session.editor.replace("question", { references: refs, mode: "strict", skipSummary: true });
+            f.session.editor.draft.attachments(1);
+        });
+        f.read.mockClear();
+        await actFlush(() => f.session.makeIndependent());
+        expect(f.session.spaceId).toBeNull();
+        expect(f.session.editor.selection).toMatchObject({ references: refs, mode: "strict", skipSummary: true });
+        expect(f.session.editor.draft.current?.text).toBe("question");
+        expect(f.session.editor.draft.missing).toBe(true);
+        expect(f.session.editor.draft.alternatives.map((r) => r.text)).toContain("independent");
+        expect(f.read).toHaveBeenCalledWith("/api/ai/context/references", expect.objectContaining({ body: expect.stringContaining('"spaceId":null') }));
+    });
+});
+
+for (const feature of ["spaces", "knowledge", "chat"]) {
+    test("history cannot bypass restricted " + feature, async () => {
+        await withMounted(async ({ render, actFlush }) => {
+            vi.spyOn(access, "useAiAccess").mockReturnValue((name) => name !== feature);
+            const original = { ...answer, context: { ...answer.context!, references: [{
+                type: feature === "knowledge" ? "source" as const : "conversation" as const,
+                id: "restricted", title: "restricted", versionId: "version", revision: 1,
+            }] } };
+            const f = fixture(true, undefined, false, feature === "spaces" ? "space" : undefined, original);
+            await render(<f.Editor pinned />);
+            f.read.mockClear();
+            await actFlush(async () => {
+                for (const edit of [{ regenerateMessageId: "answer" }, { editMessageId: "answer" }])
+                    expect(await f.session.delivery.send("again", undefined, edit)).toBe(false);
+            });
+            expect(f.read).not.toHaveBeenCalled();
+            expect(f.sendImmediate).not.toHaveBeenCalled();
+            expect(f.submit).not.toHaveBeenCalled();
+        });
+    });
+}
+
+test("revocation during confirmation cancels the preview and forbids a stale submission", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.update({ reading: "analyze" }));
+        f.read.mockResolvedValueOnce({ problems: [], previewId: "p" });
+        let sent!: Promise<boolean>;
+        await actFlush(() => { sent = f.session.delivery.send("question"); });
+        expect(f.session.delivery.review?.previewId).toBe("p");
+        await actFlush(() => {
+            window.dispatchEvent(Object.assign(new window.Event("storage"), { key: epochKey("owner") }));
+        });
+        expect(await sent).toBe(false);
+        expect(f.session.delivery.review).toBeUndefined();
+        expect(f.session.delivery.disabled).toBe(true);
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+    });
+});
+
+test("editing ignores unsent context, regeneration reviews only the original references", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.update({
+            background: "private background",
+            references: [{ type: "document", id: "private", version: 2 }],
+            sources: [{ sourceId: "secret", versionId: "version", revision: 1 }],
+        }));
+        await actFlush(async () => {
+            await f.session.delivery.send("edit", undefined, { editMessageId: "user" });
+        });
+        expect(f.sendImmediate).toHaveBeenCalledWith("edit", undefined,
+            expect.objectContaining({ request: expect.objectContaining({ context: {} }) }));
+        const problem = "原文档已失效，请移除引用。";
+        f.read.mockResolvedValueOnce({ problems: [problem] });
+        await actFlush(async () => {
+            await f.session.delivery.send("again", undefined, { regenerateMessageId: "answer" });
+        });
+        const proposal = JSON.parse(String(f.read.mock.calls.at(-1)?.[1]?.body));
+        expect(proposal.context).toEqual({
+            mode: "strict", reading: "full", sources: [],
+            references: answer.context?.references,
+        });
+        expect(f.onError).toHaveBeenLastCalledWith(problem);
+        expect(f.sendImmediate).toHaveBeenCalledTimes(1);
+        expect(f.session.editor.selection.background).toBe("private background");
+    });
+});
+
+test("review identifies a changed scope separately from a network failure", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.update({ reading: "analyze" }));
+        f.session.delivery.preview({ previewId: "approved" } as ContextPreview, "question");
+        f.read.mockResolvedValueOnce({ problems: [], previewId: "changed" });
+        await actFlush(async () => {
+            await f.session.delivery.send("question");
+        });
+        expect(f.onError).toHaveBeenLastCalledWith("发送范围已变化，请重新核对本次使用。");
+        f.read.mockRejectedValueOnce(new Error("internal network detail"));
+        await actFlush(async () => {
+            await f.session.delivery.send("question");
+        });
+        expect(f.onError).toHaveBeenLastCalledWith("网络异常，请重试");
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+    });
+});
+
+test("space handoff honors an empty document list and resets instruction and draft identity", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.update({
+            references: [{ type: "document", id: "removed", version: 1 }],
+        }));
+        const before = f.session.editor.draft.identity;
+        f.read.mockResolvedValue({ defaults: {} });
+        await actFlush(() => f.session.apply({ draft: "next", notes: [], spaceId: "space" }));
+        expect(f.session.editor.selection.references).toEqual([]);
+        expect(f.session.delivery.build("next").systemInstruction).toBeUndefined();
+        expect(f.session.editor.draft.identity).not.toBe(before);
+        expect(f.session.editor.draft.current?.text).toBe("next");
+    });
+});
+
+for (const stage of ["submit", "read"]) {
+    test("new draft detaches late background " + stage, async () => {
+        await withMounted(async ({ render, actFlush }) => {
+            const f = fixture();
+            const submitted = Promise.withResolvers<typeof task>();
+            const result = Promise.withResolvers<ConversationFullData>();
+            if (stage === "submit") f.submit.mockReturnValueOnce(submitted.promise);
+            f.read.mockReturnValue(result.promise);
+            await render(<f.Editor />);
+            await actFlush(() => f.session.delivery.setBackground(true));
+            let sent!: Promise<boolean>;
+            await actFlush(() => { sent = f.session.delivery.send("old"); });
+            expect(f.submit).toHaveBeenCalledOnce();
+            if (stage === "read") expect(f.read).toHaveBeenCalledOnce();
+            const before = f.session.editor.draft.identity;
+            await actFlush(() => f.session.create({ draft: "next", notes: [] }));
+            await actFlush(async () => {
+                submitted.resolve(task);
+                result.resolve({
+                    conversation: { id: "old" } as ConversationFullData["conversation"],
+                    messages: [],
+                });
+                await sent;
+            });
+            expect(f.session.waiting).toBeUndefined();
+            expect(f.session.conversation).toBeNull();
+            expect(f.session.editor.draft.identity).not.toBe(before);
+            expect(f.session.editor.draft.current?.text).toBe("next");
+        });
+    });
+}
+
+test("reselecting an unloaded current route retries the read", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(false, "retry");
+        await render(<f.Editor />);
+        await actFlush(() => f.session.open("retry"));
+        expect(f.retryOpen).toHaveBeenCalledWith("retry");
+    });
+});
+
+test("queued analysis refuses real batches before review, not single-call analysis", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true, undefined, true);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.delivery.setBackground(true));
+        await actFlush(() => f.session.editor.update({ reading: "analyze" }));
+        f.read.mockResolvedValueOnce({ problems: [], previewId: "batch", batchInputTokens: 42 });
+        await actFlush(async () => { await f.session.delivery.send("next"); });
+        expect(f.onError).toHaveBeenLastCalledWith(expect.stringContaining("等待上一轮结束后重新预览"));
+        expect(f.submit).not.toHaveBeenCalled();
+        f.read.mockResolvedValueOnce({ problems: [], previewId: "one", batchInputTokens: 0 });
+        let sent!: Promise<boolean>;
+        await actFlush(() => { sent = f.session.delivery.send("next"); });
+        expect(f.session.delivery.review?.previewId).toBe("one");
+        await actFlush(async () => { f.session.delivery.decide(true); await sent; });
+        expect(f.submit).toHaveBeenCalledOnce();
+    });
+});
+
+test("automatic recipients use specialist defaults and invalidate the former preview", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        expect(f.session.supportsVision).toBe(true);
+        expect(f.session.model?.id).toBe("model");
+        f.session.delivery.preview({ previewId: "old" } as ContextPreview, "image");
+        await actFlush(() => f.session.setVision(true));
+        expect(f.session.model?.id).toBe("special");
+        await actFlush(async () => { await f.session.delivery.send("image"); });
+        expect(f.sendImmediate).toHaveBeenCalledWith("image", undefined, expect.objectContaining({
+            request: expect.objectContaining({ providerId: "p-special", modelId: "special" }),
+        }));
+        expect(f.sendImmediate.mock.calls[0]).not.toEqual(expect.arrayContaining([
+            expect.objectContaining({ request: expect.objectContaining({ previewId: "old" }) }),
+        ]));
+        await actFlush(() => f.session.setVision(false));
+        for (const props of [{ tools: { apps: true } }, { tools: { webSearch: true } }, { effort: "high" }]) {
+            await render(<f.Editor {...props} />);
+            expect(f.session.delivery.build("x").modelId).toBe("special");
+            await render(<f.Editor />);
+            expect(f.session.model?.id).toBe("model");
+        }
+        f.read.mockResolvedValue({ defaults: { chat: "model", vision: "space-model" } });
+        await actFlush(() => f.session.setNewSpace("space"));
+        await actFlush(() => f.session.setVision(true));
+        expect(f.session.model?.id).toBe("space-model");
+    });
+});
+
+test("editing text ignores an incompatible image in the unsent draft", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor pinned />);
+        await actFlush(() => f.session.setVision(true));
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(async () => {
+            expect(await f.session.delivery.send("text", undefined, { editMessageId: "user" })).toBe(true);
+        });
+        expect(f.sendImmediate).toHaveBeenCalledOnce();
+    });
+});
+
+test("an explicit or restored recipient is never switched to accept an image", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor pinned />);
+        expect(f.session.supportsVision).toBe(false);
+        await actFlush(() => f.session.setVision(true));
+        expect(f.session.model?.id).toBe("model");
+        expect(f.session.delivery.disabled).toBe(true);
+    });
+});
+
+test("leaving an unloaded route waits for reset before claiming the next ticket", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        const handoff = { takeDraft: vi.fn().mockReturnValueOnce({ draft: "next", notes: [] }) };
+        await render(<f.Editor ready={false} handoff={handoff} />);
+        await actFlush(() => f.session.reset());
+        expect(handoff.takeDraft).not.toHaveBeenCalled();
+        await render(<f.Editor handoff={handoff} />);
+        expect(f.session.editor.draft.current?.text).toBe("next");
+    });
+});
+
+test("a late temporary PATCH forgets the original conversation without touching a new account", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.onDraftChange("original"));
+        expect(f.session.editor.draft.current?.text).toBe("original");
+        const patch = Promise.withResolvers<object>();
+        f.read.mockReturnValueOnce(patch.promise);
+        const row = f.session.conversation!;
+        const completion = f.session.applyHistoryMode(row, false);
+        f.epoch.current++;
+        await render(<f.Editor owner="second" />);
+        await actFlush(() => f.session.editor.onDraftChange("new account"));
+        await actFlush(async () => {
+            patch.resolve({ ...row, historyEnabled: false });
+            await completion;
+        });
+        expect(f.session.editor.draft.current?.text).toBe("new account");
+        expect(f.session.conversation?.historyEnabled).toBe(true);
+        await render(<f.Editor />);
+        expect(f.session.editor.draft.current).toBeUndefined();
+    });
+});

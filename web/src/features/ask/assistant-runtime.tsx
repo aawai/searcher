@@ -1,7 +1,9 @@
+import { useCommittedRef } from "./useCommittedRef.ts";
 import {
     createContext,
     useContext,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -36,6 +38,7 @@ import {
 } from "@assistant-ui/react";
 import type { AskMessageDto, AttachmentInput } from "./types.ts";
 import { convertAiMessageToThreadMessageLike } from "./assistant-message-adapter.ts";
+import { getActiveBranchMessages } from "./tree-utils.ts";
 import { SearcherAttachmentAdapter } from "./SearcherAttachmentAdapter.ts";
 
 export interface ComposerDraftCommand {
@@ -48,6 +51,10 @@ interface CachedMessageEntry {
         message: ThreadMessageLike;
         parentId: string | null;
     };
+    readonly context: AskMessageDto["context"];
+    readonly favoriteAt: AskMessageDto["favoriteAt"];
+    readonly excluded: AskMessageDto["excluded"];
+    readonly sideThreadId: AskMessageDto["sideThreadId"];
     readonly contentLength: number;
     readonly content: string;
     readonly status: AskMessageDto["status"];
@@ -94,6 +101,10 @@ export class MessageConversionCache {
             const cached = this.#entries.get(msg.id);
             if (
                 cached &&
+                cached.context === msg.context &&
+                cached.favoriteAt === msg.favoriteAt &&
+                cached.excluded === msg.excluded &&
+                cached.sideThreadId === msg.sideThreadId &&
                 cached.contentLength === msg.content.length &&
                 cached.content === msg.content &&
                 cached.status === msg.status &&
@@ -116,6 +127,10 @@ export class MessageConversionCache {
             };
             this.#entries.set(msg.id, {
                 item,
+                context: msg.context,
+                favoriteAt: msg.favoriteAt,
+                excluded: msg.excluded,
+                sideThreadId: msg.sideThreadId,
                 contentLength: msg.content.length,
                 content: msg.content,
                 status: msg.status,
@@ -165,10 +180,53 @@ interface SearcherAssistantRuntimeProps {
 }
 
 function extractAppendText(content: AppendMessage["content"]): string {
-    return typeof content === "string" ? content : content
-        .filter((c): c is { type: "text"; text: string } => c.type === "text")
-        .map((c) => c.text)
-        .join("\n");
+    return typeof content === "string"
+        ? content
+        : content
+              .filter(
+                  (c): c is { type: "text"; text: string } => c.type === "text",
+              )
+              .map((c) => c.text)
+              .join("\n");
+}
+
+export function toAttachmentInputs(
+    attachments: readonly {
+        id: string;
+        name: string;
+        type: string;
+        contentType?: string;
+        content?: unknown;
+    }[],
+): AttachmentInput[] {
+    return attachments.map((att) => {
+        let data = "";
+        let mimeType = att.contentType ?? "application/octet-stream";
+        for (const part of Array.isArray(att.content) ? att.content : []) {
+            if (part.type === "image" && "image" in part) {
+                data = (part as { image: string }).image;
+                const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,/.exec(
+                    data,
+                );
+                mimeType = match?.[1] ?? att.contentType ?? "image/png";
+            } else if (part.type === "file" && "data" in part) {
+                data = (part as { data: string }).data;
+                if (
+                    "mimeType" in part &&
+                    (part as { mimeType: string }).mimeType
+                ) {
+                    mimeType = (part as { mimeType: string }).mimeType;
+                }
+            }
+        }
+        return {
+            id: att.id,
+            name: att.name,
+            type: att.type === "image" ? "image" : "text",
+            mimeType,
+            data,
+        };
+    });
 }
 
 export function SearcherAssistantRuntimeProvider({
@@ -205,7 +263,7 @@ export function SearcherAssistantRuntimeProvider({
         (item) => setPendingAttachments((prev) => [...prev, item]),
         (id) =>
             setPendingAttachments((prev) =>
-                prev.filter((item) => item.id !== id)
+                prev.filter((item) => item.id !== id),
             ),
     );
     attachmentAdapter.updateState(supportsVision);
@@ -220,6 +278,8 @@ export function SearcherAssistantRuntimeProvider({
         });
     }, [messageCache, messages, activeLeafMessageId]);
 
+    const scope = useCommittedRef(draftKey);
+    const submitting = useRef(false);
     const runtime = useExternalStoreRuntime<ThreadMessage>({
         isRunning,
         messageRepository,
@@ -233,117 +293,139 @@ export function SearcherAssistantRuntimeProvider({
         },
         onNew: async (msg: AppendMessage) => {
             const text = extractAppendText(msg.content);
-            const attachments: AttachmentInput[] = (msg.attachments ?? []).map(
-                (att) => {
-                    let data = "";
-                    let mimeType = att.contentType ??
-                        "application/octet-stream";
-                    for (
-                        const part of Array.isArray(att.content)
-                            ? att.content
-                            : []
-                    ) {
-                        if (part.type === "image" && "image" in part) {
-                            data = (part as { image: string }).image;
-                            const match =
-                                /^data:(image\/[a-zA-Z0-9.+-]+);base64,/.exec(
-                                    data,
-                                );
-                            mimeType = match?.[1] ?? att.contentType ??
-                                "image/png";
-                        } else if (part.type === "file" && "data" in part) {
-                            data = (part as { data: string }).data;
-                            if (
-                                "mimeType" in part &&
-                                (part as { mimeType: string }).mimeType
-                            ) {
-                                mimeType =
-                                    (part as { mimeType: string }).mimeType;
-                            }
-                        }
-                    }
-                    return {
-                        id: att.id,
-                        name: att.name,
-                        type: att.type === "image" ? "image" : "text",
-                        mimeType,
-                        data,
-                    };
-                },
-            );
-
+            const attachments = toAttachmentInputs(msg.attachments ?? []);
+            const ticket = scope.current;
+            submitting.current = true;
+            // Files added after this point belong to the next revision.
+            attachmentAdapter.reset();
             setAttachmentError(null);
             const succeeded = await onNewMessage(text, attachments);
-            attachmentAdapter.reset();
-            if (!succeeded) {
+            if (scope.current !== ticket || !submitting.current) return;
+            submitting.current = false;
+            if (!succeeded && !runtime.thread.composer.getState().text && !attachmentAdapter.count) {
                 runtime.thread.composer.setText(text);
                 for (const attachment of msg.attachments ?? []) {
+                    if (scope.current !== ticket) return;
                     try {
                         await runtime.thread.composer.addAttachment(
                             attachment.file ?? attachment,
                         );
                     } catch {
-                        // Prevent uncaught promise rejection crashing runtime on rollback
+                        // The draft keeps its re-selection warning when restoration fails.
                     }
                 }
             }
         },
         onEdit: async (msg: AppendMessage) => {
             if (!onEditMessage) return;
-            const editMessageId = msg.sourceId ||
-                (msg as { parentId?: string }).parentId || "";
+            const editMessageId =
+                msg.sourceId || (msg as { parentId?: string }).parentId || "";
             await onEditMessage(editMessageId, extractAppendText(msg.content));
         },
         onReload: async (parentId: string | null) => {
             if (!onReloadMessage || !parentId) return;
-            // parentId is the parent user message of the assistant message being reloaded
-            const targetAssistant = messages.find(
+            const target = getActiveBranchMessages(
+                messages,
+                activeLeafMessageId,
+            ).find(
                 (m) => m.role === "assistant" && m.parentMessageId === parentId,
             );
-            await onReloadMessage(targetAssistant?.id ?? parentId);
+            if (target) await onReloadMessage(target.id);
         },
         onCancel: async () => {
             if (onCancel) await onCancel();
         },
     });
 
+    const resetting = useRef(false);
+    useLayoutEffect(() => () => {
+        submitting.current = false;
+        attachmentAdapter.reset();
+        if (runtime.thread.composer.getState().submission) {
+            resetting.current = true;
+            void runtime.thread.composer.reset();
+            resetting.current = false;
+        }
+    }, [runtime, attachmentAdapter]);
     const lastAppliedDraftKeyRef = useRef(draftKey);
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (draftKey === lastAppliedDraftKeyRef.current) return;
         lastAppliedDraftKeyRef.current = draftKey;
+        submitting.current = false;
         setAttachmentError(null);
         setPendingAttachments([]);
-        void runtime.thread.composer.clearAttachments();
+        resetting.current = true;
         attachmentAdapter.reset();
-    }, [runtime, attachmentAdapter, draftKey]);
+        const composer = runtime.thread.composer;
+        // clearAttachments deliberately keeps a detached submission alive.
+        if (composer.getState().submission) {
+            void composer.reset();
+            composer.setText(draftCommand.text);
+        } else void composer.clearAttachments();
+        resetting.current = false;
+    }, [runtime, attachmentAdapter, draftKey, draftCommand.text]);
 
     const lastAppliedDraftVersionRef = useRef(0);
     useEffect(() => {
         if (draftCommand.version === lastAppliedDraftVersionRef.current) return;
         lastAppliedDraftVersionRef.current = draftCommand.version;
         if (runtime.thread.composer.getState().text !== draftCommand.text) {
+            // Restored text can arrive one render before draftKey. Don't
+            // publish the previous composer's attachments into the new draft.
+            resetting.current = true;
             runtime.thread.composer.setText(draftCommand.text);
+            resetting.current = false;
         }
     }, [runtime, draftCommand]);
 
-    const onDraftChangeRef = useRef(onDraftChange);
-    onDraftChangeRef.current = onDraftChange;
-    const onAttachmentCountChangeRef = useRef(onAttachmentCountChange);
-    onAttachmentCountChangeRef.current = onAttachmentCountChange;
+    const onDraftChangeRef = useCommittedRef(onDraftChange);
+    const onAttachmentCountChangeRef = useCommittedRef(onAttachmentCountChange);
 
-    useEffect(() =>
-        runtime.thread.composer.subscribe(() => {
-            const state = runtime.thread.composer.getState();
-            onDraftChangeRef.current(state.text);
-            onAttachmentCountChangeRef.current?.(state.attachments.length);
-        }), [runtime]);
+    useEffect(
+        () =>
+            runtime.thread.composer.subscribe(() => {
+                if (resetting.current) return;
+                const state = runtime.thread.composer.getState();
+                // Attachment preparation detaches the draft before onNew runs.
+                if (state.submission) return;
+                const ticket = scope.current;
+                // The runtime clears its composer before it calls onNew. Only an accepted
+                // request may remove the persisted revision, including pending attachments.
+                function publish() {
+                    if (
+                        ticket !== scope.current ||
+                        runtime.thread.composer.getState().text !== state.text ||
+                        runtime.thread.composer.getState().attachments.length !==
+                            state.attachments.length
+                    )
+                        return;
+                    if (
+                        submitting.current &&
+                        !state.text &&
+                        !state.attachments.length
+                    )
+                        return;
+                    onDraftChangeRef.current(state.text);
+                    onAttachmentCountChangeRef.current?.(
+                        state.attachments.length,
+                    );
+                }
+                if (!state.text && !state.attachments.length)
+                    queueMicrotask(publish);
+                else publish();
+            }),
+        [runtime],
+    );
 
-    const errorContextValue = useMemo(() => ({
-        attachmentError,
-        setAttachmentError,
-        clearAttachmentError: () => setAttachmentError(null),
-        pendingAttachments,
-    }), [attachmentError, pendingAttachments]);
+    const errorContextValue = useMemo(
+        () => ({
+            attachmentError,
+            setAttachmentError,
+            clearAttachmentError: () => setAttachmentError(null),
+            pendingAttachments,
+        }),
+        [attachmentError, pendingAttachments],
+    );
 
     return (
         <AttachmentErrorContext.Provider value={errorContextValue}>

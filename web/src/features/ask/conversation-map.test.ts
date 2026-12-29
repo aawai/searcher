@@ -1,12 +1,13 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { AiMessageDto } from "./types.ts";
+import { readingWindow } from "./tree-utils.ts";
 import {
     buildConversationMapTurns,
     CONVERSATION_MAP_MIN_TURNS,
     resolveActiveTurnId,
 } from "./conversation-map.ts";
-import { buildReferencedNotesMessage } from "./referenced-notes.ts";
+import { buildReferencedNotesMessage } from "@shared/ai/referenced-notes.ts";
 
 function makeMsg(
     id: string,
@@ -39,19 +40,22 @@ test("buildConversationMapTurns: pairs user turns with assistant status and stri
     );
     const branch: AiMessageDto[] = [
         makeMsg("u1", "user", refContent, { createdAt: 100 }),
-        makeMsg("a1", "assistant", "回答 1", {
+        makeMsg("a1", "assistant", "<think>内部</think>回答 1\n其他细节", {
+            favoriteAt: 102,
             parentMessageId: "u1",
             createdAt: 101,
         }),
         makeMsg("u2", "user", "", {
             parentMessageId: "a1",
             createdAt: 200,
-            parts: [{
-                type: "attachment",
-                id: "att-1",
-                name: "diagram.png",
-                mimeType: "image/png",
-            }],
+            parts: [
+                {
+                    type: "attachment",
+                    id: "att-1",
+                    name: "diagram.png",
+                    mimeType: "image/png",
+                },
+            ],
         }),
         makeMsg("a2", "assistant", "失败回答", {
             parentMessageId: "u2",
@@ -72,6 +76,8 @@ test("buildConversationMapTurns: pairs user turns with assistant status and stri
         userMessageId: "u1",
         assistantMessageId: "a1",
         preview: "请总结这份架构方案",
+        conclusion: "回答 1",
+        favorite: true,
         branchCount: 1,
         branchIndex: 1,
         status: "complete",
@@ -124,4 +130,20 @@ test("resolveActiveTurnId: attributes multi-screen answers to the last turn abov
     );
 
     assertEquals(resolveActiveTurnId([]), null);
+});
+
+test("没有 Map.groupBy 的浏览器仍可显示地图和分段正文", () => {
+    const original = Object.getOwnPropertyDescriptor(Map, "groupBy");
+    Reflect.deleteProperty(Map, "groupBy");
+    try {
+        const q = makeMsg("q", "user", "问题");
+        const a = makeMsg("a", "assistant", "答", { parentMessageId: "q" });
+        const alt = makeMsg("b", "assistant", "另答", { parentMessageId: "q" });
+        const next = makeMsg("n", "user", "", { parentMessageId: "a", unloaded: true });
+        const all = [q, a, alt, next];
+        assertEquals(buildConversationMapTurns([q, a], all)[0].branchCount, 2);
+        assertEquals(readingWindow(all, [q, a, next], "q").head, "a");
+    } finally {
+        if (original) Object.defineProperty(Map, "groupBy", original);
+    }
 });

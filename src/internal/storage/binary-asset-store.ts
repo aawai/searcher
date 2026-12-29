@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { lstatSync } from "node:fs";
 import {
+    link,
     mkdir,
     readdir,
     readFile,
@@ -152,7 +154,7 @@ export class BinaryAssetStore {
         return join(this.#storageDir, filename);
     }
 
-    async write(assetId: string, bytes: Uint8Array): Promise<string> {
+    async write(assetId: string, bytes: Uint8Array, exclusive = false): Promise<string> {
         if (!SAFE_BINARY_ASSET_ID_RE.test(assetId)) {
             throw new Error(`Invalid ${this.#label} ID: ${assetId}`);
         }
@@ -160,6 +162,8 @@ export class BinaryAssetStore {
         const storageRef = `fs:${filename}`;
         return await this.withLock(async () => {
             if (this.#inMemory) {
+                if (exclusive && this.#memory.has(filename))
+                    throw Object.assign(new Error("Asset already exists"), { code: "EEXIST" });
                 const copy = new Uint8Array(bytes.byteLength);
                 copy.set(bytes);
                 this.#memory.set(filename, copy);
@@ -173,13 +177,32 @@ export class BinaryAssetStore {
             );
             try {
                 await writeFile(tempPath, bytes, { flag: "wx" });
-                await rename(tempPath, targetPath);
+                if (exclusive) {
+                    await link(tempPath, targetPath);
+                    await rm(tempPath, { force: true });
+                } else await rename(tempPath, targetPath);
             } catch (error) {
                 await rm(tempPath, { force: true }).catch(() => {});
                 throw error;
             }
             return storageRef;
         });
+    }
+
+    /** Metadata only: authorization runs inside a synchronous SQLite transaction. */
+    hasBytes(storageRef: string, size: number): boolean {
+        const filename = parseBinaryAssetFsFilename(storageRef);
+        if (!filename) return false;
+        if (this.#inMemory) return this.#memory.get(filename)?.byteLength === size;
+        try {
+            const info = lstatSync(this.#resolveFilePath(filename), {
+                throwIfNoEntry: false,
+            });
+            return !!info?.isFile() && info.size === size;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "EACCES") return false;
+            throw error;
+        }
     }
 
     async readBytes(

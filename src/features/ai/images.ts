@@ -99,7 +99,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null;
 }
 
-function geminiGenerateContentUrl(baseUrl: string, modelId: string): string {
+export function geminiGenerateContentUrl(baseUrl: string, modelId: string): string {
     const url = new URL(normalizeBaseUrl(baseUrl));
     const basePath = url.pathname.replace(/\/+$/, "").replace(
         /\/v1(?:beta)?(?:\/openai)?$/i,
@@ -111,7 +111,7 @@ function geminiGenerateContentUrl(baseUrl: string, modelId: string): string {
     return url.toString();
 }
 
-async function readResponseBytes(response: Response): Promise<Uint8Array> {
+export async function readResponseBytes(response: Response): Promise<Uint8Array> {
     if (!response.body) return new Uint8Array();
 
     const reader = response.body.getReader();

@@ -30,9 +30,10 @@ export function resolveResponsesEndpoint(baseUrl: string): string {
     return `${normalized}/responses`;
 }
 
-function convertMessagesToResponsesInput(
-    messages: OpenAIChatMessage[],
-): { instructions?: string; input: unknown[] } {
+function convertMessagesToResponsesInput(messages: OpenAIChatMessage[]): {
+    instructions?: string;
+    input: unknown[];
+} {
     const instructionParts: string[] = [];
     const input: unknown[] = [];
 
@@ -49,9 +50,10 @@ function convertMessagesToResponsesInput(
                 input.push({
                     type: "function_call_output",
                     call_id: msg.tool_call_id,
-                    output: typeof msg.content === "string"
-                        ? msg.content
-                        : JSON.stringify(msg.content),
+                    output:
+                        typeof msg.content === "string"
+                            ? msg.content
+                            : JSON.stringify(msg.content),
                 });
             }
             continue;
@@ -102,9 +104,10 @@ function convertMessagesToResponsesInput(
     }
 
     return {
-        instructions: instructionParts.length > 0
-            ? instructionParts.join("\n\n")
-            : undefined,
+        instructions:
+            instructionParts.length > 0
+                ? instructionParts.join("\n\n")
+                : undefined,
         input,
     };
 }
@@ -150,14 +153,16 @@ function extractUrlCitationsFromRecord(
         const url = rec.url.trim();
         if (!seenUrls.has(url)) {
             seenUrls.add(url);
-            const title = typeof rec.title === "string" && rec.title.trim()
-                ? rec.title.trim()
-                : url;
-            const snippet = typeof rec.cited_text === "string"
-                ? rec.cited_text.slice(0, 200)
-                : typeof rec.snippet === "string"
-                ? rec.snippet.slice(0, 200)
-                : undefined;
+            const title =
+                typeof rec.title === "string" && rec.title.trim()
+                    ? rec.title.trim()
+                    : url;
+            const snippet =
+                typeof rec.cited_text === "string"
+                    ? rec.cited_text.slice(0, 200)
+                    : typeof rec.snippet === "string"
+                      ? rec.snippet.slice(0, 200)
+                      : undefined;
             out.push({ type: "web", title, url, snippet });
         }
         return;
@@ -176,22 +181,25 @@ function extractUrlCitationsFromRecord(
     }
 }
 
-function extractResponsesUsage(
-    responseObj: unknown,
-): { inputTokens?: number; outputTokens?: number } {
+function extractResponsesUsage(responseObj: unknown): {
+    inputTokens?: number;
+    outputTokens?: number;
+} {
     if (!isRecord(responseObj) || !isRecord(responseObj.usage)) return {};
     const u = responseObj.usage;
     return {
-        inputTokens: typeof u.input_tokens === "number"
-            ? u.input_tokens
-            : typeof u.prompt_tokens === "number"
-            ? u.prompt_tokens
-            : undefined,
-        outputTokens: typeof u.output_tokens === "number"
-            ? u.output_tokens
-            : typeof u.completion_tokens === "number"
-            ? u.completion_tokens
-            : undefined,
+        inputTokens:
+            typeof u.input_tokens === "number"
+                ? u.input_tokens
+                : typeof u.prompt_tokens === "number"
+                  ? u.prompt_tokens
+                  : undefined,
+        outputTokens:
+            typeof u.output_tokens === "number"
+                ? u.output_tokens
+                : typeof u.completion_tokens === "number"
+                  ? u.completion_tokens
+                  : undefined,
     };
 }
 
@@ -240,9 +248,8 @@ export async function* streamOpenAIResponses(
     if (typeof request.top_p === "number") {
         body.top_p = request.top_p;
     }
-    if (typeof request.max_tokens === "number") {
-        body.max_output_tokens = request.max_tokens;
-    }
+    const limit = request.max_completion_tokens ?? request.max_tokens;
+    if (typeof limit === "number") body.max_output_tokens = limit;
     if (
         typeof request.reasoning_effort === "string" &&
         request.reasoning_effort.trim()
@@ -253,7 +260,7 @@ export async function* streamOpenAIResponses(
     let streaming = false;
     try {
         const headers: Record<string, string> = {
-            "Accept": "text/event-stream",
+            Accept: "text/event-stream",
             "Content-Type": "application/json",
         };
         if (apiKey.trim().length > 0) {
@@ -271,21 +278,22 @@ export async function* streamOpenAIResponses(
         if (!resp.ok) {
             const rawErr = await resp.text().catch(() => "");
             const sanitized = redactSensitiveData(rawErr, apiKey).slice(0, 200);
-            const hint = resp.status === 401 || resp.status === 403
-                ? "请检查服务商的认证配置"
-                : resp.status === 404 || resp.status === 405
-                ? "当前服务商或代理可能不支持 /v1/responses 原生联网端点"
-                : resp.status === 400
-                ? "当前模型或代理拒绝了原生联网请求参数，可尝试切换协议或改用外置搜索"
-                : resp.status === 429
-                ? "请求过于频繁，请稍后再试"
-                : "请检查服务商状态与原生联网配置";
+            const hint =
+                resp.status === 401 || resp.status === 403
+                    ? "请检查服务商的认证配置"
+                    : resp.status === 404 || resp.status === 405
+                      ? "当前服务商或代理可能不支持 /v1/responses 原生联网端点"
+                      : resp.status === 400
+                        ? "当前模型或代理拒绝了原生联网请求参数，可尝试切换协议或改用外置搜索"
+                        : resp.status === 429
+                          ? "请求过于频繁，请稍后再试"
+                          : "请检查服务商状态与原生联网配置";
             yield {
                 type: "error",
-                error:
-                    `原生联网请求失败（HTTP ${resp.status}），${hint}${
-                        sanitized ? `（${sanitized}）` : ""
-                    }`,
+                httpStatus: resp.status,
+                error: `原生联网请求失败（HTTP ${resp.status}），${hint}${
+                    sanitized ? `（${sanitized}）` : ""
+                }`,
             };
             return;
         }
@@ -300,6 +308,8 @@ export async function* streamOpenAIResponses(
         const decoder = new TextDecoder();
         let buffer = "";
         let currentEvent = "";
+        let completed = false;
+        let finishReason: string | undefined;
         let inputTokens: number | undefined;
         let outputTokens: number | undefined;
         const seenCitationUrls = new Set<string>();
@@ -324,9 +334,8 @@ export async function* streamOpenAIResponses(
             }
             if (!isRecord(payload)) return events;
 
-            const type = typeof payload.type === "string"
-                ? payload.type
-                : eventName;
+            const type =
+                typeof payload.type === "string" ? payload.type : eventName;
 
             if (
                 type === "response.output_text.delta" &&
@@ -344,8 +353,8 @@ export async function* streamOpenAIResponses(
                     isRecord(payload.item) &&
                     payload.item.type === "web_search_call")
             ) {
-                const callId = (typeof payload.item_id === "string" &&
-                        payload.item_id) ||
+                const callId =
+                    (typeof payload.item_id === "string" && payload.item_id) ||
                     (isRecord(payload.item) &&
                         typeof payload.item.id === "string" &&
                         payload.item.id) ||
@@ -368,8 +377,8 @@ export async function* streamOpenAIResponses(
                     isRecord(payload.item) &&
                     payload.item.type === "web_search_call")
             ) {
-                const callId = (typeof payload.item_id === "string" &&
-                        payload.item_id) ||
+                const callId =
+                    (typeof payload.item_id === "string" && payload.item_id) ||
                     (isRecord(payload.item) &&
                         typeof payload.item.id === "string" &&
                         payload.item.id) ||
@@ -389,7 +398,10 @@ export async function* streamOpenAIResponses(
                         type: "native_tool_end",
                         callId,
                         toolName: "webSearch",
-                        result: { mode: "openai_responses", status: "completed" },
+                        result: {
+                            mode: "openai_responses",
+                            status: "completed",
+                        },
                     });
                 }
                 return events;
@@ -414,15 +426,15 @@ export async function* streamOpenAIResponses(
                 payload.item.type === "function_call"
             ) {
                 const item = payload.item;
-                const callId = typeof item.call_id === "string" && item.call_id
-                    ? item.call_id
-                    : typeof item.id === "string" && item.id
-                    ? item.id
-                    : crypto.randomUUID();
+                const callId =
+                    typeof item.call_id === "string" && item.call_id
+                        ? item.call_id
+                        : typeof item.id === "string" && item.id
+                          ? item.id
+                          : crypto.randomUUID();
                 const name = typeof item.name === "string" ? item.name : "";
-                const args = typeof item.arguments === "string"
-                    ? item.arguments
-                    : "{}";
+                const args =
+                    typeof item.arguments === "string" ? item.arguments : "{}";
                 if (name) {
                     functionCalls.set(callId, {
                         id: callId,
@@ -433,7 +445,8 @@ export async function* streamOpenAIResponses(
                 return events;
             }
 
-            if (type === "response.completed") {
+            if (type === "response.incomplete" || type === "response.completed") {
+                if (type === "response.incomplete") finishReason = "incomplete";
                 const usage = extractResponsesUsage(payload.response);
                 if (usage.inputTokens !== undefined) {
                     inputTokens = usage.inputTokens;
@@ -441,6 +454,8 @@ export async function* streamOpenAIResponses(
                 if (usage.outputTokens !== undefined) {
                     outputTokens = usage.outputTokens;
                 }
+                if (type === "response.incomplete") return events;
+                completed = true;
                 const fresh: SourceCitation[] = [];
                 extractUrlCitationsFromRecord(
                     payload.response,
@@ -469,7 +484,8 @@ export async function* streamOpenAIResponses(
             }
 
             if (type === "response.failed" || type === "error") {
-                const errMsg = (isRecord(payload.error) &&
+                const errMsg =
+                    (isRecord(payload.error) &&
                         typeof payload.error.message === "string" &&
                         payload.error.message) ||
                     (isRecord(payload.response) &&
@@ -522,7 +538,11 @@ export async function* streamOpenAIResponses(
             return;
         }
 
-        if (functionCalls.size > 0) {
+        if (!completed && !finishReason) {
+            yield { type: "error", error: "服务商响应未完整结束" };
+            return;
+        }
+        if (!finishReason && functionCalls.size > 0) {
             yield {
                 type: "tool_calls",
                 toolCalls: Array.from(functionCalls.values()),
@@ -534,6 +554,7 @@ export async function* streamOpenAIResponses(
 
         yield {
             type: "done",
+            ...(finishReason ? { finishReason } : {}),
             ...(inputTokens !== undefined ? { inputTokens } : {}),
             ...(outputTokens !== undefined ? { outputTokens } : {}),
         };
@@ -547,11 +568,11 @@ export async function* streamOpenAIResponses(
             error: streaming
                 ? "读取原生联网回答失败，已生成的内容会保留。"
                 : redactSensitiveData(
-                    `连接原生联网服务失败：${
-                        err instanceof Error ? err.message : String(err)
-                    }`,
-                    apiKey,
-                ),
+                      `连接原生联网服务失败：${
+                          err instanceof Error ? err.message : String(err)
+                      }`,
+                      apiKey,
+                  ),
         };
     }
 }

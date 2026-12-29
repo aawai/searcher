@@ -96,6 +96,7 @@
         "icojs": "1.0.2",
         "ipaddr.js": "2.5.0",
         "lucide-react": "1.96.0",
+        "mermaid": "^11.17.2",
         "openai": "7.82.1",
         "oxfmt": "0.84.0",
         "oxlint": "1.99.0",

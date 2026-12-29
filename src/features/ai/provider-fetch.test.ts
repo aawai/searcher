@@ -4,10 +4,7 @@ import { expect, test, vi } from "vitest";
 import { lookupProviderHost, providerFetch } from "./provider-fetch.ts";
 
 const lookup = vi.hoisted(() => vi.fn());
-vi.mock("node:dns", async (importOriginal) => {
-    const dns = await importOriginal<typeof dnsModule>();
-    return { ...dns, default: { ...dns.default, lookup } };
-});
+vi.mock("node:dns", () => ({ default: { lookup } }));
 
 function resolveTo(...answers: string[]) {
     lookup.mockImplementationOnce((_host, _options, callback) => {

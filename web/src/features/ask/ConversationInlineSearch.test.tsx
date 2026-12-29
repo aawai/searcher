@@ -346,3 +346,30 @@ test("ConversationInlineSearch: defers empty-search close on sibling pointerdown
         assertEquals(root.dataset.open, undefined);
     });
 });
+
+test("等待完整对话后才匹配，摘要与匹配都不含引用和推理", async () => {
+    const messages = [
+        makeAiMessage({ id: "u", role: "user", content: "<referenced_notes>\n[引用笔记 1] 文件\n私密\n</referenced_notes>\n公开问题" }),
+        makeAiMessage({ id: "a", role: "assistant", content: "<think>私密</think>公开回答" }),
+    ];
+    await withMounted(async (ctx) => {
+        const render = (status?: string) => ctx.render(
+            <EscapeLayerProvider>
+                <ConversationInlineSearch open status={status} messages={messages}
+                    onOpenChange={() => {}} onSelectMessage={() => {}} />
+            </EscapeLayerProvider>,
+        );
+        await render("加载中");
+        await ctx.actFlush(() => {}, 40);
+        const input = ctx.mustQuery<HTMLInputElement>("input");
+        await ctx.actFlush(() => setInputValue(input, "公开", ctx.env.win));
+        assertStringIncludes(ctx.host.textContent ?? "", "加载中");
+        assertEquals(ctx.host.textContent?.includes("无匹配消息"), false);
+        assertEquals(ctx.host.querySelectorAll('[role="option"]').length, 0);
+        await render();
+        assertEquals(ctx.host.querySelectorAll('[role="option"]').length, 2);
+        assertEquals(ctx.host.textContent?.includes("私密"), false);
+        await ctx.actFlush(() => setInputValue(input, "私密", ctx.env.win));
+        assertStringIncludes(ctx.host.textContent ?? "", "无匹配消息");
+    });
+});

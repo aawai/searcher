@@ -213,3 +213,33 @@ test("ConversationMapRail: keyboard focus opens popover, hover uses intent delay
         assertEquals(ctx.host.querySelector(".ask-map-popover"), null);
     });
 });
+
+test("地图标出收藏轮次并提供回答摘要", async () => {
+    await withMounted(async (ctx) => {
+        await ctx.render(
+            <EscapeLayerProvider>
+                <ConversationMapRail
+                    turns={[
+                        { ...TURNS[0], favorite: true, conclusion: "已批准" },
+                        TURNS[1],
+                    ]}
+                    activeTurnId="u-1"
+                    onSelectTurn={() => {}}
+                />
+            </EscapeLayerProvider>,
+        );
+        const tick = ctx.host.querySelector<HTMLButtonElement>(
+            ".ask-map-rail__tick[data-favorite]",
+        )!;
+        await ctx.actFlush(() => tick.click());
+        const option = ctx.host.querySelector('[data-turn-id="u-1"]')!;
+        assertEquals(
+            option.querySelector('[aria-label="已收藏"]') !== null,
+            true,
+        );
+        assertEquals(
+            option.querySelector(".ask-map-conclusion")?.textContent,
+            "已批准",
+        );
+    });
+});

@@ -39,6 +39,12 @@ export const AI_CHAT_STREAM_POLICY: BodyPolicy = {
     bodyType: "json",
 };
 
+const IMAGE_REFERENCE_POLICY: BodyPolicy = {
+    maxSize: 8 * 1024 * 1024 + JSON_DEFAULT_MAX_SIZE,
+    limitMessage: "参考图片超过 8 MB 上限",
+    bodyType: "multipart",
+};
+
 export const WEBAPP_ICON_UPLOAD_POLICY: BodyPolicy = {
     maxSize: WEBAPP_ICON_UPLOAD_MAX_SIZE,
     limitMessage: MSG_UPLOAD_LIMIT,
@@ -52,7 +58,7 @@ export const LARGE_UPLOAD_POLICY: BodyPolicy = {
 };
 
 export const BACKUP_UPLOAD_POLICY: BodyPolicy = {
-    maxSize: BACKUP_UPLOAD_MAX_SIZE,
+    maxSize: BACKUP_UPLOAD_MAX_SIZE + JSON_DEFAULT_MAX_SIZE,
     limitMessage: "备份文件超过 500 MB 上限",
     bodyType: "multipart",
 };
@@ -99,7 +105,10 @@ export function resolveBodyPolicy(method: string, path: string): BodyPolicy {
         return DOCUMENT_ASSET_UPLOAD_POLICY;
     }
     if (normalizedMethod === "POST") {
-        if (cleanPath === "/api/ai/chat/stream") {
+        if (cleanPath === "/api/ai/images/references") return IMAGE_REFERENCE_POLICY;
+        if (/^\/api\/ai\/spaces\/[^/]+\/sources\/upload$/.test(cleanPath)) return LARGE_UPLOAD_POLICY;
+        if (/^\/api\/ai\/spaces\/[^/]+\/sources$/.test(cleanPath) || cleanPath === "/api/ai/artifacts") return DOCUMENT_JSON_POLICY;
+        if (cleanPath === "/api/ai/chat/stream" || cleanPath === "/api/ai/tasks" || cleanPath === "/api/ai/context/preview") {
             return AI_CHAT_STREAM_POLICY;
         }
         if (cleanPath === "/api/webapp-icons/upload") {

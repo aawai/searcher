@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ListTree } from "lucide-react";
+import "./history-search.css";
+import { ListTree, Star } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import {
     Popover,
@@ -62,14 +63,30 @@ function ConversationMapList({
                             isInterrupted ? " is-interrupted" : ""
                         }`}
                         onClick={() => onSelectTurn(turn.userMessageId)}
-                        title={turn.preview}
+                        title={
+                            turn.conclusion
+                                ? turn.preview + "\n" + turn.conclusion
+                                : turn.preview
+                        }
                     >
                         <span className="ask-map-item__index shrink-0 font-medium text-[var(--muted)] tabular-nums">
                             {formatTurnNumber(turn.index)}
                         </span>
                         <span className="ask-map-item__text min-w-0 flex-1 truncate">
                             {turn.preview}
+                            {turn.conclusion && (
+                                <span className="ask-map-conclusion">
+                                    {turn.conclusion}
+                                </span>
+                            )}
                         </span>
+                        {turn.favorite && (
+                            <Star
+                                role="img"
+                                aria-label="已收藏"
+                                className="icon-sm shrink-0 text-[var(--accent)]"
+                            />
+                        )}
                         {turn.branchCount > 1 && (
                             <span
                                 className="ask-map-item__badge shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-chip)] px-[5px] text-[0.6875rem] text-[var(--muted)] tabular-nums"
@@ -263,9 +280,10 @@ export function ConversationMapRail({
             document.activeElement as HTMLButtonElement,
         );
         const delta = e.key === "ArrowDown" ? 1 : -1;
-        const nextIndex = currentIndex < 0
-            ? 0
-            : (currentIndex + delta + items.length) % items.length;
+        const nextIndex =
+            currentIndex < 0
+                ? 0
+                : (currentIndex + delta + items.length) % items.length;
         items[nextIndex]?.focus();
     };
 
@@ -298,9 +316,17 @@ export function ConversationMapRail({
                             className={`ask-map-rail__tick flex h-2.5 w-6 cursor-pointer items-center justify-end rounded-[var(--radius-sm)] border-0 bg-transparent px-0.5${
                                 isActive ? " is-active" : ""
                             }${isFailed ? " is-failed" : ""}`}
-                            aria-label={isActive && !open
-                                ? `打开会话地图（当前第 ${turn.index} 轮：${turn.preview}）`
-                                : `跳至第 ${turn.index} 轮：${turn.preview}`}
+                            aria-label={
+                                isActive && !open
+                                    ? `打开会话地图（当前第 ${turn.index} 轮：${turn.preview}）`
+                                    : `跳至第 ${turn.index} 轮：${turn.preview}`
+                            }
+                            data-favorite={turn.favorite || undefined}
+                            aria-description={
+                                [turn.favorite ? "已收藏" : "", turn.conclusion]
+                                    .filter(Boolean)
+                                    .join("，") || undefined
+                            }
                             aria-current={isActive ? "location" : undefined}
                             onClick={() => handleTickClick(turn.userMessageId)}
                         >

@@ -4,6 +4,7 @@ import {
     normalizeVisualStyle,
     type TabIcon,
     type ThemeId,
+    WALLPAPER_MAX_BYTES,
 } from "@shared/contracts.ts";
 import {
     type BotanicalSpecies,
@@ -583,7 +584,7 @@ export function AppearanceSettingsTab({
     }
 
     async function handleWallpaperUpload(file: File) {
-        if (file.size > 5 * 1024 * 1024) {
+        if (file.size > WALLPAPER_MAX_BYTES) {
             showToast("壁纸不能超过 5 MB", "error");
             return;
         }

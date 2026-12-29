@@ -1,13 +1,13 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
-import { formatMentionedNotesMessage } from "./NoteMentionPicker.tsx";
+import { legacyMentionFixture } from "./test-helpers.ts";
 import {
     buildReferencedNotesMessage,
     parseReferencedNotesMessage,
-} from "./referenced-notes.ts";
+} from "@shared/ai/referenced-notes.ts";
 
 test("referenced-notes: parses protocol header, preserves Markdown --- dividers, and round-trips losslessly", () => {
-    const original = formatMentionedNotesMessage(
+    const original = legacyMentionFixture(
         [
             {
                 id: "doc-1",
@@ -62,7 +62,10 @@ test("referenced-notes: parses protocol header, preserves Markdown --- dividers,
     assertEquals(reparsed.userText, "只看这一篇即可");
 
     // Removing all notes returns plain edited user question
-    assertEquals(buildReferencedNotesMessage([], "  纯文本追问  "), "纯文本追问");
+    assertEquals(
+        buildReferencedNotesMessage([], "  纯文本追问  "),
+        "纯文本追问",
+    );
 });
 
 test("referenced-notes: never strips ordinary messages that mention <referenced_notes>", () => {
@@ -84,7 +87,7 @@ test("referenced-notes: never strips ordinary messages that mention <referenced_
 });
 
 test("referenced-notes: handles note-only payload without trailing question", () => {
-    const onlyNotes = formatMentionedNotesMessage(
+    const onlyNotes = legacyMentionFixture(
         [{ id: "n1", title: "会议纪要", body: "要点一", truncated: false }],
         "",
     );

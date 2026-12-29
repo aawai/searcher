@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { usePageHost } from "../../app/page-host.tsx";
+import { useAuthState } from "../../app/state.tsx";
 import {
     Check,
     Copy,
@@ -26,7 +27,6 @@ import {
     canCopyInlineAnswer,
     canExpandInlineAnswer,
     canSaveInlineAnswerToNote,
-    type ExpandedAnswerState,
     type InlineAnswerView,
 } from "./inline-answer.ts";
 import "../ask/save-to-note-dialog.css";
@@ -73,6 +73,7 @@ export function InlineAnswerCard(
     },
 ) {
     const { navigate } = usePageHost();
+    const { aiHandoff } = useAuthState();
     const presence = usePresence<HTMLElement>(view !== null);
     const handoffRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
@@ -109,7 +110,7 @@ export function InlineAnswerCard(
         setCopyState("idle");
     }, [resetCopyKey]);
 
-    if (!presence.mounted || !shown) return null;
+    if (!aiHandoff || !presence.mounted || !shown) return null;
 
     const settled = shown.status === "done" ||
         shown.status === "interrupted" || shown.status === "failed";
@@ -120,7 +121,19 @@ export function InlineAnswerCard(
         expanding,
     });
     const canCopy = canCopyInlineAnswer(shown);
-    const canSaveToNote = canSaveInlineAnswerToNote(shown);
+    const answer = conversation?.messages.find(
+        (item) =>
+            item.id === conversation.conversation.activeLeafMessageId &&
+            item.role === "assistant",
+    );
+    const canSaveToNote =
+        canSaveInlineAnswerToNote(shown) &&
+        !!answer &&
+        settled &&
+        !(
+            answer.context?.mode === "strict" &&
+            answer.context.verification !== "verified"
+        );
 
     async function handleCopyAnswer() {
         if (!shown || !canCopy) return;
@@ -147,11 +160,14 @@ export function InlineAnswerCard(
                 fallbackOnMissingTarget: true,
                 isTargetViewSettled: () =>
                     document.querySelector(".ask-page-shell") !== null,
-                update: () =>
-                    navigate(routes.askConversation(target), {
+                update: () => {
+                    const state = aiHandoff?.offerAnswer(conversation);
+                    if (!state) return;
+                    return navigate(routes.askConversation(target), {
                         flushSync: true,
-                        state: { conversation } satisfies ExpandedAnswerState,
-                    }),
+                        state,
+                    });
+                },
                 findTarget: () => findAskHandoffTarget(target),
             });
         } finally {
@@ -373,7 +389,9 @@ export function InlineAnswerCard(
                 </Button>
             </footer>
             <SaveToNoteDialog
-                open={saveNoteOpen && view !== null}
+                open={saveNoteOpen && view !== null && canSaveToNote}
+                messageId={answer?.id??''}
+                context={answer?.context}
                 onOpenChange={setSaveNoteOpen}
                 content={shown.answer}
                 sources={shown.sources}

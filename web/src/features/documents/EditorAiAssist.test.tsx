@@ -166,9 +166,14 @@ test("EditorAiAssistPanel: streams temporary chat, never silently overwrites, an
         );
         assertEquals(polishBtn !== undefined, true);
         await actFlush(() => polishBtn!.click(), 30);
+        assertEquals(calls.some(c=>c.url==='/api/ai/chat/stream'),false);
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
 
         const streamCall = calls.find((c) => c.url === "/api/ai/chat/stream");
         assertEquals(streamCall !== undefined, true);
+        const payload=JSON.parse(streamCall!.body??'{}');
+        assertEquals(payload.confirmUnknownCost,true);
+        assertEquals(typeof payload.requestKey,'string');
         assertEquals(
             (JSON.parse(streamCall!.body ?? "{}") as Record<string, unknown>)
                 .historyEnabled,
@@ -324,6 +329,7 @@ test("EditorAiAssistPanel: auto-focuses custom input on open, closes on outside 
         ).find((b) => b.textContent?.trim() === EDITOR_AI_PRESETS[0].label);
         assertEquals(summarizeBtn !== undefined, true);
         await actFlush(() => summarizeBtn!.click(), 10);
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
 
         await actFlush(() => {
             outsideBtn.dispatchEvent(
@@ -419,6 +425,7 @@ test("EditorAiAssistPanel: default fetchFn does not self-abort on re-render and 
             ).find((b) => b.textContent?.trim() === EDITOR_AI_PRESETS[0].label);
             assertEquals(summarizeBtn !== undefined, true);
             await actFlush(() => summarizeBtn!.click(), 50);
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
 
             const streamCall = calls.find((c) =>
                 c.url === "/api/ai/chat/stream"
@@ -504,6 +511,7 @@ test("EditorAiAssistPanel: parses CRLF SSE blocks and flushes trailing block wit
         ).find((b) => b.textContent?.trim() === EDITOR_AI_PRESETS[0].label);
         assertEquals(summarizeBtn !== undefined, true);
         await actFlush(() => summarizeBtn!.click(), 30);
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
 
         assertEquals(
             query(".editor-ai-assist__preview", host)?.textContent?.trim(),
@@ -587,6 +595,7 @@ test("EditorAiAssistPanel: external open=false aborts active stream, releases te
         ).find((b) => b.textContent?.trim() === EDITOR_AI_PRESETS[0].label);
         assertEquals(summarizeBtn !== undefined, true);
         await actFlush(() => summarizeBtn!.click(), 20);
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
         assertEquals(
             query(".editor-ai-assist__preview", host)?.textContent,
             "流式进行中…",
@@ -612,7 +621,7 @@ test("EditorAiAssistPanel: external open=false aborts active stream, releases te
     });
 });
 
-test("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerateMessageId, Diff view, and stale target fallback", () => {
+test.each([false, true])("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerateMessageId, Diff view, and stale target fallback (partial error: %s)", (partialError) => {
     const streamPayloads: Record<string, unknown>[] = [];
     const replies = [
         "润色后的第一版文本",
@@ -644,7 +653,9 @@ test("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerate
                     },
                 },
                 { event: "token", data: replies[idx] ?? "fallback" },
-                { event: "done", data: {} },
+                partialError && idx === 1
+                    ? { event: "error", data: { message: "生成中断" } }
+                    : { event: "done", data: {} },
             ]));
         }
         return Promise.resolve(new Response(null, { status: 204 }));
@@ -680,6 +691,7 @@ test("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerate
 
         // Turn 1: Polish preset
         await actFlush(() => findBtn("润色")!.click(), 40);
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
         assertEquals(streamPayloads.length, 1);
         assertEquals(streamPayloads[0].conversationId, undefined);
         assertStringIncludes(
@@ -712,6 +724,7 @@ test("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerate
             `Expected enabled 微调 button, found=${submitBtn?.textContent} disabled=${submitBtn?.disabled} inputVal=${input.value}`,
         );
         await actFlush(() => submitBtn!.click(), 40);
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
         assertEquals(streamPayloads.length, 2);
         assertEquals(streamPayloads[1].conversationId, "temp-multi-1");
         assertEquals(streamPayloads[1].message, "再精简一半");
@@ -720,6 +733,8 @@ test("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerate
         const retryBtn = findBtn("重试");
         assert(retryBtn !== undefined);
         await actFlush(() => retryBtn!.click(), 40);
+        assertEquals(host.querySelector('[aria-label="确认发送范围"] pre')?.textContent, "再精简一半");
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
         assertEquals(streamPayloads.length, 3);
         assertEquals(streamPayloads[2].conversationId, "temp-multi-1");
         assertEquals(streamPayloads[2].regenerateMessageId, "a-1");
@@ -751,6 +766,7 @@ test("EditorAiAssistPanel: supports multi-turn refinement, retry with regenerate
             </EscapeLayerProvider>,
         );
         await actFlush(() => findBtn("润色")!.click(), 40);
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
         assertEquals(findBtn("替换选区"), undefined);
         assertEquals(findBtn("插入下方"), undefined);
         assert(findBtn("插入末尾") !== undefined);
@@ -835,6 +851,7 @@ test("EditorAiAssistPanel: structured title candidates, tags/wikilinks chips, an
             () => findBtn((b) => b.textContent?.trim() === "生成标题")!.click(),
             40,
         );
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
         const titleChoice = findBtn((b) =>
             b.textContent?.trim() === "精炼架构复盘"
         );
@@ -848,6 +865,7 @@ test("EditorAiAssistPanel: structured title candidates, tags/wikilinks chips, an
             () => findBtn((b) => b.textContent?.trim() === "标签与双链")!.click(),
             40,
         );
+        await actFlush(()=>host.querySelector<HTMLButtonElement>('[data-editor-ai-confirm]')!.click(),50);
         assert(
             findBtn((b) => b.textContent?.includes("[[设计规范]]")) !==
                 undefined,
@@ -890,3 +908,32 @@ test("EditorAiAssistPanel: transitions cleanly from empty models to loaded model
         assert(host.querySelector(".editor-ai-assist__panel") !== null);
     });
 });
+
+test("迟到的标签候选不能覆盖新确认内容或重开确认", () =>
+    withMounted(async ({ host, render, actFlush }) => {
+        const candidates = Promise.withResolvers<{ knownTags: string[]; knownNoteTitles: string[] }>();
+        await render(
+            <EscapeLayerProvider>
+                <EditorAiAssistPanel
+                    open
+                    onClose={() => {}}
+                    context={{ selectedText: "", noteTitle: "文章", noteBody: "正文" }}
+                    modelsOverride={[makeModel()]}
+                    fetchCandidatesFn={() => candidates.promise}
+                    onAppendToEnd={() => {}}
+                    onReplaceSelection={() => {}}
+                />
+            </EscapeLayerProvider>,
+        );
+        const click = (label: string) => actFlush(() =>
+            Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label)!.click(),
+        );
+        await click("标签与双链");
+        await click("生成标题");
+        const confirmed = host.querySelector("details pre")!.textContent;
+        assertStringIncludes(confirmed!, "正文");
+        await actFlush(() => candidates.resolve({ knownTags: [], knownNoteTitles: ["私密标题"] }));
+        assertEquals(host.querySelector("details pre")!.textContent, confirmed);
+        await click("取消");
+        assertEquals(host.querySelector("[data-editor-ai-confirm]"), null);
+    }));

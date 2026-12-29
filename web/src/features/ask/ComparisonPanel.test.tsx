@@ -1,0 +1,213 @@
+import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
+import { expect, test } from "vitest";
+import { withMounted } from "../../testing/react.ts";
+import { okEnvelopeResponse, withMockFetch } from "../../testing/helpers.ts";
+import { makeAiMessage } from "./test-helpers.ts";
+
+test("并排查看不外发，切分支仅提交选中回答与预期修订", async () => {
+    const writes: unknown[] = [];
+    const opened: string[] = [];
+    await withMockFetch(
+        async (_url, init) => {
+            if (init?.method === "PATCH") {
+                writes.push(JSON.parse(init.body as string));
+                return okEnvelopeResponse({});
+            }
+            if ((init?.method ?? "GET") !== "GET") writes.push(init?.method);
+            return okEnvelopeResponse({
+                question: { id: "q", text: "问题", digest: "d" },
+                branchRevision: 7,
+                revision: 2,
+                tasks: [],
+                answers: [
+                    { id: "a", text: "第一条", modelId: "M1" },
+                    { id: "b", text: "第二条", modelId: "M2" },
+                ],
+            });
+        },
+        () =>
+            withMounted(async (ctx) => {
+                // DOM-sensitive UI primitives must initialize after withMounted installs the browser globals.
+                const { ComparisonPanel } =
+                    await import("./ComparisonPanel.tsx");
+                await ctx.render(
+                    <EscapeLayerProvider>
+                        <ComparisonPanel
+                            models={[]}
+                            sources={[]}
+                            messages={[
+                                makeAiMessage({ id: "q", role: "user" }),
+                            ]}
+                            conversation={{
+                                id: "c-1",
+                                userId: "u",
+                                historyEnabled: true,
+                                title: "比较",
+                                createdAt: 1,
+                                updatedAt: 1,
+                            }}
+                            onOpen={(id, mid) => opened.push(id, mid)}
+                        />
+                    </EscapeLayerProvider>,
+                );
+                await ctx.actFlush(() => ctx.mustQuery("button").click());
+
+                expect(ctx.document.body.textContent).toContain("第一条");
+                expect(ctx.document.body.textContent).toContain("第二条");
+                expect(writes).toEqual([]);
+                await ctx.actFlush(() =>
+                    Array.from(ctx.document.querySelectorAll("button"))
+                        .find((b) => b.textContent?.includes("沿回答 2 继续"))!
+                        .click(),
+                );
+                expect(writes).toEqual([
+                    { activeLeafMessageId: "b", expectedBranchRevision: 7 },
+                ]);
+                expect(opened).toEqual(["c-1", "b"]);
+            }),
+    );
+});
+
+test("跨服务商综合：选项变化清空确认，只转发再次授权的回答标识", async () => {
+    const writes: unknown[] = [];
+    await withMockFetch(
+        async (_url, init) => {
+            if (init?.method === "POST") {
+                writes.push(JSON.parse(init.body as string));
+                return okEnvelopeResponse({ taskId: "t", status: "queued" });
+            }
+            return okEnvelopeResponse({
+                question: { id: "q", text: "问题", digest: "d" },
+                branchRevision: 7,
+                revision: 2,
+                tasks: [],
+                answers: [
+                    { id: "a", digest: "da", text: "第一条", modelId: "M1" },
+                    { id: "b", digest: "db", text: "第二条", modelId: "M2" },
+                ],
+            });
+        },
+        () =>
+            withMounted(async (ctx) => {
+                // UI primitives require the mounted DOM during module initialization.
+                const { ComparisonPanel } =
+                    await import("./ComparisonPanel.tsx");
+                await ctx.render(
+                    <EscapeLayerProvider>
+                        <ComparisonPanel
+                            models={[
+                                {
+                                    id: "m",
+                                    providerId: "p",
+                                    providerName: "接收方",
+                                    modelId: "M3",
+                                    displayName: "综合模型",
+                                    enabled: true,
+                                    isDefault: false,
+                                    visibleToUsers: true,
+                                    supportsText: true,
+                                    supportsStreaming: true,
+                                    supportsTools: false,
+                                    supportsVision: false,
+                                    supportsReasoning: false,
+                                    reasoningEfforts: [],
+                                    defaultReasoningEffort: null,
+                                    reasoningCapabilitySource: "unknown",
+                                    configurationId: "config",
+                                    updatedAt: 1,
+                                },
+                            ]}
+                            sources={[]}
+                            messages={[
+                                makeAiMessage({ id: "q", role: "user" }),
+                            ]}
+                            conversation={{
+                                id: "c-1",
+                                userId: "u",
+                                historyEnabled: true,
+                                title: "比较",
+                                createdAt: 1,
+                                updatedAt: 1,
+                            }}
+                            onOpen={(id, mid) => {
+                                throw Error(id + mid);
+                            }}
+                        />
+                    </EscapeLayerProvider>,
+                );
+                const click = (element: HTMLElement) =>
+                    ctx.actFlush(() => element.click());
+                const button = (text: string) =>
+                    Array.from(ctx.document.querySelectorAll("button")).find(
+                        (b) => b.textContent?.includes(text),
+                    )!;
+                await click(button("比较回答"));
+                await click(button("综合回答"));
+                const answer = (n: number) =>
+                    ctx.mustQuery('[aria-label="转发回答 ' + n + '"]');
+                const confirm = () =>
+                    ctx.mustQuery('section [role="checkbox"]');
+                await click(answer(1));
+                await click(ctx.mustQuery('fieldset [role="checkbox"]'));
+                expect(ctx.document.body.textContent).toContain("可能跨服务商");
+                await click(confirm());
+                await click(answer(2));
+                await click(answer(1));
+                expect(confirm().getAttribute("aria-checked")).toBe("false");
+                expect(writes).toEqual([]);
+                await click(confirm());
+                await click(button("开始综合回答"));
+                expect(writes).toEqual([
+                    expect.objectContaining({
+                        kind: "comparison",
+                        confirmUnknownCost: true,
+                        payload: expect.objectContaining({
+                            mode: "synthesis",
+                            allowForwarding: true,
+                            answers: [{ id: "b", digest: "db" }],
+                            sources: [],
+                            targets: [
+                                { modelPk: "m", configurationId: "config" },
+                            ],
+                        }),
+                    }),
+                ]);
+            }),
+    );
+});
+
+test("消息迟到后选择活动问题，排除该问题时忽略旧分支响应", async () => {
+    const patch = Promise.withResolvers<Response>();
+    const opened: string[] = [];
+    await withMockFetch(async (url, init) => {
+        if (init?.method === "PATCH") return patch.promise;
+        const id = String(url).split("/").at(-1);
+        return okEnvelopeResponse({
+            question: { id, text: id, digest: "d" }, branchRevision: 1, revision: 1,
+            tasks: [], answers: [{ id: "a", text: "回答-" + id, modelId: "m" }],
+        });
+    }, () => withMounted(async (ctx) => {
+        const { ComparisonPanel } = await import("./ComparisonPanel.tsx");
+        const render = (loaded: boolean, excluded = false) => ctx.render(
+            <EscapeLayerProvider>
+                <ComparisonPanel models={[]} sources={[]}
+                    messages={loaded ? [makeAiMessage({ id: "first", role: "user", excluded }),
+                        makeAiMessage({ id: "second", role: "user" })] : []}
+                    conversation={{ id: "c", userId: "u", historyEnabled: true, title: "比较",
+                        activeLeafMessageId: "first", createdAt: 1, updatedAt: 1 }}
+                    onOpen={(_, mid) => opened.push(mid)} />
+            </EscapeLayerProvider>,
+        );
+        await render(false);
+        await ctx.actFlush(() => ctx.mustQuery("button").click());
+        await render(true);
+        expect(ctx.document.body.textContent).toContain("回答-first");
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="comparison-continue"]').click());
+        await render(true, true);
+        patch.resolve(okEnvelopeResponse({}));
+        await ctx.actFlush(async () => { await patch.promise; });
+        expect(opened).toEqual([]);
+        expect(ctx.document.body.textContent).toContain("回答-second");
+        expect(ctx.document.body.textContent).not.toContain("回答-first");
+    }));
+});

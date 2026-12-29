@@ -56,8 +56,32 @@ test("Contract: POST /api/ai/chat/stream with body > 64 KiB (e.g. 100 KiB) is al
             },
             body: payload,
         });
+        assertEquals(res.status, 404);
+        assertEquals((await res.json()).message, "对话不存在");
+    });
+});
+
+test("Image references require multipart and allow 8 MiB plus form overhead", async () => {
+    await withBodyPolicyCtx(async ({ request, cookie }) => {
+        const url = TEST_ORIGIN + "/api/ai/images/references";
+        const form = new FormData();
+        form.set("file", new File([new Uint8Array(8 * 1024 * 1024)], "large.png"));
+        form.set("payload", "{}");
+        const res = await request(url, { method: "POST", cookie, body: form });
         assertEquals(res.status, 400);
-        assertEquals((await res.json()).message, "未配置可用模型");
+        assertEquals((await res.json()).message, "请确认图片描述、数量和对话范围");
+        const json = await request(url, {
+            method: "POST", cookie, body: "{}", headers: { "content-type": "application/json" },
+        });
+        assertEquals(json.status, 415);
+        const oversized = await request(url, {
+            method: "POST", cookie, body: new Uint8Array(1),
+            headers: {
+                "content-type": "multipart/form-data; boundary=boundary",
+                "content-length": String(8 * 1024 * 1024 + 65537),
+            },
+        });
+        await assert413(oversized, "参考图片超过 8 MB 上限");
     });
 });
 
@@ -223,14 +247,14 @@ test("Contract: Wallpaper upload: within 50 MiB but wallpaper file > 5 MiB rejec
     });
 });
 
-test("Contract: Admin backup upload: > 500 MiB rejected at bodyLimit level", async () => {
+test("Contract: Admin backup upload: > 500 MiB plus multipart overhead rejected at bodyLimit level", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const res = await request(`${TEST_ORIGIN}/api/admin/backup/validate`, {
             method: "POST",
             cookie,
             headers: {
                 "content-type": "multipart/form-data; boundary=----boundary",
-                "content-length": String(500 * 1024 * 1024 + 1),
+                "content-length": String(500 * 1024 * 1024 + 65537),
             },
             body: new Uint8Array(10),
         });
@@ -253,8 +277,8 @@ test("Contract: Without Content-Length (streamed), AI chat stream > 64 KiB is al
                 enc.encode('","conversationId":"test"}'),
             ]),
         });
-        assertEquals(res.status, 400);
-        assertEquals((await res.json()).message, "未配置可用模型");
+        assertEquals(res.status, 404);
+        assertEquals((await res.json()).message, "对话不存在");
     });
 });
 

@@ -1,0 +1,217 @@
+import { useCallback, useState } from "react";
+import { useAiAccess } from "./ai-access.tsx";
+import { ChevronDown, ChevronRight, FolderPlus } from "lucide-react";
+import type {
+    AiChange,
+    AiSpace,
+    SpaceConversation,
+    SpaceSummary,
+} from "@shared/ai/spaces.ts";
+import { Button } from "../../components/ui/button.tsx";
+import {
+    Dialog,
+    DialogTitle,
+    DialogHeader,
+    DialogContent,
+    DialogFooter,
+} from "../../components/ui/dialog.tsx";
+import { Input } from "../../components/ui/input.tsx";
+import { Textarea } from "../../components/ui/textarea.tsx";
+import { api, json } from "../../lib/api.ts";
+import { useAiEvents } from "./useAiEvents.ts";
+import { spaceUrl, useSpaceResource } from "./space-resource.ts";
+import {
+    ConversationPager,
+    useConversationPage,
+} from "./ConversationPager.tsx";
+import "./spaces.css";
+
+export function useSpaces(
+    userId: string | null | undefined,
+    onChange?: (event: AiChange) => void,
+) {
+    const [epoch, setEpoch] = useState(0);
+    const refresh = useCallback(() => setEpoch((value) => value + 1), []);
+    useAiEvents(userId, (event) => {
+        if (event.kind !== "task") refresh();
+        onChange?.(event);
+    });
+    const { data, error, loading } = useSpaceResource<SpaceSummary[]>(
+        userId ? "/api/ai/spaces" : null,
+        epoch,
+        userId ?? "",
+    );
+    return { spaces: data ?? [], error, loading, refresh, epoch, userId };
+}
+export type SpaceState = ReturnType<typeof useSpaces>;
+interface NavigatorProps {
+    state: SpaceState;
+    onOpenSpace: (id: string) => void;
+    onOpenConversation: (id: string) => void;
+}
+export function SpaceNavigator(props: NavigatorProps) {
+    return <AccountNavigator key={props.state.userId} {...props} />;
+}
+function AccountNavigator({
+    state,
+    onOpenSpace,
+    onOpenConversation,
+}: NavigatorProps) {
+    const can = useAiAccess();
+    const canWrite = can("spaces", "write");
+    const [open, setOpen] = useState(false);
+    const [expanded, setExpanded] = useState<string | null>(null);
+    const [error, setError] = useState("");
+    const [saving, setSaving] = useState(false);
+    const list = useSpaceResource<SpaceConversation[]>(
+        expanded && state.spaces.some((s) => s.id === expanded)
+            ? spaceUrl(expanded) + "/conversations"
+            : null,
+        state.epoch,
+    );
+    const page = useConversationPage(list.data, expanded);
+    if (!state.userId) return null;
+    return (
+        <div className="ask-spaces ask-space-nav">
+            {canWrite && (
+                <Button
+                    variant="ghost"
+                    onClick={() => {
+                        setError("");
+                        setOpen(true);
+                    }}
+                    data-ask-action="create-space"
+                >
+                    <FolderPlus size={16} />
+                    新建空间
+                </Button>
+            )}
+            {state.error && (
+                <Button variant="ghost" onClick={state.refresh}>
+                    空间加载失败，重试
+                </Button>
+            )}
+            {state.spaces.map((space) => (
+                <div key={space.id}>
+                    <div className="ask-space-line">
+                        <Button
+                            size="icon"
+                            variant="ghost"
+                            aria-expanded={expanded === space.id}
+                            aria-label={"展开对话：" + space.name}
+                            onClick={() =>
+                                setExpanded(
+                                    expanded === space.id ? null : space.id,
+                                )
+                            }
+                        >
+                            {expanded === space.id ? (
+                                <ChevronDown size={16} />
+                            ) : (
+                                <ChevronRight size={16} />
+                            )}
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            className="ask-space-grow"
+                            data-ask-open-space={space.id}
+                            onClick={() => onOpenSpace(space.id)}
+                        >
+                            <span>{space.name}</span>
+                            <small>{space.conversationCount}</small>
+                        </Button>
+                    </div>
+                    {expanded === space.id && (
+                        <div className="ask-space-children">
+                            {list.loading && <small>加载中…</small>}
+                            {list.error && (
+                                <Button onClick={list.refresh}>重试</Button>
+                            )}
+                            {list.data?.length === 0 && <small>暂无对话</small>}
+                            <ConversationPager {...page} />
+                            {page.items?.map((item) => (
+                                <Button
+                                    variant="ghost"
+                                    key={item.id}
+                                    onClick={() => onOpenConversation(item.id)}
+                                >
+                                    <span>{item.title}</span>
+                                </Button>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            ))}
+            <Dialog
+                open={canWrite && open}
+                onOpenChange={(value) => {
+                    if (!saving) setOpen(value);
+                }}
+            >
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>新建空间</DialogTitle>
+                    </DialogHeader>
+                    <form
+                        className="ask-spaces ask-space-stack"
+                        onSubmit={async (event) => {
+                            event.preventDefault();
+                            if (!canWrite || saving) return;
+                            const form = new FormData(event.currentTarget);
+                            setSaving(true);
+                            setError("");
+                            try {
+                                const space = await api<AiSpace>(
+                                    "/api/ai/spaces",
+                                    json("POST", {
+                                        name: form.get("name"),
+                                        instruction: form.get("instruction"),
+                                    }),
+                                );
+                                state.refresh();
+                                setOpen(false);
+                                onOpenSpace(space.id);
+                            } catch (e) {
+                                setError(
+                                    e instanceof Error ? e.message : "创建失败",
+                                );
+                            } finally {
+                                setSaving(false);
+                            }
+                        }}
+                    >
+                        <label>
+                            名称
+                            <Input name="name" required maxLength={100} />
+                        </label>
+                        <label>
+                            空间说明（可选）
+                            <Textarea
+                                name="instruction"
+                                rows={3}
+                                maxLength={8000}
+                            />
+                        </label>
+                        {error && <p role="alert">{error}</p>}
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => setOpen(false)}
+                            >
+                                取消
+                            </Button>
+                            <Button
+                                variant="default"
+                                disabled={saving}
+                                type="submit"
+                            >
+                                创建
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+}

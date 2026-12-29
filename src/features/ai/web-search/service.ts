@@ -3,6 +3,7 @@ import type { DatabaseStore, SearchDatabase } from "../../../db/database.ts";
 import { aiWebSearchConfigs } from "../../../db/ai-schema.ts";
 import { auditLogs } from "../../../db/schema.ts";
 import { decryptApiKey, encryptApiKey, maskApiKey } from "../crypto.ts";
+import { digest } from "../task-state.ts";
 import { AiServiceError } from "../errors.ts";
 import type {
     AiWebSearchConfigDto,
@@ -42,9 +43,10 @@ function parseExtraConfig(raw: string | null | undefined): ExtraConfigPayload {
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== "object") return {};
         return {
-            googleCseCx: typeof parsed.googleCseCx === "string"
-                ? parsed.googleCseCx.trim()
-                : undefined,
+            googleCseCx:
+                typeof parsed.googleCseCx === "string"
+                    ? parsed.googleCseCx.trim()
+                    : undefined,
         };
     } catch {
         return {};
@@ -167,8 +169,8 @@ export class AiWebSearchService {
         const existing = await this.#readSystemRow();
         const providerType = input.providerType;
         const enabled = Boolean(input.enabled);
-        const preferNative = input.preferNative ?? existing?.preferNative ??
-            true;
+        const preferNative =
+            input.preferNative ?? existing?.preferNative ?? true;
 
         let normalizedBaseUrl: string | null = null;
         if (providerType === "searxng") {
@@ -186,9 +188,10 @@ export class AiWebSearchService {
             }
         }
 
-        const googleCseCx = providerType === "google_cse"
-            ? (input.googleCseCx?.trim() ?? "")
-            : "";
+        const googleCseCx =
+            providerType === "google_cse"
+                ? (input.googleCseCx?.trim() ?? "")
+                : "";
         if (providerType === "google_cse" && !googleCseCx) {
             throw new AiServiceError(
                 "请填写 Google Custom Search 搜索引擎 ID（CX）",
@@ -196,9 +199,8 @@ export class AiWebSearchService {
             );
         }
 
-        const incomingKey = typeof input.apiKey === "string"
-            ? input.apiKey.trim()
-            : "";
+        const incomingKey =
+            typeof input.apiKey === "string" ? input.apiKey.trim() : "";
         const canReuseExistingKey = Boolean(
             existing?.encryptedApiKey && existing.providerType === providerType,
         );
@@ -293,7 +295,9 @@ export class AiWebSearchService {
         return await this.#rowToDto(saved);
     }
 
-    async deleteAdminConfig(actorUserId: string): Promise<AiWebSearchConfigDto> {
+    async deleteAdminConfig(
+        actorUserId: string,
+    ): Promise<AiWebSearchConfigDto> {
         const now = this.#now();
         await this.#store.run(async (db: SearchDatabase) => {
             await db
@@ -316,9 +320,7 @@ export class AiWebSearchService {
         return await this.getAdminConfig();
     }
 
-    async resolveActiveExternalConfig(): Promise<
-        ResolvedExternalWebSearchConfig | null
-    > {
+    async resolveActiveExternalConfig(): Promise<ResolvedExternalWebSearchConfig | null> {
         const row = await this.#readSystemRow();
         if (row) {
             if (!row.enabled) {
@@ -370,11 +372,12 @@ export class AiWebSearchService {
         if (row) {
             const extra = parseExtraConfig(row.extraConfigJson);
             const providerType = row.providerType as WebSearchProviderType;
-            const hasRequiredFields = providerType === "searxng"
-                ? Boolean(row.baseUrl)
-                : providerType === "google_cse"
-                ? Boolean(row.encryptedApiKey && extra.googleCseCx)
-                : Boolean(row.encryptedApiKey);
+            const hasRequiredFields =
+                providerType === "searxng"
+                    ? Boolean(row.baseUrl)
+                    : providerType === "google_cse"
+                      ? Boolean(row.encryptedApiKey && extra.googleCseCx)
+                      : Boolean(row.encryptedApiKey);
             const configured = row.enabled && hasRequiredFields;
             return {
                 externalConfigured: configured,
@@ -402,13 +405,20 @@ export class AiWebSearchService {
     async executeSearch(
         query: string,
         signal?: AbortSignal,
+        expectedConfiguration?: string,
+        fetchFn: typeof fetch = this.#fetchFn,
     ): Promise<WebSearchExecutionResult> {
         const config = await this.resolveActiveExternalConfig();
         if (!config) {
-            throw new AiServiceError("当前服务器未配置或未启用联网搜索服务", 400);
+            throw new AiServiceError(
+                "当前服务器未配置或未启用联网搜索服务",
+                400,
+            );
         }
+        if (expectedConfiguration && digest(config) !== expectedConfiguration)
+            throw new AiServiceError("联网服务已变更，请重新核对接收方", 409);
         return await executeExternalWebSearch(config, query, {
-            fetchFn: this.#fetchFn,
+            fetchFn,
             signal,
         });
     }
@@ -424,7 +434,8 @@ export class AiWebSearchService {
             const providerType = input.providerType;
             let baseUrl: string | undefined;
             if (providerType === "searxng") {
-                const rawBase = input.baseUrl?.trim() ??
+                const rawBase =
+                    input.baseUrl?.trim() ??
                     (existing?.providerType === "searxng"
                         ? (existing.baseUrl ?? "")
                         : "");
@@ -441,11 +452,12 @@ export class AiWebSearchService {
                 }
             }
 
-            const googleCseCx = providerType === "google_cse"
-                ? (input.googleCseCx?.trim() ||
-                    parseExtraConfig(existing?.extraConfigJson).googleCseCx ||
-                    "")
-                : undefined;
+            const googleCseCx =
+                providerType === "google_cse"
+                    ? input.googleCseCx?.trim() ||
+                      parseExtraConfig(existing?.extraConfigJson).googleCseCx ||
+                      ""
+                    : undefined;
             if (providerType === "google_cse" && !googleCseCx) {
                 throw new AiServiceError(
                     "请填写 Google Custom Search 搜索引擎 ID（CX）",
@@ -453,9 +465,8 @@ export class AiWebSearchService {
                 );
             }
 
-            let apiKey = typeof input.apiKey === "string"
-                ? input.apiKey.trim()
-                : "";
+            let apiKey =
+                typeof input.apiKey === "string" ? input.apiKey.trim() : "";
             if (
                 !apiKey &&
                 existing?.encryptedApiKey &&
@@ -487,15 +498,11 @@ export class AiWebSearchService {
         }
 
         try {
-            const res = await executeExternalWebSearch(
-                targetConfig,
-                "OpenAI",
-                {
-                    fetchFn: this.#fetchFn,
-                    maxResults: 5,
-                    timeoutMs: 10_000,
-                },
-            );
+            const res = await executeExternalWebSearch(targetConfig, "OpenAI", {
+                fetchFn: this.#fetchFn,
+                maxResults: 5,
+                timeoutMs: 10_000,
+            });
             const latencyMs = Date.now() - startedAt;
             return {
                 ok: true,
@@ -503,9 +510,10 @@ export class AiWebSearchService {
                 latencyMs,
                 resultCount: res.results.length,
                 sampleTitles: res.results.slice(0, 3).map((r) => r.title),
-                message: res.results.length > 0
-                    ? `连接成功，返回 ${res.results.length} 条结果（${latencyMs} ms）`
-                    : `连接成功，但未返回搜索结果（${latencyMs} ms）`,
+                message:
+                    res.results.length > 0
+                        ? `连接成功，返回 ${res.results.length} 条结果（${latencyMs} ms）`
+                        : `连接成功，但未返回搜索结果（${latencyMs} ms）`,
             };
         } catch (err: unknown) {
             const latencyMs = Date.now() - startedAt;

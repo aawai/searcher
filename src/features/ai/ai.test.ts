@@ -794,16 +794,19 @@ test("switching history mode invalidates old leases without deleting the convers
         const lease = await service.acquireTemporaryLease("user-1", "switch");
         await service.updateConversation("user-1", "switch", {
             historyEnabled: true,
+            expectedRevision: 0,
         });
         await assertRejects(
             () => service.renewTemporaryLease("user-1", "switch", lease.id),
             AiServiceError,
         );
         await service.purgeTemporaryConversation("user-1", "switch");
-        await service.updateConversation("user-1", "switch", {
+        const switched = await service.updateConversation("user-1", "switch", {
             historyEnabled: false,
+            confirmTemporary: true,
+            expectedRevision: 1,
         });
-        const next = await service.acquireTemporaryLease("user-1", "switch");
+        const next = switched.temporaryLease!;
         await service.purgeTemporaryConversation("user-1", "switch", next.id);
         await assertRejects(
             () => service.getConversation("user-1", "switch"),
@@ -1004,7 +1007,7 @@ test("pending releases survive restart, while a new holder or history conversion
                 protectedMeta.conversationId,
             );
 
-            // 4. History conversion cancels pending release
+            // A conversion cannot silently outlive an in-flight request.
             const historyStream = start(protectedMeta.conversationId);
             await historyStream.next();
             await service.purgeTemporaryConversation(
@@ -1012,12 +1015,14 @@ test("pending releases survive restart, while a new holder or history conversion
                 protectedMeta.conversationId,
                 holder.id,
             );
-            await service.updateConversation(
-                "user-1",
-                protectedMeta.conversationId,
-                { historyEnabled: true },
-            );
+            await assertRejects(() => service.updateConversation(
+                "user-1", protectedMeta.conversationId,
+                { historyEnabled: true, expectedRevision: 0 },
+            ), AiServiceError, "正在生成");
+            const replacement = await service.acquireTemporaryLease("user-1",protectedMeta.conversationId);
             await historyStream.return(undefined);
+            await service.updateConversation("user-1",protectedMeta.conversationId,{historyEnabled:true,expectedRevision:0});
+            await assertRejects(() => service.renewTemporaryLease("user-1",protectedMeta.conversationId,replacement.id),AiServiceError);
             assertEquals(
                 await restarted.purgeExpiredTemporaryConversations(),
                 0,

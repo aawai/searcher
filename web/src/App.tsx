@@ -70,6 +70,7 @@ import {
     useDestructiveAction,
 } from "./app/navigation-guards.tsx";
 import { hasUnsyncedDocumentDrafts } from "./features/documents/local-drafts.ts";
+import { hasAccountDrafts } from "./app/session-drafts.ts";
 import { clearDocumentAssetCache } from "./features/documents/document-attachments-api.ts";
 import { clearCachedDocumentLockStatus } from "./features/documents/document-lock-api.ts";
 import type { AppOutletContext } from "./app/outlet-context.ts";
@@ -113,12 +114,14 @@ import {
 } from "./components/ui/tooltip.tsx";
 
 const DesignLab = lazy(() =>
-    import("./design-lab/DesignLab.tsx").then((m) => ({ default: m.DesignLab }))
+    import("./design-lab/DesignLab.tsx").then((m) => ({
+        default: m.DesignLab,
+    })),
 );
 const OmniboxLab = lazy(() =>
     import("./design-lab/OmniboxLab.tsx").then((m) => ({
         default: m.OmniboxLab,
-    }))
+    })),
 );
 const MotionLab = lazy(() => import("./design-lab/MotionLab.tsx"));
 const AccentLab = lazy(() => import("./design-lab/AccentLab.tsx"));
@@ -126,30 +129,30 @@ const PaletteLab = lazy(() => import("./design-lab/PaletteLab.tsx"));
 const WindowLab = lazy(() => import("./design-lab/WindowLab.tsx"));
 const IllustrationLab = lazy(() => import("./design-lab/IllustrationLab.tsx"));
 const AuthPage = lazy(() =>
-    import("./app/AuthPage.tsx").then((m) => ({ default: m.AuthPage }))
+    import("./app/AuthPage.tsx").then((m) => ({ default: m.AuthPage })),
 );
 const SettingsPage = lazy(() =>
-    import("./app/SettingsPage.tsx").then((m) => ({ default: m.SettingsPage }))
+    import("./app/SettingsPage.tsx").then((m) => ({ default: m.SettingsPage })),
 );
 const AskPage = lazy(() =>
-    import("./app/AskPage.tsx").then((m) => ({ default: m.AskPage }))
+    import("./app/AskPage.tsx").then((m) => ({ default: m.AskPage })),
 );
 const AccountPage = lazy(() =>
-    import("./app/AccountPage.tsx").then((m) => ({ default: m.AccountPage }))
+    import("./app/AccountPage.tsx").then((m) => ({ default: m.AccountPage })),
 );
 const AdminPage = lazy(() =>
-    import("./app/AdminPage.tsx").then((m) => ({ default: m.AdminPage }))
+    import("./app/AdminPage.tsx").then((m) => ({ default: m.AdminPage })),
 );
 const TrashPage = lazy(() =>
-    import("./app/TrashPage.tsx").then((m) => ({ default: m.TrashPage }))
+    import("./app/TrashPage.tsx").then((m) => ({ default: m.TrashPage })),
 );
 const SharePage = lazy(() =>
     import("./features/share/SharePage.tsx").then((m) => ({
         default: m.SharePage,
-    }))
+    })),
 );
 const NotFoundPage = lazy(() =>
-    import("./app/NotFoundPage.tsx").then((m) => ({ default: m.NotFoundPage }))
+    import("./app/NotFoundPage.tsx").then((m) => ({ default: m.NotFoundPage })),
 );
 
 function routeDocumentTitle(pathname: string): string | null {
@@ -206,26 +209,29 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
                     <Link
                         to={routes.ask}
                         data-topbar-action="ai"
-                        className={active
-                            ? "topbar-link topbar-link--active"
-                            : "topbar-link"}
+                        className={
+                            active
+                                ? "topbar-link topbar-link--active"
+                                : "topbar-link"
+                        }
                         aria-label="AI"
                         onPointerEnter={preloadAskWindow}
                         onFocus={preloadAskWindow}
                         onClick={(event) => {
                             if (!windowManager) return;
                             event.preventDefault();
-                            const box = event.currentTarget
-                                .getBoundingClientRect();
+                            const box =
+                                event.currentTarget.getBoundingClientRect();
                             windowManager.open("ai", {
-                                originRect: box.width > 0 && box.height > 0
-                                    ? {
-                                        x: box.left,
-                                        y: box.top,
-                                        width: box.width,
-                                        height: box.height,
-                                    }
-                                    : null,
+                                originRect:
+                                    box.width > 0 && box.height > 0
+                                        ? {
+                                              x: box.left,
+                                              y: box.top,
+                                              width: box.width,
+                                              height: box.height,
+                                          }
+                                        : null,
                             });
                         }}
                     />
@@ -246,11 +252,7 @@ function AiTopbarLink({ pathname }: { pathname: string }) {
 }
 
 /** The top bar's settings entry toggles the guest settings window when already open. */
-function SettingsTopbarLink({
-    active,
-}: {
-    active: boolean;
-}) {
+function SettingsTopbarLink({ active }: { active: boolean }) {
     const windowManager = useWindowManager();
     const settingsOpen = windowManager?.activeId === "settings";
     return (
@@ -260,9 +262,11 @@ function SettingsTopbarLink({
                     <Link
                         to={routes.settings()}
                         data-topbar-action="settings"
-                        className={active
-                            ? "topbar-link topbar-link--active"
-                            : "topbar-link"}
+                        className={
+                            active
+                                ? "topbar-link topbar-link--active"
+                                : "topbar-link"
+                        }
                         aria-label="设置"
                         onClick={(event) => {
                             if (!windowManager) return;
@@ -271,8 +275,8 @@ function SettingsTopbarLink({
                                 windowManager.close("settings");
                                 return;
                             }
-                            const box = event.currentTarget
-                                .getBoundingClientRect();
+                            const box =
+                                event.currentTarget.getBoundingClientRect();
                             if (box.width > 0 && box.height > 0) {
                                 windowManager.recordOrigin("settings", {
                                     x: box.left,
@@ -285,10 +289,7 @@ function SettingsTopbarLink({
                     />
                 }
             >
-                <span
-                    className="topbar-icon-chip"
-                    aria-hidden="true"
-                >
+                <span className="topbar-icon-chip" aria-hidden="true">
                     <ChromeIcon
                         name="settings"
                         fallback={Settings}
@@ -324,8 +325,8 @@ function TopbarUserMenu({
         itemEl: Element | null | undefined,
     ) => {
         if (!windowManager) return;
-        const rect = rectFromElement(itemEl) ??
-            rectFromElement(triggerRef.current);
+        const rect =
+            rectFromElement(itemEl) ?? rectFromElement(triggerRef.current);
         if (rect) windowManager.recordOrigin(windowId, rect);
     };
 
@@ -336,10 +337,7 @@ function TopbarUserMenu({
                 className="user-avatar-trigger"
                 aria-label={`用户菜单：${user.displayName}`}
             >
-                <span
-                    className="user-avatar-badge"
-                    data-theme={resolvedScheme}
-                >
+                <span className="user-avatar-badge" data-theme={resolvedScheme}>
                     <UserAvatar user={user} />
                 </span>
             </DropdownMenuTrigger>
@@ -408,7 +406,8 @@ function TopbarUserMenu({
                         onClick={() =>
                             navigate(routes.admin(), {
                                 viewTransition: true,
-                            })}
+                            })
+                        }
                     >
                         <ChromeIcon
                             name="shield"
@@ -463,10 +462,12 @@ function ThemeColorSync({
 function Layout() {
     const location = useLocation();
     const isHomePage = location.pathname === routes.home;
-    const isAuthPage = location.pathname === routes.login ||
+    const isAuthPage =
+        location.pathname === routes.login ||
         location.pathname === routes.register;
     // The account page shares the settings shell, so it keeps the icon active.
-    const isSettingsPage = location.pathname === routes.settings() ||
+    const isSettingsPage =
+        location.pathname === routes.settings() ||
         location.pathname.startsWith(`${routes.settings()}/`) ||
         location.pathname === routes.account;
     const {
@@ -544,16 +545,14 @@ function Layout() {
                     session.isCurrent,
                 );
                 if (!session.isCurrent()) return;
-                if (hasDrafts) {
+                if (hasDrafts || hasAccountDrafts(session.userId)) {
                     setLogoutSession(session);
                     setLogoutBusy(false);
                     return;
                 }
             } catch {
                 if (session.isCurrent()) {
-                    setError(
-                        "无法检查本地草稿，请重试",
-                    );
+                    setError("无法检查本地草稿，请重试");
                     setLogoutBusy(false);
                 }
                 return;
@@ -564,53 +563,60 @@ function Layout() {
         requestDestructiveAction(() => {
             if (!session.isCurrent()) return;
             setLogoutBusy(true);
-            void logout({ force: true }).catch((error) => {
-                if (session.isCurrent()) setError(errorMessage(error));
-            }).finally(() => {
-                if (session.isCurrent()) setLogoutBusy(false);
-            });
+            void logout({ force: true })
+                .catch((error) => {
+                    if (session.isCurrent()) setError(errorMessage(error));
+                })
+                .finally(() => {
+                    if (session.isCurrent()) setLogoutBusy(false);
+                });
         });
     }
     const presentation = effectiveWallpaper.source
         ? wallpaperPresentation(
-            effectiveWallpaper.source,
-            appearance.wallpaperPresentations,
-        )
+              effectiveWallpaper.source,
+              appearance.wallpaperPresentations,
+          )
         : DEFAULT_WALLPAPER_PRESENTATION;
-    const retroPhotoDitherActive = appearance.visualStyle === "retro" &&
+    const retroPhotoDitherActive =
+        appearance.visualStyle === "retro" &&
         !resolvedTheme.highContrast &&
         effectiveWallpaper.hasImageOverlay;
-    const vividGalleryFrameActive = appearance.visualStyle === "vivid" &&
+    const vividGalleryFrameActive =
+        appearance.visualStyle === "vivid" &&
         !resolvedTheme.highContrast &&
         effectiveWallpaper.hasImageOverlay;
-    const pebbleClayWallpaperActive = appearance.visualStyle === "pebble" &&
+    const pebbleClayWallpaperActive =
+        appearance.visualStyle === "pebble" &&
         !resolvedTheme.highContrast &&
         effectiveWallpaper.hasImageOverlay;
     const wallpaperPolarity = effectiveWallpaper.hasImageOverlay
-        ? (retroPhotoDitherActive
+        ? retroPhotoDitherActive
             ? resolvedScheme
             : resolveBackdropPolarity({
-                scheme: resolvedScheme,
-                lightness: wallpaperLightness,
-            }))
+                  scheme: resolvedScheme,
+                  lightness: wallpaperLightness,
+              })
         : undefined;
     const topBarPolarity = effectiveWallpaper.hasImageOverlay
-        ? (retroPhotoDitherActive || vividGalleryFrameActive ||
-                pebbleClayWallpaperActive
+        ? retroPhotoDitherActive ||
+          vividGalleryFrameActive ||
+          pebbleClayWallpaperActive
             ? resolvedScheme
             : resolveBackdropPolarity({
-                scheme: resolvedScheme,
-                lightness: wallpaperTopBand?.lightness ?? wallpaperLightness,
-            }))
+                  scheme: resolvedScheme,
+                  lightness: wallpaperTopBand?.lightness ?? wallpaperLightness,
+              })
         : undefined;
-    const activeChromeEdgeColor = hasVisibleDesktop &&
-            effectiveWallpaper.hasImageOverlay &&
-            !resolvedTheme.highContrast &&
-            !retroPhotoDitherActive &&
-            !vividGalleryFrameActive &&
-            !pebbleClayWallpaperActive
-        ? wallpaperTopEdgeColor
-        : null;
+    const activeChromeEdgeColor =
+        hasVisibleDesktop &&
+        effectiveWallpaper.hasImageOverlay &&
+        !resolvedTheme.highContrast &&
+        !retroPhotoDitherActive &&
+        !vividGalleryFrameActive &&
+        !pebbleClayWallpaperActive
+            ? wallpaperTopEdgeColor
+            : null;
     return (
         <DesktopCoordinator aiModels={aiModels} aiModelsLoaded={aiModelsLoaded}>
             <ThemeColorSync
@@ -621,50 +627,54 @@ function Layout() {
             <div
                 className="app-shell"
                 data-home={hasVisibleDesktop ? "true" : undefined}
-                data-wallpaper-image={hasVisibleDesktop &&
-                        effectiveWallpaper.hasImageOverlay
-                    ? "true"
-                    : undefined}
-                data-wallpaper-polarity={hasVisibleDesktop
-                    ? wallpaperPolarity
-                    : undefined}
+                data-wallpaper-image={
+                    hasVisibleDesktop && effectiveWallpaper.hasImageOverlay
+                        ? "true"
+                        : undefined
+                }
+                data-wallpaper-polarity={
+                    hasVisibleDesktop ? wallpaperPolarity : undefined
+                }
             >
                 {showWallpaper && (
                     <WallpaperSurface
                         source={effectiveWallpaper.source}
                         mode={effectiveWallpaper.renderMode}
                         backdropPolarity={wallpaperPolarity}
-                        backdropBands={effectiveWallpaper.hasImageOverlay
-                            ? wallpaperMastheadBands
-                            : null}
+                        backdropBands={
+                            effectiveWallpaper.hasImageOverlay
+                                ? wallpaperMastheadBands
+                                : null
+                        }
                         scheme={resolvedScheme}
                         dormant={desktopOccluded}
                         botanicalScene={appearance.botanicalScene}
                         presentation={presentation}
                         derived={!hasVisibleDesktop && isAuthPage}
-                        disableScene={isAuthPage &&
-                            appearance.visualStyle === "retro"}
-                        testId={hasVisibleDesktop
-                            ? "home-wallpaper-surface"
-                            : "auth-wallpaper-surface"}
+                        disableScene={
+                            isAuthPage && appearance.visualStyle === "retro"
+                        }
+                        testId={
+                            hasVisibleDesktop
+                                ? "home-wallpaper-surface"
+                                : "auth-wallpaper-surface"
+                        }
                     />
                 )}
-                {isHomePage && !desktopOccluded &&
+                {isHomePage &&
+                    !desktopOccluded &&
                     appearance.visualStyle === "retro" &&
                     !resolvedTheme.highContrast && (
-                    <RetroHomeHud
-                        scheme={resolvedScheme}
-                        online={online}
-                    />
-                )}
+                        <RetroHomeHud scheme={resolvedScheme} online={online} />
+                    )}
                 <a href="#main-content" className="skip-link">
                     跳到主要内容
                 </a>
                 <header
                     className="topbar"
-                    data-ink-polarity={hasVisibleDesktop
-                        ? topBarPolarity
-                        : undefined}
+                    data-ink-polarity={
+                        hasVisibleDesktop ? topBarPolarity : undefined
+                    }
                 >
                     <Link
                         className="wordmark-small"
@@ -676,12 +686,16 @@ function Layout() {
                         s<span className="wordmark-dot">.</span>
                     </Link>
                     <nav className="top-actions" aria-label="账户与设置">
-                        {!desktopTopbar && !isAuthPage && aiModels.length > 0 &&
-                            <AiTopbarLink pathname={location.pathname} />}
+                        {!desktopTopbar &&
+                            !isAuthPage &&
+                            aiModels.length > 0 && (
+                                <AiTopbarLink pathname={location.pathname} />
+                            )}
                         <ThemeToggle
                             value={appearance.theme}
                             onValueChange={(theme) =>
-                                void setAppearance({ theme })}
+                                void setAppearance({ theme })
+                            }
                         />
                         <AppearancePicker
                             theme={appearance.theme}
@@ -692,24 +706,32 @@ function Layout() {
                             wallpaper={appearance.wallpaper}
                             darkWallpaperMode={appearance.darkWallpaperMode}
                             darkWallpaper={appearance.darkWallpaper}
-                            wallpaperPresentations={appearance
-                                .wallpaperPresentations}
+                            wallpaperPresentations={
+                                appearance.wallpaperPresentations
+                            }
                             canLoadWallpaperHistory={Boolean(user)}
                             historyOwnerKey={user?.id ?? null}
                             onThemeChange={(theme) =>
-                                void setAppearance({ theme })}
+                                void setAppearance({ theme })
+                            }
                             onVisualStyleChange={(visualStyle) =>
-                                void setAppearance({ visualStyle })}
+                                void setAppearance({ visualStyle })
+                            }
                             onAccentChange={(accent) =>
-                                void setAppearance({ accent })}
+                                void setAppearance({ accent })
+                            }
                             onBotanicalSceneChange={(botanicalScene) =>
-                                void setAppearance({ botanicalScene })}
+                                void setAppearance({ botanicalScene })
+                            }
                             onWallpaperChange={(patch) =>
-                                void setAppearance(patch)}
+                                void setAppearance(patch)
+                            }
                             onDarkWallpaperModeChange={(darkWallpaperMode) =>
-                                void setAppearance({ darkWallpaperMode })}
+                                void setAppearance({ darkWallpaperMode })
+                            }
                             onDarkWallpaperChange={(patch) =>
-                                void setAppearance(patch)}
+                                void setAppearance(patch)
+                            }
                         />
                         {!desktopTopbar && (
                             <SettingsTopbarLink active={isSettingsPage} />
@@ -720,18 +742,17 @@ function Layout() {
                                 className="top-actions-separator"
                             />
                         )}
-                        {user
-                            ? (
-                                <TopbarUserMenu
-                                    user={user}
-                                    resolvedScheme={resolvedScheme}
-                                    desktopActive={hasVisibleDesktop}
-                                    logoutBusy={logoutBusy}
-                                    onRequestLogout={requestLogout}
-                                />
-                            )
-                            : (location.pathname !== routes.login &&
-                                location.pathname !== routes.register) && (
+                        {user ? (
+                            <TopbarUserMenu
+                                user={user}
+                                resolvedScheme={resolvedScheme}
+                                desktopActive={hasVisibleDesktop}
+                                logoutBusy={logoutBusy}
+                                onRequestLogout={requestLogout}
+                            />
+                        ) : (
+                            location.pathname !== routes.login &&
+                            location.pathname !== routes.register && (
                                 <Link
                                     to={authPath("login", location)}
                                     viewTransition
@@ -746,17 +767,20 @@ function Layout() {
                                     />
                                     <span>登录</span>
                                 </Link>
-                            )}
+                            )
+                        )}
                     </nav>
                 </header>
                 {(!online || connectionError || syncFailed) && (
                     <aside
                         className="connection-banner"
-                        data-banner-kind={!online
-                            ? "offline"
-                            : connectionError
-                            ? "connection"
-                            : "sync"}
+                        data-banner-kind={
+                            !online
+                                ? "offline"
+                                : connectionError
+                                  ? "connection"
+                                  : "sync"
+                        }
                         role="status"
                         aria-live="polite"
                     >
@@ -764,8 +788,8 @@ function Layout() {
                             {!online
                                 ? "当前离线"
                                 : connectionError
-                                ? "服务暂不可用"
-                                : "设置同步失败"}
+                                  ? "服务暂不可用"
+                                  : "设置同步失败"}
                         </span>
                         {online && (
                             <Button
@@ -808,11 +832,10 @@ function Layout() {
                 >
                     <AlertDialogContent aria-label="退出登录确认">
                         <AlertDialogHeader>
-                            <AlertDialogTitle>
-                                有未同步草稿
-                            </AlertDialogTitle>
+                            <AlertDialogTitle>有未同步草稿</AlertDialogTitle>
                             <AlertDialogDescription>
-                                草稿将保留在本浏览器，重新登录后可继续同步。
+                                退出将清除本机未发送的 AI
+                                草稿。文档草稿将保留在本浏览器，重新登录后可继续同步。
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
@@ -870,7 +893,9 @@ export function AdminAuthGate({ children }: { children: ReactNode }) {
     return (
         <AuthGate
             fallback={
-                <LoadingState className="page" announce>加载中…</LoadingState>
+                <LoadingState className="page" announce>
+                    加载中…
+                </LoadingState>
             }
         >
             {children}
@@ -945,7 +970,7 @@ export function App() {
                     { path: "*", element: <NotFoundPage /> },
                 ],
             },
-        ])
+        ]),
     );
     return <RouterProvider router={router} />;
 }

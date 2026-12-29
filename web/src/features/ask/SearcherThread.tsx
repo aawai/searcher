@@ -32,6 +32,7 @@ export interface SearcherThreadProps extends SearcherComposerProps {
     isAwaitingMeta?: boolean;
     streamingTextLength: number;
     terminalMessageStatus: AiMessageDto["status"] | null;
+    viewport?: React.RefObject<HTMLDivElement | null>;
     modelsLoaded?: boolean;
 }
 
@@ -68,12 +69,14 @@ export function SearcherThread({
     isAwaitingMeta = false,
     streamingTextLength,
     terminalMessageStatus,
+    viewport,
     modelsLoaded = true,
     ...composerProps
 }: SearcherThreadProps) {
     const { Link, inWindow } = usePageHost();
     const threadRef = useRef<HTMLDivElement>(null);
-    const viewportRef = useRef<HTMLDivElement>(null);
+    const localViewport = useRef<HTMLDivElement>(null);
+    const viewportRef = viewport ?? localViewport;
     const messagesInnerRef = useRef<HTMLDivElement>(null);
     const prevConversationIdRef = useRef<string | null>(conversationId);
     const prevAwaitingMetaRef = useRef(isAwaitingMeta);
@@ -103,7 +106,9 @@ export function SearcherThread({
                     thread.style.maxHeight = "";
                     return;
                 }
-                const available = viewport.height + viewport.offsetTop -
+                const available =
+                    viewport.height +
+                    viewport.offsetTop -
                     thread.getBoundingClientRect().top;
                 thread.style.maxHeight = Math.max(0, available) + "px";
             });
@@ -141,17 +146,22 @@ export function SearcherThread({
             terminalMessageStatus === "failed"
                 ? "回答生成失败，错误详情见当前消息。"
                 : terminalMessageStatus === "interrupted"
-                ? "回答已中断，详情见当前消息。"
-                : terminalMessageStatus === "complete"
-                ? "回答生成完成。"
-                : "回答生成已结束。",
+                  ? "回答已中断，详情见当前消息。"
+                  : terminalMessageStatus === "complete"
+                    ? "回答生成完成。"
+                    : "回答生成已结束。",
         );
     }, [isStreaming, terminalMessageStatus]);
 
     useEffect(() => {
         const prevId = prevConversationIdRef.current;
         prevConversationIdRef.current = conversationId;
-        if (!prevId || !conversationId || prevId === conversationId || isStreaming) {
+        if (
+            !prevId ||
+            !conversationId ||
+            prevId === conversationId ||
+            isStreaming
+        ) {
             return;
         }
         const frame = requestAnimationFrame(() => {
@@ -171,8 +181,8 @@ export function SearcherThread({
         if (wasAwaiting || !isAwaitingMeta) return;
         const viewport = viewportRef.current;
         if (!viewport) return;
-        const distanceFromBottom = viewport.scrollHeight -
-            viewport.scrollTop - viewport.clientHeight;
+        const distanceFromBottom =
+            viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
         if (distanceFromBottom <= 80) return;
         viewport.scrollTo({
             top: viewport.scrollHeight,
@@ -195,36 +205,15 @@ export function SearcherThread({
         const viewport = viewportRef.current;
         if (!viewport) return;
 
-        const nodeCache = new Map<string, HTMLElement>();
+        const turnIds = new Set(mapTurns.map((t) => t.userMessageId));
         const topInContentCache = new Map<string, number>();
-
-        const resolveTurnElement = (userMessageId: string): HTMLElement | null => {
-            const cached = nodeCache.get(userMessageId);
-            if (cached?.isConnected) return cached;
-            const escaped = typeof CSS !== "undefined" &&
-                    typeof CSS.escape === "function"
-                ? CSS.escape(userMessageId)
-                : userMessageId.replace(/"/g, '\\"');
-            const el = viewport.querySelector<HTMLElement>(
-                `[data-message-id="${escaped}"]`,
-            );
-            if (el) nodeCache.set(userMessageId, el);
-            else nodeCache.delete(userMessageId);
-            return el;
-        };
 
         const computeAndReportActive = () => {
             if (Date.now() < mapSyncLockUntilRef.current) return;
             const scrollTop = viewport.scrollTop;
             const positions: { id: string; top: number }[] = [];
-            for (const turn of mapTurns) {
-                const topInContent = topInContentCache.get(turn.userMessageId);
-                if (topInContent === undefined) continue;
-                positions.push({
-                    id: turn.userMessageId,
-                    top: topInContent - scrollTop,
-                });
-            }
+            for (const [id, top] of topInContentCache)
+                positions.push({ id, top: top - scrollTop });
             const nextActive = resolveActiveTurnId(positions, 80);
             if (nextActive && nextActive !== lastActiveTurnIdRef.current) {
                 lastActiveTurnIdRef.current = nextActive;
@@ -236,11 +225,13 @@ export function SearcherThread({
             const viewportTop = viewport.getBoundingClientRect().top;
             const scrollTop = viewport.scrollTop;
             topInContentCache.clear();
-            for (const turn of mapTurns) {
-                const el = resolveTurnElement(turn.userMessageId);
-                if (!el) continue;
+            for (const el of viewport.querySelectorAll<HTMLElement>(
+                "[data-message-id]",
+            )) {
+                const id = el.dataset.messageId;
+                if (!id || !turnIds.has(id)) continue;
                 topInContentCache.set(
-                    turn.userMessageId,
+                    id,
                     el.getBoundingClientRect().top - viewportTop + scrollTop,
                 );
             }
@@ -251,7 +242,7 @@ export function SearcherThread({
         const handleScroll = () => {
             cancelAnimationFrame(scrollFrame);
             scrollFrame = requestAnimationFrame(() => {
-                if (topInContentCache.size < mapTurns.length) {
+                if (!topInContentCache.size) {
                     refreshPositions();
                     return;
                 }
@@ -284,7 +275,7 @@ export function SearcherThread({
         };
     }, [hasConversationMap, mapTurns, onActiveTurnChange]);
 
-    const { selectedModelId } = composerProps;
+    const hasModels = composerProps.models.length > 0;
     const emptyComposer = (
         <SearcherComposer {...composerProps} layoutMode="full" />
     );
@@ -316,12 +307,12 @@ export function SearcherThread({
                                 size="sm"
                                 className="ask-empty-hero__illustration"
                             />
-                            {modelsLoaded && !selectedModelId && (
+                            {modelsLoaded && !hasModels && (
                                 <h2 className="ask-empty-hero__title m-0 font-serif text-[length:var(--font-page-title-size)] leading-[var(--font-page-title-line-height)] font-semibold tracking-[-0.025em]">
                                     请先配置模型
                                 </h2>
                             )}
-                            {modelsLoaded && !selectedModelId && (
+                            {modelsLoaded && !hasModels && (
                                 <Button
                                     variant="default"
                                     className="ask-empty-hero__cta mt-1"
@@ -332,7 +323,7 @@ export function SearcherThread({
                             )}
                         </div>
 
-                        {selectedModelId && (
+                        {hasModels && (
                             <div className="ask-empty-composer-wrap w-full">
                                 {isAwaitingMeta && (
                                     <ConnectingIndicator empty />
@@ -359,11 +350,14 @@ export function SearcherThread({
                     <div
                         ref={messagesInnerRef}
                         className="ask-thread__messages-inner mx-auto flex flex-col gap-4"
-                        data-shared-target={handoffConversationId
-                            ? ASK_HANDOFF_BODY_NAME
-                            : undefined}
-                        data-handoff-conversation-id={handoffConversationId ??
-                            undefined}
+                        data-shared-target={
+                            handoffConversationId
+                                ? ASK_HANDOFF_BODY_NAME
+                                : undefined
+                        }
+                        data-handoff-conversation-id={
+                            handoffConversationId ?? undefined
+                        }
                     >
                         <ThreadPrimitive.Messages
                             components={THREAD_MESSAGE_COMPONENTS}

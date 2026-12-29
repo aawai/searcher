@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { Stream } from "openai/streaming";
+import { _iterSSEMessages } from "openai/core/streaming";
 import { isPublicProviderIp, providerFetch } from "./provider-fetch.ts";
 import type { SourceCitation } from "./types.ts";
 
@@ -7,9 +7,9 @@ import type { SourceCitation } from "./types.ts";
 export type OpenAIChatMessageContent =
     | string
     | Array<
-        | { type: "text"; text: string }
-        | { type: "image_url"; image_url: { url: string; detail?: string } }
-    >;
+          | { type: "text"; text: string }
+          | { type: "image_url"; image_url: { url: string; detail?: string } }
+      >;
 
 export interface OpenAIChatMessage {
     role: "system" | "user" | "assistant" | "tool";
@@ -30,6 +30,7 @@ export interface OpenAIChatCompletionRequest {
     temperature?: number;
     top_p?: number;
     max_tokens?: number;
+    max_completion_tokens?: number;
     reasoning_effort?: string;
     tools?: unknown[];
     stream_options?: { include_usage?: boolean };
@@ -56,16 +57,23 @@ export function normalizeBaseUrl(rawUrl: string): string {
         throw new OpenAIClientError("服务地址必须是完整的 HTTP(S) 链接");
     }
     const host = url.hostname.replace(/\.+$/, "");
-    const local = host === "localhost" || host === "127.0.0.1" ||
-        host === "[::1]" || host === "100.78.0.1";
-    const restrictedIp = host.startsWith("[") ||
-        (/^\d+\.\d+\.\d+\.\d+$/.test(host) &&
-            !isPublicProviderIp(host));
-    const internalHttp = url.protocol === "http:" &&
+    const local =
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host === "[::1]" ||
+        host === "100.78.0.1";
+    const restrictedIp =
+        host.startsWith("[") ||
+        (/^\d+\.\d+\.\d+\.\d+$/.test(host) && !isPublicProviderIp(host));
+    const internalHttp =
+        url.protocol === "http:" &&
         (!host.includes(".") || host.endsWith(".lan"));
     if (
         (url.protocol !== "https:" && url.protocol !== "http:") ||
-        url.username || url.password || url.search || url.hash ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
         (!local && (restrictedIp || internalHttp)) ||
         /\.(local|internal|localhost)$/.test(host)
     ) {
@@ -106,6 +114,8 @@ export interface StreamEvent {
         | "error";
     token?: string;
     error?: string;
+    httpStatus?: number;
+    finishReason?: string;
     inputTokens?: number;
     outputTokens?: number;
     sources?: SourceCitation[];
@@ -118,6 +128,24 @@ export interface StreamEvent {
         name: string;
         arguments: string;
     }>;
+}
+
+/** Transport timeouts and gateway errors do not establish that a billable request was refused. */
+export function isProviderRejection({ type, httpStatus }: StreamEvent) {
+    return (
+        type === "error" &&
+        httpStatus !== undefined &&
+        httpStatus >= 400 &&
+        httpStatus < 500 &&
+        httpStatus !== 408
+    );
+}
+export function outputIncomplete(event: StreamEvent) {
+    return (
+        event.type === "done" &&
+        !!event.finishReason &&
+        event.finishReason !== "stop"
+    );
 }
 
 interface ExtractedChunkUsage {
@@ -133,12 +161,12 @@ function extractChunkUsage(chunk: unknown): ExtractedChunkUsage | undefined {
     if (!isRecord(chunk) || !isRecord(chunk.usage)) return undefined;
     const u = chunk.usage;
     return {
-        promptTokens: typeof u.prompt_tokens === "number"
-            ? u.prompt_tokens
-            : undefined,
-        completionTokens: typeof u.completion_tokens === "number"
-            ? u.completion_tokens
-            : undefined,
+        promptTokens:
+            typeof u.prompt_tokens === "number" ? u.prompt_tokens : undefined,
+        completionTokens:
+            typeof u.completion_tokens === "number"
+                ? u.completion_tokens
+                : undefined,
     };
 }
 
@@ -153,7 +181,7 @@ function extractChunkContent(chunk: unknown): string | undefined {
     const choice0 = chunk.choices[0];
     if (!isRecord(choice0) || !isRecord(choice0.delta)) return undefined;
     return typeof choice0.delta.content === "string" &&
-            choice0.delta.content.length > 0
+        choice0.delta.content.length > 0
         ? choice0.delta.content
         : undefined;
 }
@@ -178,6 +206,7 @@ export async function* streamOpenAIChat(
 ): AsyncGenerator<StreamEvent, void, unknown> {
     const client = createClient(baseUrl, apiKey, fetchFn);
     let streaming = false;
+    let finishReason: string | undefined;
     let inputTokens: number | undefined;
     let outputTokens: number | undefined;
     const accumulatedToolCalls = new Map<
@@ -188,14 +217,16 @@ export async function* streamOpenAIChat(
     try {
         // Bypass openai@7.82.1 normalizeChatCompletionChunk(), which throws on
         // null entries inside `choices` emitted by some compatible providers.
-        const rawResponse = await client.chat.completions.create(
-            {
-                ...request,
-                stream: true,
-                stream_options: { include_usage: true },
-            } as unknown as OpenAI.Chat.ChatCompletionCreateParamsStreaming,
-            { signal, headers: { Accept: "text/event-stream" } },
-        ).asResponse();
+        const rawResponse = await client.chat.completions
+            .create(
+                {
+                    ...request,
+                    stream: true,
+                    stream_options: { include_usage: true },
+                } as unknown as OpenAI.Chat.ChatCompletionCreateParamsStreaming,
+                { signal, headers: { Accept: "text/event-stream" } },
+            )
+            .asResponse();
         streaming = true;
         const streamController = new AbortController();
         const abortStream = () => streamController.abort();
@@ -204,17 +235,32 @@ export async function* streamOpenAIChat(
         } else {
             signal?.addEventListener("abort", abortStream, { once: true });
         }
-        const stream = Stream.fromSSEResponse<unknown>(
-            rawResponse,
-            streamController,
-        );
+        // The parsed SDK stream consumes [DONE] and makes truncated EOF indistinguishable.
+        let done = false;
         try {
-            for await (const chunk of stream) {
+            for await (const message of _iterSSEMessages(rawResponse, streamController)) {
+                if (message.data === "[DONE]") {
+                    done = true;
+                    break;
+                }
+                const chunk: unknown = JSON.parse(message.data);
+                if (message.event === "error" || (isRecord(chunk) && chunk.error)) {
+                    yield { type: "error", error: "服务商返回流式错误" };
+                    return;
+                }
                 if (signal?.aborted) {
                     yield { type: "error", error: "请求已中断" };
                     return;
                 }
 
+                if (isRecord(chunk) && Array.isArray(chunk.choices)) {
+                    const choice = chunk.choices[0];
+                    if (
+                        isRecord(choice) &&
+                        typeof choice.finish_reason === "string"
+                    )
+                        finishReason = choice.finish_reason;
+                }
                 // Capture usage if provider returned it in chunk
                 const chunkUsage = extractChunkUsage(chunk);
                 if (chunkUsage) {
@@ -262,8 +308,18 @@ export async function* streamOpenAIChat(
             return;
         }
 
+        if (!done && !finishReason) {
+            yield { type: "error", error: "服务商响应未完整结束" };
+            return;
+        }
+
         // If tool calls were accumulated, yield tool_calls event
-        if (accumulatedToolCalls.size > 0) {
+        if (
+            accumulatedToolCalls.size > 0 &&
+            (!finishReason ||
+                finishReason === "tool_calls" ||
+                finishReason === "stop")
+        ) {
             const calls = Array.from(accumulatedToolCalls.values()).filter(
                 (c) => c.name.length > 0,
             );
@@ -281,6 +337,7 @@ export async function* streamOpenAIChat(
         // Standard done event with usage
         yield {
             type: "done",
+            ...(finishReason ? { finishReason } : {}),
             ...(inputTokens !== undefined ? { inputTokens } : {}),
             ...(outputTokens !== undefined ? { outputTokens } : {}),
         };
@@ -290,17 +347,18 @@ export async function* streamOpenAIChat(
             return;
         }
         if (error instanceof OpenAI.APIError && error.status !== undefined) {
-            const guidance = error.status === 401 || error.status === 403
-                ? "请检查服务商的认证配置"
-                : error.status === 429
-                ? "请求过于频繁，请稍后再试"
-                : error.status === 404
-                ? "模型或服务地址不可用，请检查配置或选择其他模型"
-                : "请检查服务商状态和模型配置";
+            const guidance =
+                error.status === 401 || error.status === 403
+                    ? "请检查服务商的认证配置"
+                    : error.status === 429
+                      ? "请求过于频繁，请稍后再试"
+                      : error.status === 404
+                        ? "模型或服务地址不可用，请检查配置或选择其他模型"
+                        : "请检查服务商状态和模型配置";
             yield {
                 type: "error",
-                error:
-                    `AI 服务商请求失败（HTTP ${error.status}），${guidance}。`,
+                httpStatus: error.status,
+                error: `AI 服务商请求失败（HTTP ${error.status}），${guidance}。`,
             };
             return;
         }

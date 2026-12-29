@@ -192,6 +192,7 @@ test("temporary lease: multi-owner lifecycle, late acquire release, missing warn
         await owner.acquire("conversation");
         await fx.service.updateConversation("user", "conversation", {
             historyEnabled: true,
+            expectedRevision: 0,
         });
         owner.forget();
         await fx.releasesSettled();

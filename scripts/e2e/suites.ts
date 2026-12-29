@@ -57,6 +57,7 @@ export const suites = {
         "omnibox-unified",
         "shortcuts-documents-ask",
         "ask-accessibility-retry",
+        "ai-conversation",
         "settings-shortcuts",
         "shortcuts-search",
         "markdown-editor-loading",

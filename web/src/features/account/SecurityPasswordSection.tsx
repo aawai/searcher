@@ -19,6 +19,7 @@ import {
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
 import { api, json } from "../../lib/api.ts";
+import { clearAccountDrafts } from "../../app/session-drafts.ts";
 import { errorMessage } from "../../app/state.tsx";
 import { routes } from "../../app/routes.ts";
 import type { PageHost } from "../../app/page-host.tsx";
@@ -31,6 +32,7 @@ import {
 } from "./account-helpers.ts";
 
 interface SecurityPasswordSectionProps {
+    userId: string;
     host: PageHost;
     isForcedReset: boolean;
     logout: (options?: { force?: boolean }) => Promise<boolean>;
@@ -38,6 +40,7 @@ interface SecurityPasswordSectionProps {
 }
 
 export function SecurityPasswordSection({
+    userId,
     host,
     isForcedReset,
     logout,
@@ -98,6 +101,7 @@ export function SecurityPasswordSection({
                     newPassword,
                 }),
             );
+            clearAccountDrafts(userId);
             if (!isCurrent()) return;
             setPasswordSuccess(
                 "密码已更新，即将跳转登录…",
@@ -107,7 +111,7 @@ export function SecurityPasswordSection({
             setConfirmPassword("");
             setTimeout(() => {
                 if (!isCurrent()) return;
-                void logout().then(() =>
+                void logout({ force: true }).then(() =>
                     navigate(routes.login, { viewTransition: true })
                 );
             }, 2500);
@@ -154,7 +158,7 @@ export function SecurityPasswordSection({
                                     {isForcedReset ? "设置新密码" : "修改密码"}
                                 </DialogTitle>
                                 <DialogDescription>
-                                    修改后所有设备需重新登录。
+                                    修改后所有设备需重新登录，本机未发送的 AI 草稿将被清除。
                                 </DialogDescription>
                             </DialogHeader>
 

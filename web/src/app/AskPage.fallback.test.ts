@@ -1,6 +1,7 @@
 import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
-import { resolveConversationModelFallback } from "./ask-model-fallback.ts";
+import { makeAiMessage } from "../features/ask/test-helpers.ts";
+import { latestChatReply, resolveConversationModelFallback } from "./ask-model-fallback.ts";
 
 const MODELS = [
     {
@@ -30,28 +31,30 @@ test("resolveConversationModelFallback keeps saved model when still available", 
     });
 });
 
-test("resolveConversationModelFallback falls back to default model with non-blocking notice when saved model is offline", () => {
+test("resolveConversationModelFallback does not send to the default provider when saved model is offline", () => {
     const result = resolveConversationModelFallback({
         models: MODELS,
         activeMessage: { providerId: "p-old", modelId: "offline-model" },
     });
-    assertEquals(result.modelId, "m-2");
-    assertStringIncludes(result.fallbackNotice ?? "", "Beta Default");
+    assertEquals(result.modelId, null);
+    assertStringIncludes(result.fallbackNotice ?? "", "请选择");
 });
 
-test("resolveConversationModelFallback falls back to first available model when no model is marked default", () => {
+test("resolveConversationModelFallback does not select the only remaining model", () => {
     const result = resolveConversationModelFallback({
-        models: [{
-            id: "m-only",
-            providerId: "p-1",
-            modelId: "solo",
-            displayName: "Solo Model",
-            isDefault: false,
-        }],
+        models: [
+            {
+                id: "m-only",
+                providerId: "p-1",
+                modelId: "solo",
+                displayName: "Solo Model",
+                isDefault: false,
+            },
+        ],
         activeMessage: { providerId: "p-old", modelId: "offline-model" },
     });
-    assertEquals(result.modelId, "m-only");
-    assertStringIncludes(result.fallbackNotice ?? "", "Solo Model");
+    assertEquals(result.modelId, null);
+    assertStringIncludes(result.fallbackNotice ?? "", "请选择");
 });
 
 test("resolveConversationModelFallback returns null without notice when zero models exist or message has no saved model", () => {
@@ -70,3 +73,29 @@ test("resolveConversationModelFallback returns null without notice when zero mod
         { modelId: null, fallbackNotice: null },
     );
 });
+
+for (const unloaded of [false, true]) {
+    test("restores the chat ancestor of an image, not another branch (paged=" + unloaded + ")", async () => {
+        const chat = makeAiMessage({ id: "chat", role: "assistant", providerId: "p-1", modelId: "alpha" });
+        const image = makeAiMessage({
+            id: "image", role: "assistant", parentMessageId: chat.id,
+            providerId: "p-image", modelId: "paint",
+            parts: [{ type: "image-result", imageId: "image", sourceId: null,
+                prompt: "paint", modelPk: "image", modelId: "paint", providerName: "Paint",
+                size: "1x1", assetId: "asset", mimeType: "image/png", position: 0,
+                taskId: "task", bytes: 1 }],
+        });
+        const messages = [chat, image,
+            makeAiMessage({ id: "question", role: "user", parentMessageId: image.id }),
+            makeAiMessage({ id: "other", role: "assistant", providerId: "p-2", modelId: "beta-default" }),
+        ];
+        const anchors: string[] = [];
+        const activeMessage = await latestChatReply(
+            unloaded ? messages.map(m => ({ ...m, unloaded, parts: undefined })) : messages,
+            "question", async anchor => { anchors.push(anchor); return messages; },
+        );
+        assertEquals(anchors, unloaded ? ["image"] : []);
+        assertEquals(resolveConversationModelFallback({ models: MODELS, activeMessage }).modelId, "m-1");
+        assertEquals(await latestChatReply([{ ...image, parentMessageId: null }], "image", async () => []), undefined);
+    });
+}

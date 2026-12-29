@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
     AiGenerationDefaultsDto,
     PreferencesDto,
@@ -17,11 +17,10 @@ import type {
     ToolsConfig,
 } from "../ask/types.ts";
 import {
-    clearInlineAnswerLive,
     deriveInlineAnswer,
     type InlineAnswerView,
-    publishInlineAnswerLive,
 } from "./inline-answer.ts";
+import type { AiHandoff } from "./ai-handoff.ts";
 import { emitBotanicalResonance } from "../../components/wallpaper/botanical-resonance.ts";
 import { subscribeAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
 
@@ -62,8 +61,8 @@ export interface InlineAnswer {
  * searched first through the `documents` tool.
  */
 export function useInlineAnswer(
-    { user, models, active = true }: {
-        user: { id: string } | null;
+    { aiHandoff, models, active = true }: {
+        aiHandoff: AiHandoff | null;
         /** Models the user can ask; the default one answers. */
         models: AiModelDto[];
         active?: boolean;
@@ -118,7 +117,7 @@ export function useInlineAnswer(
 
     const { isStreaming, stop, reset, abortRef, sendChatRequest } =
         useAskStream({
-            user: user ? { id: user.id } : null,
+            user: aiHandoff ? { id: aiHandoff.owner } : null,
             models,
             selectedModelId: model?.id ?? null,
             conversation,
@@ -142,34 +141,32 @@ export function useInlineAnswer(
             liveConversationIdRef.current &&
             liveConversationIdRef.current !== currentId
         ) {
-            clearInlineAnswerLive(liveConversationIdRef.current);
+            aiHandoff?.clearLive(liveConversationIdRef.current);
             liveConversationIdRef.current = null;
         }
-        if (!conversation || !currentId) return;
+        if (!aiHandoff || !conversation || !currentId) return;
         if (streamingNow) {
             liveConversationIdRef.current = currentId;
-            publishInlineAnswerLive({
-                conversationId: currentId,
+            aiHandoff.publish({
                 conversation,
                 isStreaming: true,
                 stop,
             });
         } else if (liveConversationIdRef.current === currentId) {
             liveConversationIdRef.current = null;
-            publishInlineAnswerLive({
-                conversationId: currentId,
+            aiHandoff.publish({
                 conversation,
                 isStreaming: false,
             });
         }
-    }, [conversation, streamingNow, stop]);
+    }, [aiHandoff, conversation, streamingNow, stop]);
 
     useEffect(() => () => {
         if (liveConversationIdRef.current) {
-            clearInlineAnswerLive(liveConversationIdRef.current);
+            aiHandoff?.clearLive(liveConversationIdRef.current);
             liveConversationIdRef.current = null;
         }
-    }, []);
+    }, [aiHandoff]);
 
     const wasStreamingRef = useRef(false);
     useEffect(() => {
@@ -191,10 +188,11 @@ export function useInlineAnswer(
     useEffect(() => {
         if (pending === null) return;
         setPending(null);
-        void sendChatRequest(pending);
-    }, [pending, sendChatRequest]);
+        if (aiHandoff) void sendChatRequest(pending);
+    }, [aiHandoff, pending, sendChatRequest]);
 
     async function ask(text: string) {
+        if (!aiHandoff || !model) return;
         const run = ++askRef.current;
         generationEpochRef.current += 1;
         reset();
@@ -234,11 +232,14 @@ export function useInlineAnswer(
     }
 
     // Another account, or no usable model any more: no card, no request.
-    const userId = user?.id ?? null;
     const hasModel = model !== null;
-    useEffect(() => {
+    useLayoutEffect(() => {
         close();
-    }, [userId, hasModel]);
+        setQuestion("");
+        setConversation(null);
+        setSettings(null);
+        setError(null);
+    }, [aiHandoff, hasModel]);
 
     useEffect(() => {
         return subscribeAiCapabilitiesChanged(() => {

@@ -1,8 +1,15 @@
 import {
+    ConversationPager,
+    useConversationPage,
+} from "./ConversationPager.tsx";
+import { useAiAccess } from "./ai-access.tsx";
+import {
     type KeyboardEvent as ReactKeyboardEvent,
     memo,
     type RefObject,
+    type ReactNode,
     useCallback,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -41,8 +48,23 @@ import {
 import { InlineRenameInput } from "../../components/searcher/InlineRenameInput.tsx";
 import type { AiConversationDto } from "./types.ts";
 import { splitHighlightSegments } from "./ask-ui-helpers.ts";
+import { api, json } from "../../lib/api.ts";
+import { useHistorySearch, type HistorySearchState } from "./HistorySearch.tsx";
+
+type Organize = (
+    item: AiConversationDto,
+    field: "pinned" | "archived" | "favorite",
+    value: boolean,
+) => void;
+type Group = "今天" | "昨天" | "最近 7 天" | "更早" | "置顶" | "最近关闭";
 
 interface ConversationSidebarProps {
+    onLocateMessage?: (conversationId: string, messageId: string) => void;
+    onHistoryChange?: () => void;
+    spacesSlot?: ReactNode;
+    onMoveConversation?: (id: string) => void;
+    spaceId?: string | null;
+    spaceNames?: ReadonlyMap<string, string>;
     history: AiConversationDto[];
     historyLoaded?: boolean;
     activeId: string | null;
@@ -61,28 +83,36 @@ interface ConversationSidebarProps {
 }
 
 function askDrawerInitialFocus(panel: HTMLElement): HTMLElement {
-    return panel.querySelector<HTMLElement>('[aria-current="page"]') ??
+    return (
+        panel.querySelector<HTMLElement>('[aria-current="page"]') ??
         panel.querySelector<HTMLElement>('[data-ask-action="new"]') ??
-        panel;
+        panel
+    );
 }
 
 function bucket(time: number) {
     const today = new Date();
     const date = new Date(time);
     const days = Math.floor(
-        (new Date(today.getFullYear(), today.getMonth(), today.getDate())
-            .getTime() -
-            new Date(date.getFullYear(), date.getMonth(), date.getDate())
-                .getTime()) /
+        (new Date(
+            today.getFullYear(),
+            today.getMonth(),
+            today.getDate(),
+        ).getTime() -
+            new Date(
+                date.getFullYear(),
+                date.getMonth(),
+                date.getDate(),
+            ).getTime()) /
             86400000,
     );
     return days <= 0
         ? "今天"
         : days === 1
-        ? "昨天"
-        : days < 7
-        ? "最近 7 天"
-        : "更早";
+          ? "昨天"
+          : days < 7
+            ? "最近 7 天"
+            : "更早";
 }
 
 const ConversationSidebarItem = memo(function ConversationSidebarItem({
@@ -96,7 +126,13 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
     onCommitRename,
     onCancelRename,
     onDelete,
+    onOrganize,
+    onMoveConversation,
+    spaceName,
 }: {
+    onOrganize: Organize;
+    onMoveConversation?: (id: string) => void;
+    spaceName?: string;
     item: AiConversationDto;
     isSelected: boolean;
     isStreaming: boolean;
@@ -110,6 +146,7 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
 }) {
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
     const [dropdownMenuOpen, setDropdownMenuOpen] = useState(false);
+    const can = useAiAccess();
     const titleButtonRef = useRef<HTMLButtonElement>(null);
     const menuOpen = contextMenuOpen || dropdownMenuOpen;
     const titleSegments = useMemo(
@@ -122,18 +159,20 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
     const handleStartRename = useCallback(() => {
         onStartRename(item.id);
     }, [onStartRename, item.id]);
-    const handleCommitRename = useCallback((nextTitle: string) => {
-        return onCommitRename(item.id, nextTitle);
-    }, [onCommitRename, item.id]);
+    const handleCommitRename = useCallback(
+        (nextTitle: string) => {
+            return onCommitRename(item.id, nextTitle);
+        },
+        [onCommitRename, item.id],
+    );
     const handleDelete = useCallback(() => {
         onDelete(item.id, item.title);
     }, [onDelete, item.id, item.title]);
 
     const renderMenuItems = (kind: "context" | "dropdown") => {
         const Item = kind === "context" ? ContextMenuItem : DropdownMenuItem;
-        const Separator = kind === "context"
-            ? ContextMenuSeparator
-            : DropdownMenuSeparator;
+        const Separator =
+            kind === "context" ? ContextMenuSeparator : DropdownMenuSeparator;
         return (
             <>
                 <Item data-ask-action="rename" onClick={handleStartRename}>
@@ -146,6 +185,48 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
                     />
                     <span>重命名</span>
                 </Item>
+                {can("chat", "write") && (
+                    <>
+                        <Item
+                            onClick={() =>
+                                onOrganize(
+                                    item,
+                                    "pinned",
+                                    item.pinnedAt == null,
+                                )
+                            }
+                        >
+                            {item.pinnedAt == null ? "置顶" : "取消置顶"}
+                        </Item>
+                        <Item
+                            onClick={() =>
+                                onOrganize(
+                                    item,
+                                    "favorite",
+                                    item.favoriteAt == null,
+                                )
+                            }
+                        >
+                            {item.favoriteAt == null ? "收藏对话" : "取消收藏"}
+                        </Item>
+                        <Item
+                            onClick={() =>
+                                onOrganize(
+                                    item,
+                                    "archived",
+                                    item.archivedAt == null,
+                                )
+                            }
+                        >
+                            {item.archivedAt == null ? "归档" : "取消归档"}
+                        </Item>
+                    </>
+                )}
+                {onMoveConversation && can("spaces", "write") && (
+                    <Item onClick={() => onMoveConversation(item.id)}>
+                        移动到空间
+                    </Item>
+                )}
                 <Separator />
                 <Item
                     variant="destructive"
@@ -193,46 +274,50 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
                     }
                 }}
             >
-                {renaming
-                    ? (
-                        <div className="min-w-0 flex-1 px-1 py-0.5">
-                            <InlineRenameInput
-                                initialValue={item.title}
-                                ariaLabel="对话标题"
-                                placeholder="对话标题"
-                                variant="row"
-                                onCommit={handleCommitRename}
-                                onCancel={onCancelRename}
-                                restoreFocusRef={titleButtonRef}
-                            />
-                        </div>
-                    )
-                    : (
-                        <Button
-                            ref={titleButtonRef}
-                            type="button"
-                            variant="content"
-                            className="ask-sidebar__item-title flex min-h-[var(--control-height)] min-w-0 flex-1 items-center justify-start rounded-[inherit] px-2 text-left"
-                            onClick={handleSelect}
-                            aria-current={isSelected ? "page" : undefined}
-                            title={item.title}
-                        >
-                            <span className="ask-sidebar__item-text min-w-0 overflow-hidden whitespace-nowrap">
-                                {titleSegments.map((segment, idx) =>
-                                    segment.match
-                                        ? (
-                                            <mark
-                                                key={idx}
-                                                className="ask-sidebar__highlight rounded-[var(--radius-sm)] bg-[var(--accent-soft)] px-0.5 text-[var(--accent)]"
-                                            >
-                                                {segment.text}
-                                            </mark>
-                                        )
-                                        : segment.text
-                                )}
-                            </span>
-                        </Button>
-                    )}
+                {renaming ? (
+                    <div className="min-w-0 flex-1 px-1 py-0.5">
+                        <InlineRenameInput
+                            initialValue={item.title}
+                            ariaLabel="对话标题"
+                            placeholder="对话标题"
+                            variant="row"
+                            onCommit={handleCommitRename}
+                            onCancel={onCancelRename}
+                            restoreFocusRef={titleButtonRef}
+                        />
+                    </div>
+                ) : (
+                    <Button
+                        ref={titleButtonRef}
+                        data-ask-conversation={item.id}
+                        type="button"
+                        variant="content"
+                        className="ask-sidebar__item-title flex min-h-[var(--control-height)] min-w-0 flex-1 items-center justify-start rounded-[inherit] px-2 text-left"
+                        onClick={handleSelect}
+                        aria-current={isSelected ? "page" : undefined}
+                        title={item.title}
+                    >
+                        <span className="ask-sidebar__item-text min-w-0 overflow-hidden whitespace-nowrap">
+                            {spaceName && (
+                                <span className="ask-history-space">
+                                    {spaceName} /{" "}
+                                </span>
+                            )}
+                            {titleSegments.map((segment, idx) =>
+                                segment.match ? (
+                                    <mark
+                                        key={idx}
+                                        className="ask-sidebar__highlight rounded-[var(--radius-sm)] bg-[var(--accent-soft)] px-0.5 text-[var(--accent)]"
+                                    >
+                                        {segment.text}
+                                    </mark>
+                                ) : (
+                                    segment.text
+                                ),
+                            )}
+                        </span>
+                    </Button>
+                )}
 
                 {isStreaming && !renaming && (
                     <span
@@ -289,6 +374,7 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
     filter,
     onFilterChange,
     grouped,
+    page,
     filteredCount,
     historyLoaded,
     activeId,
@@ -302,11 +388,26 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
     onNewConversation,
     onRenameConversation,
     onDeleteConversation,
+    search,
+    onOrganize,
+    onLocateMessage,
+    onMoveConversation,
+    spacesSlot,
+    spaceNames,
+    error,
 }: {
+    search: HistorySearchState;
+    onOrganize: Organize;
+    onLocateMessage?: ConversationSidebarProps["onLocateMessage"];
+    onMoveConversation?: ConversationSidebarProps["onMoveConversation"];
+    spacesSlot?: ReactNode;
+    spaceNames?: ReadonlyMap<string, string>;
+    error: string;
     isSheet: boolean;
     filter: string;
     onFilterChange: (next: string) => void;
-    grouped: Partial<Record<ReturnType<typeof bucket>, AiConversationDto[]>>;
+    grouped: Partial<Record<Group, AiConversationDto[]>>;
+    page: ReturnType<typeof useConversationPage>;
     filteredCount: number;
     historyLoaded: boolean;
     activeId: string | null;
@@ -322,17 +423,37 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
     onDeleteConversation: (id: string, title: string) => Promise<void>;
 }) {
     const listRef = useRef<HTMLDivElement>(null);
-    useScrollEdges(listRef, [filteredCount]);
+    const focusEdge = useRef<"start" | "end" | null>(null);
+    useScrollEdges(listRef, [filteredCount, page.index]);
+    function turnPage(to: number, edge: "start" | "end" = "start") {
+        focusEdge.current = edge;
+        page.change(to);
+    }
+    useLayoutEffect(() => {
+        const edge = focusEdge.current;
+        if (!edge) return;
+        focusEdge.current = null;
+        const rows = listRef.current?.querySelectorAll<HTMLButtonElement>(
+            ".ask-sidebar__item-title",
+        );
+        if (rows?.length) rows[edge === "end" ? rows.length - 1 : 0].focus();
+    }, [page.index]);
 
-    const handleItemSelect = useCallback((id: string) => {
-        onSelectConversation(id);
-        if (!keepDrawerOpenOnSelect) {
-            onDrawerOpenChange(false);
-        }
-    }, [onSelectConversation, keepDrawerOpenOnSelect, onDrawerOpenChange]);
-    const handleItemStartRename = useCallback((id: string) => {
-        onRenamingIdChange(id);
-    }, [onRenamingIdChange]);
+    const handleItemSelect = useCallback(
+        (id: string) => {
+            onSelectConversation(id);
+            if (!keepDrawerOpenOnSelect) {
+                onDrawerOpenChange(false);
+            }
+        },
+        [onSelectConversation, keepDrawerOpenOnSelect, onDrawerOpenChange],
+    );
+    const handleItemStartRename = useCallback(
+        (id: string) => {
+            onRenamingIdChange(id);
+        },
+        [onRenamingIdChange],
+    );
     const handleItemCommitRename = useCallback(
         async (id: string, nextTitle: string) => {
             await onRenameConversation(id, nextTitle);
@@ -343,14 +464,20 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
     const handleItemCancelRename = useCallback(() => {
         onRenamingIdChange(null);
     }, [onRenamingIdChange]);
-    const handleItemDelete = useCallback((id: string, title: string) => {
-        void onDeleteConversation(id, title);
-    }, [onDeleteConversation]);
+    const handleItemDelete = useCallback(
+        (id: string, title: string) => {
+            void onDeleteConversation(id, title);
+        },
+        [onDeleteConversation],
+    );
 
     const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         const target = event.target as HTMLElement;
-        if (target.closest("input, textarea")) return;
+        const rowTitle = target.closest<HTMLButtonElement>(
+            ".ask-sidebar__item-title",
+        );
+        if (!rowTitle) return;
         const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
         if (!keys.includes(event.key)) return;
         const list = listRef.current;
@@ -360,20 +487,36 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                 ".ask-sidebar__item-title",
             ),
         );
-        if (buttons.length === 0) return;
-        const rowTitle = target.closest(".ask-sidebar__item")
-            ?.querySelector<HTMLButtonElement>(".ask-sidebar__item-title") ??
-            null;
-        const currentIndex = rowTitle ? buttons.indexOf(rowTitle) : -1;
+        const currentIndex = buttons.indexOf(rowTitle);
+        if (currentIndex < 0) return;
+        if (page.last && !search.remote) {
+            if (
+                page.index < page.last &&
+                (event.key === "End" ||
+                    (event.key === "ArrowDown" &&
+                        currentIndex === buttons.length - 1))
+            ) {
+                event.preventDefault();
+                if (event.key === "End") turnPage(page.last, "end");
+                else turnPage(page.index + 1);
+                return;
+            }
+            if (
+                page.index &&
+                (event.key === "Home" ||
+                    (event.key === "ArrowUp" && currentIndex === 0))
+            ) {
+                event.preventDefault();
+                if (event.key === "Home") turnPage(0);
+                else turnPage(page.index - 1, "end");
+                return;
+            }
+        }
         let nextIndex = -1;
         if (event.key === "ArrowDown") {
-            nextIndex = currentIndex < 0
-                ? 0
-                : Math.min(currentIndex + 1, buttons.length - 1);
+            nextIndex = Math.min(currentIndex + 1, buttons.length - 1);
         } else if (event.key === "ArrowUp") {
-            nextIndex = currentIndex < 0
-                ? buttons.length - 1
-                : Math.max(currentIndex - 1, 0);
+            nextIndex = Math.max(currentIndex - 1, 0);
         } else if (event.key === "Home") {
             nextIndex = 0;
         } else if (event.key === "End") {
@@ -461,48 +604,87 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                 aria-label="历史对话列表"
                 onKeyDown={handleListKeyDown}
             >
-                {(["今天", "昨天", "最近 7 天", "更早"] as const).map(
-                    (group) => {
-                        const items = grouped[group];
-                        if (!items?.length) return null;
-                        return (
-                            <div
-                                key={group}
-                                className="ask-sidebar__group flex min-w-0 flex-col gap-1"
-                            >
-                                <h3 className="ask-sidebar__group-title m-0 px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
-                                    {group}
-                                </h3>
-                                <div className="ask-sidebar__group-items flex min-w-0 flex-col gap-0.5">
-                                    {items.map((item) => (
-                                        <ConversationSidebarItem
-                                            key={item.id}
-                                            item={item}
-                                            isSelected={item.id === activeId}
-                                            isStreaming={item.id ===
-                                                streamingConversationId}
-                                            filter={filter}
-                                            renaming={renamingId === item.id}
-                                            onSelect={handleItemSelect}
-                                            onStartRename={handleItemStartRename}
-                                            onCommitRename={handleItemCommitRename}
-                                            onCancelRename={handleItemCancelRename}
-                                            onDelete={handleItemDelete}
-                                        />
-                                    ))}
-                                </div>
-                            </div>
-                        );
-                    },
-                )}
+                {spacesSlot}
+                {search.controls}
+                {error && <div role="alert">{error}</div>}
+                {search.remote
+                    ? search.results((id, message) => {
+                          if (message && onLocateMessage) {
+                              onLocateMessage(id, message);
+                              if (!keepDrawerOpenOnSelect)
+                                  onDrawerOpenChange(false);
+                          } else handleItemSelect(id);
+                      })
+                    : (
+                          [
+                              "置顶",
+                              "最近关闭",
+                              "今天",
+                              "昨天",
+                              "最近 7 天",
+                              "更早",
+                          ] as const
+                      ).map((group) => {
+                          const items = grouped[group];
+                          if (!items?.length) return null;
+                          return (
+                              <div
+                                  key={group}
+                                  className="ask-sidebar__group flex min-w-0 flex-col gap-1"
+                              >
+                                  <h3 className="ask-sidebar__group-title m-0 px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
+                                      {group}
+                                  </h3>
+                                  <div className="ask-sidebar__group-items flex min-w-0 flex-col gap-0.5">
+                                      {items.map((item) => (
+                                          <ConversationSidebarItem
+                                              key={item.id}
+                                              item={item}
+                                              isSelected={item.id === activeId}
+                                              isStreaming={
+                                                  item.id ===
+                                                  streamingConversationId
+                                              }
+                                              filter={filter}
+                                              renaming={renamingId === item.id}
+                                              onSelect={handleItemSelect}
+                                              onStartRename={
+                                                  handleItemStartRename
+                                              }
+                                              onCommitRename={
+                                                  handleItemCommitRename
+                                              }
+                                              onCancelRename={
+                                                  handleItemCancelRename
+                                              }
+                                              onDelete={handleItemDelete}
+                                              onOrganize={onOrganize}
+                                              onMoveConversation={
+                                                  onMoveConversation
+                                              }
+                                              spaceName={
+                                                  item.spaceId
+                                                      ? spaceNames?.get(
+                                                            item.spaceId,
+                                                        )
+                                                      : undefined
+                                              }
+                                          />
+                                      ))}
+                                  </div>
+                              </div>
+                          );
+                      })}
 
-                {filteredCount === 0 &&
+                {!search.remote &&
+                    filteredCount === 0 &&
                     (historyLoaded || filter.trim() !== "") && (
-                    <div className="ask-sidebar__empty px-3 py-6 text-center text-[var(--muted)]">
-                        {filter ? "无匹配对话" : "暂无对话"}
-                    </div>
-                )}
+                        <div className="ask-sidebar__empty px-3 py-6 text-center text-[var(--muted)]">
+                            {filter ? "无匹配对话" : "暂无对话"}
+                        </div>
+                    )}
             </div>
+            <ConversationPager {...page} change={turnPage} />
         </div>
     );
 });
@@ -523,32 +705,105 @@ export const ConversationSidebar = memo(function ConversationSidebar({
     onNewConversation,
     onRenameConversation,
     onDeleteConversation,
+    onHistoryChange,
+    onLocateMessage,
+    spacesSlot,
+    onMoveConversation,
+    spaceId = null,
+    spaceNames,
 }: ConversationSidebarProps) {
     const [filter, setFilter] = useState("");
     const [renamingId, setRenamingId] = useState<string | null>(null);
 
-    const { grouped, filteredCount } = useMemo(() => {
-        // Filter out temporary conversations (historyEnabled === false) from history list
-        const query = filter.toLowerCase();
-        const nextGrouped: Partial<
-            Record<ReturnType<typeof bucket>, AiConversationDto[]>
-        > = {};
-        let count = 0;
-        for (const item of history) {
-            if (item.historyEnabled === false) continue;
-            if (query && !item.title.toLowerCase().includes(query)) continue;
-            const key = bucket(item.updatedAt);
-            (nextGrouped[key] ??= []).push(item);
-            count += 1;
+    const [error, setError] = useState("");
+    const search = useHistorySearch(filter, spaceId, spaceNames, history);
+    const { view, remote } = search;
+    const onOrganize = useCallback<Organize>(
+        (item, field, value) => {
+            setError("");
+            void api(
+                `/api/ai/conversations/${encodeURIComponent(item.id)}`,
+                json("PATCH", {
+                    [field]: value,
+                    expectedRevision: item.revision,
+                }),
+            )
+                .catch((cause: unknown) => {
+                    setError(
+                        cause instanceof Error
+                            ? cause.message
+                            : "整理失败，请重试",
+                    );
+                })
+                .finally(onHistoryChange);
+        },
+        [onHistoryChange],
+    );
+
+    const ordered = useMemo(() => {
+        if (remote) return [];
+        const items = history.filter((item) => {
+            if (
+                item.historyEnabled === false ||
+                item.deletedAt != null ||
+                (spaceId && item.spaceId !== spaceId)
+            )
+                return false;
+            switch (view) {
+                case "recent":
+                    return item.archivedAt == null;
+                case "archived":
+                    return item.archivedAt != null;
+                case "closed":
+                    return item.closedAt != null;
+                case "favorite":
+                    return item.favoriteAt != null;
+                case "pinned":
+                    return item.pinnedAt != null;
+                default:
+                    return true;
+            }
+        });
+        return items.sort(
+            view === "closed"
+                ? (a, b) => b.closedAt! - a.closedAt!
+                : (a, b) =>
+                      (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0) ||
+                      b.updatedAt - a.updatedAt,
+        );
+    }, [history, view, spaceId, remote]);
+    const page = useConversationPage(
+        ordered,
+        view + ":" + (spaceId ?? ""),
+        activeId,
+    );
+    const grouped = useMemo(() => {
+        const groups: Partial<Record<Group, AiConversationDto[]>> = {};
+        for (const item of page.items ?? []) {
+            const group =
+                view === "closed"
+                    ? "最近关闭"
+                    : item.pinnedAt != null
+                      ? "置顶"
+                      : bucket(item.updatedAt);
+            (groups[group] ??= []).push(item);
         }
-        return { grouped: nextGrouped, filteredCount: count };
-    }, [history, filter]);
+        return groups;
+    }, [page.items, view]);
 
     const sharedProps = {
+        search,
+        onOrganize,
+        onMoveConversation,
+        onLocateMessage,
+        spacesSlot,
+        spaceNames,
+        error,
         filter,
         onFilterChange: setFilter,
         grouped,
-        filteredCount,
+        page,
+        filteredCount: ordered.length,
         historyLoaded,
         activeId,
         streamingConversationId,

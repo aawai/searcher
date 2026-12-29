@@ -694,6 +694,24 @@ test("Documents Lock HTTP: change/reset password, trash/version restore, and loc
             ),
         );
         assertEquals(reset.unlocked, false);
+
+        const adminId = await insertTestUser(app.store, {
+            username: "lock-auditor",
+            role: "admin",
+        });
+        const { token } = await app.auth.createSession(adminId, 1);
+        for (const action of [
+            "document.lock.setup",
+            "document.lock.password_change",
+            "document.lock.password_reset",
+        ]) {
+            const { items } = await app.ok<{
+                items: { targetType: string; targetId: string; action: string }[];
+            }>(`/api/admin/audit-logs?category=user&action=${action}`, { token });
+            assertEquals(items.map((i) => [i.targetType, i.targetId, i.action]), [
+                ["user_document_lock", "u1", action],
+            ]);
+        }
         const unlockedAfterReset = await expectOk<DocumentLockStatusDto>(
             await call(
                 "/api/documents/lock/unlock",

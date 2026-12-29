@@ -75,12 +75,15 @@ test("ConversationSidebar: renders streaming pulse indicator for active backgrou
 
 test("ConversationSidebar: coarse pointer hides permanent row menu button", async () => {
     const css = await readFile(
-        new URL("./ask-workspace.css", import.meta.url), "utf8");
+        new URL("./ask-workspace.css", import.meta.url),
+        "utf8",
+    );
     const coarseBlock = /@media \(pointer: coarse\) \{([\s\S]*?)\n\}/.exec(css);
     assertEquals(Boolean(coarseBlock), true);
     const menuRule =
-        /\.ask-sidebar__item :is\(\[data-slot="button"\], \[data-slot="menu-trigger"\]\)\.ask-sidebar__item-menu-btn \{([^}]*)\}/
-            .exec(coarseBlock?.[1] ?? "");
+        /\.ask-sidebar__item :is\(\[data-slot="button"\], \[data-slot="menu-trigger"\]\)\.ask-sidebar__item-menu-btn \{([^}]*)\}/.exec(
+            coarseBlock?.[1] ?? "",
+        );
     assertEquals(Boolean(menuRule), true);
     assertStringIncludes(menuRule?.[1] ?? "", "opacity: 0;");
 });
@@ -111,7 +114,9 @@ test("ConversationSidebar: filters out temporary conversations from history list
 
 test("ConversationSidebar: .ask-sidebar__item-text fills row width so hover mask never clips short titles", async () => {
     const css = await readFile(
-        new URL("./ask-workspace.css", import.meta.url), "utf8");
+        new URL("./ask-workspace.css", import.meta.url),
+        "utf8",
+    );
     const match = /\.ask-sidebar__item-text\s*\{([^}]*)\}/.exec(css);
     assertEquals(Boolean(match), true);
     assertStringIncludes(match?.[1] ?? "", "flex: 1;");
@@ -217,9 +222,16 @@ test("ConversationSidebar: supports Arrow/Home/End focus nav, F2 rename with Esc
                     "value",
                 )?.set;
                 setter?.call(searchInput, "Alp");
-                searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+                searchInput.dispatchEvent(
+                    new Event("input", { bubbles: true }),
+                );
             }, 10);
-            assertEquals(titles().length, 1);
+            assertEquals(
+                ctx.host
+                    .querySelector(".ask-history-hits")
+                    ?.getAttribute("aria-busy"),
+                "true",
+            );
             await ctx.actFlush(() => dispatchKey(searchInput, "Escape"), 10);
             assertEquals(searchInput.value, "");
             assertEquals(titles().length, 3);
@@ -228,3 +240,205 @@ test("ConversationSidebar: supports Arrow/Home/End focus nav, F2 rename with Esc
         }
     });
 });
+
+test("历史抽屉按归属、归档和最近关闭分组，正文命中只请求定位", async () => {
+    const { createAgent } = await import("@ui-sdk/react/agent");
+    await withMounted(async (ctx) => {
+        const locations: string[][] = [];
+        const old = globalThis.fetch;
+        const calls: string[] = [];
+        globalThis.fetch = (url) => {
+            calls.push(String(url));
+            return Promise.resolve(
+                Response.json({
+                    status: true,
+                    data: {
+                        total: 1,
+                        items: [
+                            {
+                                conversationId: "old",
+                                messageId: "branch",
+                                title: "归档标题",
+                                snippet: "查找交接正文",
+                                role: "assistant",
+                                createdAt: 1,
+                            },
+                        ],
+                        nextCursor: null,
+                    },
+                }),
+            );
+        };
+        try {
+            const agent = createAgent();
+            await ctx.render(
+                <EscapeLayerProvider>
+                    <TooltipProvider>
+                        <ConversationSidebar
+                            history={[
+                                {
+                                    ...makeConversation("old", "归档标题"),
+                                    archivedAt: 1,
+                                    closedAt: 8,
+                                },
+                                {
+                                    ...makeConversation("new", "最近标题"),
+                                    pinnedAt: 4,
+                                    spaceId: "s",
+                                },
+                                {
+                                    ...makeConversation("gone", "已删标题"),
+                                    deletedAt: 3,
+                                    closedAt: 9,
+                                },
+                            ]}
+                            spaceNames={new Map([["s", "工作区"]])}
+                            activeId={null}
+                            drawerOpen={false}
+                            onDrawerOpenChange={() => {}}
+                            onSelectConversation={(id) => locations.push([id])}
+                            onLocateMessage={(id, message) =>
+                                locations.push([id, message])
+                            }
+                            onNewConversation={() => {}}
+                            onRenameConversation={async () => {}}
+                            onDeleteConversation={async () => {}}
+                        />
+                    </TooltipProvider>
+                </EscapeLayerProvider>,
+            );
+            assertEquals(ctx.host.textContent?.includes("工作区"), true);
+            assertEquals(ctx.host.textContent?.includes("归档标题"), false);
+            const select = ctx.host.querySelector<HTMLSelectElement>(
+                '[aria-label="历史分类"]',
+            )!;
+            await ctx.actFlush(() => {
+                select.value = "closed";
+                select.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+            assertEquals(ctx.host.textContent?.includes("归档标题"), true);
+            assertEquals(ctx.host.textContent?.includes("已删标题"), false);
+            assertEquals(
+                agent
+                    .snapshot()
+                    .some((entry) => entry.label === "搜索历史对话"),
+                true,
+            );
+            let operation!: Promise<{
+                ok: boolean;
+                error?: { message: string };
+            }>;
+            await ctx.actFlush(() => {
+                operation = agent.act({
+                    steps: [
+                        {
+                            ref: agent
+                                .snapshot()
+                                .find(
+                                    (entry) =>
+                                        entry.label === "搜索历史对话" &&
+                                        entry.component === "input",
+                                )!.ref,
+                            action: "setValue",
+                            args: ["交接"],
+                        },
+                    ],
+                });
+            });
+            const result = await operation;
+            assertEquals(result.ok, true, result.error?.message);
+            await ctx.actFlush(() => {}, 240);
+            assertEquals(calls.length, 1);
+            assertStringIncludes(calls[0], "view=closed");
+            const hit =
+                ctx.host.querySelector<HTMLButtonElement>(".ask-history-hit")!;
+            assertEquals(hit.querySelector("mark")?.textContent, "交接");
+            await ctx.actFlush(() => hit.click());
+            assertEquals(locations, [["old", "branch"]]);
+        } finally {
+            globalThis.fetch = old;
+        }
+    });
+});
+
+test("长历史：直接进入旧对话仍可定位，键盘跨页不跳过、不重复、不切换分支", () =>
+    withMounted(async (ctx) => {
+        const now = Date.now();
+        const rows = Array.from({ length: 127 }, (_, index) =>
+            makeConversation("c-" + index, "Line " + index, now - index),
+        );
+        const opened: string[] = [];
+        await ctx.render(
+            <EscapeLayerProvider>
+                <TooltipProvider>
+                    <ConversationSidebar
+                        history={rows}
+                        activeId="c-110"
+                        drawerOpen={false}
+                        onDrawerOpenChange={() => {}}
+                        onSelectConversation={(id) => opened.push(id)}
+                        onNewConversation={() => {}}
+                        onRenameConversation={async () => {}}
+                        onDeleteConversation={async () => {}}
+                    />
+                </TooltipProvider>
+            </EscapeLayerProvider>,
+        );
+        const items = () =>
+            Array.from(
+                ctx.host.querySelectorAll<HTMLButtonElement>(
+                    ".ask-sidebar [data-ask-conversation]",
+                ),
+            );
+        const active = () =>
+            ctx.env.win.document.activeElement?.getAttribute(
+                "data-ask-conversation",
+            );
+        async function move(key: string) {
+            await ctx.actFlush(() => {
+                ctx.env.win.document.activeElement!.dispatchEvent(
+                    new ctx.env.win.KeyboardEvent("keydown", {
+                        key,
+                        bubbles: true,
+                        cancelable: true,
+                    }),
+                );
+            });
+        }
+        const category = ctx.host.querySelector<HTMLSelectElement>(
+            '.ask-sidebar [aria-label="历史分类"]',
+        )!;
+        category.focus();
+        for (const key of ["ArrowDown", "ArrowUp", "Home", "End"]) {
+            const event = new ctx.env.win.KeyboardEvent("keydown", {
+                key,
+                cancelable: true,
+                bubbles: true,
+            });
+            await ctx.actFlush(() => {
+                category.dispatchEvent(event as unknown as Event);
+            });
+            assertEquals(event.defaultPrevented, false);
+            assertEquals(category.ownerDocument.activeElement === category, true);
+        }
+        const initial = items().find(
+            (el) => el.getAttribute("aria-current") === "page",
+        )!;
+        initial.focus();
+        assertEquals(active(), "c-110");
+        await move("Home");
+        assertEquals(active(), "c-0");
+        const first = items();
+        const boundary = first.length;
+        assertEquals(boundary < rows.length, true);
+        first.at(-1)!.focus();
+        await move("ArrowDown");
+        assertEquals(active(), "c-" + boundary);
+        await move("ArrowUp");
+        assertEquals(active(), "c-" + (boundary - 1));
+        await move("End");
+        assertEquals(active(), "c-126");
+        assertEquals(opened, []);
+        await ctx.actFlush(() => items().at(-1)!.click());
+        assertEquals(opened, ["c-126"]);
+    }));

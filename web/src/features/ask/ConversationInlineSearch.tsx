@@ -6,6 +6,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { projectMessage } from "@shared/ai/projection.ts";
 import { ChevronDown, ChevronUp, List, Search, X } from "lucide-react";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -27,6 +28,7 @@ export interface ConversationInlineSearchProps {
     focusKey?: number;
     conversationId?: string | null;
     messages: AiMessageDto[];
+    status?: string;
     onSelectMessage: (messageId: string) => void;
     platform?: ShortcutPlatform;
 }
@@ -81,6 +83,7 @@ export function ConversationInlineSearch({
     focusKey = 0,
     conversationId = null,
     messages,
+    status,
     onSelectMessage,
     platform,
 }: ConversationInlineSearchProps) {
@@ -151,14 +154,18 @@ export function ConversationInlineSearch({
     const isExpanded = open || hoverOpen;
     const trimmed = query.trim().toLowerCase();
 
+    const searchable = !!trimmed && !status;
+    const visible = useMemo(
+        () => searchable
+            ? messages.map(({ id, role, content, createdAt }) => ({
+                id, role, createdAt, content: projectMessage(role, content),
+            }))
+            : [],
+        [messages, searchable],
+    );
     const results = useMemo(
-        () =>
-            trimmed
-                ? messages.filter((m) =>
-                    m.content.toLowerCase().includes(trimmed)
-                )
-                : [],
-        [messages, trimmed],
+        () => visible.filter((m) => m.content.toLowerCase().includes(trimmed)),
+        [visible, trimmed],
     );
 
     const safeActiveIndex = results.length > 0
@@ -365,9 +372,6 @@ export function ConversationInlineSearch({
         clearAllTimers();
         if (!open) {
             onOpenChange(true);
-            globalThis.setTimeout(() => {
-                inputRef.current?.focus();
-            }, 0);
             return;
         }
         if (trimmed) {
@@ -481,7 +485,7 @@ export function ConversationInlineSearch({
                             <div className="ask-inline-search__desktop-controls inline-flex shrink-0 items-center gap-0.5">
                                 <span
                                     className="ask-inline-search__count px-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] whitespace-nowrap text-[var(--muted)] tabular-nums"
-                                    data-empty={results.length === 0
+                                    data-empty={!status && results.length === 0
                                         ? "true"
                                         : undefined}
                                     aria-live="polite"
@@ -490,7 +494,7 @@ export function ConversationInlineSearch({
                                         ? `${
                                             safeActiveIndex + 1
                                         }/${results.length}`
-                                        : "0/0"}
+                                        : status ? "…" : "0/0"}
                                 </span>
                                 <Button
                                     type="button"
@@ -595,7 +599,7 @@ export function ConversationInlineSearch({
                     <span className="ask-inline-search__mobile-stepper-count text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums">
                         {results.length > 0
                             ? `第 ${safeActiveIndex + 1} / ${results.length} 条`
-                            : "无匹配消息"}
+                            : status ?? "无匹配消息"}
                     </span>
                     <div className="ask-inline-search__mobile-stepper-actions inline-flex items-center gap-0.5">
                         <Button
@@ -659,7 +663,7 @@ export function ConversationInlineSearch({
                         <span className="ask-inline-search__results-summary font-medium text-[var(--foreground)] tabular-nums">
                             {results.length > 0
                                 ? `找到 ${results.length} 条匹配`
-                                : "无匹配消息"}
+                                : status ?? "无匹配消息"}
                         </span>
                         {results.length > 0 && (
                             <>
@@ -752,7 +756,7 @@ export function ConversationInlineSearch({
                                 </Button>
                             );
                         })}
-                        {results.length === 0 && (
+                        {!status && results.length === 0 && (
                             <div className="ask-inline-search__empty py-4 text-center text-[var(--muted)]">
                                 无匹配消息
                             </div>

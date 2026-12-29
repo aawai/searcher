@@ -14,6 +14,8 @@ export interface FakeAiToolCall {
 }
 
 export interface FakeAiProviderOptions {
+    onChat?: (body: FakeAiChatBody) => void;
+    images?: (request: Request) => Response | Promise<Response>;
     firstWords?: string;
     lastWords?: string;
     modelId?: string;
@@ -144,13 +146,18 @@ export async function startFakeAiProvider(
                 return Response.json({ results: options.searchResults });
             }
             if (
+                options.images && request.method === "POST" &&
+                url.pathname === "/v1/images/generations"
+            ) return options.images(request);
+            if (
                 url.pathname !== "/v1/chat/completions" ||
                 request.method !== "POST"
             ) return new Response("not found", { status: 404 });
 
             const body = await request.json() as FakeAiChatBody;
             chatBodies.push(body);
-            if (body.stream === false) {
+            options.onChat?.(body);
+            if (body.stream !== true) {
                 return Response.json({
                     choices: [{
                         index: 0,

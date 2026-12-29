@@ -27,7 +27,10 @@ import {
 } from "../../../src/db/ai-schema.ts";
 import { accelerateTransitions, harnessBrowser, type StorageState } from "./browser.ts";
 
+import type { AiBlobStore } from "../../../src/internal/storage/binary-asset-store.ts";
+
 export interface ProductionAppOptions {
+    aiBlobs?: AiBlobStore;
     frontendPath?: string;
     tempPrefix?: string;
     wallpaperHistoryLimit?: number;
@@ -125,6 +128,7 @@ export async function startProductionApp(
         origin,
         settings,
         wallpaper,
+        aiBlobs: options.aiBlobs,
         icons: new WebAppIconService(`${tempDir}/icons`),
     }, { frontendPath: options.frontendPath });
 

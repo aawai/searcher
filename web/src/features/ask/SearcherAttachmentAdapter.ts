@@ -17,6 +17,7 @@ export interface PendingAttachmentProcessing {
 
 export class SearcherAttachmentAdapter implements AttachmentAdapter {
     private currentCount = 0;
+    private generation = 0;
     private supportsVision = true;
     private activeIds = new Set<string>();
     private onProcessingStart?: (item: PendingAttachmentProcessing) => void;
@@ -56,6 +57,7 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
     }
 
     public reset() {
+        this.generation++;
         this.currentCount = 0;
         this.activeIds.clear();
     }
@@ -72,6 +74,7 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
             throw new Error(validation.reason);
         }
         this.currentCount++;
+        const generation = this.generation;
 
         let item;
         const pendingId = validation.type === "document"
@@ -83,6 +86,7 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
         try {
             item = await processFileToAttachment(state.file, validation.type);
         } catch (err) {
+            if (generation !== this.generation) throw err;
             if (this.currentCount > 0) this.currentCount--;
             const msg = err instanceof Error ? err.message : String(err);
             this.onError?.(msg);
@@ -93,6 +97,8 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
             }
         }
 
+        if (generation !== this.generation)
+            throw new DOMException("草稿已切换", "AbortError");
         const id = item.id;
         this.activeIds.add(id);
         this.onClearError?.();

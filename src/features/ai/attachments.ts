@@ -1,10 +1,12 @@
 import { dirname, join } from "node:path";
-import { inArray } from "drizzle-orm";
 import type { DatabaseStore } from "../../db/database.ts";
-import { aiBlobs } from "../../db/ai-schema.ts";
+import {
+    insertAsset,
+    type StagedAsset,
+    withStagedAsset,
+} from "./asset-service.ts";
 import {
     AiBlobStore,
-    computeSha256Hex,
     decodeBase64ToBytes,
 } from "../../internal/storage/binary-asset-store.ts";
 import type { AttachmentInput, AttachmentPart } from "./types.ts";
@@ -41,12 +43,7 @@ export const ALLOWED_TEXT_MIME_TYPES = [
     "application/x-sh",
 ];
 
-const DISALLOWED_BINARY_MIME_PREFIXES = [
-    "audio/",
-    "video/",
-    "font/",
-    "model/",
-];
+const DISALLOWED_BINARY_MIME_PREFIXES = ["audio/", "video/", "font/", "model/"];
 
 const DISALLOWED_BINARY_MIME_TYPES = new Set([
     "application/x-msdownload",
@@ -85,7 +82,7 @@ function isAllowedTextMime(mimeLower: string): boolean {
     if (DISALLOWED_BINARY_MIME_TYPES.has(mimeLower)) return false;
     if (
         DISALLOWED_BINARY_MIME_PREFIXES.some((prefix) =>
-            mimeLower.startsWith(prefix)
+            mimeLower.startsWith(prefix),
         )
     ) {
         return false;
@@ -128,7 +125,8 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
         }
 
         const mimeLower = att.mimeType.toLowerCase();
-        const isImage = ALLOWED_IMAGE_MIME_TYPES.includes(mimeLower) ||
+        const isImage =
+            ALLOWED_IMAGE_MIME_TYPES.includes(mimeLower) ||
             (att.type === "image" && mimeLower.startsWith("image/"));
         const isText = !isImage && isAllowedTextMime(mimeLower);
 
@@ -159,9 +157,8 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
                     `图片附件 ${att.name} 内容损坏或非有效图片数据`,
                 );
             }
-            const normalizedDeclared = mimeLower === "image/jpg"
-                ? "image/jpeg"
-                : mimeLower;
+            const normalizedDeclared =
+                mimeLower === "image/jpg" ? "image/jpeg" : mimeLower;
             if (detectedMime !== normalizedDeclared) {
                 throw new AttachmentValidationError(
                     `图片附件 ${att.name} 的文件内容与类型不符`,
@@ -208,7 +205,8 @@ function validateBase64AndMeasure(raw: string): number | null {
     const bodyLen = len - padding;
     for (let i = 0; i < bodyLen; i++) {
         const c = raw.charCodeAt(i);
-        const valid = (c >= 0x41 && c <= 0x5a) || // A-Z
+        const valid =
+            (c >= 0x41 && c <= 0x5a) || // A-Z
             (c >= 0x61 && c <= 0x7a) || // a-z
             (c >= 0x30 && c <= 0x39) || // 0-9
             c === 0x2b || // +
@@ -240,26 +238,36 @@ export function detectImageMimeFromBytes(base64Data: string): string | null {
     // PNG full 8-byte signature: 89 50 4E 47 0D 0A 1A 0A
     if (
         bytes.length >= 8 &&
-        bytes[0] === 0x89 && bytes[1] === 0x50 &&
-        bytes[2] === 0x4E && bytes[3] === 0x47 &&
-        bytes[4] === 0x0D && bytes[5] === 0x0A &&
-        bytes[6] === 0x1A && bytes[7] === 0x0A
+        bytes[0] === 0x89 &&
+        bytes[1] === 0x50 &&
+        bytes[2] === 0x4e &&
+        bytes[3] === 0x47 &&
+        bytes[4] === 0x0d &&
+        bytes[5] === 0x0a &&
+        bytes[6] === 0x1a &&
+        bytes[7] === 0x0a
     ) {
         return "image/png";
     }
     // JPEG: FF D8 FF
     if (
         bytes.length >= 3 &&
-        bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF
+        bytes[0] === 0xff &&
+        bytes[1] === 0xd8 &&
+        bytes[2] === 0xff
     ) {
         return "image/jpeg";
     }
     // WebP: RIFF (bytes 0..3) and WEBP (bytes 8..11)
     if (
         bytes.length >= 12 &&
-        bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 &&
+        bytes[0] === 0x52 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
         bytes[3] === 0x46 &&
-        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 &&
+        bytes[8] === 0x57 &&
+        bytes[9] === 0x45 &&
+        bytes[10] === 0x42 &&
         bytes[11] === 0x50
     ) {
         return "image/webp";
@@ -286,77 +294,76 @@ export async function processAndStoreAttachments(
     }
 
     const blobStore = aiBlobStore ?? defaultAiBlobStore(store);
+    return await withStagedAttachments(
+        store,
+        blobStore,
+        attachments,
+        async (parts, assets) => {
+            if (assets.length)
+                await store.nativeTransaction((db) => {
+                    for (const asset of assets)
+                        insertAsset(db, userId, asset, {
+                            kind: "conversation",
+                            id: conversationId,
+                        });
+                });
+            return parts;
+        },
+    );
+}
+
+/** Stage a validated upload batch while its caller persists message and holds in one transaction. */
+export async function withStagedAttachments<T>(
+    store: DatabaseStore,
+    blobStore: AiBlobStore,
+    incoming: AttachmentInput[] | undefined,
+    commit: (
+        parts: AttachmentPart[],
+        assets: readonly StagedAsset[],
+    ) => Promise<T>,
+): Promise<T> {
+    const attachments = incoming ?? [];
     const parts: AttachmentPart[] = [];
-    const writtenBlobs: Array<{ id: string; storageRef: string }> = [];
-    const now = Date.now();
-
-    try {
-        for (const att of attachments) {
-            const mimeLower = att.mimeType.toLowerCase();
-            const isImage = att.type === "image" ||
-                ALLOWED_IMAGE_MIME_TYPES.includes(mimeLower);
-
-            if (isImage) {
-                const blobId = crypto.randomUUID();
-                const bytes = decodeBase64ToBytes(att.data);
-                const sha256 = await computeSha256Hex(bytes);
-                const storageRef = await blobStore.write(blobId, bytes);
-
-                try {
-                    await store.run(async (db) => {
-                        await db.insert(aiBlobs).values({
-                            id: blobId,
-                            userId,
-                            conversationId,
-                            mimeType: mimeLower,
-                            storageRef,
-                            sha256,
-                            data: null,
-                            size: bytes.byteLength,
-                            createdAt: now,
-                        }).run();
-                    });
-                } catch (error) {
-                    await blobStore.remove(storageRef).catch(() => {});
-                    throw error;
-                }
-
-                writtenBlobs.push({ id: blobId, storageRef });
-                parts.push({
-                    type: "attachment",
-                    id: blobId,
-                    name: att.name,
-                    mimeType: mimeLower,
-                    size: bytes.byteLength,
-                    url: `/api/ai/blobs/${blobId}`,
-                    data: att.data, // retained for immediate LLM vision transport
-                });
-            } else {
-                const size = new TextEncoder().encode(att.data).length;
-                parts.push({
-                    type: "attachment",
-                    id: att.id || crypto.randomUUID(),
-                    name: att.name,
-                    mimeType: mimeLower,
-                    size,
-                    data: att.data,
-                });
+    const staged: StagedAsset[] = [];
+    // Nest the bounded set of stages so a failure rolls back the entire upload.
+    const commitNext = async (): Promise<T> => {
+        while (parts.length < attachments.length) {
+            const att = attachments[parts.length];
+            const mimeType = att.mimeType.toLowerCase();
+            if (
+                att.type === "image" ||
+                ALLOWED_IMAGE_MIME_TYPES.includes(mimeType)
+            ) {
+                return await withStagedAsset(
+                    store,
+                    blobStore,
+                    decodeBase64ToBytes(att.data),
+                    mimeType,
+                    (asset) => {
+                        staged.push(asset);
+                        parts.push({
+                            type: "attachment",
+                            id: asset.id,
+                            name: att.name,
+                            mimeType,
+                            size: asset.size,
+                            url: `/api/ai/blobs/${asset.id}`,
+                            data: att.data,
+                        });
+                        return commitNext();
+                    },
+                );
             }
+            parts.push({
+                type: "attachment",
+                id: att.id || crypto.randomUUID(),
+                name: att.name,
+                mimeType,
+                size: new TextEncoder().encode(att.data).length,
+                data: att.data,
+            });
         }
-    } catch (error) {
-        if (writtenBlobs.length > 0) {
-            const ids = writtenBlobs.map((b) => b.id);
-            await store.run(async (db) => {
-                await db.delete(aiBlobs).where(inArray(aiBlobs.id, ids)).run();
-            }).catch(() => {});
-            await Promise.all(
-                writtenBlobs.map((b) =>
-                    blobStore.remove(b.storageRef).catch(() => {})
-                ),
-            );
-        }
-        throw error;
-    }
-
-    return parts;
+        return await commit(parts, staged);
+    };
+    return await commitNext();
 }

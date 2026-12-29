@@ -1,0 +1,1 @@
+ALTER TABLE `ai_task_attempts` ADD `reserved_ms` integer DEFAULT 0 NOT NULL;

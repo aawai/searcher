@@ -26,7 +26,7 @@ import { ICON_STYLE_IDS } from "@shared/icon-prompts.ts";
 
 export type ProviderScope = "system" | "user";
 export const IMAGE_PROTOCOLS = ["openai", "gemini"] as const;
-export type ImageProtocol = typeof IMAGE_PROTOCOLS[number];
+export type ImageProtocol = (typeof IMAGE_PROTOCOLS)[number];
 export const LOGO_STYLES = ICON_STYLE_IDS;
 
 export type LogoStyle = string;
@@ -84,6 +84,12 @@ export interface AiProviderDto {
 }
 
 export interface AiModelDto {
+    providerName?: string;
+    supportsImageGeneration?: boolean;
+    supportsImageEditing?: boolean;
+    imageProtocol?: ImageProtocol;
+    configurationId?: string;
+    capabilityStates?: import("./capability.ts").CapabilityMatrix;
     id: string;
     providerId: string;
     modelId: string;
@@ -125,6 +131,12 @@ export interface UpdateProviderInput {
 }
 
 export interface UpdateModelInput {
+    resetCapabilities?: boolean;
+    supportsText?: boolean;
+    supportsTools?: boolean;
+    supportsImageGeneration?: boolean;
+    supportsImageEditing?: boolean;
+    imageProtocol?: ImageProtocol;
     displayName?: string;
     enabled?: boolean;
     visibleToUsers?: boolean;
@@ -150,10 +162,35 @@ export interface AiConversationDto {
     title: string;
     historyEnabled: boolean;
     activeLeafMessageId?: string | null;
+    branchRevision?: number;
+    revision?: number;
+    spaceId?: string | null;
+    titleManual?: boolean;
+    pinnedAt?: number | null;
+    archivedAt?: number | null;
+    favoriteAt?: number | null;
+    closedAt?: number | null;
+    temporaryLease?: { id: string; expiresAt: number };
     systemInstruction?: string | null;
     deletedAt?: number | null;
     createdAt: number;
     updatedAt: number;
+}
+
+export interface ConversationPatch {
+    title?: string;
+    historyEnabled?: boolean;
+    confirmTemporary?: boolean;
+    activeLeafMessageId?: string | null;
+    expectedBranchRevision?: number;
+    expectedRevision?: number;
+    expectedSpaceRevision?: number;
+    systemInstruction?: string | null;
+    spaceId?: string | null;
+    pinned?: boolean;
+    archived?: boolean;
+    favorite?: boolean;
+    closed?: boolean;
 }
 
 export type MessageRole = "system" | "user" | "assistant";
@@ -167,6 +204,9 @@ export interface WebSourceCitation {
 }
 
 export interface DocumentSourceCitation {
+    version?: number;
+    start?: number;
+    end?: number;
     type: "document";
     documentId: string;
     title: string;
@@ -224,7 +264,9 @@ export type MessageContentPart =
     | ToolCallPart
     | ToolResultPart
     | SourcesPart
-    | MetricsPart;
+    | MetricsPart
+    | import("./image-studio.ts").ImageResultPart
+    | import("./image-studio.ts").ImageProposalPart;
 export interface AiMessageDto {
     id: string;
     conversationId: string;
@@ -232,6 +274,11 @@ export interface AiMessageDto {
     role: MessageRole;
     content: string;
     parts?: MessageContentPart[];
+    favoriteAt?: number | null;
+    excluded?: boolean;
+    sideThreadId?: string | null;
+    unloaded?: boolean;
+    context?: import("./context.ts").MessageContext;
     providerId: string | null;
     modelId: string | null;
     status: MessageStatus;
@@ -254,6 +301,7 @@ export interface ToolsConfig {
     documents?: boolean;
     apps?: boolean;
     webSearch?: boolean;
+    images?: boolean;
 }
 
 export interface ChatStreamRequest extends GenerationConfig {
@@ -262,6 +310,16 @@ export interface ChatStreamRequest extends GenerationConfig {
     modelId?: string;
     message: string;
     parentMessageId?: string;
+    expectedActiveLeafMessageId?: string | null;
+    expectedBranchRevision?: number;
+    expectedRevision?: number;
+    spaceId?: string | null;
+    sideThreadId?: string;
+    context?: import("./context.ts").ContextSelection;
+    previewId?: string;
+    requestKey?: string;
+    confirmUnknownCost?: boolean;
+    configurationId?: string;
     editMessageId?: string;
     regenerateMessageId?: string;
     historyEnabled?: boolean;
@@ -271,6 +329,8 @@ export interface ChatStreamRequest extends GenerationConfig {
 }
 
 export interface AiCapabilitiesDto {
+    models?: AiModelDto[];
+    defaults?: import("./capability.ts").PurposeDefaults;
     tools: {
         documents: boolean;
         apps: boolean;

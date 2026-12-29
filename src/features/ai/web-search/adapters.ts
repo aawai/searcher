@@ -118,7 +118,7 @@ async function fetchJsonSafely(
             redirect: "error",
             signal,
         });
-        const rawText = await resp.text().catch(() => "");
+        const rawText = await resp.text();
         if (resp.status >= 300 && resp.status < 400) {
             throw new Error(
                 "搜索服务返回重定向，已拒绝重定向以保护凭据安全",

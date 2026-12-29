@@ -17,10 +17,9 @@ import {
     Star,
     Trash2,
 } from "lucide-react";
-import type {
-    AiModelDto,
-    AiProviderDto,
-} from "@shared/ai/types.ts";
+import { useAiAccess } from "../ask/ai-access.tsx";
+import type { AiModelDto, AiProviderDto } from "@shared/ai/types.ts";
+import { effectiveCapability } from "@shared/ai/capability.ts";
 import { resolveEffectiveCapability } from "@shared/ai/model-capabilities.ts";
 import { Badge } from "../../components/ui/badge.tsx";
 import { Button, buttonVariants } from "../../components/ui/button.tsx";
@@ -105,6 +104,8 @@ export function ProviderModelsSection({
     onBatchToggleModels,
     onOpenModelConfig,
 }: ProviderModelsSectionProps) {
+    const can = useAiAccess();
+    const canSetDefault = can("models", "write");
     const providerModels = sortProviderModels(models, provider.scope);
     const usableCount = providerModels.filter(isModelUsable).length;
     const showToolbar = providerModels.length > MODEL_FILTER_THRESHOLD;
@@ -121,19 +122,21 @@ export function ProviderModelsSection({
         const modelPending = pendingModelIds.has(model.id) || isBatchBusy;
         const usable = isModelUsable(model);
         const isDefault = Boolean(model.isDefault && usable);
-        const effectiveEnabled = provider.scope === "user"
-            ? model.enabled && model.visibleToUsers
-            : model.enabled;
-        const hasManualConfig = model.reasoningCapabilitySource === "manual" ||
+        const effectiveEnabled =
+            provider.scope === "user"
+                ? model.enabled && model.visibleToUsers
+                : model.enabled;
+        const hasManualConfig =
+            model.reasoningCapabilitySource === "manual" ||
             Boolean(
                 model.nativeWebSearchMode &&
-                    model.nativeWebSearchMode !== "disabled",
+                model.nativeWebSearchMode !== "disabled",
             );
 
         const metaParts: string[] = [];
         const baseSummary = buildModelCapabilitySummary(model);
         if (baseSummary) metaParts.push(baseSummary);
-        if (capability.status === "supported") {
+        if (model.supportsReasoning) {
             metaParts.push(reasoning.label);
         }
         if (
@@ -147,6 +150,10 @@ export function ProviderModelsSection({
             );
         }
 
+        const failed = Object.values(model.capabilityStates ?? {}).filter(
+            (s) => s.declared && s.status === "failed",
+        ).length;
+        if (failed) metaParts.push(failed + " 项验证失败");
         const controlsDisabled = modelPending || working || providerDisabled;
 
         return (
@@ -173,13 +180,14 @@ export function ProviderModelsSection({
                             provider.scope === "system" &&
                             model.enabled &&
                             !model.visibleToUsers && (
-                            <Badge variant="secondary">
-                                仅管理员
-                            </Badge>
-                        )}
+                                <Badge variant="secondary">仅管理员</Badge>
+                            )}
                     </div>
                     {metaParts.length > 0 && (
-                        <div className="ai-model-meta text-[var(--muted)] tabular-nums [overflow-wrap:anywhere]" title={reasoning.title}>
+                        <div
+                            className="ai-model-meta text-[var(--muted)] tabular-nums [overflow-wrap:anywhere]"
+                            title={reasoning.title}
+                        >
                             {metaParts.join(" · ")}
                         </div>
                     )}
@@ -198,9 +206,14 @@ export function ProviderModelsSection({
                                         data-active={isDefault || undefined}
                                         aria-pressed={isDefault}
                                         aria-label={`设为本服务商默认 ${model.displayName}`}
-                                        disabled={!usable || controlsDisabled}
+                                        disabled={
+                                            !canSetDefault ||
+                                            !usable ||
+                                            controlsDisabled ||
+                                            !effectiveCapability(model, "chat")
+                                        }
                                         onClick={() => {
-                                            if (!isDefault) {
+                                            if (canSetDefault && !isDefault) {
                                                 onSetDefaultModel(model.id);
                                             }
                                         }}
@@ -210,9 +223,11 @@ export function ProviderModelsSection({
                                             fallback={Star}
                                             size="1em"
                                             className="icon-sm"
-                                            fill={isDefault
-                                                ? "currentColor"
-                                                : "none"}
+                                            fill={
+                                                isDefault
+                                                    ? "currentColor"
+                                                    : "none"
+                                            }
                                             aria-hidden="true"
                                         />
                                         {isDefault && <span>默认</span>}
@@ -233,8 +248,10 @@ export function ProviderModelsSection({
                                             variant="ghost"
                                             size="icon"
                                             className="ai-model-icon-btn"
-                                            data-dim={!model.visibleToUsers ||
-                                                undefined}
+                                            data-dim={
+                                                !model.visibleToUsers ||
+                                                undefined
+                                            }
                                             aria-pressed={model.visibleToUsers}
                                             aria-label={`对用户可见 ${model.displayName}`}
                                             disabled={controlsDisabled}
@@ -242,27 +259,26 @@ export function ProviderModelsSection({
                                                 onToggleModelVisible(
                                                     model,
                                                     !model.visibleToUsers,
-                                                )}
-                                        >
-                                            {model.visibleToUsers
-                                                ? (
-                                                    <ChromeIcon
-                                                        name="eye"
-                                                        fallback={Eye}
-                                                        size="1em"
-                                                        className="icon-sm"
-                                                        aria-hidden="true"
-                                                    />
                                                 )
-                                                : (
-                                                    <ChromeIcon
-                                                        name="eye-off"
-                                                        fallback={EyeOff}
-                                                        size="1em"
-                                                        className="icon-sm"
-                                                        aria-hidden="true"
-                                                    />
-                                                )}
+                                            }
+                                        >
+                                            {model.visibleToUsers ? (
+                                                <ChromeIcon
+                                                    name="eye"
+                                                    fallback={Eye}
+                                                    size="1em"
+                                                    className="icon-sm"
+                                                    aria-hidden="true"
+                                                />
+                                            ) : (
+                                                <ChromeIcon
+                                                    name="eye-off"
+                                                    fallback={EyeOff}
+                                                    size="1em"
+                                                    className="icon-sm"
+                                                    aria-hidden="true"
+                                                />
+                                            )}
                                         </Button>
                                     }
                                 />
@@ -308,11 +324,8 @@ export function ProviderModelsSection({
                             checked={effectiveEnabled}
                             disabled={controlsDisabled}
                             onCheckedChange={(checked) =>
-                                onToggleModelEnabled(
-                                    provider,
-                                    model,
-                                    checked,
-                                )}
+                                onToggleModelEnabled(provider, model, checked)
+                            }
                         />
                     </div>
                 )}
@@ -338,21 +351,19 @@ export function ProviderModelsSection({
                 >
                     <CollapsibleTrigger className="ai-provider-collapse-btn flex items-start gap-2 flex-auto min-w-0 px-1.5 py-1 border-0 rounded-[var(--control-radius)] bg-transparent text-[var(--foreground)] text-start cursor-pointer">
                         <span className="ai-provider-chevron-wrap inline-flex items-center justify-center shrink-0">
-                            {collapsed
-                                ? (
-                                    <ChevronRight
-                                        size="1em"
-                                        className="icon-sm ai-provider-chevron text-[var(--muted)]"
-                                        aria-hidden="true"
-                                    />
-                                )
-                                : (
-                                    <ChevronDown
-                                        size="1em"
-                                        className="icon-sm ai-provider-chevron text-[var(--muted)]"
-                                        aria-hidden="true"
-                                    />
-                                )}
+                            {collapsed ? (
+                                <ChevronRight
+                                    size="1em"
+                                    className="icon-sm ai-provider-chevron text-[var(--muted)]"
+                                    aria-hidden="true"
+                                />
+                            ) : (
+                                <ChevronDown
+                                    size="1em"
+                                    className="icon-sm ai-provider-chevron text-[var(--muted)]"
+                                    aria-hidden="true"
+                                />
+                            )}
                         </span>
                         <span className="ai-provider-header-copy flex flex-col gap-[var(--space-half)] flex-auto min-w-0">
                             <span className="ai-provider-title-row flex items-center flex-wrap gap-x-2 gap-y-1 min-w-0">
@@ -390,7 +401,8 @@ export function ProviderModelsSection({
                                 checked={provider.enabled}
                                 disabled={working || isBatchBusy}
                                 onCheckedChange={() =>
-                                    onToggleProviderEnabled(provider)}
+                                    onToggleProviderEnabled(provider)
+                                }
                             />
                             <DropdownMenu>
                                 <DropdownMenuTrigger
@@ -398,7 +410,8 @@ export function ProviderModelsSection({
                                     className={buttonVariants({
                                         variant: "ghost",
                                         size: "icon",
-                                        className: "ai-provider-menu-btn shrink-0",
+                                        className:
+                                            "ai-provider-menu-btn shrink-0",
                                     })}
                                     aria-label={`服务商操作：${provider.name}`}
                                     disabled={working || isBatchBusy}
@@ -412,7 +425,8 @@ export function ProviderModelsSection({
                                     <DropdownMenuItem
                                         disabled={working}
                                         onClick={() =>
-                                            onRefreshProvider(provider.id)}
+                                            onRefreshProvider(provider.id)
+                                        }
                                     >
                                         <RefreshCw
                                             size="1em"
@@ -434,27 +448,24 @@ export function ProviderModelsSection({
                                     <DropdownMenuItem
                                         disabled={working}
                                         onClick={() =>
-                                            onToggleProviderEnabled(provider)}
+                                            onToggleProviderEnabled(provider)
+                                        }
                                     >
-                                        {provider.enabled
-                                            ? (
-                                                <PowerOff
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                            )
-                                            : (
-                                                <Power
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                            )}
+                                        {provider.enabled ? (
+                                            <PowerOff
+                                                size="1em"
+                                                className="icon-sm"
+                                                aria-hidden="true"
+                                            />
+                                        ) : (
+                                            <Power
+                                                size="1em"
+                                                className="icon-sm"
+                                                aria-hidden="true"
+                                            />
+                                        )}
                                         <span>
-                                            {provider.enabled
-                                                ? "禁用"
-                                                : "启用"}
+                                            {provider.enabled ? "禁用" : "启用"}
                                         </span>
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator />
@@ -462,7 +473,8 @@ export function ProviderModelsSection({
                                         variant="destructive"
                                         disabled={working || isDeleting}
                                         onClick={() =>
-                                            onDeleteProvider(provider)}
+                                            onDeleteProvider(provider)
+                                        }
                                     >
                                         <Trash2
                                             size="1em"
@@ -488,7 +500,8 @@ export function ProviderModelsSection({
                                 wrapperClassName="ai-model-search flex-[1_1_180px] min-w-0"
                                 value={filterValue}
                                 onValueChange={(value) =>
-                                    onFilterChange(provider.id, value)}
+                                    onFilterChange(provider.id, value)
+                                }
                                 placeholder="筛选模型…"
                                 aria-label={`筛选 ${provider.name} 的模型`}
                                 clearLabel={`清除 ${provider.name} 的筛选`}
@@ -499,16 +512,19 @@ export function ProviderModelsSection({
                                         type="button"
                                         variant="outline"
                                         size="sm"
-                                        disabled={working ||
+                                        disabled={
+                                            working ||
                                             isBatchBusy ||
                                             providerDisabled ||
-                                            filteredModels.length === 0}
+                                            filteredModels.length === 0
+                                        }
                                         onClick={() =>
                                             onBatchToggleModels(
                                                 provider,
                                                 filteredModels,
                                                 true,
-                                            )}
+                                            )
+                                        }
                                     >
                                         全部启用
                                     </Button>
@@ -516,16 +532,19 @@ export function ProviderModelsSection({
                                         type="button"
                                         variant="outline"
                                         size="sm"
-                                        disabled={working ||
+                                        disabled={
+                                            working ||
                                             isBatchBusy ||
                                             providerDisabled ||
-                                            filteredModels.length === 0}
+                                            filteredModels.length === 0
+                                        }
                                         onClick={() =>
                                             onBatchToggleModels(
                                                 provider,
                                                 filteredModels,
                                                 false,
-                                            )}
+                                            )
+                                        }
                                     >
                                         全部停用
                                     </Button>
@@ -534,43 +553,39 @@ export function ProviderModelsSection({
                         </div>
                     )}
 
-                    {providerModels.length === 0
-                        ? (
-                            <SettingsRow title="暂无模型">
-                                {manageable && (
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={working}
-                                        onClick={() =>
-                                            onRefreshProvider(provider.id)}
-                                    >
-                                        刷新
-                                    </Button>
-                                )}
-                            </SettingsRow>
-                        )
-                        : filteredModels.length === 0
-                        ? (
-                            <div className="ai-empty-row flex items-center justify-between gap-3 px-[var(--space-card-padding)] py-3 text-[var(--muted)]">
-                                <span>无匹配模型</span>
+                    {providerModels.length === 0 ? (
+                        <SettingsRow title="暂无模型">
+                            {manageable && (
                                 <Button
                                     type="button"
                                     variant="outline"
                                     size="sm"
+                                    disabled={working}
                                     onClick={() =>
-                                        onFilterChange(provider.id, "")}
+                                        onRefreshProvider(provider.id)
+                                    }
                                 >
-                                    清除筛选
+                                    刷新
                                 </Button>
-                            </div>
-                        )
-                        : (
-                            <div className="ai-model-list">
-                                {filteredModels.map(renderModelRow)}
-                            </div>
-                        )}
+                            )}
+                        </SettingsRow>
+                    ) : filteredModels.length === 0 ? (
+                        <div className="ai-empty-row flex items-center justify-between gap-3 px-[var(--space-card-padding)] py-3 text-[var(--muted)]">
+                            <span>无匹配模型</span>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => onFilterChange(provider.id, "")}
+                            >
+                                清除筛选
+                            </Button>
+                        </div>
+                    ) : (
+                        <div className="ai-model-list">
+                            {filteredModels.map(renderModelRow)}
+                        </div>
+                    )}
                 </CollapsiblePanel>
             </SettingsCard>
         </Collapsible>

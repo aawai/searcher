@@ -94,6 +94,8 @@ const INVALID_CURSOR_ERROR = "分页参数无效，请刷新页面重试";
 
 type DbTx = Parameters<Parameters<SearchDatabase["transaction"]>[0]>[0];
 type DbHandle = SearchDatabase | DbTx;
+// Related records must commit (or roll back) with the document.
+export type DocumentWriteHook = (tx: DbTx, document: DocumentDto) => Promise<void>;
 type DocRow = typeof documents.$inferSelect;
 type DocWithNotebook = { doc: DocRow; notebookName: string | null };
 
@@ -1547,6 +1549,7 @@ export class DocumentsService {
     async create(
         userId: string,
         input: CreateDocumentInput,
+        onWrite?: DocumentWriteHook,
     ): Promise<DocumentDto> {
         this.#validateTitle(input.title);
         this.#validateBody(input.body);
@@ -1608,7 +1611,9 @@ export class DocumentsService {
                 reason: "snapshot",
                 createdAt: currentTime,
             });
-            return this.#toDocumentDto(docRow, notebookName);
+            const dto = this.#toDocumentDto(docRow, notebookName);
+            await onWrite?.(tx, dto);
+            return dto;
         });
         this.#emitUpdated(userId, result.id, result.version, result.updatedAt);
         return result;
@@ -1619,6 +1624,7 @@ export class DocumentsService {
         id: string,
         input: UpdateDocumentInput,
         sessionToken?: string,
+        onWrite?: DocumentWriteHook,
     ): Promise<DocumentDto> {
         this.#assertVersion(input.version);
         this.#validateTitle(input.title);
@@ -1789,14 +1795,21 @@ export class DocumentsService {
                 }
             }
 
-            return {
-                conflict: false as const,
-                dto: this.#toDocumentDto(
-                    { ...current, ...patch },
-                    notebookName,
-                    isLockedDoc ? { plainBody, locked: false } : undefined,
-                ),
-            };
+            const dto = this.#toDocumentDto(
+                { ...current, ...patch },
+                notebookName,
+                isLockedDoc ? { plainBody, locked: false } : undefined,
+            );
+            if (onWrite) {
+                // Autosave can coalesce snapshots. Preserve the exact pre-edit revision for undo.
+                await tx.insert(documentVersions).values({
+                    id: crypto.randomUUID(), documentId: id, userId,
+                    version: current.currentVersion, title: current.title,
+                    body: current.currentBody, reason: "manual", createdAt: currentTime,
+                }).onConflictDoNothing().run();
+                await onWrite(tx, dto);
+            }
+            return { conflict: false as const, dto };
         });
         if (txResult.conflict) {
             throw await this.#buildConflictError(
@@ -2525,6 +2538,7 @@ export class DocumentsService {
         targetVersion: number,
         version: number,
         sessionToken?: string,
+        onWrite?: DocumentWriteHook,
     ): Promise<DocumentDto> {
         this.#assertVersion(version);
         this.#assertVersion(targetVersion, "目标版本号");
@@ -2665,14 +2679,13 @@ export class DocumentsService {
                 createdAt: patch.updatedAt,
             });
 
-            return {
-                conflict: false as const,
-                dto: this.#toDocumentDto(
-                    { ...existing.doc, ...patch },
-                    existing.notebookName,
-                    isLockedDoc ? { plainBody, locked: false } : undefined,
-                ),
-            };
+            const dto = this.#toDocumentDto(
+                { ...existing.doc, ...patch },
+                existing.notebookName,
+                isLockedDoc ? { plainBody, locked: false } : undefined,
+            );
+            await onWrite?.(tx, dto);
+            return { conflict: false as const, dto };
         });
         if (txResult.conflict) {
             throw await this.#buildConflictError(

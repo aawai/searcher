@@ -1,0 +1,494 @@
+import { useEffect, useState } from "react";
+import { useAiAccess } from "./ai-access.tsx";
+import { memoryTopicKey, type AiMemory, type MemoryScope } from "@shared/ai/spaces.ts";
+import { useSourceEpoch } from "./SourcePicker.tsx";
+import { Button } from "../../components/ui/button.tsx";
+import { Input } from "../../components/ui/input.tsx";
+import { Textarea } from "../../components/ui/textarea.tsx";
+import {
+    AlertDialog,
+    AlertDialogContent,
+    AlertDialogTitle,
+    AlertDialogDescription,
+    AlertDialogCancel,
+    AlertDialogAction,
+    AlertDialogFooter,
+} from "../../components/ui/alert-dialog.tsx";
+import { api, json } from "../../lib/api.ts";
+import { spaceUrl, useSpaceResource } from "./space-resource.ts";
+import "./spaces.css";
+
+const labels = {
+    global: "全局偏好",
+    space: "空间记忆",
+    conversation: "对话决定",
+};
+const status = {
+    expired: "已到期",
+    disabled: "已停用",
+    active: "启用中",
+    unavailable: "来源失效",
+};
+function url(spaceId?: string | null) {
+    return (spaceId ? spaceUrl(spaceId) : "/api/ai") + "/memories";
+}
+function dateInput(time: number | null) {
+    if (!time) return "";
+    const date = new Date(time);
+    return new Date(time - date.getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16);
+}
+function date(time: number) {
+    return new Date(time).toLocaleString();
+}
+interface MemoryProps {
+    spaceId?: string | null;
+    conversationId?: string | null;
+    sourceMessageId?: string | null;
+    initialContent?: string;
+    epoch: number;
+    excludedIds?: string[];
+    onExcludedChange?: (ids: string[]) => void;
+    onOpenConversation?: (id: string, messageId?: string) => void;
+}
+export function MemoryPanel(props: MemoryProps) {
+    return (
+        <ScopedMemoryPanel
+            key={JSON.stringify([
+                props.spaceId,
+                props.conversationId,
+                props.sourceMessageId,
+            ])}
+            {...props}
+        />
+    );
+}
+function ScopedMemoryPanel({
+    spaceId,
+    conversationId,
+    sourceMessageId,
+    initialContent = "",
+    epoch,
+    excludedIds = [],
+    onExcludedChange,
+    onOpenConversation,
+}: MemoryProps) {
+    const can = useAiAccess();
+    const canWrite = can("spaces", "write");
+    const [scope, setScope] = useState<MemoryScope>(
+        conversationId ? "conversation" : spaceId ? "space" : "global",
+    );
+    const [topic, setTopic] = useState("");
+    const [content, setContent] = useState(initialContent);
+    const [expires, setExpires] = useState("");
+    const [editing, setEditing] = useState<{
+        id: string;
+        revision: number;
+    } | null>(null);
+    const [reviewed, setReviewed] = useState<string>();
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const [deleting, setDeleting] = useState<Pick<
+        AiMemory,
+        "id" | "revision" | "spaceId"
+    > | null>(null);
+    const sourceEpoch = useSourceEpoch();
+    const list = useSpaceResource<AiMemory[]>(
+        url(spaceId) +
+            (conversationId
+                ? "?conversationId=" + encodeURIComponent(conversationId)
+                : ""),
+        epoch,
+        String(sourceEpoch),
+    );
+    const { data, refresh } = list;
+    const liveEdit = editing && data?.find((item) => item.id === editing.id);
+    const editConflict = !!liveEdit && liveEdit.revision !== editing?.revision;
+    const preview = !!data && list.key === reviewed;
+    function setPreview(value: boolean) {
+        setReviewed(value ? list.key : undefined);
+    }
+    useEffect(() => {
+        if (!data) return;
+        let next = Infinity;
+        for (const item of data)
+            if (item.status === "active" && item.expiresAt)
+                next = Math.min(next, item.expiresAt);
+        if (!Number.isFinite(next)) return;
+        const timer = window.setTimeout(
+            refresh,
+            Math.min(2147483647, Math.max(0, next - Date.now())),
+        );
+        return () => window.clearTimeout(timer);
+    }, [data, refresh]);
+    useEffect(() => {
+        if (!data || !editing) return;
+        if (!liveEdit || liveEdit.status === "unavailable") {
+            setEditing(null);
+            setTopic("");
+            setContent("");
+            setExpires("");
+            setReviewed(undefined);
+            setError("记忆已被移除或来源已失效，请重新检查。");
+        }
+    }, [data, editing, liveEdit]);
+    const normalized = memoryTopicKey(topic);
+    const matches =
+        data?.filter(
+            (item) =>
+                item.id !== editing?.id &&
+                item.status === "active" &&
+                memoryTopicKey(item.topic) === normalized,
+        ) ?? [];
+    const conflict = matches.find((item) => item.scope === scope);
+    function reset() {
+        setEditing(null);
+        setPreview(false);
+        setContent("");
+        setTopic("");
+        setExpires("");
+    }
+    async function mutate(
+        path: string,
+        method: string,
+        body: object,
+        clear = false,
+    ) {
+        if (busy) return;
+        setBusy(true);
+        setError("");
+        try {
+            await api(path, json(method, body));
+            if (clear) reset();
+            refresh();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "操作失败");
+            setPreview(false);
+            refresh();
+        } finally {
+            setBusy(false);
+        }
+    }
+    function save() {
+        const expiresAt = expires ? new Date(expires).getTime() : null;
+        const root = url(scope === "space" ? spaceId : null);
+        if (editing)
+            return mutate(
+                root + "/" + editing.id,
+                "PATCH",
+                { expectedRevision: editing.revision, content, expiresAt },
+                true,
+            );
+        return mutate(
+            root,
+            "POST",
+            {
+                scope,
+                topic,
+                content,
+                expiresAt,
+                sourceMessageId,
+                conversationId:
+                    scope === "conversation" ? conversationId : null,
+                replace: conflict
+                    ? { id: conflict.id, revision: conflict.revision }
+                    : undefined,
+            },
+            true,
+        );
+    }
+    return (
+        <section className="ask-spaces ask-space-stack" aria-label="记忆与决定">
+            {canWrite && (!editing || (liveEdit && liveEdit.status !== "unavailable")) && (
+                <form
+                    className="ask-space-stack"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!editConflict) setPreview(true);
+                    }}
+                >
+                    <div className="ask-space-actions">
+                        {(["global", "space", "conversation"] as const)
+                            .filter(
+                                (key) =>
+                                    key === "global" ||
+                                    (key === "space" ? spaceId : conversationId),
+                            )
+                            .map((key) => (
+                                <Button
+                                    type="button"
+                                    key={key}
+                                    disabled={!!editing}
+                                    variant={key === scope ? "default" : "ghost"}
+                                    aria-pressed={key === scope}
+                                    onClick={() => {
+                                        setScope(key);
+                                        setPreview(false);
+                                    }}
+                                >
+                                    {labels[key]}
+                                </Button>
+                            ))}
+                    </div>
+                    <label>
+                        主题
+                        <Input
+                            required
+                            disabled={!!editing}
+                            maxLength={120}
+                            value={topic}
+                            onValueChange={(value) => {
+                                setTopic(value);
+                                setPreview(false);
+                            }}
+                            placeholder="例如：饮食偏好"
+                        />
+                    </label>
+                    <label>
+                        内容
+                        <Textarea
+                            required
+                            maxLength={4000}
+                            rows={3}
+                            value={content}
+                            onValueChange={(value) => {
+                                setContent(value);
+                                setPreview(false);
+                            }}
+                        />
+                    </label>
+                    <label>
+                        有效期（可选）
+                        <Input
+                            type="datetime-local"
+                            value={expires}
+                            onValueChange={(value) => {
+                                setExpires(value);
+                                setPreview(false);
+                            }}
+                        />
+                    </label>
+                    {preview && data && (
+                        <div className="ask-space-stack">
+                            <strong>
+                                {labels[scope]} ·{" "}
+                                {expires
+                                    ? date(new Date(expires).getTime())
+                                    : "长期有效"}
+                            </strong>
+                            <p>{content}</p>
+                            <small>
+                                {editing
+                                    ? "用户纠正，保留原来源"
+                                    : sourceMessageId
+                                      ? "来源消息：" + sourceMessageId
+                                      : "手动添加"}
+                                {scope === "global" ? " · 适用于所有普通对话" : ""}
+                            </small>
+                            {matches.map((match) => (
+                                <div key={match.id}>
+                                    <strong>
+                                        {match.scope === scope
+                                            ? "替换旧记忆"
+                                            : "其他范围保留"}{" "}
+                                        · {labels[match.scope]}
+                                    </strong>
+                                    <p>{match.content}</p>
+                                    <small>
+                                        {date(match.confirmedAt)} ·{" "}
+                                        {match.sourceMessageId ?? "手动添加"}
+                                    </small>
+                                </div>
+                            ))}
+                            {conflict && editing ? (
+                                <p role="alert">
+                                    此范围已有启用中的同主题记忆，请先停用旧记忆。
+                                </p>
+                            ) : (
+                                <Button
+                                    type="button"
+                                    variant="default"
+                                    disabled={busy}
+                                    data-ask-action="confirm-memory"
+                                    onClick={save}
+                                >
+                                    {conflict
+                                        ? "替换旧记忆"
+                                        : matches.length
+                                          ? "在不同范围并存"
+                                          : "确认保存"}
+                                </Button>
+                            )}
+                        </div>
+                    )}
+                    <div className="ask-space-actions">
+                        {editConflict && (
+                            <p role="alert">记忆已更新，请放弃草稿后重新核对。</p>
+                        )}
+                        {!preview && (
+                            <Button
+                                type="submit"
+                                disabled={
+                                    busy || editConflict || !data || !normalized || !content.trim()
+                                }
+                            >
+                                {editing ? "预览纠正" : "记住这条"}
+                            </Button>
+                        )}
+                        {(editing || preview) && (
+                            <Button type="button" onClick={reset}>
+                                放弃
+                            </Button>
+                        )}
+                    </div>
+                </form>
+            )}
+            {error && <p role="alert">{error}</p>}
+            {list.loading && <small>加载中…</small>}
+            {list.error && (
+                <Button onClick={refresh}>{list.error}，重试</Button>
+            )}
+            {!canWrite && data?.length === 0 && <small>暂无记忆</small>}
+            {data?.map((item) => (
+                <article className="ask-space-item" key={item.id}>
+                    <strong>{item.topic}</strong>
+                    <small>
+                        {labels[item.scope]} · {status[item.status]} ·{" "}
+                        {item.expiresAt
+                            ? date(item.expiresAt) + " 到期"
+                            : "长期有效"}
+                    </small>
+                    <p>{item.content}</p>
+                    <small>
+                        {date(item.confirmedAt)} 确认 ·{" "}
+                        {item.lastUsedAt
+                            ? "最近使用 " + date(item.lastUsedAt)
+                            : "尚未使用"}
+                    </small>
+                    {item.sourceConversationId &&
+                    item.sourceMessageId &&
+                    onOpenConversation ? (
+                        <Button
+                            variant="link"
+                            onClick={() =>
+                                onOpenConversation(
+                                    item.sourceConversationId!,
+                                    item.sourceMessageId!,
+                                )
+                            }
+                        >
+                            查看来源消息
+                        </Button>
+                    ) : (
+                        <small>
+                            {item.status === "unavailable"
+                                ? "请重新核对来源"
+                                : item.sourceMessageId
+                                  ? "来源消息：" + item.sourceMessageId
+                                  : "手动添加"}
+                        </small>
+                    )}
+                    <div className="ask-space-actions">
+                        {item.status === "active" && onExcludedChange && (
+                            <Button
+                                onClick={() =>
+                                    onExcludedChange(
+                                        excludedIds.includes(item.id)
+                                            ? excludedIds.filter(
+                                                  (id) => id !== item.id,
+                                              )
+                                            : [...excludedIds, item.id],
+                                    )
+                                }
+                            >
+                                {excludedIds.includes(item.id)
+                                    ? "恢复本次使用"
+                                    : "本次不用"}
+                            </Button>
+                        )}
+                        {canWrite && item.status !== "unavailable" && (
+                            <Button
+                                disabled={busy}
+                                onClick={() => {
+                                    setScope(item.scope);
+                                    setEditing({
+                                        id: item.id,
+                                        revision: item.revision,
+                                    });
+                                    setPreview(false);
+                                    setTopic(item.topic);
+                                    setContent(item.content);
+                                    setExpires(dateInput(item.expiresAt));
+                                }}
+                            >
+                                纠正
+                            </Button>
+                        )}
+                        {canWrite && item.status !== "unavailable" && (
+                            <Button
+                                disabled={busy}
+                                onClick={() =>
+                                    mutate(
+                                        url(item.spaceId) + "/" + item.id,
+                                        "PATCH",
+                                        {
+                                            expectedRevision: item.revision,
+                                            enabled: !item.enabled,
+                                        },
+                                    )
+                                }
+                            >
+                                {item.enabled ? "停用" : "启用"}
+                            </Button>
+                        )}
+                        <Button
+                            disabled={busy}
+                            variant="ghost-danger"
+                            onClick={() =>
+                                setDeleting({
+                                    id: item.id,
+                                    spaceId: item.spaceId,
+                                    revision: item.revision,
+                                })
+                            }
+                        >
+                            删除
+                        </Button>
+                    </div>
+                </article>
+            ))}
+            <AlertDialog
+                open={!!deleting}
+                onOpenChange={(open) => {
+                    if (!open) setDeleting(null);
+                }}
+            >
+                <AlertDialogContent>
+                    <AlertDialogTitle>删除记忆？</AlertDialogTitle>
+                    <AlertDialogDescription>
+                        删除后不再用于后续对话，已发送的内容不会改变。
+                    </AlertDialogDescription>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>取消</AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={() => {
+                                if (deleting)
+                                    void mutate(
+                                        url(deleting.spaceId) +
+                                            "/" +
+                                            deleting.id,
+                                        "DELETE",
+                                        { expectedRevision: deleting.revision },
+                                        editing?.id === deleting.id,
+                                    );
+                            }}
+                        >
+                            删除
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        </section>
+    );
+}

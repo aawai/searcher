@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { DatabaseSync } from "node:sqlite";
 import { bufferToHex } from "@internal/tool/encoding.ts";
 import { CryptoVault } from "@internal/crypto/vault.ts";
 import { avatarDisplayUrl } from "@shared/avatar.ts";
@@ -6,7 +8,7 @@ import {
     type RegistrationInitialPreferences,
     type UserDto,
 } from "@shared/contracts.ts";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import type { DatabaseStore } from "../../db/database.ts";
 import { preferences, sessions, userAvatars, users } from "../../db/schema.ts";
 import type { SystemSettingsDto } from "../system/types.ts";
@@ -19,6 +21,22 @@ export const SESSION_MAX_AGE_SECONDS = SESSION_NORMAL_MAX_AGE_SECONDS;
 export const SESSION_ACTIVITY_THROTTLE_MS = 60_000;
 export const SESSION_CACHE_TTL_MS = 10_000;
 export const SESSION_CACHE_MAX_ENTRIES = 2_048;
+
+// Only request admission inherits a session. Background workers may serve many users.
+const requestSession = new AsyncLocalStorage<{ tokenHash: string; now: () => number }>();
+
+export function requestSessionValid(db: DatabaseSync, userId: string) {
+    const session = requestSession.getStore();
+    return !session || !!db.prepare(
+        `select 1 from sessions s join users u on u.id=s.user_id
+         where s.token_hash=? and s.user_id=? and s.expires_at>?
+         and s.auth_version=u.auth_version and u.disabled=0 and u.soft_deleted_at is null`,
+    ).get(session.tokenHash, userId, session.now());
+}
+
+export function outsideRequestSession<T>(run: () => T) {
+    return requestSession.exit(run);
+}
 
 interface CachedSessionEntry {
     user: UserDto;
@@ -44,6 +62,12 @@ export class AuthService {
     readonly #userSessionHashes = new Map<string, Set<string>>();
     readonly #pendingActivityUpdates = new Set<Promise<void>>();
     #cacheEpoch = 0;
+    readonly #streams = new Set<{
+        userId: string;
+        tokenHash: string;
+        close: () => void;
+        recheck: () => void;
+    }>();
 
     constructor(options: AuthServiceOptions) {
         this.#store = options.store;
@@ -199,12 +223,98 @@ export class AuthService {
         return inserted ? { token, tokenHash, expiresAt, maxAgeSeconds } : null;
     }
 
+    // Stream lifetime is independent of the bounded, short-lived login cache.
+    async sessionStream(
+        userId: string,
+        token: string,
+        signal: AbortSignal,
+        body: ReadableStream<Uint8Array>,
+    ): Promise<ReadableStream<Uint8Array>> {
+        const tokenHash = await this.hashToken(token);
+        const reader = body.getReader();
+        let sink: ReadableStreamDefaultController<Uint8Array>;
+        let timer: ReturnType<typeof setTimeout>;
+        let scheduledExpiry: number | undefined;
+        let closed = false;
+        const cleanup = () => {
+            closed = true;
+            clearTimeout(timer);
+            signal.removeEventListener("abort", close);
+            this.#streams.delete(watch);
+        };
+        const close = () => {
+            if (closed) return;
+            cleanup();
+            sink.close();
+            void reader.cancel().catch(() => {});
+        };
+        const valid = async () => {
+            const [row] = await this.#store.read((db) =>
+                db.select({ expiresAt: sessions.expiresAt })
+                    .from(sessions)
+                    .innerJoin(users, eq(users.id, sessions.userId))
+                    .where(and(
+                        eq(sessions.tokenHash, tokenHash),
+                        eq(sessions.userId, userId),
+                        eq(sessions.authVersion, users.authVersion),
+                        eq(users.disabled, false),
+                        isNull(users.softDeletedAt),
+                    )).limit(1).all(),
+            );
+            if (closed) return false;
+            const now = this.#now();
+            if (!row || row.expiresAt <= now) {
+                close();
+                return false;
+            }
+            if (scheduledExpiry === row.expiresAt) return true;
+            scheduledExpiry = row.expiresAt;
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                scheduledExpiry = undefined;
+                recheck();
+            }, Math.min(row.expiresAt - now, 2147483647));
+            timer.unref();
+            return true;
+        };
+        const recheck = () => { void valid().catch(close); };
+        const watch = { userId, tokenHash, close, recheck };
+        return new ReadableStream<Uint8Array>({
+            start: (controller) => {
+                sink = controller;
+                if (signal.aborted) return close();
+                this.#streams.add(watch);
+                signal.addEventListener("abort", close, { once: true });
+                recheck();
+            },
+            async pull() {
+                try {
+                    const item = await reader.read();
+                    if (closed) return;
+                    if (item.done) close();
+                    else if (await valid() && !closed) sink.enqueue(item.value);
+                } catch {
+                    close();
+                }
+            },
+            cancel(reason) {
+                cleanup();
+                return reader.cancel(reason);
+            },
+            // Never buffer an authorized frame across credential revocation.
+        }, { highWaterMark: 0 });
+    }
+
     invalidateSessionCache(tokenHash: string): void {
+        for (const stream of this.#streams)
+            if (stream.tokenHash === tokenHash) stream.close();
         this.#cacheEpoch += 1;
         this.#deleteCachedSession(tokenHash);
     }
 
     invalidateUserSessionsCache(userId: string): void {
+        for (const stream of this.#streams)
+            if (stream.userId === userId) stream.recheck();
         this.#cacheEpoch += 1;
         const hashes = this.#userSessionHashes.get(userId);
         if (!hashes) return;
@@ -215,6 +325,7 @@ export class AuthService {
     }
 
     clearSessionCache(): void {
+        for (const stream of this.#streams) stream.recheck();
         this.#cacheEpoch += 1;
         this.#sessionCache.clear();
         this.#userSessionHashes.clear();
@@ -243,6 +354,9 @@ export class AuthService {
     }
 
     #evictOtherUserSessions(userId: string, keepTokenHash: string): void {
+        for (const stream of this.#streams)
+            if (stream.userId === userId && stream.tokenHash !== keepTokenHash)
+                stream.close();
         this.#cacheEpoch += 1;
         const hashes = this.#userSessionHashes.get(userId);
         if (!hashes) return;
@@ -319,11 +433,28 @@ export class AuthService {
         this.#pendingActivityUpdates.add(task);
     }
 
+    async authenticateRequest(token: string) {
+        const tokenHash = await this.hashToken(token);
+        const user = await this.#authenticateHash(tokenHash, { updateActivity: true });
+        if (!user) return null;
+        return {
+            user,
+            run: (next: () => Promise<void>) =>
+                requestSession.run({ tokenHash, now: this.#now }, next),
+        };
+    }
+
     async authenticateSessionToken(
         token: string,
         options: { updateActivity?: boolean } = {},
     ): Promise<UserDto | null> {
-        const tokenHash = await this.hashToken(token);
+        return this.#authenticateHash(await this.hashToken(token), options);
+    }
+
+    async #authenticateHash(
+        tokenHash: string,
+        options: { updateActivity?: boolean },
+    ): Promise<UserDto | null> {
         const currentTime = this.#now();
         const cached = this.#getCachedSession(tokenHash, currentTime);
         if (cached) {

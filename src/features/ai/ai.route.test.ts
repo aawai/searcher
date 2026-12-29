@@ -1,4 +1,5 @@
-import { test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { aiWriteGate } from "./rollout.ts";
 import { startHttpServer } from "@internal/fs/runtime.ts";
 import { assertEquals } from "@std/assert";
 import { join } from "node:path";
@@ -24,6 +25,11 @@ import {
 } from "../../testing/helpers.ts";
 import { WebAppIconService } from "../webapp-icons/service.ts";
 import { registerAiRoutes } from "./ai.route.ts";
+import { registerTaskRoutes } from "./task.route.ts";
+import { registerCapabilityRoutes } from "./capability.route.ts";
+import { registerSpaceRoutes } from "./space.route.ts";
+import { registerSourceRoutes } from "./source.route.ts";
+import { registerImageStudioRoutes } from "./image-studio.route.ts";
 import { AiService } from "./service.ts";
 import {
     ADMIN_USER,
@@ -68,12 +74,17 @@ function buildRouteApp(
         aiBlobs,
     };
     registerAiRoutes(routes, deps, service);
+    registerTaskRoutes(routes, deps, service);
+    registerCapabilityRoutes(routes, deps, service);
+    registerSpaceRoutes(routes, deps, service);
+    registerSourceRoutes(routes, deps, service);
+    registerImageStudioRoutes(routes, deps, service);
     const mockAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
         if (!currentUser) return c.fail(401, "未登录或登录已失效");
         c.set("user", currentUser);
         await next();
     };
-    routes.mount(app, [mockAuth]);
+    routes.mount(app, [mockAuth, aiWriteGate]);
     return { app, service };
 }
 
@@ -88,7 +99,7 @@ function withRouteApp<T>(
     icons?: WebAppIconService,
 ): Promise<T> {
     return withAiTestStore((store) =>
-        fn({ ...buildRouteApp(store, currentUser, mockFetch, icons), store })
+        fn({ ...buildRouteApp(store, currentUser, mockFetch, icons), store }),
     );
 }
 
@@ -139,7 +150,10 @@ test("AI Route: HTTP POST /api/ai/providers creates provider & /models endpoint 
             >(await app.request("/api/ai/models"));
             assertEquals(
                 models.map((m) => [m.modelId, m.isDefault]),
-                [["model-route-1", true], ["model-route-2", false]],
+                [
+                    ["model-route-1", true],
+                    ["model-route-2", false],
+                ],
             );
         },
     );
@@ -165,20 +179,18 @@ test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without leaking
             });
             assertEquals(chatRes.status, 200);
             assertEquals(
-                chatRes.headers.get("Content-Type")?.includes(
-                    "text/event-stream",
-                ),
+                chatRes.headers
+                    .get("Content-Type")
+                    ?.includes("text/event-stream"),
                 true,
             );
 
             const text = await chatRes.text();
             const events = parseSseEvents(text);
-            assertEquals(events.map((e) => e.event), [
-                "meta",
-                "token",
-                "token",
-                "done",
-            ]);
+            assertEquals(
+                events.map((e) => e.event),
+                ["meta", "token", "token", "done"],
+            );
             const meta = events[0].data as {
                 conversationId: string;
                 messageId: string;
@@ -193,9 +205,10 @@ test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without leaking
                 ["string", "string", "sse-model"],
             );
             assertEquals(
-                events.filter((e) => e.event === "token").map((e) =>
-                    e.data as string
-                ).join(""),
+                events
+                    .filter((e) => e.event === "token")
+                    .map((e) => e.data as string)
+                    .join(""),
                 "Streaming response!",
             );
             const donePayload = events[3].data as {
@@ -225,9 +238,11 @@ test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without leaking
             assertEquals(text.includes("sk-user-secret-99999"), false);
 
             const conv = await expectOk<{
-                messages: Array<
-                    { id: string; status: string; content: string }
-                >;
+                messages: Array<{
+                    id: string;
+                    status: string;
+                    content: string;
+                }>;
             }>(
                 await app.request(
                     `/api/ai/conversations/${meta.conversationId}`,
@@ -284,7 +299,10 @@ test("AI Route: HTTP POST /api/ai/chat/stream emits meta, token, and error event
 
         const text = await chatRes.text();
         const events = parseSseEvents(text);
-        assertEquals(events.map((e) => e.event), ["meta", "token", "error"]);
+        assertEquals(
+            events.map((e) => e.event),
+            ["meta", "token", "error"],
+        );
         const meta = events[0].data as {
             conversationId: string;
             messageId: string;
@@ -303,7 +321,11 @@ test("AI Route: HTTP POST /api/ai/chat/stream emits meta, token, and error event
         const asst = conv.messages.find((m) => m.id === meta.messageId);
         assertEquals(
             [asst?.status, asst?.content],
-            ["failed", "Partial stream token "],
+            ["interrupted", "Partial stream token "],
+        );
+        assertEquals(
+            (await service.tasks.recent(TEST_USER.id))[0].status,
+            "unknown",
         );
     });
 });
@@ -325,7 +347,9 @@ test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provider g
         releasePull?.();
         try {
             streamController?.close();
-        } catch { /* closed */ }
+        } catch {
+            /* closed */
+        }
     };
 
     const mockFetch = createOpenAIMockFetch({
@@ -336,11 +360,15 @@ test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provider g
                 providerAborted = true;
                 abortObserved.resolve();
             } else {
-                providerSignal?.addEventListener("abort", () => {
-                    providerAborted = true;
-                    abortObserved.resolve();
-                    markStopped();
-                }, { once: true });
+                providerSignal?.addEventListener(
+                    "abort",
+                    () => {
+                        providerAborted = true;
+                        abortObserved.resolve();
+                        markStopped();
+                    },
+                    { once: true },
+                );
             }
             return new Response(
                 new ReadableStream<Uint8Array>({
@@ -369,28 +397,25 @@ test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provider g
         const provider = await createTestProvider(service, "user-1", {
             apiKey: "sk-tcp-disconnect-secret",
         });
-        const server = await startHttpServer(
-            (request) => app.fetch(request),
-            { hostname: "127.0.0.1", port: 0 },
-        );
+        const server = await startHttpServer((request) => app.fetch(request), {
+            hostname: "127.0.0.1",
+            port: 0,
+        });
         const clientAbort = new AbortController();
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
         try {
             const response = await withDeadline(
-                fetch(
-                    `http://127.0.0.1:${server.port}/api/ai/chat/stream`,
-                    {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            providerId: provider.id,
-                            modelId: "tcp-disconnect-model",
-                            message: "Disconnect after the first token",
-                        }),
-                        signal: clientAbort.signal,
-                    },
-                ),
+                fetch(`http://127.0.0.1:${server.port}/api/ai/chat/stream`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        providerId: provider.id,
+                        modelId: "tcp-disconnect-model",
+                        message: "Disconnect after the first token",
+                    }),
+                    signal: clientAbort.signal,
+                }),
                 "AI chat HTTP response",
                 5_000,
             );
@@ -425,31 +450,36 @@ test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provider g
                 "provider stream termination",
                 5_000,
             );
-            assertEquals([
-                receivedToken,
-                providerSignal?.aborted,
-                providerAborted,
-                providerStreamStopped,
-            ], [true, true, true, true]);
+            assertEquals(
+                [
+                    receivedToken,
+                    providerSignal?.aborted,
+                    providerAborted,
+                    providerStreamStopped,
+                ],
+                [true, true, true, true],
+            );
 
-            const meta = parseSseEvents(receivedText).find((e) =>
-                e.event === "meta"
+            const meta = parseSseEvents(receivedText).find(
+                (e) => e.event === "meta",
             )?.data as { conversationId: string; messageId: string };
             await withDeadline(
                 (async () => {
                     const deadline = Date.now() + 3000;
                     while (true) {
                         const conv = await expectOk<{
-                            messages: Array<
-                                { id: string; status: string; content: string }
-                            >;
+                            messages: Array<{
+                                id: string;
+                                status: string;
+                                content: string;
+                            }>;
                         }>(
                             await app.request(
                                 `/api/ai/conversations/${meta.conversationId}`,
                             ),
                         );
-                        const msg = conv.messages.find((m) =>
-                            m.id === meta.messageId
+                        const msg = conv.messages.find(
+                            (m) => m.id === meta.messageId,
                         );
                         if (msg?.status === "interrupted") {
                             assertEquals(msg.content, "first TCP delta");
@@ -471,11 +501,15 @@ test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provider g
             releasePull?.();
             try {
                 streamController?.close();
-            } catch { /* closed */ }
+            } catch {
+                /* closed */
+            }
             if (reader) {
                 try {
                     await reader.cancel();
-                } catch { /* errored */ }
+                } catch {
+                    /* errored */
+                }
             }
             await server.shutdown();
         }
@@ -507,18 +541,21 @@ test("AI Route: HTTP POST /api/ai/conversations/:id/restore restores deleted con
             const convId = list1[0].id;
 
             assertEquals(
-                (await reqJson(
-                    app,
-                    "DELETE",
-                    `/api/ai/conversations/${convId}`,
-                ))
-                    .status,
+                (
+                    await reqJson(
+                        app,
+                        "DELETE",
+                        `/api/ai/conversations/${convId}`,
+                    )
+                ).status,
                 200,
             );
             assertEquals(
-                (await expectOk<unknown[]>(
-                    await app.request("/api/ai/conversations"),
-                )).length,
+                (
+                    await expectOk<unknown[]>(
+                        await app.request("/api/ai/conversations"),
+                    )
+                ).length,
                 0,
             );
 
@@ -531,9 +568,11 @@ test("AI Route: HTTP POST /api/ai/conversations/:id/restore restores deleted con
             );
             assertEquals([restored.id, restored.deletedAt], [convId, null]);
             assertEquals(
-                (await expectOk<Array<{ id: string }>>(
-                    await app.request("/api/ai/conversations"),
-                )).map((c) => c.id),
+                (
+                    await expectOk<Array<{ id: string }>>(
+                        await app.request("/api/ai/conversations"),
+                    )
+                ).map((c) => c.id),
                 [convId],
             );
         },
@@ -542,7 +581,7 @@ test("AI Route: HTTP POST /api/ai/conversations/:id/restore restores deleted con
 
 test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporary conversation, messages and blobs (private, no-cache + ETag/304)", async () => {
     const mockFetch = createOpenAIMockFetch({
-        models: ["model-vision-temp"],
+        models: [{ id: "model-vision-temp", supports_vision: true }],
         chatText: "temp",
     });
     await withRouteApp(
@@ -555,41 +594,51 @@ test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporar
                 modelId: "model-vision-temp",
                 message: "Temporary chat with image",
                 historyEnabled: false,
-                attachments: [{
-                    id: "blob-temp-1",
-                    name: "pixel.png",
-                    type: "image",
-                    mimeType: "image/png",
-                    data: PNG_1X1_DATA_URL,
-                }],
+                attachments: [
+                    {
+                        id: "blob-temp-1",
+                        name: "pixel.png",
+                        type: "image",
+                        mimeType: "image/png",
+                        data: PNG_1X1_DATA_URL,
+                    },
+                ],
             });
             assertEquals(chatRes.status, 200);
-            const convId = (parseSseEvents(await chatRes.text())[0].data as {
-                conversationId: string;
-            }).conversationId;
+            const convId = (
+                parseSseEvents(await chatRes.text())[0].data as {
+                    conversationId: string;
+                }
+            ).conversationId;
 
             assertEquals(
                 (await app.request(`/api/ai/conversations/${convId}`)).status,
                 200,
             );
             const [storedBlob] = await store.run((db) =>
-                db.select().from(aiBlobs).where(
-                    eq(aiBlobs.conversationId, convId),
-                ).all()
+                db
+                    .select()
+                    .from(aiBlobs)
+                    .where(eq(aiBlobs.conversationId, convId))
+                    .all(),
             );
             assertEquals(Boolean(storedBlob), true);
 
             const blobRes = await app.request(`/api/ai/blobs/${storedBlob.id}`);
             const blobEtag = blobRes.headers.get("etag");
-            assertEquals([
-                blobRes.status,
-                blobRes.headers.get("content-type"),
-                blobRes.headers.get("cache-control"),
-                Boolean(
-                    blobEtag && blobEtag.startsWith('"') &&
+            assertEquals(
+                [
+                    blobRes.status,
+                    blobRes.headers.get("content-type"),
+                    blobRes.headers.get("cache-control"),
+                    Boolean(
+                        blobEtag &&
+                        blobEtag.startsWith('"') &&
                         blobEtag.endsWith('"'),
-                ),
-            ], [200, "image/png", "private, no-cache", true]);
+                    ),
+                ],
+                [200, "image/png", "private, no-cache", true],
+            );
             await blobRes.arrayBuffer();
 
             const notModified = await app.request(
@@ -604,32 +653,56 @@ test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporar
             assertEquals(notModified.headers.get("etag"), blobEtag);
             assertEquals((await notModified.arrayBuffer()).byteLength, 0);
 
+            for (const headers of [undefined, { "if-none-match": blobEtag! }]) {
+                const denied = await buildRouteApp(
+                    store,
+                    ADMIN_USER,
+                    mockFetch,
+                ).app.request(`/api/ai/blobs/${storedBlob.id}`, { headers });
+                assertEquals(
+                    [denied.status, denied.headers.get("etag")],
+                    [404, null],
+                );
+            }
             assertEquals(
-                (await buildRouteApp(store, SECOND_USER, mockFetch).app.request(
-                    `/api/ai/blobs/${storedBlob.id}`,
-                    { headers: { "if-none-match": blobEtag! } },
-                )).status,
+                (
+                    await buildRouteApp(
+                        store,
+                        SECOND_USER,
+                        mockFetch,
+                    ).app.request(`/api/ai/blobs/${storedBlob.id}`, {
+                        headers: { "if-none-match": blobEtag! },
+                    })
+                ).status,
                 404,
             );
             assertEquals(
-                (await buildRouteApp(store, SECOND_USER, mockFetch).app.request(
-                    `/api/ai/blobs/${storedBlob.id}`,
-                )).status,
+                (
+                    await buildRouteApp(
+                        store,
+                        SECOND_USER,
+                        mockFetch,
+                    ).app.request(`/api/ai/blobs/${storedBlob.id}`)
+                ).status,
                 404,
             );
             assertEquals(
-                (await buildRouteApp(store, null, mockFetch).app.request(
-                    `/api/ai/blobs/${storedBlob.id}`,
-                )).status,
+                (
+                    await buildRouteApp(store, null, mockFetch).app.request(
+                        `/api/ai/blobs/${storedBlob.id}`,
+                    )
+                ).status,
                 401,
             );
 
             assertEquals(
-                (await reqJson(
-                    app,
-                    "DELETE",
-                    `/api/ai/conversations/${convId}/temporary`,
-                )).status,
+                (
+                    await reqJson(
+                        app,
+                        "DELETE",
+                        `/api/ai/conversations/${convId}/temporary`,
+                    )
+                ).status,
                 200,
             );
             assertEquals(
@@ -641,17 +714,23 @@ test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporar
                 404,
             );
             assertEquals(
-                (await app.request(`/api/ai/blobs/${storedBlob.id}`, {
-                    headers: { "if-none-match": blobEtag! },
-                })).status,
+                (
+                    await app.request(`/api/ai/blobs/${storedBlob.id}`, {
+                        headers: { "if-none-match": blobEtag! },
+                    })
+                ).status,
                 404,
             );
             assertEquals(
-                (await store.run((db) =>
-                    db.select().from(aiBlobs).where(
-                        eq(aiBlobs.id, storedBlob.id),
-                    ).all()
-                )).length,
+                (
+                    await store.run((db) =>
+                        db
+                            .select()
+                            .from(aiBlobs)
+                            .where(eq(aiBlobs.id, storedBlob.id))
+                            .all(),
+                    )
+                ).length,
                 0,
             );
         },
@@ -661,16 +740,13 @@ test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporar
 test("AI Route: chat/stream strips persisted image data from parts_json while sending image to LLM and serving blob", async () => {
     const capturedBodies: Array<Record<string, unknown>> = [];
     const mockFetch = createOpenAIMockFetch({
-        models: ["model-vision-strip"],
+        models: [{ id: "model-vision-strip", supports_vision: true }],
         onChat: ({ body }) => {
             capturedBodies.push(body);
-            return new Response(
-                `${sseContent("vision ok")}${SSE_DONE}`,
-                {
-                    status: 200,
-                    headers: { "Content-Type": "text/event-stream" },
-                },
-            );
+            return new Response(`${sseContent("vision ok")}${SSE_DONE}`, {
+                status: 200,
+                headers: { "Content-Type": "text/event-stream" },
+            });
         },
     });
     await withRouteApp(
@@ -704,30 +780,38 @@ test("AI Route: chat/stream strips persisted image data from parts_json while se
             const meta = parseSseEvents(await res.text())[0].data as {
                 conversationId: string;
                 userMessageId: string;
+                assistantMessageId: string;
             };
 
             const [storedBlob] = await store.run((db) =>
-                db.select().from(aiBlobs).where(
-                    eq(aiBlobs.conversationId, meta.conversationId),
-                ).limit(1).all()
+                db
+                    .select()
+                    .from(aiBlobs)
+                    .where(eq(aiBlobs.conversationId, meta.conversationId))
+                    .limit(1)
+                    .all(),
             );
             assertEquals(Boolean(storedBlob), true);
 
             const [userMsg] = await store.run((db) =>
-                db.select().from(aiMessages).where(
-                    eq(aiMessages.id, meta.userMessageId),
-                ).limit(1).all()
+                db
+                    .select()
+                    .from(aiMessages)
+                    .where(eq(aiMessages.id, meta.userMessageId))
+                    .limit(1)
+                    .all(),
             );
             const parts = JSON.parse(userMsg.partsJson!) as Array<
                 Record<string, unknown>
             >;
-            const imagePart = parts.find((p) =>
-                p.type === "attachment" &&
-                typeof p.mimeType === "string" &&
-                p.mimeType.startsWith("image/")
+            const imagePart = parts.find(
+                (p) =>
+                    p.type === "attachment" &&
+                    typeof p.mimeType === "string" &&
+                    p.mimeType.startsWith("image/"),
             )!;
-            const textPart = parts.find((p) =>
-                p.type === "attachment" && p.mimeType === "text/plain"
+            const textPart = parts.find(
+                (p) => p.type === "attachment" && p.mimeType === "text/plain",
             )!;
 
             assertEquals("data" in imagePart, false);
@@ -747,16 +831,17 @@ test("AI Route: chat/stream strips persisted image data from parts_json while se
                 role: string;
                 content: unknown;
             }>;
-            const firstUserContent = firstTurnMessages.find((m) =>
-                m.role === "user"
+            const firstUserContent = firstTurnMessages.find(
+                (m) => m.role === "user",
             )?.content as Array<{
                 type: string;
                 image_url?: { url: string };
             }>;
             assertEquals(
-                firstUserContent.some((b) =>
-                    b.type === "image_url" &&
-                    b.image_url?.url === PNG_1X1_DATA_URL
+                firstUserContent.some(
+                    (b) =>
+                        b.type === "image_url" &&
+                        b.image_url?.url === PNG_1X1_DATA_URL,
                 ),
                 true,
             );
@@ -771,6 +856,9 @@ test("AI Route: chat/stream strips persisted image data from parts_json while se
             // Second turn replays historical image payload from ai_blobs.
             const followUp = await reqJson(app, "POST", "/api/ai/chat/stream", {
                 conversationId: meta.conversationId,
+                expectedRevision: 0,
+                expectedBranchRevision: 1,
+                expectedActiveLeafMessageId: meta.assistantMessageId,
                 providerId: provider.id,
                 modelId: "model-vision-strip",
                 message: "Follow-up question",
@@ -783,16 +871,17 @@ test("AI Route: chat/stream strips persisted image data from parts_json while se
                 role: string;
                 content: unknown;
             }>;
-            const replayedUserContent = secondTurnMessages.find((m) =>
-                m.role === "user"
+            const replayedUserContent = secondTurnMessages.find(
+                (m) => m.role === "user",
             )?.content as Array<{
                 type: string;
                 image_url?: { url: string };
             }>;
             assertEquals(
-                replayedUserContent.some((b) =>
-                    b.type === "image_url" &&
-                    b.image_url?.url === PNG_1X1_DATA_URL
+                replayedUserContent.some(
+                    (b) =>
+                        b.type === "image_url" &&
+                        b.image_url?.url === PNG_1X1_DATA_URL,
                 ),
                 true,
             );
@@ -811,16 +900,13 @@ test("AI Route: disk-backed blobs stream with zero atob(), skip disk read on 304
         };
         const capturedBodies: Array<Record<string, unknown>> = [];
         const mockFetch = createOpenAIMockFetch({
-            models: ["model-vision-disk"],
+            models: [{ id: "model-vision-disk", supports_vision: true }],
             onChat: ({ body }) => {
                 capturedBodies.push(body);
-                return new Response(
-                    `${sseContent("disk ok")}${SSE_DONE}`,
-                    {
-                        status: 200,
-                        headers: { "Content-Type": "text/event-stream" },
-                    },
-                );
+                return new Response(`${sseContent("disk ok")}${SSE_DONE}`, {
+                    status: 200,
+                    headers: { "Content-Type": "text/event-stream" },
+                });
             },
         });
 
@@ -838,33 +924,37 @@ test("AI Route: disk-backed blobs stream with zero atob(), skip disk read on 304
                 modelId: "model-vision-disk",
                 message: "Disk temp image",
                 historyEnabled: false,
-                attachments: [{
-                    id: "disk-img-1",
-                    name: "pixel.png",
-                    type: "image",
-                    mimeType: "image/png",
-                    data: PNG_1X1_DATA_URL,
-                }],
+                attachments: [
+                    {
+                        id: "disk-img-1",
+                        name: "pixel.png",
+                        type: "image",
+                        mimeType: "image/png",
+                        data: PNG_1X1_DATA_URL,
+                    },
+                ],
             });
             assertEquals(chatRes.status, 200);
-            const convId = (parseSseEvents(await chatRes.text())[0].data as {
-                conversationId: string;
-            }).conversationId;
+            const convId = (
+                parseSseEvents(await chatRes.text())[0].data as {
+                    conversationId: string;
+                }
+            ).conversationId;
 
             const [storedBlob] = await store.read((db) =>
-                db.select().from(aiBlobs).where(
-                    eq(aiBlobs.conversationId, convId),
-                ).limit(1).all()
+                db
+                    .select()
+                    .from(aiBlobs)
+                    .where(eq(aiBlobs.conversationId, convId))
+                    .limit(1)
+                    .all(),
             );
             const expectedSha = await computeSha256Hex(PNG_1X1_BYTES);
             assertEquals(storedBlob.data, null);
             assertEquals(storedBlob.storageRef, `fs:${storedBlob.id}.bin`);
             assertEquals(storedBlob.sha256, expectedSha);
             assertEquals(storedBlob.size, PNG_1X1_BYTES.byteLength);
-            assertEquals(
-                await blobStore.listFiles(),
-                [`${storedBlob.id}.bin`],
-            );
+            assertEquals(await blobStore.listFiles(), [`${storedBlob.id}.bin`]);
 
             // GET /api/ai/blobs/:id streams raw bytes with zero atob() calls.
             const origAtob = globalThis.atob;
@@ -908,11 +998,13 @@ test("AI Route: disk-backed blobs stream with zero atob(), skip disk read on 304
 
             // Deleting temporary conversation removes disk blob file (zero orphans).
             assertEquals(
-                (await reqJson(
-                    app,
-                    "DELETE",
-                    `/api/ai/conversations/${convId}/temporary`,
-                )).status,
+                (
+                    await reqJson(
+                        app,
+                        "DELETE",
+                        `/api/ai/conversations/${convId}/temporary`,
+                    )
+                ).status,
                 200,
             );
             assertEquals(await blobStore.listFiles(), []);
@@ -922,43 +1014,54 @@ test("AI Route: disk-backed blobs stream with zero atob(), skip disk read on 304
             const legacyMsgId = "legacy-msg-1";
             const legacyBlobId = "legacy-blob-1";
             await store.run(async (db) => {
-                await db.insert(aiConversations).values({
-                    id: legacyConvId,
-                    userId: "user-1",
-                    title: "Legacy",
-                    historyEnabled: true,
-                    activeLeafMessageId: legacyMsgId,
-                    createdAt: 1,
-                    updatedAt: 1,
-                }).run();
-                await db.insert(aiBlobs).values({
-                    id: legacyBlobId,
-                    userId: "user-1",
-                    conversationId: legacyConvId,
-                    mimeType: "image/png",
-                    storageRef: null,
-                    sha256: null,
-                    data: PNG_1X1_DATA_URL,
-                    size: PNG_1X1_BYTES.byteLength,
-                    createdAt: 1,
-                }).run();
-                await db.insert(aiMessages).values({
-                    id: legacyMsgId,
-                    conversationId: legacyConvId,
-                    parentMessageId: null,
-                    role: "user",
-                    content: "old image",
-                    partsJson: JSON.stringify([{
-                        type: "attachment",
+                await db
+                    .insert(aiConversations)
+                    .values({
+                        id: legacyConvId,
+                        userId: "user-1",
+                        title: "Legacy",
+                        historyEnabled: true,
+                        activeLeafMessageId: legacyMsgId,
+                        createdAt: 1,
+                        updatedAt: 1,
+                    })
+                    .run();
+                await db
+                    .insert(aiBlobs)
+                    .values({
                         id: legacyBlobId,
-                        name: "old.png",
+                        userId: "user-1",
+                        conversationId: legacyConvId,
                         mimeType: "image/png",
+                        storageRef: null,
+                        sha256: null,
+                        data: PNG_1X1_DATA_URL,
                         size: PNG_1X1_BYTES.byteLength,
-                        url: `/api/ai/blobs/${legacyBlobId}`,
-                    }]),
-                    status: "complete",
-                    createdAt: 1,
-                }).run();
+                        createdAt: 1,
+                    })
+                    .run();
+                await db
+                    .insert(aiMessages)
+                    .values({
+                        id: legacyMsgId,
+                        conversationId: legacyConvId,
+                        parentMessageId: null,
+                        role: "user",
+                        content: "old image",
+                        partsJson: JSON.stringify([
+                            {
+                                type: "attachment",
+                                id: legacyBlobId,
+                                name: "old.png",
+                                mimeType: "image/png",
+                                size: PNG_1X1_BYTES.byteLength,
+                                url: `/api/ai/blobs/${legacyBlobId}`,
+                            },
+                        ]),
+                        status: "complete",
+                        createdAt: 1,
+                    })
+                    .run();
             });
             const legacy200 = await app.request(
                 `/api/ai/blobs/${legacyBlobId}`,
@@ -976,13 +1079,21 @@ test("AI Route: disk-backed blobs stream with zero atob(), skip disk read on 304
             assertEquals(legacy304.status, 304);
             assertEquals((await legacy304.arrayBuffer()).byteLength, 0);
 
-            const replayRes = await reqJson(app, "POST", "/api/ai/chat/stream", {
-                conversationId: legacyConvId,
-                providerId: provider.id,
-                modelId: "model-vision-disk",
-                message: "Replay legacy",
-                historyEnabled: true,
-            });
+            const replayRes = await reqJson(
+                app,
+                "POST",
+                "/api/ai/chat/stream",
+                {
+                    conversationId: legacyConvId,
+                    expectedRevision: 0,
+                    expectedBranchRevision: 0,
+                    expectedActiveLeafMessageId: legacyMsgId,
+                    providerId: provider.id,
+                    modelId: "model-vision-disk",
+                    message: "Replay legacy",
+                    historyEnabled: true,
+                },
+            );
             assertEquals(replayRes.status, 200);
             await replayRes.text();
             const replayMsgs = capturedBodies[1].messages as Array<{
@@ -995,9 +1106,10 @@ test("AI Route: disk-backed blobs stream with zero atob(), skip disk read on 304
                 image_url?: { url: string };
             }>;
             assertEquals(
-                replayBlocks.some((b) =>
-                    b.type === "image_url" &&
-                    b.image_url?.url === PNG_1X1_DATA_URL
+                replayBlocks.some(
+                    (b) =>
+                        b.type === "image_url" &&
+                        b.image_url?.url === PNG_1X1_DATA_URL,
                 ),
                 true,
             );
@@ -1009,7 +1121,7 @@ test("AI Logo candidates route validates model, styles, metadata lengths, auth, 
     let providerCalls = 0;
     let returnCorruptImage = false;
     const mockFetch = createOpenAIMockFetch({
-        models: ["image-model"],
+        models: [{ id: "image-model", supports_text: false, supports_image_generation: true }],
         onRequest: (url) => {
             if (!url.endsWith("/images/generations")) return null;
             providerCalls++;
@@ -1047,72 +1159,78 @@ test("AI Logo candidates route validates model, styles, metadata lengths, auth, 
             assertEquals(okData.images[0].style, "crisp_flat");
 
             assertEquals(
-                (await postLogo(app, {
-                    ...base,
-                    modelId: "not-discovered",
-                    style: "brand_soft3d",
-                })).status,
+                (
+                    await postLogo(app, {
+                        ...base,
+                        modelId: "not-discovered",
+                        style: "brand_soft3d",
+                    })
+                ).status,
                 404,
             );
 
             providerCalls = 0;
-            for (
-                const style of [
-                    "cyberpunk",
-                    "vintage",
-                    "minimalist",
-                    "3d",
-                    "",
-                    12345,
-                ]
-            ) {
+            for (const style of [
+                "cyberpunk",
+                "vintage",
+                "minimalist",
+                "3d",
+                "",
+                12345,
+            ]) {
                 const res = await postLogo(app, { ...base, style });
                 assertEquals(res.status, 400);
                 assertEquals((await res.json()).status, false);
                 assertEquals(providerCalls, 0);
             }
 
-            for (
-                const extra of [
-                    { style: "minimal", siteDomain: "a".repeat(254) },
-                    { style: "minimal", description: "d".repeat(301) },
-                ]
-            ) {
+            for (const extra of [
+                { style: "minimal", siteDomain: "a".repeat(254) },
+                { style: "minimal", description: "d".repeat(301) },
+            ]) {
                 assertEquals(
-                    (await postLogo(app, {
-                        ...base,
-                        siteName: "Searcher",
-                        ...extra,
-                    })).status,
+                    (
+                        await postLogo(app, {
+                            ...base,
+                            siteName: "Searcher",
+                            ...extra,
+                        })
+                    ).status,
                     400,
                 );
                 assertEquals(providerCalls, 0);
             }
             assertEquals(
-                (await postLogo(app, {
-                    ...base,
-                    siteName: "Searcher",
-                    style: "brand_soft3d",
-                    siteDomain: "d".repeat(253),
-                    description: "c".repeat(300),
-                })).status,
+                (
+                    await postLogo(app, {
+                        ...base,
+                        siteName: "Searcher",
+                        style: "brand_soft3d",
+                        siteDomain: "d".repeat(253),
+                        description: "c".repeat(300),
+                    })
+                ).status,
                 200,
             );
 
             providerCalls = 0;
             const minimal = { ...base, style: "minimal" };
             assertEquals(
-                (await postLogo(
-                    buildRouteApp(store, null, mockFetch).app,
-                    minimal,
-                )).status,
+                (
+                    await postLogo(
+                        buildRouteApp(store, null, mockFetch).app,
+                        minimal,
+                    )
+                ).status,
                 401,
             );
             assertEquals(
-                (await postLogo(
-                    buildRouteApp(store, SECOND_USER, mockFetch).app,
-                    minimal,
-                )).status,
+                (
+                    await postLogo(
+                        buildRouteApp(store, SECOND_USER, mockFetch).app,
+                        minimal,
+                    )
+                ).status,
                 404,
             );
             await service.updateProvider(TEST_USER.id, provider.id, {
@@ -1134,10 +1252,12 @@ test("AI Logo errors never disclose system credentials to ordinary users", async
     const secret = 'sk-review-secret-with-"quote';
     let mode: "json" | "text" | "transport" = "json";
     const mockFetch = createOpenAIMockFetch({
-        models: ["image-model"],
+        models: [{ id: "image-model", supports_image_generation: true }],
         onRequest: (url) => {
             if (url.endsWith("/models")) return null;
-            const msg = "Invalid credential: Bearer " + secret +
+            const msg =
+                "Invalid credential: Bearer " +
+                secret +
                 "; check provider authentication";
             if (mode === "transport") return Promise.reject(new Error(msg));
             return mode === "json"
@@ -1183,17 +1303,20 @@ test("AI image protocol selection preserves model aliases and text chat", async 
     const baseUrl = "https://provider.example/tenant/v1beta/openai";
     const mockFetch: typeof fetch = (input, init) => {
         const path = new URL(String(input)).pathname;
-        const body = typeof init?.body === "string"
-            ? (JSON.parse(init.body) as Record<string, unknown>)
-            : null;
+        const body =
+            typeof init?.body === "string"
+                ? (JSON.parse(init.body) as Record<string, unknown>)
+                : null;
         if (path === "/tenant/v1beta/openai/models") {
-            return Promise.resolve(Response.json({
-                data: [
-                    { id: "text-model" },
-                    { id: "google/gemini-3.1-flash-image" },
-                    { id: "models/gemini-3.1-flash-image" },
-                ],
-            }));
+            return Promise.resolve(
+                Response.json({
+                    data: [
+                        { id: "text-model" },
+                        { id: "google/gemini-3.1-flash-image", supports_image_generation: true },
+                        { id: "models/gemini-3.1-flash-image", supports_image_generation: true },
+                    ],
+                }),
+            );
         }
         if (path === "/tenant/v1beta/openai/chat/completions") {
             if (body?.model !== "text-model") {
@@ -1213,7 +1336,7 @@ test("AI image protocol selection preserves model aliases and text chat", async 
         }
         if (
             path ===
-                "/tenant/v1beta/models/gemini-3.1-flash-image:generateContent"
+            "/tenant/v1beta/models/gemini-3.1-flash-image:generateContent"
         ) {
             return Promise.resolve(geminiImageResponse());
         }
@@ -1225,12 +1348,17 @@ test("AI image protocol selection preserves model aliases and text chat", async 
             name: "Mixed",
             baseUrl,
         });
-        for (
-            const [imageProtocol, modelId] of [
-                ["openai", "google/gemini-3.1-flash-image"],
-                ["gemini", "models/gemini-3.1-flash-image"],
-            ] as const
-        ) {
+        const undeclared = await postLogo(app, {
+            providerId: provider.id,
+            modelId: "text-model",
+            siteName: "Searcher",
+        });
+        assertEquals(undeclared.status, 400);
+        assertEquals((await undeclared.json()).message.includes("不支持"), true);
+        for (const [imageProtocol, modelId] of [
+            ["openai", "google/gemini-3.1-flash-image"],
+            ["gemini", "models/gemini-3.1-flash-image"],
+        ] as const) {
             const { images } = await expectOk<{
                 images: Array<{ dataUrl: string }>;
             }>(
@@ -1257,8 +1385,14 @@ test("AI image protocol selection preserves model aliases and text chat", async 
                 events.filter((e) => e.event === "token").map((e) => e.data),
                 ["text unaffected"],
             );
-            assertEquals(events.some((e) => e.event === "done"), true);
-            assertEquals(events.some((e) => e.event === "error"), false);
+            assertEquals(
+                events.some((e) => e.event === "done"),
+                true,
+            );
+            assertEquals(
+                events.some((e) => e.event === "error"),
+                false,
+            );
         }
     });
 });
@@ -1266,14 +1400,17 @@ test("AI image protocol selection preserves model aliases and text chat", async 
 test("temporary lease routes enforce ownership and protect another holder from legacy DELETE", async () => {
     await withRouteApp(TEST_USER, undefined, async ({ app, store }) => {
         await store.run((db) =>
-            db.insert(aiConversations).values({
-                id: "route-temp",
-                userId: TEST_USER.id,
-                title: "temporary",
-                historyEnabled: false,
-                createdAt: 1,
-                updatedAt: 1,
-            }).run()
+            db
+                .insert(aiConversations)
+                .values({
+                    id: "route-temp",
+                    userId: TEST_USER.id,
+                    title: "temporary",
+                    historyEnabled: false,
+                    createdAt: 1,
+                    updatedAt: 1,
+                })
+                .run(),
         );
         const path = "/api/ai/conversations/route-temp/temporary";
         const lease = await expectOk<{ id: string; expiresAt: number }>(
@@ -1297,9 +1434,11 @@ test("temporary lease routes enforce ownership and protect another holder from l
             200,
         );
         assertEquals(
-            (await reqJson(app, "DELETE", path, undefined, {
-                "X-Searcher-Temporary-Lease": lease.id,
-            })).status,
+            (
+                await reqJson(app, "DELETE", path, undefined, {
+                    "X-Searcher-Temporary-Lease": lease.id,
+                })
+            ).status,
             200,
         );
         assertEquals(
@@ -1324,16 +1463,18 @@ test("AI Route: PUT /api/ai/providers/:id toggles enabled and PATCH /api/ai/mode
             );
 
             assertEquals(
-                (await expectOk<{ enabled: boolean }>(
-                    await reqJson(
-                        app,
-                        "PUT",
-                        `/api/ai/providers/${providerId}`,
-                        {
-                            enabled: false,
-                        },
-                    ),
-                )).enabled,
+                (
+                    await expectOk<{ enabled: boolean }>(
+                        await reqJson(
+                            app,
+                            "PUT",
+                            `/api/ai/providers/${providerId}`,
+                            {
+                                enabled: false,
+                            },
+                        ),
+                    )
+                ).enabled,
                 false,
             );
             const disabledModels = await expectOk<
@@ -1343,16 +1484,18 @@ test("AI Route: PUT /api/ai/providers/:id toggles enabled and PATCH /api/ai/mode
             assertEquals(disabledModels[0].providerEnabled, false);
 
             assertEquals(
-                (await expectOk<{ enabled: boolean }>(
-                    await reqJson(
-                        app,
-                        "PUT",
-                        `/api/ai/providers/${providerId}`,
-                        {
-                            enabled: true,
-                        },
-                    ),
-                )).enabled,
+                (
+                    await expectOk<{ enabled: boolean }>(
+                        await reqJson(
+                            app,
+                            "PUT",
+                            `/api/ai/providers/${providerId}`,
+                            {
+                                enabled: true,
+                            },
+                        ),
+                    )
+                ).enabled,
                 true,
             );
 
@@ -1380,9 +1523,16 @@ test("AI Route: PUT /api/ai/providers/:id toggles enabled and PATCH /api/ai/mode
                 2,
             );
             assertEquals(
-                (await reqJson(app, "PATCH", `/api/ai/models/${firstModelId}`, {
-                    isDefault: true,
-                })).status,
+                (
+                    await reqJson(
+                        app,
+                        "PATCH",
+                        `/api/ai/models/${firstModelId}`,
+                        {
+                            isDefault: true,
+                        },
+                    )
+                ).status,
                 400,
             );
         },
@@ -1397,12 +1547,17 @@ test("AI Logo candidates route supports referenceIconAssetId, customPrompt, cust
         const capturedUrls: string[] = [];
         const capturedPrompts: string[] = [];
         const mockFetch = createOpenAIMockFetch({
-            models: ["gpt-image-1", "gemini-3.1-flash-image"],
+            models: [
+                { id: "gpt-image-1", supports_text: false, supports_image_editing: true },
+                { id: "gemini-3.1-flash-image", supports_text: false, supports_image_editing: true },
+            ],
             onRequest: (url, init) => {
                 if (url.endsWith("/images/edits")) {
                     capturedUrls.push(url);
                     capturedPrompts.push(
-                        String((init?.body as FormData | undefined)?.get("prompt")),
+                        String(
+                            (init?.body as FormData | undefined)?.get("prompt"),
+                        ),
                     );
                     return openaiImageResponse(1);
                 }
@@ -1437,19 +1592,24 @@ test("AI Logo candidates route supports referenceIconAssetId, customPrompt, cust
                     { name: "Images", baseUrl: "https://images.example/v1" },
                 );
                 await store.run((db) =>
-                    db.insert(preferences).values({
-                        userId: TEST_USER.id,
-                        aiGenerationDefaults: JSON.stringify({
-                            models: {},
-                            iconGeneration: {
-                                customStyles: [{
-                                    id: "my-custom",
-                                    name: "我的玻璃风",
-                                    prompt: "Frosted glass custom icon style",
-                                }],
-                            },
-                        }),
-                    }).run()
+                    db
+                        .insert(preferences)
+                        .values({
+                            userId: TEST_USER.id,
+                            aiGenerationDefaults: JSON.stringify({
+                                models: {},
+                                iconGeneration: {
+                                    customStyles: [
+                                        {
+                                            id: "my-custom",
+                                            name: "我的玻璃风",
+                                            prompt: "Frosted glass custom icon style",
+                                        },
+                                    ],
+                                },
+                            }),
+                        })
+                        .run(),
                 );
 
                 const geminiData = await expectOk<{
@@ -1525,23 +1685,27 @@ test("AI Logo candidates route supports referenceIconAssetId, customPrompt, cust
                     },
                 );
                 assertEquals(
-                    (await postLogo(app2, {
-                        providerId: provider2.id,
-                        modelId: "gpt-image-1",
-                        siteName: "Notion",
-                        style: "brand_soft3d",
-                        referenceIconAssetId: user1Asset.id,
-                    })).status,
+                    (
+                        await postLogo(app2, {
+                            providerId: provider2.id,
+                            modelId: "gpt-image-1",
+                            siteName: "Notion",
+                            style: "brand_soft3d",
+                            referenceIconAssetId: user1Asset.id,
+                        })
+                    ).status,
                     404,
                 );
 
                 assertEquals(
-                    (await postLogo(app, {
-                        providerId: provider.id,
-                        modelId: "gpt-image-1",
-                        siteName: "Notion",
-                        count: 4,
-                    })).status,
+                    (
+                        await postLogo(app, {
+                            providerId: provider.id,
+                            modelId: "gpt-image-1",
+                            siteName: "Notion",
+                            count: 4,
+                        })
+                    ).status,
                     400,
                 );
             },
@@ -1554,7 +1718,7 @@ test("createApp wires shared icons into pre-created AiService when icons was omi
     await withTempDir("ai_wire_icons_", async (iconDir) => {
         const icons = new WebAppIconService(iconDir);
         const mockFetch = createOpenAIMockFetch({
-            models: ["gpt-image-1"],
+            models: [{ id: "gpt-image-1", supports_text: false, supports_image_editing: true }],
             onRequest: (url) =>
                 url.endsWith("/images/edits") ? openaiImageResponse(1) : null,
         });
@@ -1565,91 +1729,97 @@ test("createApp wires shared icons into pre-created AiService when icons was omi
             encryptionKey: TEST_KEY,
             fetchFn: mockFetch,
         });
-        await withTestApp(async (ctx) => {
-            const session = await ctx.seedUser("wire_test_user");
-            const provider = await createTestProvider(ai, session.user.id, {
-                name: "Images",
-                baseUrl: "https://images.example/v1",
-            });
-            const asset = await icons.saveIcon(session.user.id, PNG_1X1_BYTES);
+        await withTestApp(
+            async (ctx) => {
+                const session = await ctx.seedUser("wire_test_user");
+                const provider = await createTestProvider(ai, session.user.id, {
+                    name: "Images",
+                    baseUrl: "https://images.example/v1",
+                });
+                const asset = await icons.saveIcon(
+                    session.user.id,
+                    PNG_1X1_BYTES,
+                );
 
-            const payload = await ctx.ok<{
-                usedReference: boolean;
-                images: unknown[];
-            }>("/api/ai/logo-candidates", {
-                method: "POST",
-                cookie: session.cookie,
-                body: {
-                    providerId: provider.id,
-                    modelId: "gpt-image-1",
-                    siteName: "Example",
-                    style: "brand_soft3d",
-                    referenceIconAssetId: asset.id,
-                },
-            });
-            assertEquals(
-                [payload.usedReference, payload.images.length],
-                [true, 1],
-            );
-        }, { store, ai, icons });
+                const payload = await ctx.ok<{
+                    usedReference: boolean;
+                    images: unknown[];
+                }>("/api/ai/logo-candidates", {
+                    method: "POST",
+                    cookie: session.cookie,
+                    body: {
+                        providerId: provider.id,
+                        modelId: "gpt-image-1",
+                        siteName: "Example",
+                        style: "brand_soft3d",
+                        referenceIconAssetId: asset.id,
+                    },
+                });
+                assertEquals(
+                    [payload.usedReference, payload.images.length],
+                    [true, 1],
+                );
+            },
+            { store, ai, icons },
+        );
     });
 });
 
 test("AI Route: web search config admin-only routes, capabilities sync, and model native web search test", async () => {
     const prevSearxng = process.env["SEARXNG_URL"];
-    (delete process.env["SEARXNG_URL"]);
+    delete process.env["SEARXNG_URL"];
     try {
         const mockFetch: typeof fetch = (input) => {
             const url = String(input);
             if (url.endsWith("/models")) {
                 return Promise.resolve(
-                    new Response(
-                        JSON.stringify({ data: [{ id: "gpt-5" }] }),
-                        { status: 200 },
-                    ),
+                    new Response(JSON.stringify({ data: [{ id: "gpt-5" }] }), {
+                        status: 200,
+                    }),
                 );
             }
             if (url.includes("google.serper.dev")) {
                 return Promise.resolve(
                     new Response(
                         JSON.stringify({
-                            organic: [{
-                                title: "Example",
-                                link: "https://example.com",
-                                snippet: "Test",
-                            }],
+                            organic: [
+                                {
+                                    title: "Example",
+                                    link: "https://example.com",
+                                    snippet: "Test",
+                                },
+                            ],
                         }),
                         { status: 200 },
                     ),
                 );
             }
             if (url.includes("/v1/responses")) {
-                const body = [
-                    `event: response.output_text.delta\ndata: ${
-                        JSON.stringify({
-                            type: "response.output_text.delta",
-                            delta: "Example.com is a reserved domain.",
-                        })
-                    }`,
-                    `event: response.output_text.annotation.added\ndata: ${
-                        JSON.stringify({
-                            type: "response.output_text.annotation.added",
-                            annotation: {
-                                type: "url_citation",
-                                title: "Example Domain",
-                                url: "https://example.com",
+                const body =
+                    [
+                        `event: response.output_text.delta\ndata: ${JSON.stringify(
+                            {
+                                type: "response.output_text.delta",
+                                delta: "Example.com is a reserved domain.",
                             },
-                        })
-                    }`,
-                    `event: response.completed\ndata: ${
-                        JSON.stringify({
+                        )}`,
+                        `event: response.output_text.annotation.added\ndata: ${JSON.stringify(
+                            {
+                                type: "response.output_text.annotation.added",
+                                annotation: {
+                                    type: "url_citation",
+                                    title: "Example Domain",
+                                    url: "https://example.com",
+                                },
+                            },
+                        )}`,
+                        `event: response.completed\ndata: ${JSON.stringify({
                             type: "response.completed",
                             response: {
                                 usage: { input_tokens: 8, output_tokens: 6 },
                             },
-                        })
-                    }`,
-                ].join("\n\n") + "\n\n";
+                        })}`,
+                    ].join("\n\n") + "\n\n";
                 return Promise.resolve(
                     new Response(body, {
                         status: 200,
@@ -1677,11 +1847,9 @@ test("AI Route: web search config admin-only routes, capabilities sync, and mode
             assertEquals(forbidden.status, 403);
 
             // Capabilities starts unconfigured
-            const cap0 = await (await reqJson(
-                userApp,
-                "GET",
-                "/api/ai/capabilities",
-            )).json();
+            const cap0 = await (
+                await reqJson(userApp, "GET", "/api/ai/capabilities")
+            ).json();
             assertEquals(cap0.data.tools.webSearch, false);
 
             // Admin saves Serper config
@@ -1702,56 +1870,47 @@ test("AI Route: web search config admin-only routes, capabilities sync, and mode
             assertEquals(putJson.data.hasApiKey, true);
 
             // Capabilities reflects DB config
-            const cap1 = await (await reqJson(
-                userApp,
-                "GET",
-                "/api/ai/capabilities",
-            )).json();
+            const cap1 = await (
+                await reqJson(userApp, "GET", "/api/ai/capabilities")
+            ).json();
             assertEquals(cap1.data.tools.webSearch, true);
             assertEquals(cap1.data.webSearch.externalProvider, "serper");
 
             // Admin tests external search
-            const testExt = await (await reqJson(
-                adminApp,
-                "POST",
-                "/api/ai/web-search/test",
-                {},
-            )).json();
+            const testExt = await (
+                await reqJson(adminApp, "POST", "/api/ai/web-search/test", {})
+            ).json();
             assertEquals(testExt.data.ok, true);
             assertEquals(testExt.data.resultCount, 1);
 
             // Create provider & model, update reasoning + nativeWebSearchMode without clobbering
-            const provRes = await (await reqJson(
-                adminApp,
-                "POST",
-                "/api/ai/providers",
-                {
+            const provRes = await (
+                await reqJson(adminApp, "POST", "/api/ai/providers", {
                     name: "CLIProxy",
                     baseUrl: "https://proxy.example.com/v1",
                     apiKey: "proxy-key",
                     scope: "system",
-                },
-            )).json();
-            const modelsRes = await (await reqJson(
-                adminApp,
-                "GET",
-                `/api/ai/models?providerId=${provRes.data.id}`,
-            )).json();
+                })
+            ).json();
+            const modelsRes = await (
+                await reqJson(
+                    adminApp,
+                    "GET",
+                    `/api/ai/models?providerId=${provRes.data.id}`,
+                )
+            ).json();
             const modelId = modelsRes.data[0].id;
 
-            const patch1 = await (await reqJson(
-                adminApp,
-                "PATCH",
-                `/api/ai/models/${modelId}`,
-                {
+            const patch1 = await (
+                await reqJson(adminApp, "PATCH", `/api/ai/models/${modelId}`, {
                     reasoningOverride: {
                         enabled: true,
                         levels: ["low", "high"],
                         defaultLevel: "high",
                     },
                     nativeWebSearchMode: "openai_responses",
-                },
-            )).json();
+                })
+            ).json();
             assertEquals(patch1.data.nativeWebSearchMode, "openai_responses");
             assertEquals(patch1.data.supportsReasoning, true);
 
@@ -1759,24 +1918,32 @@ test("AI Route: web search config admin-only routes, capabilities sync, and mode
             const userTestDenied = await reqJson(
                 userApp,
                 "POST",
-                `/api/ai/models/${modelId}/test-web-search`,
-                { mode: "openai_responses" },
+                "/api/ai/capability-checks",
+                {
+                    modelPk: modelId,
+                    purpose: "nativeWebSearch",
+                    configurationId: patch1.data.configurationId,
+                    confirmCall: true,
+                    requestKey: crypto.randomUUID(),
+                },
             );
             assertEquals(userTestDenied.status, 403);
 
             // Admin tests native web search on model
-            const nativeTest = await (await reqJson(
-                adminApp,
-                "POST",
-                `/api/ai/models/${modelId}/test-web-search`,
-                { mode: "openai_responses" },
-            )).json();
-            assertEquals(nativeTest.data.ok, true);
-            assertEquals(nativeTest.data.resultCount, 1);
+            const nativeTest = await (
+                await reqJson(adminApp, "POST", "/api/ai/capability-checks", {
+                    modelPk: modelId,
+                    purpose: "nativeWebSearch",
+                    configurationId: patch1.data.configurationId,
+                    confirmCall: true,
+                    requestKey: crypto.randomUUID(),
+                })
+            ).json();
+            assertEquals(nativeTest.data.status, "succeeded");
         });
     } finally {
-        if (prevSearxng === undefined) (delete process.env["SEARXNG_URL"]);
-        else (process.env["SEARXNG_URL"] = prevSearxng);
+        if (prevSearxng === undefined) delete process.env["SEARXNG_URL"];
+        else process.env["SEARXNG_URL"] = prevSearxng;
     }
 });
 
@@ -1906,4 +2073,115 @@ test("AI Route: PUT /api/ai/providers/:id allows admin scope switching and rejec
             assertEquals(res.status, 403);
         },
     );
+});
+
+test("按账户分阶段启用：只读可回看和原路对话，可逆写入不能外发，回退不重放", async () => {
+    const owner = TEST_USER.id;
+    let calls = 0;
+    const mock = createOpenAIMockFetch({
+        models: ["gpt-4o"],
+        onChat: () => {
+            calls++;
+            return new Response(sseContent("明确回答") + SSE_DONE, {
+                headers: { "content-type": "text/event-stream" },
+            });
+        },
+    });
+    try {
+        vi.stubEnv("AI_ROLLOUT_USERS", owner);
+        vi.stubEnv("AI_ROLLOUT", "*=read,spaces=write,knowledge=read");
+        await withRouteApp(TEST_USER, mock, async ({ service, app, store }) => {
+            await createTestProvider(service, owner);
+            const api = (method: string, path: string, body?: unknown) =>
+                reqJson(app, method, "/api/ai/" + path, body);
+            const other = buildRouteApp(store, SECOND_USER, mock).app;
+            const policy = await (await api("GET", "rollout")).json();
+            expect(policy.data).toMatchObject({
+                spaces: "write",
+                images: "read",
+                knowledge: "read",
+            });
+            expect(
+                (
+                    await reqJson(other, "POST", "/api/ai/spaces", {
+                        name: "未授权",
+                    })
+                ).status,
+            ).toBe(403);
+            const space = await (
+                await api("POST", "spaces", { name: "内部验证" })
+            ).json();
+            expect(space.data.name).toBe("内部验证");
+            const id = space.data.id;
+            expect(
+                (
+                    await api("POST", "spaces/" + id + "/sources", {
+                        kind: "text",
+                        text: "资料",
+                        title: "报价",
+                    })
+                ).status,
+            ).toBe(403);
+            expect((await api("POST", "images/one/source", {})).status).toBe(
+                403,
+            );
+            expect((await api("POST", "images/references", {})).status).toBe(
+                403,
+            );
+            const plain = await api("POST", "chat/stream", {
+                message: "普通问题",
+            });
+            expect(plain.status).toBe(200);
+            expect(await plain.text()).toContain("明确回答");
+            const [conversation] = await service.listConversations(owner);
+            const path = "conversations/" + conversation.id;
+            expect((await api("PATCH", path, { pinned: true })).status).toBe(
+                403,
+            );
+            expect(
+                (await api("PATCH", path, { title: "仍可重命名" })).status,
+            ).toBe(200);
+            const task = {
+                kind: "chat",
+                requestKey: "queued",
+                payload: {
+                    message: "后台生成",
+                    spaceId: id,
+                    interactiveChat: true,
+                },
+                confirmUnknownCost: true,
+            };
+            expect((await api("POST", "tasks", task)).status).toBe(403);
+            expect(
+                (
+                    await api("POST", "chat/stream", {
+                        spaceId: id,
+                        message: "空间提问",
+                        confirmUnknownCost: true,
+                    })
+                ).status,
+            ).toBe(403);
+            expect(calls).toBe(1);
+            vi.stubEnv("AI_ROLLOUT", "chat=send,spaces=send");
+            const submit = await (await api("POST", "tasks", task)).json();
+            const done = await service.tasks.wait(owner, submit.data.taskId);
+            expect(done.status).toBe("succeeded");
+            expect(calls).toBe(2);
+            vi.stubEnv("AI_ROLLOUT", "*=read");
+            expect((await api("GET", path)).status).toBe(200);
+            expect((await api("GET", "spaces")).status).toBe(200);
+            expect((await api("GET", "images")).status).toBe(200);
+            expect((await api("GET", "tasks/" + done.taskId)).status).toBe(200);
+            expect(
+                (await (await api("POST", "tasks", task)).json()).data.taskId,
+            ).toBe(done.taskId);
+            expect(
+                (await api("POST", "tasks", { ...task, requestKey: "again" }))
+                    .status,
+            ).toBe(403);
+            expect(calls).toBe(2);
+        });
+    } finally {
+        vi.unstubAllEnvs();
+    }
 });
