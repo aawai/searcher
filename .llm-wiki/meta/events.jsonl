@@ -346,3 +346,6 @@
 {"slug":"obs-2026-12-28-公共-ui-评审修订版-13-项-阶段-0-4","title":"公共 UI 评审修订版：13 项、阶段 0～4","relevance":"high","timestamp":"2026-12-28T07:07:28.007Z","kind":"observe"}
 {"slug":"obs-2026-12-28-ubuntu-26-04-ipv6-直连绕过代理导致-auth-openai-com-403","title":"Ubuntu 26.04 IPv6 直连绕过代理导致 auth.openai.com 403","relevance":"high","timestamp":"2026-12-28T09:21:19.516Z","kind":"observe"}
 {"slug":"obs-2026-12-28-旁路由-openclash-代理-ipv6-流量所需配置与前提","title":"旁路由 OpenClash 代理 IPv6 流量所需配置与前提","relevance":"high","timestamp":"2026-12-28T09:24:51.765Z","kind":"observe"}
+{"slug":"obs-2026-12-29-注册夹具需要同步初始-preferences-行","title":"注册夹具需要同步初始 preferences 行","relevance":"high","timestamp":"2026-12-29T03:46:41.142Z","kind":"observe"}
+{"slug":"obs-2026-12-29-vitest-文件去重-视觉分片与资源报告","title":"Vitest 文件去重、视觉分片与资源报告","relevance":"high","timestamp":"2026-12-29T03:54:03.875Z","kind":"observe"}
+{"slug":"obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案","title":"柔光鹅卵石 4.0 防退化审核版方案","relevance":"high","timestamp":"2026-12-29T09:22:26.105Z","kind":"observe"}

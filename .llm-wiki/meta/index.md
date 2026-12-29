@@ -234,6 +234,9 @@
 - [[sources/obs-2026-12-28-点阵像素-v6-优化方案-待评审]] — Observation: 点阵像素 V6 优化方案（待评审） *(created: 2026-12-28)*
 - [[sources/obs-2026-12-28-点阵像素-v6-本轮排除植物插画]] — Observation: 点阵像素 V6 本轮排除植物插画 *(created: 2026-12-28)*
 - [[sources/obs-2026-12-28-视觉风格-像素-指点阵像素主题]] — Observation: 视觉风格「像素」指点阵像素主题 *(created: 2026-12-28)*
+- [[sources/obs-2026-12-29-vitest-文件去重-视觉分片与资源报告]] — Observation: Vitest 文件去重、视觉分片与资源报告 *(created: 2026-12-29)*
+- [[sources/obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案]] — Observation: 柔光鹅卵石 4.0 防退化审核版方案 *(created: 2026-12-29)*
+- [[sources/obs-2026-12-29-注册夹具需要同步初始-preferences-行]] — Observation: 注册夹具需要同步初始 preferences 行 *(created: 2026-12-29)*
 - [[sources/searcher-session-token-hash-is-not-salted]] — Searcher 会话 Token 使用无盐 SHA-256 *(created: 2026-10-29)*
 - [[sources/service-worker-bypass-does-not-bypass-http-cache]] — Service Worker 直通与 HTTP 缓存边界 *(created: 2026-10-28)*
 - [[sources/sqlite-table-recreation-migration-zero-loss]] — SQLite Table Recreation Migration Pattern with Zero Loss *(created: 2026-09-25)*
@@ -398,4 +401,4 @@
 - [[syntheses/searcher-system-architecture]] — Searcher System Architecture *(created: 2026-09-25)*
 
 ---
-*Last updated: 2026-12-28T09:24:51.796Z* | *Total pages: 383*
+*Last updated: 2026-12-29T09:22:26.137Z* | *Total pages: 386*
