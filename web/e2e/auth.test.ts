@@ -15,8 +15,8 @@ import { layoutThemes } from "./helpers/evidence.ts";
 import { openE2eHarness } from "./helpers/production-app.ts";
 
 async function openAuthFixture() {
-    const harness = await openE2eHarness();
-    const { page } = await harness.newPage({ colorScheme: "light" });
+    const harness = await openE2eHarness({ domOnly: true });
+    const { page } = await harness.newPage({ colorScheme: "light", reducedMotion: "reduce" });
     return {
         origin: harness.origin,
         page,
@@ -411,7 +411,7 @@ test("login invalid credentials point to the administrator reset", async () => {
 });
 
 test("auth surfaces keep responsive geometry and accent switch links in both themes", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const { origin } = harness;
 
     await runE2eStep("auth surfaces retain responsive geometry", async () => {

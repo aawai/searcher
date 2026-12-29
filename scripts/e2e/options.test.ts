@@ -1,7 +1,8 @@
 import { test } from "vitest";
+import { balance } from "./balance.ts";
 import { assertEquals, assertThrows } from "@std/assert";
-import { parseRunOptions, type RunOptions } from "./options.ts";
-import { FULL_FILE_WEIGHTS, type Suite, suiteFiles } from "./suites.ts";
+import { parseRunOptions, parseSuiteRequest, type RunOptions } from "./options.ts";
+import { selectedFiles, type Suite, suiteFiles } from "./suites.ts";
 
 const run = (
     suite: Suite,
@@ -18,9 +19,15 @@ const run = (
     timeoutMs,
 });
 
-test("defaults keep the merge gates: workspace parallel, full serial fail-fast", () => {
+test("large suites run in parallel by default and still support serial diagnosis", () => {
     assertEquals(parseRunOptions(["workspace"]), run("workspace", true, false));
-    assertEquals(parseRunOptions(["full"]), run("full", false, true));
+    for (const suite of ["full", "functional", "visual"] as const) {
+        assertEquals(parseRunOptions([suite]), run(suite, true, suite === "full"));
+        assertEquals(
+            parseRunOptions([suite, "--serial"]),
+            run(suite, false, suite === "full"),
+        );
+    }
     assertEquals(
         parseRunOptions(["documents"]),
         run("documents", false, false),
@@ -56,7 +63,7 @@ test("document partitions cover documents exactly once and full retains every fi
 });
 
 test("workspace shards cover workspace exactly once, in workspace order", () => {
-    const shards = [suiteFiles("workspace-a"), suiteFiles("workspace-b")];
+    const shards = [suiteFiles("workspace-a"), suiteFiles("workspace-b"), suiteFiles("visual")];
     const files = shards.flat();
     assertEquals(files.length, new Set(files).size);
     assertEquals(files.toSorted(), suiteFiles("workspace").toSorted());
@@ -74,24 +81,33 @@ test("workspace shards cover workspace exactly once, in workspace order", () => 
     );
 });
 
-test("full orders every declared file globally longest-first by FULL_FILE_WEIGHTS", () => {
-    const full = suiteFiles("full");
-    const weightKeys = Object.keys(FULL_FILE_WEIGHTS).map((name) =>
-        `web/e2e/${name}.test.ts`
+test("overlapping suite requests retain explicit files even with no affected files", () => {
+    const workspace = suiteFiles("workspace");
+    assertEquals(selectedFiles(["workspace", "apps", "layout"], []), workspace);
+    assertEquals(selectedFiles(["affected", "workspace"], []), workspace);
+    assertEquals(selectedFiles(["affected", "layout"], workspace), workspace);
+    assertEquals(selectedFiles(["full", "documents"], []), suiteFiles("full"));
+    assertEquals(
+        [...suiteFiles("functional"), ...suiteFiles("visual")].sort(),
+        suiteFiles("full").sort(),
     );
-    assertEquals(full.length, new Set(full).size);
-    assertEquals(full.toSorted(), weightKeys.toSorted());
-    const weights = full.map((file) => {
-        const name = file.slice("web/e2e/".length, -".test.ts".length) as keyof typeof FULL_FILE_WEIGHTS;
-        return FULL_FILE_WEIGHTS[name];
+    const { requested, options } = parseSuiteRequest(["layout,affected,layout", "--base", "HEAD"]);
+    assertEquals(requested, ["layout", "affected"]);
+    assertEquals(options.kind === "run" && options.base, "HEAD");
+    assertThrows(() => parseSuiteRequest(["workspace,check"]));
+    assertThrows(() => parseSuiteRequest(["workspace,"]));
+    assertThrows(() => parseSuiteRequest(["full,unknown"]));
+});
+
+test("shard recommendations wait for enough samples and resist one slow run", () => {
+    const times = (a: number) => [
+        { file: "a", testMs: a }, { file: "b", testMs: 6 }, { file: "c", testMs: 4 },
+    ];
+    const files = ["a", "b", "c"];
+    assertEquals(balance(files, [times(1), times(2)]), { insufficientSamples: files });
+    assertEquals(balance(files, [times(1000), times(2), times(1)]), {
+        shards: [{ files: ["b"], ms: 6 }, { files: ["c", "a"], ms: 6 }],
     });
-    for (let i = 1; i < weights.length; i++) {
-        assertEquals(
-            weights[i] <= weights[i - 1],
-            true,
-            `Expected ${full[i]} (${weights[i]}s) <= ${full[i - 1]} (${weights[i - 1]}s)`,
-        );
-    }
 });
 
 test("full can run in parallel and report every failure", () => {
@@ -112,11 +128,11 @@ test("full can run in parallel and report every failure", () => {
 test("triage timeout comes from --timeout, else E2E_TIMEOUT_MS", () => {
     assertEquals(
         parseRunOptions(["full", "--timeout", "5000"]),
-        run("full", false, true, 5000),
+        run("full", true, true, 5000),
     );
     assertEquals(
         parseRunOptions(["full", "--timeout=3000"], "9000"),
-        run("full", false, true, 3000),
+        run("full", true, true, 3000),
     );
     assertEquals(
         parseRunOptions(["documents"], "4000"),
@@ -128,7 +144,7 @@ test("affected accepts base/list and existing execution options", () => {
     assertEquals(parseRunOptions(["affected"]), {
         kind: "run",
         suite: "affected",
-        parallel: false,
+        parallel: true,
         failFast: true,
         skipBuild: false,
         timeoutMs: null,

@@ -38,7 +38,7 @@ test("webapp icon backfill preserves manual edits and never blocks creation", as
 
     try {
         await withTestApp(async (ctx) => {
-            const { token } = await ctx.registerUser("iconcontract");
+            const { token } = await ctx.seedUser("iconcontract");
             const item = await ctx.ok<WebAppDto>("/api/webapps", {
                 method: "POST",
                 token,

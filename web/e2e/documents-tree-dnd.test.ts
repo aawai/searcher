@@ -1,41 +1,21 @@
 import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type {
-    BrowserContextOptions,
     CDPSession,
     Locator,
     Page,
 } from "playwright";
 import { ensureSidebarOpen, libraryWindow } from "./helpers/library.ts";
-import {
-    apiRequest,
-    loginAndVisit,
-    openE2eHarness,
-} from "./helpers/production-app.ts";
+import { type DocumentSeed, openTreeFixture } from "./helpers/documents.ts";
 
-const DESKTOP: BrowserContextOptions = {
-    viewport: { width: 1440, height: 900 },
-};
-
-async function seed(page: Page) {
-    const notebook = (name: string, parentId: string | null = null) =>
-        apiRequest<{ id: string }>(page, "/api/document-notebooks", "POST", {
-            name,
-            parentId,
-        });
-    const note = (title: string, notebookId: string | null) =>
-        apiRequest<{ id: string }>(page, "/api/documents", "POST", {
-            title,
-            body: title,
-            notebookId,
-        });
+async function seed({ notebook, note }: DocumentSeed) {
     const a = await notebook("甲");
     const child = await notebook("甲子", a.id);
     const b = await notebook("乙");
     const c = await notebook("丙");
-    const one = await note("甲一", a.id);
-    const two = await note("甲二", a.id);
-    const root = await note("根一", null);
+    const one = await note({ title: "甲一", body: "甲一", notebookId: a.id });
+    const two = await note({ title: "甲二", body: "甲二", notebookId: a.id });
+    const root = await note({ title: "根一", body: "根一", notebookId: null });
     return { a, b, c, child, one, two, root };
 }
 
@@ -128,29 +108,9 @@ function dispatchTouch(
     return session.send("Input.dispatchTouchEvent", { type, touchPoints });
 }
 
-async function openDndFixture(options: BrowserContextOptions = DESKTOP) {
-    const harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
-    const { page, context } = await harness.newPage(options);
-    await loginAndVisit(page, harness.origin, "/", user);
-    return {
-        page,
-        context,
-        origin: harness.origin,
-        ui: tree(page),
-        async openTree() {
-            await page.goto(harness.origin + "/?view=notes");
-            await ensureSidebarOpen(page);
-        },
-        [Symbol.asyncDispose]: () => harness.close(),
-    };
-}
-
 test("笔记本树拖拽：笔记排序、跨笔记本移动、取消与失败回滚", async () => {
-    await using fx = await openDndFixture();
-    const { page, ui } = fx;
-    const ids = await seed(page);
-    await fx.openTree();
+    await using fx = await openTreeFixture(tree, seed);
+    const { page, ui, ids } = fx;
     await ui.item("根一").waitFor();
     await ui.item("甲").click();
     await ui.item("甲一").waitFor();
@@ -230,10 +190,8 @@ test("笔记本树拖拽：笔记排序、跨笔记本移动、取消与失败�
 });
 
 test("笔记本树拖拽：笔记本层级、非法落点与键盘移动", async () => {
-    await using fx = await openDndFixture();
-    const { page, ui } = fx;
-    const ids = await seed(page);
-    await fx.openTree();
+    await using fx = await openTreeFixture(tree, seed);
+    const { page, ui, ids } = fx;
     await ui.item("根一").waitFor();
     await ui.item("甲").click();
     await ui.item("甲子").waitFor();
@@ -294,14 +252,12 @@ test("笔记本树拖拽：笔记本层级、非法落点与键盘移动", async
 });
 
 test("笔记本树拖拽：触屏长按后移动笔记", async () => {
-    await using fx = await openDndFixture({
+    await using fx = await openTreeFixture(tree, seed, {
         viewport: { width: 390, height: 844 },
         hasTouch: true,
         isMobile: true,
     });
-    const { page, context, ui } = fx;
-    const ids = await seed(page);
-    await fx.openTree();
+    const { page, context, ui, ids } = fx;
     await ui.item("根一").waitFor();
     const session = await context.newCDPSession(page);
     const source = (await ui.item("根一").boundingBox())!;
@@ -326,19 +282,16 @@ test("笔记本树拖拽：触屏长按后移动笔记", async () => {
 });
 
 test("笔记本树拖拽：触屏快速滑动节点滚动侧栏而不拖拽", async () => {
-    await using fx = await openDndFixture({
+    await using fx = await openTreeFixture(tree, async ({ notebook }) => {
+        for (let index = 0; index < 20; index++) {
+            await notebook(`滑动笔记本${index}`);
+        }
+    }, {
         viewport: { width: 390, height: 600 },
         hasTouch: true,
         isMobile: true,
     });
     const { page, context, ui } = fx;
-    for (let index = 0; index < 20; index++) {
-        await apiRequest(page, "/api/document-notebooks", "POST", {
-            name: `滑动笔记本${index}`,
-            parentId: null,
-        });
-    }
-    await fx.openTree();
     await ui.item("滑动笔记本0").waitFor();
     const initial = await ui.frame.locator(".documents-sidebar-scroll")
         .evaluate((el) => el.scrollTop);
@@ -373,14 +326,12 @@ test("笔记本树拖拽：触屏快速滑动节点滚动侧栏而不拖拽", as
 });
 
 test("笔记本树拖拽：同级重排、跨父级插入及编辑中移动", async () => {
-    await using fx = await openDndFixture();
-    const { page, ui } = fx;
-    const ids = await seed(page);
-    await apiRequest(page, "/api/document-notebooks", "POST", {
-        name: "乙子",
-        parentId: ids.b.id,
+    await using fx = await openTreeFixture(tree, async (api) => {
+        const ids = await seed(api);
+        await api.notebook("乙子", ids.b.id);
+        return ids;
     });
-    await fx.openTree();
+    const { page, ui, ids } = fx;
     await ui.item("根一").waitFor();
 
     const moveCPath = `/api/document-notebooks/${ids.c.id}/move`;

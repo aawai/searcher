@@ -206,18 +206,12 @@ test("expandExecutionShards: expands workspace, documents, full and deduplicates
     assertEquals(expandExecutionShards(["workspace", "documents", "routing"]), [
         "workspace-a",
         "workspace-b",
+        "visual",
         "documents-a",
         "documents-b",
         "routing",
     ]);
-    assertEquals(expandExecutionShards(["routing", "full"]), [
-        "workspace-a",
-        "workspace-b",
-        "documents-a",
-        "documents-b",
-        "routing",
-        "supplemental",
-        "wallpaper",
-        "home-masthead",
-    ]);
+    const full = expandExecutionShards(["routing", "full"]);
+    assertEquals(full.flatMap(suiteFiles).sort(), suiteFiles("full").sort());
+    assertEquals(full.filter((s) => s === "bundle"), ["bundle"]);
 });

@@ -9,7 +9,7 @@ import {
 } from "./composer-layout.ts";
 
 function baseSignals(
-    overrides: Partial<ComposerExpandSignals> = {},
+    overrides: Partial<ComposerExpandSignals>,
 ): ComposerExpandSignals {
     return {
         layoutMode: "adaptive",
@@ -25,55 +25,31 @@ function baseSignals(
     };
 }
 
-test("shouldExpandComposer: stays compact in adaptive mode for empty, short single-line, or persistent tool toggles", () => {
-    assertEquals(shouldExpandComposer(baseSignals()), false);
-    assertEquals(
-        shouldExpandComposer(baseSignals({ text: "单行短提问" })),
-        false,
-    );
-    assertEquals(
-        shouldExpandComposer(baseSignals({ activeToolCount: 2 })),
-        false,
-    );
-});
+const expandCases: [
+    overrides: Partial<ComposerExpandSignals>,
+    expanded: boolean,
+    structural: boolean,
+][] = [
+    [{}, false, false],
+    [{ text: "单行短提问" }, false, false],
+    [{ activeToolCount: 2 }, false, false],
+    [{ layoutMode: "full" }, true, false],
+    [{ isMultiline: true }, true, false],
+    [{ stickyExpanded: true }, true, false],
+    [{ text: "第一行\n第二行" }, true, true],
+    [{ attachmentCount: 1 }, true, true],
+    [{ mentionedNoteCount: 1 }, true, true],
+    [{ isDraggingFiles: true }, true, true],
+    [{ hasError: true }, true, true],
+];
 
-test("shouldExpandComposer: always expands in full mode (empty thread welcome)", () => {
-    assertEquals(
-        shouldExpandComposer(baseSignals({ layoutMode: "full" })),
-        true,
-    );
-});
-
-test("shouldExpandComposer: expands on newline, visual wrap, chips, drag, error, or sticky session", () => {
-    assertEquals(
-        shouldExpandComposer(baseSignals({ text: "第一行\n第二行" })),
-        true,
-    );
-    assertEquals(
-        shouldExpandComposer(baseSignals({ isMultiline: true })),
-        true,
-    );
-    assertEquals(
-        shouldExpandComposer(baseSignals({ attachmentCount: 1 })),
-        true,
-    );
-    assertEquals(
-        shouldExpandComposer(baseSignals({ mentionedNoteCount: 1 })),
-        true,
-    );
-    assertEquals(
-        shouldExpandComposer(baseSignals({ isDraggingFiles: true })),
-        true,
-    );
-    assertEquals(
-        shouldExpandComposer(baseSignals({ hasError: true })),
-        true,
-    );
-    assertEquals(
-        shouldExpandComposer(baseSignals({ stickyExpanded: true })),
-        true,
-    );
-});
+for (const [overrides, expanded, structural] of expandCases) {
+    test(`composer expansion: ${JSON.stringify(overrides)}`, () => {
+        const signals = baseSignals(overrides);
+        assertEquals(shouldExpandComposer(signals), expanded);
+        assertEquals(hasStructuralExpandSignal(signals), structural);
+    });
+}
 
 test("detectMultilineByHeight: applies hysteresis to avoid oscillation near wrap boundary", () => {
     // Starts single-line: +10px needed to expand
@@ -143,34 +119,6 @@ test("detectMultilineByHeight: accounts for expanded min-height so 1-line text i
             lineHeight: 23.25,
             wasMultiline: false,
         }),
-        true,
-    );
-});
-
-test("hasStructuralExpandSignal: identifies width-independent expand triggers", () => {
-    assertEquals(hasStructuralExpandSignal(baseSignals()), false);
-    assertEquals(
-        hasStructuralExpandSignal(baseSignals({ text: "单行短句" })),
-        false,
-    );
-    assertEquals(
-        hasStructuralExpandSignal(baseSignals({ text: "a\nb" })),
-        true,
-    );
-    assertEquals(
-        hasStructuralExpandSignal(baseSignals({ attachmentCount: 1 })),
-        true,
-    );
-    assertEquals(
-        hasStructuralExpandSignal(baseSignals({ mentionedNoteCount: 1 })),
-        true,
-    );
-    assertEquals(
-        hasStructuralExpandSignal(baseSignals({ isDraggingFiles: true })),
-        true,
-    );
-    assertEquals(
-        hasStructuralExpandSignal(baseSignals({ hasError: true })),
         true,
     );
 });

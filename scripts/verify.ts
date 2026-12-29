@@ -193,13 +193,14 @@ if (import.meta.main) {
         { label: "check:arch", cmd: process.execPath, args: ["scripts/check-arch.ts"] },
         { label: "check:ui", cmd: process.execPath, args: ["scripts/check-ui.ts"] },
         { label: "check:agents", cmd: process.execPath, args: ["scripts/check-agents.ts"] },
-        { label: "check:e2e", cmd: process.execPath, args: ["scripts/e2e/run.ts", "check"] },
+        { label: "check:compat", cmd: process.execPath, args: ["scripts/check-compat.ts"] },
+        ...(options.e2eSuites.length === 0
+            ? [{ label: "check:e2e", cmd: process.execPath, args: ["scripts/e2e/run.ts", "check"] }]
+            : []),
         ...(options.noBundle
             ? []
             : [{ label: "check:bundle", cmd: "pnpm", args: ["run", "check:bundle"] }]),
-        { label: "test:web", cmd: "pnpm", args: ["run", "test:web"] },
-        { label: "test:scripts", cmd: "pnpm", args: ["run", "test:scripts"] },
-        { label: "test:backend", cmd: "pnpm", args: ["run", "test:backend"] },
+        { label: "test", cmd: "pnpm", args: ["run", "test"] },
     ];
 
     console.log(`=== Wave 1: running ${wave1.length} checks in parallel ===`);
@@ -223,36 +224,27 @@ if (import.meta.main) {
         console.log(
             `=== Wave 2: running ${options.e2eSuites.length} E2E suite(s) (--parallel --skip-build) ===`,
         );
-        for (const suite of options.e2eSuites) {
-            const e2eArgs = [
-                "scripts/e2e/run.ts",
-                suite,
-                "--parallel",
-                "--skip-build",
-                ...(options.timeoutMs !== null
-                    ? ["--timeout", String(options.timeoutMs)]
-                    : []),
-                ...(suite === "affected" && options.base !== undefined
-                    ? ["--base", options.base]
-                    : []),
-            ];
-            const start = performance.now();
-            const child = spawn(process.execPath, e2eArgs, { stdio: "inherit" });
-            const code = await new Promise<number>((resolve, reject) => {
-                child.once("error", reject);
-                child.once("close", (exitCode, signal) => {
-                    resolve(exitCode ?? (signal ? 1 : 0));
-                });
-            });
-            const seconds = (performance.now() - start) / 1000;
-            if (code !== 0) {
-                console.error(
-                    `FAILED in Wave 2 (${suite}) after ${seconds.toFixed(1)}s`,
-                );
-                process.exit(code);
-            }
-            console.log(`[PASS] e2e:${suite} (${seconds.toFixed(1)}s)`);
+        const suite = options.e2eSuites.join(",");
+        const e2eArgs = [
+            "scripts/e2e/run.ts",
+            suite,
+            "--parallel",
+            "--skip-build",
+            ...(options.timeoutMs !== null ? ["--timeout", String(options.timeoutMs)] : []),
+            ...(options.base !== undefined ? ["--base", options.base] : []),
+        ];
+        const start = performance.now();
+        const child = spawn(process.execPath, e2eArgs, { stdio: "inherit" });
+        const { promise, resolve, reject } = Promise.withResolvers<number>();
+        child.once("error", reject);
+        child.once("close", (exitCode, signal) => resolve(exitCode ?? (signal ? 1 : 0)));
+        const code = await promise;
+        const seconds = (performance.now() - start) / 1000;
+        if (code !== 0) {
+            console.error(`FAILED in Wave 2 (${suite}) after ${seconds.toFixed(1)}s`);
+            process.exit(code);
         }
+        console.log(`[PASS] e2e:${suite} (${seconds.toFixed(1)}s)`);
     }
 
     const totalSeconds = (performance.now() - totalStart) / 1000;

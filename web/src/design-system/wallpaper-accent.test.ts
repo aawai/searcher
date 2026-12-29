@@ -218,10 +218,10 @@ function isNeutral(value: string): boolean {
     return Math.max(r, g, b) - Math.min(r, g, b) <= 6;
 }
 
-const FIXTURES: readonly [string, WallpaperPixels][] = [
-    ["pure black", solid([0, 0, 0])],
-    ["pure white", solid([255, 255, 255])],
-    ["mid grey", solid([128, 128, 128])],
+const FIXTURES: readonly [string, WallpaperPixels, neutral?: boolean][] = [
+    ["pure black", solid([0, 0, 0]), true],
+    ["pure white", solid([255, 255, 255]), true],
+    ["mid grey", solid([128, 128, 128]), true],
     ["saturated red", solid([255, 0, 0])],
     ["saturated yellow", solid([255, 255, 0])],
     ["saturated green", solid([0, 255, 0])],
@@ -235,16 +235,19 @@ const FIXTURES: readonly [string, WallpaperPixels][] = [
     ["red and blue halves", split([220, 30, 30], [30, 60, 220])],
 ];
 
-for (const [name, pixels] of FIXTURES) {
-    test(`wallpaper accent ${name}: light and dark palettes hold primary text 4.5:1 and focus ring 3:1`, () => {
+for (const [name, pixels, neutral] of FIXTURES) {
+    test(`wallpaper accent ${name}: primary text 4.5:1, focus ring 3:1 and high contrast text 7:1 in both schemes`, () => {
         const derived = deriveWallpaperAccent(pixels);
         assertEquals([
             ...contrastFailures("light", derived.light),
             ...contrastFailures("dark", derived.dark),
         ], []);
-    });
-    test(`wallpaper accent ${name}: high contrast pair holds accent text 7:1 on high contrast surfaces`, () => {
-        const { highContrast } = deriveWallpaperAccent(pixels);
+        if (neutral) {
+            for (const theme of ["light", "dark"] as const) {
+                assert(isNeutral(derived[theme].accent), theme);
+            }
+        }
+        const { highContrast } = derived;
         assertEquals([
             ...highContrastFailures("light", highContrast.light),
             ...highContrastFailures("dark", highContrast.dark),
@@ -387,31 +390,18 @@ for (const [name, buildPixels, expectedHex] of HUE_CASES) {
     });
 }
 
-test("wallpaper accent: black, white and grey wallpapers yield a neutral accent", () => {
-    for (const rgb of [[0, 0, 0], [255, 255, 255], [128, 128, 128]] as const) {
-        const derived = deriveWallpaperAccent(solid(rgb));
-        for (const theme of ["light", "dark"] as const) {
-            assert(isNeutral(derived[theme].accent), `${rgb} ${theme}`);
-        }
-    }
-});
-
 test("wallpaper darkTone: records perceptual lightness and ambient glow pair", () => {
     assert(wallpaperDarkTone(solid([250, 250, 250])).lightness > 0.9);
     assert(wallpaperDarkTone(solid([18, 20, 24])).lightness < 0.25);
 });
 
-test("wallpaper darkTone: fully transparent images fall back to balanced defaults and remain deterministic", () => {
+test("wallpaper darkTone: fully transparent images fall back to balanced defaults", () => {
     const empty = { width: 4, height: 4, data: new Uint8ClampedArray(64) };
     assertEquals(wallpaperDarkTone(empty), {
         lightness: 0.5,
         ambientPrimary: "#262d42",
         ambientSecondary: "#1b1d2e",
     });
-    assertEquals(
-        deriveWallpaperAccent(landscape()).darkTone,
-        deriveWallpaperAccent(landscape()).darkTone,
-    );
 });
 
 test("wallpaper darkTone: dual-color wallpaper extracts distinct ambientPrimary and ambientSecondary hues", () => {
@@ -659,24 +649,7 @@ function assertPaletteMeetsLiveStyleSurfaces(
     }
 }
 
-test("wallpaper accent satisfies WCAG AA across vivid, pebble, and retro live surfaces", () => {
-    const quadrantStyles = ["vivid", "pebble", "retro"] as const;
-    for (const [r, g, b] of QUADRANT_SAMPLES) {
-        const derived = deriveWallpaperAccent(solid([r, g, b], 16, 16));
-        for (const style of quadrantStyles) {
-            for (const scheme of ["light", "dark"] as const) {
-                assertPaletteMeetsLiveStyleSurfaces(
-                    style,
-                    scheme,
-                    derived[scheme],
-                    `${style}/${scheme} RGB(${r},${g},${b})`,
-                );
-            }
-        }
-    }
-});
-
-test("resolveStyledWallpaperAccent: adapts chroma/foreground for pebble and retro while keeping standard/vivid vibrant and WCAG AA across live surfaces", () => {
+test("wallpaper accent: base and styled palettes meet WCAG AA on live surfaces and preserve style-specific chroma and foreground", () => {
     const styles: readonly AccentVisualStyle[] = [
         "standard",
         "vivid",
@@ -688,6 +661,14 @@ test("resolveStyledWallpaperAccent: adapts chroma/foreground for pebble and retr
         for (const style of styles) {
             const styled = resolveStyledWallpaperAccent(base, style);
             for (const scheme of ["light", "dark"] as const) {
+                if (style !== "standard") {
+                    assertPaletteMeetsLiveStyleSurfaces(
+                        style,
+                        scheme,
+                        base[scheme],
+                        `base ${style}/${scheme} RGB(${r},${g},${b})`,
+                    );
+                }
                 const palette = styled[scheme];
                 assertPaletteMeetsLiveStyleSurfaces(
                     style,

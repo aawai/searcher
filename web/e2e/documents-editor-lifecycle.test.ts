@@ -12,6 +12,7 @@ import type {
     DocumentDto,
 } from "../../src/shared/documents.ts";
 import { settlePresentation } from "./helpers/browser.ts";
+import { openDocumentPage } from "./helpers/documents.ts";
 import { waitForDocument } from "./helpers/document-state.ts";
 import {
     closeLibrary,
@@ -23,7 +24,6 @@ import {
 } from "./helpers/library.ts";
 import {
     apiRequest,
-    openAuthenticatedPage,
     openE2eHarness,
 } from "./helpers/production-app.ts";
 
@@ -41,28 +41,32 @@ function fulfill500(route: Route, message: string) {
 
 test("production documents editor lifecycle contracts", async () => {
     await using harness = await openE2eHarness({
+        domOnly: true,
         app: { tempPrefix: "searcher_docs_editor_e2e_" },
     });
     const { origin } = harness;
-    await using session = await openAuthenticatedPage(harness, {
-        username: "documents_editor_lifecycle_tester",
-        displayName: "Documents Editor Lifecycle Tester",
-        contextOptions: {
+    await using session = await openDocumentPage(
+        harness,
+        "documents_editor_lifecycle_tester",
+        async ({ notebook }, context) => {
+            const [res, folder] = await Promise.all([
+                context.request.patch(`${origin}/api/preferences`, {
+                    headers: { Origin: origin },
+                    data: { theme: "system" },
+                }),
+                notebook("创建目标笔记本"),
+            ]);
+            if (!res.ok()) throw new Error(await res.text());
+            return folder;
+        },
+        {
             colorScheme: "light",
             viewport: { width: 1440, height: 900 },
         },
-        beforeGoto: async ({ context }) => {
-            const res = await context.request.patch(
-                `${origin}/api/preferences`,
-                {
-                    headers: { Origin: origin },
-                    data: { theme: "system" },
-                },
-            );
-            assert(res.ok(), await res.text());
-        },
-    });
-    const { page } = session;
+        "/",
+        "Documents Editor Lifecycle Tester",
+    );
+    const { page, fixture: notebook } = session;
 
     const createDocument = (input: CreateDocumentInput) =>
         apiRequest<DocumentDto>(page, "/api/documents", "POST", input);
@@ -104,8 +108,7 @@ test("production documents editor lifecycle contracts", async () => {
     async function openEditor(id: string) {
         await reopenDocuments();
         await row(id).locator("h4 button").click();
-        await editor.waitFor();
-        await saveStatus("saved").waitFor();
+        await Promise.all([editor.waitFor(), saveStatus("saved").waitFor()]);
     }
 
     async function openSource() {
@@ -129,12 +132,6 @@ test("production documents editor lifecycle contracts", async () => {
     await runE2eStep(
         "New note targets follow the open note or folder quick-create, never pin to home",
         async () => {
-            const notebook = await apiRequest<{ id: string }>(
-                page,
-                "/api/document-notebooks",
-                "POST",
-                { name: "创建目标笔记本", parentId: null },
-            );
             await openNotes(page);
             await ensureSidebarOpen(page);
             const create = panel.locator(
@@ -309,8 +306,7 @@ test("production documents editor lifecycle contracts", async () => {
             const conflict = page.locator(
                 '[role="dialog"][data-dialog="conflict"]',
             );
-            const remoteUpdate = async (body: string) => {
-                const { version } = await readDocument(doc.id);
+            const remoteUpdate = async (body: string, version: number) => {
                 await apiRequest(page, `/api/documents/${doc.id}`, "PATCH", {
                     body,
                     version,
@@ -329,7 +325,7 @@ test("production documents editor lifecycle contracts", async () => {
             };
 
             await source.fill("Local conflicting edit body");
-            await remoteUpdate("Remote update performed on server");
+            await remoteUpdate("Remote update performed on server", doc.version);
             await source.blur();
             await conflict.waitFor();
             for (
@@ -358,8 +354,9 @@ test("production documents editor lifecycle contracts", async () => {
             );
             await saveStatus("saved").waitFor();
 
+            const { version } = await readDocument(doc.id);
             await source.fill("Local override content will prevail");
-            await remoteUpdate("Server update version three");
+            await remoteUpdate("Server update version three", version);
             await source.blur();
             await conflict.waitFor();
             await resolveConflict("local");

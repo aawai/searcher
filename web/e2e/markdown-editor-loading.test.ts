@@ -19,7 +19,7 @@ import {
 } from "./helpers/production-app.ts";
 
 async function openTrackedPage(harness: E2eHarness) {
-    const context = await harness.browser.newContext({
+    const context = await harness.newContext({
         viewport: { width: 1440, height: 900 },
     });
     const page = await context.newPage();

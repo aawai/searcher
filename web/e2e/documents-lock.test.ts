@@ -3,11 +3,8 @@ import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { openNoteRows } from "./helpers/library.ts";
 import { scopedEnv } from "./helpers/fake-ai.ts";
-import {
-    apiRequest,
-    loginAndVisit,
-    openE2eHarness,
-} from "./helpers/production-app.ts";
+import { openDocumentPage } from "./helpers/documents.ts";
+import { apiRequest, openE2eHarness } from "./helpers/production-app.ts";
 
 const ENCRYPTION_KEY = "documents-lock-e2e-key";
 const LOCK_PASSWORD = "e2e-lock-password";
@@ -20,38 +17,24 @@ const ONE_PIXEL_PNG = Uint8Array.from(
 );
 
 test("Documents lock: setup, gate, wrong/right password, relock, search/asset isolation, on_leave, and permanent unlock", async () => {
-    using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY, {
-        override: true,
-    });
-    await using harness = await openE2eHarness();
-    const credentials = await harness.app.seedAskFixtureUser({
-        username: "doc_lock_user",
-        password: "Doc-lock-pass-123!",
-    });
-    const { page } = await harness.newPage({
-        viewport: { width: 1440, height: 900 },
-    });
-    await loginAndVisit(page, harness.origin, "/", credentials);
-
-    // Seed secret & normal documents via API, plus an image attachment on the secret doc.
-    const secretDoc = await apiRequest<{ id: string }>(
-        page,
-        "/api/documents",
-        "POST",
-        {
-            title: "Confidential Plan",
-            body: "UltraSecretToken9988",
+    using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY);
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openDocumentPage(
+        harness,
+        "doc_lock_user",
+        async ({ note }) => {
+            const secretDoc = await note({
+                title: "Confidential Plan",
+                body: "UltraSecretToken9988",
+            });
+            const normalDoc = await note({
+                title: "Normal Note",
+                body: "Public body text",
+            });
+            return { secretDoc, normalDoc };
         },
     );
-    const normalDoc = await apiRequest<{ id: string }>(
-        page,
-        "/api/documents",
-        "POST",
-        {
-            title: "Normal Note",
-            body: "Public body text",
-        },
-    );
+    const { page, fixture: { secretDoc, normalDoc } } = session;
     const uploadedAssetId = await page.evaluate(
         async ({ docId, bytes }) => {
             const form = new FormData();
@@ -73,7 +56,6 @@ test("Documents lock: setup, gate, wrong/right password, relock, search/asset is
         { docId: secretDoc.id, bytes: Array.from(ONE_PIXEL_PNG) },
     );
 
-    await page.reload();
     await openNoteRows(page);
     await page.locator(`[data-document-id="${secretDoc.id}"] h4 button`).click();
     await page.locator(".document-editor-container .ProseMirror").waitFor();
@@ -198,7 +180,11 @@ test("Documents lock: setup, gate, wrong/right password, relock, search/asset is
             // Switch to normal document and back to secret document.
             await page.locator(`[data-document-id="${normalDoc.id}"] h4 button`)
                 .click();
-            await page.waitForTimeout(300);
+            await page.waitForFunction(() =>
+                document.querySelector<HTMLInputElement>(
+                    '[data-notes-field="title"]',
+                )?.value === "Normal Note"
+            );
             await page.locator(`[data-document-id="${secretDoc.id}"] h4 button`)
                 .click();
             await page.locator('[data-doc-lock-gate="true"]').waitFor();

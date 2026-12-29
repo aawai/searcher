@@ -1,31 +1,18 @@
 import { test } from "vitest";
 import { assert, assertEquals, assertMatch } from "@std/assert";
 import type { BrowserContextOptions, Locator, Page } from "playwright";
-import { ensureSidebarOpen, libraryWindow } from "./helpers/library.ts";
-import {
-    apiRequest,
-    loginAndVisit,
-    openE2eHarness,
-} from "./helpers/production-app.ts";
-
-const DESKTOP: BrowserContextOptions = {
-    viewport: { width: 1440, height: 900 },
-};
+import { libraryWindow } from "./helpers/library.ts";
+import { type DocumentSeed, openTreeFixture } from "./helpers/documents.ts";
 const TOUCH_MOBILE: BrowserContextOptions = {
     viewport: { width: 390, height: 844 },
     hasTouch: true,
     isMobile: true,
 };
 
-async function seed(page: Page) {
-    const notebook = (name: string, parentId: string | null = null) =>
-        apiRequest<{ id: string }>(page, "/api/document-notebooks", "POST", {
-            name,
-            parentId,
-        }).then((item) => item.id);
-    const work = await notebook("工作");
-    const weekly = await notebook("周报", work);
-    const reading = await notebook("读书");
+async function seed({ notebook, note }: DocumentSeed) {
+    const { id: work } = await notebook("工作");
+    const { id: weekly } = await notebook("周报", work);
+    const { id: reading } = await notebook("读书");
     const docs = [
         { title: "工作笔记", body: "w", notebookId: work },
         { title: "周报一", body: "w1", notebookId: weekly },
@@ -38,7 +25,7 @@ async function seed(page: Page) {
         { title: "散记二", body: "s2" },
     ];
     for (const doc of docs) {
-        await apiRequest(page, "/api/documents", "POST", doc);
+        await note(doc);
     }
     return { work, weekly, reading };
 }
@@ -81,38 +68,21 @@ const expanded = (locator: Locator) => locator.getAttribute("aria-expanded");
 const isFocused = (locator: Locator) =>
     locator.evaluate((el) => el === document.activeElement);
 
-async function openTreeFixture(options: BrowserContextOptions = DESKTOP) {
-    const harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
-    const { page, context } = await harness.newPage(options);
-    await loginAndVisit(page, harness.origin, "/", user);
-    return {
-        page,
-        context,
-        origin: harness.origin,
-        ui: sidebar(page),
-        async openTree() {
-            await page.goto(harness.origin + "/?view=notes");
-            await ensureSidebarOpen(page);
-        },
-        [Symbol.asyncDispose]: () => harness.close(),
-    };
-}
-
 test("笔记本树：结构、键盘、懒加载、根目录与收藏标记", async () => {
-    await using fx = await openTreeFixture();
-    const { page, ui } = fx;
     const listRequests: string[] = [];
-    page.on("request", (request) => {
-        const url = new URL(request.url());
-        if (
-            url.pathname === "/api/documents" && url.searchParams.has("scope")
-        ) {
-            listRequests.push(url.search);
-        }
+    await using fx = await openTreeFixture(sidebar, async (api, context) => {
+        const ids = await seed(api);
+        context.on("request", (request) => {
+            const url = new URL(request.url());
+            if (
+                url.pathname === "/api/documents" && url.searchParams.has("scope")
+            ) {
+                listRequests.push(url.search);
+            }
+        });
+        return ids;
     });
-    const ids = await seed(page);
-    await fx.openTree();
+    const { page, ui, ids } = fx;
     await ui.tree.waitFor();
 
     // Structure: search + create row, fixed entries, notebook area, trash; no legacy filters.
@@ -207,15 +177,15 @@ test("笔记本树：结构、键盘、懒加载、根目录与收藏标记", as
 });
 
 test("笔记本树：根目录分页", async () => {
-    await using fx = await openTreeFixture();
-    const { page, ui } = fx;
-    for (let index = 1; index <= 25; index++) {
-        await apiRequest(page, "/api/documents", "POST", {
-            title: `根笔记${String(index).padStart(2, "0")}`,
-            body: "root",
-        });
-    }
-    await fx.openTree();
+    await using fx = await openTreeFixture(sidebar, async ({ note }) => {
+        for (let index = 1; index <= 25; index++) {
+            await note({
+                title: `根笔记${String(index).padStart(2, "0")}`,
+                body: "root",
+            });
+        }
+    });
+    const { ui } = fx;
     await ui.item("根笔记25").waitFor();
     assertEquals(await ui.item(/^根笔记\d\d$/).count(), 20);
     assertEquals(await ui.item("加载更多").getAttribute("aria-level"), "1");
@@ -226,10 +196,8 @@ test("笔记本树：根目录分页", async () => {
 });
 
 test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切换与延迟创建落点", async () => {
-    await using fx = await openTreeFixture();
+    await using fx = await openTreeFixture(sidebar, seed);
     const { page, origin, ui } = fx;
-    await seed(page);
-    await fx.openTree();
     await ui.tree.waitFor();
 
     const menu = page.getByRole("menu");
@@ -424,10 +392,8 @@ test("笔记本树：右键 / ⋯ / 键盘菜单、创建目标、模式切换�
 });
 
 test("笔记本树：触屏长按打开同一份菜单，松手不触发节点", async () => {
-    await using fx = await openTreeFixture(TOUCH_MOBILE);
+    await using fx = await openTreeFixture(sidebar, seed, TOUCH_MOBILE);
     const { page, context, ui } = fx;
-    await seed(page);
-    await fx.openTree();
     await ui.tree.waitFor();
 
     const session = await context.newCDPSession(page);

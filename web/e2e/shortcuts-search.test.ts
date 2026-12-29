@@ -3,15 +3,18 @@ import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Locator, Page, Route } from "playwright";
 import {
+    accelerateTransitions,
     assertNoHorizontalOverflow,
     settleAnimations,
 } from "./helpers/browser.ts";
 import { mockWebSearch, SUGGESTIONS_ROUTE } from "./helpers/fake-ai.ts";
 import {
     apiRequest,
+    authenticateContext,
     openAuthenticatedPage,
     openE2eHarness,
-    registerUser,
+    seedSessionUser,
+    visitWithSession,
 } from "./helpers/production-app.ts";
 import { dockItem, windowFrame } from "./helpers/dock.ts";
 import { assertNarrowMasthead } from "./helpers/home-search.ts";
@@ -68,6 +71,7 @@ test("phone search leaves each topbar touch slot usable on the first tap", async
     await guest.page.goto(harness.origin);
     await using account = await openAuthenticatedPage(harness, {
         username: "search_topbar",
+        plainAppearance: true,
         contextOptions,
     });
     for (const { page } of [guest, account]) {
@@ -89,14 +93,17 @@ test("phone search leaves each topbar touch slot usable on the first tap", async
                     await search.fill("123+456");
                     await page.getByRole("option").filter({ hasText: "579" }).first().waitFor();
                     await search.press("Escape");
-                    await expectExpanded(search, "false");
-                    assert(await isFocused(search));
-                    assertEquals(await search.inputValue(), "123+456");
+                    const state = await search.evaluate((el: HTMLInputElement) => ({
+                        expanded: el.getAttribute("aria-expanded"),
+                        focused: document.activeElement === el,
+                        value: el.value,
+                    }));
+                    assertEquals(state.expanded, "false");
+                    assert(state.focused);
+                    assertEquals(state.value, "123+456");
                 }
                 await assertNarrowMasthead(page);
-                for (const target of slots) {
-                    await assertTouchSlot(target);
-                }
+                await Promise.all(slots.map((target) => assertTouchSlot(target)));
                 await tapAtCenter(appearance, focused ? 0 : 21);
                 await panel.waitFor();
                 assert(!(await isFocused(search)));
@@ -133,23 +140,25 @@ test("phone search leaves each topbar touch slot usable on the first tap", async
 
 test("narrow search, masthead and first suggestion survive viewport and input changes", async () => {
     await using harness = await openE2eHarness();
-    await using account = await openAuthenticatedPage(harness, {
-        username: "search_geometry",
-        contextOptions: {
-            hasTouch: true,
-            viewport: { width: 390, height: 844 },
-        },
+    const { page, context } = await harness.newPage({
+        hasTouch: true,
+        viewport: { width: 390, height: 844 },
     });
-    const { page } = account;
+    const user = await seedSessionUser(harness.app, {
+        username: "search_geometry",
+        plainAppearance: true,
+    });
+    await authenticateContext(context, harness.app, user);
     const search = page.locator("#search-query");
     const peek = page.locator(".home-masthead__peek");
     const appearance = page.locator(".appearance-picker-trigger");
     for (const visualStyle of ["standard", "vivid", "pebble", "retro"]) {
-        await apiRequest(page, "/api/preferences", "PATCH", {
-            visualStyle,
-            accent: "rose",
+        const saved = await context.request.patch(harness.origin + "/api/preferences", {
+            headers: { Origin: harness.origin },
+            data: { visualStyle, accent: "rose", botanicalScene: null },
         });
-        await page.reload();
+        if (!saved.ok()) throw new Error(await saved.text());
+        await page.goto(harness.origin);
         await search.waitFor();
         await page.waitForFunction(
             (style) =>
@@ -173,9 +182,10 @@ test("narrow search, masthead and first suggestion survive viewport and input ch
         await tapAtCenter(appearance);
         await page.locator(".appearance-picker-body").waitFor();
         await page.keyboard.press("Escape");
-        await page
-            .locator(".appearance-picker-body")
-            .waitFor({ state: "hidden" });
+        await page.waitForFunction(() => {
+            const picker = document.querySelector(".appearance-picker-body");
+            return !picker?.checkVisibility({ visibilityProperty: true });
+        });
         await search.fill("123+4567");
         await first.waitFor();
         // In the linear part of the phone inset (15dvh), derive the viewport
@@ -272,7 +282,9 @@ test("moving phone search and sheet accept the first tap without bypassing modal
     await using harness = await openE2eHarness();
     await using account = await openAuthenticatedPage(harness, {
         username: "search_motion",
+        plainAppearance: true,
         contextOptions: {
+            reducedMotion: "no-preference",
             hasTouch: true,
             viewport: { width: 390, height: 844 },
         },
@@ -345,7 +357,8 @@ test("moving phone search and sheet accept the first tap without bypassing modal
 test("production search shortcuts respect editable focus and submit command targets", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;
-    const { page } = await harness.newPage();
+    const { page } = await harness.newPage({ reducedMotion: "reduce" });
+    await accelerateTransitions(page);
     await page.goto(origin);
     const search = page.locator(".search-form input");
     await search.waitFor();
@@ -525,8 +538,6 @@ test("production search shortcuts respect editable focus and submit command targ
     await runE2eStep(
         "IME candidate keys and submit do not select commands, then normal Enter works",
         async () => {
-            await page.goto(origin);
-            await search.waitFor();
             await search.fill("/g");
             await page.getByRole("option").filter({ hasText: "/g" }).first()
                 .waitFor();
@@ -675,11 +686,12 @@ test("production search shortcuts respect editable focus and submit command targ
                 /bing\.com\/search/,
                 "/ai guest question",
             );
-            await registerUser(page, origin, {
+            const user = await seedSessionUser(harness.app, {
                 username: "shortcut_search",
+                plainAppearance: true,
                 displayName: "Shortcut Search",
-                password: "Shortcut-test-password-103",
             });
+            await visitWithSession(page, harness.app, user);
             await search.fill("/ai signed in question");
             await search.press("Enter");
             await assertSearchQuery(
@@ -779,9 +791,12 @@ test("production search shortcuts respect editable focus and submit command targ
             await harness.withPage(
                 { hasTouch: true, viewport: { width: 390, height: 844 } },
                 async (mobile) => {
+                    await mockWebSearch(mobile.context());
                     await mobile.goto(origin);
-                    await mobile.getByRole("combobox").fill("/g");
-                    await mobile.getByRole("option").first().waitFor();
+                    const search = mobile.getByRole("combobox");
+                    const options = mobile.getByRole("option");
+                    await search.fill("/g");
+                    await options.first().waitFor();
                     // Focus raises the phone search box; measure once it settled.
                     await settleAnimations(mobile, ".hero");
                     const frame = await mobile.locator(".search-frame")
@@ -794,12 +809,14 @@ test("production search shortcuts respect editable focus and submit command targ
                             submitBtn,
                         ]
                     ) {
-                        const hit = await hitSize(target);
+                        const [hit, box] = await Promise.all([
+                            hitSize(target),
+                            target.boundingBox(),
+                        ]);
                         assert(
                             hit.width >= 44 && hit.height >= 44,
                             `hit=${JSON.stringify(hit)}`,
                         );
-                        const box = await target.boundingBox();
                         assert(
                             box && box.y >= frame.y + 3 &&
                                 box.y + box.height <=
@@ -809,14 +826,20 @@ test("production search shortcuts respect editable focus and submit command targ
                             } frame=${JSON.stringify(frame)}`,
                         );
                     }
-                    const optionBox = await mobile.getByRole("option").first()
-                        .boundingBox();
-                    assert(
-                        optionBox && optionBox.height >= 38 &&
-                            optionBox.height <= 42,
-                        `option height=${optionBox?.height}`,
-                    );
+                    const assertOptionHeights = async (query: string) => {
+                        const heights = await options.evaluateAll((nodes) =>
+                            nodes.map((node) => node.getBoundingClientRect().height)
+                        );
+                        assert(heights.length > 0, `no options for ${query}`);
+                        for (const height of heights) {
+                            assert(height >= 38 && height <= 42, `${query} option height=${height}`);
+                        }
+                    };
+                    await assertOptionHeights("/g");
                     await assertNoHorizontalOverflow(mobile, "touch search");
+                    await search.fill("/");
+                    await mobile.locator('[data-omnibox-kind="command"]').first().waitFor();
+                    await assertOptionHeights("/");
                 },
             );
         },
@@ -832,12 +855,16 @@ test("production search shortcuts respect editable focus and submit command targ
                     viewport: { width: 393, height: 852 },
                 },
                 async (mobile, touchContext) => {
-                    await registerUser(mobile, origin, {
+                    const user = await seedSessionUser(harness.app, {
                         username: "mobile_search_return",
+                        plainAppearance: true,
                     });
-                    await apiRequest(mobile, "/api/preferences", "PATCH", {
-                        searchTarget: "new",
+                    await authenticateContext(touchContext, harness.app, user);
+                    const saved = await touchContext.request.patch(origin + "/api/preferences", {
+                        headers: { Origin: origin },
+                        data: { searchTarget: "new" },
                     });
+                    if (!saved.ok()) throw new Error(await saved.text());
                     await mobile.route(SUGGESTIONS_ROUTE, (route) =>
                         route.fulfill({
                             contentType: "application/json",

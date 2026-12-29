@@ -3,7 +3,7 @@ import { assertEquals } from "@std/assert";
 import { openE2eHarness } from "./helpers/production-app.ts";
 
 test("guests see no AI entry on home; a conversation link signs in and returns to it #196 #237", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const credentials = await harness.app.seedAskFixtureUser({
         username: "guest_ai_entry",
         password: "Guest-AI-password-196!",

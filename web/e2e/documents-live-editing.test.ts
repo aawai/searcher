@@ -2,29 +2,17 @@ import { runE2eStep } from "./helpers/step.ts";
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import { openNoteRows } from "./helpers/library.ts";
-import {
-    apiRequest,
-    loginAndVisit,
-    openE2eHarness,
-} from "./helpers/production-app.ts";
+import { openDocumentPage } from "./helpers/documents.ts";
+import { apiRequest, openE2eHarness } from "./helpers/production-app.ts";
 
 test("Documents rich editing: IME, shortcuts and silent cloud replacement", async () => {
-    await using harness = await openE2eHarness();
-    const credentials = await harness.app.seedAskFixtureUser({
-        username: "doc_live_user",
-        password: "Doc-live-pass-123!",
-    });
-    const { page } = await harness.newPage({
-        viewport: { width: 1440, height: 900 },
-    });
-    await loginAndVisit(page, harness.origin, "/", credentials);
-    const { id } = await apiRequest<{ id: string }>(
-        page,
-        "/api/documents",
-        "POST",
-        { title: "Live business", body: "旧正文" },
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openDocumentPage(
+        harness,
+        "doc_live_user",
+        ({ note }) => note({ title: "Live business", body: "旧正文" }),
     );
-    await page.reload();
+    const { page, fixture: { id } } = session;
     await openNoteRows(page);
     await page.locator(`[data-document-id="${id}"] h4 button`).click();
 

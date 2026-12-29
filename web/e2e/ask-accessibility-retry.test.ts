@@ -10,8 +10,9 @@ import type { DocumentDto } from "../../src/shared/documents.ts";
 import type { ConversationFullData } from "../src/features/ask/types.ts";
 import {
     apiRequest,
-    loginAndVisit,
     openE2eHarness,
+    seedAiSessionUser,
+    visitWithSession,
 } from "./helpers/production-app.ts";
 import { settlePresentation } from "./helpers/browser.ts";
 import { assertTouchSlot, hitSize } from "./helpers/touch-target.ts";
@@ -98,14 +99,11 @@ async function waitLiveStatus(
 
 test("Ask: mobile guidance, local failure and interrupted retry (#204)", async () => {
     await using harness = await openE2eHarness();
-    const credentials = await harness.app.seedAskFixtureUser({
-        username: "ask_ui_204",
-        password: "Ask-UI-password-204!",
-    });
+    const user = await seedAiSessionUser(harness.app, "ask_ui_204", { plainAppearance: true });
     await harness.app.store.run((db) =>
         db.insert(aiModels).values({
             id: "model_stability_no_tools_204",
-            providerId: credentials.providerId,
+            providerId: user.providerId,
             modelId: "mock-model-no-tools",
             displayName: "无工具模型",
             enabled: true,
@@ -183,7 +181,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
                     role: "assistant",
                     content: responseText,
                     parts: assistantParts,
-                    providerId: credentials.providerId,
+                    providerId: user.providerId,
                     modelId: "mock-model-standard",
                     status,
                     variantGroupId: request.regenerateMessageId ?? null,
@@ -192,7 +190,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
                 return {
                     conversation: {
                         id: conversationId,
-                        userId: credentials.userId,
+                        userId: user.id,
                         title: request.message.slice(0, 60),
                         historyEnabled: true,
                         activeLeafMessageId: assistantMessageId,
@@ -313,7 +311,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
                         : route.continue(),
             );
 
-            await loginAndVisit(page, harness.origin, "/ask", credentials);
+            await visitWithSession(page, harness.app, user, "/ask");
             const createdDocument = await apiRequest<DocumentDto>(
                 page,
                 "/api/documents",

@@ -1566,7 +1566,7 @@ test("createApp wires shared icons into pre-created AiService when icons was omi
             fetchFn: mockFetch,
         });
         await withTestApp(async (ctx) => {
-            const session = await ctx.registerUser("wire_test_user");
+            const session = await ctx.seedUser("wire_test_user");
             const provider = await createTestProvider(ai, session.user.id, {
                 name: "Images",
                 baseUrl: "https://images.example/v1",

@@ -1,17 +1,19 @@
 import { spawn } from "node:child_process";
+import { availableParallelism } from "node:os";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import {
     checkSuites,
     expandExecutionShards,
     selectAffected,
+    selectedFiles,
     suiteFiles,
 } from "./suites.ts";
-import { parseRunOptions } from "./options.ts";
+import { parseSuiteRequest } from "./options.ts";
 import { collectAffectedPaths } from "./affected.ts";
 import { summarizeJunit, triageAdvice } from "./junit-summary.ts";
 
 // Build runs on Node/Vite; Playwright E2E test files run on Vitest.
-const options = parseRunOptions(
+const { options, requested } = parseSuiteRequest(
     process.argv.slice(2),
     process.env.E2E_TIMEOUT_MS,
 );
@@ -20,15 +22,16 @@ if (options.kind === "check") {
     console.log(`E2E manifest covers ${suiteFiles("full").length} files.`);
     process.exit(0);
 }
-const { suite, parallel, failFast, timeoutMs } = options;
-const changes = suite === "affected"
+const { parallel, failFast, timeoutMs } = options;
+const suite = requested.join(",");
+const changes = options.suite === "affected"
     ? await collectAffectedPaths(options.base)
     : null;
 const selection = changes ? selectAffected(changes.paths) : null;
-const shards = selection ? expandExecutionShards(selection.suites) : null;
-const files = selection
-    ? selection.files
-    : suiteFiles(suite as Exclude<typeof suite, "affected">);
+const shards = selection ? expandExecutionShards(requested.flatMap((name) =>
+    name === "affected" ? selection.suites : [name]
+)) : null;
+const files = selectedFiles(requested, selection?.files ?? []);
 if (selection && changes && shards) {
     console.log(
         `Affected base: ${
@@ -44,7 +47,13 @@ if (selection && changes && shards) {
         "Affected is local diagnostic guidance; current-revision CI coverage can satisfy the full gate without repeating local full.",
     );
 }
-const jobs = process.env.E2E_JOBS ?? process.env.DENO_JOBS ?? "4";
+// Bound the total number of active cases, including concurrent visual styles.
+const jobs = process.env.E2E_JOBS ?? process.env.DENO_JOBS ??
+    String(Math.min(8, availableParallelism()));
+if (parallel && (!/^[1-9]\d*$/.test(jobs) || !Number.isSafeInteger(Number(jobs)))) {
+    throw new Error("E2E_JOBS must be a positive integer");
+}
+const workers = parallel ? Math.min(Number(jobs), files.length) : 1;
 const reportDir = process.env.E2E_REPORT_DIR ??
     `artifacts/e2e/${suite}-${Date.now()}-${crypto.randomUUID()}`;
 await mkdir(reportDir, { recursive: true });
@@ -86,6 +95,8 @@ async function run(
                 NODE_ENV: "test",
                 E2E_REPORT_DIR: reportDir,
                 E2E_JOBS: jobs,
+                // Vitest 5 applies CLI maxConcurrency to the root, not the project.
+                E2E_CASES_PER_WORKER: String(parallel ? Math.floor(Number(jobs) / workers) : 1),
                 ...(timeoutMs === null
                     ? {}
                     : { E2E_TIMEOUT_MS: String(timeoutMs) }),
@@ -128,7 +139,7 @@ if (!skip && timeoutMs !== null) {
 }
 if (
     !skip && !failFast && timeoutMs === null &&
-    (suite === "full" || suite === "affected")
+    (options.suite === "full" || options.suite === "affected")
 ) {
     console.warn(
         "No-fail-fast run without --timeout: every failing locator waits the " +
@@ -174,9 +185,10 @@ try {
                 "e2e",
                 "--reporter=default",
                 "--reporter=junit",
+                "--reporter=./scripts/test-metrics.ts",
                 `--outputFile.junit=${junit}`,
                 ...(parallel
-                    ? ["--fileParallelism", `--maxWorkers=${jobs}`]
+                    ? ["--fileParallelism", `--maxWorkers=${workers}`]
                     : ["--no-file-parallelism"]),
                 ...(failFast ? ["--bail", "1"] : []),
                 ...files,

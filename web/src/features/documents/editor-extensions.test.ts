@@ -1,4 +1,4 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import {
     assert,
     assertEquals,
@@ -279,24 +279,34 @@ test("editor-extensions: destroyed editor during upload handles safely without e
     withHappyDomRoot(async ({ root }) => {
         const { promise: uploadPromise, resolve: resolveUpload } = Promise
             .withResolvers<string>();
+        const uploads: File[] = [];
+        const errors: string[] = [];
         const editor = await createMarkdownEditor(root, "内容", undefined, {
             plugins: createDocumentExtensions(
                 makeOptions({
                     documentId: "doc-paste-4",
-                    onUpload: () => uploadPromise,
+                    onUpload: (file) => {
+                        uploads.push(file);
+                        return uploadPromise;
+                    },
+                    onError: (message) => errors.push(message),
                 }),
             ),
         });
         const pngFile = new File([new Uint8Array(1024)], "test.png", {
             type: "image/png",
         });
-        pasteFiles(editor, [pngFile]);
+        const view = editor.view;
+        assert(pasteFiles(editor, [pngFile]));
+        assertEquals(uploads, [pngFile]);
         await editor.destroy();
+        const stateAfterDestroy = view.state;
 
         resolveUpload("asset-after-destroyed");
         await uploadPromise;
         await flushMicrotasks(5);
-        assert(true);
+        assert(view.state === stateAfterDestroy);
+        assertEquals(errors, []);
     }));
 
 test("editor-extensions: task checkbox updates canonical Markdown and undo restores completion", () =>
@@ -624,9 +634,7 @@ test("editor-extensions: codeBlockView renders header chrome, updates language, 
                 ) !== null,
             );
 
-            // Wait for lazy highlight.js load and normalization refresh
-            await new Promise((r) => setTimeout(r, 80));
-            await flushMicrotasks();
+            await vi.dynamicImportSettled();
             assert(
                 root.querySelector(".hljs-keyword") !== null,
                 "Expected syntax highlight decoration span",

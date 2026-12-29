@@ -45,9 +45,10 @@ const PLATFORM_CASES = [
 
 test("production settings shortcuts contracts", async () => {
     await using harness = await openE2eHarness({
+        domOnly: true,
         app: { tempPrefix: "searcher_shortcuts_test_" },
     });
-    const { page } = await harness.newPage({ colorScheme: "light" });
+    const { page } = await harness.newPage({ colorScheme: "light", reducedMotion: "reduce" });
 
     async function visit(path: string, target: Page = page) {
         const response = await target.goto(harness.origin + path);
@@ -125,7 +126,7 @@ test("production settings shortcuts contracts", async () => {
         async () => {
             for (const spec of PLATFORM_CASES) {
                 await harness.withPage(
-                    { userAgent: spec.userAgent },
+                    { userAgent: spec.userAgent, reducedMotion: "reduce" },
                     async (target) => {
                         await visit("/settings/shortcuts", target);
                         await target.locator(

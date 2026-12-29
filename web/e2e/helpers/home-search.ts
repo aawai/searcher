@@ -3,10 +3,10 @@ import type { Page } from "playwright";
 
 /** Compare actual paint and interaction with the available space, including fractional heights. */
 export async function assertNarrowMasthead(page: Page, open = false) {
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const after = await page
         .locator(".home-masthead__sheet")
         .evaluate(async (sheet) => {
+            await document.fonts.ready;
             const block = sheet.querySelector(
                 ".home-masthead__content > :first-child",
             )!;

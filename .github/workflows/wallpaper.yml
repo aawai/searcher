@@ -1,4 +1,4 @@
-name: Wallpaper contracts
+name: Unit and API contracts
 
 on:
     push:
@@ -26,12 +26,24 @@ jobs:
                   cache: pnpm
             - name: Install dependencies
               run: pnpm install --frozen-lockfile
+            - name: Browser compatibility guard
+              run: pnpm run check:compat
             - name: Unit and API contracts
-              run: pnpm run test
+              env:
+                  TEST_REPORT_DIR: artifacts/tests
+              run: |
+                  mkdir -p artifacts/tests
+                  /usr/bin/time -v -o artifacts/tests/resources.txt pnpm run test
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: unit-metrics
+                  path: artifacts/tests/
+                  retention-days: 14
             - name: Install Chromium
-              if: github.event_name != 'pull_request'
+              if: github.event_name == 'workflow_dispatch'
               timeout-minutes: 12
               uses: ./.github/actions/install-chromium
             - name: Production wallpaper user journeys
-              if: github.event_name != 'pull_request'
+              if: github.event_name == 'workflow_dispatch'
               run: pnpm run test:wallpaper

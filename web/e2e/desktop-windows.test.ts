@@ -24,7 +24,7 @@ import {
 } from "./helpers/window-geometry.ts";
 
 test("desktop windows contracts", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const { origin } = harness;
 
     const withUser = async <T>(
@@ -42,6 +42,7 @@ test("desktop windows contracts", async () => {
         await using session = await openAuthenticatedPage(harness, {
             username,
             path,
+            plainAppearance: true,
             contextOptions: opts?.contextOptions ?? DESKTOP,
             beforeGoto: opts?.beforeGoto,
             waitFor: path === "/" ? "main.home" : null,
@@ -709,8 +710,19 @@ test("desktop windows contracts", async () => {
                 const notes = windowFrame(page, "notes");
                 const apps = windowFrame(page, "apps");
                 const settings = windowFrame(page, "settings");
-                const zIndexOf = (frame: Locator) =>
-                    frame.evaluate((el) => Number(getComputedStyle(el).zIndex));
+                const assertStack = async (front: string, back: string, message: string) => {
+                    const [top, bottom] = await page.evaluate((ids) =>
+                        ids.map((id) => {
+                            const frame = document.querySelector(`[data-window-id="${id}"]`)!;
+                            return {
+                                active: frame.getAttribute("data-active"),
+                                z: Number(getComputedStyle(frame).zIndex),
+                            };
+                        }), [front, back]);
+                    assertEquals(top.active, "true");
+                    assertEquals(bottom.active, "false");
+                    assert(top.z > bottom.z, message);
+                };
                 const chooseWindowPreset = async (
                     frame: Locator,
                     id: string,
@@ -765,9 +777,9 @@ test("desktop windows contracts", async () => {
                     await settings.getAttribute("data-active"),
                     "true",
                 );
-                assertEquals(await notes.getAttribute("data-active"), "false");
-                assert(
-                    (await zIndexOf(settings)) > (await zIndexOf(notes)),
+                await assertStack(
+                    "settings",
+                    "notes",
                     "settings should initially stack above notes",
                 );
 
@@ -780,12 +792,9 @@ test("desktop windows contracts", async () => {
                     '[data-window-id="notes"][data-active="true"]',
                 )
                     .waitFor();
-                assertEquals(
-                    await settings.getAttribute("data-active"),
-                    "false",
-                );
-                assert(
-                    (await zIndexOf(notes)) > (await zIndexOf(settings)),
+                await assertStack(
+                    "notes",
+                    "settings",
                     "clicking notes body should raise notes above settings",
                 );
 
@@ -795,9 +804,9 @@ test("desktop windows contracts", async () => {
                 await page.locator(
                     '[data-window-id="settings"][data-active="true"]',
                 ).waitFor();
-                assertEquals(await notes.getAttribute("data-active"), "false");
-                assert(
-                    (await zIndexOf(settings)) > (await zIndexOf(notes)),
+                await assertStack(
+                    "settings",
+                    "notes",
                     "clicking settings body should raise settings above notes",
                 );
 
@@ -814,9 +823,9 @@ test("desktop windows contracts", async () => {
                 await page.locator(
                     '[data-window-id="settings"][data-active="true"]',
                 ).waitFor();
-                assertEquals(await apps.getAttribute("data-active"), "false");
-                assert(
-                    (await zIndexOf(settings)) > (await zIndexOf(apps)),
+                await assertStack(
+                    "settings",
+                    "apps",
                     "settings should stack above apps",
                 );
 
@@ -828,12 +837,9 @@ test("desktop windows contracts", async () => {
                     '[data-window-id="apps"][data-active="true"]',
                 )
                     .waitFor();
-                assertEquals(
-                    await settings.getAttribute("data-active"),
-                    "false",
-                );
-                assert(
-                    (await zIndexOf(apps)) > (await zIndexOf(settings)),
+                await assertStack(
+                    "apps",
+                    "settings",
                     "clicking apps body should raise apps above settings",
                 );
 

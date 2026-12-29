@@ -202,8 +202,8 @@ test("wallpaper: upload, auth, mime, retrieval, and persistence contract", async
     await withWallpaperApp(
         "searcher_test_wallpapers_",
         async (ctx) => {
-            const alice = await ctx.registerUser("alice_wp");
-            const bob = await ctx.registerUser("bob_wp");
+            const alice = await ctx.seedUser("alice_wp");
+            const bob = await ctx.seedUser("bob_wp");
 
             // 1. Unauthenticated upload -> 401
             assertEquals(
@@ -374,7 +374,7 @@ test("wallpaper: concurrent uploads maintain record integrity without dropping",
     await withWallpaperApp(
         "searcher_test_concurrent_",
         async (ctx) => {
-            const user = await ctx.registerUser("concurrent_user");
+            const user = await ctx.seedUser("concurrent_user");
             const urls = await Promise.all(
                 Array.from({ length: 6 }, async (_, idx) => {
                     const { url } = await uploadWallpaper(
@@ -414,7 +414,7 @@ test("wallpaper: per-user quota bounds storage and evicts oldest files cleanly",
     await withWallpaperApp(
         "searcher_test_quota_",
         async (ctx) => {
-            const user = await ctx.registerUser("quota_user");
+            const user = await ctx.seedUser("quota_user");
             const urls: string[] = [];
             for (let i = 0; i < 6; i++) {
                 const { url } = await uploadWallpaper(
@@ -440,7 +440,7 @@ test("wallpaper: per-user quota bounds storage and evicts oldest files cleanly",
                 })),
             );
 
-            const other = await ctx.registerUser("another_quota_user");
+            const other = await ctx.seedUser("another_quota_user");
             assertEquals(
                 await ctx.ok<WallpaperUploadResult[]>("/api/wallpaper", {
                     token: other.token,
@@ -533,8 +533,8 @@ test("wallpaper: orphaned payload is deleted if manifest commit fails", async ()
 
 test("wallpaper: asset record focal defaults from old manifest and updates via API", async () => {
     await withWallpaperApp("searcher_test_focal_", async (ctx) => {
-        const user = await ctx.registerUser("focal_user");
-        const otherUser = await ctx.registerUser("other_focal_user");
+        const user = await ctx.seedUser("focal_user");
+        const otherUser = await ctx.seedUser("other_focal_user");
 
         // 1. Legacy manifest without focalX / focalY defaults to 0.5, 0.5
         const legacyId = "11111111-2222-3333-4444-555555555555";
@@ -630,8 +630,8 @@ test("wallpaper: asset record focal defaults from old manifest and updates via A
 
 test("wallpaper: private no-cache ETag and conditional 304 vs auth isolation", async () => {
     await withWallpaperApp("searcher_test_cache_", async (ctx) => {
-        const alice = await ctx.registerUser("cache_alice");
-        const bob = await ctx.registerUser("cache_bob");
+        const alice = await ctx.seedUser("cache_alice");
+        const bob = await ctx.seedUser("cache_bob");
         const { url } = await uploadWallpaper(
             ctx,
             alice.token,
@@ -675,7 +675,7 @@ test("wallpaper: private no-cache ETag and conditional 304 vs auth isolation", a
 
 test("wallpaper: deletion referential integrity and recoverable rollback on failure", async () => {
     await withWallpaperApp("searcher_test_delete_", async (ctx) => {
-        const user = await ctx.registerUser("delete_user");
+        const user = await ctx.seedUser("delete_user");
         const { url: url1 } = await uploadWallpaper(
             ctx,
             user.token,
@@ -739,7 +739,7 @@ test("wallpaper: quota eviction prioritizes non-active wallpapers and clears pre
     await withWallpaperApp(
         "searcher_test_quota_evict_",
         async (ctx) => {
-            const user = await ctx.registerUser("quota_evict_user");
+            const user = await ctx.seedUser("quota_evict_user");
             const urls: string[] = [];
             for (let i = 1; i <= 3; i++) {
                 urls.push(
@@ -780,8 +780,8 @@ test("wallpaper: quota eviction prioritizes non-active wallpapers and clears pre
 
 test("wallpaper: source validation for HTTPS, uploaded owner, and gradient rejection", async () => {
     await withWallpaperApp("searcher_test_sources_", async (ctx) => {
-        const alice = await ctx.registerUser("source_alice");
-        const bob = await ctx.registerUser("source_bob");
+        const alice = await ctx.seedUser("source_alice");
+        const bob = await ctx.seedUser("source_bob");
         const { url: aliceWpUrl } = await uploadWallpaper(
             ctx,
             alice.token,
@@ -843,7 +843,7 @@ test("wallpaper: source validation for HTTPS, uploaded owner, and gradient rejec
 
 test("wallpaper: concurrent select and delete race condition avoids dangling reference", async () => {
     await withWallpaperApp("searcher_test_race_", async (ctx) => {
-        const user = await ctx.registerUser("race_user");
+        const user = await ctx.seedUser("race_user");
         const { url: wpUrl } = await uploadWallpaper(
             ctx,
             user.token,
@@ -866,7 +866,7 @@ test("wallpaper: concurrent select and delete race condition avoids dangling ref
 
 test("wallpaper: file deletion failure rolls back manifest, preferences, and staged file", async () => {
     await withWallpaperApp("searcher_test_rollback_", async (ctx) => {
-        const user = await ctx.registerUser("rollback_user");
+        const user = await ctx.seedUser("rollback_user");
         const { id, url: wpUrl } = await uploadWallpaper(
             ctx,
             user.token,
@@ -917,7 +917,7 @@ test("wallpaper: file deletion failure rolls back manifest, preferences, and sta
 
 test("wallpaper: preferences PATCH canonicalizes sources, delete clears background and presentation", async () => {
     await withWallpaperApp("searcher_test_canonical_", async (ctx) => {
-        const user = await ctx.registerUser("canonical_user");
+        const user = await ctx.seedUser("canonical_user");
         const { id } = await uploadWallpaper(
             ctx,
             user.token,
@@ -962,8 +962,8 @@ test("wallpaper: preferences PATCH canonicalizes sources, delete clears backgrou
 
 test("wallpaper: preferences PATCH validates all keys before mutation (zero partial updates)", async () => {
     await withWallpaperApp("searcher_test_atomic_patch_", async (ctx) => {
-        const alice = await ctx.registerUser("atomic_alice");
-        const bob = await ctx.registerUser("atomic_bob");
+        const alice = await ctx.seedUser("atomic_alice");
+        const bob = await ctx.seedUser("atomic_bob");
         const { id: idA, url: urlA } = await uploadWallpaper(
             ctx,
             alice.token,
@@ -995,7 +995,7 @@ test("wallpaper: preferences PATCH validates all keys before mutation (zero part
 
 test("wallpaper: updateWallpaperComposition rolls back manifest on DB preferences failure", async () => {
     await withWallpaperApp("searcher_test_comp_rollback_", async (ctx) => {
-        const user = await ctx.registerUser("comp_rb_user");
+        const user = await ctx.seedUser("comp_rb_user");
         const { id } = await uploadWallpaper(
             ctx,
             user.token,
@@ -1046,7 +1046,7 @@ test("wallpaper: single-payload eviction unlink failure restores the evicted fil
     await withWallpaperApp(
         "searcher_test_multi_evict_rb_",
         async (ctx) => {
-            const user = await ctx.registerUser("multi_evict_user");
+            const user = await ctx.seedUser("multi_evict_user");
             const w1 = await uploadWallpaper(
                 ctx,
                 user.token,
@@ -1093,7 +1093,7 @@ test("wallpaper: deleteWallpaper and quota eviction clear darkBackgroundImage wh
     await withWallpaperApp(
         "wallpaper-dark-slot-cleanup-",
         async (ctx) => {
-            const user = await ctx.registerUser("dark_cleanup_user");
+            const user = await ctx.seedUser("dark_cleanup_user");
             const w1 = await uploadWallpaper(
                 ctx,
                 user.token,
@@ -1156,7 +1156,7 @@ test("wallpaper: manifest-visible blobs stay readable during save eviction and d
     await withWallpaperApp(
         "wallpaper-saga-order-",
         async (ctx) => {
-            const user = await ctx.registerUser("saga_user");
+            const user = await ctx.seedUser("saga_user");
             const w1 = await uploadWallpaper(
                 ctx,
                 user.token,

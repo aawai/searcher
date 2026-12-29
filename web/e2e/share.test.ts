@@ -5,7 +5,7 @@ import type { Page } from "playwright";
 import { documents } from "../../src/db/schema.ts";
 import {
     apiRequest,
-    loginAndVisit,
+    authenticateContext,
     openE2eHarness,
     type ProductionAppInstance,
 } from "./helpers/production-app.ts";
@@ -37,7 +37,7 @@ const shareUrl = (origin: string, fields: Record<string, string>) =>
     `${origin}/share?${new URLSearchParams(fields)}`;
 
 test("share target records the shared page as a note #238", async () => {
-    await using harness = await openE2eHarness();
+    await using harness = await openE2eHarness({ domOnly: true });
     const user = await harness.app.seedAskFixtureUser({
         username: "share_target",
         password: "Share-target-pass-238!",
@@ -45,7 +45,7 @@ test("share target records the shared page as a note #238", async () => {
 
     await runE2eStep("signed in: the note appears with 撤销", async () => {
         await harness.withPage({}, async (page) => {
-            await loginAndVisit(page, harness.origin, "/", user);
+            await authenticateContext(page.context(), harness.app, { id: user.userId });
             await page.goto(shareUrl(harness.origin, {
                 title: "Example Domain",
                 text: "Worth reading",

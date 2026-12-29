@@ -1,24 +1,16 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { runE2eStep } from "./helpers/step.ts";
 import { test } from "vitest";
+import sharp from "sharp";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import type { Page } from "playwright";
 import type { PreferencesDto } from "../../src/shared/contracts.ts";
 import {
     apiRequest,
     loginAndVisit,
+    openAuthenticatedPage,
     openE2eHarness,
 } from "./helpers/production-app.ts";
-
-function toBase64(bytes: Uint8Array): string {
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 8192) {
-        binary += String.fromCharCode(
-            ...bytes.subarray(i, Math.min(i + 8192, bytes.length)),
-        );
-    }
-    return btoa(binary);
-}
 
 async function writeCanvasPng(
     page: Page,
@@ -42,10 +34,7 @@ async function writeCanvasPng(
         }
         return canvas.toDataURL("image/png").split(",")[1];
     }, { w: width, h: height, x: focalX });
-    await writeFile(
-        path,
-        Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
-    );
+    await writeFile(path, Buffer.from(data, "base64"));
 }
 
 test("daily ink preview follows local midnight and returning to the tab", async () => {
@@ -85,12 +74,15 @@ test("daily ink preview follows local midnight and returning to the tab", async 
 
 test("retro image wallpaper keeps date and group dividers legible", async () => {
     await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
-    const { page } = await harness.newPage({
-        viewport: { width: 1440, height: 900 },
-        reducedMotion: "reduce",
+    await using account = await openAuthenticatedPage(harness, {
+        username: "wallpaper_retro",
+        path: "/settings/appearance",
+        contextOptions: {
+            viewport: { width: 1440, height: 900 },
+            reducedMotion: "reduce",
+        },
     });
-    await loginAndVisit(page, harness.origin, "/settings/appearance", user);
+    const { page } = account;
     await page.locator('[data-visual-style-option="retro"]').click();
     const path = `${harness.app.tempDir}/retro.png`;
     await writeCanvasPng(page, path, 640, 360, 0.5);
@@ -149,22 +141,18 @@ test("production wallpaper composition, lifecycle and sync E2E", async () => {
         viewport: { width: 1440, height: 900 },
         reducedMotion: "reduce",
     });
-    await context.tracing.start({ screenshots: true, snapshots: true });
-    harness.cleanup.defer(async () => {
-        try {
-            await context.tracing.stop({ path: `${evidenceDir}/trace.zip` });
-        } catch {
-            // Context may be already closed
-        }
-    });
+    if (process.env.E2E_EVIDENCE_DIR) {
+        await context.tracing.start({ screenshots: true, snapshots: true });
+        harness.cleanup.defer(() =>
+            context.tracing.stop({ path: `${evidenceDir}/trace.zip` })
+        );
+    }
 
     const username = "wallpaper_tester";
     const password = "Wallpaper-password-75!";
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
 
-    const signIn = (target: Page = page) =>
-        loginAndVisit(target, origin, "/", { username, password });
     const prefs = (target: Page = page) =>
         apiRequest<PreferencesDto>(target, "/api/preferences");
     const waitCurrent = (source: string | null, target: Page = page) =>
@@ -197,25 +185,12 @@ test("production wallpaper composition, lifecycle and sync E2E", async () => {
                 ).map((a) => a.finished),
             )
         );
-        const base64 = toBase64(await target.locator(selector).screenshot());
-        const count = await target.evaluate(async (encoded) => {
-            const image = new Image();
-            image.src = "data:image/png;base64," + encoded;
-            await image.decode();
-            const canvas = document.createElement("canvas");
-            canvas.width = image.width;
-            canvas.height = image.height;
-            const ctx = canvas.getContext("2d")!;
-            ctx.drawImage(image, 0, 0);
-            const { data } = ctx.getImageData(0, 0, image.width, image.height);
-            let red = 0;
-            for (let i = 0; i < data.length; i += 4) {
-                if (data[i] > 150 && data[i + 1] < 90 && data[i + 2] < 90) {
-                    red++;
-                }
-            }
-            return red;
-        }, base64);
+        const data = await sharp(await target.locator(selector).screenshot())
+            .removeAlpha().raw().toBuffer();
+        let count = 0;
+        for (let i = 0; i < data.length && count <= 100; i += 3) {
+            if (data[i] > 150 && data[i + 1] < 90 && data[i + 2] < 90) count++;
+        }
         assert(
             count > 100,
             "The off-center red subject must remain visible in the actual rendered screenshot",
@@ -235,8 +210,6 @@ test("production wallpaper composition, lifecycle and sync E2E", async () => {
         },
     );
     assertEquals(registration.status(), 200);
-    await context.clearCookies();
-    await signIn();
     await page.goto(`${origin}/settings/appearance`);
     await page.getByTestId("wallpaper-input").waitFor();
 
@@ -363,7 +336,7 @@ test("production wallpaper composition, lifecycle and sync E2E", async () => {
             harness.withPage(
                 { viewport: { width: 390, height: 844 } },
                 async (mobile) => {
-                    await signIn(mobile);
+                    await loginAndVisit(mobile, origin, "/", { username, password });
                     await mobile.getByTestId("home-wallpaper-surface-image")
                         .waitFor();
                     await waitCurrent(right, mobile);
@@ -601,7 +574,6 @@ test("production wallpaper composition, lifecycle and sync E2E", async () => {
 
     let uploadedSource = "";
     await runE2eStep("clearing wallpaper detaches current preview", async () => {
-        await page.goto(`${origin}/settings/appearance`);
         await page.getByTestId("wallpaper-input").waitFor();
         uploadedSource = await upload(0.3);
         await waitCurrent(uploadedSource);
@@ -634,7 +606,6 @@ test("production wallpaper composition, lifecycle and sync E2E", async () => {
                 "wallpaper-menu-set-current",
             );
             await waitCurrent(uploadedSource);
-            await page.goto(`${origin}/settings/appearance`);
             const adjustBtn = page.getByTestId(
                 "wallpaper-current-adjust-focal-btn",
             );
@@ -698,11 +669,14 @@ test("production wallpaper composition, lifecycle and sync E2E", async () => {
 // so Escape hides it without moving the pointer or closing settings.
 test("壁纸卡片悬停菜单可用 Escape 关闭，移开再悬停恢复", async () => {
     await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser();
-    const { page } = await harness.newPage({
-        viewport: { width: 1440, height: 900 },
+    await using account = await openAuthenticatedPage(harness, {
+        username: "wallpaper_card",
+        path: "/settings/appearance",
+        contextOptions: {
+            viewport: { width: 1440, height: 900 },
+        },
     });
-    await loginAndVisit(page, harness.origin, "/settings/appearance", user);
+    const { page } = account;
     const path = `${harness.app.tempDir}/card.png`;
     await writeCanvasPng(page, path, 640, 360);
     await page.getByTestId("wallpaper-file-input").setInputFiles(path);

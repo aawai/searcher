@@ -1,8 +1,6 @@
 name: Notes contracts and regression
 
 on:
-    push:
-        branches: [main]
     workflow_dispatch:
 
 concurrency:

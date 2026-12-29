@@ -3,12 +3,12 @@ import { test } from "vitest";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import type { Locator, Page, Route } from "playwright";
 import { aiConversations, aiProviders } from "../../src/db/ai-schema.ts";
-import { documents, users, webapps } from "../../src/db/schema.ts";
+import { documents, webapps } from "../../src/db/schema.ts";
 import { libraryWindow, openNoteRows } from "./helpers/library.ts";
 import {
     authenticateContext,
     openE2eHarness,
-    registerUser,
+    seedSessionUser,
 } from "./helpers/production-app.ts";
 import { hitSize } from "./helpers/touch-target.ts";
 
@@ -36,8 +36,10 @@ async function verifyDialogDismissal(
     const owningFrame = page.locator('.window-frame[data-active="true"]:visible')
         .first();
     if (await owningFrame.count() > 0) {
-        const frameBox = await owningFrame.boundingBox();
-        const dialogBox = await dialog.boundingBox();
+        const [frameBox, dialogBox] = await Promise.all([
+            owningFrame.boundingBox(),
+            dialog.boundingBox(),
+        ]);
         assert(
             frameBox !== null && dialogBox !== null &&
                 dialogBox.x >= frameBox.x - 1 &&
@@ -112,8 +114,12 @@ async function verifyConfirmDialog(page: Page, spec: ConfirmDialogSpec) {
     });
     try {
         await pendingBtn.waitFor({ state: "visible" });
-        assertEquals(await pendingBtn.isDisabled(), true);
-        assertEquals(await cancelBtn.isDisabled(), true);
+        const [pendingDisabled, cancelDisabled] = await Promise.all([
+            pendingBtn.isDisabled(),
+            cancelBtn.isDisabled(),
+        ]);
+        assertEquals(pendingDisabled, true);
+        assertEquals(cancelDisabled, true);
     } finally {
         gate.resolve();
     }
@@ -127,14 +133,12 @@ async function verifyConfirmDialog(page: Page, spec: ConfirmDialogSpec) {
 async function trashTile(page: Page, tile: Locator) {
     await tile.click({ button: "right" });
     const item = page.locator('[data-apps-action="trash"]');
-    await item.waitFor({ state: "visible" });
     await item.click();
     await tile.waitFor({ state: "hidden" });
 }
 
 async function deleteAskConversation(page: Page, title: string) {
     const item = page.locator(".ask-sidebar__item").filter({ hasText: title });
-    await item.waitFor({ state: "visible" });
     await item.hover();
     // e2e-copy-ok: conversation row menu trigger pending dedicated hook
     await item.locator('button[aria-label*="操作"]').click();
@@ -143,7 +147,6 @@ async function deleteAskConversation(page: Page, title: string) {
         name: "删除",
         exact: true,
     });
-    await deleteItem.waitFor({ state: "visible" });
     await deleteItem.click();
     return item;
 }
@@ -178,6 +181,7 @@ async function failGetRoute(
 // Run with: NODE_ENV=test deno test -A web/e2e/ui-feedback.test.ts
 test("UI feedback, confirmation dialogs, and undo contracts", async () => {
     await using harness = await openE2eHarness({
+        domOnly: true,
         app: { tempPrefix: "searcher_feedback_e2e_" },
     });
     const { app, origin } = harness;
@@ -186,9 +190,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
     async function visit(path: string, page: Page) {
         const response = await page.goto(origin + path);
         assertEquals(response?.status(), 200, path);
-        const selector = path === "/register"
-            ? "main:has(#auth-username)"
-            : path === "/trash"
+        const selector = path === "/trash"
             ? ".trash-page"
             : path === "/account" || path.startsWith("/settings")
             ? ".settings-layout"
@@ -198,31 +200,11 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
         await page.locator(selector).waitFor({ state: "visible" });
     }
 
-    async function registerAndLoadUser(
-        username: string,
-        displayName: string,
-        password: string,
-    ) {
-        const { page } = await harness.newPage({
-            colorScheme: "light",
-            viewport: { width: 1280, height: 800 },
-        });
-        await registerUser(page, origin, {
-            username,
-            displayName,
-            password,
-        });
-        const record = (await store.run((db) => db.select().from(users).all()))
-            .find((u) => u.username === username);
-        assertEquals(Boolean(record), true);
-        return record!;
-    }
-
-    const user = await registerAndLoadUser(
-        "feedback_tester_79",
-        "Feedback Tester",
-        "Feedback-Password-79!",
-    );
+    const user = await seedSessionUser(app, {
+        username: "feedback_tester_79",
+        plainAppearance: true,
+        displayName: "Feedback Tester",
+    });
 
     async function openAuthedPage(
         account: { id: string; authVersion: number } = user,
@@ -230,6 +212,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
     ) {
         const { page, context } = await harness.newPage({
             colorScheme: "light",
+            reducedMotion: "reduce",
             viewport,
         });
         await authenticateContext(context, app, account);
@@ -418,24 +401,31 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 deviceRows,
             );
 
+            const verifySignOut = (
+                trigger: Locator,
+                dialog: Locator,
+                routePattern: string | RegExp,
+            ) =>
+                verifyConfirmDialog(page, {
+                    open: () => trigger.click(),
+                    dialog,
+                    routePattern,
+                    confirmName: "退出",
+                    pendingName: "退出中…",
+                    expectDialogHidden: false,
+                });
+
             // 1. Single other device sign-out
             const otherRow = deviceList.locator(".account-device-item", {
                 hasText: "192.168.1.100",
             });
-            const revokeSingleCount = await verifyConfirmDialog(page, {
-                open: () =>
-                    // e2e-copy-ok: legacy UI control pending dedicated hook
-                    otherRow.getByRole("button", { name: "退出", exact: true })
-                        .click(),
-                dialog: page.locator(
-                    // e2e-copy-ok: localized feedback/confirm dialog contract assertion
-                    '[role="alertdialog"]:has-text("退出该设备")',
-                ),
-                routePattern: /\/api\/auth\/devices\/[0-9a-f]{16}$/,
-                confirmName: "退出",
-                pendingName: "退出中…",
-                expectDialogHidden: false,
-            });
+            const revokeSingleCount = await verifySignOut(
+                // e2e-copy-ok: legacy UI control pending dedicated hook
+                otherRow.getByRole("button", { name: "退出", exact: true }),
+                // e2e-copy-ok: localized feedback/confirm dialog contract assertion
+                page.locator('[role="alertdialog"]:has-text("退出该设备")'),
+                /\/api\/auth\/devices\/[0-9a-f]{16}$/,
+            );
             // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await page.locator(".status-banner:has-text('已退出该设备')")
                 .waitFor({ state: "visible" });
@@ -447,21 +437,17 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             const revokeOthersBtn = page.getByRole("button", {
                 name: "退出其他设备",
             });
-            await revokeOthersBtn.waitFor({ state: "visible" });
-            await verifyConfirmDialog(page, {
-                open: () => revokeOthersBtn.click(),
-                dialog: page.locator(
-                    // e2e-copy-ok: localized feedback/confirm dialog contract assertion
-                    '[role="alertdialog"]:has-text("退出其他设备")',
-                ),
-                routePattern: "**/api/auth/devices/revoke-others",
-                confirmName: "退出",
-                pendingName: "退出中…",
-                expectDialogHidden: false,
-            });
+            const revokeOthersCount = await verifySignOut(
+                revokeOthersBtn,
+                // e2e-copy-ok: localized feedback/confirm dialog contract assertion
+                page.locator('[role="alertdialog"]:has-text("退出其他设备")'),
+                "**/api/auth/devices/revoke-others",
+            );
             // e2e-copy-ok: localized feedback/confirm dialog contract assertion
             await page.locator(".status-banner:has-text('已退出其他设备')")
                 .waitFor({ state: "visible" });
+
+            assertEquals(revokeOthersCount(), 1);
 
             // 3. Current device logout
             const currentDeviceRow = page.locator(
@@ -469,24 +455,16 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 ".account-device-item:has-text('当前设备')",
             );
             await currentDeviceRow.waitFor({ state: "visible" });
-            const logoutCount = await verifyConfirmDialog(page, {
-                open: () =>
-                    // e2e-copy-ok: legacy UI control pending dedicated hook
-                    currentDeviceRow.getByRole("button", {
-                        name: "退出",
-                        exact: true,
-                    }).click(),
-                dialog: page.locator(
-                    // e2e-copy-ok: localized feedback/confirm dialog contract assertion
-                    '[role="alertdialog"]:has-text("退出当前设备")',
-                ),
-                routePattern: "**/api/auth/logout",
-                confirmName: "退出",
-                pendingName: "退出中…",
-                expectDialogHidden: false,
-            });
+            const logoutCount = await verifySignOut(
+                // e2e-copy-ok: legacy UI control pending dedicated hook
+                currentDeviceRow.getByRole("button", { name: "退出", exact: true }),
+                // e2e-copy-ok: localized feedback/confirm dialog contract assertion
+                page.locator('[role="alertdialog"]:has-text("退出当前设备")'),
+                "**/api/auth/logout",
+            );
             await page.waitForURL(origin + "/login");
             assertEquals(logoutCount(), 1);
+            await page.close();
         },
     );
 
@@ -536,10 +514,11 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 },
             ] as const;
 
+            const page = await openAuthedPage(user, trashCases[0].viewport);
+            await visit("/trash", page);
             for (const spec of trashCases) {
-                const page = await openAuthedPage(user, spec.viewport);
-                await visit("/trash", page);
                 if (spec.tab) {
+                    await page.setViewportSize(spec.viewport);
                     await page.getByRole("tab", { name: spec.tab }).click();
                 }
                 const item = page.locator(spec.itemSelector);
@@ -560,8 +539,9 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 await page.locator(`.status-banner:has-text('${spec.banner}')`)
                     .waitFor({ state: "visible" });
                 await page.locator('[data-slot="empty-state"]')
-                    .waitFor({ state: "visible" });
+                    .filter({ hasText: spec.empty }).waitFor({ state: "visible" });
             }
+            await page.close();
         },
     );
 
@@ -620,6 +600,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 state: "visible",
             });
             assertEquals(await provGroup.count(), 0);
+            await aiPage.close();
         },
     );
 
@@ -648,7 +629,6 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 "button",
                 { name: "添加" },
             ).first();
-            await addAppBtn.waitFor({ state: "visible" });
             await addAppBtn.click();
 
             const urlInput = page.locator("#app-url-input");
@@ -680,7 +660,6 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                 '[role="menuitem"]:has-text("更换图标")',
             );
-            await editMenuItem.waitFor({ state: "visible" });
             await editMenuItem.click();
 
             await urlInput.waitFor({ state: "visible" });
@@ -758,6 +737,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             );
             assertEquals(unchanged?.url, "https://example.com/base-url");
             assertEquals(unchanged?.iconAssetId, "asset-123");
+            await page.close();
         },
     );
 
@@ -845,17 +825,17 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
 
             const toast = page.locator('[data-toast-kind="undo"]');
             await toast.waitFor({ state: "visible" });
-            assertEquals(await toast.getAttribute("role"), "status");
-            assertEquals(await toast.getAttribute("aria-live"), "polite");
-            assertEquals(
-                await toast.locator('a[href="/trash"]').count(),
-                1,
-            );
+            const batch = await toast.evaluate((el) => ({
+                role: el.getAttribute("role"),
+                live: el.getAttribute("aria-live"),
+                trashLinks: el.querySelectorAll('a[href="/trash"]').length,
+                text: el.textContent ?? "",
+            }));
+            assertEquals(batch.role, "status");
+            assertEquals(batch.live, "polite");
+            assertEquals(batch.trashLinks, 1);
             for (const item of undoBatchApps) {
-                assertStringIncludes(
-                    await toast.textContent() ?? "",
-                    item.name,
-                );
+                assertStringIncludes(batch.text, item.name);
             }
             await toast.hover();
             await page.clock.runFor(10_500);
@@ -923,6 +903,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             await page.clock.runFor(1);
             await toast.waitFor({ state: "hidden" });
             await page.clock.resume();
+            await page.close();
 
             // 2. Ask workspace: Conversation delete and UndoToast restoration (no real AI model needed)
             const askPage = await openAuthedPage();
@@ -948,6 +929,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             assertEquals(convRestored, true);
             await convUndoToast.waitFor({ state: "hidden" });
             await convItem.waitFor({ state: "visible" });
+            await askPage.close();
         },
     );
 
@@ -1100,11 +1082,11 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
     await runE2eStep(
         "Workspace/Home: Apps/Documents initial loading, error, empty (首次空结果不闪空态) 及可读 warning",
         async () => {
-            const emptyUser = await registerAndLoadUser(
-                "empty_state_user_79",
-                "Empty State Tester",
-                "Empty-Password-79!",
-            );
+            const emptyUser = await seedSessionUser(app, {
+                username: "empty_state_user_79",
+                plainAppearance: true,
+                displayName: "Empty State Tester",
+            });
 
             // 1. Documents: initial loading gate -> ensure empty state does NOT flicker during load
             const documentsPage = await openAuthedPage(emptyUser);
@@ -1149,6 +1131,8 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 true,
             );
 
+            await documentsPage.close();
+
             // 2. Narrow guest home masthead: day numeral fits inside scroll/sheet without bottom clipping
             const { page: narrowGuest } = await harness.newPage({
                 colorScheme: "light",
@@ -1177,6 +1161,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             assertEquals(geometry!.paddingBottom >= 10, true);
             assertEquals(geometry!.dayBottom <= geometry!.scrollBottom + 1, true);
             assertEquals(geometry!.dayBottom <= geometry!.sheetBottom + 1, true);
+            await narrowGuest.close();
         },
     );
 
@@ -1202,13 +1187,15 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 '[data-testid="home-masthead-details-toggle"]',
             );
 
-            const selectBox = await selectTrigger.boundingBox();
-            const selectFont = await selectTrigger.evaluate((el) =>
-                getComputedStyle(el).fontSize
-            );
-            const segmentedBox = await segmented.boundingBox();
-            const detailsBox = await detailsToggle.boundingBox();
-            const detailsHit = await hitSize(detailsToggle);
+            const [selectBox, selectFont, segmentedBox, detailsBox, detailsHit, nonStatic] =
+                await Promise.all([
+                    selectTrigger.boundingBox(),
+                    selectTrigger.evaluate((el) => getComputedStyle(el).fontSize),
+                    segmented.boundingBox(),
+                    detailsToggle.boundingBox(),
+                    hitSize(detailsToggle),
+                    detailsToggle.evaluate((el) => getComputedStyle(el).position !== "static"),
+                ]);
 
             assert(
                 selectBox && selectBox.height <= 38,
@@ -1230,9 +1217,6 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             );
 
             // Check positioning context for touch-target controls
-            const nonStatic = await detailsToggle.evaluate((el) =>
-                getComputedStyle(el).position !== "static"
-            );
             assertEquals(nonStatic, true);
 
             // WCAG 1.4.4: 150% root font-size does not clip SelectTrigger or Input
@@ -1277,8 +1261,10 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             );
             const appsMore = touchPage.locator('[data-apps-action="more"]');
             await appsSearch.waitFor({ state: "visible" });
-            const searchBox = await appsSearch.boundingBox();
-            const moreBox = await appsMore.boundingBox();
+            const [searchBox, moreBox] = await Promise.all([
+                appsSearch.boundingBox(),
+                appsMore.boundingBox(),
+            ]);
             assert(
                 searchBox && moreBox &&
                     searchBox.height <= 38 &&

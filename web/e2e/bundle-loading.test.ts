@@ -19,7 +19,7 @@ function navigateClientSide(page: Page, path: string): Promise<void> {
 
 /** Uncached, SW-blocked isolated page that tracks `/assets/*.js` requests. */
 async function openIsolatedPage(harness: E2eHarness) {
-    const context = await harness.browser.newContext({
+    const context = await harness.newContext({
         serviceWorkers: "block",
     });
     const page = await context.newPage();

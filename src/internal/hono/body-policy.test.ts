@@ -15,7 +15,7 @@ function withBodyPolicyCtx<T>(
         await writeFile(`${tempDir}/index.html`, "<!doctype html><html><body>ok</body></html>", "utf8");
         return await withTestApp(
             async (ctx) => {
-                const { cookie } = await ctx.registerUser("tester", {
+                const { cookie } = await ctx.seedUser("tester", {
                     displayName: "Tester",
                 });
                 return await fn({ ...ctx, cookie });

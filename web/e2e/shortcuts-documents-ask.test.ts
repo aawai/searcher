@@ -3,10 +3,10 @@ import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { Page } from "playwright";
 import { visitAsk } from "./helpers/ask.ts";
+import { documentSeed } from "./helpers/documents.ts";
 import { ensureSidebarOpen, openNotesByKeyboard } from "./helpers/library.ts";
 import {
-    apiRequest,
-    loginAndVisit,
+    openAuthenticatedPage,
     openE2eHarness,
 } from "./helpers/production-app.ts";
 
@@ -51,16 +51,9 @@ async function selectLeading(page: Page, length: number, expected: string) {
 
 async function openShortcutDocument(
     page: Page,
-    origin: string,
     title: string,
     body: string,
 ) {
-    await apiRequest(page, "/api/documents", "POST", { title, body });
-    await page.goto(origin);
-    await page.locator("main.home").waitFor({ state: "visible" });
-    await openNotesByKeyboard(page);
-    await ensureSidebarOpen(page);
-    await page.locator('[data-notes-view="recent"]').click();
     await page.locator("[data-document-id] h4 button")
         .filter({ hasText: title }).first().click();
     const editor = page.locator(EDITOR_SELECTOR).filter({ hasText: body });
@@ -100,23 +93,32 @@ const FORMAT_SHORTCUTS = [
 ] as const;
 
 test("production shortcuts for Documents and Ask (#103)", async () => {
-    await using harness = await openE2eHarness();
-    const user = await harness.app.seedAskFixtureUser({
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using account = await openAuthenticatedPage(harness, {
+        plainAppearance: true,
         username: "shortcuts_tester",
-        password: "Shortcuts-password-103!",
         displayName: "Shortcuts Tester",
+        withAiFixture: true,
+        contextOptions: { viewport: { width: 1440, height: 900 } },
+        beforeGoto: async ({ context }) => {
+            const api = documentSeed(context, harness.origin);
+            for (const { title, body } of [
+                { title: "Shortcut link", body: "Check out omp documentation today" },
+                ...FORMAT_SHORTCUTS,
+                { title: "Shortcut save", body: "Unsaved draft" },
+            ]) await api.note({ title, body });
+        },
     });
-    const { page } = await harness.newPage({
-        viewport: { width: 1440, height: 900 },
-    });
-    await loginAndVisit(page, harness.origin, "/", user);
+    const { page } = account;
+    await openNotesByKeyboard(page);
+    await ensureSidebarOpen(page);
+    await page.locator('[data-notes-view="recent"]').click();
 
     await runE2eStep(
         "documents Control+K link shortcut does not steal focus to global search",
         async () => {
             await openShortcutDocument(
                 page,
-                harness.origin,
                 "Shortcut link",
                 "Check out omp documentation today",
             );
@@ -132,6 +134,10 @@ test("production shortcuts for Documents and Ask (#103)", async () => {
                 false,
                 "Global search must not be focused when Control+K triggers",
             );
+            const link = page.locator(".editor-link-popover");
+            await link.waitFor();
+            await page.keyboard.press("Escape");
+            await link.waitFor({ state: "hidden" });
         },
     );
 
@@ -139,7 +145,6 @@ test("production shortcuts for Documents and Ask (#103)", async () => {
         await runE2eStep(spec.step, async () => {
             await openShortcutDocument(
                 page,
-                harness.origin,
                 spec.title,
                 spec.body,
             );
@@ -156,7 +161,6 @@ test("production shortcuts for Documents and Ask (#103)", async () => {
         async () => {
             await openShortcutDocument(
                 page,
-                harness.origin,
                 "Shortcut save",
                 "Unsaved draft",
             );

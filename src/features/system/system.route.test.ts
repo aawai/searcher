@@ -4,6 +4,7 @@ import { assertEquals } from "@std/assert";
 import { STATUS_CODE } from "@std/http/status";
 import * as fflate from "fflate";
 import { openDatabase } from "../../db/database.ts";
+import { createMigratedStore } from "../../testing/database.ts";
 import { users } from "../../db/schema.ts";
 import type { PreferencesDto } from "@shared/contracts.ts";
 import {
@@ -254,7 +255,7 @@ test("system routes: permissions, overview, settings, config export/import, back
             ) {
                 assertEquals(actions.includes(expected), true);
             }
-        }, { icons, wallpaper });
+        }, { icons, wallpaper, store: await createMigratedStore(":memory:") });
     });
 });
 

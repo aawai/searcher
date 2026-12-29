@@ -6,10 +6,10 @@ import { aiConversations, aiMessages } from "../../db/ai-schema.ts";
 import { withTestApp } from "../../testing/helpers.ts";
 
 test("首页继续：鉴权、隔离、最近编辑和未完成对话", async () => {
-    await withTestApp(async ({ store, request, ok, registerUser }) => {
+    await withTestApp(async ({ store, request, ok, seedUser }) => {
         assertEquals((await request("/api/home/continue")).status, 401);
-        const owner = await registerUser("home_owner");
-        const other = await registerUser("home_other");
+        const owner = await seedUser("home_owner");
+        const other = await seedUser("home_other");
         const read = () =>
             ok<HomeContinueDto>("/api/home/continue", { token: owner.token });
 

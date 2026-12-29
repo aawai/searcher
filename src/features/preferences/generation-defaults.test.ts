@@ -18,7 +18,7 @@ const patchPrefs = (
 
 test("Preferences: persisted user generation defaults full lifecycle, precedence and validation", async () => {
     await withTestApp(async (ctx) => {
-        const { token } = await ctx.registerUser("gen_defaults_user");
+        const { token } = await ctx.seedUser("gen_defaults_user");
 
         const initial = await ctx.ok<PreferencesDto>("/api/preferences", {
             token,
@@ -150,7 +150,7 @@ test("Preferences: user generation defaults applied in chatStream when request p
             encryptionKey: TEST_KEY,
             fetchFn: mockFetch,
         });
-        const { user, token } = await ctx.registerUser("stream_defaults_user");
+        const { user, token } = await ctx.seedUser("stream_defaults_user");
 
         const provider = await aiService.createProvider(user.id, {
             name: "Test Provider",
@@ -220,7 +220,7 @@ test("Preferences: user generation defaults applied in chatStream when request p
 
 test("Preferences: iconGeneration defaults, partial merge, clear and validation", async () => {
     await withTestApp(async (ctx) => {
-        const { token } = await ctx.registerUser("icon_prefs_user");
+        const { token } = await ctx.seedUser("icon_prefs_user");
         await patchPrefs(ctx, token, {
             aiGenerationDefaults: {
                 models: { "gpt-4o": { temperature: 0.6 } },
@@ -298,7 +298,7 @@ test("Preferences: iconGeneration defaults, partial merge, clear and validation"
 
 test("aiGenerationDefaults.tools persists, merges, validates, and clears without clobbering models", async () => {
     await withTestApp(async (ctx) => {
-        const { token } = await ctx.registerUser("tools_prefs_user");
+        const { token } = await ctx.seedUser("tools_prefs_user");
 
         await patchPrefs(ctx, token, {
             aiGenerationDefaults: {

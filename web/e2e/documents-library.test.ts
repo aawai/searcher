@@ -39,7 +39,10 @@ async function assertResponsiveLibraryLayout(
     vp: { width: number; height: number },
     scheme: "light" | "dark",
 ) {
-    await page.setViewportSize(vp);
+    const current = page.viewportSize();
+    if (current?.width !== vp.width || current.height !== vp.height) {
+        await page.setViewportSize(vp);
+    }
     await page.emulateMedia({ colorScheme: scheme });
     await page.waitForFunction(
         (expected) => document.documentElement.dataset.theme === expected,
@@ -64,15 +67,12 @@ async function assertResponsiveLibraryLayout(
 
     const header = panel.locator(".window-frame__titlebar");
     await header.waitFor();
-    assert(
-        ((await header.boundingBox())?.y ?? -1) >= 0,
-        `${label}: header must stay in the viewport`,
-    );
 
     // The window's resize handles overhang its frame by design, so overflow is
     // judged on the library body (the floating sidebar drawer lives in
     // `.window-frame__overlays`, a sibling of `.library-window`).
     const overflow = await panel.evaluate((el) => {
+        const header = el.querySelector(".window-frame__titlebar");
         const body = el.querySelector(".workspace-body");
         const list = el.querySelector(".documents-workspace-list");
         const library = el.querySelector(".library-window");
@@ -83,12 +83,17 @@ async function assertResponsiveLibraryLayout(
             "#notes-sidebar .documents-sidebar-scroll",
         );
         return {
+            headerY: header?.getBoundingClientRect().y ?? -1,
             horizontal: list.scrollWidth > list.clientWidth + 2 ||
                 body.scrollWidth > body.clientWidth + 2 ||
                 library.scrollWidth > library.clientWidth + 2,
             vertical: nav !== null && nav.scrollHeight > nav.clientHeight,
         };
     });
+    assert(
+        overflow.headerY >= 0,
+        `${label}: header must stay in the viewport`,
+    );
     assertEquals(
         overflow.horizontal,
         false,
@@ -129,10 +134,12 @@ async function assertResponsiveLibraryLayout(
 
 test("production documents library workspace contracts", async () => {
     await using harness = await openE2eHarness({
+        domOnly: true,
         app: { tempPrefix: "searcher_docs_e2e_" },
     });
     const { origin } = harness;
     await using session = await openAuthenticatedPage(harness, {
+        plainAppearance: true,
         username: "documents_library_tester",
         displayName: "Documents Library Tester",
         contextOptions: {
@@ -377,11 +384,11 @@ test("production documents library workspace contracts", async () => {
             const actions = target.getByRole("button", { name: /^文档操作：/ });
 
             await actions.click();
-            for (
-                const name of ["重命名", "收藏", "移动到", "移至回收站"]
-            ) {
-                await menuItem(name).waitFor();
-            }
+            await Promise.all(
+                ["重命名", "收藏", "移动到", "移至回收站"].map((name) =>
+                    menuItem(name).waitFor()
+                ),
+            );
 
             await menuItem("收藏").click();
             await waitForDocument(page, doc.id, (d) => d.isFavorite);

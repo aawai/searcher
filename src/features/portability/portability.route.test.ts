@@ -76,7 +76,7 @@ test("Portability routes: require authentication (401 for guests)", async () => 
 
 test("Bookmarks preview & import: deduplicates existing/file URLs, reuses groups, ignores deleted apps, rejects invalid files", async () => {
     await withPortabilityApp(async (ctx) => {
-        const alice = await ctx.registerUser("alice", { displayName: "Alice" });
+        const alice = await ctx.seedUser("alice", { displayName: "Alice" });
         await ctx.store.run(async (db) => {
             await db.insert(webappGroups).values({
                 id: "g-dev",
@@ -222,8 +222,8 @@ test("Bookmarks preview & import: deduplicates existing/file URLs, reuses groups
 
 test("Bookmark import: strict owner isolation between users", async () => {
     await withPortabilityApp(async (ctx) => {
-        const alice = await ctx.registerUser("alice", { displayName: "Alice" });
-        const bob = await ctx.registerUser("bob", { displayName: "Bob" });
+        const alice = await ctx.seedUser("alice", { displayName: "Alice" });
+        const bob = await ctx.seedUser("bob", { displayName: "Bob" });
         const html =
             `<DL><p><DT><H3>SharedName</H3><DL><p><DT><A HREF="https://shared.example">Shared</A></DL><p></DL><p>`;
 
@@ -254,8 +254,8 @@ test("Bookmark import: strict owner isolation between users", async () => {
 
 test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks.html, main-branch conversations, and enforces owner isolation", async () => {
     await withPortabilityApp(async (ctx, assetStore) => {
-        const alice = await ctx.registerUser("alice", { displayName: "Alice" });
-        const bob = await ctx.registerUser("bob", { displayName: "Bob" });
+        const alice = await ctx.seedUser("alice", { displayName: "Alice" });
+        const bob = await ctx.seedUser("bob", { displayName: "Bob" });
         const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
         const bobPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9, 9, 9]);
         const ref1 = await assetStore.write("asset-alice-1", fakePng);
@@ -502,7 +502,7 @@ test("Portable ZIP export: packs notes with rewritten relative assets, bookmarks
 
 test("Portable ZIP export: packs fs-backed referenced and unreferenced document attachments with original extensions", async () => {
     await withTestApp(async (ctx) => {
-        const alice = await ctx.registerUser("alice_att", {
+        const alice = await ctx.seedUser("alice_att", {
             displayName: "Alice Att",
         });
         const docRes = await ctx.ok<{ id: string; version: number }>(

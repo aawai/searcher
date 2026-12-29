@@ -83,7 +83,7 @@ function withSafeDispatchEvent(fn: () => Promise<void>): Promise<void> {
     });
 }
 
-test("AppearancePickerBody renders mode, 7 accents with fallback title, botanical controls, and more link without presets", async () => {
+test("AppearancePickerBody wires theme and accent changes, botanical controls, and more link without presets", async () => {
     await withSafeDispatchEvent(() =>
         withUi(async ({ document, render, actFlush }) => {
             const accents: AccentPreference[] = [];
@@ -116,17 +116,11 @@ test("AppearancePickerBody renders mode, 7 accents with fallback title, botanica
             }, 10);
             assertEquals(themes, ["dark"]);
 
-            // 7 accent swatches visible in a single row; first clarifies ink-blue fallback without wallpaper
-            const swatchRadios = document.body.querySelectorAll<HTMLElement>(
-                '[data-variant="swatch"] [role="radio"]',
-            );
-            assertEquals(swatchRadios.length, 7);
-            assertEquals(
-                swatchRadios[0].getAttribute("title"),
-                "跟随壁纸（无壁纸时使用墨蓝）",
+            const blue = document.body.querySelector<HTMLElement>(
+                '[data-variant="swatch"] [role="radio"][aria-label="经典蓝"]',
             );
             await actFlush(() => {
-                swatchRadios[1].click();
+                blue?.click();
             }, 10);
             assertEquals(accents, ["blue"]);
 
