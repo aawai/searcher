@@ -345,7 +345,7 @@
     .dock-edge-trigger:hover .dock-peek-handle {
         background: var(--dock-peek-bg-hover);
     }
-    .dock-item:hover {
+    .dock-item:where(:not(.is-dragging)):hover {
         background: var(--surface-highlight);
         & > :is(svg, .dock-glyph) {
             transform: scale(1.1);
@@ -472,6 +472,11 @@
                 transform: none;
             }
         }
+    }
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .dock-item.is-dragging {
+        opacity: 1;
+        transition: none;
+        &:not([data-active="true"]) { background: var(--surface-solid); }
     }
     [data-visual-style="pebble"][data-contrast="more"] :is(.dock-bar, .dock-ball) {
         background: var(--surface-solid);

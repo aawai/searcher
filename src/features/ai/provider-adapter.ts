@@ -4,6 +4,7 @@
  * capabilities such as CLIProxyAPIHome extended catalog with graceful fallback.
  */
 
+import { providerFetch } from "./provider-fetch.ts";
 import {
     type DiscoveryMode,
     normalizeRawModelCapabilities,
@@ -230,7 +231,7 @@ export class OpenAICompatibleAdapter implements ProviderCapabilityAdapter {
 
         let res: Response;
         try {
-            res = await fetchFn(endpoint, {
+            res = await providerFetch(fetchFn, endpoint, {
                 method: "GET",
                 headers,
                 redirect: "error", // Deny credential-bearing redirects
@@ -314,7 +315,7 @@ export class CLIProxyAPIHomeAdapter implements ProviderCapabilityAdapter {
                 baseUrl,
                 "/user/models",
             );
-            const res = await fetchFn(userModelsEndpoint, {
+            const res = await providerFetch(fetchFn, userModelsEndpoint, {
                 method: "GET",
                 headers: buildAuthHeaders(apiKey),
                 redirect: "error", // Deny credential-bearing redirects

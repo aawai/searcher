@@ -128,6 +128,22 @@ test("AI Client: invalid models responses remain Searcher errors", async () => {
     }
 });
 
+test("AI Client: discovery and chat preserve HTTP origin, port and base path", async () => {
+    for (const base of ["http://47.251.165.7:8888/v1", "http://api.example.com/v1"]) {
+        const urls: string[] = [];
+        const fetchFn: typeof fetch = (input) => {
+            const url = String(input);
+            urls.push(url);
+            return url.endsWith("/models")
+                ? Promise.resolve(jsonResponse({ data: [{ id: "custom-model" }] }))
+                : sseBodyFetch("data: [DONE]\n\n")(input);
+        };
+        await discoverProviderModels(base + "/", "test-key", { fetchFn });
+        assertEquals(await collectClientEvents(fetchFn, base + "/"), [{ type: "done" }]);
+        assertEquals(urls, [base + "/models", base + "/chat/completions"]);
+    }
+});
+
 test("AI Client: endpoint policy rejects credentials, query, hash and restricted hosts", () => {
     for (
         const url of [
@@ -139,7 +155,13 @@ test("AI Client: endpoint policy rejects credentials, query, hash and restricted
             "https://provider.local/v1",
             "https://provider.internal/v1",
             "https://provider.localhost/v1",
-            "http://localhost.evil.example/v1",
+            "http://provider.internal./v1",
+            "http://provider.lan/v1",
+            "http://metadata/v1",
+            "http://169.254.169.254/v1",
+            "http://10.0.0.1/v1",
+            "http://198.18.0.1/v1",
+            "http://[::ffff:192.168.1.1]/v1",
             "http://127.1.0.1/v1",
             "ftp://localhost/v1",
         ]
