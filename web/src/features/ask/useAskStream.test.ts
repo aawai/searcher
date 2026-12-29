@@ -10,6 +10,7 @@ import {
     parseSseBlock,
     shouldApplyCanonicalConversation,
     type StreamAccumulator,
+    type UseAskStreamOptions,
     useAskStream,
 } from "./useAskStream.ts";
 import type { ConversationFullData, StreamMeta } from "./types.ts";
@@ -782,6 +783,113 @@ test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancels on 
     assertEquals(noRafBatcher.hasPending(), false);
 });
 
+function streamOptions(): UseAskStreamOptions {
+    return {
+        user: { id: "u1" },
+        models: [{
+            id: "m1",
+            providerId: "p1",
+            modelId: "gpt-test",
+            displayName: "Test",
+            enabled: true,
+            visibleToUsers: true,
+            isDefault: true,
+            supportsText: true,
+            supportsVision: false,
+            supportsTools: false,
+            supportsStreaming: true,
+            supportsReasoning: false,
+            reasoningEfforts: [],
+            defaultReasoningEffort: null,
+            reasoningCapabilitySource: "manual",
+            updatedAt: 0,
+        }],
+        selectedModelId: "m1",
+        conversation: null,
+        setConversation: () => {},
+        setHistory: () => {},
+        setError: () => {},
+        newConvHistoryEnabled: true,
+        newConvSystemInstruction: null,
+        toolsConfig: {
+            documents: false,
+            apps: false,
+            webSearch: false,
+        },
+        generationConfig: {},
+    };
+}
+
+for (const scenario of ["offline", "server error", "stop"] as const) {
+    test(`useAskStream: ${scenario} while reading a response survives a failed refresh`, async () => {
+        const originalFetch = globalThis.fetch;
+        let reader!: ReadableStreamDefaultController<Uint8Array>;
+        const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+                reader = controller;
+                controller.enqueue(new TextEncoder().encode(
+                    'event: meta\ndata: {"conversationId":"c-1","userMessageId":"u1","assistantMessageId":"a1"}\n\n' +
+                    'event: token\ndata: "部分回答"\n\n',
+                ));
+            },
+        });
+        globalThis.fetch = (input) => input === "/api/ai/chat/stream"
+            ? Promise.resolve(new Response(body))
+            : Promise.reject(new TypeError("Failed to fetch"));
+
+        try {
+            await withMounted(async (ctx) => {
+                let hook!: ReturnType<typeof useAskStream>;
+                let conversation: ConversationFullData | null = null;
+                let error: string | null = null;
+                let draft = "中途断网";
+                const options = streamOptions();
+                options.setInput = (value) => { draft = value; };
+                options.setError = (value) => { error = value; };
+                options.setConversation = (next) => {
+                    conversation = typeof next === "function" ? next(conversation) : next;
+                };
+                const answer = () => conversation?.messages.at(-1);
+                function Harness() {
+                    hook = useAskStream(options);
+                    return null;
+                }
+                await ctx.render(createElement(Harness));
+                let pending!: Promise<boolean>;
+                await ctx.actFlush(() => {
+                    pending = hook.sendChatRequest(draft);
+                });
+                assertEquals(answer()?.status, "streaming");
+                assertEquals(draft, "");
+                if (scenario === "server error") {
+                    await ctx.actFlush(() => {
+                        reader.enqueue(new TextEncoder().encode(
+                            'event: error\ndata: {"message":"模型暂不可用"}\n\n',
+                        ));
+                    });
+                }
+                const stopped = scenario === "stop";
+                await ctx.actFlush(async () => {
+                    if (stopped) hook.stop();
+                    reader.error(new TypeError("network error"));
+                    assertEquals(await pending, stopped);
+                });
+                const expected = stopped ? null : scenario === "server error"
+                    ? "模型暂不可用"
+                    : "AI 请求失败，请检查网络后重试。";
+                assertEquals(error, expected);
+                assertEquals(draft, stopped ? "" : "中途断网");
+                assertEquals(answer()?.content, "部分回答");
+                assertEquals(answer()?.status, stopped ? "interrupted" : "failed");
+                assertEquals(answer()?.failureReason, expected ?? undefined);
+                assertEquals(hook.isStreaming, false);
+            });
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
+    });
+}
+
 test("useAskStream: reset() immediately releases abortRef without mutating external generationEpochRef", async () => {
     const originalFetch = globalThis.fetch;
     const firstFetchGate = Promise.withResolvers<Response>();
@@ -822,41 +930,7 @@ test("useAskStream: reset() immediately releases abortRef without mutating exter
             const epochRef = { current: 5 };
             let hook!: ReturnType<typeof useAskStream>;
             function Harness() {
-                hook = useAskStream({
-                    user: { id: "u1" },
-                    models: [{
-                        id: "m1",
-                        providerId: "p1",
-                        modelId: "gpt-test",
-                        displayName: "Test",
-                        enabled: true,
-                        visibleToUsers: true,
-                        isDefault: true,
-                        supportsText: true,
-                        supportsVision: false,
-                        supportsTools: false,
-                        supportsStreaming: true,
-                        supportsReasoning: false,
-                        reasoningEfforts: [],
-                        defaultReasoningEffort: null,
-                        reasoningCapabilitySource: "manual",
-                        updatedAt: 0,
-                    }],
-                    selectedModelId: "m1",
-                    conversation: null,
-                    setConversation: () => {},
-                    setHistory: () => {},
-                    setError: () => {},
-                    newConvHistoryEnabled: true,
-                    newConvSystemInstruction: null,
-                    toolsConfig: {
-                        documents: false,
-                        apps: false,
-                        webSearch: false,
-                    },
-                    generationConfig: {},
-                    generationEpochRef: epochRef,
-                });
+                hook = useAskStream({ ...streamOptions(), generationEpochRef: epochRef });
                 return null;
             }
 

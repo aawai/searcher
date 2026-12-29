@@ -1,5 +1,8 @@
+import { VISUAL_STYLE_IDS } from "../../src/shared/contracts.ts";
+import { settlePresentation } from "./helpers/browser.ts";
 import { runE2eStep } from "./helpers/step.ts";
-import { checkSearchFocus } from "./helpers/rendered-contrast.ts";
+import { checkSearchFocus, checkSearchTrayFocus } from "./helpers/rendered-contrast.ts";
+import sharp from "sharp";
 import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import type { Locator, Page } from "playwright";
@@ -925,6 +928,214 @@ test("focusing an empty search never opens suggestions", async () => {
         await search.focus();
         await expectExpanded(search, "false");
         assertEquals(await search.inputValue(), "");
+    });
+});
+
+test("pebble: focus moves to the option and returns with contrast on both sides of the tray", async () => {
+    await using harness = await openE2eHarness();
+    const user = await seedSessionUser(harness.app, { username: "tray_focus" });
+    await harness.withPage({
+        storageState: await harness.sessionOf(user),
+        viewport: { width: 1280, height: 800 },
+        reducedMotion: "reduce",
+    }, async (page, context) => {
+        const { origin } = harness;
+        await mockWebSearch(context);
+        for (const [theme, accent] of [
+            ["light", "teal"], ["dark", "teal"],
+            ["dark", "rose"], ["light", "orange"],
+        ] as const) {
+            const prefs = await context.request.patch(origin + "/api/preferences", {
+                headers: { Origin: origin },
+                data: { visualStyle: "pebble", theme, accent, botanicalScene: null },
+            });
+            assert(prefs.ok());
+            await openHome(page, origin);
+            await page.locator(`html[data-visual-style="pebble"][data-theme="${theme}"][data-accent="${accent}"]`).waitFor();
+            const input = page.locator("#search-query");
+            const tray = page.locator(".search-frame");
+            await input.fill("123+456");
+            await page.locator('[data-omnibox-kind="calculator"]').waitFor();
+            await checkSearchTrayFocus(tray);
+            await input.press("ArrowDown");
+            const selected = page.getByRole("option", { selected: true });
+            await selected.waitFor();
+            assertEquals(await tray.evaluate((el) => getComputedStyle(el).outlineWidth), "0px");
+            assertEquals(await selected.evaluate((el) => getComputedStyle(el).outlineWidth), "2px");
+            // Moving over the same row changes the highlight source, not the active option.
+            await selected.hover();
+            await checkSearchTrayFocus(tray);
+            assert(await isFocused(input));
+            assertEquals(await selected.evaluate((el) => getComputedStyle(el).outlineStyle), "none");
+            await page.mouse.move(0, 0);
+            await input.press("ArrowDown");
+            assertEquals(await tray.evaluate((el) => getComputedStyle(el).outlineWidth), "0px");
+            assertEquals(await selected.evaluate((el) => getComputedStyle(el).outlineWidth), "2px");
+            await input.press("Escape");
+            await page.getByRole("listbox").waitFor({ state: "hidden" });
+            assert(await isFocused(input));
+            await checkSearchTrayFocus(tray);
+        }
+
+        // A dark image can match the light theme's focus ink almost exactly.
+        await page.goto(origin + "/settings/appearance");
+        await page.getByTestId("wallpaper-file-input").setInputFiles({
+            name: "graphite.png",
+            mimeType: "image/png",
+            buffer: await sharp({
+                create: { width: 640, height: 360, channels: 3, background: "#432b21" },
+            }).png().toBuffer(),
+        });
+        await page.getByTestId("wallpaper-current-badge").waitFor();
+        await openHome(page, origin);
+        await page.locator('.app-shell[data-wallpaper-image="true"]').waitFor();
+        await page.locator("#search-query").fill("123+456");
+        await page.locator('[data-omnibox-kind="calculator"]').waitFor();
+        await checkSearchTrayFocus(page.locator(".search-frame"));
+    });
+});
+
+test("pebble: narrow copy results stay aligned and clear the action and selection mark", async () => {
+    await using harness = await openE2eHarness({ domOnly: true });
+    const user = await seedSessionUser(harness.app, { username: "narrow_copy" });
+    await harness.withPage({
+        storageState: await harness.sessionOf(user),
+        viewport: { width: 320, height: 568 },
+        hasTouch: true,
+        reducedMotion: "reduce",
+    }, async (page, context) => {
+        await mockWebSearch(context);
+        const { origin } = harness;
+        const prefs = await context.request.patch(origin + "/api/preferences", {
+            headers: { Origin: origin },
+            data: { visualStyle: "pebble" },
+        });
+        assert(prefs.ok());
+        await openHome(page, origin);
+        const title = "Release notes preview";
+        await apiRequest(page, "/api/documents", "POST", {
+            title, kind: "snippet", body: "```sh\ngit log --oneline --stat\n```",
+        });
+        await apiRequest(page, "/api/documents", "POST", {
+            title: "History view", kind: "snippet", body: "```sh\ngit log --oneline --no-merges --date-order --all -5\n```",
+        });
+        const input = page.locator("#search-query");
+        for (const [kind, query, width] of [
+            ["calculator", "-123456789*123456789", 320],
+            ["snippet", "Release notes", 320],
+            ["snippet", "History view", 481],
+        ] as const) {
+            await page.setViewportSize({ width, height: 568 });
+            await input.fill(query);
+            const row = page.locator(
+                `[data-omnibox-kind="${kind}"]`,
+                kind === "snippet" ? { hasText: query } : {},
+            );
+            await row.waitFor();
+            await input.press("ArrowDown");
+            await row.and(page.locator('[aria-selected="true"]')).waitFor();
+            await settlePresentation(page, row);
+            const layout = await row.evaluate((el) => {
+                const input = document.querySelector("#search-query")!;
+                const style = getComputedStyle(input);
+                const mark = getComputedStyle(el, "::before");
+                const text = el.querySelector(".suggestion-calc-value, code")!;
+                const content = text.getBoundingClientRect();
+                return {
+                    start: input.getBoundingClientRect().left +
+                        parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+                    left: content.left,
+                    right: content.right,
+                    lines: content.height / parseFloat(getComputedStyle(text).lineHeight),
+                    copy: el.querySelector(".suggestion-calc-badge")!.getBoundingClientRect().left,
+                    icon: el.querySelector(".suggestion-item-main svg")!.getBoundingClientRect().left,
+                    markEnd: el.getBoundingClientRect().left + parseFloat(mark.left) + parseFloat(mark.width),
+                };
+            });
+            const evidence = JSON.stringify(layout);
+            assert(Math.abs(layout.left - layout.start) <= 1, evidence);
+            assert(layout.right < layout.copy && layout.markEnd < layout.icon, evidence);
+            assert(layout.lines <= 2.01, evidence);
+            if (kind === "snippet") {
+                const heading = row.locator(".suggestion-snippet-main .truncate").first();
+                const preview = row.locator("code");
+                const fullyVisible = (el: Element) => {
+                    // Integer scrollWidth misses fractional overflow that triggers ellipses.
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    const text = range.getBoundingClientRect();
+                    const box = el.getBoundingClientRect();
+                    return text.width <= box.width && text.top >= box.top &&
+                        text.bottom <= box.bottom && el.scrollHeight <= el.clientHeight;
+                };
+                assert(await heading.evaluate(fullyVisible), "Snippet title clipped");
+                assert(await preview.evaluate(fullyVisible), "Snippet preview clipped");
+                const before = await preview.boundingBox();
+                assert(before, "Snippet preview must be visible before copying");
+                await input.press("Enter");
+                await row.locator(".suggestion-calc-badge.is-copied").waitFor();
+                assertEquals(await preview.boundingBox(), before);
+                assert(await heading.evaluate(fullyVisible), "Copy feedback clipped the title");
+                assert(await preview.evaluate(fullyVisible), "Copy feedback clipped the preview");
+            } else {
+                const before = await row.boundingBox();
+                assert(before, "Calculation must be visible before copying");
+                await input.press("Enter");
+                await row.locator(".suggestion-calc-badge.is-copied").waitFor();
+                assertEquals(await row.boundingBox(), before);
+            }
+            await input.press("Escape");
+            await page.locator(".search-suggestions").waitFor({ state: "hidden" });
+        }
+    });
+});
+
+test("short landscape keeps the selected result and input clear of the Dock on both sides", async () => {
+    await using harness = await openE2eHarness({ domOnly: true });
+    const user = await seedSessionUser(harness.app, { username: "short_search" });
+    await harness.withPage({
+        storageState: await harness.sessionOf(user),
+        viewport: { width: 844, height: 390 },
+        reducedMotion: "reduce",
+    }, async (page, context) => {
+        await mockWebSearch(context);
+        const { origin } = harness;
+        const input = page.locator("#search-query");
+        const frame = page.locator(".search-frame");
+        const panel = page.locator(".search-suggestions");
+        const selected = page.getByRole("option", { selected: true });
+        const dock = page.locator(".dock-bar");
+        for (const style of VISUAL_STYLE_IDS) {
+            const prefs = await context.request.patch(origin + "/api/preferences", {
+                headers: { Origin: origin },
+                data: { visualStyle: style, botanicalScene: null },
+            });
+            assert(prefs.ok());
+            await openHome(page, origin);
+            await page.waitForFunction((style) =>
+                (document.documentElement.dataset.visualStyle || "standard") === style, style);
+            await input.fill("123+456");
+            await page.locator('[data-omnibox-kind="calculator"]').waitFor();
+            await input.press("ArrowDown");
+            await selected.waitFor();
+            for (const height of [390, 200, 390]) {
+                await page.setViewportSize({ width: 844, height });
+                await settlePresentation(page, panel);
+                const [box, list, row, bar] = await Promise.all(
+                    [frame, panel, selected, dock].map((el) => el.boundingBox()),
+                );
+                assert(box && list && row && bar);
+                const evidence = JSON.stringify({ style, height, box, list, row, bar });
+                assert(list.y >= 0 && list.y + list.height <= bar.y, evidence);
+                assert(box.y >= 0 && box.y + box.height <= bar.y, evidence);
+                assert(height === 200 ? list.y + list.height <= box.y : box.y + box.height <= list.y, evidence);
+                assert(row.y >= list.y && row.y + row.height <= list.y + list.height, evidence);
+                assert(await isFocused(input));
+            }
+            await input.press("Escape");
+            await panel.waitFor({ state: "hidden" });
+            assertEquals(await input.inputValue(), "123+456");
+        }
     });
 });
 

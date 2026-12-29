@@ -748,12 +748,21 @@
             }
         }
     }
-    /* Pebble 3.0 (Honed Ceramic & Hearth Basalt): A2 editorial serif display + clean matte ceramic cards (fixes dark cool-silver gradient leak). */
+    /* Some serif faces ignore tnum. Reserve the date and both pairs around the colon. */
     [data-visual-style="pebble"] {
         .home-masthead__day {
             font-family: var(--font-pebble-display);
             font-weight: 400;
+            font-variant-numeric: tabular-nums;
             letter-spacing: -0.025em;
+            inline-size: 1.08em;
+            text-align: center;
+        }
+        .home-masthead__digits {
+            display: inline-grid;
+            grid-template-columns: 1.16em 0.36em 1.16em;
+            text-align: center;
+            white-space: nowrap;
         }
         .home-masthead__month,
         .home-masthead__dek[data-kind="fallback"],
@@ -766,6 +775,10 @@
             font-family: var(--font-pebble-display);
             font-weight: 400;
             font-variant-numeric: tabular-nums;
+            &:not(.home-masthead__time--solo) {
+                font-size: var(--font-body-size);
+                letter-spacing: 0.015em;
+            }
         }
         .home-masthead__section-title,
         .home-masthead__section-count,
@@ -800,12 +813,9 @@
         }
         .home-masthead__entry {
             border-radius: var(--radius-sm);
-            transition: background-color var(--motion-fast) var(--pebble-ease-spring),
-                box-shadow var(--motion-fast) var(--pebble-ease-spring),
-                transform var(--pebble-motion-press) var(--pebble-ease-spring);
+            transition: background-color var(--motion-fast) var(--ease-standard);
             &:is(:hover, :focus-within):not([data-dragging="true"] *) {
-                background-color: var(--surface-solid);
-                box-shadow: var(--pebble-shadow-card);
+                background-color: var(--surface-highlight);
             }
         }
         /* Light matte ceramic note card over full-bleed warm diffuse wallpapers (replaces tall heavy monolith). */

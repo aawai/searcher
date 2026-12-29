@@ -343,6 +343,16 @@
             box-shadow: none;
         }
     }
+    /* Keep typesetting local: pagination, toolbar metrics, code and tables retain their own measure. */
+    [data-visual-style="pebble"] :is(.ask-assistant-body.markdown, .editor-ai-assist__preview--rendered, .document-continuous-editor:not([data-mode="page"]) .ProseMirror) {
+        --font-prose-line-height: 1.7;
+        font-size: 0.9375rem;
+        line-height: var(--font-prose-line-height);
+        line-break: strict;
+    }
+    [data-visual-style="pebble"] .ask-assistant-body.markdown > :is(p, blockquote, ul, ol) {
+        max-inline-size: 40em;
+    }
     [data-visual-style="pebble"] .markdown :is(h1, h2, h3) {
         font-family: var(--font-pebble-display);
         font-weight: 600;
@@ -368,8 +378,8 @@
         }
         pre:not(.ask-codeblock__pre) {
             border: 0;
-            border-radius: 16px;
-            box-shadow: var(--pebble-shadow-recessed);
+            border-radius: 14px;
+            box-shadow: inset 0 0 0 1px var(--border-subtle);
         }
     }
     [data-visual-style="retro"] :is(.markdown, .markdown-editor) {

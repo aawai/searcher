@@ -2,6 +2,7 @@ import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { Window } from "happy-dom";
 import { deriveWallpaperAccent } from "../design-system/wallpaper-accent.ts";
+import { VISUAL_STYLE_BACKGROUND_COLORS } from "../pwa/theme-color.ts";
 import {
     applyFirstFrameWallpaperAccent,
     applyStoredFirstFrame,
@@ -572,7 +573,7 @@ test("First frame: applyStoredFirstFrame writes theme-color matching pebble and 
             doc
                 .querySelector('meta[name="theme-color"]')
                 ?.getAttribute("content"),
-            "#EFECE6",
+            VISUAL_STYLE_BACKGROUND_COLORS.pebble.light,
         );
 
         prefersDark = true;

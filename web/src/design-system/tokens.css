@@ -47,7 +47,6 @@
     --pebble-accent-stroke: var(--border);
     --pebble-surface-sheen: none;
     --pebble-glaze-overlay: none;
-    --pebble-selected-ring: transparent;
     --pebble-titlebar-highlight: none;
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix) defaults (inactive outside retro). */
     --retro-ink-border: var(--border);
@@ -395,6 +394,8 @@
     --window-sidebar-active-ink: var(--foreground);
     --window-sidebar-active-icon: var(--foreground);
     --window-sidebar-active-bar: transparent;
+    --window-sidebar-active-bar-inset: 5px;
+    --window-sidebar-active-bar-offset: 0px;
     --window-sidebar-active-shadow-inactive: none;
     /* Apps window single-layer canvas & ceramic icon plate tokens. */
     --apps-window-canvas: #F6F7F9;

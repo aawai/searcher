@@ -606,71 +606,130 @@
 
     [data-visual-style="pebble"]:not([data-contrast="more"]) .search-frame {
         border-radius: var(--radius-pill);
-        background-color: var(--surface-solid);
-        background-image: var(--pebble-surface-sheen);
+        background: var(--pebble-surface-sheen), var(--surface-solid);
         border: 0;
         outline: 0;
-        box-shadow: var(--pebble-shadow-raised-lg);
+        --search-tray-shadow: var(--pebble-island-contact-shadow);
+        box-shadow: var(--search-tray-shadow);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
         transition: background-color var(--motion-fast) var(--ease-standard),
-            box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
-            transform var(--pebble-motion-press) var(--pebble-ease-spring);
-        &:focus-within,
-        &:has(input:focus-visible) {
+            box-shadow var(--motion-base) var(--pebble-ease-spring);
+        &:focus-within {
             background-color: var(--surface-l3);
+        }
+        &:has(input[aria-expanded="true"]) {
+            --search-tray-shadow: var(--pebble-shadow-raised-sm);
+        }
+        /* Only keyboard navigation moves the focus line to the portalled option. */
+        &:has(input:focus-visible) {
             outline: 0;
-            box-shadow: var(--pebble-shadow-raised-lg), 0 0 0 1.5px var(--pebble-selected-ring);
+            box-shadow: var(--search-tray-shadow);
+        }
+        &:has(input:focus-visible):not([data-highlight-source="keyboard"]) {
+            outline: 2px solid var(--pebble-tray-focus);
+            outline-offset: -2px;
+            /* Paint behind the stroke: an overlay obscures its antialiased edges. */
+            &:where(.app-shell[data-wallpaper-image="true"] *) {
+                box-shadow: 0 0 0 3px var(--surface-l3), var(--search-tray-shadow);
+            }
         }
         & .search-engine {
             border-radius: var(--radius-pill);
-            background-color: var(--surface-soft);
-            box-shadow: var(--pebble-shadow-recessed);
+            background-color: var(--surface-highlight);
             border: 0;
-            &:hover {
-                background-color: var(--surface-highlight);
+            &:is(:focus-visible, [aria-expanded="true"]) {
+                background-color: var(--surface-soft);
+            }
+            @media (hover: hover) {
+                &:hover { background-color: var(--surface-soft); }
             }
         }
         & [data-slot="button"].search-submit:not(:disabled) {
             border-radius: var(--radius-pill);
-            background-color: var(--accent);
-            background-image: var(--pebble-glaze-overlay);
-            color: var(--accent-foreground);
+            background: var(--pebble-glaze-overlay), var(--pebble-key-bg);
+            color: var(--pebble-key-ink);
             box-shadow: var(--pebble-shadow-accent-pill);
             transition: background-color var(--motion-fast) var(--ease-standard),
-                box-shadow var(--pebble-motion-press) var(--pebble-ease-spring),
-                transform var(--pebble-motion-press) var(--pebble-ease-spring);
+                box-shadow var(--motion-base) var(--pebble-ease-spring);
             @media (hover: hover) {
-                &:hover {
-                    background-color: var(--accent-hover);
-                }
+                &:hover { background-color: var(--pebble-key-hover); }
             }
             &:active {
-                background-color: var(--accent-active);
-                transform: translateY(1px) scale(0.95);
+                scale: none;
+                background: var(--pebble-key-active);
                 box-shadow: var(--pebble-shadow-pressed);
+                transition-duration: var(--pebble-motion-press);
             }
-        }
-    }
-    [data-visual-style="pebble"]:not([data-contrast="more"]) .app-shell[data-home][data-wallpaper-image="true"] .search-frame {
-        box-shadow: var(--pebble-island-contact-shadow);
-        &:focus-within,
-        &:has(input:focus-visible) {
-            box-shadow: var(--pebble-island-contact-shadow), 0 0 0 1.5px var(--pebble-selected-ring);
+            @media (prefers-reduced-motion: no-preference) {
+                svg { transition: transform var(--motion-base) var(--pebble-ease-spring); }
+                &:active svg {
+                    transform: translateY(1px);
+                    transition-duration: var(--pebble-motion-press);
+                }
+            }
         }
     }
     [data-visual-style="pebble"]:not([data-contrast="more"]) .search-suggestions {
         background: var(--surface-l3);
         border: 0;
-        border-radius: 24px;
         box-shadow: var(--pebble-shadow-raised-lg);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
+        &[data-ending-style] { pointer-events: none; }
+        @media (prefers-reduced-motion: no-preference) {
+            &[data-side="top"] {
+                &:is([data-starting-style], [data-ending-style]) { margin-top: 6px; }
+                @starting-style { margin-top: 6px; }
+            }
+        }
+        /* Keep the mark out of the icon column even for compact calculations. */
+        & .suggestion-item .suggestion-item-main {
+            grid-template-columns: var(--search-engine-width) minmax(0, 1fr);
+        }
+        /* Keep the copied state from reflowing the result or clipping the last word. */
+        & .suggestion-calc-badge {
+            gap: var(--space-half);
+            min-inline-size: calc(3em + var(--icon-sm) + var(--space-1));
+            justify-content: end;
+        }
+        & .suggestion-item[data-omnibox-kind="calculator"] {
+            column-gap: var(--space-1);
+            padding-inline-end: var(--space-2);
+        }
+        /* Put copy beside the preview so the title keeps the full first line. */
+        & .suggestion-item[data-omnibox-kind="snippet"] {
+            display: grid;
+            grid-template-columns: var(--search-engine-width) var(--search-text-gap) minmax(0, 1fr) auto;
+            gap: var(--space-half) 0;
+            padding-inline-end: var(--space-2);
+            :is(.suggestion-item-main, .suggestion-snippet-main) { display: contents; }
+            .suggestion-item-main > :first-child { grid-row: 1 / 3; }
+            .suggestion-snippet-main > span { grid-column: 3 / -1; }
+            .suggestion-snippet-main > code { grid-column: 3; }
+            .suggestion-calc-badge { margin-inline-start: var(--space-1); }
+        }
+        /* Compact monospace keeps long signed results intact on phones. */
+        @media (width > 480px) {
+            & .suggestion-calc-value { font-family: var(--font-sans); }
+        }
         & [role="option"] {
-            border-radius: 16px;
+            border-radius: var(--shape-suggestions-inner-radius);
             &:is([aria-selected="true"], [data-highlighted]) {
-                background: var(--surface-soft);
-                box-shadow: var(--pebble-shadow-recessed);
+                position: relative;
+                background: var(--accent-soft);
+                &::before {
+                    content: "";
+                    position: absolute;
+                    inset-inline-start: var(--space-2);
+                    inset-block: 0;
+                    margin-block: auto;
+                    width: 3px;
+                    height: 14px;
+                    border-radius: var(--radius-pill);
+                    background: var(--accent);
+                    pointer-events: none;
+                }
             }
         }
     }

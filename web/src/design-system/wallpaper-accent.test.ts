@@ -684,10 +684,20 @@ test("wallpaper accent: base and styled palettes meet WCAG AA on live surfaces a
                             chroma.toFixed(3)
                         } > 0.17`,
                     );
+                    const tokens = cascadeVisualTheme(style, scheme, "wallpaper");
                     assertEquals(
-                        palette.foreground.toLowerCase(),
-                        scheme === "light" ? "#fdfbf7" : "#171513",
+                        hex(palette.foreground),
+                        hex(resolveToken(tokens, "--wallpaper-accent-foreground")),
                     );
+                    for (const surface of ["--surface-l3", "--surface-code-well"]) {
+                        assert(
+                            contrast(
+                                hex(palette.accent),
+                                hex(resolveToken(tokens, surface)),
+                            ) >= 4.5,
+                            `pebble/${scheme} RGB(${r},${g},${b}) accent on ${surface}`,
+                        );
+                    }
                 }
                 if (style === "retro") {
                     assertEquals(

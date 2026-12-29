@@ -92,14 +92,14 @@ export const APPEARANCE_PRESETS: readonly AppearancePreset[] = [
         subtitle: "琢石 · 温润 · 器物",
         swatches: {
             light: {
-                canvas: "#EFECE6",
-                secondary: "#FAF7F1",
-                accent: "#A44318",
+                canvas: "#ECECED",
+                secondary: "#FBFCFC",
+                accent: "#FFAA5A",
             },
             dark: {
-                canvas: "#181614",
-                secondary: "#22201D",
-                accent: "#F2A072",
+                canvas: "#131517",
+                secondary: "#24272A",
+                accent: "#FFA660",
             },
         },
         fields: {

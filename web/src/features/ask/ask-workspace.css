@@ -142,8 +142,8 @@
         &::before {
             content: "";
             position: absolute;
-            inset-inline-start: 0;
-            inset-block: 5px;
+            inset-inline-start: var(--window-sidebar-active-bar-offset);
+            inset-block: var(--window-sidebar-active-bar-inset);
             width: 3px;
             border-radius: var(--radius-pill);
             background: var(--window-sidebar-active-bar);
@@ -664,20 +664,24 @@
         text-decoration: underline;
     }
 }
-/* Pebble 3.0 (Honed Ceramic & Hearth Basalt): matte ceramic glazed user bubble (外饱内静). */
-[data-visual-style="pebble"]:not([data-contrast="more"]) .ask-user-msg-bubble:not(.is-editing) {
-    border: 0;
-    border-radius: 20px 20px 8px 20px;
-    background-color: var(--surface-user-note);
-    background-image: var(--pebble-glaze-overlay);
-    color: var(--surface-user-note-ink);
-    box-shadow: var(--surface-user-note-shadow);
-    &::before {
-        display: none;
-    }
-    [data-slot="button"].ask-user-expand-btn,
-    a {
-        color: var(--surface-user-note-ink);
+/* Keep the first line distinct from the start-side rule of a quotation. */
+@media (forced-colors: none) {
+    [data-visual-style="pebble"]:not([data-contrast="more"]) .ask-user-msg-bubble:not(.is-editing) {
+        padding-inline: var(--space-4) var(--space-5);
+        border: 0;
+        border-radius: 20px;
+        border-end-end-radius: 8px;
+        background-image: var(--pebble-surface-sheen);
+        &::before {
+            inset-inline: auto 9px;
+            inset-block: 14px auto;
+            width: 3px;
+            height: 14px;
+        }
+        [data-slot="button"].ask-user-expand-btn, a {
+            color: var(--surface-user-note-ink);
+        }
+        a { text-decoration: underline; }
     }
 }
 @media (forced-colors: none) {
@@ -2289,58 +2293,39 @@
         0%, 49% { transform: translateY(2px); }
         50%, 100% { transform: translateY(-2px); }
     }
-    /* Pebble 3.0 (Honed Ceramic & Hearth Basalt): calm inner Ask pane (外饱内静), matte composer & quiet sidebar. */
+    /* The status label and stop action carry progress; the marker never loops. */
+    [data-visual-style="pebble"] {
+        /* Keep the connecting label above the fade, even before the first token. */
+        .ask-thread:has(.ask-thinking-indicator) .ask-thread__dock-gradient {
+            height: var(--space-3);
+        }
+        .ask-user-edit-textarea {
+            field-sizing: content;
+            max-block-size: min(calc(10lh + var(--space-4)), 42dvh);
+        }
+        .ask-thinking-indicator__elapsed {
+            opacity: 1;
+        }
+        :is(.ask-sidebar__streaming-dot, .ask-thinking-indicator__pulse, .ask-jump-latest__pulse) {
+            animation: none;
+            box-shadow: none;
+        }
+        .ask-assistant-body-wrap[data-stream-caret="active"] {
+            --ask-caret-anim: none;
+        }
+        :is(.ask-sidebar__streaming-dot, .ask-thinking-indicator__pulse) {
+            width: 7px;
+            height: 7px;
+            border-radius: var(--radius-pill);
+            background: var(--accent);
+        }
+        @media (prefers-reduced-motion: no-preference) {
+            .ask-thinking-indicator__pulse {
+                animation: ask-fade-in var(--motion-base) var(--ease-standard);
+            }
+        }
+    }
     [data-visual-style="pebble"]:not([data-contrast="more"]) {
-        .ask-sidebar__streaming-dot {
-            width: 7px;
-            height: 7px;
-            border-radius: var(--radius-pill);
-            background: var(--accent);
-            box-shadow: inset 0 1px 0 rgb(255 253 249 / 0.22),
-                0 2px 6px -1px var(--pebble-accent-glow-strong);
-            @media (prefers-reduced-motion: no-preference) {
-                animation: pebble-bead-bounce 1.1s var(--pebble-ease-spring) infinite;
-            }
-        }
-        /* True 3-bead matte-clay thinking indicator via main dot + ::before/::after (0 TSX changes). */
-        .ask-thinking-indicator__pulse {
-            position: relative;
-            display: inline-block;
-            width: 7px;
-            height: 7px;
-            margin-inline-end: 20px;
-            border-radius: var(--radius-pill);
-            background: var(--accent);
-            box-shadow: inset 0 1px 0 rgb(255 253 249 / 0.22),
-                0 2px 6px -1px var(--pebble-accent-glow-strong);
-            @media (prefers-reduced-motion: no-preference) {
-                animation: pebble-bead-bounce 1.05s var(--pebble-ease-spring) infinite;
-            }
-            &::before,
-            &::after {
-                content: "";
-                position: absolute;
-                top: 0;
-                width: 7px;
-                height: 7px;
-                border-radius: var(--radius-pill);
-                background: var(--accent);
-                box-shadow: inset 0 1px 0 rgb(255 253 249 / 0.22),
-                    0 2px 6px -1px var(--pebble-accent-glow-strong);
-            }
-            &::before {
-                left: 10px;
-                @media (prefers-reduced-motion: no-preference) {
-                    animation: pebble-bead-bounce 1.05s var(--pebble-ease-spring) 0.16s infinite;
-                }
-            }
-            &::after {
-                left: 20px;
-                @media (prefers-reduced-motion: no-preference) {
-                    animation: pebble-bead-bounce 1.05s var(--pebble-ease-spring) 0.32s infinite;
-                }
-            }
-        }
         .ask-page-shell:not([data-host-narrow="true"]) .ask-header[data-has-left-chrome="true"] .ask-header__left,
         .ask-page-shell:not([data-host-narrow="true"]) .ask-header__right {
             border-radius: var(--radius-pill);
@@ -2359,11 +2344,12 @@
         .ask-sidebar__list {
             padding-inline: 4px;
         }
-        .ask-sidebar__item.is-active {
+        .ask-sidebar__item {
             border-radius: 14px;
-            background-color: var(--surface-l3);
-            background-image: none;
-            box-shadow: var(--pebble-shadow-card);
+            transition-duration: 100ms;
+            [data-slot="button"].ask-sidebar__item-title {
+                padding-inline-start: var(--space-3);
+            }
         }
         .ask-composer-surface {
             border-radius: 24px;
@@ -2372,8 +2358,8 @@
             background-image: none;
             box-shadow: var(--pebble-shadow-card);
             &:has(.ask-composer__textarea:focus-visible) {
-                box-shadow: var(--pebble-shadow-card),
-                    0 0 0 1.5px var(--pebble-selected-ring);
+                outline: 2px solid var(--ring);
+                outline-offset: -2px;
             }
         }
         [data-slot="button"].ask-sidebar__new-btn {
@@ -2413,16 +2399,6 @@
                     scroll-padding-top: var(--space-4);
                 }
             }
-        }
-    }
-    @keyframes pebble-bead-bounce {
-        0%, 100% {
-            transform: translateY(0) scale(1);
-            opacity: 0.72;
-        }
-        45% {
-            transform: translateY(-4px) scale(1.12);
-            opacity: 1;
         }
     }
     /* Retro V5 (点阵像素 · Nothing Dot-Matrix): flat 1px AI chrome, 5-level dot-matrix hierarchy, stepped dot-matrix streaming cues. */

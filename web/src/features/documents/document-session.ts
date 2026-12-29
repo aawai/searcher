@@ -22,7 +22,7 @@ import type {
 export const AUTOSAVE_DEBOUNCE_MS = 1500;
 
 const errText = (err: unknown, fallback: string) =>
-    err instanceof Error ? err.message : fallback;
+    err instanceof Error && !(err instanceof TypeError) ? err.message : fallback;
 
 const nullableTitle = (title: string) => (title.trim() ? title : null);
 
