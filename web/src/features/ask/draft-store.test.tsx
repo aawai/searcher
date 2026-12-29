@@ -113,6 +113,59 @@ test("an interrupted remote logout isolates drafts only until its marker expires
     });
 });
 
+test("overlapping logout starts agree on the login that takes over during cleanup", async () => {
+    await withDom(async () => {
+        const id = "simultaneous";
+        const storage = window.localStorage;
+        const first = ownerPrefix(id) + "data:old";
+        storage.setItem(first, "old");
+        vi.resetModules();
+        const second = await import("../../app/session-drafts.ts");
+        vi.resetModules();
+        const active = await import("../../app/session-drafts.ts");
+        const { DraftStore: ActiveStore } = await import("./draft-store.ts");
+        const fresh = new ActiveStore(id);
+        let close: (() => void) | undefined;
+        let finishSecond: ((ok: boolean) => void) | undefined;
+        let started = false;
+        const set = storage.setItem.bind(storage);
+        const remove = storage.removeItem.bind(storage);
+        const write = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+            // Both tabs read the old state before either has published its slot.
+            if (!started && key.startsWith(ownerPrefix(id) + "logout:")) {
+                started = true;
+                finishSecond = second.captureDraftCleanup(id);
+            }
+            if (key === epochKey(id) && storage.getItem(first)) throw new Error("quota");
+            set(key, value);
+        });
+        const sweep = vi.spyOn(storage, "removeItem").mockImplementation((key) => {
+            if (key === first && !close) {
+                active.renewDraftSession(id);
+                close = fresh.connect(() => {});
+                fresh.save(scope, false, undefined, body("new login"));
+            }
+            remove(key);
+        });
+        try {
+            const finish = captureDraftCleanup(id);
+            finish(true);
+            expect(fresh.epoch).toBeTruthy();
+            expect(storage.getItem(epochKey(id))).toBe(fresh.epoch);
+            finishSecond!(true);
+            const reopened = new ActiveStore(id);
+            const stop = reopened.connect(() => {});
+            expect(reopened.epoch).toBe(fresh.epoch);
+            expect(reopened.list().map(r => r.text)).toEqual(["new login"]);
+            stop();
+        } finally {
+            close?.();
+            write.mockRestore();
+            sweep.mockRestore();
+        }
+    });
+});
+
 test("logout fences another window writing during the data sweep", async () => {
     await withDom(() => {
         const writer = new DraftStore("race");
