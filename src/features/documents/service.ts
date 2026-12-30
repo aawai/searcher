@@ -536,41 +536,23 @@ export class DocumentsService {
     ): Promise<void> {
         let afterId: string | null = null;
         while (true) {
+            // The broad list index otherwise wins on unanalyzed databases, scanning
+            // every live document on each list, tag, search and overview read.
             const pending = await this.store.read((db) =>
-                db
-                    .select({
-                        id: documents.id,
-                        title: documents.title,
-                        currentBody: documents.currentBody,
-                        currentVersion: documents.currentVersion,
-                    })
-                    .from(documents)
-                    .where(
-                        and(
-                            eq(documents.userId, userId),
-                            isNull(documents.deletedAt),
-                            eq(documents.isLocked, false),
-                            or(
-                                isNull(documents.totalTaskCount),
-                                eq(documents.metaSynced, 0),
-                            ),
-                            afterId !== null
-                                ? gt(documents.id, afterId)
-                                : undefined,
-                        ),
-                    )
-                    .orderBy(asc(documents.id))
-                    .limit(200)
-                    .all()
+                db.all<[string, string | null, string, number]>(sql`
+                    SELECT id, title, current_body, current_version
+                    FROM documents INDEXED BY documents_user_pending_meta_idx
+                    WHERE user_id = ${userId} AND deleted_at IS NULL AND is_locked = 0
+                      AND (total_task_count IS NULL OR meta_synced = 0)
+                      ${afterId === null ? sql`` : sql`AND id > ${afterId}`}
+                    ORDER BY id LIMIT 200
+                `)
             );
             if (pending.length === 0) return;
-            const updates = pending.map((row) => ({
-                id: row.id,
-                currentVersion: row.currentVersion,
-                meta: computeDocumentMaterializedMetadata(
-                    row.title,
-                    row.currentBody,
-                ),
+            const updates = pending.map(([id, title, body, currentVersion]) => ({
+                id,
+                currentVersion,
+                meta: computeDocumentMaterializedMetadata(title, body),
             }));
             await this.#tx(async (tx) => {
                 for (const item of updates) {
@@ -605,7 +587,7 @@ export class DocumentsService {
                     }
                 }
             });
-            afterId = pending[pending.length - 1].id;
+            afterId = pending[pending.length - 1][0];
             if (pending.length < 200) return;
         }
     }
@@ -1462,8 +1444,9 @@ export class DocumentsService {
         const rows = await this.store.read((db) =>
             db
                 .select({
-                    doc: documents,
-                    notebookName: documentNotebooks.name,
+                    ...SUMMARY_COLUMNS,
+                    currentVersion: documents.currentVersion,
+                    bodyPreview: sql<string>`CASE WHEN ${documents.isLocked} = 0 THEN ${documents.currentBody} ELSE '' END`,
                 })
                 .from(documents)
                 .leftJoin(
@@ -1481,7 +1464,6 @@ export class DocumentsService {
                     ),
                 )
                 .orderBy(
-                    sql`CASE WHEN ${documents.kind} = 'inbox' THEN 0 ELSE 1 END ASC`,
                     desc(documents.isHomeFixed),
                     desc(documents.updatedAt),
                     desc(documents.id),
@@ -1491,55 +1473,33 @@ export class DocumentsService {
         let inbox: DocumentDto | null = null;
         const items: DocumentDto[] = [];
         for (const row of rows) {
-            const dto = this.#toDocumentDto(row.doc, row.notebookName);
-            if (row.doc.kind === "inbox") {
-                inbox = dto;
-            } else if ((row.doc.totalTaskCount ?? 0) > 0) {
-                items.push(dto);
-            }
+            const dto = {
+                ...this.#toSummaryDto(row),
+                body: row.bodyPreview,
+                version: row.currentVersion,
+            };
+            if (row.kind === "inbox") inbox = dto;
+            else items.push(dto);
         }
         return { inbox, items };
     }
 
     async tasksSummary(userId: string): Promise<DocumentTasksSummaryDto> {
         await this.#ensureDerivedMetadataForUser(userId);
-        const rows = await this.store.read((db) =>
-            db
-                .select({
-                    id: documents.id,
-                    kind: documents.kind,
-                    title: documents.title,
-                    openTaskCount: documents.openTaskCount,
-                })
-                .from(documents)
-                .where(
-                    and(
-                        eq(documents.userId, userId),
-                        isNull(documents.deletedAt),
-                        or(
-                            eq(documents.kind, "inbox"),
-                            gt(documents.openTaskCount, 0),
-                        ),
-                    ),
-                )
-                .all()
+        const [[inboxId, title, inboxOpenCount, totalOpenCount]] = await this.store.read((db) =>
+            db.all<[string | null, string | null, number, number]>(sql`
+                SELECT i.id, i.title, coalesce(i.open_task_count, 0), live.total
+                FROM (
+                    SELECT coalesce(sum(open_task_count), 0) AS total
+                    FROM documents WHERE user_id = ${userId} AND deleted_at IS NULL
+                ) live
+                LEFT JOIN documents i ON i.user_id = ${userId}
+                    AND i.kind = 'inbox' AND i.deleted_at IS NULL
+            `)
         );
-        let inboxId: string | null = null;
-        let inboxTitle: string | null = null;
-        let inboxOpenCount = 0;
-        let totalOpenCount = 0;
-        for (const row of rows) {
-            const open = row.openTaskCount ?? 0;
-            totalOpenCount += open;
-            if (row.kind === "inbox") {
-                inboxId = row.id;
-                inboxTitle = row.title?.trim() || "待办";
-                inboxOpenCount = open;
-            }
-        }
         return {
             inboxId,
-            inboxTitle,
+            inboxTitle: inboxId === null ? null : title?.trim() || "待办",
             inboxOpenCount,
             totalOpenCount,
         };
@@ -1548,29 +1508,20 @@ export class DocumentsService {
     async snippetLangs(userId: string): Promise<DocumentSnippetLangsDto> {
         await this.#ensureDerivedMetadataForUser(userId);
         const rows = await this.store.read((db) =>
-            db
-                .select({
-                    lang: documents.primaryCommandLang,
-                })
-                .from(documents)
-                .where(
-                    and(
-                        eq(documents.userId, userId),
-                        isNull(documents.deletedAt),
-                        isNotNull(documents.primaryCommandLang),
-                        or(
-                            eq(documents.kind, "snippet"),
-                            isNotNull(documents.primaryCommand),
-                        ),
-                    ),
-                )
-                .all()
+            db.all<[string, number]>(sql`
+                SELECT primary_command_lang, count(*)
+                FROM documents
+                WHERE user_id = ${userId} AND deleted_at IS NULL
+                  AND primary_command_lang IS NOT NULL
+                  AND (kind = 'snippet' OR primary_command IS NOT NULL)
+                GROUP BY primary_command_lang
+            `)
         );
         const counts = new Map<string, number>();
-        for (const row of rows) {
-            const lang = normalizeCodeLang(row.lang);
+        for (const [raw, count] of rows) {
+            const lang = normalizeCodeLang(raw);
             if (!lang) continue;
-            counts.set(lang, (counts.get(lang) ?? 0) + 1);
+            counts.set(lang, (counts.get(lang) ?? 0) + count);
         }
         const items: DocumentSnippetLangCountDto[] = [...counts.entries()]
             .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -3918,12 +3869,16 @@ export class DocumentsService {
 
         await this.#ensureDerivedMetadataForUser(userId);
         // MATCH results rank by bm25 (lower is better); scan-only results by recency.
+        // SQLite lower() folds ASCII only. Avoid copying the entire body for
+        // every candidate when the search term cannot be affected by folding.
+        const scanField = (field: SQL, term: string) =>
+            /[A-Za-z]/.test(term)
+                ? sql`instr(lower(${field}), lower(${term})) > 0`
+                : sql`instr(${field}, ${term}) > 0`;
         const scanTitleHit = (term: string) =>
-            sql`instr(lower(coalesce(d.title, '')), lower(${term})) > 0`;
+            scanField(sql`coalesce(d.title, '')`, term);
         const scanHit = (term: string) =>
-            sql`(${scanTitleHit(
-                term,
-            )} OR (d.is_locked = 0 AND instr(lower(d.current_body), lower(${term})) > 0))`;
+            sql`(${scanTitleHit(term)} OR (d.is_locked = 0 AND ${scanField(sql`d.current_body`, term)}))`;
         const scanTitleBonus =
             terms.scan.length > 0
                 ? sql`CASE WHEN ${sql.join(

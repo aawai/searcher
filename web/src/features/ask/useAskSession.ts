@@ -50,7 +50,7 @@ interface Options {
     ready: boolean;
     data: ConversationFullData | null;
     setData: React.Dispatch<React.SetStateAction<ConversationFullData | null>>;
-    setHistory: React.Dispatch<React.SetStateAction<AiConversationDto[]>>;
+    loadHistory: () => Promise<void>;
     leaseOwner: TemporaryLeaseOwner;
     streaming: boolean;
     epoch: React.MutableRefObject<number>;
@@ -132,25 +132,10 @@ export function useAskSession(options: Options) {
             ),
     });
     const branchId = view.side ? `side:${view.side.id}` : view.leaf;
-    const refreshSeq = useRef(0);
+    const { loadHistory } = options;
     const refreshHistory = useCallback(() => {
-        if (!accountId) return;
-        const seq = ++refreshSeq.current;
-        void api<AiConversationDto[]>("/api/ai/conversations").then(
-            (rows) => {
-                if (seq === refreshSeq.current) options.setHistory(rows);
-            },
-            (err) => {
-                if (seq === refreshSeq.current) onError(errorMessage(err));
-            },
-        );
-    }, [accountId, options.setHistory, onError]);
-    useEffect(
-        () => () => {
-            refreshSeq.current++;
-        },
-        [accountId],
-    );
+        void loadHistory().catch((error) => onError(errorMessage(error)));
+    }, [loadHistory, onError]);
     const spaces = useSpaces(accountId, (event) => {
         if (event.kind === "task") {
             tasks.invalidateTask(event.id);

@@ -4,8 +4,9 @@ import {
     type RefObject,
     useContext,
     useEffect,
-    useRef,
+    useLayoutEffect,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import {
     type AppSession,
     type AppSessionOptions,
@@ -41,16 +42,18 @@ export function AppSessionProvider({
     children,
 }: AppSessionProviderProps) {
     const session = useAppSession(options);
-    const onStateChangeRef = useRef(onStateChange);
-    onStateChangeRef.current = onStateChange;
-    navigationRef.current = session;
+    const onStateChangeRef = useCommittedRef(onStateChange);
+    // A Suspense fallback hides the form but must not remove its leave guard.
+    useLayoutEffect(() => {
+        navigationRef.current = session;
+    }, [navigationRef, session]);
     useEffect(() => {
         onStateChangeRef.current?.();
-    }, [session.isDirty, session.isSubmitting, session.hasDialog]);
+    }, [session.isDirty, session.isSubmitting, session.hasDialog, onStateChangeRef]);
     useEffect(() => () => {
         navigationRef.current = null;
         onStateChangeRef.current?.();
-    }, [navigationRef]);
+    }, [navigationRef, onStateChangeRef]);
     return <SessionContext value={session}>{children}</SessionContext>;
 }
 

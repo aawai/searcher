@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import type { DocumentsRoute, DocumentsScope } from "./workspace-state.ts";
 import type { DocumentDto } from "@shared/documents.ts";
+import { RouteErrorBoundary } from "../../app/RouteErrorBoundary.tsx";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import {
@@ -41,6 +42,7 @@ import {
 import { BREAKPOINTS } from "../../design-system/breakpoints.ts";
 import type { MentionedNoteItem } from "../ask/NoteMentionPicker.tsx";
 import type { DocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
+import type { DocumentTasksViewProps } from "../documents/DocumentTasksView.tsx";
 import { clearDocumentAssetCache } from "../documents/document-attachments-api.ts";
 import { documentLruCache } from "../documents/document-cache.ts";
 import {
@@ -83,9 +85,6 @@ function drawerInitialFocus(overlay: HTMLElement): HTMLElement {
 }
 
 const DocumentEditor = lazy(() => import("../documents/DocumentEditor.tsx"));
-const DocumentTasksView = lazy(() =>
-    import("../documents/DocumentTasksView.tsx")
-);
 const DocumentSnippetsView = lazy(() => import("./DocumentSnippetsView.tsx"));
 
 export interface DocumentsWorkspaceProps {
@@ -157,6 +156,31 @@ function EditorPanePlaceholder({
             {children}
         </div>
     );
+}
+
+// A second Suspense reveal inside the lazy workspace delayed the overview GET
+// by ~300 ms even with a warm cache. Keep the same on-demand chunk and fallback,
+// but mount it as soon as it resolves so its subscription and read can start.
+function TasksPane(props: DocumentTasksViewProps) {
+    const [loaded, setLoaded] = useState<
+        typeof import("../documents/DocumentTasksView.tsx") | { error: unknown }
+    >();
+    useEffect(() => {
+        void import("../documents/DocumentTasksView.tsx").then(
+            setLoaded,
+            (error: unknown) => setLoaded({ error }),
+        );
+    }, []);
+    if (!loaded) {
+        return (
+            <EditorPanePlaceholder leading={props.leading}>
+                <LoadingState density="compact">加载中…</LoadingState>
+            </EditorPanePlaceholder>
+        );
+    }
+    if ("error" in loaded) throw loaded.error;
+    const View = loaded.default;
+    return <View {...props} />;
 }
 
 export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
@@ -754,16 +778,8 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
             <main className="documents-editor-pane box-border flex min-h-0 min-w-0 flex-1 overflow-hidden pt-[var(--space-4)]">
                 {props.state.view === "documents/root" ? (
                     props.scope.type === "tasks" ? (
-                        <Suspense
-                            fallback={
-                                <EditorPanePlaceholder leading={sidebarToggle}>
-                                    <LoadingState density="compact">
-                                        加载中…
-                                    </LoadingState>
-                                </EditorPanePlaceholder>
-                            }
-                        >
-                            <DocumentTasksView
+                        <RouteErrorBoundary>
+                            <TasksPane
                                 userId={props.userId}
                                 leading={sidebarToggle}
                                 revision={revision}
@@ -772,7 +788,7 @@ export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
                                 onChanged={refresh}
                                 onDocumentUpdated={props.onDocumentUpdated}
                             />
-                        </Suspense>
+                        </RouteErrorBoundary>
                     ) : props.scope.type === "snippets" ? (
                         <Suspense
                             fallback={

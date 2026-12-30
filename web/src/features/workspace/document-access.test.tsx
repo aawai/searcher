@@ -5,6 +5,7 @@ import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx"
 import { sessionConfirmGate } from "../../lib/api.ts";
 import { makeDocumentDto, okEnvelopeResponse } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
+import { setInputValue } from "../ask/test-helpers.ts";
 import { createDocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
 import {
     enterDocumentReadOnly,
@@ -304,6 +305,89 @@ test("an untitled document can be locked read-only without submitting a title", 
         });
     });
 });
+
+test("切换锁定目标后读取状态失败不能沿用上一个目标的授权", async () => {
+    vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(okEnvelopeResponse({
+            hasPassword: true,
+            unlocked: true,
+            encryptionAvailable: true,
+        }))
+        .mockRejectedValueOnce(new Error("状态读取失败"));
+    await withMounted(async ({ render, mustQuery }) => {
+        const show = (documentId: string) => render(
+            <EscapeLayerProvider>
+                <DocumentLockDialog
+                    open
+                    mode="lock"
+                    documentId={documentId}
+                    currentTitle="目标文档"
+                    onCompleted={vi.fn()}
+                    onOpenChange={vi.fn()}
+                />
+            </EscapeLayerProvider>,
+        );
+        const selector = '[data-doc-lock-action="confirm"]';
+        await show(item.id);
+        expect(mustQuery<HTMLButtonElement>(selector).disabled).toBe(false);
+        await show("next");
+        expect(mustQuery<HTMLButtonElement>(selector).disabled).toBe(true);
+    });
+});
+
+test.each([true, false])("侧栏撤权移除目标行后，已确认的锁定只在原会话内继续：会话有效 %s", async (current) => {
+    const grant = Promise.withResolvers<boolean>();
+    const leave = vi.fn(() => grant.promise);
+    const unregister = authSession.documentEvents.registerPrivateLeave!("previous", leave);
+    const isCurrent = vi.spyOn(authSession, "isCurrent");
+    const onCompleted = vi.fn();
+    const onOpenChange = vi.fn();
+    const fetch = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(okEnvelopeResponse({
+            hasPassword: true,
+            autoLockPolicy: "on_leave",
+            unlocked: true,
+            unlockedDocumentId: "previous",
+            encryptionAvailable: true,
+        }))
+        .mockResolvedValueOnce(okEnvelopeResponse({ ...item, isLocked: true }));
+    try {
+        await withMounted(async ({ render, actFlush, mustQuery, env }) => {
+            await render(
+                <EscapeLayerProvider>
+                    <DocumentLockDialog
+                        open
+                        mode="lock"
+                        documentId={item.id}
+                        currentTitle="目标文档"
+                        onCompleted={onCompleted}
+                        onOpenChange={onOpenChange}
+                    />
+                </EscapeLayerProvider>,
+            );
+            await actFlush(() => {
+                const input = mustQuery<HTMLInputElement>('[data-doc-lock-input="password"]');
+                expect(env.document.activeElement).toBe(input);
+                setInputValue(input, "sample-password", env.win);
+            });
+            await actFlush(() => mustQuery('[data-doc-lock-action="confirm"]').click());
+            expect(leave).toHaveBeenCalledOnce();
+            await render(null);
+            isCurrent.mockReturnValue(current);
+            await actFlush(() => grant.resolve(true));
+            expect(fetch).toHaveBeenCalledTimes(current ? 2 : 1);
+            if (current) {
+                expect(fetch.mock.calls[1]?.[0]).toBe(`/api/documents/${item.id}/lock`);
+                expect(fetch.mock.calls[1]?.[1]?.method).toBe("POST");
+            }
+            expect(onCompleted).not.toHaveBeenCalled();
+            expect(onOpenChange).not.toHaveBeenCalled();
+        });
+    } finally {
+        unregister();
+    }
+});
+
 test("lock title and rename queued at session confirmation do not replay after read-only", async () => {
     sessionConfirmGate.hold();
     const send = vi.fn(async () => item);

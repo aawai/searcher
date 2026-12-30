@@ -279,12 +279,9 @@ export function createHomeNoteTaskSaver(
             const newer = existing && paper.version > existing.base.version;
             const base = existing && !newer ? existing.base : paper;
             const unacked = existing?.unacked ?? [];
-            const current = replayTaskToggles(base.body, unacked);
-            if (current === null) return false;
             const text = taskRowText(paper.body, index);
-            if (text === null || (current !== paper.body && taskRowText(current, index) !== text)) {
-                return false;
-            }
+            if (text === null) return false;
+            // Replaying the whole queue checks both the prefix and the new row.
             const next = [...unacked, { index, text, checked }];
             const body = replayTaskToggles(base.body, next);
             if (body === null) return false;

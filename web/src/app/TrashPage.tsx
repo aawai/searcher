@@ -1,5 +1,5 @@
 import { PageShell } from "../components/searcher/PageShell.tsx";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Lock, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { ChromeIcon } from "../components/ui/retro-pixel-icons.tsx";
 import { api } from "../lib/api.ts";
@@ -239,6 +239,11 @@ export function TrashPage() {
 }
 
 export function TrashContent({ host }: { host: PageHost }) {
+    const { authSession } = useAppState();
+    return <TrashSessionContent key={authSession.generation} host={host} />;
+}
+
+function TrashSessionContent({ host }: { host: PageHost }) {
     const { user, authSession } = useAppState();
     const { location, Link } = host;
     const [tab, setTab] = useState<"webapps" | "documents">("webapps");
@@ -249,24 +254,19 @@ export function TrashContent({ host }: { host: PageHost }) {
     const [error, setError] = useState("");
     const [status, setStatus] = useState("");
     const [actionId, setActionId] = useState<string | null>(null);
-    const session = useRef({ authSession, generation: 0, mounted: true });
-    if (session.current.authSession !== authSession) {
-        session.current = { authSession, generation: 0, mounted: true };
-    }
-    const currentSession = session.current;
-    const isCurrent = () =>
-        session.current === currentSession && currentSession.mounted &&
-        currentSession.authSession.isCurrent();
-
     const [deleteTarget, setDeleteTarget] = useState<
         | { type: "webapp"; id: string; name: string }
         | { type: "document"; id: string; title: string }
         | null
     >(null);
     const [deleting, setDeleting] = useState(false);
+    const userId = user?.id;
+    type TrashSession = { generation: number; isCurrent: () => boolean };
+    const session = useRef<TrashSession | null>(null);
 
-    async function loadTrash() {
-        if (!user) return;
+    const loadTrash = useCallback(async () => {
+        const currentSession = session.current;
+        if (!userId || !currentSession?.isCurrent()) return;
         const generation = ++currentSession.generation;
         setLoading(true);
         setError("");
@@ -275,49 +275,47 @@ export function TrashContent({ host }: { host: PageHost }) {
                 api<TrashWebApp[]>("/api/webapps/trash"),
                 api<{ items: TrashDocument[] }>("/api/documents/trash"),
             ]);
-            if (!isCurrent() || generation !== currentSession.generation) {
+            if (!currentSession.isCurrent() || generation !== currentSession.generation) {
                 return;
             }
             setWebapps(waList);
             setDocuments(docPage.items);
         } catch (e) {
-            if (isCurrent() && generation === currentSession.generation) {
+            if (currentSession.isCurrent() && generation === currentSession.generation) {
                 setError(errorMessage(e));
             }
         } finally {
-            if (isCurrent() && generation === currentSession.generation) {
+            if (currentSession.isCurrent() && generation === currentSession.generation) {
                 setLoading(false);
                 setInitialized(true);
             }
         }
-    }
+    }, [userId]);
 
     useEffect(() => {
-        currentSession.mounted = true;
-        setWebapps([]);
-        setDocuments([]);
-        setInitialized(false);
-        setError("");
-        setStatus("");
-        setActionId(null);
-        setDeleteTarget(null);
-        setDeleting(false);
+        const active: TrashSession = {
+            generation: 0,
+            isCurrent: () => session.current === active && authSession.isCurrent(),
+        };
+        session.current = active;
         void loadTrash();
         const unsubscribe = subscribeTrashChanges((change) => {
             if (
-                isCurrent() && change.source === "desktop" &&
-                change.userId === currentSession.authSession.userId
+                authSession.isCurrent() && change.source === "desktop" &&
+                change.userId === authSession.userId
             ) {
                 void loadTrash();
             }
         });
         return () => {
-            currentSession.mounted = false;
+            session.current = null;
             unsubscribe();
         };
-    }, [currentSession]);
+    }, [authSession, loadTrash]);
 
     async function restoreWebApp(id: string) {
+        const currentSession = session.current;
+        if (!currentSession?.isCurrent()) return;
         setActionId(id);
         setError("");
         setStatus("");
@@ -325,7 +323,7 @@ export function TrashContent({ host }: { host: PageHost }) {
             await api(`/api/webapps/${encodeURIComponent(id)}/restore`, {
                 method: "POST",
             });
-            if (!isCurrent()) return;
+            if (!currentSession.isCurrent()) return;
             ++currentSession.generation;
             setLoading(false);
             notifyTrashChange({
@@ -338,14 +336,15 @@ export function TrashContent({ host }: { host: PageHost }) {
             setWebapps((prev) => prev.filter((item) => item.id !== id));
             void loadTrash();
         } catch (e) {
-            if (isCurrent()) setError(errorMessage(e));
+            if (currentSession.isCurrent()) setError(errorMessage(e));
         } finally {
-            if (isCurrent()) setActionId(null);
+            if (currentSession.isCurrent()) setActionId(null);
         }
     }
 
     async function handleConfirmDelete() {
-        if (!deleteTarget) return;
+        const currentSession = session.current;
+        if (!deleteTarget || !currentSession?.isCurrent()) return;
         setDeleting(true);
         setActionId(deleteTarget.id);
         setError("");
@@ -360,7 +359,7 @@ export function TrashContent({ host }: { host: PageHost }) {
                         method: "DELETE",
                     },
                 );
-                if (!isCurrent()) return;
+                if (!currentSession.isCurrent()) return;
                 ++currentSession.generation;
                 setLoading(false);
                 notifyTrashChange({
@@ -382,7 +381,7 @@ export function TrashContent({ host }: { host: PageHost }) {
                         method: "DELETE",
                     },
                 );
-                if (!isCurrent()) return;
+                if (!currentSession.isCurrent()) return;
                 ++currentSession.generation;
                 setLoading(false);
                 notifyTrashChange({
@@ -399,18 +398,20 @@ export function TrashContent({ host }: { host: PageHost }) {
             setDeleteTarget(null);
             void loadTrash();
         } catch (e) {
-            if (isCurrent()) {
+            if (currentSession.isCurrent()) {
                 setError(errorMessage(e));
                 setDeleteTarget(null);
             }
         } finally {
-            if (isCurrent()) {
+            if (currentSession.isCurrent()) {
                 setDeleting(false);
                 setActionId(null);
             }
         }
     }
     async function restoreDocument(id: string) {
+        const currentSession = session.current;
+        if (!currentSession?.isCurrent()) return;
         setActionId(id);
         setError("");
         setStatus("");
@@ -418,7 +419,7 @@ export function TrashContent({ host }: { host: PageHost }) {
             await api(`/api/documents/${encodeURIComponent(id)}/restore`, {
                 method: "POST",
             });
-            if (!isCurrent()) return;
+            if (!currentSession.isCurrent()) return;
             ++currentSession.generation;
             setLoading(false);
             notifyTrashChange({
@@ -431,9 +432,9 @@ export function TrashContent({ host }: { host: PageHost }) {
             setDocuments((prev) => prev.filter((item) => item.id !== id));
             void loadTrash();
         } catch (e) {
-            if (isCurrent()) setError(errorMessage(e));
+            if (currentSession.isCurrent()) setError(errorMessage(e));
         } finally {
-            if (isCurrent()) setActionId(null);
+            if (currentSession.isCurrent()) setActionId(null);
         }
     }
 

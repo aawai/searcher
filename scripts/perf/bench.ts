@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import type { BackendBenchResult } from "./backend-bench.ts";
 import type { FrontendBenchResult } from "./frontend-bench.ts";
+import type { runTasksBench } from "./tasks-bench.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -18,6 +19,7 @@ export interface BenchReport {
     metadata: BenchMetadata;
     backend?: BackendBenchResult;
     frontend?: FrontendBenchResult;
+    tasks?: Awaited<ReturnType<typeof runTasksBench>>;
 }
 
 const HELP_TEXT = `Searcher Performance Benchmark
@@ -28,11 +30,12 @@ Usage:
 Options:
   --backend      Run backend SQLite/HTTP/SSE benchmarks only
   --frontend     Run frontend Playwright benchmarks only
+  --tasks        Measure task overview input, filtering and saving in Chromium
   --json         Print raw JSON report to stdout
   --out <path>   Write formatted JSON report to <path> (creates parent dirs)
   --help, -h     Show this help message
 
-Default (neither --backend nor --frontend): runs both backend and frontend suites.
+Default (no suite selected): runs both backend and frontend suites.
 `;
 
 async function readGitSha(): Promise<string> {
@@ -178,6 +181,26 @@ function printSummary(report: BenchReport): void {
     console.log(`Platform:  ${report.metadata.platform}`);
     if (report.backend) printBackendSummary(report.backend);
     if (report.frontend) printFrontendSummary(report.frontend);
+    if (report.tasks) {
+        const t = report.tasks;
+        console.log(`\n[Tasks: ${t.docs} documents, ${t.open} open / ${t.total} total]`);
+        printRow("Open overview (automation)", `${t.openMs.toFixed(2)} ms`, `${t.initialRequests} requests`);
+        printRow("Click through rows mounted", `${t.rowsReadyMs.toFixed(2)} ms`);
+        for (const [label, metric] of [
+            ["Key round trip", t.keyWall],
+            ["Script per key", t.keyScript],
+            ["Main thread per key", t.keyTask],
+            ["Filter: open to all", t.filterOpenToAll],
+            ["Filter: all to open", t.filterAllToOpen],
+        ] as const) {
+            printRow(
+                label,
+                `p50 ${metric.p50.toFixed(2)} ms / p95 ${metric.p95.toFixed(2)} ms`,
+                `n=${metric.samples.length}`,
+            );
+        }
+        printRow("Toggle to PATCH response (automation)", `${t.toggleToPatchMs.toFixed(2)} ms`);
+    }
     console.log("============================================================");
 }
 
@@ -187,6 +210,7 @@ async function main(): Promise<void> {
         options: {
             backend: { type: "boolean", default: false },
             frontend: { type: "boolean", default: false },
+            tasks: { type: "boolean", default: false },
             json: { type: "boolean", default: false },
             help: { type: "boolean", short: "h", default: false },
             out: { type: "string" },
@@ -199,7 +223,7 @@ async function main(): Promise<void> {
         return;
     }
 
-    const runBoth = !args.backend && !args.frontend;
+    const runBoth = !args.backend && !args.frontend && !args.tasks;
     const runBackend = runBoth || args.backend;
     const runFrontend = runBoth || args.frontend;
 
@@ -220,6 +244,11 @@ async function main(): Promise<void> {
     if (runFrontend) {
         const { runFrontendBench } = await import("./frontend-bench.ts");
         report.frontend = await runFrontendBench();
+    }
+
+    if (args.tasks) {
+        const { runTasksBench } = await import("./tasks-bench.ts");
+        report.tasks = await runTasksBench();
     }
 
     if (args.out) {

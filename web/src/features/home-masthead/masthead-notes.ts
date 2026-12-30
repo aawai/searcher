@@ -4,7 +4,7 @@ import {
     normalizeCodeLang,
 } from "@shared/command-preview.ts";
 import type { HomeNoteItem } from "../home-layouts/home-notes.ts";
-import { listTasks } from "../home-layouts/note-tasks.ts";
+import { listTasks, type TaskToggle } from "../home-layouts/note-tasks.ts";
 import { parseNoteMarkdown } from "../workspace/note-summary.ts";
 
 interface MdastNode {
@@ -266,6 +266,29 @@ function extractStandaloneCode(
     return null;
 }
 
+interface EntrySource {
+    title: string | null;
+    displayTitle: string;
+    body: string;
+    kind?: DocumentKind;
+    primaryCommand?: string | null;
+    primaryCommandLang?: string | null;
+}
+
+// Home edits replace the note object, including optimistic edits at the same
+// version. Cache only the projections, never the tree or a document ID.
+const summaries = new WeakMap<EntrySource, MastheadEntrySummary>();
+const tasks = new WeakMap<EntrySource, TaskToggle[]>();
+
+function tasksForNote(note: EntrySource, root?: ReturnType<typeof parseNoteMarkdown>) {
+    let items = tasks.get(note);
+    if (!items) {
+        items = listTasks(note.body, root);
+        tasks.set(note, items);
+    }
+    return items;
+}
+
 /**
  * Derives the masthead entry summary for a pinned document:
  * - `code`: explicit `snippet` kind with primary command, OR any meaningful code block / whole-paragraph inline code
@@ -273,16 +296,15 @@ function extractStandaloneCode(
  * - `text`: readable plain text with Markdown syntax, images and HTML removed
  * Untitled notes skip their leading title block so the first line is not repeated.
  */
-export function summarizeMastheadEntry(
-    note: {
-        title: string | null;
-        displayTitle: string;
-        body: string;
-        kind?: DocumentKind;
-        primaryCommand?: string | null;
-        primaryCommandLang?: string | null;
-    },
-): MastheadEntrySummary {
+export function summarizeMastheadEntry(note: EntrySource): MastheadEntrySummary {
+    const cached = summaries.get(note);
+    if (cached) return cached;
+    const summary = deriveSummary(note);
+    summaries.set(note, summary);
+    return summary;
+}
+
+function deriveSummary(note: EntrySource): MastheadEntrySummary {
     if (note.kind === "snippet" && note.primaryCommand?.trim()) {
         const code = note.primaryCommand.replace(/\r\n/gu, "\n").trim();
         const lang = normalizeCodeLang(note.primaryCommandLang);
@@ -294,8 +316,9 @@ export function summarizeMastheadEntry(
         };
     }
 
-    const root = parseNoteMarkdown(note.body) as MdastNode;
-    let blocks = (root.children ?? []).filter(isMeaningfulBlock);
+    const root = parseNoteMarkdown(note.body);
+    tasksForNote(note, root);
+    let blocks: MdastNode[] = root.children.filter(isMeaningfulBlock);
 
     const isUntitled = !note.title?.trim();
     if (isUntitled && blocks.length > 0) {
@@ -375,8 +398,7 @@ export function aggregateMastheadTasks(
     const items: MastheadTaskRow[] = [];
 
     for (const note of notes) {
-        const noteTasks = listTasks(note.body);
-        for (const task of noteTasks) {
+        for (const task of tasksForNote(note)) {
             total++;
             if (task.checked) done++;
             items.push({

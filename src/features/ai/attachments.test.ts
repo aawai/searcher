@@ -167,6 +167,23 @@ test("Attachments: validateAttachments accepts valid text/image and rejects inva
     }
 });
 
+test("Attachments: reject interior padding, whitespace and non-ASCII after a valid image header", () => {
+    const prefix = PNG_1X1_BASE64.slice(0, 48);
+    for (const suffix of ["A=AA", "AB C", "abc\n", "aa中a", "aaa_", "aa==a===", "a="]) {
+        assertThrows(
+            () => validateAttachments([{
+                id: "bad-tail",
+                name: "tail.png",
+                type: "image",
+                mimeType: "image/png",
+                data: prefix + suffix,
+            }]),
+            AttachmentValidationError,
+            "非有效图片数据",
+        );
+    }
+});
+
 test("Attachments: processAndStoreAttachments persists image blobs", async () => {
     await withTestStore(async (store) => {
         await insertTestUser(store, { id: "u1", username: "test" });

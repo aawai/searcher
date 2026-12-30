@@ -3,7 +3,7 @@ import { DraftStore } from "../features/ask/draft-store.ts";
 import { draftKeys, epochKey, ownerPrefix } from "./session-drafts.ts";
 import * as localDrafts from "../features/documents/local-drafts.ts";
 import { assertEquals, assertRejects } from "@std/assert";
-import { act, createElement } from "react";
+import { act, createElement, StrictMode, useLayoutEffect } from "react";
 import type { UserDto } from "@shared/contracts.ts";
 import { api, ApiError, json, sessionConfirmGate } from "../lib/api.ts";
 import {
@@ -16,6 +16,7 @@ import { setupMockIndexedDB } from "../lib/test-mock-idb.ts";
 import {
     flushMicrotasks,
     okEnvelopeResponse,
+    requestPath,
     withMockFetch,
 } from "../testing/helpers.ts";
 import { withMounted } from "../testing/react.ts";
@@ -894,7 +895,7 @@ test("logout requires consent for captures and a different tab invalidates the o
                     assertEquals(logoutCalls, 1);
                     assertEquals(await getLocal(key), undefined);
                     assertEquals(await getLocal(other), "other");
-                    await actFlush(() => latest.login(user));
+                    await actFlush(() => latest.beginLogin()(user));
                     const previous = latest.authSession;
                     await actFlush(() => {
                         window.dispatchEvent(
@@ -961,6 +962,318 @@ test("failed IndexedDB cleanup can be retried after logout without repeating log
     } finally {
         cleanup.mockRestore();
         await Promise.all([kept, changed, capture, later].map(deleteLocal));
+        globalThis.indexedDB = original;
+    }
+});
+
+test("StrictMode 重放后私密文档离开保护仍可用，根组件卸载使会话立即失效", async () => {
+    const user: UserDto = { id: "strict-session", username: "alice", displayName: "Alice", role: "user" };
+    const original = globalThis.indexedDB;
+    setupMockIndexedDB();
+    let session!: AuthState["authSession"];
+    function Probe() {
+        const { authSession } = useAppState();
+        useLayoutEffect(() => {
+            session = authSession;
+        }, [authSession]);
+        return null;
+    }
+    try {
+        await withMockFetch(async (url) => okEnvelopeResponse(
+            requestPath(url) === "/api/auth/session" ? { user } : {},
+        ), () => withMounted(async ({ render }) => {
+            writeFirstFrameOwner(localStorage, user.id);
+            writeFirstFrameUser(localStorage, user);
+            await render(createElement(StrictMode, null,
+                createElement(AppState, null, createElement(Probe)),
+            ));
+            assertEquals(session.userId, user.id);
+            const stop = session.documentEvents.registerPrivateLeave?.("a", async () => false);
+            if (!stop) throw new Error("私密文档保护未注册");
+            assertEquals(await session.documentEvents.leaveBeforePassword("b"), false);
+            stop();
+            assertEquals(await session.documentEvents.leaveBeforePassword("b"), true);
+            assertEquals(session.isCurrent(), true);
+        }));
+        assertEquals(session.isCurrent(), false);
+        assertEquals(await session.documentEvents.leaveBeforePassword("b"), false);
+    } finally {
+        globalThis.indexedDB = original;
+    }
+});
+
+test("重连按钮和网络恢复并发时共享认证，旧会话重试不刷新新会话的偏好", async () => {
+    const user: UserDto = { id: "retry-epoch", username: "alice", displayName: "Alice", role: "user" };
+    const original = globalThis.indexedDB;
+    setupMockIndexedDB();
+    const delayed = Promise.withResolvers<Response>();
+    let attempts = 0;
+    let loads = 0;
+    try {
+        await withMockFetch(async (url) => {
+            if (requestPath(url) === "/api/auth/session") {
+                if (++attempts > 1) return delayed.promise;
+                return okEnvelopeResponse({ user });
+            }
+            if (requestPath(url) === "/api/preferences") loads++;
+            return okEnvelopeResponse({ theme: "light" });
+        }, () => withMounted(async (ctx) => {
+            let state!: AuthState;
+            function Probe() {
+                state = useAppState();
+                return null;
+            }
+            await ctx.render(createElement(AppState, null, createElement(Probe)));
+            const old = state;
+            const oldLogin = state.beginLogin();
+            const retry = Promise.all([state.retryConnection(), state.retryConnection()]);
+            assertEquals(attempts, 2);
+            await ctx.actFlush(() => state.beginLogin()(user));
+            const afterLogin = loads;
+            await ctx.actFlush(async () => {
+                delayed.resolve(okEnvelopeResponse({ user: null }));
+                await retry;
+                old.updateProfile({ ...user, displayName: "stale" });
+            });
+            assertEquals(state.user?.displayName, "Alice");
+            assertEquals(loads, afterLogin);
+            await ctx.render(null);
+            oldLogin({ ...user, id: "late-login" });
+            assertEquals(readFirstFrameOwner(localStorage), user.id);
+        }));
+    } finally {
+        globalThis.indexedDB = original;
+    }
+});
+
+for (const outcome of ["anonymous", "expired", "other tab"] as const) {
+    test("显式登录与缓存身份失效交错：" + outcome, async () => {
+        const original = globalThis.indexedDB;
+        setupMockIndexedDB();
+        const cached: UserDto = { id: "boot-cached", username: "cached", displayName: "Cached", role: "user" };
+        const user = { ...cached, id: "explicit", username: "explicit" };
+        const probe = Promise.withResolvers<Response>();
+        try {
+            await withMockFetch(async (url) => requestPath(url) === "/api/auth/session"
+                ? probe.promise : okEnvelopeResponse({}), () => withMounted(async (ctx) => {
+                writeFirstFrameOwner(localStorage, cached.id);
+                writeFirstFrameUser(localStorage, cached);
+                let state!: AuthState;
+                function Probe() {
+                    state = useAppState();
+                    return null;
+                }
+                await ctx.render(createElement(AppState, null, createElement(Probe)));
+                const finishLogin = state.beginLogin();
+                await ctx.actFlush(() => {
+                    if (outcome === "other tab") {
+                        window.dispatchEvent(Object.assign(new window.Event("storage"), { key: "searcher:auth-change" }));
+                    }
+                    probe.resolve(outcome === "expired"
+                        ? new Response(null, { status: 401 })
+                        : okEnvelopeResponse({ user: null }));
+                });
+                assertEquals(state.user, null);
+                await ctx.actFlush(() => finishLogin(user));
+                assertEquals(state.user?.id ?? null, outcome === "other tab" ? null : user.id);
+                assertEquals(state.aiHandoff?.owner ?? null, outcome === "other tab" ? null : user.id);
+                assertEquals(state.ready, true);
+            }));
+        } finally {
+            globalThis.indexedDB = original;
+        }
+    });
+}
+
+test("首次重连成功不复用断网前的预读偏好", async () => {
+    const original = globalThis.indexedDB;
+    setupMockIndexedDB();
+    const user: UserDto = { id: "retry-cloud", username: "alice", displayName: "Alice", role: "user" };
+    let online = false;
+    try {
+        await withMockFetch(async (url) => {
+            if (requestPath(url) === "/api/auth/session") {
+                return online ? okEnvelopeResponse({ user }) : new Response(null, { status: 503 });
+            }
+            return okEnvelopeResponse({ theme: online ? "dark" : "light" });
+        }, () => withMounted(async (ctx) => {
+            writeFirstFrameOwner(localStorage, user.id);
+            writeFirstFrameUser(localStorage, user);
+            let state!: ReturnType<typeof useAppState>;
+            function Probe() {
+                state = useAppState();
+                return null;
+            }
+            await ctx.render(createElement(AppState, null, createElement(Probe)));
+            assertEquals(state.connectionError, true);
+            assertEquals((await state.loadPreferences())?.theme, "light");
+            online = true;
+            await ctx.actFlush(() => state.retryConnection());
+            assertEquals(state.appearance.theme, "dark");
+            assertEquals((await state.loadPreferences())?.theme, "dark");
+        }));
+    } finally {
+        globalThis.indexedDB = original;
+    }
+});
+
+test("旧账号保存回调不能中断新账号的偏好加载", async () => {
+    const original = globalThis.indexedDB;
+    setupMockIndexedDB();
+    const user: UserDto = { id: "cache-alice", username: "alice", displayName: "Alice", role: "user" };
+    const delayed = Promise.withResolvers<Response>();
+    let switched = false;
+    try {
+        await withMockFetch(async (url) => {
+            if (requestPath(url) === "/api/auth/session") return okEnvelopeResponse({ user });
+            return switched ? delayed.promise : okEnvelopeResponse({ theme: "light" });
+        }, () => withMounted(async (ctx) => {
+            let state!: AuthState;
+            function Probe() {
+                state = useAppState();
+                return null;
+            }
+            await ctx.render(createElement(AppState, null, createElement(Probe)));
+            const old = state;
+            const alice = await state.loadPreferences();
+            if (!alice) throw new Error("未加载 Alice 的偏好");
+            switched = true;
+            await ctx.actFlush(() => state.beginLogin()({ ...user, id: "cache-bob" }));
+            const current = state.loadPreferences();
+            await ctx.actFlush(async () => {
+                old.updatePreferencesCache(alice);
+                delayed.resolve(okEnvelopeResponse({ theme: "dark" }));
+                await current;
+            });
+            assertEquals((await state.loadPreferences())?.theme, "dark");
+        }));
+    } finally {
+        globalThis.indexedDB = original;
+    }
+});
+
+for (const relogin of [false, true]) {
+    test("根组件卸载后退出回执只清除离开账号的快照，重登=" + relogin, async () => {
+        const original = globalThis.indexedDB;
+        setupMockIndexedDB();
+        const user: UserDto = { id: "detached-logout-" + relogin, username: "alice", displayName: "Alice", role: "user" };
+        const posted = Promise.withResolvers<void>();
+        const response = Promise.withResolvers<Response>();
+        const key = OFFLINE_SNAPSHOT_KEYS.HOME_NOTES;
+        try {
+            await withMockFetch(async (url) => {
+                if (requestPath(url) === "/api/auth/session") return okEnvelopeResponse({ user });
+                if (requestPath(url) === "/api/auth/logout") {
+                    posted.resolve();
+                    return response.promise;
+                }
+                return okEnvelopeResponse({});
+            }, () => withMounted(async (ctx) => {
+                let state!: AuthState;
+                function Probe() {
+                    state = useAppState();
+                    return null;
+                }
+                const app = createElement(AppState, null, createElement(Probe));
+                await ctx.render(app);
+                await writeSnapshot(user.id, key, [{ id: "departing" }]);
+                const logout = state.logout({ force: true });
+                await posted.promise;
+                await ctx.render(null);
+                if (relogin) {
+                    await ctx.render(app);
+                    await ctx.actFlush(() => state.beginLogin()(user));
+                    await writeSnapshot(user.id, key, [{ id: "new-session" }]);
+                }
+                response.resolve(okEnvelopeResponse({ ok: true }));
+                assertEquals(await logout, false);
+                assertEquals(readFirstFrameUser(localStorage)?.id ?? null, relogin ? user.id : null);
+                assertEquals(await readSnapshot(user.id, key), relogin ? [{ id: "new-session" }] : null);
+            }));
+        } finally {
+            globalThis.indexedDB = original;
+        }
+    });
+}
+
+test("同账号重新登录隔离上一代外观 PATCH、排队写入和缓存", async () => {
+    const user: UserDto = { id: "appearance-epoch", username: "alice", displayName: "Alice", role: "user" };
+    const original = globalThis.indexedDB;
+    setupMockIndexedDB();
+    let writes = 0;
+    const delayed = Promise.withResolvers<Response>();
+    try {
+        await withMockFetch(async (url, init) => {
+            if (requestPath(url) === "/api/auth/session") return okEnvelopeResponse({ user });
+            if (init?.method === "PATCH") {
+                writes++;
+                return delayed.promise;
+            }
+            return okEnvelopeResponse({ theme: "light", accent: "teal" });
+        }, () => withMounted(async (ctx) => {
+            let state!: ReturnType<typeof useAppState>;
+            function Probe() {
+                state = useAppState();
+                return null;
+            }
+            await ctx.render(createElement(AppState, null, createElement(Probe)));
+            let first!: Promise<void>;
+            let second!: Promise<void>;
+            await ctx.actFlush(() => { first = state.setAppearance({ theme: "dark" }); });
+            await ctx.actFlush(() => { second = state.setAppearance({ accent: "rose" }); });
+            assertEquals(writes, 1);
+            await ctx.actFlush(() => state.beginLogin()(user));
+            await ctx.actFlush(async () => {
+                delayed.resolve(okEnvelopeResponse({ theme: "dark", accent: "rose" }));
+                await Promise.all([first, second]);
+            });
+            assertEquals(writes, 1);
+            assertEquals(state.appearance.theme, "light");
+            assertEquals((await state.loadPreferences())?.accent, "teal");
+            assertEquals(state.syncFailed, false);
+        }));
+    } finally {
+        globalThis.indexedDB = original;
+    }
+});
+
+test("登录确认同一乐观账号后发送暂存的外观偏好，不让更早的读取覆盖缓存", async () => {
+    const user: UserDto = { id: "optimistic-appearance", username: "alice", displayName: "Alice", role: "user" };
+    const original = globalThis.indexedDB;
+    setupMockIndexedDB();
+    const delayed = Promise.withResolvers<Response>();
+    const writes: unknown[] = [];
+    let deferLoad = false;
+    try {
+        await withMockFetch(async (url, init) => {
+            if (requestPath(url) === "/api/auth/session") return new Response(null, { status: 503 });
+            if (init?.method === "PATCH") {
+                writes.push(init.body);
+                return okEnvelopeResponse({ theme: "dark" });
+            }
+            return deferLoad ? delayed.promise : okEnvelopeResponse({ theme: "light" });
+        }, () => withMounted(async (ctx) => {
+            writeFirstFrameOwner(localStorage, user.id);
+            writeFirstFrameUser(localStorage, user);
+            let state!: ReturnType<typeof useAppState>;
+            function Probe() {
+                state = useAppState();
+                return null;
+            }
+            await ctx.render(createElement(AppState, null, createElement(Probe)));
+            await ctx.actFlush(() => state.setAppearance({ theme: "dark" }));
+            assertEquals(writes, []);
+            await ctx.actFlush(() => state.beginLogin()(user));
+            assertEquals(writes, [JSON.stringify({ theme: "dark" })]);
+            assertEquals(state.appearance.theme, "dark");
+            deferLoad = true;
+            const staleRead = state.loadPreferences({ force: true });
+            await ctx.actFlush(() => state.setAppearance({ theme: "dark" }));
+            delayed.resolve(okEnvelopeResponse({ theme: "light" }));
+            await staleRead;
+            assertEquals((await state.loadPreferences())?.theme, "dark");
+        }));
+    } finally {
         globalThis.indexedDB = original;
     }
 });
@@ -1350,7 +1663,7 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
             const clock = scenario === "remote expired"
                 ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000)
                 : undefined;
-            await ctx.actFlush(() => state.login(bob));
+            await ctx.actFlush(() => state.beginLogin()(bob));
             const store = new DraftStore(bob.id);
             const disconnect = store.connect(() => {});
             clock?.mockRestore();
@@ -1440,7 +1753,7 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                         latestLogout = another.captureDraftCleanup(alice.id);
                     }
                     await ctx.actFlush(() => { globalThis.dispatchEvent(new window.Event("searcher:auth-expired")); });
-                    await ctx.actFlush(() => state.login(alice));
+                    await ctx.actFlush(() => state.beginLogin()(alice));
                     disconnect();
                     const current = state.authSession.draftEpoch;
                     assertEquals(Boolean(current && current !== resumed && current !== last), true);
@@ -1477,7 +1790,7 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                     blocked.mockRestore();
                     assertEquals(localStorage.getItem(epochKey(alice.id)), resumed);
                     await ctx.actFlush(() => { globalThis.dispatchEvent(new window.Event("searcher:auth-expired")); });
-                    await ctx.actFlush(() => state.login(alice));
+                    await ctx.actFlush(() => state.beginLogin()(alice));
                     disconnect();
                     const fresh = new DraftStore(alice.id);
                     const closeFresh = fresh.connect(() => {});
@@ -1663,7 +1976,7 @@ test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until r
                         );
 
                         await act(async () => {
-                            if (retryOutcome === "login") latest!.login(alice);
+                            if (retryOutcome === "login") latest!.beginLogin()(alice);
                             else await latest!.retryConnection();
                             await rejected;
                             await flushMicrotasks(8);

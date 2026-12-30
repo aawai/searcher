@@ -1,6 +1,7 @@
 import { remark } from "remark";
 import remarkGfm from "remark-gfm";
 import { parseSafeRichTableHtml } from "./rich-table.ts";
+import type { ParsedDocumentMarkdown } from "./markdown.ts";
 
 const parser = remark().use(remarkGfm);
 
@@ -70,7 +71,8 @@ export interface DocumentBinding {
 }
 
 /** Source ranges are for actual links only, never examples, image URLs or plain text. */
-export function documentBindings(body: string): DocumentBinding[] {
+export function documentBindings(source: string | ParsedDocumentMarkdown): DocumentBinding[] {
+    const body = typeof source === "string" ? source : source.body;
     const found: DocumentBinding[] = [];
     if (!body.includes("/documents/")) return found;
     function visit(node: MarkdownNode) {
@@ -122,11 +124,11 @@ export function documentBindings(body: string): DocumentBinding[] {
             }
         } else node.children?.forEach(visit);
     }
-    visit(parser.parse(body));
+    visit(typeof source === "string" ? parser.parse(body) : source.root);
     return found;
 }
 
-export function documentLinkIds(body: string): string[] {
+export function documentLinkIds(body: string | ParsedDocumentMarkdown): string[] {
     return [...new Set(documentBindings(body).map((link) => link.id))];
 }
 

@@ -470,7 +470,6 @@ export function AdminAuditView() {
             if (q.trim()) qs.set("q", q.trim());
             return `/api/admin/audit-logs?${qs}`;
         },
-        deps: [auditCategory, auditActionFilter],
     });
 
     const visibleActionGroups = useMemo(() => {

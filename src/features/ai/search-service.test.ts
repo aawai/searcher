@@ -261,3 +261,20 @@ test("分页回填让出写队列，撤销历史后旧批次不能重新发布",
             ),
         ).toMatchObject({ n: 0 });
     }));
+
+test("连续汉字不能拆成分散的三元组，非 ASCII 字母仍区分大小写", () =>
+    withAiTestStore(async (store) => {
+        await store.nativeTransaction((db) => {
+            db.prepare(
+                "INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES('c',?,'标题',1,1)",
+            ).run(owner);
+            db.exec(`INSERT INTO ai_messages(id,conversation_id,role,content,created_at) VALUES
+                ('exact','c','user','进口货物 ÉAB',1),
+                ('split','c','assistant','进口货、口货物 éAB',2)`);
+        });
+        for (const query of ["进口货物", "Éab", "É"]) {
+            const result = await searchHistory(store, owner, { query });
+            expect(result.total).toBe(1);
+            expect(result.items[0].messageId).toBe("exact");
+        }
+    }));

@@ -72,6 +72,80 @@ function uploadFixtureImage(page: Page, documentId: string) {
     }, documentId);
 }
 
+test("Paper draft survives first save; a successful PUT clears a failed load on another note", async () => {
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openAuthenticatedPage(harness, {
+        username: "paper_creation",
+        plainAppearance: true,
+        contextOptions: { viewport: { width: 1440, height: 900 } },
+    });
+    const { page } = session;
+    const other = await apiRequest<DocumentDto>(page, "/api/documents", "POST", {
+        title: "Other paper", body: "Separate settings",
+    });
+    const win = await openNoteRows(page);
+    await win.locator('[data-notes-sidebar] [data-notes-action="create"]').click();
+    await switchDocumentMode(win, "page");
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/documents", async (route) => {
+        if (route.request().method() === "POST") await release.promise;
+        await route.continue();
+    });
+    const drawer = page.locator('[data-notes-drawer="paper-settings"]');
+    const landscape = drawer.locator('#paper-orientation-select [role="radio"]').nth(1);
+    const margin = drawer.locator("#margin-top-input");
+    const save = drawer.locator('button[type="submit"]');
+    const started = page.waitForRequest((r) =>
+        r.method() === "POST" && new URL(r.url()).pathname === "/api/documents"
+    );
+    const loaded = page.waitForResponse("**/api/documents/*/settings");
+    try {
+        await win.locator('[data-notes-field="title"]').fill("Paper during creation");
+        await started;
+        await openMoreMenuItem(win, page, "page-setup");
+        await landscape.click();
+        await margin.fill("37");
+        assert(await save.isDisabled());
+    } finally {
+        release.resolve();
+    }
+    const response = await loaded;
+    assert(response.ok());
+    await response.finished();
+    await stableLayout(page);
+    assertEquals(await margin.inputValue(), "37");
+    assertEquals(await landscape.getAttribute("aria-checked"), "true");
+    const geo = await measurePageMode(page);
+    assertSheetStack([geo.sheets[0]], "first save preview", {
+        expectedDims: physicalPaperDimensions("a4", "landscape"), scale: geo.scale,
+    });
+    await save.click();
+    await drawer.waitFor({ state: "hidden" });
+    const settings = await apiRequest<{ marginTopMm: number; orientation: string }>(
+        page, new URL(response.url()).pathname,
+    );
+    assertEquals([settings.orientation, settings.marginTopMm], ["landscape", 37]);
+
+    const message = "Paper settings unavailable";
+    await page.route("**/api/documents/" + other.id + "/settings", (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({ status: 500, json: { status: false, message } })
+            : route.continue()
+    );
+    await win.locator('[data-document-id="' + other.id + '"] h4 button').click();
+    await openMoreMenuItem(win, page, "page-setup");
+    const error = page.getByText(message, { exact: true });
+    await error.waitFor({ state: "attached" });
+    assertEquals(await landscape.getAttribute("aria-checked"), "false");
+    assert((await margin.inputValue()) !== "37");
+    await margin.fill("31");
+    await save.click();
+    await drawer.waitFor({ state: "hidden" });
+    await openMoreMenuItem(win, page, "page-setup");
+    assertEquals(await margin.inputValue(), "31");
+    assertEquals(await error.count(), 0);
+});
+
 test("#147: production page layout, paper settings and responsive matrix", async () => {
     await using harness = await openE2eHarness();
     const { origin } = harness;

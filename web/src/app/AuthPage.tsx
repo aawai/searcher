@@ -43,7 +43,7 @@ const pageTitles: Record<AuthKind, string> = {
 export function AuthPage({ kind }: { kind: AuthKind }) {
     const navigate = useNavigate();
     const location = useLocation();
-    const { login, user, ready, appearance } = useAppState();
+    const { beginLogin, user, ready, appearance } = useAppState();
     const [username, setUsername] = useState("");
     const [displayName, setDisplayName] = useState("");
     const [password, setPassword] = useState("");
@@ -186,12 +186,13 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
             const body = kind === "login"
                 ? { username, password }
                 : { username, displayName, password, initialPreferences };
+            const finishLogin = beginLogin();
             const result = await api<{ user: UserDto }>(
                 path,
                 json("POST", body),
             );
             // The `ready && user` effect then leaves for the destination, once.
-            login(
+            finishLogin(
                 result.user,
                 initialPreferences ? { initialPreferences } : undefined,
             );

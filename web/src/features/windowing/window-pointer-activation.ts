@@ -1,4 +1,5 @@
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 
 /**
  * Activates a visible background window on pointerdown inside its DOM subtree.
@@ -11,10 +12,8 @@ export function useWindowPointerActivation(
     enabled: boolean,
     onActivate: () => void,
 ) {
-    const enabledRef = useRef(enabled);
-    enabledRef.current = enabled;
-    const onActivateRef = useRef(onActivate);
-    onActivateRef.current = onActivate;
+    const enabledRef = useCommittedRef(enabled);
+    const onActivateRef = useCommittedRef(onActivate);
 
     useEffect(() => {
         const node = frame.current;
@@ -37,5 +36,5 @@ export function useWindowPointerActivation(
         node.addEventListener("pointerdown", onPointerDown, true);
         return () =>
             node.removeEventListener("pointerdown", onPointerDown, true);
-    }, [frame]);
+    }, [frame, enabledRef, onActivateRef]);
 }

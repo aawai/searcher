@@ -1,4 +1,5 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { Check, Copy, RefreshCw, Shield } from "lucide-react";
 import type { AdminUserDto, AuditLogDto } from "@shared/contracts.ts";
 import { errorMessage, useAppState } from "../../app/state.tsx";
@@ -395,13 +396,11 @@ interface PaginatedResponse<T> {
 export function usePaginatedAdminList<T>({
     pageSize,
     buildUrl,
-    deps,
 }: {
     pageSize: number;
     buildUrl: (page: number, submittedSearch: string) => string;
-    deps: readonly unknown[];
 }) {
-    const { user: currentUser } = useAppState();
+    const { user: currentUser, authSession } = useAppState();
     const [items, setItems] = useState<T[]>([]);
     const [total, setTotal] = useState(0);
     const [page, setPage] = useState(1);
@@ -411,33 +410,52 @@ export function usePaginatedAdminList<T>({
     const [search, setSearch] = useState("");
     const [submittedSearch, setSubmittedSearch] = useState("");
 
-    async function load(
-        targetPage = page,
-        targetSearch = submittedSearch,
-    ) {
-        if (currentUser?.role !== "admin") return;
+    const mounted = useRef(false);
+    const pending = useRef<AbortController | null>(null);
+    const url = buildUrl(page, submittedSearch);
+    const query = useCommittedRef({ url, buildUrl, page, submittedSearch });
+    const canLoad = currentUser?.role === "admin";
+    const load = useCallback(async (targetPage?: number, targetSearch?: string) => {
+        if (!mounted.current || !canLoad || !authSession.isCurrent()) return;
+        pending.current?.abort();
+        const request = new AbortController();
+        pending.current = request;
+        const active = () => !request.signal.aborted && authSession.isCurrent();
+        // A mutation may finish after the user changed the page or filter.
+        const current = query.current;
+        const target = targetPage === undefined && targetSearch === undefined
+            ? current.url
+            : current.buildUrl(targetPage ?? current.page, targetSearch ?? current.submittedSearch);
         setLoading(true);
         setError("");
         try {
-            const res = await api<PaginatedResponse<T>>(
-                buildUrl(targetPage, targetSearch),
-            );
+            const res = await api<PaginatedResponse<T>>(target, {
+                signal: request.signal,
+                expectedUserId: authSession.userId ?? undefined,
+            });
+            if (!active()) return;
             setItems(res.items);
             setTotal(res.total);
             setPage(res.page);
         } catch (err) {
-            setError(errorMessage(err));
+            if (active()) setError(errorMessage(err));
         } finally {
-            setLoading(false);
-            setInitialized(true);
+            if (active()) {
+                setLoading(false);
+                setInitialized(true);
+            }
+            if (pending.current === request) pending.current = null;
         }
-    }
+    }, [authSession, canLoad, query]);
 
     useEffect(() => {
-        if (currentUser?.role === "admin") {
-            void load(page, submittedSearch);
-        }
-    }, [currentUser, page, submittedSearch, ...deps]);
+        mounted.current = true;
+        void load();
+        return () => {
+            mounted.current = false;
+            pending.current?.abort();
+        };
+    }, [load, url]);
 
     function handleSearchSubmit(event: FormEvent) {
         event.preventDefault();

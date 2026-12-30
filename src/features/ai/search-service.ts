@@ -167,16 +167,25 @@ function page(db: DatabaseSync, owner: string, q: HistoryQuery): HistoryPage {
             `m.id IS NOT NULL AND ${q.hasDocument === false ? "NOT" : ""} (EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(m.context_json) THEN m.context_json ELSE '{}' END,'$.references') d WHERE d.value->>'type'='document'${match}) OR EXISTS(SELECT 1 FROM ${parts} p, json_each(p.value,'$.sources') d WHERE p.value->>'type'='sources' AND d.value->>'type'='document'${q.documentId ? " AND d.value->>'documentId'=:document" : ""}))`,
         );
     }
-    // Quoted MATCH only selects candidates. instr also handles punctuation,
-    // wildcard characters and one/two-character CJK queries literally.
-    if (/^.{3}/su.test(needle)) {
-        where.push(
-            "e.seq IN (SELECT rowid FROM ai_search_fts WHERE ai_search_fts MATCH :phrase)",
-        );
+    // Stream trigram matches into rowid lookups instead of building an IN
+    // list and probing the owner index for each candidate.
+    const useFts = /^.{3}/su.test(needle);
+    const entries = useFts
+        ? "ai_search_fts CROSS JOIN ai_search_entries e ON e.seq=ai_search_fts.rowid"
+        : "ai_search_entries e";
+    if (useFts) {
+        where.push("ai_search_fts MATCH :phrase");
         args.phrase = `"${needle.replaceAll('"', '""')}"`;
     }
-    where.push("instr(lower(e.body),lower(:needle))>0");
-    const source = `FROM ai_search_entries e JOIN ai_conversations c ON c.id=e.conversation_id
+    // SQLite lower() folds ASCII only. A quoted positional trigram phrase
+    // of Han ideographs is already exact; other scripts can have extra FTS
+    // case folds, so keep the literal comparison for those candidates.
+    const positionSql = /[a-zA-Z]/.test(needle)
+        ? "instr(lower(e.body),lower(:needle))"
+        : "instr(e.body,:needle)";
+    if (needle && !(useFts && /^[\u4e00-\u9fff]+$/u.test(needle)))
+        where.push(`${positionSql}>0`);
+    const source = `FROM ${entries} JOIN ai_conversations c ON c.id=e.conversation_id
         LEFT JOIN ai_messages m ON m.id=e.message_id AND m.conversation_id=c.id
         LEFT JOIN ai_spaces s ON s.id=c.space_id AND s.user_id=e.user_id AND s.deleted_at IS NULL
         WHERE ${where.join(" AND ")}`;
@@ -186,14 +195,15 @@ function page(db: DatabaseSync, owner: string, q: HistoryQuery): HistoryPage {
         args.time = time;
         args.last = last;
     }
+    // Drive page hydration from bounded hits, not a second owner-wide scan.
     const rows = db
         .prepare(`WITH matches AS MATERIALIZED (SELECT e.seq,${date} stamp ${source}),
         hits AS MATERIALIZED (SELECT seq,stamp FROM matches ${cut} ORDER BY stamp DESC,seq DESC LIMIT :size),
         page AS (SELECT h.seq, h.stamp createdAt, c.id conversationId, t.body title, s.id spaceId,s.name spaceName,
         m.id messageId,m.id branchAnchor,m.role,m.model_id modelId,
         CASE WHEN e.message_id='' THEN c.favorite_at ELSE m.favorite_at END favoriteAt,
-        substr(e.body,max(1,instr(lower(e.body),lower(:needle))-40),length(:needle)+100) snippet
-        FROM hits h JOIN ai_search_entries e ON e.seq=h.seq JOIN ai_conversations c ON c.id=e.conversation_id
+        substr(e.body,max(1,${positionSql}-40),length(:needle)+100) snippet
+        FROM hits h CROSS JOIN ai_search_entries e ON e.seq=h.seq JOIN ai_conversations c ON c.id=e.conversation_id
         JOIN ai_search_entries t ON t.conversation_id=c.id AND t.message_id='' AND t.user_id=e.user_id
         LEFT JOIN ai_messages m ON m.id=e.message_id AND m.conversation_id=c.id
         LEFT JOIN ai_spaces s ON s.id=c.space_id AND s.user_id=e.user_id AND s.deleted_at IS NULL

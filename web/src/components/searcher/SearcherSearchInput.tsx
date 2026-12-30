@@ -235,6 +235,7 @@ export function SearcherSearchInput({
     useLayoutEffect(() => {
         const snapshot = restored.current;
         if (!snapshot) return;
+        restored.current = null;
         if (searchContinuation.current === snapshot) {
             searchContinuation.current = null;
         }
@@ -250,7 +251,7 @@ export function SearcherSearchInput({
                 );
             }
         }
-    }, []);
+    }, [active, field, searchContinuation]);
 
     useEffect(() => {
         if (!signedIn || !active) return;
@@ -270,7 +271,7 @@ export function SearcherSearchInput({
                 "searcher:auth-expired",
                 preserveSearch,
             );
-    }, [active, signedIn, searchContinuation]);
+    }, [active, field, signedIn, searchContinuation]);
 
     const canAskAi = aiAvailable && signedIn && Boolean(onAskAi);
     const context = useMemo(
@@ -483,7 +484,7 @@ export function SearcherSearchInput({
         };
         document.addEventListener("keydown", focus);
         return () => document.removeEventListener("keydown", focus);
-    }, [active]);
+    }, [active, field]);
 
     function saveToLocalHistory(term: string) {
         if (!term.trim()) return;

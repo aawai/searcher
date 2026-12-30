@@ -1,7 +1,35 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
+import { withMounted } from "../../testing/react.ts";
 import { NoteMarkdown } from "./NoteMarkdown.tsx";
+
+test("NoteMarkdown: task controls stay focused and use the current handler and lock state", () =>
+    withMounted(async ({ document, render, actFlush, mustQuery }) => {
+        const calls: string[] = [];
+        const tasks = (owner?: string) => (
+            <div className="markdown">
+                <NoteMarkdown
+                    body="- [ ] Todo"
+                    taskLockedTitle="Editing"
+                    onToggleTask={owner
+                        ? (i, checked) => calls.push(`${owner}:${i}:${checked}`)
+                        : undefined}
+                />
+            </div>
+        );
+        await render(tasks("first"));
+        const box = mustQuery<HTMLInputElement>("input");
+        box.focus();
+        await render(tasks("second"));
+        assertEquals(document.activeElement === box, true);
+        await actFlush(() => mustQuery("li").click());
+        await render(tasks());
+        assertEquals(mustQuery<HTMLInputElement>("input").disabled, true);
+        assertEquals(mustQuery("input").title, "Editing");
+        await actFlush(() => mustQuery("li").click());
+        assertEquals(calls, ["second:0:true"]);
+    }));
 
 test("NoteMarkdown: renders single newline as br tag (remark-breaks)", () => {
     const markdown = "First line\nSecond line";

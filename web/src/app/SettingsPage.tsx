@@ -582,7 +582,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
             {tab === "appearance" && (
                 <AppearanceSettingsTab onNotify={showToast} />
             )}
-            {tab === "ai" && <AiSettings host={host} />}
+            {tab === "ai" && <AiSettings key={authSession.generation} host={host} />}
             {tab === "data" && (
                 <>
                     <div
@@ -609,7 +609,7 @@ export function SettingsPanel({ host, tab: tabProp }: SettingsPanelProps) {
                     </div>
                     {user && (
                         <DataPortabilitySection
-                            key={user.id}
+                            key={authSession.generation}
                             active={host.active}
                             onNotify={showToast}
                         >

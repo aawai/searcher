@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
-import { createElement } from "react";
+import { createElement, startTransition } from "react";
 import type { DocumentDto } from "@shared/documents.ts";
 import type { ExtendedWebApp } from "../features/app-library/library-types.ts";
 import type { HomeNoteItem } from "../features/home-layouts/home-notes.ts";
@@ -222,6 +222,33 @@ test("useUndoQueue helpers protect isPinning records and preserve remainingMs wh
     const repaused = applyUndoPauseState([alreadyPaused], true, t0 + 1_000);
     assertEquals(repaused[0].remainingMs, 4_000);
     assertEquals(repaused[0].expiresAt, null);
+});
+
+test("a suspended account switch leaves the visible owner's undo countdown active", async () => {
+    await withMounted(async (ctx) => {
+        const pending = Promise.withResolvers<void>();
+        let attemptedSwitch = false;
+        function Harness({ userId }: { userId: string }) {
+            const { enqueueUndo, currentUndoQueue } = useUndoQueue({
+                userId,
+                overlayActive: userId === "u2",
+            });
+            if (userId === "u2") {
+                attemptedSwitch = true;
+                throw pending.promise;
+            }
+            return createElement("button", {
+                onClick: () => enqueueUndo(userId, { kind: "app", item: sampleApp }),
+            }, currentUndoQueue[0]?.expiresAt != null ? "running" : "idle");
+        }
+        await ctx.render(createElement(Harness, { userId: "u1" }));
+        await ctx.actFlush(() => {
+            startTransition(() => ctx.root.render(createElement(Harness, { userId: "u2" })));
+        });
+        assertEquals(attemptedSwitch, true);
+        await ctx.actFlush(() => ctx.mustQuery("button").click());
+        assertEquals(ctx.mustQuery("button").textContent, "running");
+    });
 });
 
 test("useUndoQueue hook: overlay keeps empty-queue enqueue paused, owner guard, pin/restore mutual exclusion, eviction guard, and A->B->A epoch", async () => {

@@ -9,6 +9,7 @@ import {
     useState,
     useSyncExternalStore,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 
 export type EscapeLayerKind =
     | "host"
@@ -145,8 +146,7 @@ export function useEscapeLayer(
     kind: EscapeLayerKind = "host",
 ): void {
     const stack = useContext(EscapeLayerContext);
-    const onEscapeRef = useRef(onEscape);
-    onEscapeRef.current = onEscape;
+    const onEscapeRef = useCommittedRef(onEscape);
 
     useLayoutEffect(() => {
         if (!active) return;
@@ -159,7 +159,7 @@ export function useEscapeLayer(
             const handler = onEscapeRef.current;
             if (handler) handler(event);
         });
-    }, [active, kind, stack]);
+    }, [active, kind, stack, onEscapeRef]);
 }
 
 /** Mirrors primitive state; the overlay primitive owns Escape dismissal. */

@@ -31,11 +31,13 @@ import {
     type KeyboardEvent as ReactKeyboardEvent,
     type MouseEvent as ReactMouseEvent,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
 } from "react";
 import type { DocumentDto } from "@shared/documents.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import { HighlightedCode } from "../../components/searcher/HighlightedCode.tsx";
 import { pointerDragAccessibility } from "../../components/searcher/drag-accessibility.ts";
@@ -177,10 +179,9 @@ export function MastheadSections({
     >([]);
     const quickTodoSeqRef = useRef(0);
     const rawSources = taskSources ?? notes;
-    const sourcesRef = useRef(rawSources);
-    sourcesRef.current = rawSources;
+    const sourcesRef = useCommittedRef(rawSources);
     const mountedRef = useRef(true);
-    useEffect(() => {
+    useLayoutEffect(() => {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
@@ -298,9 +299,10 @@ export function MastheadSections({
                 );
             } else {
                 const settledDoc = result.document;
+                const sources = sourcesRef.current;
                 setOptimisticTodos((prev) =>
                     pruneReconciledQuickTodos(
-                        sourcesRef.current,
+                        sources,
                         prev.map((item) =>
                             item.id === entryId
                                 ? {
@@ -338,6 +340,18 @@ export function MastheadSections({
         }, 2200);
         return () => globalThis.clearTimeout(timer);
     }, [copyTick]);
+
+    // Derive summaries first so the task list can reuse the same Markdown parse.
+    const summaries = useMemo(
+        () =>
+            new Map<string, MastheadEntrySummary>(
+                notes.map((note) => [
+                    note.id,
+                    summarizeMastheadEntry(note),
+                ]),
+            ),
+        [notes],
+    );
 
     const tasksModel = useMemo(
         () => aggregateMastheadTasks(effectiveSources),
@@ -389,17 +403,6 @@ export function MastheadSections({
             if (mountedRef.current) setTasksClearedPulse(false);
         }, TASKS_CLEARED_NOTICE_MS);
     };
-
-    const summaries = useMemo(
-        () =>
-            new Map<string, MastheadEntrySummary>(
-                notes.map((note) => [
-                    note.id,
-                    summarizeMastheadEntry(note),
-                ]),
-            ),
-        [notes],
-    );
 
     const sensors = useSensors(
         useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),

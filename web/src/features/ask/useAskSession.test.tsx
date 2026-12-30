@@ -10,6 +10,7 @@ import type { DocumentUpdatedEvent } from "@shared/documents.ts";
 import * as chat from "./useChatTasks.ts";
 import * as spaces from "./SpaceNavigator.tsx";
 import { useAskSession, type AskSession } from "./useAskSession.ts";
+import { useConversationHistory } from "./useConversationHistory.ts";
 import { makeAiMessage } from "./test-helpers.ts";
 import type { ConversationFullData } from "./types.ts";
 import type { ContextPreview } from "@shared/ai/context.ts";
@@ -65,8 +66,9 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
                 messages: [message, original],
             } as ConversationFullData : null,
         );
+        const { loadHistory } = useConversationHistory(owner);
         session = useAskSession({
-            data, setData, routeId, inputRef, epoch, instruction, retryOpen,
+            loadHistory, data, setData, routeId, inputRef, epoch, instruction, retryOpen,
             sendImmediate, onError,
             host: { location: { search: "" } },
             ready, aiHandoff: handoff,

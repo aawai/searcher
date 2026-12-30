@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useRef } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 
 /**
  * Marks a layer behind the active window: the desktop or a background
@@ -52,10 +53,8 @@ export function useBackgroundTabSkip(
     onFocus?: (target: HTMLElement) => void,
 ) {
     const tabbing = useRef<{ backward: boolean } | null>(null);
-    const backgroundRef = useRef(inBackground);
-    backgroundRef.current = inBackground;
-    const onFocusRef = useRef(onFocus);
-    onFocusRef.current = onFocus;
+    const backgroundRef = useCommittedRef(inBackground);
+    const onFocusRef = useCommittedRef(onFocus);
     useEffect(() => {
         if (!inBackground) return;
         let frameId = 0;
@@ -95,5 +94,5 @@ export function useBackgroundTabSkip(
         };
         node.addEventListener("focusin", focusin, true);
         return () => node.removeEventListener("focusin", focusin, true);
-    }, [layer]);
+    }, [layer, backgroundRef, onFocusRef]);
 }

@@ -66,24 +66,28 @@ export function DocumentLockSection({
     const [dialogError, setDialogError] = useState("");
 
     useEffect(() => {
+        let active = true;
         const unsub = subscribeDocumentLockStatus((next) => {
             if (isCurrent()) setStatus(next);
         });
         void fetchDocumentLockStatus({ force: true })
             .then((next) => {
-                if (isCurrent()) {
+                if (active && isCurrent()) {
                     setStatus(next);
                     setLoading(false);
                 }
             })
             .catch((err) => {
-                if (isCurrent()) {
+                if (active && isCurrent()) {
                     setError(errorMessage(err));
                     setLoading(false);
                 }
             });
-        return unsub;
-    }, []);
+        return () => {
+            active = false;
+            unsub();
+        };
+    }, [isCurrent]);
 
     const resetDialog = () => {
         setCurrentPassword("");

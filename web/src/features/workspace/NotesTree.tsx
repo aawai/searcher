@@ -13,6 +13,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import {
     DndContext,
     type DragMoveEvent,
@@ -117,11 +118,10 @@ export function NotesTree({
         commit: typeof onDrop;
     } | null>(null);
     const hovered = useRef<TreeEntry | null>(null);
-    const hoverExpand = useRef(onDragHoverExpand);
-    hoverExpand.current = onDragHoverExpand;
     const originY = useRef(0);
     const source = entries.find((entry) => entry.id === dragId);
     const target = entries.find((entry) => entry.id === drop?.id);
+    const hoverExpand = useCommittedRef({ target, onDragHoverExpand });
     const sourceName = source?.kind === "notebook"
         ? source.node.notebook.name
         : source?.kind === "note"
@@ -130,17 +130,18 @@ export function NotesTree({
 
     useEscapeLayer(dragId !== null, undefined, "window-overlay");
 
+    const hoverId = target?.kind === "notebook" && !target.expanded && target.id !== dragId
+        ? target.id : undefined;
     useEffect(() => {
-        if (
-            !target || target.kind !== "notebook" || target.expanded ||
-            target.id === dragId
-        ) return;
-        const timer = globalThis.setTimeout(
-            () => hoverExpand.current(target),
-            600,
-        );
+        if (!hoverId) return;
+        const timer = globalThis.setTimeout(() => {
+            const current = hoverExpand.current;
+            if (current.target?.id === hoverId && !current.target.expanded) {
+                current.onDragHoverExpand(current.target);
+            }
+        }, 600);
         return () => globalThis.clearTimeout(timer);
-    }, [target?.id, target?.expanded, dragId]);
+    }, [hoverId, dragId, hoverExpand]);
 
     const computeDrop = (
         event: Pick<DragMoveEvent, "active" | "over" | "delta">,

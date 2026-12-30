@@ -490,9 +490,10 @@ export const SearcherComposer = memo(function SearcherComposer({
             : 8;
         const minHeight = style ? parseFloat(style.minHeight) || 0 : 0;
         const singleLineHeight = lineHeight + paddingY;
+        const scrollHeight = el.scrollHeight;
         setIsMultiline((prev) =>
             detectMultilineByHeight({
-                scrollHeight: el.scrollHeight,
+                scrollHeight,
                 singleLineHeight,
                 wasMultiline: prev,
                 minHeight,
@@ -534,16 +535,17 @@ export const SearcherComposer = memo(function SearcherComposer({
         if (composerText.length === 0) {
             setIsMultiline(false);
         }
+        const fitsCompactSingleLine =
+            layoutMode === "adaptive" && !isFocused && !isMultiline && stickyExpanded
+                ? canFitInCompactSingleLine(composerText)
+                : null;
         setStickyExpanded((prev) =>
             resolveNextWrapSticky({
                 layoutMode,
                 text: composerText,
                 isMultiline,
                 isFocused,
-                fitsCompactSingleLine:
-                    !isFocused && prev
-                        ? canFitInCompactSingleLine(composerText)
-                        : null,
+                fitsCompactSingleLine,
                 wasSticky: prev,
             }),
         );
@@ -552,6 +554,7 @@ export const SearcherComposer = memo(function SearcherComposer({
         composerText,
         isMultiline,
         isFocused,
+        stickyExpanded,
         canFitInCompactSingleLine,
     ]);
 

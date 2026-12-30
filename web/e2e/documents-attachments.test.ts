@@ -3,13 +3,51 @@ import { test } from "vitest";
 import { Buffer } from "node:buffer";
 import { assert, assertEquals } from "@std/assert";
 import { settlePresentation } from "./helpers/browser.ts";
-import { openNoteRows } from "./helpers/library.ts";
+import { openNoteRows, switchDocumentMode } from "./helpers/library.ts";
 import { openDocumentPage } from "./helpers/documents.ts";
 import { apiRequest, openE2eHarness } from "./helpers/production-app.ts";
 
 const PDF_BYTES = Buffer.from(
     "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n",
 );
+
+test("A remote favorite keeps the uploaded file but invalidates its source insertion", async () => {
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openDocumentPage(harness, "source_upload", ({ note }) =>
+        note({ title: "Source upload", body: "Keep this body" })
+    );
+    const { page, fixture: { id, version, body } } = session;
+    await openNoteRows(page);
+    await page.locator('[data-document-id="' + id + '"] h4 button').click();
+    await switchDocumentMode(page, "source");
+    const source = page.locator('[data-notes-field="source"]');
+    const original = await source.elementHandle();
+    assert(original);
+    await page.locator('[data-notes-action="toggle-attachments"]').click();
+    const panel = page.locator('[data-notes-attachments-panel="true"]');
+    const release = Promise.withResolvers<void>();
+    const assets = "**/api/documents/" + id + "/assets";
+    await page.route(assets, async (route) => {
+        if (route.request().method() === "POST") await release.promise;
+        await route.continue();
+    });
+    const upload = page.waitForRequest(assets);
+    try {
+        await panel.locator('input[type="file"]').setInputFiles({
+            name: "remote.pdf", mimeType: "application/pdf", buffer: PDF_BYTES,
+        });
+        await upload;
+        const refreshed = page.waitForResponse(assets + "?kind=file");
+        await apiRequest(page, "/api/documents/" + id, "PATCH", { version, isFavorite: true });
+        await page.waitForFunction((node) => !node.isConnected, original);
+        const response = await refreshed;
+        assertEquals((await response.json()).data.items, []);
+    } finally {
+        release.resolve();
+    }
+    await panel.locator("[data-notes-attachment-item]").filter({ hasText: "remote.pdf" }).waitFor();
+    assertEquals(await source.inputValue(), body);
+});
 
 test("Documents attachments: upload, inline card, panel, delete guard, AlertDialog, and theme/viewport layout", async () => {
     await using harness = await openE2eHarness({ domOnly: true });

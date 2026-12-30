@@ -1,5 +1,6 @@
 import { ThreadPrimitive } from "@assistant-ui/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { ArrowDown } from "lucide-react";
 import { usePageHost } from "../../app/page-host.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -59,10 +60,12 @@ const THREAD_MESSAGE_COMPONENTS = {
     AssistantMessage: SearcherAssistantMessage,
 } as const;
 
+const EMPTY_TURNS: readonly ConversationMapTurn[] = [];
+
 export function SearcherThread({
     conversationId = null,
     handoffConversationId = null,
-    mapTurns = [],
+    mapTurns = EMPTY_TURNS,
     activeTurnId = null,
     onActiveTurnChange,
     onSelectTurn,
@@ -84,10 +87,11 @@ export function SearcherThread({
     const prevAwaitingMetaRef = useRef(isAwaitingMeta);
     const mapSyncLockUntilRef = useRef(0);
     const lastActiveTurnIdRef = useRef<string | null>(activeTurnId);
-    lastActiveTurnIdRef.current = activeTurnId;
+    useLayoutEffect(() => {
+        lastActiveTurnIdRef.current = activeTurnId;
+    }, [activeTurnId, conversationId]);
     const [liveAnnouncement, setLiveAnnouncement] = useState("");
-    const streamingTextLengthRef = useRef(streamingTextLength);
-    streamingTextLengthRef.current = streamingTextLength;
+    const streamingTextLengthRef = useCommittedRef(streamingTextLength);
     const wasStreamingRef = useRef(false);
     const lastAnnouncedLengthRef = useRef(0);
     useEffect(() => {
@@ -139,7 +143,7 @@ export function SearcherThread({
             setLiveAnnouncement(`回答仍在生成，已生成约 ${length} 个字。`);
         }, 10_000);
         return () => globalThis.clearInterval(interval);
-    }, [isStreaming]);
+    }, [isStreaming, streamingTextLengthRef]);
 
     useEffect(() => {
         if (isStreaming || !wasStreamingRef.current) return;
@@ -175,7 +179,7 @@ export function SearcherThread({
             });
         });
         return () => cancelAnimationFrame(frame);
-    }, [conversationId, isStreaming]);
+    }, [conversationId, isStreaming, viewportRef]);
 
     useEffect(() => {
         const wasAwaiting = prevAwaitingMetaRef.current;
@@ -190,7 +194,7 @@ export function SearcherThread({
             top: viewport.scrollHeight,
             behavior: "instant",
         });
-    }, [isAwaitingMeta]);
+    }, [isAwaitingMeta, viewportRef]);
 
     const hasConversationMap = mapTurns.length >= CONVERSATION_MAP_MIN_TURNS;
 
@@ -275,7 +279,7 @@ export function SearcherThread({
             viewport.removeEventListener("scroll", handleScroll);
             observer?.disconnect();
         };
-    }, [hasConversationMap, mapTurns, onActiveTurnChange]);
+    }, [hasConversationMap, mapTurns, onActiveTurnChange, viewportRef]);
 
     const hasModels = composerProps.models.length > 0;
     const jumpToLatest = (

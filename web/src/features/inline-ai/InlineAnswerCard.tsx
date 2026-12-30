@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { usePageHost } from "../../app/page-host.tsx";
 import { useAuthState } from "../../app/state.tsx";
 import {
@@ -77,37 +77,35 @@ export function InlineAnswerCard(
     const handoffRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
     const contentInnerRef = useRef<HTMLDivElement>(null);
-    const lastView = useRef(view);
-    if (view) lastView.current = view;
+    // Keep the committed answer visible until the exit animation settles.
+    const [lastView, setLastView] = useState(view);
+    const shown = view ?? (presence.ending ? lastView : null);
+    if (shown !== lastView) setLastView(shown);
     const [expanding, setExpanding] = useState(false);
     const [savingAnswerId, setSavingAnswerId] = useState<string>();
     const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
         "idle",
     );
     const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const shown = view ?? lastView.current;
+    const copyRequest = useRef(0);
     useSmoothPanelHeight(contentRef, contentInnerRef, {
         enabled: view !== null && !presence.ending,
         resetKey: shown?.question ?? "",
     });
 
-    useEffect(() => () => {
-        if (copyTimerRef.current !== null) {
-            clearTimeout(copyTimerRef.current);
-            copyTimerRef.current = null;
-        }
-    }, []);
-
     const resetCopyKey = `${view?.conversationId ?? ""}:${
         view?.question ?? ""
     }:${view === null ? "closed" : "open"}`;
-    useEffect(() => {
-        if (copyTimerRef.current !== null) {
-            clearTimeout(copyTimerRef.current);
-            copyTimerRef.current = null;
-        }
+    useLayoutEffect(() => {
         setCopyState("idle");
         setSavingAnswerId(undefined);
+        return () => {
+            copyRequest.current++;
+            if (copyTimerRef.current !== null) {
+                clearTimeout(copyTimerRef.current);
+                copyTimerRef.current = null;
+            }
+        };
     }, [resetCopyKey]);
 
     if (!aiHandoff || !presence.mounted || !shown) return null;
@@ -143,7 +141,9 @@ export function InlineAnswerCard(
             clearTimeout(copyTimerRef.current);
             copyTimerRef.current = null;
         }
+        const request = ++copyRequest.current;
         const ok = await copyTextToClipboard(shown.answer);
+        if (request !== copyRequest.current) return;
         setCopyState(ok ? "copied" : "failed");
         copyTimerRef.current = setTimeout(() => {
             copyTimerRef.current = null;

@@ -511,6 +511,7 @@ export default function WindowLab() {
                     <input
                         ref={search}
                         className="window-lab__search w-full p-3"
+                        aria-label="搜索或输入网址"
                         placeholder="搜索或输入网址"
                     />
                     <div className="window-lab__home-items flex justify-center gap-6 mt-6">

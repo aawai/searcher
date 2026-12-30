@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { api } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
 import type { AiStreamTimingDto } from "@shared/contracts.ts";
 import type {
-    AiConversationDto,
     ChatStreamRequest,
     AiMessageDto,
     AiModelDto,
@@ -161,7 +161,7 @@ export interface UseAskStreamOptions {
     setConversation: React.Dispatch<
         React.SetStateAction<ConversationFullData | null>
     >;
-    setHistory: React.Dispatch<React.SetStateAction<AiConversationDto[]>>;
+    loadHistory?: () => Promise<void>;
     setError: (error: string | null) => void;
     setInput?: (text: string) => void;
     newConvHistoryEnabled: boolean;
@@ -351,7 +351,7 @@ export function applySseEvent(
                     toolName: "documents" | "apps" | "webSearch";
                     args: Record<string, unknown>;
                 };
-                acc.liveParts.push({
+                acc.liveParts = acc.liveParts.concat({
                     type: "tool-call",
                     callId: call.callId,
                     toolName: call.toolName,
@@ -368,7 +368,7 @@ export function applySseEvent(
                     error?: string;
                     durationMs?: number;
                 };
-                acc.liveParts.push({
+                acc.liveParts = acc.liveParts.concat({
                     type: "tool-result",
                     callId: res.callId,
                     toolName: res.toolName,
@@ -383,7 +383,7 @@ export function applySseEvent(
             return;
         case "sources":
             if (isRecord(data)) {
-                acc.liveParts.push({
+                acc.liveParts = acc.liveParts.concat({
                     type: "sources",
                     sources: (data as { sources: SourceCitation[] }).sources,
                 });
@@ -648,8 +648,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
     const internalEpochRef = useRef(0);
     const epochRef = options.generationEpochRef ?? internalEpochRef;
     const abortRef = useRef<AbortController | null>(null);
-    const latestRef = useRef(options);
-    latestRef.current = options;
+    const latestRef = useCommittedRef(options);
 
     const stop = useCallback(() => {
         abortRef.current?.abort();
@@ -735,6 +734,9 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                               branchRevision: donePayload.branchRevision,
                           }
                         : acc.meta;
+                // A queued updater can replay after later frames or an abort.
+                const { liveText, liveParts, streamFailed, receivedDone, errorMessage } = acc;
+                const isAborted = controller.signal.aborted;
                 latestRef.current.setConversation((previous) =>
                     createOptimisticStreamSnapshot({
                         previous,
@@ -748,20 +750,20 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                         userId: currentUser.id,
                         submittedText,
                         attachments: atts,
-                        liveText: acc.liveText,
-                        liveParts: acc.liveParts,
+                        liveText,
+                        liveParts,
                         providerId:
                             donePayload?.providerId ?? model!.providerId,
                         modelId: donePayload?.modelId ?? model!.modelId,
-                        isAborted: controller.signal.aborted,
-                        isFailed: acc.streamFailed,
-                        isDone: acc.receivedDone,
+                        isAborted,
+                        isFailed: streamFailed,
+                        isDone: receivedDone,
                         inputTokens: donePayload?.inputTokens,
                         outputTokens: donePayload?.outputTokens,
                         timing: donePayload?.timing,
                         updatedAt: donePayload?.updatedAt,
                         variantGroupId: donePayload?.variantGroupId,
-                        failureReason: acc.errorMessage,
+                        failureReason: errorMessage,
                         timestamp: now,
                         effectiveHistoryEnabled,
                         effectiveSystemInstruction,
@@ -785,7 +787,8 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     tokenBatcher.cancel();
                     acc.streamFailed = true;
                     acc.errorMessage = "返回数据异常，生成未完成。";
-                    latestRef.current.setError(acc.errorMessage);
+                    if (currentEpoch === epochRef.current)
+                        latestRef.current.setError(acc.errorMessage);
                     publishStream();
                     return;
                 }
@@ -811,7 +814,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                             !controller.signal.aborted,
                     );
                 }
-                if (acc.errorMessage) {
+                if (acc.errorMessage && currentEpoch === epochRef.current) {
                     latestRef.current.setError(acc.errorMessage);
                 }
                 publishStream();
@@ -913,7 +916,8 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     acc.streamFailed = true;
                     // A server error frame can arrive just before the connection drops.
                     acc.errorMessage ??= e instanceof Error ? e.message : errorMessage(e);
-                    latestRef.current.setError(acc.errorMessage);
+                    if (currentEpoch === epochRef.current)
+                        latestRef.current.setError(acc.errorMessage);
                     publishStream();
                 }
             } finally {
@@ -948,18 +952,8 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                         setIsStreaming(false);
                     }
                     if (acc.meta && currentEpoch === epochRef.current) {
-                        void api<AiConversationDto[]>("/api/ai/conversations")
-                            .then((items) => {
-                                if (
-                                    latestRef.current.user?.id ===
-                                    currentUser.id
-                                ) {
-                                    latestRef.current.setHistory(items);
-                                }
-                            })
-                            .catch(() => {
-                                // Non-blocking sidebar refresh should not surface an error after completion.
-                            });
+                        // The sidebar refresh must not delay or fail a completed answer.
+                        void opts.loadHistory?.().catch(() => {});
                     }
                 } else {
                     // Only update conversation state if epoch matches (prevents hijacking on conversation switch)
@@ -971,13 +965,11 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                                     encodeURIComponent(convId)
                                 }`,
                             ),
-                            api<AiConversationDto[]>(
-                                "/api/ai/conversations",
-                            ),
+                            opts.loadHistory?.(),
                         ]).catch(() => null);
                         // A failed refresh must not replace the stream error or turn a stop into a failure.
                         if (recovered && currentEpoch === epochRef.current) {
-                            const [currentConv, items] = recovered;
+                            const [currentConv] = recovered;
                             // Abort returns before the server finishes persisting its partial answer.
                             // Keep the observed stream snapshot until canonical data is terminal.
                             if (
@@ -1007,7 +999,6 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                                     }),
                                 );
                             }
-                            latestRef.current.setHistory(items);
                         }
                     }
 
@@ -1022,7 +1013,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
 
             return currentEpoch !== epochRef.current || !acc.streamFailed;
         },
-        [epochRef],
+        [epochRef, latestRef],
     );
 
     return {

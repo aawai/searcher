@@ -140,7 +140,7 @@
         outline-offset: calc(-1 * var(--space-half));
     }
 }
-:is(.window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden]), .documents-sidebar-drawer) {
+:is(.window-frame[data-window-id="notes"] > :where(.window-frame__content):not([data-window-fullscreen]) .documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden]), .documents-sidebar-drawer) {
     & .documents-fixed-entries {
         --indicator-bg: var(--window-sidebar-active-bg);
         --indicator-shadow: var(--window-sidebar-active-shadow);
@@ -189,7 +189,7 @@
     }
 }
 @media (forced-colors: none) {
-    :root:not([data-contrast="more"]) :is(.window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden]), .documents-sidebar-drawer) .documents-fixed-entries[data-indicator-ready="true"] > [data-slot="button"].documents-entry[aria-pressed="true"] {
+    :root:not([data-contrast="more"]) :is(.window-frame[data-window-id="notes"] > :where(.window-frame__content):not([data-window-fullscreen]) .documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden]), .documents-sidebar-drawer) .documents-fixed-entries[data-indicator-ready="true"] > [data-slot="button"].documents-entry[aria-pressed="true"] {
         background: transparent;
         box-shadow: none;
     }
@@ -742,6 +742,10 @@
         color: var(--accent);
         font-weight: var(--font-title-weight);
     }
+}
+/* Typing in quick-add must not relayout every row in the adjacent list. */
+[data-documents-overview="tasks"] > .documents-overview__scroll {
+    contain: layout;
 }
 .documents-tasks-quick-add {
     border-bottom: var(--space-hairline) solid var(--border-subtle);

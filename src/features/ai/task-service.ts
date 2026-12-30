@@ -35,7 +35,6 @@ import {
     identity,
     retentionMs,
     snapshot,
-    taskRow,
     type TaskRow,
 } from "./task-state.ts";
 import {
@@ -78,7 +77,26 @@ function errorReason(error: unknown) {
         ? error.message
         : "授权失效或执行失败，请核对后重新提交";
 }
-function checkCurrent(row: TaskRow, generation: number) {
+// Each projection keeps the owner and redaction checks, even after async authorization.
+function taskReader<K extends keyof TaskRow>(...columns: K[]) {
+    const sql = `select ${columns.join(",")} from ai_tasks where id=? and user_id=? and payload_json is not null`;
+    return (db: DatabaseSync, id: string, userId: string) => {
+        const row = db.prepare(sql).get(id, userId) as Pick<TaskRow, K> | undefined;
+        if (!row) throw new AiServiceError("任务不存在", 404);
+        return row;
+    };
+}
+const taskState = taskReader("status", "generation", "conversation_id");
+const taskSnapshot = taskReader(
+    "id", "user_id", "kind", "provider_id", "model_id", "conversation_id",
+    "budget_json", "status", "generation", "seq", "progress_json", "result_id",
+    "reason", "created_at", "updated_at",
+);
+const taskPayload = taskReader("conversation_id", "payload_json");
+const priorTask = taskReader("target_json", "result_id", "status", "conversation_id");
+type TaskState = Pick<TaskRow, "status" | "generation" | "conversation_id">;
+
+function checkCurrent(row: TaskState, generation: number) {
     if (row.status !== "running" || row.generation !== generation)
         throw new AiServiceError("任务已停止", 409);
 }
@@ -105,7 +123,7 @@ function effectiveBudget(request: TaskRequest, target: TaskTarget) {
 }
 function predecessor(db: DatabaseSync, row: TaskRow) {
     if (!row.predecessor_id) return;
-    const prior = taskRow(db, row.predecessor_id, row.user_id);
+    const prior = priorTask(db, row.predecessor_id, row.user_id);
     const advance = JSON.parse(prior.target_json).advance;
     if (
         !prior.result_id ||
@@ -260,7 +278,7 @@ export class AiTaskService {
                 }
                 assertVisible(db, userId, target.conversationId ?? null, now);
                 if (request.predecessorId) {
-                    const p = taskRow(db, request.predecessorId, userId);
+                    const p = taskState(db, request.predecessorId, userId);
                     if (
                         !p.conversation_id ||
                         p.conversation_id !== target.conversationId
@@ -294,7 +312,7 @@ export class AiTaskService {
                     now,
                 );
                 executor.queued?.(db, { ...input, queuedBehind: !!request.predecessorId }, now);
-                return snapshot(db, taskRow(db, taskId, userId));
+                return snapshot(db, taskSnapshot(db, taskId, userId));
             });
             if (typeof result === "string") return this.get(userId, result);
             onCreated?.(taskId);
@@ -314,7 +332,7 @@ export class AiTaskService {
         )
             throw new AiServiceError("任务不存在", 404);
         return this.#store.nativeTransaction((db) => {
-            const row = taskRow(db, id, userId);
+            const row = taskPayload(db, id, userId);
             assertVisible(db, userId, row.conversation_id, this.#now());
             const request = JSON.parse(row.payload_json);
             return { message: projectMessage("user", request.message ?? "") };
@@ -323,7 +341,13 @@ export class AiTaskService {
     async get(userId: string, id: string): Promise<TaskSnapshot> {
         await this.#sweep();
         const row = await this.#store.nativeTransaction((db) => {
-            const r = taskRow(db, id, userId);
+            const r = db.prepare(
+                `select kind,conversation_id,predecessor_id,status,progress_json<>'' as has_progress,result_id,payload_json
+                 from ai_tasks where id=? and user_id=? and payload_json is not null`,
+            ).get(id, userId) as (Pick<TaskRow,
+                "kind" | "conversation_id" | "predecessor_id" | "status" | "result_id" | "payload_json"
+            > & { has_progress: number | null }) | undefined;
+            if (!r) throw new AiServiceError("任务不存在", 404);
             assertVisible(db, userId, r.conversation_id, this.#now());
             return r;
         });
@@ -335,20 +359,33 @@ export class AiTaskService {
                 row.kind === "chat" &&
                 row.predecessor_id &&
                 (row.status === "failed" || row.status === "cancelled") &&
-                !row.progress_json &&
+                !row.has_progress &&
                 !row.result_id
             )) {
                 executor = this.#executor(row.kind);
-                await executor.authorize(identity(row), "read");
+                await executor.authorize({
+                    taskId: id, userId, payload: JSON.parse(row.payload_json),
+                }, "read");
             }
         } catch {
             throw new AiServiceError("任务不存在", 404);
         }
         return this.#store.nativeTransaction((db) => {
-            const current = taskRow(db, id, userId);
+            const current = taskSnapshot(db, id, userId);
             assertVisible(db, userId, current.conversation_id, this.#now());
             try {
-                executor?.guardRead?.(db, identity(current));
+                // ID-only guards need no payload. Other guards still see a fresh
+                // copy from this transaction, isolated from authorize's edits.
+                let payload: unknown;
+                executor?.guardRead?.(db, {
+                    taskId: id,
+                    userId,
+                    get payload() {
+                        if (payload === undefined)
+                            payload = JSON.parse(taskPayload(db, id, userId).payload_json);
+                        return payload;
+                    },
+                });
             } catch (error) {
                 if (!(error instanceof AiServiceError)) throw error;
                 throw new AiServiceError("任务不存在", 404);
@@ -428,7 +465,7 @@ export class AiTaskService {
     async cancel(userId: string, id: string) {
         await this.get(userId, id);
         const changed = await this.#store.nativeTransaction((db) => {
-            const row = taskRow(db, id, userId);
+            const row = taskState(db, id, userId);
             if (row.status !== "queued" && row.status !== "running")
                 return false;
             if (row.status === "queued") abandon(db, id);
@@ -655,9 +692,9 @@ export class AiTaskService {
                     if (this.#closed) return;
                     const row = db
                         .prepare(
-                            `select * from ai_tasks where id=? and status='queued'`,
+                            `select predecessor_id,conversation_id,provider_id from ai_tasks where id=? and status='queued'`,
                         )
-                        .get(id) as TaskRow | undefined;
+                        .get(id) as Pick<TaskRow, "predecessor_id" | "conversation_id" | "provider_id"> | undefined;
                     if (!row) return;
                     if (
                         row.predecessor_id &&
@@ -759,12 +796,12 @@ export class AiTaskService {
         };
         const executor = this.#executors.get(row.kind);
         const mutate = async <T>(
-            fn: (db: DatabaseSync, current: TaskRow) => T,
-            phase?: "claim" | "dispatch" | "result",
+            fn: (db: DatabaseSync, current: TaskState) => T,
+            phase?: "claim" | "dispatch" | "result" | "checkpoint",
             quote?: AttemptQuote,
         ) => {
             const result = await this.#store.nativeTransaction((db) => {
-                const current = taskRow(db, id, userId);
+                const current = taskState(db, id, userId);
                 checkCurrent(current, generation);
                 if (signal.aborted || this.#now() >= deadline)
                     throw new AiServiceError("任务已停止或时长耗尽", 409);
@@ -776,14 +813,16 @@ export class AiTaskService {
                         input.payload,
                         target.interactiveChat,
                     );
-                if (phase) executor?.guard?.(db, input, phase, quote);
+                if (phase && phase !== "checkpoint")
+                    executor?.guard?.(db, input, phase, quote);
                 const value = fn(db, current);
-                touch(db, id, this.#now());
+                // Checkpoints advance the sequence in the progress write itself.
+                if (phase !== "checkpoint") touch(db, id, this.#now());
                 return value;
             });
             // Token checkpoints belong to this task's stream. The account channel
             // carries lifecycle changes, not one invalidation per chunk per window.
-            if (row.kind === "chat" && !phase) this.#wake(id);
+            if (row.kind === "chat" && (!phase || phase === "checkpoint")) this.#wake(id);
             else this.#notify(userId, id);
             return result;
         };
@@ -848,14 +887,15 @@ export class AiTaskService {
                     await mutate((db) => {
                         guard?.(db);
                         db.prepare(
-                            "update ai_tasks set progress_json=? where id=?",
-                        ).run(JSON.stringify(progress), id);
-                    });
+                            "update ai_tasks set progress_json=?,seq=seq+1,updated_at=? where id=?",
+                        ).run(JSON.stringify(progress), this.#now(), id);
+                    }, "checkpoint");
                 },
                 reserve: async (quote = {}) => {
                     const index = ordinal++;
-                    return mutate((db, current) =>
-                        reserveAttempt(db, current, index, quote, this.#now()),
+                    // Attempt billing uses the immutable terms of this claim.
+                    return mutate((db) =>
+                        reserveAttempt(db, row, index, quote, this.#now()),
                     );
                 },
                 dispatch: async (attemptId) => {
@@ -873,10 +913,10 @@ export class AiTaskService {
                         )
                             throw new AiServiceError("接收方未获授权", 409);
                         const end = await mutate(
-                            (db, current) =>
+                            (db) =>
                                 dispatchAttempt(
                                     db,
-                                    current,
+                                    row,
                                     attemptId,
                                     this.#now(),
                                 ),
@@ -943,7 +983,7 @@ export class AiTaskService {
             ]);
             await authorize("result");
             await this.#store.nativeTransaction((db) => {
-                const current = taskRow(db, id, userId);
+                const current = taskState(db, id, userId);
                 if (
                     generation !== current.generation ||
                     !["running", "cancel_requested"].includes(current.status)

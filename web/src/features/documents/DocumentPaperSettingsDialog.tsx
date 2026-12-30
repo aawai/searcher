@@ -1,4 +1,5 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import type { DocumentSettingsDto } from "@shared/documents.ts";
 import { WindowDrawer } from "../../components/ui/window-drawer.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -20,6 +21,7 @@ import {
 
 export interface DocumentPaperSettingsDialogProps {
     documentId: string;
+    session: object;
     settings: DocumentSettingsDto | null;
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -58,6 +60,7 @@ const isValidMargin = (value: number) =>
 
 export function DocumentPaperSettingsDialog({
     documentId,
+    session,
     settings,
     open,
     onOpenChange,
@@ -81,8 +84,13 @@ export function DocumentPaperSettingsDialog({
     const [error, setError] = useState<string | null>(null);
     const wasOpenRef = useRef(false);
     const dirtyRef = useRef(false);
-    const onPreviewRef = useRef(onPreview);
-    onPreviewRef.current = onPreview;
+    const onPreviewRef = useCommittedRef(onPreview);
+    const generation = useRef(0);
+    useLayoutEffect(() => {
+        setSubmitting(false);
+        dirtyRef.current = false;
+        return () => { generation.current++; };
+    }, [session, open]);
 
     useEffect(() => {
         const justOpened = open && !wasOpenRef.current;
@@ -103,7 +111,7 @@ export function DocumentPaperSettingsDialog({
             setError(null);
             dirtyRef.current = false;
         }
-    }, [open, settings]);
+    }, [session, open, settings]);
 
     useEffect(() => {
         if (!open) {
@@ -160,6 +168,7 @@ export function DocumentPaperSettingsDialog({
 
     const handleSubmit = async (e?: FormEvent) => {
         e?.preventDefault();
+        if (!documentId) return;
         const invalid = MARGIN_FIELDS
             .map(({ side }) => side)
             .filter((side) => !isValidMargin(margins[side]));
@@ -168,6 +177,7 @@ export function DocumentPaperSettingsDialog({
             marginInputs.current[invalid[0]]?.focus();
             return;
         }
+        const owner = generation.current;
         setSubmitting(true);
         setError(null);
         try {
@@ -182,14 +192,16 @@ export function DocumentPaperSettingsDialog({
                     marginLeftMm: margins.left,
                 }),
             );
+            if (generation.current !== owner) return;
             onSaved(saved);
             onOpenChange(false);
         } catch (err) {
+            if (generation.current !== owner) return;
             setError(
                 err instanceof Error ? err.message : "保存设置失败，请重试",
             );
         } finally {
-            setSubmitting(false);
+            if (generation.current === owner) setSubmitting(false);
         }
     };
 
@@ -219,7 +231,7 @@ export function DocumentPaperSettingsDialog({
                         type="submit"
                         form="document-paper-settings-form"
                         variant="default"
-                        disabled={submitting}
+                        disabled={submitting || !documentId}
                     >
                         {submitting ? "保存中…" : "保存"}
                     </Button>

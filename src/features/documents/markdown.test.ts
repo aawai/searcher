@@ -223,6 +223,13 @@ test("documentAssetReferences - extracts direct/ref/case-insensitive/nested imag
     }
 });
 
+test("documentAssetReferences resolves entity-encoded asset schemes", () => {
+    assertEquals(
+        documentAssetReferences("[资料](&#97;sset://report)"),
+        new Set(["report"]),
+    );
+});
+
 test("documentPlainText and documentSnippet - separate adjacent rich HTML table cells cleanly", () => {
     const htmlTable = [
         "<table>",

@@ -360,7 +360,7 @@ function LinkDialog({
     const [choice, setChoice] = useState(intent.target?.id);
     const [binding, setBinding] = useState(!intent.target);
     const [canWrite] = useState(() => captureDocumentWrite(userId, id));
-    const alive = useRef(false);
+    const loadSignal = useRef<AbortSignal | null>(null);
     const sections = useMemo(
         () => (preview ? sectionAnchors(preview.body) : []),
         [preview],
@@ -369,14 +369,13 @@ function LinkDialog({
         !!section &&
         sections.filter((item) => item.key === section).length !== 1;
     useEffect(() => {
-        alive.current = true;
         const controller = new AbortController();
         const { signal } = controller;
+        loadSignal.current = signal;
         const unsubscribe = events?.subscribeAll((event) => {
             if (!choice && event.documentId === id) return;
             if (choice && event.documentId !== choice) return;
             controller.abort();
-            alive.current = false;
             setPreview(undefined);
             setGraph(undefined);
             setItems([]);
@@ -440,16 +439,16 @@ function LinkDialog({
             });
         return () => {
             controller.abort();
-            alive.current = false;
             unsubscribe?.();
         };
     }, [choice, events, id, intent.title, readOnly]);
     async function applyLink(insert: boolean) {
-        if (!preview || preview.id !== choice || busy || ambiguous) return;
+        const signal = loadSignal.current;
+        if (!signal || signal.aborted || !preview || preview.id !== choice || busy || ambiguous) return;
         setBusy(true);
         try {
-            const fresh = await loadTarget(choice);
-            if (!alive.current) return;
+            const fresh = await loadTarget(choice, signal);
+            if (signal.aborted) return;
             if (
                 fresh.isLocked ||
                 fresh.locked ||
@@ -492,12 +491,12 @@ function LinkDialog({
             }
             close();
         } catch (e) {
-            if (alive.current) {
+            if (!signal.aborted) {
                 setPreview(undefined);
                 setError(e instanceof Error ? e.message : "操作失败，请重试");
             }
         } finally {
-            if (alive.current) setBusy(false);
+            if (!signal.aborted) setBusy(false);
         }
     }
     const search = query.trim().toLowerCase();

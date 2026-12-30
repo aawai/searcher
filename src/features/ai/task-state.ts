@@ -75,7 +75,10 @@ export function assertVisible(
     )
         throw new AiServiceError("对话不存在或临时租约已到期", 404);
 }
-export function snapshot(db: DatabaseSync, row: TaskRow): TaskSnapshot {
+export function snapshot(
+    db: DatabaseSync,
+    row: Omit<TaskRow, "payload_json" | "target_json" | "confirmed" | "started_at" | "predecessor_id">,
+): TaskSnapshot {
     const progress = row.progress_json ? JSON.parse(row.progress_json) : null;
     const meta = row.kind === "chat" && progress?.meta;
     const lease = meta?.temporaryLease;

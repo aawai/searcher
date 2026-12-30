@@ -56,7 +56,7 @@ export function DocumentAttachmentPreviewDialog({
         }
     };
 
-    useEffect(() => () => clearCopyTimer(), []);
+    const copyEpoch = useRef(0);
 
     const isPdf = asset?.mimeType.toLowerCase() === "application/pdf";
     const category = asset
@@ -71,8 +71,12 @@ export function DocumentAttachmentPreviewDialog({
         })
         : "";
 
-    useEffect(() => {
+    useEffect(() => () => {
+        copyEpoch.current++;
         clearCopyTimer();
+    }, [open, asset]);
+
+    useEffect(() => {
         setCopied(false);
         if (!open || !asset || isPdf) {
             setLoading(false);
@@ -166,8 +170,10 @@ export function DocumentAttachmentPreviewDialog({
 
     const handleCopy = async () => {
         if (!textContent) return;
+        const epoch = ++copyEpoch.current;
         try {
             await navigator.clipboard.writeText(textContent);
+            if (epoch !== copyEpoch.current) return;
             clearCopyTimer();
             setCopied(true);
             copyTimerRef.current = setTimeout(() => {

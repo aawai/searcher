@@ -45,7 +45,10 @@ test("desktop windows contracts", async () => {
             plainAppearance: true,
             contextOptions: opts?.contextOptions ?? DESKTOP,
             beforeGoto: opts?.beforeGoto,
-            waitFor: path === "/" ? "main.home" : null,
+            // A guest settings frame is replaced when the session is confirmed.
+            waitFor: path === "/"
+                ? "main.home"
+                : '[data-window-id="settings"] [data-window-action="minimize"]',
         });
         return await fn(session.page, session.context);
     };

@@ -242,9 +242,12 @@
         & .settings-row-control:has(> .cn-input, > .secret-field) {
             flex: 2 1 var(--settings-row-label-min);
             flex-wrap: nowrap;
-            & > :not(.cn-input, .secret-field) {
-                flex: none;
-            }
+        }
+        /* Size companions on either side of a field, without a wildcard
+           descendant of :has() invalidating unrelated window contents. */
+        & .settings-row-control > :is(.cn-input, .secret-field) ~ :not(.cn-input, .secret-field),
+        & .settings-row-control > :not(.cn-input, .secret-field):has(~ .cn-input, ~ .secret-field) {
+            flex: none;
         }
     }
     & + .settings-row::before {

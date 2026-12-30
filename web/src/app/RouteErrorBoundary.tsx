@@ -52,52 +52,65 @@ export class RouteErrorBoundary extends React.Component<
     override componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
         console.error("Route chunk loading failed:", error, errorInfo);
     }
-    handleRetry = () => {
-        globalThis.location.reload();
-    };
 
     override render() {
-        if (this.state.hasError) {
-            return (
-                <PageShell
-                    archetype="utility"
-                    role="alert"
-                    aria-live="assertive"
-                    data-testid="route-error-boundary"
-                >
-                    <div className="route-error-fallback">
-                        <Illustration
-                            name="load-error"
-                            size="md"
-                            className="system-illustration--utility"
-                        />
-                        <PageHeader title="页面加载失败" />
-                        <ActionGroup>
-                            <Button
-                                type="button"
-                                variant="default"
-                                onClick={this.handleRetry}
-                                data-testid="route-retry-button"
-                            >
-                                重试
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                onClick={() => {
-                                    globalThis.location.href = "/";
-                                }}
-                            >
-                                返回首页
-                            </Button>
-                        </ActionGroup>
-                    </div>
-                </PageShell>
-            );
-        }
-
-        return this.props.children;
+        return this.state.hasError ? <RouteErrorFallback /> : this.props.children;
     }
+}
+
+// A failed deployment can also take down the lazy illustration chunk. Keep
+// recovery controls in the static shell even if its decoration cannot load.
+class ErrorIllustration extends React.Component<object, { failed: boolean }> {
+    override state = { failed: false };
+
+    static getDerivedStateFromError() {
+        return { failed: true };
+    }
+
+    override render() {
+        return this.state.failed ? null : (
+            <Illustration
+                name="load-error"
+                size="md"
+                className="system-illustration--utility"
+            />
+        );
+    }
+}
+
+export function RouteErrorFallback() {
+    return (
+        <PageShell
+            archetype="utility"
+            role="alert"
+            aria-live="assertive"
+            data-testid="route-error-boundary"
+        >
+            <div className="route-error-fallback">
+                <ErrorIllustration />
+                <PageHeader title="页面加载失败" />
+                <ActionGroup>
+                    <Button
+                        type="button"
+                        variant="default"
+                        onClick={() => globalThis.location.reload()}
+                        data-testid="route-retry-button"
+                    >
+                        重试
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => {
+                            globalThis.location.href = "/";
+                        }}
+                    >
+                        返回首页
+                    </Button>
+                </ActionGroup>
+            </div>
+        </PageShell>
+    );
 }
 
 export function RouteLoadingFallback() {

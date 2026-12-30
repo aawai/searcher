@@ -198,10 +198,10 @@ export function WallpaperSurface({
         ? (normalizeBotanicalSpecies(botanicalScene) ??
             parseBotanicalSceneSource(source))
         : null;
-    const [displayedCss, setDisplayedCss] = useState<string>(() =>
-        hasImage ? wallpaperCss : "none"
-    );
-    const [previousCss, setPreviousCss] = useState<string>("none");
+    const [{ displayedCss, previousCss }, setLayers] = useState(() => ({
+        displayedCss: hasImage ? wallpaperCss : "none",
+        previousCss: "none",
+    }));
 
     // Fast path: during a theme switch, if the target custom wallpaper was already
     // decoded in this session, swap synchronously during render so it lands inside
@@ -214,7 +214,10 @@ export function WallpaperSurface({
 
     useEffect(() => {
         if (!hasImage || !wallpaperUrl) {
-            setPreviousCss("none");
+            setLayers((layers) => layers.previousCss === "none"
+                ? layers
+                : { ...layers, previousCss: "none" }
+            );
             return;
         }
         if (displayedCss === wallpaperCss) {
@@ -251,30 +254,22 @@ export function WallpaperSurface({
                 probe.onload = null;
             };
         }
-        if (decodedWallpaperUrls.has(wallpaperUrl)) {
-            if (isThemeSwitching()) {
-                setDisplayedCss(wallpaperCss);
-                setPreviousCss("none");
-            } else {
-                setDisplayedCss((current) => {
-                    if (current !== "none" && current !== wallpaperCss) {
-                        setPreviousCss(current);
-                    }
-                    return wallpaperCss;
-                });
-            }
-            return;
-        }
         let cancelled = false;
         const commit = () => {
             if (cancelled) return;
-            setDisplayedCss((current) => {
-                if (current !== "none" && current !== wallpaperCss) {
-                    setPreviousCss(current);
-                }
-                return wallpaperCss;
-            });
+            setLayers((layers) => layers.displayedCss === wallpaperCss
+                ? layers
+                : { displayedCss: wallpaperCss, previousCss: layers.displayedCss }
+            );
         };
+        if (decodedWallpaperUrls.has(wallpaperUrl)) {
+            if (isThemeSwitching()) {
+                setLayers({ displayedCss: wallpaperCss, previousCss: "none" });
+            } else {
+                commit();
+            }
+            return;
+        }
         const onDecoded = () => {
             if (cancelled) return;
             touchBoundedSet(decodedWallpaperUrls, wallpaperUrl);
@@ -310,7 +305,11 @@ export function WallpaperSurface({
     useEffect(() => {
         if (previousCss === "none") return;
         const timer = globalThis.setTimeout(() => {
-            setPreviousCss("none");
+            setLayers((layers) =>
+                layers.displayedCss === displayedCss && layers.previousCss === previousCss
+                    ? { displayedCss, previousCss: "none" }
+                    : layers
+            );
         }, 320);
         return () => globalThis.clearTimeout(timer);
     }, [previousCss, displayedCss]);
@@ -320,7 +319,7 @@ export function WallpaperSurface({
     );
     useEffect(() => {
         if (!hasImage && !imagePresence.mounted && displayedCss !== "none") {
-            setDisplayedCss("none");
+            setLayers({ displayedCss: "none", previousCss: "none" });
         }
     }, [hasImage, imagePresence.mounted, displayedCss]);
 

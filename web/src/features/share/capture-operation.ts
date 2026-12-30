@@ -104,20 +104,21 @@ export function newCapture(
     };
 }
 
-export function capturePath(
-    doc: DocumentSummaryDto,
-    folders: readonly DocumentNotebookDto[],
-): string {
-    const names: string[] = [];
-    let id = doc.notebookId;
-    while (id) {
-        const folder = folders.find((item) => item.id === id);
-        if (!folder || names.length >= folders.length)
-            throw new Error("文件夹已变化，请重新选择");
-        names.unshift(folder.name);
-        id = folder.parentId;
-    }
-    return ["根目录", ...names, doc.displayTitle].join(" / ");
+export function createCapturePathResolver(folders: readonly DocumentNotebookDto[]) {
+    const byId = new Map<string, DocumentNotebookDto>();
+    for (const folder of folders) byId.set(folder.id, folder);
+    return (doc: DocumentSummaryDto): string => {
+        const names: string[] = [];
+        let id = doc.notebookId;
+        while (id) {
+            const folder = byId.get(id);
+            if (!folder || names.length >= byId.size)
+                throw new Error("文件夹已变化，请重新选择");
+            names.push(folder.name);
+            id = folder.parentId;
+        }
+        return ["根目录", ...names.reverse(), doc.displayTitle].join(" / ");
+    };
 }
 
 export async function readCaptureTarget(

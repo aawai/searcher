@@ -18,7 +18,7 @@ import {
 import { markDraft } from "../documents/local-drafts.ts";
 import {
     appendSeparator,
-    capturePath,
+    createCapturePathResolver,
     completedCapture,
     forgetCapture,
     newCapture,
@@ -311,11 +311,16 @@ test("unknown receipt, deleted or private target and moved folder never trigger 
         createdAt: 1,
         updatedAt: 1,
     }));
-    expect(
-        folders.map(({ id }) =>
-            capturePath({ ...doc, notebookId: id }, folders),
-        ),
-    ).toEqual(["根目录 / 甲 / 预算", "根目录 / 乙 / 预算"]);
+    const path = createCapturePathResolver(folders);
+    expect(folders.map(({ id }) => path({ ...doc, notebookId: id })))
+        .toEqual(["根目录 / 甲 / 预算", "根目录 / 乙 / 预算"]);
+    const nested = createCapturePathResolver([
+        folders[0], { ...folders[1], parentId: "甲" },
+    ]);
+    expect(nested({ ...doc, notebookId: "乙" })).toBe("根目录 / 甲 / 乙 / 预算");
+    expect(() => nested({ ...doc, notebookId: "missing" })).toThrow("文件夹已变化");
+    const cycle = createCapturePathResolver([{ ...folders[0], parentId: "甲" }]);
+    expect(() => cycle({ ...doc, notebookId: "甲" })).toThrow("文件夹已变化");
 });
 
 test("undo omits derived titles and checks folder revisions instead of display text", async () => {

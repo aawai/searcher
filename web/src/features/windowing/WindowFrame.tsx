@@ -10,6 +10,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { Expand, Maximize2, Minimize2, Minus, Shrink, X } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import {
@@ -289,14 +290,13 @@ export function WindowFrame(
             lockControllerRef.current!.acquireDrawer(layer),
         isTopModal: (el) => lockControllerRef.current!.isTopModal(el),
     }), [id, overlayHost, frameNode, active]);
-    const onSurfaceChangeRef = useRef(onSurfaceChange);
-    onSurfaceChangeRef.current = onSurfaceChange;
+    const onSurfaceChangeRef = useCommittedRef(onSurfaceChange);
     useEffect(() => {
         onSurfaceChangeRef.current?.(surface);
-    }, [surface]);
+    }, [surface, onSurfaceChangeRef]);
     useEffect(() => () => {
         onSurfaceChangeRef.current?.(null);
-    }, []);
+    }, [onSurfaceChangeRef]);
     useLayoutEffect(() => {
         const bar = titlebar.current;
         const root = frame.current;
@@ -355,13 +355,10 @@ export function WindowFrame(
     const [operation, setOperation] = useState<Operation | null>(null);
     const [menuOpen, setMenuOpen] = useState(false);
     const [announcement, setAnnouncement] = useState("");
-    const geometryRef = useRef(geometry);
-    geometryRef.current = geometry;
-    const operationRef = useRef(operation);
-    operationRef.current = operation;
+    const geometryRef = useCommittedRef(geometry);
+    const operationRef = useCommittedRef(operation);
     const stack = useEscapeLayerStack();
-    const anchorRef = useRef(anchorTo);
-    anchorRef.current = anchorTo;
+    const anchorRef = useCommittedRef(anchorTo);
     const measureRef = useRef<() => void>(() => {});
     const pendingFlipRef = useRef<Rect | null>(null);
     const flipAnimationRef = useRef<Animation | null>(null);
@@ -487,7 +484,7 @@ export function WindowFrame(
         measureRef.current = measure;
         measure();
         return windowGlobalCoordinator.subscribe(measure);
-    }, [id, open, minimized]);
+    }, [id, open, minimized, anchorRef]);
 
     // The Dock may have moved its anchor while the window is open.
     useLayoutEffect(() => {
@@ -654,14 +651,16 @@ export function WindowFrame(
     }, [operation, geometry, active, open, minimized, stack]);
 
     const area = geometry?.area;
-    const initial = geometry && area ? initialRect(geometry, area) : null;
-    const rect = geometry && area && initial
-        ? (!geometry.wide || maximized
-            ? area
-            : project(bounds ?? initial, area))
-        : null;
-    const rectRef = useRef(rect);
-    rectRef.current = rect;
+    const initial = useMemo(
+        () => geometry && area ? initialRect(geometry, area) : null,
+        [geometry, area],
+    );
+    const rect = useMemo(() => {
+        if (!geometry || !area || !initial) return null;
+        if (!geometry.wide || maximized) return area;
+        return project(bounds ?? initial, area);
+    }, [geometry, area, initial, maximized, bounds]);
+    const rectRef = useCommittedRef(rect);
     useLayoutEffect(() => {
         if (!pendingDragCommitRef.current) return;
         pendingDragCommitRef.current = false;
@@ -833,8 +832,8 @@ export function WindowFrame(
         setMenuOpen(false);
         setAnnouncement(announcement);
     };
-    if (visible && rect) lastVisibleRectRef.current = rect;
     useLayoutEffect(() => {
+        if (visible && rect) lastVisibleRectRef.current = rect;
         if (rect && !geometryReadyRef.current) {
             geometryReadyRef.current = true;
             if (initialOpenRef.current && visible) {
@@ -871,10 +870,19 @@ export function WindowFrame(
             prevAnim.cancel();
             originAnimationRef.current = null;
         }
-        const clearMarker = (anim: Animation) => {
-            if (originAnimationRef.current === anim) {
+        const trackOrigin = (anim: Animation, entering: boolean) => {
+            node.dataset.originMotion = "true";
+            originAnimationRef.current = anim;
+            const release = () => {
+                anim.onfinish = null;
+                anim.oncancel = null;
+                if (originAnimationRef.current !== anim) return;
                 delete node.dataset.originMotion;
-            }
+                originAnimationRef.current = null;
+            };
+            anim.oncancel = release;
+            // Exit uses forwards fill until presence unmounts or reopens.
+            if (entering) anim.onfinish = release;
         };
         if (visible && rect) {
             const customOrigin = peekOriginRect?.() ?? null;
@@ -891,17 +899,7 @@ export function WindowFrame(
                 interrupted,
             );
             if (anim) {
-                node.dataset.originMotion = "true";
-                originAnimationRef.current = anim;
-                anim.addEventListener("finish", () => {
-                    clearMarker(anim);
-                    if (originAnimationRef.current === anim) {
-                        originAnimationRef.current = null;
-                    }
-                }, { once: true });
-                anim.addEventListener("cancel", () => clearMarker(anim), {
-                    once: true,
-                });
+                trackOrigin(anim, true);
             } else {
                 delete node.dataset.originMotion;
             }
@@ -922,25 +920,12 @@ export function WindowFrame(
                 interrupted?.opacity ?? 1,
             );
             if (anim) {
-                node.dataset.originMotion = "true";
-                originAnimationRef.current = anim;
-                anim.addEventListener("cancel", () => clearMarker(anim), {
-                    once: true,
-                });
+                trackOrigin(anim, false);
             } else {
                 delete node.dataset.originMotion;
             }
         }
-    }, [
-        visible,
-        open,
-        id,
-        minimized,
-        rect?.x,
-        rect?.y,
-        rect?.width,
-        rect?.height,
-    ]);
+    }, [visible, open, id, minimized, rect, peekOriginRect]);
     useLayoutEffect(() => {
         const from = pendingFlipRef.current;
         if (!from || !rect || !visible || drag.current) {
@@ -952,7 +937,7 @@ export function WindowFrame(
         if (!node) return;
         flipAnimationRef.current?.cancel();
         flipAnimationRef.current = runPresetFlipAnimation(node, from, rect);
-    }, [rect?.x, rect?.y, rect?.width, rect?.height, visible]);
+    }, [rect, visible]);
     const presence = usePresence<HTMLElement>(visible);
     useEffect(() => {
         if (!presence.mounted && originAnimationRef.current) {
@@ -962,35 +947,33 @@ export function WindowFrame(
         }
     }, [presence.mounted]);
     const visibleRect = visible && !presence.ending ? rect : null;
-    const reportRectRef = useRef(onVisibleRectChange);
-    reportRectRef.current = onVisibleRectChange;
+    const reportRectRef = useCommittedRef(onVisibleRectChange);
     useEffect(() => {
         reportRectRef.current?.(visibleRect);
-    }, [
-        visibleRect?.x,
-        visibleRect?.y,
-        visibleRect?.width,
-        visibleRect?.height,
-        Boolean(visibleRect),
-    ]);
+    }, [visibleRect, reportRectRef]);
     useEffect(() => () => {
         reportRectRef.current?.(null);
-    }, []);
-    const prevOpenRef = useRef(open);
-    const sessionKeyRef = useRef(0);
-    if (open && !prevOpenRef.current) {
-        sessionKeyRef.current += 1;
+    }, [reportRectRef]);
+    // Closing keeps the exiting subtree and its stack position. Only a
+    // committed close followed by an open starts a fresh content session.
+    const [session, setSession] = useState(() => ({
+        open,
+        key: 0,
+        order: stackOrder ?? 0,
+    }));
+    const effectiveStackOrder = stackOrder ?? session.order;
+    if (open !== session.open || effectiveStackOrder !== session.order) {
+        setSession({
+            open,
+            key: session.key + (open && !session.open ? 1 : 0),
+            order: effectiveStackOrder,
+        });
     }
-    prevOpenRef.current = open;
-    const sessionKey = sessionKeyRef.current;
-    const lastStackOrder = useRef(0);
-    if (stackOrder !== undefined) lastStackOrder.current = stackOrder;
-    const effectiveStackOrder = stackOrder ?? lastStackOrder.current;
     const setFrameRef = useCallback((node: HTMLElement | null) => {
         frame.current = node;
         presence.ref.current = node;
         setFrameNode((prev) => (prev === node ? prev : node));
-    }, []);
+    }, [presence.ref]);
     const style:
         | (CSSProperties & { "--window-stack-index"?: number })
         | undefined = rect
@@ -1202,7 +1185,7 @@ export function WindowFrame(
                     {open || presence.ending
                         ? (
                             <WindowSurfaceProvider value={surface}>
-                                <Fragment key={sessionKey}>{children}</Fragment>
+                                <Fragment key={session.key}>{children}</Fragment>
                             </WindowSurfaceProvider>
                         )
                         : null}

@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { MEDIA_QUERIES } from "../../design-system/breakpoints.ts";
 import { useEscapeLayer } from "./escape-layer-stack.tsx";
 
@@ -59,15 +60,12 @@ export function WindowOverlay({
     initialFocus?: (overlay: HTMLElement) => HTMLElement | null;
 }) {
     const ref = useRef<HTMLDivElement>(null);
-    const closeRef = useRef(onOpenChange);
-    closeRef.current = onOpenChange;
-    const restoreRef = useRef(restoreFocus);
-    restoreRef.current = restoreFocus;
-    const initialFocusRef = useRef(initialFocus);
-    initialFocusRef.current = initialFocus;
+    const restoreRef = useCommittedRef(restoreFocus);
+    const initialFocusRef = useCommittedRef(initialFocus);
+    const restoreTargetRef = useCommittedRef(restoreFocusRef);
     useEscapeLayer(
         open && modal && active,
-        () => closeRef.current(false),
+        () => onOpenChange(false),
         "window-overlay",
     );
     useEffect(() => {
@@ -115,7 +113,7 @@ export function WindowOverlay({
             siblings.forEach((element, index) => {
                 element.inert = previous[index];
             });
-            const restoreTarget = restoreFocusRef?.current;
+            const restoreTarget = restoreTargetRef.current?.current;
             if (
                 restoreRef.current &&
                 restoreTarget &&
@@ -125,7 +123,7 @@ export function WindowOverlay({
                 restoreTarget.focus();
             }
         };
-    }, [open, modal, restoreFocusRef]);
+    }, [open, modal, initialFocusRef, restoreRef, restoreTargetRef]);
     return (
         <div
             ref={ref}

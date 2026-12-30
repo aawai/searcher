@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { ExtendedWebApp } from "../features/app-library/library-types.ts";
 import type { HomeNoteItem } from "../features/home-layouts/home-notes.ts";
+import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import type { UndoSubject } from "./undo-feedback.ts";
 
 export type UndoRecordBase = {
@@ -202,10 +203,10 @@ export function useUndoQueue(options: {
 }) {
     const { userId, overlayActive, durationMs = UNDO_DURATION_MS } = options;
     const [undoQueue, setUndoQueue] = useState<UndoRecord[]>([]);
-    const [undoPaused, setUndoPaused] = useState(false);
+    const [undoPaused, setUndoPaused] = useState(overlayActive);
 
     const mountedRef = useRef(true);
-    useEffect(() => {
+    useLayoutEffect(() => {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
@@ -213,10 +214,6 @@ export function useUndoQueue(options: {
     }, []);
     const userIdRef = useRef<string | null>(userId);
     const ownerEpochRef = useRef(0);
-    if (userIdRef.current !== userId) {
-        userIdRef.current = userId;
-        ownerEpochRef.current += 1;
-    }
     const isOwnerActive = useCallback(
         (ownerId: string, ownerEpoch: number) =>
             mountedRef.current && userIdRef.current === ownerId &&
@@ -224,12 +221,10 @@ export function useUndoQueue(options: {
         [],
     );
 
-    const undoQueueRef = useRef(undoQueue);
-    undoQueueRef.current = undoQueue;
-    const undoPausedRef = useRef(false);
+    const undoQueueRef = useCommittedRef(undoQueue);
+    const undoPausedRef = useRef(overlayActive);
     const undoInteractionPausedRef = useRef(false);
     const undoOverlayPausedRef = useRef(overlayActive);
-    undoOverlayPausedRef.current = overlayActive;
     const restoringUndoIdsRef = useRef<Set<string>>(new Set());
     const pinningUndoIdsRef = useRef<Set<string>>(new Set());
     const undoIdRef = useRef(0);
@@ -251,18 +246,16 @@ export function useUndoQueue(options: {
 
     useLayoutEffect(() => {
         undoOverlayPausedRef.current = overlayActive;
+        if (userIdRef.current !== userId) {
+            userIdRef.current = userId;
+            ownerEpochRef.current += 1;
+            undoInteractionPausedRef.current = false;
+            restoringUndoIdsRef.current.clear();
+            pinningUndoIdsRef.current.clear();
+            setUndoQueue([]);
+        }
         updateUndoPauseState();
-    }, [overlayActive, updateUndoPauseState]);
-
-    useEffect(() => {
-        setUndoQueue([]);
-        undoQueueRef.current = [];
-        undoInteractionPausedRef.current = false;
-        undoPausedRef.current = undoOverlayPausedRef.current;
-        setUndoPaused(undoOverlayPausedRef.current);
-        restoringUndoIdsRef.current.clear();
-        pinningUndoIdsRef.current.clear();
-    }, [userId]);
+    }, [userId, overlayActive, updateUndoPauseState]);
 
     useEffect(() => {
         if (undoPaused) return;
@@ -273,8 +266,9 @@ export function useUndoQueue(options: {
             if (isUndoRecordBusy(record) || record.expiresAt === null) continue;
             timers.push(globalThis.setTimeout(() => {
                 if (!isOwnerActive(record.userId, ownerEpoch)) return;
+                const expiredAt = Date.now();
                 setUndoQueue((items) =>
-                    expireUndoRecord(items, record.id, Date.now())
+                    expireUndoRecord(items, record.id, expiredAt)
                 );
             }, Math.max(0, record.expiresAt - now)));
         }
@@ -311,7 +305,7 @@ export function useUndoQueue(options: {
             });
             setUndoQueue((items) => [...items, record]);
         },
-        [durationMs],
+        [durationMs, undoQueueRef],
     );
 
     const removeByTrashItem = useCallback(
@@ -384,13 +378,15 @@ export function useUndoQueue(options: {
                     trashedCaptureIds,
                     hasDocChange,
                 });
+                const paused = undoPausedRef.current;
+                const settledAt = Date.now();
                 setUndoQueue((records) =>
                     settleUndoRestoreRecords(
                         records,
                         selectedIds,
                         failures,
-                        undoPausedRef.current,
-                        Date.now(),
+                        paused,
+                        settledAt,
                         durationMs,
                     )
                 );
@@ -402,7 +398,7 @@ export function useUndoQueue(options: {
                 }
             }
         },
-        [durationMs, isOwnerActive],
+        [durationMs, isOwnerActive, undoQueueRef],
     );
 
     const pinCapture = useCallback(
@@ -460,7 +456,7 @@ export function useUndoQueue(options: {
                 }
             }
         },
-        [durationMs, isOwnerActive],
+        [durationMs, isOwnerActive, undoQueueRef],
     );
 
     const currentUndoQueue = undoQueue.filter((record) =>

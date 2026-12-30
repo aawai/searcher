@@ -1,6 +1,6 @@
 import { PurposeDefaultsSettings } from "../features/ai-settings/PurposeDefaultsSettings.tsx";
 import { BoundedUsageSettings } from "../features/ask/BoundedUsageSettings.tsx";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import type {
     AiModelDto,
@@ -63,7 +63,7 @@ function updateSet(
 }
 
 export function AiSettings({ host }: { host: PageHost }) {
-    const { user } = useAppState();
+    const { user, authSession } = useAppState();
     const { location, Link } = host;
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
     const [models, setModels] = useState<AiModelDto[]>([]);
@@ -95,33 +95,71 @@ export function AiSettings({ host }: { host: PageHost }) {
     const seenProviderIdsRef = useRef<Set<string>>(new Set());
     const activeDeleteTarget = useLastDefined(deleteTarget);
 
-    async function load() {
-        const [p, m] = await Promise.all([
-            api<AiProviderDto[]>("/api/ai/providers"),
-            api<AiModelDto[]>("/api/ai/models"),
-        ]);
-        const newlyDisabled: string[] = [];
-        for (const provider of p) {
-            if (!seenProviderIdsRef.current.has(provider.id)) {
-                seenProviderIdsRef.current.add(provider.id);
-                if (!provider.enabled) newlyDisabled.push(provider.id);
+    const pendingLoad = useRef<{
+        request: AbortController;
+        done: PromiseWithResolvers<void>;
+    } | null>(null);
+    const mounted = useRef(false);
+    const refresh = useCallback(async (request: AbortController, expectedUserId: string) => {
+        const options = { signal: request.signal, expectedUserId };
+        try {
+            const [p, m] = await Promise.all([
+                api<AiProviderDto[]>("/api/ai/providers", options),
+                api<AiModelDto[]>("/api/ai/models", options),
+            ]);
+            if (request.signal.aborted || !authSession.isCurrent()) return;
+            const newlyDisabled: string[] = [];
+            for (const provider of p) {
+                if (!seenProviderIdsRef.current.has(provider.id)) {
+                    seenProviderIdsRef.current.add(provider.id);
+                    if (!provider.enabled) newlyDisabled.push(provider.id);
+                }
+            }
+            if (newlyDisabled.length > 0) {
+                setCollapsedProviders((prev) => {
+                    const next = new Set(prev);
+                    for (const id of newlyDisabled) next.add(id);
+                    return next;
+                });
+            }
+            setProviders(p);
+            setModels(m);
+        } catch (error) {
+            if (!request.signal.aborted && authSession.isCurrent()) {
+                pendingLoad.current?.done.reject(error);
+                pendingLoad.current = null;
+            }
+        } finally {
+            if (!request.signal.aborted && pendingLoad.current) {
+                pendingLoad.current.done.resolve();
+                pendingLoad.current = null;
             }
         }
-        if (newlyDisabled.length > 0) {
-            setCollapsedProviders((prev) => {
-                const next = new Set(prev);
-                for (const id of newlyDisabled) next.add(id);
-                return next;
-            });
+    }, [authSession]);
+
+    const load = useCallback(() => {
+        if (!mounted.current || !authSession.userId || !authSession.isCurrent()) {
+            return Promise.resolve();
         }
-        setProviders(p);
-        setModels(m);
-    }
+        // Superseded callers stay pending and share the latest snapshot or error.
+        const done = pendingLoad.current?.done ?? Promise.withResolvers<void>();
+        pendingLoad.current?.request.abort();
+        const request = new AbortController();
+        pendingLoad.current = { request, done };
+        void refresh(request, authSession.userId);
+        return done.promise;
+    }, [authSession, refresh]);
 
     useEffect(() => {
-        if (!user) return;
+        mounted.current = true;
         void load().catch((e) => setError(errorMessage(e)));
-    }, [user?.id]);
+        return () => {
+            mounted.current = false;
+            pendingLoad.current?.request.abort();
+            pendingLoad.current?.done.resolve();
+            pendingLoad.current = null;
+        };
+    }, [load]);
 
     useAutoClear(status !== "", () => setStatus(""), 4000);
 
@@ -155,21 +193,39 @@ export function AiSettings({ host }: { host: PageHost }) {
     ): Promise<ChangeModelResult> {
         const showPageError = options?.showPageError ?? true;
         const reload = options?.reload ?? true;
+        if (!mounted.current || !authSession.userId || !authSession.isCurrent()) {
+            return { ok: false, message: "" };
+        }
         if (showPageError) setError("");
         setPendingModelIds((prev) => updateSet(prev, id, "add"));
         try {
-            await api(
+            const updated = await api<AiModelDto>(
                 "/api/ai/models/" + encodeURIComponent(id),
-                json("PATCH", patch),
+                { ...json("PATCH", patch), expectedUserId: authSession.userId },
             );
+            if (!mounted.current || !authSession.isCurrent()) {
+                return { ok: false, message: "" };
+            }
+            // A batch defers its replacement GET until the last PATCH.
+            pendingLoad.current?.request.abort();
+            setModels((prev) => prev.map((model) => {
+                if (model.id === updated.id) return updated;
+                if (updated.isDefault && model.providerId === updated.providerId && model.isDefault) {
+                    return { ...model, isDefault: false };
+                }
+                return model;
+            }));
             if (reload) {
-                await load();
                 notifyAiModelsChanged();
+                await load();
+                if (!mounted.current || !authSession.isCurrent()) {
+                    return { ok: false, message: "" };
+                }
             }
             return { ok: true };
         } catch (e) {
             const message = errorMessage(e);
-            if (showPageError) setError(message);
+            if (showPageError && mounted.current && authSession.isCurrent()) setError(message);
             return { ok: false, message };
         } finally {
             setPendingModelIds((prev) => updateSet(prev, id, "delete"));
@@ -237,7 +293,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                   };
             await api(url, json(payload.editingId ? "PUT" : "POST", body));
             await load();
-            notifyAiModelsChanged();
+            if (authSession.isCurrent()) notifyAiModelsChanged();
             setEditing(null);
             setIsModalOpen(false);
             setStatus(payload.editingId ? "已保存" : "已添加服务商");
@@ -261,7 +317,7 @@ export function AiSettings({ host }: { host: PageHost }) {
         try {
             await request();
             await load();
-            notifyAiModelsChanged();
+            if (authSession.isCurrent()) notifyAiModelsChanged();
             setStatus(successMessage);
         } catch (e) {
             setError(errorMessage(e));
@@ -315,6 +371,7 @@ export function AiSettings({ host }: { host: PageHost }) {
         try {
             const patch = modelEnablePatch(provider.scope, enable);
             for (const model of candidates) {
+                if (!mounted.current || !authSession.isCurrent()) return;
                 const result = await changeModel(model.id, patch, {
                     showPageError: false,
                     reload: false,
@@ -322,8 +379,10 @@ export function AiSettings({ host }: { host: PageHost }) {
                 if (result.ok) changed++;
                 else if (!firstError) firstError = result.message;
             }
-            await load();
+            if (!mounted.current || !authSession.isCurrent()) return;
             if (changed > 0) notifyAiModelsChanged();
+            await load();
+            if (!mounted.current || !authSession.isCurrent()) return;
             if (firstError) {
                 setError(firstError);
             } else if (changed > 0) {
@@ -333,6 +392,8 @@ export function AiSettings({ host }: { host: PageHost }) {
                         : `已停用 ${changed} 个模型`,
                 );
             }
+        } catch (error) {
+            setError(errorMessage(error));
         } finally {
             setBatchProviderId(null);
         }
@@ -363,7 +424,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             );
             setDeleteTarget(null);
             await load();
-            notifyAiModelsChanged();
+            if (authSession.isCurrent()) notifyAiModelsChanged();
             setStatus("服务商已删除");
             requestAnimationFrame(() => {
                 (addButtonRef.current ?? headerHeadingRef.current)?.focus();

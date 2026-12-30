@@ -5,6 +5,7 @@
     --window-stack-index: 0;
     --window-titlebar-height: 36px;
     --window-frame-radius: var(--radius-lg);
+    --window-frame-divider: "";
     --window-frame-inner-radius: calc(var(--window-frame-radius) - 1px);
     contain: style;
     z-index: calc(var(--elevation-workspace) + var(--window-stack-index));
@@ -62,9 +63,9 @@
         flex-direction: column;
         overflow: hidden;
     }
-    &:not(:has([data-window-fullscreen])) .window-frame__toolbar > :not(:empty)::after,
-    &:not(:has([data-window-fullscreen])) .window-frame__fullscreen::after {
-        content: "";
+    & .window-frame__toolbar > :not(:empty)::after,
+    & .window-frame__fullscreen::after {
+        content: var(--window-frame-divider);
         flex: none;
         width: var(--space-hairline);
         height: var(--space-4);
@@ -73,6 +74,7 @@
     }
     &:has([data-window-fullscreen]) {
         --window-frame-radius: 0px;
+        --window-frame-divider: none;
         --window-frame-inner-radius: 0px;
         inset: 0 !important;
         width: 100vw !important;
@@ -125,7 +127,11 @@
             border-radius: 0;
         }
     }
+    &[data-window-id="ai"] .window-frame__toolbar .ask-header--in-titlebar :is(button, a, input, textarea, select, [role="button"], [role="menuitem"]) {
+        pointer-events: auto;
+    }
     &[data-window-id="ai"]:has(.ask-header--in-titlebar) {
+        --window-frame-divider: none;
         & .window-frame__titlebar {
             @media not (pointer: coarse) {
                 padding-inline: var(--space-1-5) var(--space-1);
@@ -146,19 +152,10 @@
         & .window-frame__toolbar {
             /* Portal events follow the React tree. Let empty space hit the titlebar itself. */
             pointer-events: none;
-            & :is(button, a, input, textarea, select, [role="button"], [role="menuitem"]) {
-                pointer-events: auto;
-            }
             display: flex;
             flex: 1;
             min-width: 0;
             align-items: center;
-            & > :not(:empty)::after {
-                display: none;
-            }
-        }
-        & .window-frame__fullscreen::after {
-            display: none;
         }
         & .window-frame__actions {
             flex-shrink: 0;
@@ -614,8 +611,8 @@
 @media (forced-colors: active) {
     .window-frame {
         outline: 1px solid CanvasText;
-        &:not(:has([data-window-fullscreen])) .window-frame__toolbar > :not(:empty)::after,
-        &:not(:has([data-window-fullscreen])) .window-frame__fullscreen::after,
+        & .window-frame__toolbar > :not(:empty)::after,
+        & .window-frame__fullscreen::after,
         &:has([data-window-fullscreen])[data-window-id="ai"]:has(.ask-header--in-titlebar) .window-frame__fullscreen::before {
             background: CanvasText;
         }
