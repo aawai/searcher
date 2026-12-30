@@ -1055,3 +1055,15 @@
 ## [2026-12-29T09:22:26.105Z] observe
 - slug: "obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案", title: "柔光鹅卵石 4.0 防退化审核版方案", relevance: "high"
 
+## [2026-12-30T01:39:28.576Z] observe
+- slug: "obs-2026-12-30-悉地-siddhi-无需先验证-multica", title: "悉地（Siddhi）无需先验证 Multica", relevance: "high"
+
+## [2026-12-30T01:47:14.693Z] observe
+- slug: "obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托", title: "悉地（Siddhi）支持团队从辅助走向委托", relevance: "high"
+
+## [2026-12-30T03:27:43.005Z] retro
+- slug: "siddhi-delivery-contract-baseline", title: "悉地项目计划：同一份交付约定贯穿人工与委托", category: "product"
+
+## [2026-12-30T03:41:54.762Z] observe
+- slug: "obs-2026-12-30-悉地计划已迁至独立仓库", title: "悉地计划已迁至独立仓库", relevance: "high"
+

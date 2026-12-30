@@ -346,7 +346,7 @@
     /* Keep typesetting local: pagination, toolbar metrics, code and tables retain their own measure. */
     [data-visual-style="pebble"] :is(.ask-assistant-body.markdown, .editor-ai-assist__preview--rendered, .document-continuous-editor:not([data-mode="page"]) .ProseMirror) {
         --font-prose-line-height: 1.7;
-        font-size: 0.9375rem;
+        font-size: var(--font-body-size);
         line-height: var(--font-prose-line-height);
         line-break: strict;
     }

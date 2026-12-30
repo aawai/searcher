@@ -3042,6 +3042,30 @@
       "role": "evidence",
       "type": "source"
     },
+    "documents/evidence/sources/obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托",
+      "contentHash": "b5d36c438b7ab4bd80308e530b67d87f2204c4a042131684f72f5b39f83e6f52",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-30-悉地-siddhi-无需先验证-multica.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-30-悉地-siddhi-无需先验证-multica.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-30-悉地-siddhi-无需先验证-multica",
+      "contentHash": "702eb5bf923220b26c1636015c8dcfd803cade9951ec353e7770e8d685cd3710",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-30-悉地计划已迁至独立仓库.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-30-悉地计划已迁至独立仓库.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-30-悉地计划已迁至独立仓库",
+      "contentHash": "44ac464824519b167a1b8be034984ca3c5b5a8151e9c03f59077da6b39b8f8e9",
+      "role": "evidence",
+      "type": "source"
+    },
     "documents/evidence/sources/searcher-session-token-hash-is-not-salted.md": {
       "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/searcher-session-token-hash-is-not-salted.md",
       "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
@@ -3055,6 +3079,14 @@
       "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
       "pageId": "sources/service-worker-bypass-does-not-bypass-http-cache",
       "contentHash": "507b2402144c1ab76b55fd209292b5f8177dead76836893e3f10e8436516d24c",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/siddhi-delivery-contract-baseline.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/siddhi-delivery-contract-baseline.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/siddhi-delivery-contract-baseline",
+      "contentHash": "05b7fa539d819986ab16569b1df7cba65994e17d3174da56c394c3784176abbd",
       "role": "evidence",
       "type": "source"
     },

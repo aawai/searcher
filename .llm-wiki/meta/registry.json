@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-29T09:22:26.137Z",
+  "last_updated": "2026-12-30T03:41:54.805Z",
   "pages": {
     "concepts/abortcontroller-and-request-cancellation": {
       "type": "concept",
@@ -4574,6 +4574,50 @@
       "created": "2026-12-29",
       "updated": "2026-12-29"
     },
+    "sources/obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托": {
+      "type": "source",
+      "title": "Observation: 悉地（Siddhi）支持团队从辅助走向委托",
+      "tags": [
+        "Siddhi",
+        "产品定位",
+        "团队转型",
+        "人机协作"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托",
+      "relevance": "high",
+      "observed_at": "2026-12-30T01:47:14.691Z",
+      "created": "2026-12-30",
+      "updated": "2026-12-30"
+    },
+    "sources/obs-2026-12-30-悉地-siddhi-无需先验证-multica": {
+      "type": "source",
+      "title": "Observation: 悉地（Siddhi）无需先验证 Multica",
+      "tags": [
+        "Siddhi",
+        "产品定位",
+        "人机协作"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-30-悉地-siddhi-无需先验证-multica",
+      "relevance": "high",
+      "observed_at": "2026-12-30T01:39:28.573Z",
+      "created": "2026-12-30",
+      "updated": "2026-12-30"
+    },
+    "sources/obs-2026-12-30-悉地计划已迁至独立仓库": {
+      "type": "source",
+      "title": "Observation: 悉地计划已迁至独立仓库",
+      "tags": [
+        "Siddhi,项目边界"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-30-悉地计划已迁至独立仓库",
+      "relevance": "high",
+      "observed_at": "2026-12-30T03:41:54.760Z",
+      "created": "2026-12-30",
+      "updated": "2026-12-30"
+    },
     "sources/searcher-session-token-hash-is-not-salted": {
       "type": "source",
       "title": "Searcher 会话 Token 使用无盐 SHA-256",
@@ -4591,6 +4635,15 @@
       "slug": "service-worker-bypass-does-not-bypass-http-cache",
       "created": "2026-10-28",
       "updated": "2026-10-28"
+    },
+    "sources/siddhi-delivery-contract-baseline": {
+      "type": "source",
+      "title": "悉地项目计划：同一份交付约定贯穿人工与委托",
+      "category": "product",
+      "status": "insight",
+      "slug": "siddhi-delivery-contract-baseline",
+      "created": "2026-12-30",
+      "updated": "2026-12-30"
     },
     "sources/sqlite-table-recreation-migration-zero-loss": {
       "type": "source",
