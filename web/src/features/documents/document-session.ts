@@ -42,6 +42,7 @@ import type {
     DocumentSessionSnapshot,
     PendingTaskToggle,
 } from "./document-session-types.ts";
+import { createRandomId } from "@/lib/random-id.ts";
 
 export const AUTOSAVE_DEBOUNCE_MS = 1500;
 
@@ -160,9 +161,9 @@ export function createDocumentSession(
         !documentId && options.resumeDraft?.userId === userId
             ? options.resumeDraft
             : undefined;
-    let draftId = resumed?.draftId ?? crypto.randomUUID();
+    let draftId = resumed?.draftId ?? createRandomId();
     let persistedDraftId = resumed?.draftId;
-    let writer = crypto.randomUUID();
+    let writer = createRandomId();
     const formalKey = (id: string) => `text:document:draft:${userId}:${id}`;
     const draftKey = () =>
         documentId ? formalKey(documentId) : newDraftKey(userId, draftId);
@@ -609,7 +610,7 @@ export function createDocumentSession(
                 source: row.source ?? "manual",
                 // A second window may freeze and consume the row before
                 // the original window sees its operation.
-                requestId: row.draftId ?? crypto.randomUUID(),
+                requestId: row.draftId ?? createRandomId(),
                 ...(row.documentId ? { copyFromId: row.documentId } : {}),
             },
         };
@@ -1784,7 +1785,7 @@ export function createDocumentSession(
                 // of the offered draft (or its pending copy operation).
                 offered = null;
                 frozen = undefined;
-                writer = crypto.randomUUID();
+                writer = createRandomId();
                 snapshot = { ...snapshot, draft: null };
             }
             userEditedSinceLoad = true;
@@ -1812,7 +1813,7 @@ export function createDocumentSession(
                 hasPendingAutosave = false;
                 if (revision > 1 || resumed) {
                     void clearDraft();
-                    draftId = crypto.randomUUID();
+                    draftId = createRandomId();
                 }
                 source = undefined;
                 return;
@@ -2071,7 +2072,7 @@ export function createDocumentSession(
                             // its receipt and input on their own recovery branch.
                             frozen = undefined;
                             offered = null;
-                            writer = crypto.randomUUID();
+                            writer = createRandomId();
                         }
                         const cleanup = finishSaveWrite(
                             updated,

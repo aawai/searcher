@@ -31,6 +31,7 @@ import {
     replaceBatch,
 } from "./document-import.ts";
 import { ImportReport } from "./ImportReport.tsx";
+import { createRandomId } from "@/lib/random-id.ts";
 
 type Props = {
     active: boolean;
@@ -293,7 +294,7 @@ function ImportDialog({
     }
 
     function inspect(selected: File[], asPlain = plain, replacement = false) {
-        const current: Batch = batch ?? { batchId: crypto.randomUUID(), paths: [] };
+        const current: Batch = batch ?? { batchId: createRandomId(), paths: [] };
         setFiles(selected);
         setBatch(current);
         setPlain(asPlain);
@@ -304,7 +305,7 @@ function ImportDialog({
         void run("正在预览…", async (signal) => {
             const reservation = {
                 ...current,
-                requestId: crypto.randomUUID(),
+                requestId: createRandomId(),
                 previousPreviewId: knownPreview.current ?? current.previewId,
             };
             await replaceBatch(userId, current, reservation);
