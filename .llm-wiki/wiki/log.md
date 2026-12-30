@@ -1,5 +1,12 @@
 # Wiki Update Log
 
+## 2026-12-30
+
+- **observe**: {"relevance":"high","slug":"obs-2026-12-30-悉地计划已迁至独立仓库","title":"悉地计划已迁至独立仓库"}
+- **retro**: {"category":"product","slug":"siddhi-delivery-contract-baseline","title":"悉地项目计划：同一份交付约定贯穿人工与委托"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托","title":"悉地（Siddhi）支持团队从辅助走向委托"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-30-悉地-siddhi-无需先验证-multica","title":"悉地（Siddhi）无需先验证 Multica"}
+
 ## 2026-12-29
 
 - **observe**: {"relevance":"high","slug":"obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案","title":"柔光鹅卵石 4.0 防退化审核版方案"}

@@ -1655,12 +1655,20 @@
   "sources/obs-2026-12-29-vitest-文件去重-视觉分片与资源报告": [],
   "sources/obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案": [],
   "sources/obs-2026-12-29-注册夹具需要同步初始-preferences-行": [],
+  "sources/obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托": [
+    "sources/siddhi-delivery-contract-baseline"
+  ],
+  "sources/obs-2026-12-30-悉地-siddhi-无需先验证-multica": [
+    "sources/siddhi-delivery-contract-baseline"
+  ],
+  "sources/obs-2026-12-30-悉地计划已迁至独立仓库": [],
   "sources/searcher-session-token-hash-is-not-salted": [
     "concepts/session-security-and-isolation"
   ],
   "sources/service-worker-bypass-does-not-bypass-http-cache": [
     "concepts/http-cache-and-service-worker-boundaries"
   ],
+  "sources/siddhi-delivery-contract-baseline": [],
   "sources/sqlite-table-recreation-migration-zero-loss": [
     "concepts/sqlite-table-recreation-migration",
     "entities/drizzle-sqlite-store",
