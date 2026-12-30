@@ -17,6 +17,7 @@ import {
     questionTitle,
 } from "@shared/ai/projection.ts";
 import { TEMP_LEASE_TTL_MS } from "./temporary-lease-service.ts";
+import { assertVisible } from "./task-state.ts";
 import { AiServiceError } from "./errors.ts";
 import { withStagedAttachments } from "./attachments.ts";
 import { insertAsset } from "./asset-service.ts";
@@ -118,6 +119,7 @@ export function openChat(
             ).run(opened.id, taskId, userId);
         return { ...opened, created: true };
     }
+    if (taskId) assertVisible(db, userId, id, now);
     const title = db
         .prepare(
             "SELECT title,title_manual FROM ai_conversations WHERE id=? AND user_id=? AND deleted_at IS NULL",
@@ -149,11 +151,22 @@ export async function stageTurn(
     userId: string,
     conversationId: string,
     now: number,
-    taskId?: string,
+    task?: { id: string; now: () => number },
 ) {
+    const taskId = task?.id;
     const { request, target, manifest } = plan;
+    function requireStagingGrant(db: DatabaseSync) {
+        if (!task) return;
+        if (!db.prepare(
+            `select 1 from ai_tasks where id=? and user_id=? and conversation_id=?
+             and status='running' and payload_json is not null`,
+        ).get(task.id, userId, conversationId))
+            throw new AiServiceError("生成任务已失效", 409);
+        assertVisible(db, userId, conversationId, task.now());
+    }
     if (taskId) {
         const saved = await store.nativeTransaction((db) => {
+            requireStagingGrant(db);
             const row = db
                 .prepare(
                     `SELECT a.id,a.parent_message_id AS question FROM ai_messages a JOIN ai_messages u ON u.id=a.parent_message_id AND u.conversation_id=a.conversation_id WHERE a.conversation_id=? AND a.task_id=? AND a.role='assistant' AND a.status='streaming' AND u.role='user'`,
@@ -181,6 +194,8 @@ export async function stageTurn(
         request.regenerateMessageId ? undefined : request.attachments,
         (parts, assets) =>
             store.nativeTransaction((db) => {
+                // The lease or task may have been revoked during asynchronous file I/O.
+                requireStagingGrant(db);
                 plan.guard(db, true);
                 const before = requireBranch(db, userId, conversationId);
                 const side = request.sideThreadId ?? null;

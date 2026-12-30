@@ -1,3 +1,10 @@
+import { geminiModelId, providerApiRoot, resolveProviderProtocol, type AuthMode, type ProviderProtocol } from "@shared/ai/provider-protocol.ts";
+import type { ApplyProviderPreview, ModelChoice, ProviderSelection } from "@shared/ai/provider-preview.ts";
+import type { ManualPrice } from "@shared/ai/pricing.ts";
+import { aiModelRates } from "../../db/ai-cost-schema.ts";
+import { managePrice } from "./pricing.ts";
+import { compareCatalog, selectedModels } from "./provider-review.ts";
+import { catalogMetadata, effectiveFields, planModel, stampOverrides, validateChoice, withdrawModel } from "./provider-model-plan.ts";
 import {
     aiCapabilityChecks,
     aiPurposeDefaults,
@@ -12,26 +19,25 @@ import {
 import {
     attachCapabilities,
     configurationId,
-    type CheckRow,
+    type CheckRow, type ModelRow,
     type ProviderRow,
 } from "./capability-policy.ts";
 import { createCapabilityExecutor } from "./capability-probe.ts";
 import { publishAiChange } from "./ai-events.ts";
 import { requireSpace } from "./space-service.ts";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
+import { DatabaseStore, type SearchDatabase } from "../../db/database.ts";
 import { aiModels, aiProviders } from "../../db/ai-schema.ts";
 import { auditLogs, preferences, users } from "../../db/schema.ts";
-import { decryptApiKey, encryptApiKey, maskApiKey } from "./crypto.ts";
+import { readProviderKey, encryptApiKey, maskApiKey } from "./crypto.ts";
 import {
     applyManualOverride,
     applyNativeWebSearchOverride,
     applyVisionOverride,
     capacityFields,
-    mergeModelMetadata,
+    parseModelMetadata,
     populateModelDtoCapabilitiesFromMetadata,
     resolveNativeWebSearchModeFromMetadata,
-    resolveVisionOverride,
     validateModelMetadata,
 } from "./model-capabilities.ts";
 import type {
@@ -39,10 +45,8 @@ import type {
     AuditAction,
 } from "@shared/contracts.ts";
 import {
-    type DiscoveredModelWithCapabilities,
     type ProviderCatalog,
     discoverProviderCatalog,
-    normalizeModelsEndpoint,
 } from "./provider-adapter.ts";
 import type {
     AiModelDto,
@@ -53,7 +57,12 @@ import type {
     UpdateModelInput,
     UpdateProviderInput,
 } from "./types.ts";
-import { requireStage } from "./rollout.ts";
+import { needsSharedApproval, requireStage } from "./rollout.ts";
+import { normalizeBaseUrl } from "./client.ts";
+import { digest } from "./task-state.ts";
+import { suggestsImageGeneration } from "./provider-catalog-rules.ts";
+import { chatSuggestion } from "./chat-presets.ts";
+import { manualCatalog, modelChoices, normalizeManualSelection, providerConnection, ProviderSetups, validateAuth } from "./provider-setup.ts";
 import { AiServiceError } from "./errors.ts";
 
 type ProviderDb = Pick<SearchDatabase, "select" | "insert" | "update">;
@@ -77,6 +86,8 @@ function sanitizePublicMetadataObject(
 ): string | null {
     if (!parsed) return null;
     const sanitized: Record<string, unknown> = capacityFields(parsed);
+    if (typeof parsed.catalogSource === "string") sanitized.catalogSource = parsed.catalogSource;
+    if (parsed.fields) sanitized.fields = parsed.fields;
     if (parsed.capabilities && typeof parsed.capabilities === "object") {
         sanitized.capabilities = parsed.capabilities;
     }
@@ -84,19 +95,6 @@ function sanitizePublicMetadataObject(
         sanitized.discoveryMode = parsed.discoveryMode;
     }
     return JSON.stringify(sanitized);
-}
-
-function discoveredFields(model: DiscoveredModelWithCapabilities, extended?: boolean) {
-    const discoveryMode: DiscoveryMode = extended ? "cliproxyapi" : "openai-compatible";
-    return {
-        discoveryMode,
-        capacity: capacityFields(model.rawMetadata),
-        chat: model.supportsText,
-        tools: model.supportsTools,
-        vision: model.supportsVision,
-        imageGeneration: model.supportsImageGeneration,
-        imageEditing: model.supportsImageEditing,
-    };
 }
 
 export interface AiProviderServiceDeps {
@@ -111,6 +109,7 @@ export class AiProviderService {
     readonly #now: () => number;
     readonly #encryptionKey?: string;
     readonly #fetchFn: typeof fetch;
+    readonly #setups = new ProviderSetups();
 
     constructor(deps: AiProviderServiceDeps) {
         this.#store = deps.store;
@@ -153,9 +152,12 @@ export class AiProviderService {
             scope: r.scope as ProviderScope,
             name: r.name,
             baseUrl: r.baseUrl,
-            apiKeyMasked,
+            apiKeyMasked: r.authMode === "none" ? "" : apiKeyMasked,
+            protocol: r.protocol, authMode: r.authMode,
             discoveryMode: (r.discoveryMode as DiscoveryMode) ?? "auto",
             enabled: r.enabled,
+            ...(r.manualOnly && { manualOnly: true }),
+            ...(r.scope === "system" && r.sharedUsagePending && needsSharedApproval() && { sharedUsagePending: true }),
             createdAt: r.createdAt,
             updatedAt: r.updatedAt,
         };
@@ -170,12 +172,20 @@ export class AiProviderService {
         const metadata = validateModelMetadata(rawMeta);
         const caps = populateModelDtoCapabilitiesFromMetadata(
             metadata,
-            r.modelId,
+            r.modelId, provider.protocol === "openai-compatible" ? undefined : { type: "unsupported" },
         );
         const overrides = metadata.capabilities?.overrides;
+        const webMode = resolveNativeWebSearchModeFromMetadata(metadata);
         return attachCapabilities(
             {
                 providerName: provider.name,
+                protocol: provider.protocol, fields: effectiveFields(metadata), alias: metadata.alias,
+                chatSuggestion: chatSuggestion(r.modelId, provider.protocol, metadata, r.supportsStreaming),
+                deprecated: metadata.deprecated, manual: metadata.catalogSource === "manual", missing: !!metadata.withdrawn,
+                suggestedImageGeneration: overrides?.imageGeneration === undefined &&
+                    metadata.capabilities?.discovered?.imageGeneration === undefined &&
+                    (metadata.suggestedImageGeneration === true ||
+                        (!metadata.catalogSource && suggestsImageGeneration(r.modelId))),
                 supportsImageGeneration:
                     overrides?.imageGeneration ??
                     metadata.capabilities?.discovered?.imageGeneration ??
@@ -184,7 +194,7 @@ export class AiProviderService {
                     overrides?.imageEditing ??
                     metadata.capabilities?.discovered?.imageEditing ??
                     false,
-                imageProtocol: overrides?.imageProtocol ?? "openai",
+                imageProtocol: overrides?.imageProtocol ?? metadata.capabilities?.discovered?.imageProtocol ?? (provider.protocol === "gemini" ? "gemini" : "openai"),
                 id: r.id,
                 providerId: r.providerId,
                 modelId: r.modelId,
@@ -210,8 +220,8 @@ export class AiProviderService {
                         : caps.defaultReasoningEffort,
                 reasoningCapabilitySource: caps.reasoningCapabilitySource,
                 isReasoningStrict: caps.isReasoningStrict,
-                nativeWebSearchMode:
-                    resolveNativeWebSearchModeFromMetadata(metadata),
+                nativeWebSearchMode: provider.protocol === "openai-compatible" ||
+                    (provider.protocol === "gemini" && webMode === "gemini_native") ? webMode : "disabled",
                 metadataJson: sanitizePublicMetadataObject(rawMeta),
                 updatedAt: r.updatedAt,
             },
@@ -266,7 +276,7 @@ export class AiProviderService {
         return current;
     }
 
-    // Auto detection may disappear from /models while /user/models is still authoritative.
+    // Pin only a successful supplement to this endpoint. Legacy union catalogs did not record provenance.
     async #catalogMode(provider: ProviderRow): Promise<DiscoveryMode> {
         const mode = (provider.discoveryMode as DiscoveryMode) ?? "auto";
         if (mode !== "auto") return mode;
@@ -275,7 +285,10 @@ export class AiProviderService {
             .from(aiModels)
             .where(and(
                 eq(aiModels.providerId, provider.id),
-                sql`CASE WHEN json_valid(${aiModels.metadataJson}) THEN json_extract(${aiModels.metadataJson}, '$.discoveryMode') END = 'cliproxyapi'`,
+                sql`CASE WHEN json_valid(${aiModels.metadataJson}) THEN
+                    json_extract(${aiModels.metadataJson}, '$.discoveryMode') = 'cliproxyapi'
+                    AND json_extract(${aiModels.metadataJson}, '$.catalogSource') <> 'manual'
+                    AND json_extract(${aiModels.metadataJson}, '$.withdrawn') IS NULL END`,
             ))
             .limit(1)
             .all());
@@ -286,22 +299,31 @@ export class AiProviderService {
         baseUrl: string,
         apiKey: string,
         discoveryMode: DiscoveryMode,
+        connection: { protocol: ProviderProtocol; authMode: AuthMode },
         previous?: ProviderRow,
     ): Promise<ProviderCatalog> {
         let discovered: ProviderCatalog;
         try {
             if (previous && discoveryMode === "auto" &&
                 (previous.discoveryMode ?? "auto") === "auto" &&
-                normalizeModelsEndpoint(baseUrl) === normalizeModelsEndpoint(previous.baseUrl))
+                baseUrl === previous.baseUrl)
                 discoveryMode = await this.#catalogMode(previous);
-            discovered = await discoverProviderCatalog(baseUrl, apiKey, {
+            // This is already the dispatch root. Pass the complete directory URL
+            // so a tenant segment named "models" isn't consumed as a suffix.
+            const directory = connection.protocol === "ollama" ? baseUrl : `${baseUrl}/models`;
+            discovered = await discoverProviderCatalog(directory, apiKey, {
                 fetchFn: this.#fetchFn,
-                discoveryMode,
+                discoveryMode, protocol: connection.protocol, authMode: connection.authMode,
             });
         } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
             throw new AiServiceError(`未能获取可用模型：${msg}`, 400);
         }
+        if (apiKey && discovered.models.some((model) => model.id === apiKey || model.displayName === apiKey ||
+            (apiKey.length >= 8 && (model.id.includes(apiKey) || model.displayName.includes(apiKey)))))
+            throw new AiServiceError("目录含敏感信息，请检查服务商返回的模型数据", 400);
+        if (discovered.models.length > 4096 || discovered.models.some((m) => m.id.length > 256 || m.displayName.length > 512))
+            throw new AiServiceError("模型目录超出限制，请按 ID 手动添加", 400);
         if (discovered.models.length === 0) {
             throw new AiServiceError("服务商未返回可用模型，请检查配置", 400);
         }
@@ -360,104 +382,146 @@ export class AiProviderService {
     async #syncDiscoveredModels(
         db: ProviderDb,
         provider: ProviderRow,
-        { models: discovered, complete, extended }: ProviderCatalog,
+        catalog: ProviderCatalog,
         now: number,
-        isCreate = false,
-    ): Promise<void> {
+        options?: { userId: string; input: ProviderSelection; defaults?: PurposeDefaults; selected?: Set<string>; rows?: ModelRow[] },
+    ) {
         const providerId = provider.id;
-        const known = isCreate
-            ? new Map<string, typeof aiModels.$inferSelect>()
-            : new Map(
-                  (
-                      await db
-                          .select()
-                          .from(aiModels)
-                          .where(eq(aiModels.providerId, providerId))
-                          .all()
-                  ).map((m) => [m.modelId, m]),
-              );
-
-        const checks = complete && known.size
-            ? await this.#modelChecks(db, Array.from(known.values(), (m) => m.id))
-            : undefined;
-        const defaultModel = isCreate
-            ? discovered.find((model) => model.supportsText && model.supportsStreaming)
-            : undefined;
-        for (const model of discovered) {
+        const rows = options?.rows ?? (options ? [] : await db.select().from(aiModels).where(eq(aiModels.providerId, providerId)).all());
+        const manual = !!options?.input.manualModels;
+        const known = new Map(rows.map(row => [manual && provider.protocol === "gemini"
+            ? geminiModelId(row.modelId) ?? row.modelId : row.modelId, row]));
+        const checks = rows.length ? await this.#modelChecks(db, rows.map(row => row.id)) : undefined;
+        const changes = options && modelChoices(options.input, catalog, provider.protocol);
+        const defaultModel = options && !options.rows && catalog.models.find(model => !model.deprecated &&
+            model.supportsStreaming && (changes?.get(model.id)?.chat ?? (model.supportsText &&
+                (model.source === "provider" || model.source === "preset"))));
+        const defaults: PurposeDefaults = {};
+        let changed = false;
+        for (const model of catalog.models) {
+            if (options?.selected && !options.selected.has(model.id)) continue;
             const existing = known.get(model.id);
+            known.delete(model.id);
             if (existing) {
-                if (!complete) continue;
-                known.delete(model.id);
-                const overrides = validateModelMetadata(
-                    parseRawMetadata(existing.metadataJson),
-                ).capabilities?.overrides;
-                const visionOverride = resolveVisionOverride(
-                    existing.metadataJson,
-                );
-                const changes = {
-                    metadataJson: mergeModelMetadata(
-                        existing.metadataJson,
-                        model.reasoningCapability,
-                        discoveredFields(model, extended),
-                    ),
-                    supportsText: overrides?.chat ?? model.supportsText,
-                    supportsVision: visionOverride ?? model.supportsVision,
-                    supportsTools: overrides?.tools ?? model.supportsTools,
-                    supportsStreaming: model.supportsStreaming,
-                    updatedAt: now,
-                };
-                await db
-                    .update(aiModels)
-                    .set(changes)
-                    .where(eq(aiModels.id, existing.id))
-                    .run();
-                const previousChecks = checks?.get(existing.id);
-                if (previousChecks)
-                    await this.#expireChecks(db, provider, { ...existing, ...changes }, previousChecks);
-                continue;
+                if (manual) throw new AiServiceError("该模型 ID 已存在，请编辑原模型", 409);
+                if (!catalog.complete || parseModelMetadata(existing.metadataJson).catalogSource === "manual") {
+                    if (changes?.has(model.id)) throw new AiServiceError("手动模型或不完整目录不能批量覆盖", 400);
+                    continue;
+                }
             }
-            await db
-                .insert(aiModels)
-                .values({
-                    id: crypto.randomUUID(),
-                    providerId,
-                    modelId: model.id,
-                    displayName: model.displayName ?? model.id,
-                    enabled: true,
-                    visibleToUsers: true,
-                    isDefault: model === defaultModel,
-                    supportsText: model.supportsText ?? true,
-                    supportsVision: model.supportsVision ?? false,
-                    supportsTools: model.supportsTools ?? false,
-                    supportsStreaming: model.supportsStreaming ?? true,
-                    metadataJson: mergeModelMetadata(
-                        null,
-                        model.reasoningCapability,
-                        discoveredFields(model, extended),
-                    ),
-                    updatedAt: now,
-                })
-                .run();
+            const patch = planModel(provider.protocol, model, catalog, now, existing, changes?.get(model.id), manual, model === defaultModel);
+            const id = existing?.id ?? crypto.randomUUID();
+            const row = { ...existing, ...patch, id, providerId, modelId: model.id, updatedAt: now } as ModelRow;
+            const previousChecks = checks?.get(id) ?? [];
+            if (patch) {
+                changed = true;
+                if (existing) {
+                    await db.update(aiModels).set({ ...patch, updatedAt: now }).where(eq(aiModels.id, id)).run();
+                    await this.#expireChecks(db, provider, row, previousChecks);
+                } else await db.insert(aiModels).values(row).run();
+            }
+            if (options?.input.generationDefault === model.id || options?.input.editingDefault === model.id) {
+                const states = this.#toModelDto(row, provider, previousChecks).capabilityStates!;
+                if (options.input.generationDefault === model.id && states.imageGeneration.effective) defaults.imageGeneration = id;
+                if (options.input.editingDefault === model.id && states.imageEditing.effective) defaults.imageEditing = id;
+            }
         }
-        if (complete && known.size) {
-            // A withdrawn upstream model cannot keep receiving requests on a replacement endpoint.
-            await db
-                .update(aiModels)
-                .set({
-                    enabled: false,
-                    visibleToUsers: false,
-                    isDefault: false,
-                    metadataJson: sql`CASE WHEN json_valid(${aiModels.metadataJson}) THEN json_remove(${aiModels.metadataJson}, '$.discoveryMode') ELSE ${aiModels.metadataJson} END`,
-                    updatedAt: now,
-                })
-                .where(
-                    inArray(
-                        aiModels.id,
-                        Array.from(known.values(), (m) => m.id),
-                    ),
-                )
-                .run();
+        if (options) {
+            for (const purpose of ["imageGeneration", "imageEditing"] as const) {
+                if (!(purpose === "imageGeneration" ? options.input.generationDefault : options.input.editingDefault)) continue;
+                const modelPk = defaults[purpose];
+                if (!modelPk) throw new AiServiceError("所选默认模型不可用于该图片用途", 400);
+                const t = aiPurposeDefaults;
+                const [current] = await db.select({ modelPk: t.modelPk }).from(t).where(and(
+                    eq(t.userId, options.userId), eq(t.spaceId, ""), eq(t.purpose, purpose),
+                )).all();
+                if (current?.modelPk === modelPk) continue;
+                if ((options.defaults && current?.modelPk !== options.defaults[purpose]) ||
+                    (current && !options.input.replaceDefaults))
+                    throw new AiServiceError("默认模型已设置或更改，请重新确认替换", 409);
+                await this.#saveDefault(db, options.userId, purpose, modelPk);
+                changed = true;
+            }
         }
+        if (catalog.complete) for (const row of known.values()) {
+            if (options?.selected && !options.selected.has(row.modelId)) continue;
+            const patch = withdrawModel(row);
+            if (!patch) continue;
+            await db.update(aiModels).set({ ...patch, updatedAt: now }).where(eq(aiModels.id, row.id)).run();
+            changed = true;
+        }
+        return changed;
+    }
+
+    async #providerState(db: ProviderDb, provider: ProviderRow) {
+        const rows = await db.select().from(aiModels).where(eq(aiModels.providerId, provider.id)).orderBy(aiModels.id).all();
+        const rates = await db.select().from(aiModelRates).where(eq(aiModelRates.providerId, provider.id)).orderBy(aiModelRates.modelId).all();
+        return { rows, rates, revision: digest([provider, rows, rates]) };
+    }
+
+    async previewExisting(userId: string, providerId: string, isAdmin = false) {
+        requireStage(userId, "models", "write");
+        const { previous, before, defaults } = await this.#store.read(async db => {
+            const previous = await this.#requireEditableProvider(db, providerId, userId, isAdmin, "无权操作系统级服务商");
+            const { revision } = await this.#providerState(db, previous);
+            return { previous, before: revision, defaults: await this.#defaults(db, userId) };
+        });
+        const key = await readProviderKey(previous, this.#encryptionKey);
+        const catalog = await this.#discoverModels(previous.baseUrl, key, await this.#catalogMode(previous), previous, previous);
+        return this.#store.read(async db => {
+            requireStage(userId, "models", "write");
+            const provider = await this.#requireUnchangedProvider(db, providerId, previous.updatedAt);
+            const { rows, rates, revision } = await this.#providerState(db, provider);
+            if (before !== revision) throw new AiServiceError("模型配置已更改，请重新识别", 409);
+            const now = this.#now();
+            const preview = this.#setups.preview(userId, provider, catalog, defaults, revision, now);
+            const native = DatabaseStore.activeConnection(db);
+            const prices = new Map<string, ManualPrice>();
+            if (rates.length) {
+                const rated = new Set(rates.map(rate => rate.modelId));
+                const actor = { id: userId, role: isAdmin ? "admin" : "user" };
+                for (const row of rows) {
+                    if (!rated.has(row.modelId)) continue;
+                    const { manual } = managePrice(native, actor, row.id, now);
+                    if (manual) prices.set(row.modelId, manual);
+                }
+            }
+            preview.models = compareCatalog(provider, rows, defaults, catalog, now, prices);
+            return preview;
+        });
+    }
+
+    async applyExisting(userId: string, providerId: string, input: ApplyProviderPreview, isAdmin = false) {
+        requireStage(userId, "models", "write");
+        const provider = await this.#store.read(db => this.#requireEditableProvider(db, providerId, userId, isAdmin, "无权操作系统级服务商"));
+        return this.#setups.apply(userId, provider, input, this.#now(), snapshot => this.#writeConfiguration(async db => {
+            requireStage(userId, "models", "write");
+            const current = await this.#requireUnchangedProvider(db, providerId, provider.updatedAt);
+            const state = await this.#providerState(db, current);
+            if (!snapshot || snapshot.revision !== state.revision) throw new AiServiceError("模型配置已更改，请重新识别", 409);
+            const selected = selectedModels(input, state.rows, snapshot.catalog);
+            const changed = await this.#syncDiscoveredModels(db, current, snapshot.catalog, this.#now(), {
+                userId, input, rows: state.rows, selected, defaults: snapshot.defaults,
+            });
+            if (changed) await this.#audit(db, userId, "ai.provider.refresh", providerId);
+            return this.#toProviderDto(current);
+        }));
+    }
+
+    async addManualModels(userId: string, providerId: string, input: { manualModels: ModelChoice[]; requestKey?: string }, isAdmin = false) {
+        requireStage(userId, "models", "write");
+        const provider = await this.#store.read(db => this.#requireEditableProvider(db, providerId, userId, isAdmin, "无权操作系统级服务商"));
+        input = normalizeManualSelection(input, provider.protocol);
+        const catalog = manualCatalog(input.manualModels);
+        return this.#setups.apply(userId, provider, { ...input, requestKey: input.requestKey ?? crypto.randomUUID() }, this.#now(), () =>
+            this.#writeConfiguration(async db => {
+                requireStage(userId, "models", "write");
+                const current = await this.#requireUnchangedProvider(db, providerId, provider.updatedAt);
+                const rows = await db.select().from(aiModels).where(eq(aiModels.providerId, providerId)).all();
+                await this.#syncDiscoveredModels(db, current, catalog, this.#now(), { userId, input, rows });
+                await this.#audit(db, userId, "ai.model.update", providerId);
+                return this.#toProviderDto(current);
+            }));
     }
 
     async loadUserAiDefaults(
@@ -505,58 +569,54 @@ export class AiProviderService {
         });
     }
 
+    async #connectionRevision(db: ProviderDb, userId: string, scope: ProviderScope, baseUrl: string) {
+        const t = aiProviders;
+        const connections = await db.select({ id: t.id, updatedAt: t.updatedAt }).from(t).where(and(
+            eq(t.baseUrl, baseUrl), eq(t.scope, scope), scope === "user" ? eq(t.ownerUserId, userId) : undefined,
+        )).orderBy(t.id).all();
+        return digest(connections);
+    }
+
+    async previewProvider(userId: string, input: CreateProviderInput, isAdmin = false) {
+        const connection = providerConnection(input, isAdmin);
+        const { defaults, revision } = await this.#store.read(async db => ({
+            defaults: await this.#defaults(db, userId),
+            revision: await this.#connectionRevision(db, userId, connection.scope, connection.baseUrl),
+        }));
+        const catalog = await this.#discoverModels(connection.baseUrl, connection.apiKey, connection.discoveryMode, connection);
+        return this.#setups.preview(userId, connection, catalog, defaults, revision, this.#now());
+    }
+
     async createProvider(
         userId: string,
         input: CreateProviderInput,
         isAdmin = false,
     ): Promise<AiProviderDto> {
-        const scope: ProviderScope =
-            input.scope ?? (isAdmin ? "system" : "user");
-        if (scope === "system" && !isAdmin) {
-            throw new AiServiceError("只有管理员可以创建系统级 AI 服务商", 403);
-        }
-
-        const trimmedApiKey = input.apiKey?.trim();
-        if (!trimmedApiKey) {
-            throw new AiServiceError("API Key 不能为空", 400);
-        }
-
-        const discoveryMode: DiscoveryMode = input.discoveryMode ?? "auto";
-        const discovered = await this.#discoverModels(
-            input.baseUrl,
-            trimmedApiKey,
-            discoveryMode,
-        );
-
-        const encrypted = await encryptApiKey(
-            trimmedApiKey,
-            this.#encryptionKey,
-        );
-        const now = this.#now();
-        const providerRow: typeof aiProviders.$inferSelect = {
-            id: crypto.randomUUID(),
-            ownerUserId: scope === "system" ? null : userId,
-            scope,
-            name: input.name.trim(),
-            baseUrl: input.baseUrl.trim(),
-            encryptedApiKey: encrypted,
-            discoveryMode,
-            enabled: input.enabled ?? true,
-            createdAt: now,
-            updatedAt: now,
-        };
-
-        return await this.#writeConfiguration(async (db) => {
-            await db.insert(aiProviders).values(providerRow).run();
-            await this.#syncDiscoveredModels(
-                db,
-                providerRow,
-                discovered,
-                now,
-                true,
-            );
-            await this.#audit(db, userId, "ai.provider.create", providerRow.id);
-            return this.#toProviderDto(providerRow, maskApiKey(trimmedApiKey));
+        const connection = providerConnection(input, isAdmin);
+        input = normalizeManualSelection(input, connection.protocol);
+        const { apiKey, ...fields } = connection;
+        const customized = input.changes || input.manualModels || input.generationDefault || input.editingDefault;
+        if (customized) requireStage(userId, "models", "write");
+        return this.#setups.apply(userId, connection, input, this.#now(), async (snapshot) => {
+            const catalog = input.manualModels ? manualCatalog(input.manualModels) :
+                snapshot?.catalog ?? await this.#discoverModels(fields.baseUrl, apiKey, fields.discoveryMode, fields);
+            const encryptedApiKey = fields.authMode === "none" ? "" : await encryptApiKey(apiKey, this.#encryptionKey);
+            const now = this.#now();
+            const row: ProviderRow = {
+                ...fields, encryptedApiKey, id: crypto.randomUUID(),
+                ownerUserId: fields.scope === "system" ? null : userId,
+                manualOnly: !!input.manualModels, sharedUsagePending: false,
+                createdAt: now, updatedAt: now,
+            };
+            return this.#writeConfiguration(async (db) => {
+                if (customized) requireStage(userId, "models", "write");
+                if (snapshot && snapshot.revision !== await this.#connectionRevision(db, userId, row.scope as ProviderScope, row.baseUrl))
+                    throw new AiServiceError("服务商列表已更改，请重新获取模型后确认", 409);
+                await db.insert(aiProviders).values(row).run();
+                await this.#syncDiscoveredModels(db, row, catalog, now, { userId, input, defaults: snapshot?.defaults });
+                await this.#audit(db, userId, "ai.provider.create", row.id);
+                return this.#toProviderDto(row, maskApiKey(apiKey));
+            });
         });
     }
 
@@ -575,59 +635,45 @@ export class AiProviderService {
                 "无权修改系统级服务商",
             ),
         );
+        if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== existing.updatedAt)
+            throw new AiServiceError("服务商已被其他操作修改，请刷新后重新确认", 409);
         const nextScope: ProviderScope =
             input.scope ?? (existing.scope as ProviderScope);
         if (nextScope !== existing.scope && !isAdmin) {
             throw new AiServiceError("只有管理员可以修改服务商范围", 403);
         }
-        const baseUrl = input.baseUrl?.trim() ?? existing.baseUrl;
+        const address = input.baseUrl !== undefined ? normalizeBaseUrl(input.baseUrl) : existing.baseUrl;
+        const protocol = input.protocol === undefined ? existing.protocol : resolveProviderProtocol(address, input.protocol);
+        const baseUrl = input.baseUrl !== undefined && address !== existing.baseUrl
+            ? providerApiRoot(address, protocol) : existing.baseUrl;
+        const changedEndpoint = baseUrl !== existing.baseUrl;
+        const authMode = input.authMode ?? existing.authMode;
+        const changedTransport = changedEndpoint || protocol !== existing.protocol || authMode !== existing.authMode;
+        if (changedTransport && authMode === "key" && !input.apiKey?.trim())
+            throw new AiServiceError("服务地址或认证协议已变更，请重新填写 API Key", 400);
+        if (authMode === "none") validateAuth(baseUrl, protocol, authMode, input.apiKey?.trim() ?? "");
+        if (input.approveSharedUsage) {
+            requireStage(userId, "models", "write");
+            if (!isAdmin || existing.scope !== "system" || nextScope !== "system")
+                throw new AiServiceError("仅管理员可以确认系统共享用途", 403);
+            if (input.expectedUpdatedAt !== existing.updatedAt || !existing.sharedUsagePending)
+                throw new AiServiceError("共享配置已更改，请刷新后重新确认", 409);
+        }
         const discoveryMode =
             input.discoveryMode ??
             (existing.discoveryMode as DiscoveryMode) ??
             "auto";
-        let encryptedApiKey = existing.encryptedApiKey;
+        let encryptedApiKey = authMode === "none" ? "" : existing.encryptedApiKey;
         let discovered: ProviderCatalog | undefined;
-        if (
-            input.enabled === true &&
-            !existing.enabled &&
-            input.apiKey === undefined
-        ) {
-            const existingKey = (
-                await decryptApiKey(
-                    existing.encryptedApiKey,
-                    this.#encryptionKey,
-                )
-            ).trim();
-            if (!existingKey) {
-                throw new AiServiceError(
-                    "请先在编辑中配置 API Key 后再启用服务商",
-                    400,
-                );
-            }
-        }
-        if (
-            input.apiKey !== undefined ||
-            input.baseUrl !== undefined ||
-            input.discoveryMode !== undefined
-        ) {
-            const effectiveKey =
-                input.apiKey?.trim() ||
-                (await decryptApiKey(
-                    existing.encryptedApiKey,
-                    this.#encryptionKey,
-                ));
-            discovered = await this.#discoverModels(
-                baseUrl,
-                effectiveKey,
-                discoveryMode,
-                existing,
-            );
-            if (input.apiKey !== undefined) {
-                encryptedApiKey = await encryptApiKey(
-                    effectiveKey,
-                    this.#encryptionKey,
-                );
-            }
+        const reconnect = input.apiKey !== undefined || changedTransport || discoveryMode !== existing.discoveryMode;
+        if (reconnect || (input.enabled === true && !existing.enabled)) {
+            const effectiveKey = authMode === "none" ? "" : input.apiKey?.trim() ??
+                await readProviderKey(existing, this.#encryptionKey);
+            validateAuth(baseUrl, protocol, authMode, effectiveKey);
+            if (reconnect && !existing.manualOnly)
+                discovered = await this.#discoverModels(baseUrl, effectiveKey, discoveryMode, { protocol, authMode }, existing);
+            if (authMode === "key" && input.apiKey !== undefined)
+                encryptedApiKey = await encryptApiKey(effectiveKey, this.#encryptionKey);
         }
         return await this.#writeConfiguration(async (db) => {
             const current = await this.#requireUnchangedProvider(
@@ -635,11 +681,11 @@ export class AiProviderService {
                 providerId,
                 existing.updatedAt,
             );
+            if (input.approveSharedUsage) requireStage(userId, "models", "write");
+            const sharedUsagePending = nextScope === "system" && current.sharedUsagePending && !input.approveSharedUsage;
             const now = Math.max(this.#now(), current.updatedAt + 1);
             if (
-                baseUrl !== current.baseUrl ||
-                encryptedApiKey !== current.encryptedApiKey ||
-                discoveryMode !== current.discoveryMode
+                changedTransport || encryptedApiKey !== current.encryptedApiKey || nextScope !== current.scope
             ) {
                 await db
                     .update(aiCapabilityChecks)
@@ -656,19 +702,15 @@ export class AiProviderService {
                     .run();
             }
             if (discovered) {
-                if (
-                    !discovered.complete &&
-                    (baseUrl !== current.baseUrl ||
-                        encryptedApiKey !== current.encryptedApiKey ||
-                        discoveryMode !== current.discoveryMode)
-                )
-                    throw new AiServiceError(
-                        "扩展目录暂不可用，请稍后重试更换服务商配置",
-                        503,
-                    );
+                if (!discovered.complete)
+                    throw new AiServiceError("主目录不完整，请稍后重试更换服务商配置", 503);
+                // A supplemental outage must not prevent rotating the key for the same endpoint.
+                if (discovered.extendedComplete === false &&
+                    (changedTransport || discoveryMode !== current.discoveryMode))
+                    throw new AiServiceError("扩展目录暂不可用，请稍后重试或关闭扩展", 503);
                 await this.#syncDiscoveredModels(
                     db,
-                    current,
+                    { ...current, baseUrl, encryptedApiKey, protocol, authMode },
                     discovered,
                     now,
                 );
@@ -686,10 +728,11 @@ export class AiProviderService {
                 .update(aiProviders)
                 .set({
                     name,
-                    baseUrl,
+                    baseUrl, protocol, authMode,
                     encryptedApiKey,
                     scope: nextScope,
                     ownerUserId: nextOwnerUserId,
+                    sharedUsagePending,
                     discoveryMode,
                     enabled,
                     updatedAt: now,
@@ -719,9 +762,10 @@ export class AiProviderService {
             return this.#toProviderDto({
                 ...current,
                 name,
-                baseUrl,
+                baseUrl, protocol, authMode,
                 scope: nextScope,
                 ownerUserId: nextOwnerUserId,
+                sharedUsagePending,
                 discoveryMode,
                 enabled,
                 updatedAt: now,
@@ -764,18 +808,10 @@ export class AiProviderService {
                 "无权操作系统级服务商",
             ),
         );
-        const apiKey = await decryptApiKey(
-            existing.encryptedApiKey,
-            this.#encryptionKey,
-        );
-        const discovered = await discoverProviderCatalog(
-            existing.baseUrl,
-            apiKey,
-            {
-                fetchFn: this.#fetchFn,
-                discoveryMode: await this.#catalogMode(existing),
-            },
-        );
+        if (existing.manualOnly) return this.listModels(userId, providerId, isAdmin);
+        const before = await this.#store.read(async db => (await this.#providerState(db, existing)).revision);
+        const apiKey = await readProviderKey(existing, this.#encryptionKey);
+        const discovered = await this.#discoverModels(existing.baseUrl, apiKey, await this.#catalogMode(existing), existing, existing);
         await this.#writeConfiguration(async (db) => {
             const current = await this.#requireUnchangedProvider(
                 db,
@@ -783,7 +819,9 @@ export class AiProviderService {
                 existing.updatedAt,
             );
             const now = Math.max(this.#now(), current.updatedAt + 1);
-            await this.#syncDiscoveredModels(db, current, discovered, now);
+            const state = await this.#providerState(db, current);
+            if (before !== state.revision) throw new AiServiceError("模型配置已更改，请重新刷新", 409);
+            if (!await this.#syncDiscoveredModels(db, current, discovered, now, { userId, input: {}, rows: state.rows })) return;
             await db.update(aiProviders)
                 .set({ updatedAt: now })
                 .where(eq(aiProviders.id, providerId))
@@ -865,7 +903,7 @@ export class AiProviderService {
     }
 
     // Older rows only recorded the effective column, not the provider's value.
-    async #resetMetadata(userId: string, modelPk: string, isAdmin: boolean) {
+    async #resetMetadata(userId: string, modelPk: string, isAdmin: boolean, field: NonNullable<UpdateModelInput["reset"]>) {
         const { model, provider } = await this.getEditableModelWithProvider(
             userId, modelPk, isAdmin,
         );
@@ -874,24 +912,29 @@ export class AiProviderService {
         const missing = (["chat", "tools", "vision"] as const).some(
             (key) => caps?.discovered?.[key] === undefined,
         );
-        if (caps) delete caps.overrides;
+        if (caps?.overrides) {
+            if (field === "all") delete caps.overrides;
+            else {
+                delete caps.overrides[field];
+                if (field === "reasoning") delete caps.overrides.transport;
+            }
+        }
         let metadataJson = JSON.stringify(meta);
         let supportsStreaming = model.supportsStreaming;
-        if (missing) {
+        if (missing && meta.catalogSource !== "manual" && !provider.manualOnly &&
+            (field === "all" || field === "tools" || field === "vision" || field === "chat")) {
             const catalog = await this.#discoverModels(
                 provider.baseUrl,
-                await decryptApiKey(provider.encryptedApiKey, this.#encryptionKey),
-                await this.#catalogMode(provider),
+                await readProviderKey(provider, this.#encryptionKey),
+                await this.#catalogMode(provider), provider, provider,
             );
             const current = catalog.models.find((item) => item.id === model.modelId);
-            if (!catalog.complete || !current)
+            if (!catalog.complete || catalog.extendedComplete === false || !current)
                 throw new AiServiceError("未能获取完整模型配置，请稍后重试", 503);
             supportsStreaming = current.supportsStreaming;
-            metadataJson = mergeModelMetadata(
-                metadataJson, current.reasoningCapability, discoveredFields(current, catalog.extended),
-            );
+            metadataJson = JSON.stringify(catalogMetadata(current, meta, !!catalog.extended, this.#now()));
         }
-        return { metadataJson, supportsStreaming, configuration: configurationId(provider, model) };
+        return { metadataJson, supportsStreaming, configuration: digest([provider, model]) };
     }
 
     async updateModel(
@@ -900,14 +943,15 @@ export class AiProviderService {
         input: UpdateModelInput,
         isAdmin = false,
     ): Promise<AiModelDto> {
-        if (input.resetCapabilities || input.supportsText !== undefined ||
+        const editsCapabilities = input.resetCapabilities || input.reset || input.convertToManual || input.alias !== undefined || input.isDefault !== undefined || input.supportsText !== undefined ||
             input.supportsTools !== undefined || input.supportsVision !== undefined ||
             input.supportsImageGeneration !== undefined || input.supportsImageEditing !== undefined ||
             input.imageProtocol !== undefined || input.reasoningOverride !== undefined ||
-            input.nativeWebSearchMode !== undefined || input.metadataJson !== undefined)
-            requireStage(userId, "models", "write");
-        const reset = input.resetCapabilities
-            ? await this.#resetMetadata(userId, modelPk, isAdmin)
+            input.nativeWebSearchMode !== undefined || input.metadataJson !== undefined;
+        if (editsCapabilities) requireStage(userId, "models", "write");
+        const resetField = input.reset ?? (input.resetCapabilities ? "all" : undefined);
+        const reset = resetField
+            ? await this.#resetMetadata(userId, modelPk, isAdmin, resetField)
             : undefined;
         return await this.#writeConfiguration(async (db) => {
             const [model] = await db
@@ -946,22 +990,34 @@ export class AiProviderService {
             );
 
             const now = this.#now();
-            if (reset && configurationId(provider, model) !== reset.configuration)
+            if (editsCapabilities) requireStage(userId, "models", "write");
+            if (reset && digest([provider, model]) !== reset.configuration)
                 throw new AiServiceError("模型配置已变更，请重新确认", 409);
             let updatedMetadata = reset?.metadataJson ?? model.metadataJson;
-            const found = reset
-                ? validateModelMetadata(parseRawMetadata(updatedMetadata)).capabilities?.discovered
-                : undefined;
-            const supportsText = input.supportsText ?? found?.chat ?? model.supportsText;
-            const supportsTools = input.supportsTools ?? found?.tools ?? model.supportsTools;
-            const supportsVision = input.supportsVision ?? found?.vision ?? model.supportsVision;
-            const nextEnabled = input.enabled ?? model.enabled;
+            const initial = parseModelMetadata(updatedMetadata);
+            const withdrawn = initial.withdrawn;
+            if (input.nativeWebSearchMode && input.nativeWebSearchMode !== "disabled" && provider.protocol !== "openai-compatible" &&
+                !(provider.protocol === "gemini" && input.nativeWebSearchMode === "gemini_native"))
+                throw new AiServiceError("当前连接协议不支持所选联网方式", 400);
+            if (input.reasoningOverride?.enabled && provider.protocol !== "openai-compatible")
+                throw new AiServiceError("当前连接协议不支持手动推理档位", 400);
+            if (withdrawn && !input.convertToManual && (input.enabled || input.visibleToUsers || input.isDefault))
+                throw new AiServiceError("模型已不在目录中，请先转为手动模型", 400);
+            validateChoice(provider.protocol, {
+                imageGeneration: input.supportsImageGeneration, imageEditing: input.supportsImageEditing, imageProtocol: input.imageProtocol,
+            });
+            const found = reset ? initial.capabilities?.discovered : undefined;
+            const retained = initial.capabilities?.overrides;
+            const supportsText = input.supportsText ?? retained?.chat ?? found?.chat ?? model.supportsText;
+            const supportsTools = input.supportsTools ?? retained?.tools ?? found?.tools ?? model.supportsTools;
+            const supportsVision = input.supportsVision ?? retained?.vision ?? found?.vision ?? model.supportsVision;
+            const nextEnabled = input.enabled ?? (input.convertToManual && withdrawn ? withdrawn.enabled : model.enabled);
             const nextVisibleToUsers =
                 input.visibleToUsers !== undefined
                     ? input.visibleToUsers
                     : provider.scope === "user" && input.enabled !== undefined
                       ? nextEnabled
-                      : model.visibleToUsers;
+                      : input.convertToManual && withdrawn ? withdrawn.visibleToUsers : model.visibleToUsers;
             const supportsStreaming = reset?.supportsStreaming ?? model.supportsStreaming;
             const isUsable =
                 nextEnabled &&
@@ -1033,6 +1089,22 @@ export class AiProviderService {
                     overrides.imageProtocol = input.imageProtocol;
                 updatedMetadata = JSON.stringify(meta);
             }
+            let displayName = input.displayName ?? model.displayName;
+            if (updatedMetadata !== null || input.convertToManual || input.alias !== undefined || input.displayName !== undefined) {
+                const meta = parseModelMetadata(updatedMetadata);
+                if (input.convertToManual) {
+                    meta.catalogSource = "manual";
+                    delete meta.withdrawn;
+                    delete meta.catalogPrice;
+                }
+                if (input.alias !== undefined || input.displayName !== undefined) {
+                    meta.originalName ??= model.displayName;
+                    meta.alias = input.alias === null ? undefined : input.alias ?? input.displayName;
+                    displayName = meta.alias ?? meta.originalName;
+                }
+                stampOverrides(meta, now);
+                updatedMetadata = JSON.stringify(meta);
+            }
             await db
                 .update(aiModels)
                 .set({
@@ -1040,7 +1112,7 @@ export class AiProviderService {
                     supportsTools,
                     supportsVision,
                     supportsStreaming,
-                    displayName: input.displayName ?? model.displayName,
+                    displayName,
                     enabled: nextEnabled,
                     visibleToUsers: nextVisibleToUsers,
                     isDefault: nextIsDefault,
@@ -1167,12 +1239,22 @@ export class AiProviderService {
         return { models, defaults };
     }
 
+    async #saveDefault(db: ProviderDb, userId: string, purpose: ModelPurpose, modelPk: string, spaceId = "") {
+        const t = aiPurposeDefaults;
+        requireStage(userId, "models", "write");
+        if (spaceId) requireStage(userId, "spaces", "write");
+        await db.insert(t).values({ userId, spaceId, purpose, modelPk })
+            .onConflictDoUpdate({ target: [t.userId, t.spaceId, t.purpose], set: { modelPk } }).run();
+    }
+
     async setPurposeDefault(
         userId: string,
         purpose: ModelPurpose,
         modelPk: string | null,
         spaceId?: string,
     ) {
+        requireStage(userId, "models", "write");
+        if (spaceId) requireStage(userId, "spaces", "write");
         await this.#store.run(async (db) => {
             if (spaceId) await requireSpace(db, userId, spaceId);
             const t = aiPurposeDefaults;
@@ -1189,19 +1271,7 @@ export class AiProviderService {
                     .run();
             } else {
                 await this.#select(db, userId, purpose, { modelPk });
-                await db
-                    .insert(t)
-                    .values({
-                        userId,
-                        spaceId: spaceId ?? "",
-                        purpose,
-                        modelPk,
-                    })
-                    .onConflictDoUpdate({
-                        target: [t.userId, t.spaceId, t.purpose],
-                        set: { modelPk },
-                    })
-                    .run();
+                await this.#saveDefault(db, userId, purpose, modelPk, spaceId);
             }
         });
         if (spaceId) publishAiChange(userId, "space", spaceId);
@@ -1233,7 +1303,7 @@ export class AiProviderService {
                     ? preferredChatModel(options.preferred ?? required, space, await this.#defaults(db, userId))
                     : (space?.[purpose] ?? (await this.#defaults(db, userId))[purpose])
                 : undefined);
-        if (!modelId && !providerId && !modelPk && purpose !== "chat")
+        if (!modelId && !modelPk && purpose !== "chat")
             throw new AiServiceError("请先为此用途选择模型", 400);
         let candidates = await db
             .select({ provider: aiProviders, model: aiModels })
@@ -1281,6 +1351,9 @@ export class AiProviderService {
         if (checksByModel) {
             candidates = candidates.filter(({ model, provider }) => {
                 const checks = checksByModel.get(model.id);
+                const metadata = parseModelMetadata(model.metadataJson);
+                if (!model.isDefault && (metadata.deprecated || (metadata.capabilities?.overrides?.chat !== true &&
+                    metadata.fields && !["provider", "home", "preset"].includes(metadata.fields.chat?.source)))) return false;
                 return !checks || this.#toModelDto(model, provider, checks).capabilityStates!.chat.effective;
             });
         }
@@ -1310,13 +1383,13 @@ export class AiProviderService {
             .all();
         const dto = this.#toModelDto(model, provider, checks);
         const keys = [purpose, ...required];
-        if (!options.probe && requiresChat(purpose) && !keys.includes("chat"))
+        if (requiresChat(purpose) && !keys.includes("chat"))
             keys.push("chat");
         for (const key of keys) {
             const state = dto.capabilityStates![key];
             if (
                 !state.effective &&
-                !(options.probe && state.declared && state.status === "failed")
+                !(options.probe && key === purpose && state.declared && state.status === "failed")
             )
                 throw new AiServiceError(
                     state.reason ?? "所选模型不支持本次用途，请重新选择",

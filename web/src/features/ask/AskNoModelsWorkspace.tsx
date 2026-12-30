@@ -7,6 +7,7 @@ import { AskHeaderNavControls } from "./ConversationHeader.tsx";
 
 export function AskNoModelsWorkspace({
     children,
+    imageOnly = false,
     isAdmin,
     desktopSidebarCollapsed,
     hideDesktopSidebarToggle = false,
@@ -18,6 +19,7 @@ export function AskNoModelsWorkspace({
     mergeIntoTitlebar = false,
 }: {
     children?: React.ReactNode;
+    imageOnly?: boolean;
     isAdmin: boolean;
     desktopSidebarCollapsed: boolean;
     hideDesktopSidebarToggle?: boolean;
@@ -29,6 +31,11 @@ export function AskNoModelsWorkspace({
     mergeIntoTitlebar?: boolean;
 }) {
     const merged = Boolean(mergeIntoTitlebar && windowToolbar);
+    const settings = (
+        <Button variant={imageOnly ? "ghost" : "default"} render={<Link to={routes.settings("ai")} />}>
+            {imageOnly ? "配置对话模型" : "前往 AI 设置"}
+        </Button>
+    );
     const header = (
         <header
             className={
@@ -57,22 +64,15 @@ export function AskNoModelsWorkspace({
             <div className="ask-workspace__empty flex min-h-0 flex-1 flex-col items-center justify-center">
                 <EmptyState
                     illustration="empty-ask"
-                    title="暂无可用对话模型"
+                    title={imageOnly ? "图片工作台" : "暂无可用对话模型"}
                     description={
-                        isAdmin
+                        imageOnly ? "使用图片模型，无需先配置文字对话。" : isAdmin
                             ? "请添加服务商或启用模型。"
                             : "请添加服务商，或联系管理员。"
                     }
-                    action={
-                        <Button
-                            variant="default"
-                            render={<Link to={routes.settings("ai")} />}
-                        >
-                            前往 AI 设置
-                        </Button>
-                    }
+                    action={imageOnly ? children : settings}
                 />
-                {children}
+                {imageOnly ? settings : children}
             </div>
         </div>
     );

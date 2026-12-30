@@ -36,6 +36,7 @@ export interface SearcherThreadProps extends SearcherComposerProps {
     viewport?: React.RefObject<HTMLDivElement | null>;
     onJumpToLatest?: () => void;
     modelsLoaded?: boolean;
+    imageOnlyActions?: React.ReactNode;
 }
 
 function ConnectingIndicator({ empty = false }: { empty?: boolean }) {
@@ -76,6 +77,7 @@ export function SearcherThread({
     terminalMessageStatus,
     viewport,
     modelsLoaded = true,
+    imageOnlyActions,
     ...composerProps
 }: SearcherThreadProps) {
     const { Link, inWindow } = usePageHost();
@@ -303,7 +305,7 @@ export function SearcherThread({
     const emptyComposer = (
         <SearcherComposer {...composerProps} layoutMode="full" />
     );
-    const dockComposer = (
+    const dockComposer = imageOnlyActions ?? (
         <SearcherComposer {...composerProps} layoutMode="adaptive" />
     );
 
@@ -331,12 +333,12 @@ export function SearcherThread({
                                 size="sm"
                                 className="ask-empty-hero__illustration"
                             />
-                            {modelsLoaded && !hasModels && (
+                            {modelsLoaded && !hasModels && !imageOnlyActions && (
                                 <h2 className="ask-empty-hero__title m-0 font-serif text-[length:var(--font-page-title-size)] leading-[var(--font-page-title-line-height)] font-semibold tracking-[-0.025em]">
                                     请先配置模型
                                 </h2>
                             )}
-                            {modelsLoaded && !hasModels && (
+                            {modelsLoaded && !hasModels && !imageOnlyActions && (
                                 <Button
                                     variant="default"
                                     className="ask-empty-hero__cta mt-1"
@@ -347,6 +349,7 @@ export function SearcherThread({
                             )}
                         </div>
 
+                        {imageOnlyActions}
                         {hasModels && (
                             <div className="ask-empty-composer-wrap w-full">
                                 {isAwaitingMeta && (

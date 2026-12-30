@@ -9,6 +9,7 @@ import { AuditService } from "../audit/service.ts";
 import { withAdmin } from "../auth/middleware.ts";
 import type { SystemSettingsDto } from "./types.ts";
 import { users } from "../../db/schema.ts";
+import { aiRestoreBlock, releaseAiRestore } from "../../db/ai-restore.ts";
 import { eq } from "drizzle-orm";
 import { THEME_IDS } from "../../shared/contracts.ts";
 
@@ -218,6 +219,21 @@ export function registerSystemRoutes(
                     headers: c.res.headers,
                 });
             }),
+    );
+
+    routes.get("/api/admin/system/ai-recovery", (c) =>
+        withAdmin(c, async () => c.success({ block: await deps.store.nativeTransaction(aiRestoreBlock) })));
+    routes.post("/api/admin/system/ai-recovery",
+        validator(jsonFields({ revision: v.string(), verified: v.literal(true) })),
+        (c, data) => withAdmin(c, async () => {
+            const actor = c.get("user").id;
+            const released = await deps.store.nativeTransaction(db =>
+                releaseAiRestore(db, data.revision, actor, deps.now?.() ?? Date.now()));
+            if (!released) return failResponse(c, 409, "恢复状态或管理员权限已变更，请刷新页面重新核实");
+            await audit.log({ actorUserId: actor, action: "admin.system.settings_update",
+                targetType: "system", targetId: "ai-recovery", metadata: { verified: true } });
+            return c.success({ released });
+        }),
     );
 
     // 7. POST /api/admin/backup/validate (Pre-check ZIP backup before restore)

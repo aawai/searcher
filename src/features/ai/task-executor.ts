@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { TaskBudget } from "../../shared/ai/tasks.ts";
 export interface TaskTarget {
+    costRisk?: string;
+    disclosure?: { scope: string; spaceId?: string | null; estimatedInput?: number; eachTime?: boolean };
     /** Server-owned mode, never read from caller payloads. */
     interactiveChat?: true;
     recipients?: { providerId: string; modelId: string }[];
@@ -22,6 +24,7 @@ export interface TaskIdentity {
     };
 }
 export interface AttemptQuote {
+    purpose?: string;
     durationMs?: number;
     providerId?: string;
     modelId?: string;
@@ -31,6 +34,15 @@ export interface AttemptQuote {
     currency?: string;
 }
 export interface AttemptUsage {
+    currency?: string;
+    priceVersion?: string | null;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    size?: string;
+    quality?: string;
+    tools?: number;
+    inputImages?: number;
+    durationMs?: number;
     costMicros?: number | null;
     inputTokens?: number;
     outputTokens?: number;
@@ -77,9 +89,14 @@ export interface TaskExecutor {
         quote?: AttemptQuote,
     ): void;
     guardRead?(db: DatabaseSync, input: TaskIdentity): void;
+    /** Read-only provider lookup. Never resubmit; must echo receipt identity. */
     reconcile?(
         input: TaskIdentity,
         attemptId: string,
         upstreamId: string,
-    ): Promise<AttemptUsage | null>;
+    ): Promise<(AttemptUsage & {
+        upstreamId: string;
+        currency: string;
+        priceVersion: string | null;
+    }) | null>;
 }

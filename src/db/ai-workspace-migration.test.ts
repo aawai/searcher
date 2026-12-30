@@ -7,6 +7,28 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
+test("升级仅冻结存量共享服务商的新付费用途，保留个人配置和原停用状态", async () => {
+    await withMigrationStore(68, async ({ store, rest }) => {
+        await seedRawUsers(store, ["owner"]);
+        await withNative(store, (db) => db.exec(`
+            INSERT INTO ai_providers (id, owner_user_id, scope, name, base_url, encrypted_api_key, enabled, created_at, updated_at)
+            VALUES ('shared', NULL, 'system', 'Shared', 'https://example.com/v1', 'old', 0, 1, 1),
+                   ('personal', 'owner', 'user', 'Personal', 'https://example.com/v1', 'private', 1, 1, 1);
+        `));
+        await applyMigrations(store, rest);
+        await withNative(store, (db) => {
+            db.exec(`INSERT INTO ai_providers (id, owner_user_id, scope, name, base_url, encrypted_api_key, created_at, updated_at)
+                VALUES ('new', NULL, 'system', 'New', 'https://example.com/v1', 'fresh', 2, 2)`);
+            assertEquals(db.prepare("SELECT id, shared_usage_pending, manual_only, enabled, encrypted_api_key FROM ai_providers ORDER BY id").all(), [
+                { id: "new", shared_usage_pending: 0, manual_only: 0, enabled: 1, encrypted_api_key: "fresh" },
+                { id: "personal", shared_usage_pending: 0, manual_only: 0, enabled: 1, encrypted_api_key: "private" },
+                { id: "shared", shared_usage_pending: 1, manual_only: 0, enabled: 0, encrypted_api_key: "old" },
+            ]);
+            assertEquals(db.prepare("PRAGMA foreign_key_check").all(), []);
+        });
+    });
+});
+
 test("AI workspace upgrade preserves Provider data and reconstructs legacy variants", async () => {
     await withMigrationStore(13, async ({ store, rest }) => {
         await seedRawUsers(store, ["owner"]);

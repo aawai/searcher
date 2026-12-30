@@ -27,6 +27,7 @@ import { memoryTopicKey } from "@shared/ai/spaces.ts";
 import type { MessageContext } from "@shared/ai/context.ts";
 import { projectTitle } from "@shared/ai/projection.ts";
 import { AiServiceError } from "./errors.ts";
+import { freezeUnresolvedTasks } from "./task-state.ts";
 import { releaseSpaceSources } from "./source-service.ts";
 import { publishAiChange } from "./ai-events.ts";
 
@@ -386,6 +387,7 @@ export class AiSpaceService {
                         "空间内容已变更，请重新查看删除影响",
                         409,
                     );
+                freezeUnresolvedTasks(db, userId, { spaceId: id });
                 db.prepare(
                     "DELETE FROM ai_purpose_defaults WHERE user_id=? AND space_id=?",
                 ).run(userId, id);

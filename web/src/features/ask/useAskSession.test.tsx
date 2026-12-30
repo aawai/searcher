@@ -9,6 +9,8 @@ import * as appState from "../../app/state.tsx";
 import type { DocumentUpdatedEvent } from "@shared/documents.ts";
 import * as chat from "./useChatTasks.ts";
 import * as spaces from "./SpaceNavigator.tsx";
+import { useAskCapabilities } from "./useAskCapabilities.ts";
+import { notifyAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
 import { useAskSession, type AskSession } from "./useAskSession.ts";
 import { useConversationHistory } from "./useConversationHistory.ts";
 import { makeAiMessage } from "./test-helpers.ts";
@@ -47,6 +49,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
     const retryOpen = vi.fn();
     const onError = vi.fn();
     const sendImmediate = vi.fn(async () => true);
+    const isCurrent = () => true;
     let session!: AskSession;
     let sidebar!: ReturnType<typeof useConversationHistory>;
     const models = ["model", "special", "space-model"].map((id, i) => ({
@@ -55,11 +58,13 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
         supportsTools: i > 0, supportsReasoning: i > 0, reasoningEfforts: i ? ["high"] : [],
         nativeWebSearchMode: i ? "gemini_native" : "disabled",
     }));
-    function Editor({ owner = "owner", pinned = false, tools = {}, effort, ready = true, handoff }: {
+    function Editor({ owner = "owner", pinned = false, tools = {}, effort, ready = true, handoff, runtime }: {
+        runtime?: ReturnType<typeof useAskCapabilities>;
         owner?: string; pinned?: boolean; tools?: object; effort?: string; ready?: boolean;
         handoff?: { takeDraft: () => unknown };
     }) {
         const [selected, select] = useState("model");
+        const [cleared, setCleared] = useState(false);
         const [instruction, setInstruction] = useState<string | null>("private");
         const [data, setData] = useState<ConversationFullData | null>(
             existing ? {
@@ -78,9 +83,10 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
             historyEnabled: true,
             accountId: owner,
             model: models.find(m => m.id === selected), modelPinned: pinned,
-            tools, generation: { reasoningEffort: effort }, models,
-            capabilities: { defaults: { chat: "model", vision: "special", tools: "special",
-                reasoning: "special", nativeWebSearch: "special" }, tools: {} },
+            tools, generation: { reasoningEffort: cleared ? undefined : effort }, models,
+            clearReasoning: () => setCleared(true),
+            runtime: runtime ?? { status: "ready", isCurrent, data: { defaults: { chat: "model", vision: "special", tools: "special",
+                reasoning: "special", nativeWebSearch: "special" }, tools: {} } },
             attachments: { current: 0 },
             onDraftSwitch: () => {
                 setInstruction(null);
@@ -94,7 +100,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
         return null;
     }
     return {
-        Editor, submit, read, onError, sendImmediate, retryOpen, epoch,
+        Editor, models, submit, read, onError, sendImmediate, retryOpen, epoch,
         get session() { return session; },
         get history() { return sidebar.history; },
         get loadHistory() { return sidebar.loadHistory; },
@@ -621,6 +627,84 @@ test("queued analysis refuses real batches before review, not single-call analys
         expect(f.session.delivery.review?.previewId).toBe("one");
         await actFlush(async () => { f.session.delivery.decide(true); await sent; });
         expect(f.submit).toHaveBeenCalledOnce();
+    });
+});
+
+test("a hidden specialist default never falls through to chat", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        f.read.mockResolvedValue({ defaults: { vision: "", tools: "" } });
+        await render(<f.Editor />);
+        await actFlush(() => f.session.setNewSpace("space"));
+        expect(f.session.supportsVision).toBe(false);
+        await actFlush(() => f.session.setVision(true));
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(() => f.session.setVision(false));
+        await render(<f.Editor tools={{ apps: true }} />);
+        expect(await f.session.delivery.send("question")).toBe(false);
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+    });
+});
+
+test("a failed refresh blocks the old recipient and a late response cannot undo retry", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        let runtime!: ReturnType<typeof useAskCapabilities>;
+        function Live() {
+            runtime = useAskCapabilities("owner");
+            return <f.Editor runtime={runtime} />;
+        }
+        const initial = { defaults: { chat: "model" }, tools: {} };
+        f.read.mockResolvedValue(initial);
+        await render(<Live />);
+        const stale = f.session.delivery.send;
+        const slow = Promise.withResolvers<unknown>();
+        f.read.mockReturnValueOnce(slow.promise).mockRejectedValueOnce(new Error("offline"));
+        await actFlush(notifyAiCapabilitiesChanged);
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(notifyAiCapabilitiesChanged);
+        expect(await f.session.delivery.send("blocked")).toBe(false);
+        f.read.mockResolvedValueOnce({ defaults: { chat: "special" }, tools: {} });
+        await actFlush(runtime.retry);
+        await actFlush(() => slow.resolve(initial));
+        await actFlush(async () => { expect(await stale("obsolete")).toBe(false); });
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        await actFlush(async () => { expect(await f.session.delivery.send("new")).toBe(true); });
+        expect(f.sendImmediate).toHaveBeenCalledWith("new", undefined, expect.objectContaining({
+            request: expect.objectContaining({ modelId: "special" }),
+        }));
+    });
+});
+
+test("explicit none can be cleared after reasoning is disabled on the pinned model", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        f.models[0] = { ...f.models[0]!, supportsReasoning: true, reasoningEfforts: ["none", "high"] };
+        await render(<f.Editor pinned effort="none" />);
+        expect(f.session.delivery.disabled).toBe(false);
+        f.models[0] = { ...f.models[0]!, supportsReasoning: false, reasoningEfforts: [] };
+        await render(<f.Editor pinned effort="none" />);
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(f.session.clearReasoning!);
+        await actFlush(async () => { expect(await f.session.delivery.send("plain")).toBe(true); });
+        expect(f.sendImmediate).toHaveBeenCalledWith("plain", undefined, expect.objectContaining({
+            request: expect.objectContaining({ modelId: "model", reasoningEffort: undefined }),
+        }));
+    });
+});
+
+test.each([false, true])("unsupported effort can be cleared without changing pinned model (reasoning: %s)", async enabled => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor effort="high" />);
+        f.models[1] = { ...f.models[1]!, supportsReasoning: enabled, reasoningEfforts: enabled ? ["low"] : [] };
+        await render(<f.Editor effort="high" pinned />);
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(f.session.clearReasoning!);
+        await actFlush(async () => { expect(await f.session.delivery.send("plain")).toBe(true); });
+        expect(f.sendImmediate).toHaveBeenCalledWith("plain", undefined, expect.objectContaining({
+            request: expect.objectContaining({ modelId: "special", reasoningEffort: undefined }),
+        }));
     });
 });
 

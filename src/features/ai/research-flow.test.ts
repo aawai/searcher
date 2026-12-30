@@ -1,7 +1,8 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { readBackground, saveBackground } from "./context-references.ts";
 import {
     collectChatStream,
+    confirmTestCharge,
     sseResponse,
     sseContent,
     SSE_DONE,
@@ -18,8 +19,8 @@ import { registerResearchRoutes } from "./research.route.ts";
 import { channel } from "./research-executor.ts";
 import { controlResearch } from "./research.route.ts";
 import { readRecord, saveReport, report } from "./research-state.ts";
-import { fetchWebpage } from "./webpage-fetch.ts";
-import type { ResearchRequest } from "@shared/ai/research.ts";
+import { fetchWebpage, WEBPAGE_FETCH_TIMEOUT_MS } from "./webpage-fetch.ts";
+import type { ResearchRequest, ResearchScope } from "@shared/ai/research.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import type { AiTaskService } from "./task-service.ts";
 
@@ -119,6 +120,12 @@ async function fixture(
         },
     );
 }
+function amend(app: Hono<AppEnv>, taskId: string, revision: number, scope: ResearchScope, headers: Record<string, string> = {}) {
+    return app.request(`/api/ai/research/${taskId}/control`, {
+        method: "POST", headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({ scope, requestKey: "research-edit", revision, paused: false }),
+    });
+}
 const request = (payload: ResearchRequest, maxCalls = 4) => ({
     kind: "research",
     payload,
@@ -175,7 +182,7 @@ it("暂停、修改方向并删站后仅向确认的服务商发送保留证据�
     const gate = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();
     await fixture(
-        async (tasks, store, p, out) => {
+        async (tasks, store, p, out, _service, app) => {
             const { taskId } = await tasks.submit(user, request(p));
             await started.promise;
             await store.nativeTransaction((db) => {
@@ -191,14 +198,10 @@ it("暂停、修改方向并删站后仅向确认的服务商发送保留证据�
                 ).toThrow();
             });
             gate.resolve();
-            await store.nativeTransaction((db) =>
-                controlResearch(db, user, taskId, 1, false, {
-                    plan: "仅查首站",
-                    sources: [],
-                    pages: [first],
-                    web: false,
-                }),
-            );
+            const approved = await confirmTestCharge(headers => amend(app, taskId, 1, {
+                plan: "仅查首站", sources: [], pages: [first], web: false,
+            }, headers));
+            expect(approved.status).toBe(200);
             const t = await tasks.wait(user, taskId);
             expect(t.attempts.at(-1)?.inputTokens).toBe(42);
             expect(t.status).toBe("succeeded");
@@ -223,6 +226,20 @@ it("暂停、修改方向并删站后仅向确认的服务商发送保留证据�
         },
     );
 });
+it("综合请求只返回异步受理时保留编号和未决占额，同键不重发", () =>
+    fixture(async (tasks, _store, p, out) => {
+        const submitted = await tasks.submit(user, request(p));
+        const task = await tasks.wait(user, submitted.taskId);
+        expect(task.status).toBe("unknown");
+        expect(task.attempts.at(-1)).toMatchObject({ status: "unknown", upstreamId: "job-202" });
+        expect(task.attempts.map(attempt => attempt.status)).toEqual(["settled", "settled", "unknown"]);
+        // Neither page fetch nor the accepted synthesis supplied a monetary receipt.
+        expect(await tasks.usage(user)).toMatchObject({ calls: p.pages.length + 1, possibleCalls: 0, outstanding: p.pages.length + 1 });
+        expect((await tasks.submit(user, request(p))).taskId).toBe(submitted.taskId);
+        expect(out.filter(url => url.endsWith("/chat/completions"))).toHaveLength(1);
+    }, url => url.endsWith("/chat/completions")
+        ? Response.json({ id: "job-202", status: "pending" }, { status: 202 }) : source()));
+
 it("网络断开后保留已完成证据，不重复收费或继续转发", () =>
     fixture(
         async (tasks, store, p, out) => {
@@ -309,24 +326,96 @@ async function jointSources(service: AiService, store: DatabaseStore, p: Researc
     });
 }
 
+it.each(["网页", "搜索"])("%s 仅受理时不核销、不继续综合，保留上游编号并防重", mode =>
+    fixture(async (tasks, store, p, out, service) => {
+        await jointSources(service, store, p);
+        if (mode === "网页") {
+            p.pages = [first];
+            p.web = false;
+            p.search = null;
+        }
+        const { taskId } = await tasks.submit(user, request(p));
+        const task = await tasks.wait(user, taskId);
+        expect(task.status).toBe("unknown");
+        expect(task.attempts).toMatchObject([{ status: "unknown", upstreamId: "external-202" }]);
+        expect((await tasks.usage(user))).toMatchObject({ calls: 1, possibleCalls: 0 });
+        expect((await tasks.submit(user, request(p))).taskId).toBe(taskId);
+        expect(out).toHaveLength(1);
+        expect(out[0]).toContain(mode === "网页" ? first : "/search?");
+    }, () => Response.json({ job_id: "external-202" }, { status: 202 })));
+
+it.each(["保留", "移除", "暂停再继续"])("首跳在途时%s重定向网页，不重放首跳或向已移除地址派发", async change => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const redirected = first + "/redirect";
+    await fixture(async (tasks, store, p, out, service, app) => {
+        await jointSources(service, store, p);
+        p.pages = [first];
+        p.web = false;
+        p.search = null;
+        if (change === "暂停再继续") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+        const { taskId } = await tasks.submit(user, request(p, 3));
+        await started.promise;
+        const removed = change === "移除";
+        const scope = { plan: p.plan, sources: removed ? p.sources : [], pages: removed ? [] : [first], web: false };
+        try {
+            if (change === "暂停再继续") {
+                await store.nativeTransaction(db => controlResearch(db, user, taskId, 0, true));
+                release.resolve();
+                await vi.waitFor(async () => expect((await tasks.get(user, taskId)).attempts[0].status).toBe("settled"));
+                await vi.advanceTimersByTimeAsync(WEBPAGE_FETCH_TIMEOUT_MS + 500);
+                expect(out).toEqual([first]);
+            }
+            const response = await amend(app, taskId, change === "暂停再继续" ? 1 : 0, scope);
+            expect(response.status).toBe(200);
+        } finally {
+            release.resolve();
+            if (change === "暂停再继续") vi.useRealTimers();
+        }
+        const done = await tasks.wait(user, taskId);
+        expect(out).toEqual([first, ...(removed ? [] : [redirected]), "https://api.example.com/v1/chat/completions"]);
+        expect(done.status).toBe("succeeded");
+    }, async (url, init) => {
+        if (url === first) {
+            started.resolve();
+            await release.promise;
+            return Response.redirect(redirected);
+        }
+        if (url === redirected) return source();
+        expect(String(init?.body).includes("内部产量上升")).toBe(change === "移除");
+        const refs = [change === "移除" ? "S1" : "W1"];
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ analysis: [{ text: "结论", refs }], disputes: [], uncovered: "" }) } }] });
+    });
+});
+
 it.each(["收窄资料", "更改计划", "关闭联网"])("搜索在途时%s，只合并仍获授权的结果", async (change) => {
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let body = "";
     await fixture(
-        async (tasks, store, p, out, service) => {
+        async (tasks, store, p, out, service, app) => {
             await jointSources(service, store, p);
             const { taskId } = await tasks.submit(user, request(p));
             await started.promise;
             try {
-                await store.nativeTransaction((db) => {
-                    controlResearch(db, user, taskId, 0, false, {
-                        plan: change === "更改计划" ? "新计划" : p.plan,
-                        sources: change === "关闭联网" ? p.sources : [],
-                        pages: [],
-                        web: change !== "关闭联网",
-                    });
-                });
+                const scope = {
+                    plan: change === "更改计划" ? "新计划" : p.plan,
+                    sources: change === "关闭联网" ? p.sources : [],
+                    pages: [],
+                    web: change !== "关闭联网",
+                };
+                const response = await amend(app, taskId, 0, scope);
+                if (change === "更改计划") {
+                    expect(response.status).toBe(428);
+                    const { data } = await response.json();
+                    expect(data).toMatchObject({ eachTime: true, maximumCalls: 3 });
+                    expect((await store.nativeTransaction(db => readRecord(db, user, taskId))).state.request.plan).toBe(p.plan);
+                    const headers = { "X-AI-Confirmation": data.token };
+                    expect((await amend(app, taskId, 0, { ...scope, plan: "不同计划" }, headers)).status).toBe(409);
+                    expect(out.filter(url => url.includes("/search?"))).toHaveLength(1);
+                    expect((await amend(app, taskId, 0, scope, headers)).status).toBe(200);
+                    expect((await amend(app, taskId, 0, scope, headers)).status).toBe(409);
+                } else expect(response.status).toBe(200);
             } finally {
                 release.resolve();
             }

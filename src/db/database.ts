@@ -80,10 +80,10 @@ function fileIdentity(path: string) {
 
 // Cover the missing-path window and A -> B -> A rollback. Closing a raw fd
 // on the live database could release SQLite's process-wide POSIX locks.
-function lockDatabasePath(path: string, replace = false) {
+function lockDatabasePath(path: string) {
     const lock = new DatabaseSync(path + ".binding.sqlite");
     try {
-        lock.exec(replace ? "BEGIN EXCLUSIVE" : "BEGIN; SELECT count(*) FROM sqlite_schema");
+        lock.exec("BEGIN; SELECT count(*) FROM sqlite_schema");
         return lock;
     } catch (error) {
         lock.close();
@@ -121,6 +121,13 @@ export class DatabaseStore {
     private native: DatabaseSync;
     private readonly path: string;
     #identity: string | null;
+    #binding?: DatabaseSync;
+    #publication = 0;
+
+    // Bind in-memory authorizations to a successful publication, not a path.
+    get publication(): number {
+        return this.#publication;
+    }
 
     constructor(
         native: DatabaseSync,
@@ -301,6 +308,10 @@ export class DatabaseStore {
     }
 
     run<T>(fn: (db: SearchDatabase) => Promise<T> | T): Promise<T> {
+        return this.#enqueue(fn, false);
+    }
+
+    #enqueue<T>(fn: (db: SearchDatabase) => Promise<T> | T, replacing: boolean): Promise<T> {
         if (this.#closed) {
             return Promise.reject(new Error("Database is closed"));
         }
@@ -315,7 +326,21 @@ export class DatabaseStore {
         const operation = this.#tail.then(() => {
             const next = new Set(active);
             next.add(this);
-            return activeStores.run(next, () => fn(this.#db));
+            if (this.#identity === null)
+                return activeStores.run(next, () => fn(this.#db));
+            // Cover already-open sibling writers as well as new connections.
+            // A restore holds the exclusive lease until publication or rollback.
+            const binding = this.#binding ??= new DatabaseSync(this.path + ".binding.sqlite");
+            binding.exec(replacing ? "BEGIN EXCLUSIVE" : "BEGIN");
+            return activeStores.run(next, async () => {
+                try {
+                    if (!replacing) binding.exec("SELECT count(*) FROM sqlite_schema");
+                    if (!this.isCurrentFile()) throw new Error("Database was replaced before write");
+                    return await fn(this.#db);
+                } finally {
+                    binding.exec("ROLLBACK");
+                }
+            });
         });
         this.#tail = operation.then(() => {}, () => {});
         return operation;
@@ -357,15 +382,17 @@ export class DatabaseStore {
             replace: (bytes: Uint8Array) => Promise<void>,
         ) => Promise<T>,
     ): Promise<T> {
-        return this.exclusiveNative(async (native) => {
-            const lock = this.path === ":memory:" ? undefined : lockDatabasePath(this.path, true);
+        return this.#enqueue(async () => {
+            await this.#enterDrain();
             try {
                 if (!this.isCurrentFile()) throw new Error("Database was replaced before restore");
-                return await fn(native, (bytes) => this.#replace(bytes));
+                const result = await fn(this.native, (bytes) => this.#replace(bytes));
+                this.#publication++;
+                return result;
             } finally {
-                lock?.close();
+                this.#exitDrain();
             }
-        });
+        }, true);
     }
 
     async #replace(bytes: Uint8Array): Promise<void> {
@@ -491,6 +518,7 @@ export class DatabaseStore {
         await this.#enterDrain();
         try {
             this.#statementCache.clear();
+            this.#binding?.close();
             this.native.close();
         } finally {
             this.#exitDrain();

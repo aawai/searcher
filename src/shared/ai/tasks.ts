@@ -36,6 +36,7 @@ export interface TaskSnapshot {
     reason: string | null;
     createdAt: number;
     updatedAt: number;
+    expiresAt?: number;
     budget: TaskBudget;
     attempts: TaskAttempt[];
 }
@@ -46,13 +47,18 @@ export interface TaskAttempt {
     status: "prepared" | "dispatching" | "settled" | "released" | "unknown";
     upperMicros: number | null;
     costMicros: number | null;
-    personalCostMicros?: number | null;
+    estimatedPicos?: string | null;
+    estimateCurrency?: string | null;
+    estimatePartial?: boolean;
+    receiptConflict?: boolean;
     currency: string;
     priceVersion: string | null;
     durationMs: number | null;
     inputTokens: number | null;
     outputTokens: number | null;
     images: number;
+    requestedImages?: number | null;
+    reportedImages?: number | null;
     upstreamId: string | null;
     overLimit: boolean;
 }
@@ -60,30 +66,67 @@ export interface UsageLimits extends TaskBudget {
     maxConcurrent: number;
     maxStorageBytes: number;
 }
-export interface UsageReport {
-    reservedMs: number;
-    pending: {
-        taskId: string;
-        attemptId: string;
-        providerId: string;
-        modelId: string;
-        currency: string;
-        upperMicros: number | null;
-        dispatchedAt: number;
+export type UsagePeriod = "total" | "month" | "30d";
+export interface UsageTotal {
+    currency: string;
+    settledMicros: number;
+    receipts: number;
+    receivedAt: number | null;
+    reservedMicros: number;
+    legacyDeclarations: number;
+    legacyMicros: number;
+    estimatedPicos: string;
+    estimates: number;
+    partial: number;
+    sources: {
+        source: string;
+        version: string;
+        updatedAt: number;
+        tier: string | null;
+        covered: string[];
     }[];
-    limits: UsageLimits;
+}
+export interface UsageMetrics {
     calls: number;
+    possibleCalls: number;
+    inputTokens: number;
+    outputTokens: number;
+    missingInput: number;
+    missingOutput: number;
     images: number;
+    requestedImages: number;
+    pendingImages: number;
+    missingImages: number;
     durationMs: number;
+    missingDuration: number;
+    unknown: number;
+    conflicts: number;
+    local: number;
+    subscription: number;
+    free: number;
+    totals: UsageTotal[];
+}
+export interface UsageModel {
+    providerId: string;
+    providerName?: string;
+    modelId: string;
+}
+export interface UsageGroup extends UsageModel, UsageMetrics {
+    purpose: string;
+}
+export interface UsageReport extends UsageMetrics {
+    period: UsagePeriod;
+    timeZone: string;
+    since: number | null;
+    groups: UsageGroup[];
+    affectedModels: UsageModel[];
+    outstanding: number;
+    holds: { currency: string; reservedMicros: number }[];
+    reservedMs: number;
+    limits: UsageLimits;
     storageBytes: number;
     reclaimableBytes: number;
-    unknown: number;
     overLimit: boolean;
-    totals: {
-        currency: string;
-        settledMicros: number;
-        reservedMicros: number;
-    }[];
     revision: number;
 }
 export function isTaskActive(status: TaskStatus) {
@@ -107,6 +150,7 @@ export interface TaskDelta {
             | "progress"
             | "reason"
             | "updatedAt"
+            | "expiresAt"
             | "attempts"
         >
     >;

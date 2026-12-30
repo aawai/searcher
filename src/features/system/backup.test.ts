@@ -24,7 +24,12 @@ import { readMigrationFiles } from "drizzle-orm/migrator";
 import { eq } from "drizzle-orm";
 import { DatabaseStore, openDatabase } from "../../db/database.ts";
 import { migrateInlineBlobsToDisk } from "../../db/blob-migrator.ts";
-import { aiBlobs, aiConversations, aiMessages } from "../../db/ai-schema.ts";
+import { configurationId } from "../ai/capability-policy.ts";
+import { guardDispatchModel } from "../ai/dispatch-model.ts";
+import { discardPending, stageSource, unlinkSource } from "../ai/source-service.ts";
+import { bindSourceBlobs } from "../ai/source-read.ts";
+import { sourceIndexer, indexKind } from "../ai/source-index.ts";
+import { aiBlobs, aiConversations, aiMessages, aiModels, aiProviders } from "../../db/ai-schema.ts";
 import { documents, preferences, userAvatars, users } from "../../db/schema.ts";
 import {
     AiBlobStore,
@@ -50,7 +55,9 @@ import {
 import { parseChatRequest } from "../ai/chat-request.ts";
 import { BackupValidationError } from "./backup-validator.ts";
 import { AiTaskService } from "../ai/task-service.ts";
-import { digest } from "../ai/task-state.ts";
+import { readLimits, updateLimits, usageReport } from "../ai/usage-ledger.ts";
+import { digest, retentionMs } from "../ai/task-state.ts";
+import { aiRestoreBlock, assertAiDispatchAllowed, releaseAiRestore } from "../../db/ai-restore.ts";
 import { SystemService } from "./service.ts";
 import { SystemSettingsStore } from "./settings-store.ts";
 import { AuthService } from "../auth/service.ts";
@@ -676,7 +683,8 @@ test("legacy backup: accepts old tables, preserves documents and ignores sticky 
             );
 
             const restored = await env.systemService.restoreFromBackupZip(zip);
-            assertEquals(restored.warnings, validation.warnings);
+            assertEquals(restored.warnings[0], validation.warnings?.[0]);
+            assertMatch(restored.warnings.join(""), /暂停调用/);
             const document = await new DocumentsService(env.store).get(
                 "owner",
                 "kept",
@@ -1180,14 +1188,16 @@ test("backup and legacy restore freeze paid work before the queue reopens", asyn
             kind: "probe", requestKey: key, payload: { key }, confirmUnknownCost: true,
         });
         const legacy = await env.store.exclusiveNative(async (db) => {
+            const scope = `user:${owner}`;
+            updateLimits(db, scope, { ...readLimits(db, scope).limits, maxCostMicros: 500 }, 0);
             for (const key of ["queued", "prepared", "dispatching"]) {
                 db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,request_hash,kind,payload_json,target_json,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
                     VALUES(?,?,?,?,'probe',?,?,'local','model','{}',1,?,?,?)`)
                     .run(key, owner, digest(key), digest(request(key)), JSON.stringify(request(key).payload), JSON.stringify(target), key === "queued" ? "queued" : "running", env.now, env.now);
                 if (key !== "queued")
-                    db.prepare(`INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,upper_micros,currency,images,prepared_at)
-                        VALUES(?,?,?,1,'local','model',?,100,'USD',1,?)`)
-                        .run(key, key, owner, key, env.now);
+                    db.prepare(`INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,upper_micros,currency,images,prepared_at,dispatched_at)
+                        VALUES(?,?,?,1,'local','model',?,100,'USD',1,?,?)`)
+                        .run(key, key, owner, key, env.now, key === "dispatching" ? env.now : null);
             }
             return db.serialize();
         });
@@ -1220,6 +1230,14 @@ test("backup and legacy restore freeze paid work before the queue reopens", asyn
                 },
             });
             await tasks.recover();
+            if (archive !== zip) {
+                await assertRejects(() => tasks.submit(owner, request("fresh")), Error, "已过期");
+                await assertRejects(() => tasks.submit(owner, request("new-operation")), Error, "已暂停");
+                assertEquals(sent, []);
+                assertEquals(await env.store.nativeTransaction(db => db.prepare(
+                    "SELECT count(*) n FROM ai_tasks WHERE payload_json IS NOT NULL").get()?.n), 0);
+                continue;
+            }
             const fresh = await tasks.submit(owner, request("fresh"));
             assertEquals((await tasks.wait(owner, fresh.taskId)).status, "succeeded");
             for (const key of ["queued", "prepared", "dispatching"]) {
@@ -1229,10 +1247,406 @@ test("backup and legacy restore freeze paid work before the queue reopens", asyn
                 if (key !== "queued") assertEquals(prior.attempts[0].status, key === "prepared" ? "released" : "unknown");
             }
             assertEquals(sent, [fresh.taskId]);
-            assertEquals((await tasks.usage(owner)).totals, [
+            const usage = await tasks.usage(owner);
+            assertEquals(usage.holds, [{ currency: "USD", reservedMicros: 100 }]);
+            assertEquals(usage.totals.map(({ currency, reservedMicros, settledMicros }) => ({ currency, reservedMicros, settledMicros })), [
                 { currency: "USD", reservedMicros: 100, settledMicros: 50 },
             ]);
         }
+    });
+});
+
+test("restoring an older snapshot keeps newer receipts, holds, owners and limits without reviving content", async () => {
+    await withBackupEnv("searcher_ai_delta_", async (env) => {
+        const owner = await env.addUser("owner");
+        const insert = (db: DatabaseSync, user: string, key: string, status: string) => {
+            db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,request_hash,kind,payload_json,target_json,
+                provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+                VALUES(?,?,?,?,'probe','{"text":"private question"}','{"authorizationVersion":"v1"}','p','m','{}',1,?,?,?)`)
+                .run(key, user, digest(key), digest(key), status, env.now, env.now);
+        };
+        await env.store.nativeTransaction(db => {
+            insert(db, owner, "first", "queued");
+            insert(db, owner, "expired", "unknown");
+            db.prepare("UPDATE ai_tasks SET terminal_at=? WHERE id='expired'").run(env.now-retentionMs);
+            db.exec(`INSERT INTO ai_usage_limits VALUES('system','{"maxCalls":100}',1)`);
+            db.prepare("INSERT INTO ai_cost_consents VALUES(?,'risk',?)").run(owner,env.now);
+        });
+        const archive = await env.systemService.createFullBackupZip();
+        const snapshot = new DatabaseSync(":memory:");
+        try {
+            snapshot.deserialize(fflate.unzipSync(archive)["database.sqlite"]);
+            assertEquals(snapshot.prepare("SELECT payload_json FROM ai_tasks WHERE id='expired'").get()?.payload_json, null);
+        } finally { snapshot.close(); }
+        const late = await env.addUser("later", { role: "admin" });
+        await env.store.nativeTransaction(db => {
+            assertEquals(db.prepare("SELECT payload_json FROM ai_tasks WHERE id='expired'").get()?.payload_json, '{"text":"private question"}');
+            db.exec(`UPDATE ai_usage_limits SET limits_json='{"maxCalls":2}', revision=2;
+                UPDATE ai_tasks SET status='succeeded',payload_json=NULL,request_hash=NULL WHERE id='first'`);
+            insert(db, late, "late", "running");
+            for (const [key,user] of [["first",owner],["late",late]]) {
+                db.prepare(`INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,
+                    currency,images,prepared_at,dispatched_at,upper_micros,cost_micros,input_tokens,upstream_id)
+                    VALUES(?,?,?,1,'p','m',?,'USD',1,?,?,100,?,12,?)`)
+                    .run(key,key,user,key === "first" ? "settled" : "dispatching",env.now,env.now,key === "first" ? 40 : null,key);
+            }
+        });
+        for (let i=0; i<2; i++) {
+            await env.systemService.restoreFromBackupZip(archive);
+            await env.store.nativeTransaction(db => {
+                assertAiDispatchAllowed(db);
+                assertEquals(db.prepare("PRAGMA foreign_key_check").all(), []);
+                assertEquals(db.prepare("SELECT * FROM ai_cost_consents").all(), []);
+                assertEquals(db.prepare("SELECT limits_json FROM ai_usage_limits WHERE scope='system'").get()?.limits_json, '{"maxCalls":2}');
+                assertEquals(db.prepare("SELECT disabled FROM users WHERE id=? AND role='user'").get(late)?.disabled, 1);
+                assertEquals(db.prepare("SELECT id FROM ai_tasks WHERE payload_json IS NOT NULL").all(), []);
+                assertEquals(db.prepare("SELECT key_hash FROM ai_tasks WHERE user_id=? AND status='unknown'").get(late)?.key_hash,digest("late"));
+                assertEquals(db.prepare("SELECT status,cost_micros,upper_micros,input_tokens FROM ai_task_attempts ORDER BY id").all().map(r=>Object.values(r)),
+                    [["settled",40,100,12],["unknown",null,100,12]]);
+            });
+        }
+    }, { fileDb: true });
+});
+
+test("restore removes obsolete billing grants and retains only unresolved recipients", async () => {
+    await withBackupEnv("searcher_ai_grants_", async env => {
+        const owner = await env.addUser("grants");
+        const seed = (db: DatabaseSync, id: string) => {
+            db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,kind,payload_json,target_json,
+                provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+                VALUES(?,?,?,'probe','{}',?,'p','m','{}',1,'unknown',?,?)`)
+                .run(id, owner, digest(id), JSON.stringify({ authorizationVersion: "v1",
+                    recipients: [{ providerId: "unused", modelId: "other" }, { providerId: "p", modelId: "m", extra: "omit" }] }), env.now, env.now);
+            db.prepare(`INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,
+                currency,images,prepared_at,dispatched_at) VALUES(?,?,?,1,'p','m','unknown','USD',0,?,?)`)
+                .run(id, id, owner, env.now, env.now);
+        };
+        await env.store.nativeTransaction(db => {
+            seed(db, "invoiced");
+            db.prepare("UPDATE ai_tasks SET terminal_at=?").run(env.now - retentionMs);
+        });
+        const archive = await env.systemService.createFullBackupZip();
+        await env.store.nativeTransaction(db => {
+            db.exec("UPDATE ai_task_attempts SET cost_micros=5,status='settled'");
+            seed(db, "pending");
+        });
+        await env.systemService.restoreFromBackupZip(archive);
+        await env.store.nativeTransaction(db => {
+            assertEquals(db.prepare("SELECT target_json FROM ai_tasks WHERE id='invoiced'").get()?.target_json, null);
+            const target = db.prepare("SELECT target_json FROM ai_tasks WHERE id='pending'").get()?.target_json;
+            assertEquals(JSON.parse(String(target)), { authorizationVersion: "v1", providerId: "p", modelId: "m", recipients: [{ providerId: "p", modelId: "m" }] });
+        });
+    });
+});
+
+test("old soft-deleted accounts lose active prompts on backup without losing dispatched holds", async () => {
+    await withBackupEnv("searcher_ai_retired_", async env => {
+        const owner = await env.addUser("retired");
+        await env.store.nativeTransaction(db => {
+            db.prepare("UPDATE users SET soft_deleted_at=?,disabled=1 WHERE id=?").run(env.now, owner);
+            db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,kind,payload_json,target_json,
+                provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+                VALUES('retired',?,?,'probe','{"prompt":"retired-original"}',
+                '{"authorizationVersion":"v1"}','p','m','{}',1,'running',?,?)`)
+                .run(owner, digest("retired"), env.now, env.now);
+            db.prepare(`INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,
+                currency,images,prepared_at,dispatched_at,upper_micros)
+                VALUES('sent','retired',?,1,'p','m','dispatching','USD',0,?,?,100)`)
+                .run(owner, env.now, env.now);
+        });
+        const files = fflate.unzipSync(await env.systemService.createFullBackupZip());
+        assertEquals(Buffer.from(files["database.sqlite"]).includes("retired-original"), false);
+        const snapshot = new DatabaseSync(":memory:");
+        try {
+            snapshot.deserialize(files["database.sqlite"]);
+            assertEquals(snapshot.prepare("SELECT key_hash FROM ai_tasks WHERE payload_json IS NULL").get()?.key_hash, digest("retired"));
+            assertEquals(snapshot.prepare("SELECT upper_micros FROM ai_task_attempts WHERE status='unknown'").get()?.upper_micros, 100);
+        } finally { snapshot.close(); }
+    });
+});
+
+test.each([false, true])("restore keeps revoked owners out without dropping costs or holds (repeat foreign: %s)", async repeat => {
+    await withBackupEnv("searcher_revoked_", async env => {
+        const auth = new AuthService({ store: env.store, origin: "http://localhost:8080", now: () => env.now });
+        const disabled = await env.addUser("disabled");
+        const deleted = await env.addUser("deleted");
+        const active = await env.addUser("active");
+        const sessions = await Promise.all([disabled, deleted, active].map(id => auth.createSession(id, 1)));
+        const archive = await env.systemService.createFullBackupZip();
+        if (repeat) {
+            await env.store.nativeTransaction(db => db.exec("DELETE FROM ai_restore_state"));
+            await env.systemService.restoreFromBackupZip(archive);
+        }
+        await env.store.nativeTransaction(db => {
+            db.prepare("UPDATE users SET disabled=1 WHERE id=?").run(disabled);
+            db.prepare("UPDATE users SET soft_deleted_at=? WHERE id=?").run(env.now, deleted);
+            db.exec("DELETE FROM sessions");
+            for (const id of [disabled, deleted]) {
+                db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,kind,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+                    VALUES(?,?,?,'probe','p','m','{}',1,'unknown',1,1)`).run(id,id,digest(id));
+                db.prepare(`INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,currency,images,prepared_at,dispatched_at,upper_micros,cost_micros)
+                    VALUES(?,?,?,1,'p','m',?,'USD',1,1,1,100,?)`).run(id,id,id,id === disabled ? "settled" : "unknown",id === disabled ? 40 : null);
+            }
+        });
+        await env.systemService.restoreFromBackupZip(archive);
+        for (const [i,id] of [disabled, deleted].entries()) {
+            assertEquals(await auth.authenticateSessionToken(sessions[i].token), null);
+            assertEquals(await auth.createSessionIfUserActive(id, 1), null);
+        }
+        assertEquals((await auth.authenticateSessionToken(sessions[2].token))?.id, active);
+        await env.store.nativeTransaction(db => {
+            assertEquals(db.prepare("SELECT user_id FROM sessions").all().map(r => r.user_id), [active]);
+            assertEquals(db.prepare("SELECT soft_deleted_at FROM users WHERE id=?").get(deleted)?.soft_deleted_at, env.now);
+            assertEquals(db.prepare("SELECT key_hash,a.status,cost_micros,upper_micros FROM ai_tasks t JOIN ai_task_attempts a ON t.id=a.task_id ORDER BY a.status").all().map(r => Object.values(r)),
+                [[digest(disabled),"settled",40,100],[digest(deleted),"unknown",null,100]]);
+        });
+    });
+});
+
+test("restore releases originals when a version moved exclusively to a post-snapshot space", async () => {
+    await withBackupEnv("searcher_moved_source_", async env => {
+        const user = await env.addUser("reader");
+        bindSourceBlobs(env.store, () => env.aiBlobStore);
+        const insertSpace = "INSERT INTO ai_spaces(id,user_id,name,created_at,updated_at) VALUES(?,?,?,1,1)";
+        const moved = await withStagedAsset(env.store, env.aiBlobStore, new TextEncoder().encode("original"), "text/plain", asset =>
+            env.store.nativeTransaction(db => {
+                db.prepare(insertSpace).run("A", user, "A");
+                return stageSource(db, user, "A", { kind: "file", title: "Moved", text: "original" }, env.now, asset);
+            }),
+        );
+        const kept = await env.store.nativeTransaction(db => {
+            const kept = stageSource(db, user, "A", { kind: "text", title: "Kept", text: "kept" }, env.now);
+            db.exec(`UPDATE ai_sources SET current_id=pending_id,pending_id=NULL,revision=2;
+                INSERT INTO ai_source_chunks(id,version_id,ordinal,start,location,body)
+                    SELECT id,id,0,0,'text',staging FROM ai_source_versions;
+                UPDATE ai_source_versions SET staging=NULL,chunks=1`);
+            return kept;
+        });
+        const archive = await env.systemService.createFullBackupZip();
+        await env.store.nativeTransaction(db => {
+            db.prepare(insertSpace).run("B", user, "B");
+            const reuse = { ...moved, revision: 2 };
+            stageSource(db, user, "B", { kind: "reuse", title: "Moved", reuse }, env.now);
+            unlinkSource(db, user, "A", reuse.sourceId, reuse.revision, null);
+        });
+        await env.systemService.restoreFromBackupZip(archive);
+        await env.store.nativeTransaction(db => {
+            assertEquals(db.prepare("SELECT id FROM ai_source_versions").all().map(r => r.id), [kept.versionId]);
+            assertEquals(db.prepare("SELECT version_id,body FROM ai_source_chunks").all().map(r => Object.values(r)), [[kept.versionId, "kept"]]);
+            assertEquals(db.prepare("SELECT source_id,version_id FROM ai_source_links").all().map(r => Object.values(r)), [[kept.sourceId, kept.versionId]]);
+            assertEquals(db.prepare("SELECT asset_id FROM ai_asset_holds").all(), []);
+            assertEquals(db.prepare("SELECT id FROM ai_blobs").all(), []);
+            assertEquals(usageReport(db, user).storageBytes, 4);
+        });
+    }, { fileDb: true });
+});
+
+test("restore drops abandoned imports and allows replacing the still readable current version", async () => {
+    await withBackupEnv("searcher_discard_", async env => {
+        const user = await env.addUser("reader");
+        const [current, update, initial] = await env.store.nativeTransaction(db => {
+            db.prepare("INSERT INTO ai_spaces(id,user_id,name,created_at,updated_at) VALUES('space',?,'Library',1,1)").run(user);
+            const first = stageSource(db,user,"space",{ kind:"text", title:"Old", text:"old" },env.now);
+            db.exec(`UPDATE ai_sources SET current_id=pending_id,pending_id=NULL,revision=2;
+                INSERT INTO ai_source_chunks(id,version_id,ordinal,start,location,body) SELECT 'chunk',id,0,0,'text',staging FROM ai_source_versions;
+                UPDATE ai_source_versions SET staging=NULL,chunks=1`);
+            const current = { ...first, revision: 2 };
+            const update = stageSource(db,user,"space",{ kind:"text", title:"Update", text:"changed", replace:current },env.now);
+            const initial = stageSource(db,user,"space",{ kind:"text", title:"New", text:"new" },env.now);
+            return [current,update,initial];
+        });
+        const archive = await env.systemService.createFullBackupZip();
+        await env.store.nativeTransaction(db => {
+            discardPending(db,user,"space",update);
+            discardPending(db,user,"space",initial);
+        });
+        await env.systemService.restoreFromBackupZip(archive);
+        await env.store.nativeTransaction(db => {
+            assertEquals(db.prepare("SELECT current_id,pending_id,body FROM ai_sources JOIN ai_source_chunks ON current_id=version_id").all().map(r => Object.values(r)), [[current.versionId,null,"old"]]);
+            assertEquals(db.prepare("SELECT id FROM ai_sources").all().map(r => r.id), [current.sourceId]);
+            const next = stageSource(db,user,"space",{ kind:"text", title:"Next", text:"next", replace:current },env.now);
+            assertEquals(next.sourceId,current.sourceId);
+        });
+    });
+});
+
+test("restore interrupts a later successful index and allows an explicit rebuild", async () => {
+    await withBackupEnv("searcher_index_", async env => {
+        const user = await env.addUser("indexuser");
+        const payload = { sourceId: "source", versionId: "version", revision: 1 };
+        await env.store.nativeTransaction(db => {
+            db.prepare("INSERT INTO ai_spaces(id,user_id,name,created_at,updated_at) VALUES('space',?,'Library',1,1)").run(user);
+            db.prepare("INSERT INTO ai_sources(id,user_id,space_id,title,revision,pending_id,updated_at) VALUES('source',?,'space','Notes',1,'version',1)").run(user);
+            db.prepare(`INSERT INTO ai_source_versions(id,user_id,title,kind,digest,size,characters,gaps,extractor,staging,task_id,created_at)
+                VALUES('version',?,'Notes','text','digest',5,5,'[]','text','hello','old',1)`).run(user);
+            db.exec("INSERT INTO ai_source_links(source_id,version_id,version) VALUES('source','version',1)");
+            db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,request_hash,kind,payload_json,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+                VALUES('old',?,?,?,'source-index',?,'local','index','{}',1,'running',?,?)`).run(user,digest("old"),digest(payload),JSON.stringify(payload),env.now,env.now);
+        });
+        const archive = await env.systemService.createFullBackupZip();
+        await env.store.nativeTransaction(db => db.exec(`UPDATE ai_tasks SET status='succeeded',result_id='version';
+            UPDATE ai_sources SET current_id='version',pending_id=NULL,revision=2;
+            UPDATE ai_source_versions SET staging=NULL`));
+        await env.systemService.restoreFromBackupZip(archive);
+        const tasks = new AiTaskService({ store: env.store });
+        tasks.register(indexKind, sourceIndexer(env.store, () => env.now));
+        await tasks.recover();
+        assertEquals(await env.store.nativeTransaction(db => db.prepare("SELECT status FROM ai_tasks WHERE id='old'").get()?.status), "cancelled");
+        const fresh = await tasks.submit(user, { kind: indexKind, requestKey: "manual-rebuild", payload, confirmUnknownCost: true });
+        assertEquals((await tasks.wait(user, fresh.taskId)).status, "succeeded");
+        assertEquals(await env.store.nativeTransaction(db => db.prepare("SELECT body FROM ai_source_chunks WHERE version_id=(SELECT current_id FROM ai_sources)").get()?.body), "hello");
+    });
+});
+
+test.each([false, true])("same configuration keeps a failed check across restore until explicit revalidation (repeat foreign: %s)", async repeat => {
+    await withBackupEnv("searcher_checks_", async env => {
+        const user = await env.addUser("checks", { role: "admin" });
+        const restore = async (archive: Uint8Array) => {
+            await env.systemService.restoreFromBackupZip(archive);
+            if (repeat) await env.store.nativeTransaction(db => {
+                assertEquals(releaseAiRestore(db, aiRestoreBlock(db)!.revision, user, env.now), true);
+                assertAiDispatchAllowed(db);
+            });
+        };
+        const [provider, model] = await env.store.run(async db => {
+            const [p] = await db.insert(aiProviders).values({ id: "p", ownerUserId: user, scope: "user", name: "Provider", baseUrl: "https://example.invalid", encryptedApiKey: "opaque", createdAt: 1, updatedAt: 1 }).returning();
+            const [m] = await db.insert(aiModels).values({ id: "m", providerId: "p", modelId: "model", displayName: "Model", updatedAt: 1 }).returning();
+            return [p,m] as const;
+        });
+        const guard = (db: DatabaseSync, probe = false) => guardDispatchModel(db,user,"m",configurationId(provider,model),"chat",probe);
+        const before = await env.systemService.createFullBackupZip();
+        if (repeat) {
+            await env.store.nativeTransaction(db => db.exec("DELETE FROM ai_restore_state"));
+            await restore(before);
+        }
+        await env.store.nativeTransaction(db => db.prepare("INSERT INTO ai_capability_checks(model_pk,purpose,configuration_id,checked_at,reason) VALUES('m','chat',?,1,'unsupported')").run(configurationId(provider,model,"chat")));
+        for (const archive of repeat ? [before] : [await env.systemService.createFullBackupZip(), before]) {
+            await restore(archive);
+            await assertRejects(() => env.store.nativeTransaction(db => guard(db)), Error, "模型配置已变更");
+        }
+        await env.store.nativeTransaction(db => {
+            guard(db,true);
+            db.exec("UPDATE ai_capability_checks SET reason=NULL,checked_at=2");
+            guard(db);
+        });
+    });
+});
+
+test("restore does not transfer restrictions across account incarnations or a changed configuration", async () => {
+    await withBackupEnv("searcher_identity_", async env => {
+        const user = await env.addUser("original");
+        const [provider, model] = await env.store.run(async db => {
+            const [p] = await db.insert(aiProviders).values({ id: "p", ownerUserId: user, scope: "user", name: "Provider", baseUrl: "https://example.invalid", encryptedApiKey: "opaque", createdAt: 1, updatedAt: 1 }).returning();
+            const [m] = await db.insert(aiModels).values({ id: "m", providerId: "p", modelId: "model", displayName: "Model", updatedAt: 1 }).returning();
+            return [p,m] as const;
+        });
+        const archive = await env.systemService.createFullBackupZip();
+        for (const differentOwner of [true,false]) {
+            await env.store.nativeTransaction(db => {
+                if (differentOwner) db.exec("UPDATE users SET created_at=created_at+1,disabled=1");
+                const config = differentOwner ? provider : { ...provider, encryptedApiKey: "other" };
+                db.prepare("INSERT INTO ai_capability_checks(model_pk,purpose,configuration_id,checked_at,reason) VALUES('m','chat',?,1,'unsupported')").run(configurationId(config,model,"chat"));
+            });
+            await env.systemService.restoreFromBackupZip(archive);
+            await env.store.nativeTransaction(db => {
+                guardDispatchModel(db,user,"m",configurationId(provider,model),"chat");
+                assertEquals(db.prepare("SELECT reason FROM ai_capability_checks").all(), []);
+            });
+        }
+    });
+});
+
+test("external restore quarantines missing history until a current administrator verifies the exact incident", async () => {
+    await withBackupEnv("searcher_ai_origin_", async origin => {
+        const admin = await origin.addUser("admin", { role: "admin" });
+        const user = await origin.addUser("user");
+        await origin.store.nativeTransaction(db => db.prepare(`INSERT INTO ai_tasks(
+            id,user_id,key_hash,request_hash,kind,payload_json,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+            VALUES('old',?,?,?,'probe','{"private":1}','p','m','{}',1,'queued',?,?)`)
+            .run(user,digest("old"),digest("request"),origin.now,origin.now));
+        await origin.store.nativeTransaction(db => {
+            db.prepare("INSERT INTO documents(id,user_id,title,current_body,current_version,created_at,updated_at) VALUES('note',?,'Notes','handwritten plus answer',2,1,2)").run(user);
+            db.prepare("INSERT INTO document_versions(id,document_id,user_id,version,title,body,reason,created_at) VALUES('v1','note',?,1,'Notes','handwritten','snapshot',1)").run(user);
+            db.prepare("INSERT INTO ai_artifact_receipts(id,user_id,digest,document_id,version,created_at) VALUES('append',?,'digest','note',2,2)").run(user);
+        });
+        let clock = origin.now;
+        const service = new SystemService({ ...origin, now: () => clock });
+        const list = origin.aiBlobStore.listFiles.bind(origin.aiBlobStore);
+        vi.spyOn(origin.aiBlobStore, "listFiles").mockImplementationOnce(async () => {
+            clock += 100;
+            await origin.store.nativeTransaction(db => db.prepare(`INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,currency,images,prepared_at,dispatched_at)
+                VALUES('late','old',?,1,'p','m','dispatching','USD',1,?,?)`).run(user,clock,clock));
+            clock += 100;
+            return list();
+        });
+        const archive = await service.createFullBackupZip();
+        assertEquals(clock, origin.now + 200);
+        await withBackupEnv("searcher_ai_target_", async env => {
+            const result = await env.systemService.restoreFromBackupZip(archive);
+            assertMatch(result.warnings.join(""), /暂停调用/);
+            const block = await env.store.nativeTransaction(aiRestoreBlock);
+            assertEquals(block?.snapshotAt, result.manifest.createdAt);
+            assertEquals(block?.snapshotAt, origin.now);
+            await env.store.nativeTransaction(db => {
+                assertEquals(db.prepare("SELECT current_body FROM documents WHERE id='note'").get()?.current_body, "handwritten plus answer");
+                assertEquals(db.prepare("SELECT body FROM document_versions WHERE document_id='note' AND version=1").get()?.body, "handwritten");
+                assertEquals(db.prepare("SELECT id FROM ai_task_attempts").all(), []);
+            });
+            await assertRejects(() => env.store.nativeTransaction(assertAiDispatchAllowed), Error, "暂停");
+            await env.store.nativeTransaction(db => {
+                assertEquals(db.prepare("SELECT payload_json FROM ai_tasks WHERE id='old'").get()?.payload_json,null);
+                assertEquals(releaseAiRestore(db, block!.revision,user,env.now), false);
+            });
+            await env.systemService.restoreFromBackupZip(archive);
+            await env.store.nativeTransaction(db => {
+                assertEquals(releaseAiRestore(db, block!.revision,admin,env.now), false);
+                assertEquals(releaseAiRestore(db, aiRestoreBlock(db)!.revision,admin,env.now), true);
+                assertEquals(aiRestoreBlock(db), null);
+                assertEquals(db.prepare("SELECT key_hash FROM ai_tasks WHERE status='cancelled'").get()?.key_hash, digest("old"));
+            });
+        });
+    });
+});
+
+test("a missing dispatched delta blocks release and deleted conversations and artifacts stay absent", async () => {
+    await withBackupEnv("searcher_ai_gap_", async env => {
+        const owner = await env.addUser("gap");
+        await env.store.nativeTransaction(db => {
+            db.prepare("INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES('chat',?,'Private',1,1)").run(owner);
+            db.exec("INSERT INTO ai_messages(id,conversation_id,role,content,created_at) VALUES('msg','chat','user','private',1)");
+            for (const id of ["deleted", "retained", "trashed"]) {
+                db.prepare(`INSERT INTO documents(id,user_id,title,current_body,created_at,updated_at)
+                    VALUES(?,?,'Saved','independent answer',1,1)`).run(id,owner);
+                db.prepare(`INSERT INTO ai_artifact_receipts(id,user_id,digest,document_id,version,created_at)
+                    VALUES(?,?,'digest',?,1,1)`).run(id,owner,id);
+            }
+        });
+        await env.store.nativeTransaction(db => {
+            db.prepare("INSERT INTO document_versions(id,document_id,user_id,version,title,body,reason,created_at) VALUES('v1','trashed',?,1,'Saved','handwritten','snapshot',1)").run(owner);
+            db.exec("UPDATE documents SET deleted_at=3,current_version=3 WHERE id='trashed'");
+        });
+        const archive = await env.systemService.createFullBackupZip();
+        await env.store.nativeTransaction(db => {
+            db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,kind,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+                VALUES('lost',?,?,'probe','p','m','{}',1,'unknown',1,1)`).run(owner,digest("lost"));
+            db.prepare(`INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,currency,images,prepared_at,dispatched_at)
+                VALUES('lost','lost',?,1,'p','m','unknown','USD',1,1,1)`).run(owner);
+            db.exec(`DELETE FROM ai_tasks WHERE id='lost'; DELETE FROM ai_conversations WHERE id='chat';
+                DELETE FROM documents WHERE id='deleted'`);
+        });
+        await env.systemService.restoreFromBackupZip(archive);
+        await env.store.nativeTransaction(db => {
+            assertEquals(aiRestoreBlock(db)?.snapshotAt, env.now);
+            assertEquals(db.prepare("SELECT id FROM ai_messages").all(), []);
+            assertEquals(db.prepare("SELECT id FROM documents WHERE deleted_at IS NULL").all().map(r=>r.id), ["retained"]);
+            assertEquals(db.prepare("SELECT deleted_at FROM documents WHERE id='trashed'").get()?.deleted_at, 3);
+            assertEquals(db.prepare("PRAGMA foreign_key_check").all(), []);
+        });
+        await new DocumentsService(env.store, () => env.now).restore(owner,"trashed");
+        await env.store.nativeTransaction(db => {
+            assertEquals(db.prepare("SELECT current_body FROM documents WHERE id='trashed' AND deleted_at IS NULL").get()?.current_body, "independent answer");
+            assertEquals(db.prepare("SELECT body FROM document_versions WHERE document_id='trashed' AND version=1").get()?.body, "handwritten");
+        });
     });
 });
 
@@ -1306,7 +1720,7 @@ test("backup strips temporary text, unbound prompts and exclusive files but keep
     }, { fileDb: true });
 });
 
-test("backup preserves an independently held space original and excludes pending garbage", async () => {
+test("backup preserves a space original until its owner is deleted and excludes pending garbage", async () => {
     await withBackupEnv("searcher_backup_source_", async (env) => {
         const userId = await env.addUser("sourceowner");
         const holder = { kind: "source", id: "version" } as const;
@@ -1362,6 +1776,8 @@ test("backup preserves an independently held space original and excludes pending
             fflate.unzipSync(backup)[`assets/ai-blobs/${deleted}.bin`],
             undefined,
         );
+        await env.systemService.restoreFromBackupZip(backup);
+        assertEquals((await readAiAsset(env.store, env.aiBlobStore, userId, id, holder))?.bytes, bytes);
         await env.store.nativeTransaction((db) =>
             db.prepare("DELETE FROM users WHERE id=?").run(userId),
         );
@@ -1372,11 +1788,7 @@ test("backup preserves an independently held space original and excludes pending
             await readAiAsset(env.store, env.aiBlobStore, userId, id),
             null,
         );
-        assertEquals(
-            (await readAiAsset(env.store, env.aiBlobStore, userId, id, holder))
-                ?.bytes,
-            bytes,
-        );
+        assertEquals(await readAiAsset(env.store, env.aiBlobStore, userId, id, holder), null);
     });
 });
 
@@ -1449,10 +1861,7 @@ test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and rest
                 await env.avatarAssetStore.readBytes(seeded.dispRef),
                 seeded.dispBytes,
             );
-            assertEquals(
-                await env.aiBlobStore.readBytes(await restoredRef(env, seeded.blobId)),
-                seeded.blobBytes,
-            );
+            assertEquals(await env.aiBlobStore.listFiles(), []);
             const [avatarRow] = await env.store.read((db) =>
                 db.select().from(userAvatars).all(),
             );
@@ -1461,8 +1870,7 @@ test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and rest
             const [blobRow] = await env.store.read((db) =>
                 db.select().from(aiBlobs).all(),
             );
-            assertEquals(blobRow?.storageRef === seeded.blobRef, false);
-            assertEquals(blobRow?.data, null);
+            assertEquals(blobRow, undefined);
         },
         { fileDb: true },
     );
@@ -1502,10 +1910,7 @@ test("backup 2.0.0: exports avatars and AI blobs raw, validates counts, and rest
                 await env.avatarAssetStore.readBytes(seeded.dispRef),
                 seeded.dispBytes,
             );
-            assertEquals(
-                await env.aiBlobStore.readBytes(await restoredRef(env, seeded.blobId)),
-                seeded.blobBytes,
-            );
+            assertEquals(await env.aiBlobStore.listFiles(), []);
         },
         { fileDb: false },
     );
@@ -1805,7 +2210,7 @@ test("backup 1.0.0 compatibility: migrates pre-0057 DB, strips inline parts_json
                 const restored =
                     await env.systemService.restoreFromBackupZip(v1Zip);
                 assertEquals(restored.manifest.version, "1.0.0");
-                assertEquals(restored.warnings, []);
+                assertMatch(restored.warnings.join(""), /暂停调用/);
 
                 const [avatar] = await env.store.read((db) =>
                     db.select().from(userAvatars).all(),
@@ -2327,12 +2732,14 @@ test("a second connection cannot sweep a verified install before publication or 
             if (ref !== seeded.blobRef) {
                 verified = ref;
                 assertEquals(await collectAiAssets(other, files), 0);
+                await assertRejects(() => other.nativeTransaction(assertAiDispatchAllowed), Error, "locked");
             }
             return bytes;
         };
         try {
             await env.systemService.restoreFromBackupZip(zip);
             assertEquals(verified, await restoredRef(env, seeded.blobId));
+            await assertRejects(() => other.nativeTransaction(assertAiDispatchAllowed), Error, "replaced");
             assertEquals(await collectAiAssets(other, files), 0);
         } finally {
             await other.close();
@@ -2513,12 +2920,24 @@ test("backup rejects a message original held only by an independent save", async
         const owner = await env.addUser("messageowner");
         const seeded = await seedDiskAvatarAndAiBlob(env, owner);
         await env.store.nativeTransaction((db) => {
+            db.prepare("INSERT INTO ai_messages(id,conversation_id,role,content,parts_json,created_at) VALUES('txt',?,'user','question',?,1)").run(
+                seeded.convId, JSON.stringify([{ type: "attachment", id: "text", data: "hello" }]),
+            );
             db.prepare("INSERT INTO ai_messages(id,conversation_id,role,content,parts_json,created_at) VALUES('msg',?,'user','',?,1)").run(
                 seeded.convId,
                 JSON.stringify([{ type: "attachment", id: seeded.blobId }, { type: "attachment", id: "text", data: "hello" }]),
             );
         });
+        await env.store.nativeTransaction(db => db.exec("UPDATE ai_conversations SET active_leaf_message_id='msg'; UPDATE ai_messages SET parent_message_id='txt' WHERE id='msg'"));
         const files = await env.backupFiles();
+        await env.systemService.restoreFromBackupZip(fflate.zipSync(files));
+        await env.store.nativeTransaction(db => {
+            const branch = db.prepare(`SELECT parent.content,parent.parts_json,leaf.parts_json AS mixed FROM ai_conversations c
+                JOIN ai_messages leaf ON leaf.id=c.active_leaf_message_id JOIN ai_messages parent ON parent.id=leaf.parent_message_id`).get();
+            assertEquals(branch?.content,"question");
+            assertEquals(JSON.parse(String(branch?.parts_json))[0].data,"hello");
+            assertEquals(JSON.parse(String(branch?.mixed)).map((p: { id: string }) => p.id),[seeded.blobId,"text"]);
+        });
         const db = new DatabaseSync(":memory:");
         try {
             db.deserialize(files["database.sqlite"]);

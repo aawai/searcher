@@ -3,9 +3,11 @@ import { assertEquals } from "@std/assert";
 import {
     applyManualOverride,
     applyVisionOverride,
+    getTransportSupportedLevels,
     mergeModelMetadata,
     normalizeRawModelCapabilities,
     populateModelDtoCapabilities,
+    populateModelDtoCapabilitiesFromMetadata,
     type ReasoningCapability,
     resolveEffectiveCapability,
     resolveVisionOverride,
@@ -297,6 +299,22 @@ test("ModelCapabilities: discovery without explicit default preserves Provider d
             }).defaultReasoningEffort,
             null,
         );
+    }
+});
+
+test("ModelCapabilities: provider reasoning without levels offers no effort in preview or chat", () => {
+    const modelId = "generic-supported";
+    const reasoning = normalizeRawModelCapabilities({ reasoning: true }, modelId);
+    const metadata = { capabilities: { discovered: { reasoning } } };
+    const transport = { type: "openai_reasoning_effort" } as const;
+    assertEquals(getTransportSupportedLevels(transport).includes("high"), true);
+    for (const dto of [
+        populateModelDtoCapabilitiesFromMetadata(metadata, modelId),
+        populateModelDtoCapabilities({ id: "m", modelId, metadataJson: JSON.stringify(metadata) }),
+    ]) {
+        assertEquals(dto.supportsReasoning, true);
+        assertEquals(dto.reasoningEfforts, []);
+        assertEquals(dto.defaultReasoningEffort, null);
     }
 });
 

@@ -53,8 +53,10 @@ test("editor-ai-helpers: model preference storage and fallback resolution", () =
     assertEquals(readPreferredEditorAiModelId(fakeStorage, "u1"), "m2");
 
     assertEquals(resolveEditorAiModel([m1, m2], "m2")?.id, "m2");
-    // Disabled/removed preferred model falls back to default
-    assertEquals(resolveEditorAiModel([m1], "m2")?.id, "m1");
+    assertEquals(resolveEditorAiModel([m1], ""), null);
+    assertEquals(resolveEditorAiModel([m1], undefined), m1);
+    // A removed target must not silently redirect the document.
+    assertEquals(resolveEditorAiModel([m1], "m2"), null);
     assertEquals(resolveEditorAiModel([], "m2"), null);
 });
 

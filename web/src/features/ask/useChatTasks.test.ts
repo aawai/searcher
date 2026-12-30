@@ -126,6 +126,23 @@ it("rejects stale account reads and closes observation without cancelling", asyn
     expect(settled).not.toHaveBeenCalled();
     expect(request).toHaveBeenCalledTimes(2);
 });
+it("a previous account's delayed response cannot repopulate a new account with the same task ID", async () => {
+    const former = observer;
+    const delayed = Promise.withResolvers<Response>();
+    request.mockReturnValueOnce(delayed.promise);
+    await tick();
+    close();
+    observer = createChatObserver({ expectedUserId: "next", onSettled: settled, onLease: lease });
+    request.mockResolvedValueOnce(reply([{ ...base, progress: { text: "current" } }]));
+    close = observer.start();
+    await tick();
+    delayed.resolve(reply([{ ...base, seq: 20, status: "failed" }]));
+    await tick();
+    expect(former.getSnapshot().tasks).toEqual([]);
+    expect(observer.getSnapshot().tasks[0]?.progress).toEqual({ text: "current" });
+    expect(settled).not.toHaveBeenCalled();
+});
+
 it("releases both HTTP/1 slots on blur, polls, and resyncs on focus", async () => {
     request.mockResolvedValueOnce(reply([base, { ...base, taskId: "two" }]));
     await tick();
@@ -163,6 +180,20 @@ it("quarantines terminal snapshots delayed beyond their lease and rechecks once"
     expect(lease).not.toHaveBeenCalled();
     expect(settled).not.toHaveBeenCalled();
 });
+it("drops recovered question context at the terminal deadline and rejects delayed snapshots", async () => {
+    const task = { ...base, status: "unknown" as const, expiresAt: Date.now() + 10 };
+    request.mockResolvedValueOnce(reply([task])).mockResolvedValueOnce(reply([task]));
+    await tick();
+    await vi.advanceTimersByTimeAsync(9);
+    expect(observer.getSnapshot().tasks[0]?.progress).toEqual({ text: "old" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(observer.getSnapshot().tasks).toEqual([]);
+    observer.refresh();
+    await tick();
+    expect(observer.getSnapshot().tasks).toEqual([]);
+    expect(settled).not.toHaveBeenCalled();
+});
+
 it("rechecks a stale poll and publishes only the renewed completion", async () => {
     const stale = {
         ...base, status: "succeeded", seq: 2,
@@ -205,7 +236,7 @@ it("observes another window, deduplicates lease and settlement across focus chan
     expect(settled).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledTimes(4);
 });
-it("reuses the same serialized key once on transport loss, never retries rejected submissions", async () => {
+it("never replays a paid submission after transport loss or rejection", async () => {
     request.mockResolvedValueOnce(reply([]));
     await tick();
     const input = {
@@ -213,19 +244,17 @@ it("reuses the same serialized key once on transport loss, never retries rejecte
         requestKey: "fixed",
         payload: { prompt: "test" },
     };
-    request
-        .mockRejectedValueOnce(new TypeError("lost"))
-        .mockResolvedValueOnce(reply(base));
-    await observer.submit(input);
+    request.mockRejectedValueOnce(new TypeError("lost"));
+    await expect(observer.submit(input)).rejects.toThrow("避免重复发送");
+    expect(request).toHaveBeenCalledTimes(2);
     expect(request.mock.calls[1]![1]?.body).toEqual(JSON.stringify(input));
-    expect(request.mock.calls[2]![1]?.body).toEqual(JSON.stringify(input));
     request.mockResolvedValueOnce(
         Response.json({ status: false, message: "private" }, { status: 409 }),
     );
     await expect(
         observer.submit({ ...input, requestKey: "next" }),
     ).rejects.toThrow("分支");
-    expect(request).toHaveBeenCalledTimes(4);
+    expect(request).toHaveBeenCalledTimes(3);
 });
 it("recovers a cancellation race once and discards inaccessible task data", async () => {
     request.mockResolvedValueOnce(reply([base]));

@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { PurposeDefaults, PurposePolicy } from "@shared/ai/capability.ts";
+import { useAiPolicy, useAiScope } from "../../features/ask/ai-access.tsx";
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
+import { subscribeAiCapabilitiesChanged } from "../../features/omnibox/useAiModels.ts";
 import type {
     AiModelDto,
     AiProviderDto,
@@ -15,19 +18,16 @@ import {
     resolveIconStyle,
 } from "@shared/icon-prompts.ts";
 import type { PreferencesDto } from "@shared/contracts.ts";
-import { type api, json } from "../../lib/api.ts";
+import { createRandomId } from "../../lib/random-id.ts";
+import { type api, ApiError, json } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
 
 const initialDefaults: {
-    modelId: string;
     style: LogoStyle;
     count: 1 | 2 | 3;
-    protocol: ImageProtocol;
 } = {
-    modelId: "",
     style: DEFAULT_ICON_STYLE_ID,
     count: ICON_CANDIDATE_COUNT_DEFAULT,
-    protocol: "openai",
 };
 
 interface Candidate {
@@ -48,6 +48,9 @@ export interface ReferenceIconInfo {
 }
 
 interface ConfirmedRequestSnapshot {
+    requestKey: string;
+    configurationId: string;
+    reviewedProtocol: boolean;
     providerId: string;
     providerName: string;
     baseUrl: string;
@@ -61,9 +64,8 @@ interface ConfirmedRequestSnapshot {
     siteDomain?: string;
     description?: string;
     referenceIcon?: ReferenceIconInfo | null;
-    finalPrompt: string;
+    prompts: string[];
     isPromptCustomized: boolean;
-    customPrompt?: string;
 }
 
 export interface LogoSessionOptions {
@@ -95,17 +97,25 @@ export function useLogoSession(options: LogoSessionOptions) {
         request,
     } = options;
     const latest = useCommittedRef(options);
+    const scope = useAiScope();
+    const scopedKey = scope + ":" + sessionKey;
+    const { can, state } = useAiPolicy();
+    const permissionHint = can("images", "send") ? "" : state === "loading"
+        ? "正在获取图片权限…"
+        : state === "failed" ? "无法获取图片权限，请刷新后重试。" : "当前账户或部署未开放图片生成和编辑。";
+    const pendingReview = useRef<ConfirmedRequestSnapshot | null>(null);
+    const unresolved = useRef<{ key: string; fingerprint: string } | null>(null);
     const [owner, setOwner] = useState<{ key: string | null }>({ key: null });
     const activeOwner = useCommittedRef(owner);
     const mounted = useRef(false);
     const [loadingModels, setLoadingModels] = useState(true);
-    const [models, setModels] = useState<AiModelDto[]>([]);
+    const [allModels, setModels] = useState<AiModelDto[]>([]);
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
     const [iconPrefs, setIconPrefs] = useState<IconGenerationPreferences>({});
-    const [selectedId, setSelectedId] = useState("");
+    const [preferred, setPreferred] = useState<PurposeDefaults>({});
+    const [choices, setChoices] = useState<PurposeDefaults>({});
     const [style, setStyle] = useState<LogoStyle>(DEFAULT_ICON_STYLE_ID);
     const [count, setCount] = useState<1 | 2 | 3>(ICON_CANDIDATE_COUNT_DEFAULT);
-    const [imageProtocol, setImageProtocol] = useState<ImageProtocol>("openai");
     const [description, setDescription] = useState("");
     const [referenceIcon, setReferenceIcon] = useState<
         ReferenceIconInfo | null
@@ -114,7 +124,11 @@ export function useLogoSession(options: LogoSessionOptions) {
     const [customPrompt, setCustomPrompt] = useState<string | null>(null);
     const [promptExpanded, setPromptExpanded] = useState(false);
 
-    const [confirmOpen, setConfirmOpen] = useState(false);
+    const [confirmOpen, setReviewOpen] = useState(false);
+    function setConfirmOpen(open: boolean) {
+        if (!open) pendingReview.current = null;
+        setReviewOpen(open);
+    }
     const [confirmSnapshot, setConfirmSnapshot] = useState<
         ConfirmedRequestSnapshot | null
     >(null);
@@ -124,6 +138,17 @@ export function useLogoSession(options: LogoSessionOptions) {
     >(null);
     const [busy, setBusy] = useState(false);
     const modelLoad = useRef<Promise<unknown> | null>(null);
+    const initialized = useRef(false);
+    const [modelError, setModelError] = useState("");
+    const [revision, setRevision] = useState(0);
+    function reloadModels() {
+        modelLoad.current = null;
+        pendingReview.current = null;
+        setReviewOpen(false);
+        setConfirmSnapshot(null);
+        setLoadingModels(true);
+        setRevision((current) => current + 1);
+    }
     const busyRun = useRef<{
         iconEpoch: number;
         controller: AbortController;
@@ -135,28 +160,32 @@ export function useLogoSession(options: LogoSessionOptions) {
         return () => {
             mounted.current = false;
             modelLoad.current = null;
+            initialized.current = false;
+            unresolved.current = null;
+            pendingReview.current = null;
             busyRun.current?.controller.abort();
             busyRun.current = null;
         };
     }, [owner]);
 
-    if (owner.key !== sessionKey) {
-        setOwner({ key: sessionKey });
+    if (owner.key !== scopedKey) {
+        setOwner({ key: scopedKey });
         setDefaults(initialDefaults);
+        setModelError("");
         setModels([]);
         setProviders([]);
         setIconPrefs({});
         setLoadingModels(true);
-        setSelectedId("");
+        setPreferred({});
+        setChoices({});
         setStyle(DEFAULT_ICON_STYLE_ID);
         setCount(ICON_CANDIDATE_COUNT_DEFAULT);
-        setImageProtocol("openai");
         setDescription("");
         setReferenceIcon(null);
         setUseReferenceIcon(true);
         setCustomPrompt(null);
         setPromptExpanded(false);
-        setConfirmOpen(false);
+        setReviewOpen(false);
         setConfirmSnapshot(null);
         setCandidates([]);
         setSelectedCandidateIndex(null);
@@ -164,7 +193,7 @@ export function useLogoSession(options: LogoSessionOptions) {
     }
 
     // An AI result must not replace the original used for regeneration.
-    if (owner.key === sessionKey) {
+    if (owner.key === scopedKey) {
         if (currentIconAssetId && currentIconPreviewUrl) {
             if ((!referenceIcon || currentIconSource !== "ai") &&
                 (referenceIcon?.assetId !== currentIconAssetId ||
@@ -180,24 +209,30 @@ export function useLogoSession(options: LogoSessionOptions) {
     }
 
     useEffect(() => {
+        if (sessionKey) return subscribeAiCapabilitiesChanged(reloadModels);
+    }, [sessionKey]);
+
+    useEffect(() => {
         if (!enabled || !sessionKey || modelLoad.current) return;
+        setLoadingModels(true);
+        setModelError("");
+        const { request } = latest.current;
         const load = Promise.all([
-            request<AiModelDto[]>("/api/ai/models"),
+            request<PurposePolicy>("/api/ai/model-defaults"),
             request<AiProviderDto[]>("/api/ai/providers"),
-            request<PreferencesDto>("/api/preferences").catch(() => null),
+            request<PreferencesDto>("/api/preferences"),
         ]);
         modelLoad.current = load;
         const isCurrent = () => activeOwner.current === owner && modelLoad.current === load;
-        void load.then(([items, availableProviders, prefs]) => {
+        void load.then(([policy, availableProviders, prefs]) => {
             if (!isCurrent()) return;
             setProviders(availableProviders);
-            const available = items.filter((item) =>
-                item.enabled && item.visibleToUsers &&
-                item.providerEnabled !== false
-            );
-            setModels(available);
-            setSelectedId((current) => current || available[0]?.id || "");
-
+            setModels(policy.models.filter((item) =>
+                item.enabled && item.visibleToUsers && item.providerEnabled !== false &&
+                item.configurationId && item.imageProtocol &&
+                availableProviders.some((provider) => provider.id === item.providerId && provider.enabled)
+            ));
+            setPreferred(policy.defaults);
             const ig = prefs?.aiGenerationDefaults?.iconGeneration ?? {};
             setIconPrefs(ig);
             const resolvedDefault = resolveIconStyle(
@@ -206,24 +241,20 @@ export function useLogoSession(options: LogoSessionOptions) {
             );
             const nextStyle = resolvedDefault?.id ?? DEFAULT_ICON_STYLE_ID;
             const nextCount = ig.defaultCount ?? ICON_CANDIDATE_COUNT_DEFAULT;
-            const nextProtocol = ig.defaultProtocol ?? "openai";
-            setDefaults({
-                modelId: available[0]?.id || "",
-                style: nextStyle,
-                count: nextCount,
-                protocol: nextProtocol,
-            });
-            setStyle(nextStyle);
-            setCount(nextCount);
-            setImageProtocol(nextProtocol);
-        }).catch((error) => {
-            if (isCurrent() && latest.current.enabled) {
-                latest.current.onError(errorMessage(error));
+            setDefaults({ style: nextStyle, count: nextCount });
+            if (!initialized.current) {
+                initialized.current = true;
+                setStyle(nextStyle);
+                setCount(nextCount);
             }
-        }).finally(() => {
-            if (isCurrent()) setLoadingModels(false);
+            setLoadingModels(false);
+        }).catch((error) => {
+            if (!isCurrent()) return;
+            modelLoad.current = null;
+            setModelError(errorMessage(error));
+            setLoadingModels(false);
         });
-    }, [sessionKey, enabled, request, latest, activeOwner, owner]);
+    }, [sessionKey, enabled, revision, latest, activeOwner, owner]);
 
     const styleOptions: StyleOption[] = useMemo(() => [
         ...BUILTIN_ICON_STYLES.map((item) => ({
@@ -251,12 +282,30 @@ export function useLogoSession(options: LogoSessionOptions) {
         ? referenceIcon
         : null;
 
+    useEffect(() => {
+        if (!confirmOpen || (enabled && !permissionHint &&
+            confirmSnapshot?.referenceIcon?.assetId === effectiveReference?.assetId)) return;
+        setConfirmOpen(false);
+        setConfirmSnapshot(null);
+    }, [enabled, permissionHint, confirmOpen, confirmSnapshot, effectiveReference]);
+
+    const purpose = effectiveReference ? "imageEditing" : "imageGeneration";
+    const models = useMemo(() => allModels.filter((item) => item.capabilityStates?.[purpose].effective), [allModels, purpose]);
+    const requested = choices[purpose] ?? preferred[purpose];
+    const selected = models.find((item) => item.id === requested);
+    const selectedId = selected?.id ?? "";
+    const imageProtocol = selected?.imageProtocol;
+    const protocolConflict = !!imageProtocol && !!iconPrefs.defaultProtocol && iconPrefs.defaultProtocol !== imageProtocol;
+    function setSelectedId(id: string) {
+        setChoices((current) => ({ ...current, [purpose]: id }));
+    }
+
     const autoPrompt = useMemo(() => {
         const name = siteName.trim().slice(0, 100) || "App";
         const domain = siteDomain?.trim().slice(0, 253) || undefined;
         const desc = description.trim().slice(0, 300) || undefined;
         const hasRef = Boolean(effectiveReference);
-        return buildIconPrompt({
+        return (candidateIndex: number) => buildIconPrompt({
             siteName: name,
             siteDomain: domain,
             description: desc,
@@ -265,7 +314,7 @@ export function useLogoSession(options: LogoSessionOptions) {
             template: hasRef
                 ? iconPrefs.referenceTemplate
                 : iconPrefs.textTemplate,
-            candidateIndex: 1,
+            candidateIndex,
             candidateCount: count,
         });
     }, [
@@ -280,11 +329,12 @@ export function useLogoSession(options: LogoSessionOptions) {
     ]);
 
     const isPromptCustomized = customPrompt !== null;
-    const effectivePrompt = customPrompt !== null ? customPrompt : autoPrompt;
+    const effectivePrompt = useMemo(() => customPrompt ?? autoPrompt(1), [customPrompt, autoPrompt]);
 
     function promptGenerateConfirm() {
-        const model = models.find((item) => item.id === selectedId);
-        if (!model) return;
+        const model = selected;
+        if (!enabled || loadingModels || !modelLoad.current || permissionHint || busy ||
+            !model?.configurationId || !imageProtocol) return;
         const name = siteName.trim().slice(0, 100);
         if (!name) {
             onError("请先填写名称或网址");
@@ -306,7 +356,9 @@ export function useLogoSession(options: LogoSessionOptions) {
         const trimmedDesc = description.trim().slice(0, 300);
         const finalDesc = trimmedDesc ? trimmedDesc : undefined;
 
-        const snapshot: ConfirmedRequestSnapshot = {
+        const details = {
+            configurationId: model.configurationId,
+            reviewedProtocol: protocolConflict,
             providerId: model.providerId,
             providerName: provider.name,
             baseUrl: provider.baseUrl,
@@ -320,11 +372,17 @@ export function useLogoSession(options: LogoSessionOptions) {
             siteDomain: finalDomain,
             description: finalDesc,
             referenceIcon: effectiveReference,
-            finalPrompt: effectivePrompt.trim(),
+            prompts: isPromptCustomized ? [customPrompt.trim()] :
+                Array.from({ length: count }, (_, index) => index === 0 ? effectivePrompt : autoPrompt(index + 1)),
             isPromptCustomized,
-            customPrompt: isPromptCustomized ? customPrompt.trim() : undefined,
         };
 
+        const fingerprint = JSON.stringify(details);
+        const snapshot = {
+            ...details,
+            requestKey: unresolved.current?.fingerprint === fingerprint ? unresolved.current.key : createRandomId(),
+        };
+        pendingReview.current = snapshot;
         setConfirmSnapshot(snapshot);
         setConfirmOpen(true);
     }
@@ -370,13 +428,21 @@ export function useLogoSession(options: LogoSessionOptions) {
     }
 
     async function executeGenerate(snapshot: ConfirmedRequestSnapshot) {
+        if (!enabled || !confirmOpen || permissionHint ||
+            snapshot.referenceIcon?.assetId !== effectiveReference?.assetId ||
+            pendingReview.current !== snapshot || snapshot !== confirmSnapshot) return;
+        pendingReview.current = null;
         await runLogoTask(
             () => {
-                setCandidates([]);
-                setSelectedCandidateIndex(null);
+                setConfirmOpen(false);
+                setConfirmSnapshot(null);
             },
-            async ({ isCurrentRun }) => {
+            async ({ isCurrentRun, signal }) => {
+                const { requestKey, ...details } = snapshot;
                 const body = {
+                    requestKey,
+                    configurationId: snapshot.configurationId,
+                    reviewedProtocol: snapshot.reviewedProtocol,
                     providerId: snapshot.providerId,
                     modelId: snapshot.modelId,
                     imageProtocol: snapshot.imageProtocol,
@@ -395,15 +461,29 @@ export function useLogoSession(options: LogoSessionOptions) {
                                 snapshot.referenceIcon.assetId,
                         }
                         : {}),
-                    ...(snapshot.customPrompt
-                        ? { customPrompt: snapshot.customPrompt }
-                        : {}),
+                    ...(snapshot.isPromptCustomized
+                        ? { customPrompt: snapshot.prompts[0] }
+                        : { reviewedPrompts: snapshot.prompts }),
                 };
-                const result = await request<{ images: Candidate[] }>(
-                    "/api/ai/logo-candidates",
-                    json("POST", body),
-                );
-                if (isCurrentRun()) setCandidates(result.images);
+                // A lost HTTP response must reconnect to the same paid operation.
+                unresolved.current = { key: requestKey, fingerprint: JSON.stringify(details) };
+                try {
+                    const result = await request<{ images: Candidate[] }>(
+                        "/api/ai/logo-candidates",
+                        { ...json("POST", body), signal },
+                    );
+                    if (isCurrentRun()) {
+                        unresolved.current = null;
+                        setSelectedCandidateIndex(null);
+                        setCandidates(result.images);
+                    }
+                } catch (error) {
+                    if (isCurrentRun() && error instanceof ApiError && error.code < 500) {
+                        unresolved.current = null;
+                        if (error.code === 409) reloadModels();
+                    }
+                    throw error;
+                }
             },
         );
     }
@@ -436,6 +516,11 @@ export function useLogoSession(options: LogoSessionOptions) {
 
     return {
         loadingModels,
+        modelError,
+        reloadModels,
+        permissionHint,
+        protocolConflict,
+        staleSelection: !!requested && !selected,
         models,
         providers,
         selectedId,
@@ -457,16 +542,15 @@ export function useLogoSession(options: LogoSessionOptions) {
         busy,
         hasDraft: Boolean(description.trim()) ||
             isPromptCustomized ||
-            selectedId !== defaults.modelId ||
+            (choices.imageGeneration !== undefined && choices.imageGeneration !== preferred.imageGeneration) ||
+            (choices.imageEditing !== undefined && choices.imageEditing !== preferred.imageEditing) ||
             style !== defaults.style ||
             count !== defaults.count ||
-            imageProtocol !== defaults.protocol ||
             candidates.length > 0 ||
             busy,
         setSelectedId,
         setStyle,
         setCount,
-        setImageProtocol,
         setDescription,
         setUseReferenceIcon,
         setCustomPrompt,

@@ -1,4 +1,6 @@
 import type { GenerationConfig, ReasoningEffort } from "./reasoning.ts";
+import type { ChatSuggestion, ModelFields, ProviderSelection } from "./provider-preview.ts";
+import type { AuthMode, ProtocolChoice, ProviderProtocol } from "./provider-protocol.ts";
 import type {
     DiscoveryMode,
     NativeWebSearchMode,
@@ -71,6 +73,8 @@ export interface TestWebSearchResultDto {
 }
 
 export interface AiProviderDto {
+    protocol?: ProviderProtocol;
+    authMode?: AuthMode;
     id: string;
     ownerUserId: string | null;
     scope: ProviderScope;
@@ -78,13 +82,23 @@ export interface AiProviderDto {
     baseUrl: string;
     apiKeyMasked: string;
     discoveryMode: DiscoveryMode;
+    sharedUsagePending?: boolean;
+    manualOnly?: boolean;
     enabled: boolean;
     createdAt: number;
     updatedAt: number;
 }
 
 export interface AiModelDto {
+    chatSuggestion?: ChatSuggestion;
+    protocol?: ProviderProtocol;
     providerName?: string;
+    alias?: string;
+    fields?: ModelFields;
+    deprecated?: boolean;
+    manual?: boolean;
+    missing?: boolean;
+    suggestedImageGeneration?: boolean;
     supportsImageGeneration?: boolean;
     supportsImageEditing?: boolean;
     imageProtocol?: ImageProtocol;
@@ -112,16 +126,23 @@ export interface AiModelDto {
     updatedAt: number;
 }
 
-export interface CreateProviderInput {
+export interface CreateProviderInput extends ProviderSelection {
+    protocol?: ProtocolChoice;
+    authMode?: AuthMode;
+    requestKey?: string;
     name: string;
     baseUrl: string;
-    apiKey: string;
+    apiKey?: string;
     scope?: ProviderScope;
     discoveryMode?: DiscoveryMode;
     enabled?: boolean;
 }
 
 export interface UpdateProviderInput {
+    protocol?: ProtocolChoice;
+    authMode?: AuthMode;
+    approveSharedUsage?: boolean;
+    expectedUpdatedAt?: number;
     name?: string;
     baseUrl?: string;
     apiKey?: string;
@@ -131,6 +152,9 @@ export interface UpdateProviderInput {
 }
 
 export interface UpdateModelInput {
+    alias?: string | null;
+    convertToManual?: boolean;
+    reset?: "all" | "chat" | "vision" | "tools" | "reasoning" | "nativeWebSearch" | "imageGeneration" | "imageEditing" | "imageProtocol";
     resetCapabilities?: boolean;
     supportsText?: boolean;
     supportsTools?: boolean;
@@ -307,6 +331,7 @@ export interface ToolsConfig {
 }
 
 export interface ChatStreamRequest extends GenerationConfig {
+    entry?: "editor" | "inline";
     conversationId?: string;
     providerId?: string;
     modelId?: string;

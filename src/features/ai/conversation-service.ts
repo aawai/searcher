@@ -1,5 +1,5 @@
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import type { DatabaseStore, SearchDatabase } from "../../db/database.ts";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { DatabaseStore, type SearchDatabase } from "../../db/database.ts";
 import {
     aiConversations,
     aiMessages,
@@ -10,7 +10,7 @@ import {
     aiConversationContexts,
     aiDocumentSnapshots,
 } from "../../db/ai-context-schema.ts";
-import { aiTaskAttempts, aiTasks } from "../../db/ai-task-schema.ts";
+import { freezeUnresolvedTasks, purgeConversationTasks, purgeUnleasedTasks } from "./task-state.ts";
 import type {
     AiConversationDto,
     AiMessageDto,
@@ -374,40 +374,8 @@ export class AiConversationService {
                         changes.systemInstruction = input.systemInstruction;
                 }
                 if (changingScope) {
-                    const [active] = await tx
-                        .select({ id: aiMessages.id })
-                        .from(aiMessages)
-                        .where(
-                            and(
-                                eq(aiMessages.conversationId, id),
-                                eq(aiMessages.status, "streaming"),
-                            ),
-                        )
-                        .limit(1)
-                        .all();
-                    const [task] = await tx
-                        .select({ id: aiTasks.id })
-                        .from(aiTasks)
-                        .where(
-                            and(
-                                eq(aiTasks.userId, userId),
-                                eq(aiTasks.conversationId, id),
-                                or(
-                                    inArray(aiTasks.status, ["running", "cancel_requested", "unknown"]),
-                                    sql`exists (select 1 from ${aiTaskAttempts}
-                                        where ${aiTaskAttempts.taskId} = ${aiTasks.id}
-                                        and ${aiTaskAttempts.status} = 'unknown'
-                                        and ${aiTaskAttempts.personalCostMicros} is null)`,
-                                ),
-                            ),
-                        )
-                        .limit(1)
-                        .all();
-                    if (active || task)
-                        throw new AiServiceError(
-                            "正在生成或存在待对账调用，请先等待、停止或完成对账。",
-                            409,
-                        );
+                    const native = DatabaseStore.activeConnection(db);
+                    freezeUnresolvedTasks(native, userId, { conversationId: id });
                     if (input.spaceId) {
                         const [space] = await tx
                             .select({ revision: aiSpaces.revision })
@@ -427,6 +395,7 @@ export class AiConversationService {
                             input.expectedSpaceRevision,
                         );
                     }
+                    if (!row.historyEnabled) purgeUnleasedTasks(native, id, now);
                     changes.spaceId = history ? (input.spaceId ?? null) : null;
                     await tx
                         .delete(aiConversationContexts)
@@ -699,26 +668,29 @@ export class AiConversationService {
 
     async #setDeleted(userId: string, id: string, deleted: boolean) {
         const now = this.#now();
-        const dto = await this.#store.run(async (db) => {
-            const [row] = await db
-                .update(aiConversations)
-                .set({
-                    deletedAt: deleted ? now : null,
-                    updatedAt: now,
-                    revision: sql`${aiConversations.revision}+1`,
-                    closedAt: null,
-                })
-                .where(
-                    and(
-                        eq(aiConversations.id, id),
-                        eq(aiConversations.userId, userId),
-                    ),
-                )
-                .returning()
-                .all();
-            if (!row) throw new AiServiceError("对话不存在", 404);
-            return conversationDto(db, row);
-        });
+        const dto = await this.#store.run((db) =>
+            db.transaction(async (tx) => {
+                const [row] = await tx
+                    .update(aiConversations)
+                    .set({
+                        deletedAt: deleted ? now : null,
+                        updatedAt: now,
+                        revision: sql`${aiConversations.revision}+1`,
+                        closedAt: null,
+                    })
+                    .where(
+                        and(
+                            eq(aiConversations.id, id),
+                            eq(aiConversations.userId, userId),
+                        ),
+                    )
+                    .returning()
+                    .all();
+                if (!row) throw new AiServiceError("对话不存在", 404);
+                if (deleted) purgeConversationTasks(DatabaseStore.activeConnection(db), id);
+                return conversationDto(tx, row);
+            }),
+        );
         publishAiChange(userId, "conversation", id, dto.revision);
         return dto;
     }

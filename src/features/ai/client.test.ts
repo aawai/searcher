@@ -29,6 +29,31 @@ function collectClientEvents(fetchFn: typeof fetch, baseUrl = BASE_URL) {
     );
 }
 
+test("AI Client: interrupted streams retain acceptance; a 202 cannot complete a tool round", async () => {
+    const partial = 'data: {"id":"chat-1","choices":[]}\n\n';
+    assertEquals((await collectClientEvents(sseBodyFetch(partial))).at(-1)?.upstreamId, "chat-1");
+    const queued = await collectClientEvents(async () => new Response(partial + "data: [DONE]\n\n", { status: 202 }));
+    assertEquals(queued.map((event) => event.type), ["error"]);
+    assertEquals(queued[0].upstreamId, "chat-1");
+});
+
+test("AI Client: compatible cache counts fall back independently without replacing explicit zero", async () => {
+    const usage = {
+        prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: {},
+        prompt_cache_hit_tokens: 40, cache_creation_input_tokens: 6,
+    };
+    const last = async () => (await collectClientEvents(sseBodyFetch(
+        `data: ${JSON.stringify({ usage, choices: [] })}\n\ndata: [DONE]\n\n`,
+    ))).at(-1);
+    assertEquals(await last(), {
+        type: "done", inputTokens: 100, outputTokens: 10,
+        cacheReadTokens: 40, cacheWriteTokens: 6,
+    });
+    usage.prompt_tokens_details = { cached_tokens: 0, cache_write_tokens: 0 };
+    assertEquals((await last())?.cacheReadTokens, 0);
+    assertEquals((await last())?.cacheWriteTokens, 0);
+});
+
 test("AI Client: EOF needs a finish reason or a sentinel", async () => {
     const partial = 'data: {"choices":[{"delta":{"content":"OK"}}]}\n\n';
     const stop = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n';
@@ -138,7 +163,7 @@ test("AI Client: invalid models responses remain Searcher errors", async () => {
 });
 
 test("AI Client: discovery and chat preserve HTTP origin, port and base path", async () => {
-    for (const base of ["http://47.251.165.7:8888/v1", "http://api.example.com/v1"]) {
+    for (const base of ["http://8.8.8.8:8888/tenant/v1", "http://api.example.com/v1"]) {
         const urls: string[] = [];
         const fetchFn: typeof fetch = (input) => {
             const url = String(input);

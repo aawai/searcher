@@ -3,7 +3,8 @@ import type {
     AiGenerationDefaultsDto,
     PreferencesDto,
 } from "@shared/contracts.ts";
-import { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
+import { chatPurposes, effectiveCapability, pickDefaultAiModel, preferredChatModel, type ModelPurpose } from "@shared/ai/capability.ts";
+import type { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
 import { api } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
@@ -21,11 +22,15 @@ import {
 } from "./inline-answer.ts";
 import type { AiHandoff } from "./ai-handoff.ts";
 import { emitBotanicalResonance } from "../../components/wallpaper/botanical-resonance.ts";
-import { subscribeAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
+import { subscribeAiCapabilitiesChanged, usableModels, useModelsRefreshing } from "../omnibox/useAiModels.ts";
 
 interface AnswerSettings {
-    capabilities: AiCapabilitiesDto;
+    preferred?: string;
+    required?: ModelPurpose;
+    models?: AiModelDto[];
+    tools: AiCapabilitiesDto["tools"];
     defaults: AiGenerationDefaultsDto;
+    resolveGeneration: typeof resolveModelSwitchGenerationConfig;
 }
 
 const NO_TOOLS: ToolsConfig = {
@@ -33,13 +38,6 @@ const NO_TOOLS: ToolsConfig = {
     apps: false,
     webSearch: false,
 };
-
-/** Waits until a stopped request has fully let go of the stream slot. */
-async function untilIdle(isBusy: () => boolean): Promise<void> {
-    for (let attempt = 0; attempt < 100 && isBusy(); attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-}
 
 /** The card's state and actions, shared by the home layout and the card. */
 export interface InlineAnswer {
@@ -74,38 +72,39 @@ export function useInlineAnswer(
     >(null);
     const [error, setError] = useState<string | null>(null);
     const [settings, setSettings] = useState<AnswerSettings | null>(null);
-    const [pending, setPending] = useState<string | null>(null);
+    const [pending, setPending] = useState<{ text: string } | null>(null);
     const generationEpochRef = useRef(0);
-    const askRef = useRef(0);
+    const askRef = useRef<{ text: string } | null>(null);
 
-    const model = models.find((candidate) => candidate.isDefault) ??
-        models[0] ?? null;
-    const hasNativeWebSearch = Boolean(
-        model?.nativeWebSearchMode &&
-            model.nativeWebSearchMode !== "disabled",
-    );
+    const preferred = settings?.preferred;
+    const refreshing = useModelsRefreshing(models);
+    const recipients = settings?.models ?? models;
+    const model = refreshing ? null : preferred !== undefined
+        ? recipients.find((candidate) => candidate.id === preferred) ?? null
+        : pickDefaultAiModel(recipients);
+    const hasNativeWebSearch = !!model && effectiveCapability(model, "nativeWebSearch");
+    const hasTools = !!model && effectiveCapability(model, "tools");
     const toolsConfig = useMemo<ToolsConfig>(
         () =>
             settings
                 ? {
                     documents: Boolean(
-                        model?.supportsTools &&
-                            settings.capabilities.tools.documents,
+                        hasTools && settings.defaults.tools?.documents !== false &&
+                            settings.tools.documents,
                     ),
                     apps: false,
                     webSearch: Boolean(
-                        (model?.supportsTools &&
-                            settings.capabilities.tools.webSearch) ||
-                            hasNativeWebSearch,
+                        settings.defaults.tools?.webSearch &&
+                            ((hasTools && settings.tools.webSearch) || hasNativeWebSearch),
                     ),
                 }
                 : NO_TOOLS,
-        [model?.supportsTools, hasNativeWebSearch, settings],
+        [hasTools, hasNativeWebSearch, settings],
     );
     const generationConfig = useMemo<GenerationConfig>(
         () =>
             model && settings
-                ? resolveModelSwitchGenerationConfig({
+                ? settings.resolveGeneration({
                     targetModel: model,
                     userDefaults: settings.defaults,
                 })
@@ -113,10 +112,10 @@ export function useInlineAnswer(
         [model, settings],
     );
 
-    const { isStreaming, stop, reset, abortRef, sendChatRequest } =
+    const { isStreaming, stop, reset, sendChatRequest } =
         useAskStream({
             user: aiHandoff ? { id: aiHandoff.owner } : null,
-            models,
+            models: recipients,
             selectedModelId: model?.id ?? null,
             conversation,
             setConversation,
@@ -183,45 +182,65 @@ export function useInlineAnswer(
     // Send once the render that applied the settings and the cleared
     // conversation has committed: the stream hook reads both through refs.
     useEffect(() => {
-        if (pending === null) return;
+        if (refreshing || pending === null || pending !== askRef.current || !settings) return;
+        askRef.current = null;
         setPending(null);
-        if (aiHandoff) void sendChatRequest(pending);
-    }, [aiHandoff, pending, sendChatRequest]);
+        if (!model || (settings.required && !effectiveCapability(model, settings.required)) ||
+            (settings.defaults.tools?.webSearch && !toolsConfig.webSearch) ||
+            (settings.defaults.tools?.documents && !toolsConfig.documents))
+            setError("请在 AI 问答中选择支持本次请求的模型，或调整工具设置。");
+        else if (aiHandoff) void sendChatRequest(pending.text, undefined, { entry: "inline" });
+    }, [aiHandoff, model, pending, refreshing, settings, toolsConfig, sendChatRequest]);
 
     async function ask(text: string) {
-        if (!aiHandoff || !model) return;
-        const run = ++askRef.current;
+        if (!aiHandoff || !models.length) return;
+        const run = { text };
+        askRef.current = run;
         generationEpochRef.current += 1;
         reset();
         setOpen(true);
         setQuestion(text);
         setConversation(null);
         setError(null);
-        setPending(null);
-        await untilIdle(() => abortRef.current !== null);
-        if (run !== askRef.current) return;
+        // Refresh both the intended recipient and the tool permissions per question.
+        // Either can change in another window or on another device.
+        setSettings(null);
+        setPending(run);
         try {
-            if (!settings) {
-                const [capabilities, preferences] = await Promise.all([
-                    api<AiCapabilitiesDto>("/api/ai/capabilities"),
-                    api<PreferencesDto>("/api/preferences"),
-                ]);
-                if (run !== askRef.current) return;
-                setSettings({
-                    capabilities,
-                    defaults: preferences.aiGenerationDefaults ?? {},
-                });
-            }
+            const [capabilities, preferences, { resolveModelSwitchGenerationConfig }] = await Promise.all([
+                api<AiCapabilitiesDto>("/api/ai/capabilities"),
+                api<PreferencesDto>("/api/preferences"),
+                import("@shared/ai/reasoning.ts"),
+            ]);
+            if (run !== askRef.current) return;
+            const defaults = preferences.aiGenerationDefaults ?? {};
+            const purposes = chatPurposes({
+                tools: {
+                    documents: capabilities.tools.documents && defaults.tools?.documents !== false,
+                    webSearch: defaults.tools?.webSearch,
+                },
+                reasoningEffort: defaults.default?.reasoningEffort,
+            });
+            setSettings({
+                preferred: preferredChatModel(purposes, undefined, capabilities.defaults),
+                required: purposes.find(purpose => capabilities.defaults?.[purpose] !== undefined),
+                models: capabilities.models && usableModels(capabilities.models),
+                tools: capabilities.tools,
+                defaults,
+                resolveGeneration: resolveModelSwitchGenerationConfig,
+            });
         } catch (cause) {
-            if (run === askRef.current) setError(errorMessage(cause));
-            return;
+            if (run === askRef.current) {
+                askRef.current = null;
+                setPending(null);
+                setError(errorMessage(cause));
+            }
         }
-        setPending(text);
     }
 
     /** Closing stops a running answer; what was already written stays in Ask history. */
     function close() {
-        askRef.current += 1;
+        askRef.current = null;
         generationEpochRef.current += 1;
         reset();
         setPending(null);
@@ -229,7 +248,7 @@ export function useInlineAnswer(
     }
 
     // Another account, or no usable model any more: no card, no request.
-    const hasModel = model !== null;
+    const hasModel = models.length > 0;
     useLayoutEffect(() => {
         close();
         setQuestion("");
@@ -238,11 +257,14 @@ export function useInlineAnswer(
         setError(null);
     }, [aiHandoff, hasModel]);
 
-    useEffect(() => {
-        return subscribeAiCapabilitiesChanged(() => {
-            setSettings(null);
-        });
-    }, []);
+    useLayoutEffect(() => subscribeAiCapabilitiesChanged(() => {
+        setSettings(null);
+        if (askRef.current !== null) {
+            askRef.current = null;
+            setPending(null);
+            setError("模型设置已变化，请重新提问。");
+        }
+    }), []);
 
     // Escape closes the card (and aborts the request) only once nothing above
     // it consumed the key: the suggestion list closes first and open menus or

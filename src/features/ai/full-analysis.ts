@@ -9,10 +9,11 @@ import {
 import { AiServiceError } from "./errors.ts";
 import type { TaskContext } from "./task-executor.ts";
 import {
-    streamOpenAIChat,
+    streamUsage,
     isProviderRejection,
     outputIncomplete,
 } from "./client.ts";
+import { streamProviderChat } from "./provider-chat.ts";
 
 /** Each section is a separate billable attempt. Failed sections never become successful coverage. */
 export async function analyzeBatches(
@@ -37,8 +38,8 @@ export async function analyzeBatches(
         manifest.estimatedTokens += input;
         let result = "",
             ok = false;
-        for await (const event of streamOpenAIChat(
-            target.provider.baseUrl,
+        for await (const event of streamProviderChat(
+            target.provider,
             apiKey,
             {
                 model: target.model.modelId,
@@ -53,16 +54,15 @@ export async function analyzeBatches(
             task.signal,
         )) {
             if (event.type === "token") result += event.token ?? "";
+            if (event.type === "error" && event.upstreamId)
+                await task.accepted(attempt, event.upstreamId);
             if (
                 event.type === "done" ||
                 event.type === "tool_calls" ||
                 isProviderRejection(event)
             ) {
                 recordUsage(event);
-                await task.settle(attempt, {
-                    inputTokens: event.inputTokens,
-                    outputTokens: event.outputTokens,
-                });
+                await task.settle(attempt, streamUsage(event));
                 ok =
                     event.type === "done" &&
                     !outputIncomplete(event) &&

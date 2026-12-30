@@ -143,6 +143,7 @@ test("空间导入、按版本预览、明确重核对与旁支返回，不改�
             expect(fake.chatBodies).toHaveLength(0);
             await action(page, "send").click();
             await action(page, "confirm-send").click();
+            await action(page, "approve-cost").click();
             await page.waitForURL(/\/ask\/[^/]+$/);
             await page
                 .locator("[data-answer-id]")
@@ -177,6 +178,7 @@ test("空间导入、按版本预览、明确重核对与旁支返回，不改�
             await action(page, "side").click();
             await action(page, "return-from-side").waitFor();
             await send(page, "only on side");
+            await action(page, "approve-cost").click();
             await page
                 .locator("[data-answer-id]")
                 .filter({ hasText: reply })
@@ -252,6 +254,7 @@ test("跨端 A→B→A：离线重连保留草稿，已提交的排队续问停�
                 await action(page, "advanced").click();
                 await action(page, "background").click();
                 await send(page, "held-question");
+                await action(page, "approve-cost").click();
                 await action(page, "queue").waitFor();
                 await expect
                     .poll(() => fake.chatBodies.filter((b) => b.stream).length)
@@ -542,6 +545,15 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
         await chooseModel();
         expect(requests).toHaveLength(index);
         await action(page, "image-submit").click();
+        await action(page, "approve-cost").waitFor();
+        expect(requests).toHaveLength(index);
+        if (index === 0) {
+            await action(page, "decline-cost").click();
+            await action(page, "image-submit").click();
+            await action(page, "approve-cost").waitFor();
+            expect(requests).toHaveLength(0);
+        }
+        await action(page, "approve-cost").click();
         await action(page, "image-result").click();
         await images.nth(index).waitFor();
         await images
@@ -573,6 +585,7 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
             await page.locator('[data-ask-tool="images"]').click();
             await page.keyboard.press("Escape");
             await send(page, question);
+            await action(page, "approve-cost").click();
             await action(page, "image-review").waitFor();
             expect(
                 fake.chatBodies
@@ -839,6 +852,7 @@ test("工作台只发送 CRLF 原文选区，回答可写回同一来源并撤�
         await action(page, "confirm-send").waitFor();
         expect(fake.chatBodies).toHaveLength(0);
         await action(page, "confirm-send").click();
+        await action(page, "approve-cost").click();
         await page.locator("[data-answer-id]").filter({ hasText: reply }).first().waitFor();
         const requests = fake.chatBodies.filter((r) => r.stream);
         expect(requests).toHaveLength(1);
@@ -1067,6 +1081,7 @@ test("跨服务商并行回答，拒绝综合不外发且只沿所选候选续�
             second.hold();
             try {
                 await action(page, "comparison-send").click();
+                await action(page, "approve-cost").click();
                 await expect
                     .poll(() => [
                         first.chatBodies.length,
@@ -1118,6 +1133,7 @@ test("跨服务商并行回答，拒绝综合不外发且只沿所选候选续�
             expect(first.chatBodies).toHaveLength(1);
             expect(second.chatBodies).toHaveLength(1);
             await send(page, "follow-candidate-961");
+            await action(page, "approve-cost").click();
             await expect
                 .poll(() => first.chatBodies.filter((r) => r.stream).length)
                 .toBe(2);
@@ -1217,6 +1233,7 @@ test("仅用选定版本做本地资料研究：改计划须重新同意，回�
             expect(fake.chatBodies).toHaveLength(0);
             await action(page, "research-approve").click();
             await action(page, "research-submit").click();
+            await action(page, "approve-cost").click();
             await page.locator('[data-research-status="succeeded"]').waitFor();
             expect(fake.chatBodies).toHaveLength(1);
             const sent = JSON.stringify(fake.chatBodies[0].messages);

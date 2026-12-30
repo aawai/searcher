@@ -127,16 +127,15 @@ test("观察关闭不取消任务，重连只返回权威快照，管理员不�
                 await next();
             },
         ]);
-        const response = await app.request("/api/ai/tasks", {
+        const submit = (token?: string) => app.request("/api/ai/tasks", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                kind: "observe",
-                payload: {},
-                requestKey: "reconnect",
-                confirmUnknownCost: true,
-            }),
+            headers: { "Content-Type": "application/json", ...(token && { "X-AI-Confirmation": token }) },
+            body: JSON.stringify({ kind: "observe", payload: {}, requestKey: "reconnect" }),
         });
+        const challenge = await submit();
+        expect(challenge.status).toBe(428);
+        expect(sent).toBe(0);
+        const response = await submit((await challenge.json()).data.token);
         expect(response.status).toBe(200);
         const { data } = (await response.json()) as { data: TaskSnapshot };
         await started.promise;
@@ -167,8 +166,18 @@ test("观察关闭不取消任务，重连只返回权威快照，管理员不�
         expect(resumed).toContain(`id: ${result.seq}\n`);
         expect(resumed).toContain('"status":"succeeded"');
         expect(sent).toBe(1);
-        const usage = await app.request("/api/ai/usage");
-        expect((await usage.json()).data.unknown).toBe(1);
+        const detail = await app.request(`/api/ai/tasks/${data.taskId}`);
+        expect(detail.headers.get("Cache-Control")).toContain("no-store");
+        const usage = await app.request("/api/ai/usage?period=month&timeZone=Asia%2FShanghai");
+        expect((await usage.json()).data).toMatchObject({ period: "month", timeZone: "Asia/Shanghai", unknown: 1 });
+        expect((await app.request("/api/ai/usage?period=invalid")).status).toBe(400);
+        expect((await app.request("/api/ai/usage/system")).status).toBe(403);
+        const admin = { headers: { "x-as-admin": "1" } };
+        const system = await app.request("/api/ai/usage/system", admin);
+        expect((await system.json()).data.exposure).toEqual({
+            outstanding: 1, holds: [], reason: null, affectedModels: [],
+        });
+        expect((await app.request("/api/ai/usage/provider:one", admin)).status).toBe(404);
         const declare = (admin: boolean) =>
             app.request(`/api/ai/tasks/${data.taskId}/reconcile`, {
                 method: "POST",
@@ -183,10 +192,10 @@ test("观察关闭不取消任务，重连只返回权威快照，管理员不�
                 }),
             });
         expect((await declare(true)).status).toBe(404);
-        expect((await declare(false)).status).toBe(200);
+        expect((await declare(false)).status).toBe(404);
         const task = await service.tasks.get(TEST_USER.id, data.taskId);
         expect(task.attempts[0]).toMatchObject({
             costMicros: null,
-            personalCostMicros: 0,
         });
+        expect(task.attempts[0]).not.toHaveProperty("personalCostMicros");
     }));

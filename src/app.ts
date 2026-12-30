@@ -22,6 +22,7 @@ import { registerAiRoutes } from "./features/ai/ai.route.ts";
 import { AiService } from "./features/ai/service.ts";
 import { registerTaskRoutes } from "./features/ai/task.route.ts";
 import { registerCapabilityRoutes } from "./features/ai/capability.route.ts";
+import { registerPricingRoutes } from "./features/ai/pricing.route.ts";
 import { registerSpaceRoutes } from "./features/ai/space.route.ts";
 import { registerSourceRoutes } from "./features/ai/source.route.ts";
 import { registerAiSearchRoutes } from "./features/ai/search.route.ts";
@@ -559,6 +560,7 @@ export function createApp(
     registerAiRoutes(routes, sharedDeps, ai);
     registerTaskRoutes(routes, sharedDeps, ai);
     registerCapabilityRoutes(routes, sharedDeps, ai);
+    registerPricingRoutes(routes, sharedDeps, ai);
     registerSpaceRoutes(routes, sharedDeps, ai);
     registerSourceRoutes(routes, sharedDeps, ai);
     registerAiSearchRoutes(routes, sharedDeps, ai);

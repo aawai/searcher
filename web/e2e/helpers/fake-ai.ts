@@ -139,7 +139,7 @@ export async function startFakeAiProvider(
             if (url.pathname === "/v1/models") {
                 return Response.json({
                     object: "list",
-                    data: [{ id: modelId, object: "model" }],
+                    data: [{ id: modelId, object: "model", supports_text: true, supports_streaming: true }],
                 });
             }
             if (url.pathname === "/search" && options.searchResults) {

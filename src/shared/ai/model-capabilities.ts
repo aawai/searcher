@@ -1,3 +1,5 @@
+import type { ModelFields } from "./provider-preview.ts";
+import type { CatalogPrice } from "./pricing.ts";
 /**
  * Model reasoning capabilities, resolution hierarchy, discovery normalization,
  * and metadata JSON persistence.
@@ -42,7 +44,8 @@ export interface ReasoningCapability {
 export interface ReasoningOverride {
     enabled: boolean;
     levels?: ReasoningEffort[];
-    defaultLevel?: ReasoningEffort;
+    /** null leaves the provider default untouched. Legacy omissions use a local fallback. */
+    defaultLevel?: ReasoningEffort | null;
 }
 
 export type DiscoveryMode = "auto" | "openai-compatible" | "cliproxyapi";
@@ -111,7 +114,24 @@ export function outputTokenLimit(
         : { max_tokens: limit };
 }
 
+/** Only normalized booleans are retained when an extension becomes unavailable. */
+export interface ChatSignals {
+    chat?: boolean;
+    nonTextInput?: boolean;
+    textOutput?: boolean;
+}
+
 export interface ModelMetadata extends CapacityFields {
+    homeChat?: ChatSignals;
+    fields?: ModelFields;
+    manualFields?: ModelFields;
+    alias?: string;
+    originalName?: string;
+    deprecated?: boolean;
+    withdrawn?: { enabled: boolean; visibleToUsers: boolean; isDefault: boolean };
+    catalogPrice?: CatalogPrice;
+    catalogSource?: import("./provider-preview.ts").CatalogSource | "manual";
+    suggestedImageGeneration?: boolean;
     capabilities?: {
         discovered?: {
             chat?: boolean;
@@ -119,6 +139,7 @@ export interface ModelMetadata extends CapacityFields {
             vision?: boolean;
             imageGeneration?: boolean;
             imageEditing?: boolean;
+            imageProtocol?: "openai" | "gemini";
             reasoning?: ReasoningCapability;
             transport?: ReasoningTransport;
         };
@@ -263,6 +284,36 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
     if (!isRecord(raw)) return {};
 
     const result: ModelMetadata = capacityFields(raw);
+    for (const key of ["fields", "manualFields"] as const) {
+        const fields = raw[key];
+        if (!isRecord(fields)) continue;
+        const valid: ModelFields = {};
+        for (const [name, field] of Object.entries(fields)) {
+            if (isRecord(field) && typeof field.source === "string" &&
+                typeof field.version === "string" && typeof field.updatedAt === "number" &&
+                Object.hasOwn(field, "value"))
+                valid[name] = { value: field.value, source: field.source, version: field.version, updatedAt: field.updatedAt };
+        }
+        result[key] = valid;
+    }
+    if (isRecord(raw.homeChat)) {
+        for (const key of ["chat", "nonTextInput", "textOutput"] as const) {
+            const value = raw.homeChat[key];
+            if (typeof value === "boolean") (result.homeChat ??= {})[key] = value;
+        }
+    }
+    if (typeof raw.alias === "string") result.alias = raw.alias;
+    if (typeof raw.originalName === "string") result.originalName = raw.originalName;
+    if (raw.deprecated === true) result.deprecated = true;
+    if (isRecord(raw.catalogPrice)) result.catalogPrice = raw.catalogPrice as unknown as CatalogPrice;
+    const withdrawn = raw.withdrawn;
+    if (isRecord(withdrawn) && typeof withdrawn.enabled === "boolean" &&
+        typeof withdrawn.visibleToUsers === "boolean" && typeof withdrawn.isDefault === "boolean")
+        result.withdrawn = { enabled: withdrawn.enabled, visibleToUsers: withdrawn.visibleToUsers, isDefault: withdrawn.isDefault };
+    if (raw.catalogSource === "provider" || raw.catalogSource === "preset" ||
+        raw.catalogSource === "manual" || raw.catalogSource === "suggestion" ||
+        raw.catalogSource === "unknown") result.catalogSource = raw.catalogSource;
+    if (raw.suggestedImageGeneration === true) result.suggestedImageGeneration = true;
     if (raw.isReasoningStrict === true) result.isReasoningStrict = true;
     if (raw.strictReasoning === true) result.strictReasoning = true;
 
@@ -300,6 +351,7 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
                     r.source === "manual" ||
                     r.source === "provider" ||
                     r.source === "preset" ||
+                    r.source === "unknown" ||
                     r.source === "inferred"
                         ? r.source
                         : "provider";
@@ -320,6 +372,8 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
                 if (typeof discRecord[key] === "boolean")
                     (capabilities.discovered ??= {})[key] = discRecord[key];
             }
+            if (discRecord.imageProtocol === "openai" || discRecord.imageProtocol === "gemini")
+                (capabilities.discovered ??= {}).imageProtocol = discRecord.imageProtocol;
             const discTransport = validateReasoningTransport(
                 discRecord.transport,
             );
@@ -341,7 +395,7 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
                     reasoning: {
                         enabled: o.enabled,
                         levels,
-                        defaultLevel: resolveValidDefault(
+                        defaultLevel: o.defaultLevel === null ? null : resolveValidDefault(
                             o.defaultLevel,
                             levels,
                         ),
@@ -523,7 +577,7 @@ export function resolveEffectiveCapability(
         const levels: ReasoningEffort[] = Array.isArray(override.levels)
             ? filterValidLevels(override.levels)
             : ["low", "medium", "high"];
-        const defaultLevel =
+        const defaultLevel = override.defaultLevel === null ? undefined :
             resolveValidDefault(override.defaultLevel, levels) ??
             (levels.includes("medium") ? "medium" : levels[0]);
         return { status: "supported", levels, defaultLevel, source: "manual" };
@@ -543,11 +597,12 @@ export function resolveEffectiveCapability(
             defaultLevel: isValidReasoningEffort(discovered.defaultLevel)
                 ? discovered.defaultLevel
                 : undefined,
-            source: "provider",
+            source: discovered.source === "preset" ? "preset" : "provider",
         };
     }
 
     // 3. Searcher built-in model preset
+    if (metadata.fields) return { status: "unknown", levels: [], source: "unknown" };
     const preset = BUILTIN_MODEL_PRESETS[modelId.toLowerCase()];
     if (preset) {
         return {
@@ -573,17 +628,28 @@ export function resolveEffectiveCapability(
 export function mergeModelMetadata(
     existingMetadataJson: string | null | undefined,
     discoveredCapability: ReasoningCapability,
-    options?: {
-        discoveryMode?: DiscoveryMode;
-        capacity?: CapacityFields;
-        chat?: boolean;
-        tools?: boolean;
-        vision?: boolean;
-        imageGeneration?: boolean;
-        imageEditing?: boolean;
-    },
+    options?: DiscoveryFields,
 ): string {
     const metadata = parseModelMetadata(existingMetadataJson);
+    updateDiscovery(metadata, discoveredCapability, options);
+    return JSON.stringify(metadata);
+}
+
+type DiscoveryFields = {
+    discoveryMode?: DiscoveryMode;
+    catalogSource?: ModelMetadata["catalogSource"];
+    suggestedImageGeneration?: boolean;
+    imageProtocol?: "openai" | "gemini";
+    overrides?: NonNullable<ModelMetadata["capabilities"]>["overrides"];
+    capacity?: CapacityFields;
+    chat?: boolean;
+    tools?: boolean;
+    vision?: boolean;
+    imageGeneration?: boolean;
+    imageEditing?: boolean;
+};
+
+export function updateDiscovery(metadata: ModelMetadata, discoveredCapability: ReasoningCapability, options?: DiscoveryFields) {
     metadata.capabilities = metadata.capabilities || {};
     metadata.capabilities.discovered = metadata.capabilities.discovered || {};
     metadata.capabilities.discovered.reasoning = discoveredCapability;
@@ -601,11 +667,17 @@ export function mergeModelMetadata(
             options.imageGeneration;
     if (options && "imageEditing" in options)
         metadata.capabilities.discovered.imageEditing = options.imageEditing;
+    if (options && "imageProtocol" in options)
+        metadata.capabilities.discovered.imageProtocol = options.imageProtocol;
+    if (options?.catalogSource) metadata.catalogSource = options.catalogSource;
+    if (options && "suggestedImageGeneration" in options)
+        metadata.suggestedImageGeneration = options.suggestedImageGeneration;
+    if (options?.overrides) metadata.capabilities.overrides = {
+        ...metadata.capabilities.overrides, ...options.overrides,
+    };
     if (options?.discoveryMode) {
         metadata.discoveryMode = options.discoveryMode;
     }
-
-    return JSON.stringify(metadata);
 }
 
 /**
@@ -659,6 +731,7 @@ export function getTransportSupportedLevels(
     transport: ReasoningTransport,
     capability?: ReasoningCapability,
 ): ReasoningEffort[] {
+    if (capability && capability.levels.length === 0) return [];
     let transportSupported: readonly ReasoningEffort[];
 
     switch (transport.type) {
@@ -707,7 +780,7 @@ export function getTransportSupportedLevels(
         }
     }
 
-    if (!capability || capability.levels.length === 0) {
+    if (!capability) {
         return [...transportSupported];
     }
 
@@ -797,7 +870,7 @@ export function resolveNativeWebSearchMode(
 }
 
 /**
- * Apply or clear native web search mode in metadata JSON string without
+ * Record the chosen native web search mode in metadata JSON without
  * clobbering reasoning overrides or discovered capabilities.
  */
 export function applyNativeWebSearchOverride(
@@ -808,11 +881,8 @@ export function applyNativeWebSearchOverride(
     metadata.capabilities = metadata.capabilities || {};
     metadata.capabilities.overrides = metadata.capabilities.overrides || {};
 
-    if (mode === "disabled") {
-        delete metadata.capabilities.overrides.nativeWebSearch;
-    } else {
-        metadata.capabilities.overrides.nativeWebSearch = { mode };
-    }
+    // An explicit off is a choice, not a request to rediscover the protocol.
+    metadata.capabilities.overrides.nativeWebSearch = { mode };
 
     return JSON.stringify(metadata);
 }
@@ -853,24 +923,4 @@ export function applyVisionOverride(
     }
 
     return JSON.stringify(metadata);
-}
-
-/**
- * Suggest a native web search protocol for UI hints based on model name and provider discovery mode.
- */
-export function recommendNativeWebSearchMode(
-    modelId: string,
-    discoveryMode?: DiscoveryMode,
-): NativeWebSearchMode | null {
-    const normalized = modelId.trim().toLowerCase();
-    if (!normalized) return null;
-    if (/gemini/i.test(normalized)) {
-        return discoveryMode === "cliproxyapi"
-            ? "openai_responses"
-            : "gemini_native";
-    }
-    if (/(?:^|\/)(?:gpt-|o[134](?:$|-)|codex)/i.test(normalized)) {
-        return "openai_responses";
-    }
-    return null;
 }

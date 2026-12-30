@@ -1,5 +1,6 @@
+import { requireFinalResponse } from "./accepted-response.ts";
+import { guardDispatchModel } from "./dispatch-model.ts";
 import type { DatabaseSync } from "node:sqlite";
-import { configurationId as modelVersion } from "./capability-policy.ts";
 import { estimateTokens } from "./chat-plan.ts";
 import {
     isStrictReasoningModel,
@@ -34,10 +35,11 @@ import {
     pageLabel,
     retainedGaps,
 } from "./research-state.ts";
-import { fetchWebpage } from "./webpage-fetch.ts";
-import { normalizeBaseUrl } from "./client.ts";
+import { fetchWebpage, type SuspendPageTimer } from "./webpage-fetch.ts";
+import { normalizeBaseUrl, openAIUsage, outputIncomplete, isProviderRejection, streamUsage, type OpenAIChatCompletionRequest } from "./client.ts";
+import { streamProviderChat } from "./provider-chat.ts";
 import { providerFetch } from "./provider-fetch.ts";
-import { decryptApiKey } from "./crypto.ts";
+import { readProviderKey } from "./crypto.ts";
 import * as v from "valibot";
 
 export function channel(
@@ -62,7 +64,14 @@ const searchTarget = (search: ResearchChannel) => ({
     providerId: "search:" + search.name,
     modelId: "web-search",
 });
+export function researchRecipients(request: ResearchRequest) {
+    return [
+        ...request.pages.map(pageTarget),
+        ...(request.search ? [searchTarget(request.search)] : []),
+    ];
+}
 const changed = () => new AiServiceError("研究授权已变更", 409);
+class PausedPage extends AiServiceError {}
 const claim = v.strictObject({
     text: v.pipe(
         v.string(),
@@ -143,48 +152,14 @@ function guardRecipient(
     userId: string,
     request: ResearchRequest,
 ) {
-    const row = db
-        .prepare(
-            "select p.*,m.metadata_json,m.model_id,m.supports_text,m.supports_vision,m.supports_streaming,m.supports_tools from ai_models m join ai_providers p on p.id=m.provider_id join users u on u.id=? where u.disabled=0 and m.id=? and m.enabled=1 and p.enabled=1 and m.visible_to_users=1 and (p.scope='system' or p.owner_user_id=u.id)",
-        )
-        .get(userId, request.modelPk);
-    if (
-        !row ||
-        request.configurationId !==
-            modelVersion(
-                {
-                    id: String(row.id),
-                    scope: row.scope as "user" | "system",
-                    ownerUserId: row.owner_user_id as string | null,
-                    discoveryMode: row.discovery_mode as
-                        | "auto"
-                        | "openai-compatible"
-                        | "cliproxyapi",
-                    encryptedApiKey: String(row.encrypted_api_key),
-                    baseUrl: String(row.base_url),
-                    enabled: true,
-                },
-                {
-                    id: request.modelPk,
-                    modelId: String(row.model_id),
-                    metadataJson: row.metadata_json as string | null,
-                    enabled: true,
-                    visibleToUsers: true,
-                    supportsText: !!row.supports_text,
-                    supportsVision: !!row.supports_vision,
-                    supportsStreaming: !!row.supports_streaming,
-                    supportsTools: !!row.supports_tools,
-                },
-            )
-    )
-        throw changed();
+    guardDispatchModel(db, userId, request.modelPk, request.configurationId, "chat");
 }
 export function researchExecutor(
     store: DatabaseStore,
     service: AiService,
     now: () => number,
 ): TaskExecutor {
-    const sending = new Map<string, string>();
+    const sending = new Map<string, { stamp: string; page?: string }>();
     async function configFor(request: ResearchRequest) {
         const current = await service.webSearch.resolveActiveExternalConfig();
         const target = channel(current);
@@ -203,7 +178,7 @@ export function researchExecutor(
                 const s =
                     phase === "submit"
                         ? null
-                        : readRecord(db, userId, taskId).state;
+                        : readRecord(db, userId, taskId, now()).state;
                 scopeOf(db, userId, s?.request ?? p, phase !== "read");
                 return s;
             });
@@ -226,10 +201,7 @@ export function researchExecutor(
                 conversationId: p.conversationId,
                 authorizationVersion:
                     configurationId + (p.search?.version ?? ""),
-                recipients: [
-                    ...p.pages.map(pageTarget),
-                    ...(p.search ? [searchTarget(p.search)] : []),
-                ],
+                recipients: researchRecipients(p),
                 budget: { maxCalls: 42, maxDurationMs: 600000, maxImages: 0 },
             };
         },
@@ -256,20 +228,23 @@ export function researchExecutor(
                 );
                 return;
             }
-            const { state: s } = readRecord(db, userId, taskId);
+            const { state: s } = readRecord(db, userId, taskId, now());
             scopeOf(db, userId, s.request);
             guardRecipient(db, userId, s.request);
-            if (
-                phase === "dispatch" &&
-                (s.paused || sending.get(taskId) !== JSON.stringify(s.request))
-            )
-                throw changed();
+            if (phase === "dispatch") {
+                // A redirect only carries the retained page URL, not the plan or sources.
+                const step = sending.get(taskId);
+                if (!step || (step.page ? !s.request.pages.includes(step.page) : step.stamp !== JSON.stringify(s.request)))
+                    throw changed();
+                if (s.paused && step.page) throw new PausedPage("研究已暂停", 409);
+                if (s.paused) throw changed();
+            }
         },
         async execute(ctx: TaskContext) {
             const { userId, taskId, signal } = ctx;
             const load = () =>
                 store.nativeTransaction((db) => {
-                    const { state } = readRecord(db, userId, taskId);
+                    const { state } = readRecord(db, userId, taskId, now());
                     scopeOf(db, userId, state.request);
                     return state;
                 });
@@ -298,36 +273,60 @@ export function researchExecutor(
                 let stale = false;
                 async function call<T>(
                     recipient: { providerId: string; modelId: string },
-                    send: () => Promise<T>,
+                    send: (attempt: string) => Promise<T>,
                     usage: AttemptUsage = {},
+                    requestSignal?: AbortSignal | null,
+                    suspendTimer?: SuspendPageTimer,
                 ) {
                     if (calls >= ctx.budget.maxCalls) {
                         denialReason = "调用预算耗尽";
                         throw new AiServiceError(denialReason, 409);
                     }
                     let attempt: string;
-                    try {
-                        sending.set(taskId, stamp);
-                        attempt = await ctx.reserve(recipient);
-                        await ctx.dispatch(attempt);
-                    } catch (error) {
-                        const current = await load();
-                        stale =
-                            current.paused ||
-                            JSON.stringify(current.request) !== stamp;
-                        if (!stale) denialReason = "调用未获授权";
-                        throw error;
-                    } finally {
-                        sending.delete(taskId);
+                    for (;;) {
+                        requestSignal?.throwIfAborted();
+                        try {
+                            sending.set(taskId, { stamp, page });
+                            attempt = await ctx.reserve(recipient);
+                            await ctx.dispatch(attempt);
+                            break;
+                        } catch (error) {
+                            let current = await load();
+                            if (error instanceof PausedPage && page && suspendTimer) {
+                                // The hold was released before dispatch. Resume this hop, not the first URL.
+                                await suspendTimer(async () => {
+                                    while (current.paused && current.request.pages.includes(page)) {
+                                        await delay(250, undefined, { signal });
+                                        current = await load();
+                                    }
+                                });
+                                if (current.request.pages.includes(page)) continue;
+                            }
+                            stale = current.paused || JSON.stringify(current.request) !== stamp;
+                            if (!stale) denialReason = "调用未获授权";
+                            throw error;
+                        } finally {
+                            sending.delete(taskId);
+                        }
                     }
                     calls++;
                     uncertain = true;
                     signal.throwIfAborted();
-                    const result = await send();
+                    const result = await send(attempt);
                     await ctx.settle(attempt, usage);
                     uncertain = false;
                     return result;
                 }
+                const externalFetch = (recipient: ReturnType<typeof pageTarget>) => (
+                    input: Parameters<typeof fetch>[0],
+                    init?: RequestInit,
+                    suspendTimer?: SuspendPageTimer,
+                ) =>
+                    call(recipient, async attempt => {
+                        const response = await service.fetchFn(input, init);
+                        await requireFinalResponse(response, ctx, attempt);
+                        return response;
+                    }, {}, init?.signal, suspendTimer);
                 try {
                     if (!s.completed.includes("local")) {
                         await store.nativeTransaction((db) =>
@@ -339,10 +338,7 @@ export function researchExecutor(
                             signal,
                             allowedOrigins: new Set([origin]),
                             maxChars: 1800,
-                            fetchFn: (input, init) =>
-                                call(pageTarget(page), () =>
-                                    service.fetchFn(input, init),
-                                ),
+                            fetchFn: externalFetch(pageTarget(page)),
                         });
                         addWeb(s, {
                             url: value.url,
@@ -368,10 +364,7 @@ export function researchExecutor(
                             {
                                 signal,
                                 maxResults: 5,
-                                fetchFn: (input, init) =>
-                                    call(recipient, () =>
-                                        service.fetchFn(input, init),
-                                    ),
+                                fetchFn: externalFetch(recipient),
                             },
                         );
                         for (const r of results)
@@ -396,19 +389,13 @@ export function researchExecutor(
                             );
                         if (configurationId !== p.configurationId)
                             throw changed();
-                        const apiKey = await decryptApiKey(
-                            provider.encryptedApiKey,
-                            service.encryptionKey,
-                        );
-                        const url =
-                            normalizeBaseUrl(provider.baseUrl) +
-                            "/chat/completions";
+                        const apiKey = await readProviderKey(provider, service.encryptionKey);
                         const capacity = modelCapacity(model.metadataJson);
                         const reservedTokens = Math.min(
                             2048,
                             Math.floor((capacity ?? 8192) / 4),
                         );
-                        const body = JSON.stringify({
+                        const request: OpenAIChatCompletionRequest = {
                             model: model.modelId,
                             ...outputTokenLimit(
                                 model.modelId,
@@ -440,7 +427,8 @@ export function researchExecutor(
                                     }),
                                 },
                             ],
-                        });
+                        };
+                        const body = JSON.stringify(request);
                         const estimatedTokens = estimateTokens(body) + 16;
                         s.synthesis = {
                             estimatedTokens,
@@ -457,10 +445,25 @@ export function researchExecutor(
                         const usage: AttemptUsage = {};
                         const raw = await call(
                             { providerId: provider.id, modelId: model.modelId },
-                            async () => {
+                            async (attempt) => {
+                                if (provider.protocol !== "openai-compatible") {
+                                    let text = "";
+                                    for await (const event of streamProviderChat(provider, apiKey, request, service.fetchFn, signal)) {
+                                        if (isProviderRejection(event)) return "";
+                                        if (event.type === "error" && event.upstreamId)
+                                            await ctx.accepted(attempt, event.upstreamId);
+                                        if (event.type === "token") text += event.token ?? "";
+                                        if (text.length > 200000) break;
+                                        if (event.type === "done" || event.type === "tool_calls") {
+                                            Object.assign(usage, streamUsage(event));
+                                            return event.type === "done" && !outputIncomplete(event) ? text : "";
+                                        }
+                                    }
+                                    throw new AiServiceError("上游受理状态未知", 502);
+                                }
                                 const response = await providerFetch(
                                     service.fetchFn,
-                                    url,
+                                    normalizeBaseUrl(provider.baseUrl) + "/chat/completions",
                                     {
                                         signal,
                                         redirect: "error",
@@ -472,33 +475,13 @@ export function researchExecutor(
                                         body,
                                     },
                                 );
+                                await requireFinalResponse(response, ctx, attempt);
                                 if (!response.ok) {
                                     await response.body?.cancel();
-                                    if (
-                                        response.status === 408 ||
-                                        response.status >= 500
-                                    )
-                                        throw new AiServiceError(
-                                            "上游受理状态未知",
-                                            502,
-                                        );
                                     return "";
                                 }
                                 const data = await response.json();
-                                if (
-                                    Number.isSafeInteger(
-                                        data?.usage?.prompt_tokens,
-                                    )
-                                )
-                                    usage.inputTokens =
-                                        data.usage.prompt_tokens;
-                                if (
-                                    Number.isSafeInteger(
-                                        data?.usage?.completion_tokens,
-                                    )
-                                )
-                                    usage.outputTokens =
-                                        data.usage.completion_tokens;
+                                Object.assign(usage, openAIUsage(data));
                                 const choice = data?.choices?.[0];
                                 if (
                                     choice?.finish_reason &&
@@ -510,7 +493,7 @@ export function researchExecutor(
                             },
                             usage,
                         );
-                        Object.assign(s.synthesis, usage);
+                        Object.assign(s.synthesis, { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens });
                         if (!interpret(raw, s))
                             s.gaps.push(
                                 "分析失败或引用未通过核验，已保留原始证据",
@@ -544,7 +527,7 @@ export function researchExecutor(
                     if (JSON.stringify(current.request) !== stamp) continue;
                 }
                 const applied = await store.nativeTransaction((db) => {
-                    const { state } = readRecord(db, userId, taskId);
+                    const { state } = readRecord(db, userId, taskId, now());
                     const moved = JSON.stringify(state.request) !== stamp;
                     scopeOf(db, userId, state.request);
                     if (
@@ -596,7 +579,7 @@ export function researchExecutor(
                             : undefined,
                         resultId: taskId,
                         commit(db) {
-                            const { state } = readRecord(db, userId, taskId);
+                            const { state } = readRecord(db, userId, taskId, now());
                             if (
                                 state.paused ||
                                 JSON.stringify(state.request) !== stamp

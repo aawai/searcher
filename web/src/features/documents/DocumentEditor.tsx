@@ -1008,7 +1008,7 @@ export function DocumentEditor({
         }));
     };
 
-    const aiModels = useAiModels(Boolean(userId));
+    const aiModels = useAiModels(Boolean(userId), userId);
     const showAiTrigger = !readOnly && !quiet && !privateDoc && !snapshot.draft && !snapshot.conflict;
     const [historyOpen, setHistoryOpen] = useState(false);
     const [artifactsOpen, setArtifactsOpen] = useState(false);

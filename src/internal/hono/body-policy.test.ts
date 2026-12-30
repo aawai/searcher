@@ -42,6 +42,7 @@ async function assert413(res: Response, message: string) {
 test("Contract: POST /api/ai/chat/stream with body > 64 KiB (e.g. 100 KiB) is allowed", async () => {
     await withBodyPolicyCtx(async ({ request, cookie }) => {
         const payload = JSON.stringify({
+            requestKey: "large-message",
             message: "A".repeat(100 * 1024),
             conversationId: "test-conv",
         });
@@ -274,7 +275,7 @@ test("Contract: Without Content-Length (streamed), AI chat stream > 64 KiB is al
                 enc.encode('{"message":"'),
                 chunk,
                 chunk,
-                enc.encode('","conversationId":"test"}'),
+                enc.encode('","conversationId":"test","requestKey":"streamed-message"}'),
             ]),
         });
         assertEquals(res.status, 404);

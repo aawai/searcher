@@ -1,0 +1,439 @@
+import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
+import { expect, test, vi } from "vitest";
+import type { AiProviderDto } from "@shared/ai/types.ts";
+import type { ProviderSavePayload } from "./ProviderDialog.tsx";
+import { withMounted, type MountedDomContext } from "../../testing/react.ts";
+import { okEnvelopeResponse, withMockFetch } from "../../testing/helpers.ts";
+import { createDeferred } from "../../lib/deferred.ts";
+import { setInputValue } from "../ask/test-helpers.ts";
+
+const writable = vi.hoisted(() => vi.fn(() => true));
+vi.mock("../ask/ai-access.tsx", () => ({ useAiPolicy: () => ({ can: writable, authorize: async () => writable() }) }));
+
+const baseUrl = "https://example.test/tenant/v1";
+const preview = {
+    previewId: "preview-1", complete: true, models: [{
+        id: "raw-id", displayName: "Other name", chat: true, streaming: true, imageProtocol: "openai",
+        imageGeneration: false, imageEditing: false, suggestedImageGeneration: true, source: "suggestion",
+    }],
+};
+
+async function mount(ctx: MountedDomContext, editing: AiProviderDto | null = null, prefill = true, options?: { action?: "manual" | "review"; defaults?: { imageGeneration: string } }) {
+    // UI primitives need the DOM installed by withMounted before module evaluation.
+    const { ProviderDialog } = await import("./ProviderDialog.tsx");
+    const save = vi.fn(async (_payload: ProviderSavePayload) => "请重试");
+    const render = () => ctx.render(<EscapeLayerProvider><ProviderDialog open editingProvider={editing} isAdmin working={false}
+        {...options} onSave={save} onClose={() => {}} /></EscapeLayerProvider>);
+    await render();
+    const fill = (id: string, value: string) => ctx.actFlush(() => {
+        const field = ctx.mustQuery<HTMLInputElement | HTMLTextAreaElement>(`#${id}`);
+        setInputValue(field, value, ctx.env.win);
+    });
+    const click = (label: string) => ctx.actFlush(() => {
+        const target = ctx.query(`[aria-label="${label}"]`) ?? Array.from(ctx.document.querySelectorAll("button"))
+            .find((button) => button.textContent?.trim() === label);
+        if (!target) throw new Error(`找不到 ${label}: ${ctx.document.body.textContent}`);
+        target.click();
+    });
+    if (!editing && prefill) {
+        await fill("ai-provider-name", "Proxy");
+        await fill("ai-provider-base-url", baseUrl);
+        await fill("ai-api-key", "test-key");
+    }
+    return { click, fill, save, render };
+}
+
+test("预览不采纳建议或默认；仅提交用户修改，撤权时保留修改且不提交", async () => {
+    const fetch = vi.fn(async () => okEnvelopeResponse(preview));
+    try {
+        await withMockFetch(fetch, () => withMounted(async (ctx) => {
+            const { click, save, render } = await mount(ctx);
+            await click("获取模型");
+            expect(fetch).toHaveBeenCalledTimes(1);
+            await click("添加并应用");
+            const first = save.mock.calls[0][0];
+            expect(first.previewId).toBe(preview.previewId);
+            expect(first.changes).toBeUndefined();
+            expect(first.generationDefault).toBeUndefined();
+            await click("raw-id 图片生成");
+            await click("raw-id 设为我的生成默认");
+            await click("raw-id 对话");
+            await click("添加并应用");
+            expect(save.mock.calls[1][0]).toMatchObject({
+                changes: [{ id: "raw-id", imageGeneration: true, chat: false }], generationDefault: "raw-id",
+            });
+            writable.mockReturnValue(false);
+            await render();
+            expect(ctx.document.body.textContent).toContain("未提交的选择已保留");
+            expect(ctx.document.body.textContent).not.toContain("添加并应用");
+            expect(save).toHaveBeenCalledTimes(2);
+            writable.mockReturnValue(true);
+            await render();
+            await click("添加并应用");
+            expect(save.mock.calls[2][0]).toEqual(save.mock.calls[1][0]);
+        }));
+    } finally {
+        writable.mockReturnValue(true);
+    }
+});
+
+test("手动添加去重、独立指定用途，重试不重复创建或访问目录", async () => {
+    const fetch = vi.fn(async () => okEnvelopeResponse(preview));
+    await withMockFetch(fetch, () => withMounted(async (ctx) => {
+        const { click, fill, save } = await mount(ctx);
+        await click("手动添加");
+        await fill("ai-manual-ids", "a\na,b");
+        await click("a 对话");
+        await click("b 图片编辑");
+        await click("b 设为我的编辑默认");
+        await click("添加并应用");
+        await click("添加并应用");
+        const first = save.mock.calls[0][0];
+        expect(first.manualModels).toMatchObject([{ id: "a", chat: true }, { id: "b", imageEditing: true, imageGeneration: false }]);
+        expect(first.previewId).toBeUndefined();
+        expect(first.editingDefault).toBe("b");
+        expect(first.requestKey).toBeTruthy();
+        expect(save.mock.calls[1][0].requestKey).toBe(first.requestKey);
+        await click("b 图片生成");
+        await click("添加并应用");
+        expect(save.mock.calls[2][0].requestKey).not.toBe(first.requestKey);
+        expect(fetch).not.toHaveBeenCalled();
+    }));
+});
+
+test("连接提示保留代理前缀、标出明文传输；预览按服务端协议与目录来源展示", () =>
+    withMockFetch(async () => okEnvelopeResponse({ ...preview, protocol: "anthropic", models: [{
+        ...preview.models[0], fields: { tools: { value: true, source: "home", version: "1", updatedAt: 1 } },
+    }] }), () => withMounted(async ctx => {
+        const { click, fill } = await mount(ctx);
+        await fill("ai-provider-base-url", "http://example.test/tenant/v1/models");
+        await fill("ai-api-key", "test-key");
+        expect(ctx.document.body.textContent).toContain("密钥接收地址：http://example.test/tenant/v1（HTTP 明文）");
+        await ctx.actFlush(() => ctx.mustQuery("summary").click());
+        await chooseOption(ctx, "扩展目录", "Home 扩展");
+        expect(ctx.document.body.textContent).toContain("保留代理前缀，不发送密钥");
+        await click("获取模型");
+        expect(ctx.document.body.textContent).toContain("Anthropic Messages");
+        expect(ctx.document.body.textContent).toContain("Home 扩展目录");
+        expect(ctx.query('[aria-label="raw-id 图片生成"]')).toBeNull();
+    })));
+
+test("Gemini 粘贴目录地址后按实际 ID 去重，非法路径不可提交", () => withMounted(async ctx => {
+    const { click, fill, save } = await mount(ctx);
+    await fill("ai-provider-base-url", "https://GENERATIVELANGUAGE.GOOGLEAPIS.COM:443/v1beta/models/");
+    await fill("ai-api-key", "test-key");
+    await click("手动添加");
+    await fill("ai-manual-ids", "models/");
+    expect(ctx.document.body.textContent).toContain("请输入有效的 Gemini 模型 ID");
+    await fill("ai-manual-ids", "models/models/foo");
+    expect(ctx.document.body.textContent).toContain("请输入有效的 Gemini 模型 ID");
+    await fill("ai-manual-ids", "models/foo\nfoo\ntenant/a:1\t\t对话");
+    await click("foo 图片生成");
+    await click("添加并应用");
+    expect(save.mock.calls[0][0].manualModels).toMatchObject([
+        { id: "foo", imageGeneration: true }, { id: "tenant/a:1", chat: true },
+    ]);
+}));
+
+test("取消后忽略延迟返回；租户地址变更清空已输入凭据", async () => {
+    const pending = createDeferred<Response>();
+    await withMockFetch(() => pending.promise, () => withMounted(async (ctx) => {
+        const { click, fill } = await mount(ctx);
+        await click("获取模型");
+        await click("取消获取");
+        await fill("ai-provider-base-url", "https://example.test/other/v1");
+        await ctx.actFlush(() => pending.resolve(okEnvelopeResponse(preview)));
+        expect(ctx.mustQuery<HTMLInputElement>("#ai-api-key").value).toBe("");
+        expect(ctx.document.body.textContent).not.toContain("raw-id");
+    }));
+});
+
+test("编辑 Gemini 时等价地址保留原根的 /models，变更租户或来源须重新填密钥", () => withMounted(async (ctx) => {
+    const root = "https://gateway.example/tenant/models";
+    const { click, fill, save } = await mount(ctx, {
+        id: "p", ownerUserId: "owner", scope: "user", baseUrl: root, protocol: "gemini", name: "Proxy",
+        apiKeyMasked: "***", discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0,
+    });
+    for (const url of [`${root}/`, "HTTPS://GATEWAY.example:443/tenant/models//"]) {
+        await fill("ai-provider-base-url", url);
+        expect(ctx.mustQuery("#ai-api-key-hint").textContent).toBe(`密钥接收地址：${root}`);
+        expect(ctx.mustQuery<HTMLInputElement>("#ai-api-key").required).toBe(false);
+    }
+    await fill("ai-api-key", "new-key");
+    expect(ctx.mustQuery("#ai-api-key-hint").textContent).toBe(`密钥接收地址：${root}`);
+    await click("保存");
+    expect(save.mock.calls[0][0].apiKey).toBe("new-key");
+    for (const url of ["https://gateway.example/Tenant/models", "https://other.example/tenant/models"]) {
+        await fill("ai-provider-base-url", url);
+        expect(ctx.mustQuery<HTMLInputElement>("#ai-api-key").value).toBe("");
+        await click("保存");
+        expect(save).toHaveBeenCalledTimes(1);
+    }
+}));
+
+test.each([
+    { baseUrl: "https://gateway.example/v1", address: "HTTPS://Gateway.example:443/v1/", protocol: "openai-compatible", authMode: "key", discoveryMode: "openai-compatible" },
+    { baseUrl: "http://localhost:11434", address: "HTTP://LOCALHOST:11434/", protocol: "ollama", authMode: "none", discoveryMode: "auto" },
+] as const)("编辑等价地址不重置 $protocol 认证和目录偏好", item => withMounted(async ctx => {
+    const { click, fill, save } = await mount(ctx, {
+        id: "p", ownerUserId: "owner", scope: "user", name: "Proxy", baseUrl: item.baseUrl,
+        protocol: item.protocol, authMode: item.authMode, discoveryMode: item.discoveryMode,
+        apiKeyMasked: "", enabled: true, createdAt: 0, updatedAt: 0,
+    });
+    if (item.authMode === "key") await fill("ai-api-key", "rotated-key");
+    await fill("ai-provider-base-url", item.address);
+    await click("保存");
+    expect(save.mock.calls[0]?.[0]).toMatchObject({
+        protocol: item.protocol, authMode: item.authMode, discoveryMode: item.discoveryMode,
+        apiKey: item.authMode === "key" ? "rotated-key" : "",
+    });
+}));
+
+test("编辑仅原地址可保留密钥，系统付费用途须明确同意", () => withMounted(async (ctx) => {
+    const { click, fill, save } = await mount(ctx, {
+        id: "p", ownerUserId: null, scope: "system", baseUrl, name: "Proxy", apiKeyMasked: "***",
+        discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0, sharedUsagePending: true,
+    });
+    await click("保存");
+    expect(save.mock.calls[0][0].approveSharedUsage).toBeUndefined();
+    await fill("ai-provider-base-url", "https://example.test/new");
+    await click("保存");
+    expect(save).toHaveBeenCalledTimes(1);
+    await fill("ai-api-key", "new-key");
+    await ctx.actFlush(() => ctx.mustQuery('[role="checkbox"]').click());
+    await click("保存");
+    expect(save.mock.calls[1][0]).toMatchObject({ apiKey: "new-key", approveSharedUsage: true });
+}));
+
+test("预设仅填未手改字段，切换接收地址后重新索取密钥", () => withMounted(async (ctx) => {
+    const { click, fill } = await mount(ctx, null, false);
+    async function choose(label: string) {
+        await click("服务商预设");
+        const item = Array.from(ctx.document.querySelectorAll<HTMLElement>('[data-slot="select-item"]'))
+            .find((element) => element.textContent?.trim() === label);
+        if (!item) throw new Error(`找不到预设 ${label}`);
+        await ctx.actFlush(() => item.click(), 20);
+    }
+    await choose("DeepSeek");
+    expect(ctx.mustQuery<HTMLInputElement>("#ai-provider-name").value).toBe("DeepSeek");
+    await fill("ai-provider-name", "My proxy");
+    await fill("ai-api-key", "secret");
+    await choose("Gemini");
+    expect(ctx.mustQuery<HTMLInputElement>("#ai-provider-name").value).toBe("My proxy");
+    expect(ctx.mustQuery<HTMLInputElement>("#ai-provider-base-url").value).toBe("https://generativelanguage.googleapis.com/v1beta");
+    expect(ctx.mustQuery<HTMLInputElement>("#ai-api-key").value).toBe("");
+    await fill("ai-provider-base-url", baseUrl);
+    await choose("OpenRouter");
+    expect(ctx.mustQuery<HTMLInputElement>("#ai-provider-base-url").value).toBe(baseUrl);
+}));
+
+test("空目录及保存后预览过期可返回重新获取，不提交旧预览", async () => {
+    let requests = 0;
+    await withMockFetch(async () => {
+        requests++;
+        return okEnvelopeResponse({ ...preview, previewId: `p${requests}`, models: requests === 1 ? [] : preview.models });
+    }, () => withMounted(async (ctx) => {
+        const { click, save } = await mount(ctx);
+        await click("获取模型");
+        expect(ctx.document.body.textContent).toContain("目录中没有模型");
+        await click("获取模型");
+        save.mockResolvedValueOnce("预览已过期，请重新获取");
+        await click("添加并应用");
+        expect(ctx.document.body.textContent).toContain("预览已过期");
+        await click("返回连接设置");
+        await click("获取模型");
+        await click("添加并应用");
+        expect(save.mock.calls.map(([payload]) => payload.previewId)).toEqual(["p2", "p3"]);
+    }));
+});
+
+test("添加时对话能力须单独确认，关闭对话清除确认但保留图片编辑", async () => {
+    const result = { ...preview, models: [{ ...preview.models[0], chatSuggestion: {
+        vision: true, tools: true, nativeWebSearch: { mode: "openai_responses" },
+    } }] };
+    await withMockFetch(async () => okEnvelopeResponse(result), () => withMounted(async (ctx) => {
+        const { click, save } = await mount(ctx);
+        await click("获取模型");
+        expect(ctx.document.body.textContent).toContain("视觉、工具");
+        expect(ctx.document.body.textContent).toContain("联网仅配置协议");
+        await click("添加并应用");
+        expect(save.mock.calls[0][0].changes).toBeUndefined();
+        await click("raw-id 确认对话能力建议");
+        await click("添加并应用");
+        expect(save.mock.calls[1][0].changes).toEqual([{ id: "raw-id", acceptChatSuggestions: true }]);
+        await click("raw-id 图片编辑");
+        await click("raw-id 对话");
+        await click("添加并应用");
+        expect(save.mock.calls[2][0].changes).toEqual([{ id: "raw-id", chat: false, imageEditing: true }]);
+    }));
+});
+
+test("无目录差异时仅批量确认可见且已开对话的建议，取消行后不再提交确认", async () => {
+    const result = { ...preview, models: ["chat-a", "chat-b", "other", "chat-off", "chat-manual", "chat-locked", "chat-missing"].map(id => ({
+        ...preview.models[0], id, displayName: id, suggestedImageGeneration: false, chatSuggestion: { tools: true },
+        chat: id !== "chat-off", manual: id === "chat-manual", locked: id === "chat-locked", missing: id === "chat-missing",
+    })) };
+    await withMockFetch(async () => okEnvelopeResponse(result), () => withMounted(async (ctx) => {
+        const { click, save } = await mount(ctx, {
+            id: "p", ownerUserId: "owner", scope: "user", baseUrl, name: "Proxy", apiKeyMasked: "***",
+            discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0,
+        }, false, { action: "review" });
+        await click("获取模型");
+        expect(ctx.document.body.textContent).not.toContain("无需应用");
+        expect(ctx.document.body.textContent).toContain("3 个对话能力建议未确认");
+        await chooseOption(ctx, "筛选模型", "需确认");
+        await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLInputElement>('[aria-label="搜索模型名称或 ID"]'), "chat-", ctx.env.win));
+        await click("确认当前列表中的 2 项对话能力建议");
+        expect(ctx.document.body.textContent).toContain("没有匹配的模型");
+        await chooseOption(ctx, "筛选模型", "全部");
+        await click("chat-a 应用差异");
+        await click("应用选中项");
+        const payload = save.mock.calls[0][0];
+        expect(payload.selected).toEqual(["chat-b"]);
+        expect(payload.changes).toEqual([{ id: "chat-b", acceptChatSuggestions: true }]);
+        expect(payload.generationDefault).toBeUndefined();
+        expect(payload.editingDefault).toBeUndefined();
+        await click("chat-b 确认对话能力建议");
+        expect(ctx.document.body.textContent).not.toContain("应用选中项");
+    }));
+});
+
+test("批量确认只采纳当前筛选的生成建议，不顺带开启编辑或默认", async () => {
+    const result = { ...preview, models: ["art-one", "art-two", "other"].map((id) => ({
+        ...preview.models[0], id, displayName: id, chat: false,
+    })) };
+    await withMockFetch(async () => okEnvelopeResponse(result), () => withMounted(async (ctx) => {
+        const { click, save } = await mount(ctx);
+        await click("获取模型");
+        await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLInputElement>('[aria-label="搜索模型名称或 ID"]'), "art-", ctx.env.win));
+        await click("确认当前列表中的 2 项生成建议");
+        await click("添加并应用");
+        const payload = save.mock.calls[0][0];
+        expect(payload.changes).toEqual([{ id: "art-one", imageGeneration: true }, { id: "art-two", imageGeneration: true }]);
+        expect(payload.generationDefault).toBeUndefined();
+        expect(payload.editingDefault).toBeUndefined();
+    }));
+});
+
+async function chooseOption(ctx: MountedDomContext, name: string, label: string) {
+    await ctx.actFlush(() => ctx.mustQuery('[aria-label="' + name + '"]').click());
+    const item = Array.from(ctx.document.querySelectorAll<HTMLElement>('[data-slot="select-item"]'))
+        .find((element) => element.textContent?.trim() === label);
+    if (!item) throw new Error("找不到 " + label);
+    await ctx.actFlush(() => item.click(), 20);
+}
+
+test("Ollama 本机免认证须主动选择，切换协议清除密钥；非图片协议只提交对话和别名", () => withMounted(async (ctx) => {
+    const { click, fill, save } = await mount(ctx, null, false);
+    await chooseOption(ctx, "服务商预设", "Ollama");
+    await fill("ai-api-key", "temporary");
+    await click("本机免认证");
+    expect(ctx.query("#ai-api-key")).toBeNull();
+    await click("手动添加");
+    expect(ctx.document.activeElement?.id).toBe("ai-manual-ids");
+    await fill("ai-manual-ids", "local:latest");
+    await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLInputElement>('[aria-label="local:latest 别名"]'), "本地对话", ctx.env.win));
+    await click("local:latest 对话");
+    expect(ctx.query('[aria-label="local:latest 图片生成"]')).toBeNull();
+    await click("添加并应用");
+    expect(save.mock.calls[0][0]).toMatchObject({
+        apiKey: "", protocol: "ollama", authMode: "none", manualModels: [{ id: "local:latest", alias: "本地对话", chat: true }],
+    });
+    expect(save.mock.calls[0][0].manualModels?.[0].imageProtocol).toBeUndefined();
+    await click("返回连接设置");
+    expect(ctx.document.activeElement?.textContent).toBe("手动添加");
+    await click("本机免认证");
+    await fill("ai-api-key", "temporary");
+    await ctx.actFlush(() => ctx.mustQuery("summary").click());
+    await chooseOption(ctx, "连接协议", "Anthropic Messages");
+    expect(ctx.mustQuery<HTMLInputElement>("#ai-api-key").value).toBe("");
+    expect(ctx.query('[aria-label="本机免认证"]')).toBeNull();
+}));
+
+test("窄窗核对原值与建议；筛选后只提交选中项，取消选择同时清除默认与覆盖", async () => {
+    const id = "art-" + "x".repeat(220);
+    const original = { ...preview.models[0], displayName: "旧模型", price: "旧价格" };
+    const result = { ...preview, models: [id, "other"].map((raw) => ({
+        ...original, id: raw, displayName: "新模型", previous: original, changed: true, price: "新价格", outputLimit: 777,
+    })) };
+    await withMockFetch(async () => okEnvelopeResponse(result), () => withMounted(async (ctx) => {
+        Object.defineProperty(ctx.env.win, "innerWidth", { value: 340, configurable: true });
+        const { click, save } = await mount(ctx, {
+            id: "p", ownerUserId: "owner", scope: "user", baseUrl, name: "Proxy", apiKeyMasked: "***",
+            discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0,
+        }, false, { action: "review", defaults: { imageGeneration: "old-pk" } });
+        await click("获取模型");
+        const search = ctx.mustQuery<HTMLInputElement>('[aria-label="搜索模型名称或 ID"]');
+        expect(ctx.document.activeElement).toBe(search);
+        expect(ctx.document.body.textContent).toContain("旧价格");
+        expect(ctx.document.body.textContent).toContain("新价格");
+        expect(ctx.document.body.textContent).toContain("777 Token");
+        await click("other 图片生成");
+        await click("other 设为我的生成默认");
+        await click("other 应用差异");
+        await ctx.actFlush(() => setInputValue(search, "art-", ctx.env.win));
+        await click(id + " 图片生成");
+        await click(id + " 设为我的生成默认");
+        expect(ctx.document.body.textContent).not.toContain("应用选中项");
+        await click("确认替换默认模型");
+        await click("应用选中项");
+        expect(save.mock.calls[0][0]).toMatchObject({
+            selected: [id], changes: [{ id, imageGeneration: true }], generationDefault: id, replaceDefaults: true,
+        });
+    }));
+});
+
+test("重新识别时保护手动模型和不完整主目录的存量模型，不把它们计入批量建议", async () => {
+    const result = { ...preview, complete: false, models: [
+        { ...preview.models[0], id: "manual", manual: true, imageEditing: true },
+        { ...preview.models[0], id: "old", locked: true, imageEditing: true },
+        ...["one", "two"].map((id) => ({ ...preview.models[0], id, changed: true })),
+    ] };
+    await withMockFetch(async () => okEnvelopeResponse(result), () => withMounted(async (ctx) => {
+        const { click, save } = await mount(ctx, {
+            id: "p", ownerUserId: "owner", scope: "user", baseUrl, name: "Proxy", apiKeyMasked: "***",
+            discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0,
+        }, false, { action: "review" });
+        await click("获取模型");
+        for (const id of ["manual", "old"]) {
+            await click(id + " 图片生成");
+            expect(ctx.query(`[aria-label="${id} 设为我的编辑默认"]`)).toBeNull();
+        }
+        await click("确认当前列表中的 2 项生成建议");
+        await click("应用选中项");
+        expect(save.mock.calls[0][0].selected).toEqual(["one", "two"]);
+    }));
+});
+
+test("手动列表修正错误保留行编辑，替换不可见默认仍需确认", () => withMounted(async (ctx) => {
+    const { click, fill, save } = await mount(ctx, null, true, { defaults: { imageGeneration: "" } });
+    await click("手动添加");
+    await fill("ai-manual-ids", "art");
+    await click("art 图片生成");
+    await click("art 设为我的生成默认");
+    await fill("ai-manual-ids", "bad\tname\t其他\nart");
+    expect(ctx.document.body.textContent).not.toContain("添加并应用");
+    await fill("ai-manual-ids", "art");
+    expect(ctx.document.body.textContent).toContain("原模型不可用");
+    expect(ctx.document.body.textContent).not.toContain("添加并应用");
+    await click("确认替换默认模型");
+    await click("添加并应用");
+    expect(save.mock.calls[0][0]).toMatchObject({
+        generationDefault: "art", replaceDefaults: true, manualModels: [{ id: "art", imageGeneration: true }],
+    });
+}));
+
+test("表格粘贴不把别名当作 ID，同一 ID 的冲突须解决后再提交", () => withMounted(async (ctx) => {
+    const { click, fill, save } = await mount(ctx);
+    await click("手动添加");
+    const batch = "a\tAlias A\t对话\nb\t别名\t生成、编辑";
+    await fill("ai-manual-ids", batch + "\nb\t另一名称\t生成");
+    expect(ctx.document.body.textContent).toContain("同一 ID 的别名或用途不一致");
+    expect(ctx.document.body.textContent).not.toContain("添加并应用");
+    await fill("ai-manual-ids", batch);
+    await click("添加并应用");
+    expect(save.mock.calls[0][0].manualModels).toEqual([
+        { id: "a", alias: "Alias A", chat: true, imageGeneration: false, imageEditing: false },
+        { id: "b", alias: "别名", chat: false, imageGeneration: true, imageEditing: true, imageProtocol: "openai" },
+    ]);
+}));

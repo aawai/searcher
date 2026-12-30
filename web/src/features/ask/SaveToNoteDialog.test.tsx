@@ -569,14 +569,23 @@ test("改写等待期间编辑后可以重选，按 LF 坐标发送和写回", a
     const first = Promise.withResolvers<Response>();
     let loading = true;
     let sent = "";
+    let recipient = "";
+    const userId = "rewrite-owner";
+    const account = vi.spyOn(appState, "useOptionalAppState").mockReturnValue({
+        authSession: { userId, generation: 1, draftEpoch: null, isCurrent: () => true },
+        authConfirmed: true, user: { id: userId },
+    } as appState.AuthState & appState.AppearanceState);
     await withMockFetch(async (url, init) => {
         if (requestPath(url) === "/api/ai/models") {
             if (loading) return first.promise;
-            return okEnvelopeResponse([{ id: "m", modelId: "m", displayName: "模型", providerId: "p",
-                configurationId: "v", enabled: true, visibleToUsers: true, supportsText: true }]);
+            return okEnvelopeResponse(["first", "preferred"].map(id => ({ id, modelId: id, displayName: id, providerId: "p",
+                configurationId: "v", enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true })));
         }
+        if (requestPath(url) === "/api/ai/capabilities") return okEnvelopeResponse({ defaults: { chat: "preferred" } });
         if (requestPath(url) === "/api/ai/chat/stream") {
-            sent = (await new Response(init?.body).json()).message;
+            const payload = await new Response(init?.body).json();
+            sent = payload.message;
+            recipient = payload.modelId;
             return sseResponse([{ event: "token", data: "XYZ" }, { event: "done", data: {} }]);
         }
         return okEnvelopeResponse({});
@@ -609,9 +618,10 @@ test("改写等待期间编辑后可以重选，按 LF 坐标发送和写回", a
         await clickButton(ctx, "润色");
         await ctx.actFlush(() => ctx.mustQuery("[data-editor-ai-confirm]").click());
         assertStringIncludes(sent, "bcd");
+        assertEquals(recipient, "preferred");
         await clickButton(ctx, "替换选区");
         assertEquals(body.value, "甲\naXYZef");
-    }));
+    })).finally(() => account.mockRestore());
 });
 
 

@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router-dom";
+import { AiCostDialog } from "./app/AiCostDialog.tsx";
 import { createAppRouter } from "./App.tsx";
 import { EscapeLayerProvider } from "./components/ui/escape-layer-stack.tsx";
 import { installFocusRecovery } from "./components/ui/focus-recovery.ts";
@@ -28,6 +29,7 @@ createRoot(root).render(
     <React.StrictMode>
         <EscapeLayerProvider>
             <RouterProvider router={router} />
+            <AiCostDialog />
         </EscapeLayerProvider>
     </React.StrictMode>,
 );

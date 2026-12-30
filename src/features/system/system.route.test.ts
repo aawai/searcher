@@ -34,6 +34,26 @@ function zipForm(bytes: Uint8Array, name = "backup.zip"): FormData {
     return form;
 }
 
+test("AI recovery requires explicit verification by a current administrator", async () => {
+    await withTestApp(async ctx => {
+        const admin = await insertTestUser(ctx.store, { username: "verifier", role: "admin" });
+        const member = await insertTestUser(ctx.store, { username: "member" });
+        const { token } = await ctx.auth.createSession(admin, 1);
+        const session = await ctx.auth.createSession(member, 1);
+        await ctx.store.nativeTransaction(db => db.exec(`INSERT INTO ai_restore_state(id,lineage,snapshot_at,blocked_at)
+            VALUES(1,'incident',1000,2000)`));
+        const url = "/api/admin/system/ai-recovery";
+        const body = { verified: true, revision: "incident" };
+        assertEquals((await ctx.request(url, { token: session.token })).status, 403);
+        assertEquals((await ctx.request(url, { token: session.token, method: "POST", body })).status, 403);
+        assertEquals((await ctx.request(url, { token, method: "POST", body: { ...body, verified: false } })).status, 400);
+        assertEquals(await ctx.ok(url, { token }), { block: { revision: "incident", snapshotAt: 1000, blockedAt: 2000 } });
+        assertEquals(await ctx.ok(url, { token, method: "POST", body }), { released: true });
+        assertEquals((await ctx.request(url, { token, method: "POST", body })).status, 409);
+        assertEquals(await ctx.ok(url, { token }), { block: null });
+    });
+});
+
 test("system routes: permissions, overview, settings, config export/import, backup/restore", async () => {
     (process.env["DATABASE_PATH"] = ":memory:");
     await withTempDir("system_test_", async (dir) => {

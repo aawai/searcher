@@ -7,7 +7,7 @@ import {
     type ModelPurpose,
 } from "@shared/ai/capability.ts";
 import type { AiModelDto } from "./types.ts";
-import { parseModelMetadata } from "./model-capabilities.ts";
+import { parseModelMetadata, populateModelDtoCapabilitiesFromMetadata, resolveReasoningTransportFromMetadata } from "./model-capabilities.ts";
 
 export type ModelRow = typeof aiModels.$inferSelect;
 export type ProviderRow = typeof aiProviders.$inferSelect;
@@ -22,6 +22,8 @@ export function configurationId(
         | "baseUrl"
         | "encryptedApiKey"
         | "discoveryMode"
+        | "protocol"
+        | "authMode"
         | "enabled"
     >,
     m: Pick<
@@ -40,6 +42,14 @@ export function configurationId(
 ) {
     const caps = parseModelMetadata(m.metadataJson);
     const protocol = caps.capabilities?.overrides;
+    const reasoning = purpose === undefined || purpose === "reasoning"
+        ? populateModelDtoCapabilitiesFromMetadata(caps, m.modelId,
+            p.protocol === "openai-compatible" ? undefined : { type: "unsupported" })
+        : undefined;
+    const reasoningBinding = reasoning && [reasoning.supportsReasoning, reasoning.reasoningEfforts,
+        reasoning.defaultReasoningEffort, reasoning.isReasoningStrict, resolveReasoningTransportFromMetadata(caps)];
+    const imageProtocol = protocol?.imageProtocol ?? caps.capabilities?.discovered?.imageProtocol ??
+        (p.protocol === "gemini" ? "gemini" : "openai");
     const binding =
         purpose === "chat"
             ? [m.supportsText, m.supportsStreaming]
@@ -50,20 +60,9 @@ export function configurationId(
                 : purpose === "nativeWebSearch"
                   ? protocol?.nativeWebSearch
                   : purpose === "imageGeneration" || purpose === "imageEditing"
-                    ? [
-                          protocol?.imageProtocol ?? "openai",
-                          protocol?.[purpose] ??
-                              caps.capabilities?.discovered?.[purpose],
-                      ]
+                    ? [imageProtocol, protocol?.[purpose] ?? caps.capabilities?.discovered?.[purpose] ?? false]
                     : purpose === "reasoning"
-                      ? [
-                            caps.capabilities?.discovered?.reasoning,
-                            caps.capabilities?.discovered?.transport,
-                            protocol?.reasoning,
-                            protocol?.transport,
-                            caps.transport,
-                            caps.capabilities?.transport,
-                        ]
+                      ? reasoningBinding
                       : [
                             m.enabled,
                             m.visibleToUsers,
@@ -71,7 +70,11 @@ export function configurationId(
                             m.supportsStreaming,
                             m.supportsVision,
                             m.supportsTools,
-                            caps,
+                            reasoningBinding,
+                            protocol?.nativeWebSearch?.mode ?? "disabled",
+                            imageProtocol,
+                            protocol?.imageGeneration ?? caps.capabilities?.discovered?.imageGeneration ?? false,
+                            protocol?.imageEditing ?? caps.capabilities?.discovered?.imageEditing ?? false,
                         ];
     return createHash("sha256")
         .update(
@@ -81,8 +84,9 @@ export function configurationId(
                 p.scope,
                 p.baseUrl,
                 p.encryptedApiKey,
-                p.discoveryMode,
-                p.enabled,
+                p.protocol,
+                p.authMode,
+                purpose ? true : p.enabled,
                 m.id,
                 m.modelId,
                 purpose,
@@ -122,7 +126,12 @@ export function attachCapabilities(
               : check.reason
                 ? "failed"
                 : "passed";
-        const supportsProtocol = purpose !== "chat" || dto.supportsStreaming;
+        const supportsProtocol = purpose === "chat" ? dto.supportsStreaming
+            : purpose === "imageGeneration" || purpose === "imageEditing" ?
+                provider.protocol === "openai-compatible" || (provider.protocol === "gemini" && dto.imageProtocol === "gemini")
+            : purpose === "nativeWebSearch" ? provider.protocol === "openai-compatible" ||
+                (provider.protocol === "gemini" && dto.nativeWebSearchMode === "gemini_native")
+            : true;
         states[purpose] = {
             declared: declared[purpose],
             effective:
@@ -133,10 +142,10 @@ export function attachCapabilities(
             status,
             checkedAt: check?.checkedAt,
             reason: !supportsProtocol
-                ? "不支持流式对话"
+                ? purpose === "chat" ? "不支持流式对话" : "当前连接协议不支持该用途"
                 : status === "failed"
                   ? (check?.reason ?? undefined)
-                  : undefined,
+                  : expired ? "配置已更改，请重新验证" : undefined,
         };
     }
     dto.capabilityStates = states;

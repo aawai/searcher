@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
-import { api } from "../../lib/api.ts";
+import { api, chatStream } from "../../lib/api.ts";
+import { createRandomId } from "../../lib/random-id.ts";
 import { errorMessage } from "../../app/state.tsx";
 import type { AiStreamTimingDto } from "@shared/contracts.ts";
 import type {
@@ -22,6 +23,7 @@ import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 
 export interface SendChatRequestOptions {
     request?: ChatStreamRequest;
+    entry?: "inline";
     onMeta?: (meta: StreamMeta) => void;
     onComplete?:()=>void;
     editMessageId?: string;
@@ -824,15 +826,16 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 const { toolsConfig: currentTools, generationConfig: gen } =
                     latestRef.current;
 
-                const response = await fetch("/api/ai/chat/stream", {
+                const response = await chatStream({
                     method: "POST",
-                    credentials: "same-origin",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "X-Expected-User-Id": currentUser.id,
-                    },
+                    expectedUserId: currentUser.id,
                     body: JSON.stringify(
-                        sendOptions?.request ?? {
+                        sendOptions?.request ? {
+                            ...sendOptions.request,
+                            requestKey: sendOptions.request.requestKey ?? createRandomId(),
+                        } : {
+                            entry: sendOptions?.entry,
+                            requestKey: createRandomId(),
                             conversationId:
                                 currentConversation?.conversation.id,
                             expectedBranchRevision:currentConversation?.conversation.branchRevision,
@@ -852,7 +855,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                             attachments: atts.length > 0 ? atts : undefined,
                             tools: model.supportsTools
                                 ? currentTools
-                                : undefined,
+                                : currentTools.webSearch ? { webSearch: true } : undefined,
                             reasoningEffort: gen.reasoningEffort,
                             temperature: gen.temperature,
                             topP: gen.topP,
@@ -863,11 +866,6 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 }).catch(rethrowChatTransportError);
 
                 if (!response.ok || !response.body) {
-                    if (response.status === 401) {
-                        globalThis.dispatchEvent(
-                            new Event("searcher:auth-expired"),
-                        );
-                    }
                     const payload = await response.json().catch(() => null);
                     throw new Error(
                         response.status === 401

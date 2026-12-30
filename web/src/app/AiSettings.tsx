@@ -8,6 +8,7 @@ import type {
     AiProviderDto,
     NativeWebSearchMode,
 } from "@shared/ai/types.ts";
+import type { PurposePolicy } from "@shared/ai/capability.ts";
 import type { ReasoningOverride } from "@shared/ai/model-capabilities.ts";
 import type { PageHost } from "./page-host.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -88,9 +89,12 @@ export function AiSettings({ host }: { host: PageHost }) {
     const { location, Link } = host;
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
     const [models, setModels] = useState<AiModelDto[]>([]);
+    const [defaults, setDefaults] = useState<PurposePolicy["defaults"]>();
+    const [action, setAction] = useState<"manual" | "review">();
     const [defaultsRevision, setDefaultsRevision] = useState(0);
     const noticeId = useRef(0);
-    const [editing, setEditing] = useState<string | null>(null);
+    // Keep the address and revision the user reviewed together across background reloads.
+    const [editingProvider, setEditingProvider] = useState<AiProviderDto | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [configuringModel, setConfiguringModel] = useState<AiModelDto | null>(
         null,
@@ -107,6 +111,7 @@ export function AiSettings({ host }: { host: PageHost }) {
         {},
     );
     const [error, setError] = useState("");
+    const [savedRefreshError, setSavedRefreshError] = useState("");
     const [status, setStatus] = useState("");
     const [deleteTarget, setDeleteTarget] = useState<AiProviderDto | null>(
         null,
@@ -149,6 +154,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             }
             setProviders(p);
             setModels(m);
+            setSavedRefreshError("");
         } catch (error) {
             if (!request.signal.aborted && authSession.isCurrent()) {
                 pendingLoad.current?.done.reject(error);
@@ -209,8 +215,11 @@ export function AiSettings({ host }: { host: PageHost }) {
     const verificationProvider = configuringModel
         ? providers.find((p) => p.id === configuringModel.providerId)
         : undefined;
-    function openProviderModal(providerId: string | null) {
-        setEditing(providerId);
+    const canManage = (provider: AiProviderDto) => provider.scope === "system"
+        ? user.role === "admin" : provider.ownerUserId === user.id;
+    function openProviderModal(provider: AiProviderDto | null, nextAction?: "manual" | "review") {
+        setAction(nextAction);
+        setEditingProvider(provider);
         setIsModalOpen(true);
     }
 
@@ -315,16 +324,39 @@ export function AiSettings({ host }: { host: PageHost }) {
         }
     }
 
+    async function refreshSavedProvider() {
+        try {
+            await load();
+        } catch (error) {
+            if (mounted.current && authSession.isCurrent()) {
+                setSavedRefreshError(errorMessage(error));
+            }
+        } finally {
+            setWorking(false);
+        }
+    }
+
     async function saveProvider(
         payload: ProviderSavePayload,
     ): Promise<string | null> {
+        if (!authSession.userId || !authSession.isCurrent()) return "账户已切换，请重新打开设置";
         const publish = beginNotice();
         setWorking(true);
         try {
             const url = payload.editingId
                 ? "/api/ai/providers/" + encodeURIComponent(payload.editingId)
                 : "/api/ai/providers";
-            const body = payload.editingId
+            const endpoint = payload.editingId && (payload.manualModels ? "manual" : payload.previewId ? "apply" : "");
+            const body = endpoint === "manual" ? { manualModels: payload.manualModels, requestKey: payload.requestKey }
+                : endpoint === "apply" ? {
+                      previewId: payload.previewId,
+                      selected: payload.selected,
+                      changes: payload.changes,
+                      generationDefault: payload.generationDefault,
+                      editingDefault: payload.editingDefault,
+                      replaceDefaults: payload.replaceDefaults,
+                  }
+                : payload.editingId
                 ? {
                       name: payload.name,
                       baseUrl: payload.baseUrl,
@@ -335,7 +367,11 @@ export function AiSettings({ host }: { host: PageHost }) {
                           ? { scope: payload.scope }
                           : {}),
                       discoveryMode: payload.discoveryMode,
+                      protocol: payload.protocol,
+                      authMode: payload.authMode,
                       enabled: payload.enabled,
+                      approveSharedUsage: payload.approveSharedUsage,
+                      expectedUpdatedAt: editingProvider?.updatedAt,
                   }
                 : {
                       name: payload.name,
@@ -343,19 +379,33 @@ export function AiSettings({ host }: { host: PageHost }) {
                       apiKey: payload.apiKey,
                       scope: payload.scope,
                       discoveryMode: payload.discoveryMode,
+                      protocol: payload.protocol,
+                      authMode: payload.authMode,
+                      previewId: payload.previewId,
+                      requestKey: payload.requestKey,
+                      replaceDefaults: payload.replaceDefaults,
+                      changes: payload.changes,
+                      manualModels: payload.manualModels,
+                      generationDefault: payload.generationDefault,
+                      editingDefault: payload.editingDefault,
                   };
-            await api(url, json(payload.editingId ? "PUT" : "POST", body));
-            await load();
-            if (authSession.isCurrent()) notifyAiModelsChanged();
-            setEditing(null);
-            setIsModalOpen(false);
-            publish(payload.editingId ? "已保存" : "已添加服务商");
-            return null;
+            await api(endpoint ? url + "/" + endpoint : url, {
+                ...json(payload.editingId && !endpoint ? "PUT" : "POST", body),
+                expectedUserId: authSession.userId,
+            });
         } catch (e) {
-            return errorMessage(e);
-        } finally {
             setWorking(false);
+            return errorMessage(e);
         }
+        if (!authSession.isCurrent()) return null;
+        setEditingProvider(null);
+        setIsModalOpen(false);
+        notifyAiModelsChanged();
+        await refreshSavedProvider();
+        if (mounted.current && authSession.isCurrent()) {
+            publish(payload.editingId ? "已保存" : "已添加服务商");
+        }
+        return null;
     }
 
     async function runProviderAction(
@@ -495,16 +545,14 @@ export function AiSettings({ host }: { host: PageHost }) {
         }
     }
 
-    const editingProvider = editing
-        ? (providers.find((p) => p.id === editing) ?? null)
-        : null;
+
     const addProviderButton = (
         <Button
             ref={addButtonRef}
             type="button"
             variant="outline"
             size="sm"
-            disabled={working}
+            disabled={working || Boolean(savedRefreshError)}
             onClick={() => openProviderModal(null)}
         >
             <Plus size="1em" className="icon-sm" aria-hidden="true" />
@@ -535,6 +583,17 @@ export function AiSettings({ host }: { host: PageHost }) {
                 {error}
             </StatusBanner>
 
+            {savedRefreshError && (
+                <SettingsRow title="服务商已保存，列表刷新失败" description={savedRefreshError}>
+                    <Button type="button" variant="outline" size="sm" disabled={working}
+                        onClick={() => {
+                            setWorking(true);
+                            void refreshSavedProvider();
+                        }}>
+                        重新刷新列表
+                    </Button>
+                </SettingsRow>
+            )}
             {providers.length === 0 && (
                 <SettingsGroup>
                     <SettingsRow title="暂无服务商">
@@ -548,10 +607,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                     key={provider.id}
                     provider={provider}
                     models={models.filter((m) => m.providerId === provider.id)}
-                    manageable={
-                        provider.ownerUserId === user.id ||
-                        user.role === "admin"
-                    }
+                    manageable={canManage(provider)}
                     collapsed={collapsedProviders.has(provider.id)}
                     filterValue={modelFilters[provider.id] ?? ""}
                     working={working}
@@ -569,7 +625,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                             [providerId]: value,
                         }))
                     }
-                    onEditProvider={(p) => openProviderModal(p.id)}
+                    onEditProvider={openProviderModal}
                     onToggleProviderEnabled={(p) =>
                         void runProviderAction(
                             () =>
@@ -613,8 +669,8 @@ export function AiSettings({ host }: { host: PageHost }) {
                 />
             ))}
 
-            <PurposeDefaultsSettings revision={defaultsRevision} />
-            <BoundedUsageSettings />
+            <PurposeDefaultsSettings revision={defaultsRevision} onDefaults={setDefaults} />
+            <BoundedUsageSettings Link={Link} revision={defaultsRevision} providers={providers} />
             <SettingsGroup title="扩展能力">
                 <WebSearchSettingsSection
                     isAdmin={user.role === "admin"}
@@ -631,6 +687,10 @@ export function AiSettings({ host }: { host: PageHost }) {
             <ProviderDialog
                 open={isModalOpen}
                 editingProvider={editingProvider}
+                action={action}
+                models={models}
+                defaults={defaults ?? null}
+                expectedUserId={user.id}
                 isAdmin={user.role === "admin"}
                 working={working}
                 onClose={() => {
@@ -645,13 +705,13 @@ export function AiSettings({ host }: { host: PageHost }) {
                     models.find((m) => m.id === configuringModel?.id) ?? null
                 }
                 onRefresh={load}
-                providerDiscoveryMode={verificationProvider?.discoveryMode}
+                manageable={!!verificationProvider && canManage(verificationProvider)}
+                sharedUsagePending={verificationProvider?.sharedUsagePending}
                 recipient={
                     verificationProvider
                         ? verificationProvider.name +
                           " · " +
-                          (URL.parse(verificationProvider.baseUrl)?.origin ??
-                              "")
+                          verificationProvider.baseUrl
                         : undefined
                 }
                 working={working}
@@ -672,13 +732,14 @@ export function AiSettings({ host }: { host: PageHost }) {
                         declarations,
                     )
                 }
-                onRevert={(modelId) =>
+                defaults={defaults}
+                onRevert={(modelId, reset) =>
                     updateModelReasoning(
                         modelId,
                         undefined,
                         "已恢复自动配置",
                         undefined,
-                        { resetCapabilities: true },
+                        { reset },
                     )
                 }
             />

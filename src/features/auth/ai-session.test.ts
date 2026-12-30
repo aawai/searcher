@@ -1,10 +1,12 @@
 import { expect, test } from "vitest";
 import { aiTasks } from "../../db/ai-task-schema.ts";
-import { createTestStore, withTestApp } from "../../testing/helpers.ts";
+import { createTestStore, insertTestUser, withTestApp } from "../../testing/helpers.ts";
+import { digest } from "../ai/task-state.ts";
 import { publishAiChange } from "../ai/ai-events.ts";
 import { AiService } from "../ai/service.ts";
 import {
     createOpenAIMockFetch,
+    confirmTestCharge,
     createTestProvider,
     sseContent,
     TEST_KEY,
@@ -42,11 +44,11 @@ test("revoking a device closes account, task and immediate chat streams without 
         const { user, token } = await seedUser("stream_owner");
         const other = await auth.createSession(user.id, 1);
         const provider = await createTestProvider(ai, user.id);
-        const chat = await open(await request("/api/ai/chat/stream", {
-            token,
+        const chat = await open(await confirmTestCharge((headers) => request("/api/ai/chat/stream", {
+            token, headers,
             method: "POST",
-            body: { providerId: provider.id, modelId: "session-model", message: "stream" },
-        }));
+            body: { requestKey: "session-stream", providerId: provider.id, modelId: "session-model", message: "stream" },
+        })));
         const [task] = await ai.tasks.recent(user.id);
         const progress = await open(await request(`/api/ai/tasks/${task.taskId}/events`, { token }));
         const account = await open(await request("/api/ai/events", { token }));
@@ -66,6 +68,61 @@ test("revoking a device closes account, task and immediate chat streams without 
             await withDeadline(stopped.promise, "provider still running");
         } finally {
             await survivor.cancel();
+            await ai.tasks.shutdown();
+        }
+    }, { store, ai });
+});
+
+test.each(["disable", "delete", "reset"])("admin %s stops dispatched work; account deletion erases task copies immediately", async (action) => {
+    const store = await createTestStore();
+    const ai = new AiService({ store, encryptionKey: TEST_KEY });
+    const started = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    const job = { kind: "account-test", requestKey: "retained-key", payload: { message: "private prompt" }, confirmUnknownCost: true };
+    ai.tasks.register(job.kind, {
+        async authorize() { return { providerId: "p", modelId: "m", authorizationVersion: "v1" }; },
+        async execute(ctx) {
+            const attempt = await ctx.reserve();
+            await ctx.dispatch(attempt);
+            await ctx.checkpoint({ text: "private answer" });
+            ctx.signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+            started.resolve();
+            await stopped.promise;
+            ctx.signal.throwIfAborted();
+            return {};
+        },
+    });
+    await withTestApp(async ({ seedUser, auth, request }) => {
+        const { user } = await seedUser("task_owner");
+        const admin = await insertTestUser(store, { role: "admin" });
+        const { token } = await auth.createSession(admin, 1);
+        const path = `/api/admin/users/${user.id}`;
+        try {
+            const task = await ai.tasks.submit(user.id, job);
+            await withDeadline(started.promise, "task did not dispatch");
+            const response = action === "delete"
+                ? await request(`${path}?confirm=true`, { token, method: "DELETE" })
+                : action === "disable"
+                  ? await request(path, { token, method: "PATCH", body: { disabled: true } })
+                  : await request(`${path}/password`, { token, method: "PUT", body: { password: "AnotherPass123!" } });
+            expect(response.status).toBe(200);
+            await withDeadline(stopped.promise, "provider still running after account revocation");
+            if (action === "delete") {
+                const row = await store.nativeTransaction(db => db.prepare(
+                    `SELECT t.user_id,t.key_hash,t.status,t.payload_json,t.request_hash,t.progress_json,t.terminal_at,a.status AS attempt
+                     FROM ai_tasks t JOIN ai_task_attempts a ON a.task_id=t.id WHERE t.id=?`,
+                ).get(task.taskId));
+                expect(row).toMatchObject({
+                    user_id: user.id, key_hash: digest(job.requestKey), status: "cancelled", attempt: "unknown",
+                    payload_json: null, request_hash: null, progress_json: null, terminal_at: expect.any(Number),
+                });
+                await expect(ai.tasks.get(user.id, task.taskId)).rejects.toMatchObject({ statusCode: 404 });
+            } else {
+                expect((await ai.tasks.wait(user.id, task.taskId)).status).toBe("cancelled");
+            }
+            if (action !== "reset")
+                await expect(ai.tasks.submit(user.id, { ...job, requestKey: "later" })).rejects.toMatchObject({ statusCode: 403 });
+        } finally {
             await ai.tasks.shutdown();
         }
     }, { store, ai });

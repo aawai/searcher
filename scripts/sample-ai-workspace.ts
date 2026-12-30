@@ -95,11 +95,11 @@ const errors: string[] = [];
 page.on("pageerror", (error) => errors.push(String(error)));
 const usage = () =>
     app.store.nativeTransaction((db) => {
-        const { calls, totals, reservedMs, unknown, pending } = usageReport(
+        const { calls, totals, reservedMs, unknown, outstanding } = usageReport(
             db,
             user.id,
         );
-        return { calls, totals, reservedMs, unknown, pending: pending.length };
+        return { calls, totals, reservedMs, unknown, outstanding };
     });
 const action = (name: string) =>
     page.locator('[data-ask-action="' + name + '"]');
@@ -111,18 +111,19 @@ async function sampleTasks() {
         const start = now();
         await Promise.all(
             Array.from({ length: concurrency }, async (_, i) => {
-                const res = await context.request.post(
+                const submit = (headers: Record<string, string>) => context.request.post(
                     app.origin + "/api/ai/tasks",
                     {
-                        headers: { Origin: app.origin },
-                        data: {
-                            requestKey: "parallel-" + i,
-                            kind: "chat",
-                            payload: { message: "sample-" + i },
-                            confirmUnknownCost: true,
-                        },
+                        headers: { Origin: app.origin, ...headers },
+                        data: { requestKey: "parallel-" + i, kind: "chat", payload: { message: "sample-" + i } },
                     },
                 );
+                let res = await submit({});
+                if (res.status() === 428) {
+                    const { data } = await res.json();
+                    assert.equal(data.kind, "ai-cost-confirmation");
+                    res = await submit({ "X-AI-Confirmation": data.token });
+                }
                 if (!res.ok()) throw Error(await res.text());
             }),
         );
@@ -214,11 +215,13 @@ async function sampleTasks() {
         await status("cancelled").waitFor();
         const cancelledUiMs = now() - cancelStart;
         unlock();
-        await status("succeeded")
-            .nth(concurrency - 2)
-            .waitFor();
+        // A conversation refresh can replace the tray between two reads.
+        await page.waitForFunction((n) =>
+            document.querySelectorAll('[data-ask-task-status="succeeded"]').length === n - 1 &&
+            document.querySelectorAll('[data-ask-task-status="cancelled"]').length === 1,
+            concurrency,
+        );
         assert.equal(dispatches, concurrency);
-        assert.equal(await status("cancelled").count(), 1);
         await page.keyboard.press("Escape");
         assert.equal(await composer.inputValue(), keys);
         return {

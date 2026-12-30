@@ -27,7 +27,7 @@
 | 首页与工作区 | 单一 Zen（极简）首页：搜索框为主操作，搭配今日刊头（日期、时间、继续与固定笔记）及可选应用库；应用、笔记、AI 问答、设置与回收站以页面内窗口打开（桌面可拖动与调整，平板与手机为单活动窗口） |
 | 应用 | 首页即应用库：网址快捷方式与文件夹、拖拽整理、可用 AI 生成图标 |
 | 笔记 | Markdown 笔记（Milkdown 富文本 / 源码模式，支持 `/` 斜杠命令、表格/链接/图片/划词浮层、懒加载代码高亮、图片拖拽缩放、文字颜色/高亮与 AI 写作辅助），固定到首页刊头、笔记本、分页与打印、收藏、回收站、自动保存、实时同步、冲突处理与版本历史 |
-| AI 问答 | `/ask` 多模型对话、分支历史、附件、只读工具与 SearXNG 联网搜索；Provider 使用 OpenAI-compatible API |
+| AI 问答 | `/ask` 多模型对话、分支历史、附件、只读工具与 SearXNG 联网搜索；可按目录或手动接入 OpenAI 兼容、Gemini、Anthropic、Ollama，生成与编辑图片可独立设默认。调用前核对接收方和费用，用量统计区分估算与回执 |
 | 外观与壁纸 | 主题与强调色、玻璃材质与控件形状、搜索引擎与打开方式、壁纸来源（含内置水墨插画）与构图、上传历史、AI 生成默认参数 |
 
 快捷键说明统一在“设置 → 快捷键”（`/settings/shortcuts`），无需登录即可查阅。
@@ -77,6 +77,8 @@ pnpm run dev:lan
 | `DATABASE_PATH` | `./data/searcher.sqlite` | SQLite 路径；壁纸文件存于数据库旁的 `wallpapers/` |
 | `NODE_ENV` | — | `production` 时要求设置 `APP_ORIGIN` 且已构建 `web/dist` |
 | `ENCRYPTION_KEY` | — | 加密 AI Provider API Key；配置 Provider 前必须设置，之后保持不变，否则既有 Key 无法解密 |
+| `AI_ROLLOUT` | 随运行模式 | 未设置且 `NODE_ENV` 未指定、为 `development` 或 `test` 时，八项 AI 能力均为 `send`。生产及其他模式仍只读。显式设置时从全只读按顺序覆盖：`models=send,images=send` 仅放行模型与图片，`*=send,research=read` 仅限制研究。空串或非法值整份回退到只读。见[部署说明](docs/deployment.md#ai-配置与升级) |
+| `AI_ROLLOUT_USERS` | — | 可选，逗号分隔的用户 ID。名单外的用户（含管理员）只读；空名单表示所有人只读 |
 | `SEARXNG_URL` | — | 可选，启用 JSON 输出的 SearXNG 实例地址（支持子路径），作为未在「管理后台 → 设置」配置外置搜索源时的默认回退；也可直接在管理后台可视化配置 SearXNG / Brave / Serper / Google CSE，或在 AI 设置中按模型启用原生联网 |
 
 ## 常用命令

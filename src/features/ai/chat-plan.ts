@@ -27,6 +27,7 @@ import { attachmentText, validateAttachments } from "./attachments.ts";
 import type { OpenAIChatMessage } from "./client.ts";
 import { stripRawToolMarkup } from "./tool-synthesis.ts";
 import { AiServiceError } from "./errors.ts";
+import { describePrice, snapshotPrice } from "./pricing.ts";
 import {
     checkExpectedBranch,
     requireBranch,
@@ -70,7 +71,6 @@ import { ReplayAccess, type ReplayPolicy } from "./replay-access.ts";
 import {
     parseModelMetadata,
     modelCapacity,
-    resolveNativeWebSearchModeFromMetadata,
     isStrictReasoningModel,
     resolveEffectiveCapabilityFromMetadata,
     resolveReasoningTransportFromMetadata,
@@ -79,6 +79,14 @@ import {
     buildProviderGenerationParams,
     resolveEffectiveGenerationConfig,
 } from "./reasoning.ts";
+
+// User messages have no provider_id. Match their original answer even if it
+// is excluded, or the question is being replayed without that answer.
+const messageProvider = `CASE WHEN ai_messages.role='user' THEN (
+    SELECT a.provider_id FROM ai_messages a WHERE a.conversation_id=ai_messages.conversation_id
+    AND a.parent_message_id=ai_messages.id AND a.role='assistant'
+    AND a.task_id IS ai_messages.task_id ORDER BY a.created_at LIMIT 1
+) ELSE ai_messages.provider_id END`;
 
 export interface ChatTarget {
     provider: typeof aiProviders.$inferSelect;
@@ -114,6 +122,8 @@ export interface PreparedChat {
     contextText: string[];
     messages: OpenAIChatMessage[];
     historyImages: Map<string, { url: string }>;
+    historyTextAttachments: number;
+    crossProvider: boolean;
     toolRounds: number;
     externalCalls: number;
     chain: MessageRow[];
@@ -159,18 +169,29 @@ export function roundTokens(messages: readonly OpenAIChatMessage[]) {
 function prepareMessages(
     instruction: string,
     chain: MessageRow[],
+    provider: ChatTarget["provider"],
     hasImages: boolean,
     question?: ChatStreamRequest,
 ) {
     const messages: OpenAIChatMessage[] = [];
     // Resolve historical assets only after authorization, once per distinct blob.
     const historyImages = new Map<string, { url: string }>();
+    const forwarded: string[] = [];
+    const historicalAttachments: [string, string][] = [];
+    let historyTextAttachments = 0;
     if (instruction) messages.push({ role: "system", content: instruction });
     for (const row of chain) {
         if (row.role === "assistant") {
             const content = stripRawToolMarkup(row.content);
-            if (content) messages.push({ role: "assistant", content });
-        } else if (row.partsJson) {
+            if (!content) continue;
+            if (row.providerId !== provider.id) forwarded.push(row.id);
+            messages.push({ role: "assistant", content });
+            continue;
+        }
+        // Regeneration may replay the user turn without its original answer.
+        if (row.providerId !== provider.id)
+            forwarded.push(row.id);
+        if (row.partsJson) {
             const parts: MessageContentPart[] = JSON.parse(row.partsJson);
             const blocks: Exclude<OpenAIChatMessage["content"], string> = [];
             for (const part of parts) {
@@ -178,14 +199,18 @@ function prepareMessages(
                     blocks.push({ type: "text", text: part.text });
                 if (part.type !== "attachment") continue;
                 if (part.mimeType.startsWith("image/")) {
+                    historicalAttachments.push([row.id, part.id]);
                     let image = historyImages.get(part.id);
                     if (!image) {
                         image = { url: "" };
                         historyImages.set(part.id, image);
                     }
                     blocks.push({ type: "image_url", image_url: image });
-                } else if (part.data)
+                } else if (part.data) {
+                    historicalAttachments.push([row.id, part.id]);
+                    historyTextAttachments++;
                     blocks.push({ type: "text", text: attachmentText(part.name, part.data) });
+                }
             }
             messages.push({ role: "user", content: blocks.length ? blocks : row.content });
         } else messages.push({ role: "user", content: row.content });
@@ -195,7 +220,7 @@ function prepareMessages(
         if (hasImages) {
             const blocks: Exclude<OpenAIChatMessage["content"], string> = [];
             for (const a of attachments)
-                blocks.push(a.mimeType.toLowerCase().startsWith("image/")
+                blocks.push(a.type === "image"
                     ? { type: "image_url", image_url: { url: a.data } }
                     : { type: "text", text: attachmentText(a.name, a.data) });
             if (message) blocks.push({ type: "text", text: message });
@@ -208,7 +233,7 @@ function prepareMessages(
             messages.push({ role: "user", content: text.join("\n") });
         }
     }
-    return { messages, historyImages };
+    return { messages, historyImages, historyTextAttachments, historicalAttachments, forwarded };
 }
 
 export function batchHeading(index: number) {
@@ -345,7 +370,10 @@ async function generationPath(
         const chain: MessageRow[] = [];
         if (parent && request.context?.mode !== "strict") {
             const rows = await db
-                .select()
+                .select({
+                    message: aiMessages,
+                    originalProvider: sql<string | null>`${sql.raw(messageProvider)}`,
+                })
                 .from(aiMessages)
                 .where(
                     and(
@@ -354,7 +382,10 @@ async function generationPath(
                     ),
                 )
                 .all();
-            const nodes = new Map(rows.map((m) => [m.id, m]));
+            const nodes = new Map(rows.map(({ message, originalProvider }) => {
+                if (message.role === "user") message.providerId = originalProvider;
+                return [message.id, message] as const;
+            }));
             let cursor: string | null = parent;
             while (cursor) {
                 const m = nodes.get(cursor);
@@ -581,9 +612,7 @@ async function searchPlan(
     if (!tools?.webSearch) return { channel: "none" };
     const native = !effectiveCapability(target.dto, "nativeWebSearch")
         ? "disabled"
-        : resolveNativeWebSearchModeFromMetadata(
-              parseModelMetadata(target.model.metadataJson),
-          );
+        : target.dto.nativeWebSearchMode ?? "disabled";
     const mixed =
         native === "gemini_native" &&
         (tools.documents || tools.apps || tools.images);
@@ -732,10 +761,7 @@ export async function prepareChat(
         (strict ? !request.message.trim() : visible.at(-1)?.id !== path.parent)
     )
         problems.push("原提问没有可发送的内容，请保留历史图片或重新提问。");
-    const currentImage = request.attachments?.some(
-        (a) =>
-            a.type === "image" || a.mimeType.toLowerCase().startsWith("image/"),
-    );
+    const currentImage = request.attachments?.some((a) => a.type === "image");
     const vision = currentImage || historicalImage !== undefined;
     const preferred = chatPurposes({
         vision,
@@ -939,23 +965,35 @@ export async function prepareChat(
     const toolTokens = toolDefinitions.length
         ? estimateTokens(JSON.stringify(toolDefinitions))
         : 0;
-    const { messages, historyImages } = prepareMessages(
+    const { messages, historyImages, historyTextAttachments, historicalAttachments, forwarded } = prepareMessages(
         instructions.join("\n\n"),
         visible,
+        target.provider,
         Boolean(currentImage),
         replayQuestion ? undefined : request,
     );
     const synthesisBaseTokens = roundTokens(messages) + toolTokens;
     const used = synthesisBaseTokens + roundTokens(backgroundMessage(contextText, ""));
-    const evidence = await store.nativeTransaction((db) =>
-        selectEvidence(
+    const evidence = await store.nativeTransaction((db) => {
+        const contextIds = space.history.map((hit) => hit.messageId);
+        for (const ref of resolved) {
+            if (ref.messageIds) for (const id of ref.messageIds) contextIds.push(id);
+        }
+        if (contextIds.length) {
+            const rows = db.prepare(`SELECT ids.value AS id FROM json_each(?) ids
+                LEFT JOIN ai_messages ON ai_messages.id=ids.value
+                WHERE (${messageProvider}) IS NOT ? ORDER BY ids.key`)
+                .all(JSON.stringify(contextIds), target.provider.id);
+            for (const row of rows) forwarded.push(String(row.id));
+        }
+        return selectEvidence(
             db,
             scope,
             request.message,
             ctx.reading ?? "auto",
             Math.max(0, (capacityTokens ?? 32000) - used - reserved - 200),
-        ),
-    );
+        );
+    });
     const evidenceText = evidence.batches.length
         ? ""
         : formatEvidence(evidence.chunks);
@@ -1033,6 +1071,10 @@ export async function prepareChat(
     };
     const authorizationVersion = digest({
         userId,
+        // A queued same-provider text turn may extend the branch, but not
+        // introduce another provider's messages or additional attachments.
+        forwarded,
+        historicalAttachments,
         generationParams,
         configurationId: target.configurationId,
         scope: space.fingerprint,
@@ -1064,6 +1106,10 @@ export async function prepareChat(
     });
     const preview: ContextPreview = {
         ...manifest,
+        price: opts?.preview ? await store.nativeTransaction((db) => describePrice(
+            snapshotPrice(db, target.provider.id, target.model.modelId, now()),
+            { inputTokens: estimatedTokens },
+        )) : undefined,
         previewId,
         excluded,
         permitted,
@@ -1172,7 +1218,7 @@ export async function prepareChat(
         for (const r of resolved) r.check(db);
         const model = db
             .prepare(
-                `SELECT 1 FROM ai_models m JOIN ai_providers p ON m.provider_id=p.id WHERE p.id=? AND m.id=? AND p.enabled=1 AND m.enabled=1 AND m.visible_to_users=1 AND (p.scope='system' OR p.owner_user_id=?) AND m.updated_at=? AND p.updated_at=?`,
+                `SELECT 1 FROM ai_models m JOIN ai_providers p ON m.provider_id=p.id WHERE p.id=? AND m.id=? AND p.enabled=1 AND m.enabled=1 AND m.visible_to_users=1 AND (p.scope='system' OR p.owner_user_id=?) AND m.updated_at=? AND p.updated_at=? AND p.protocol=? AND p.auth_mode=? AND p.base_url=? AND p.encrypted_api_key=? AND m.model_id=?`,
             )
             .get(
                 target.provider.id,
@@ -1180,6 +1226,11 @@ export async function prepareChat(
                 userId,
                 target.model.updatedAt,
                 target.provider.updatedAt,
+                target.provider.protocol,
+                target.provider.authMode,
+                target.provider.baseUrl,
+                target.provider.encryptedApiKey,
+                target.model.modelId,
             );
         if (!model) throw scopeConflict();
         // A probe can finish between async resolution and the dispatch transaction.
@@ -1217,6 +1268,8 @@ export async function prepareChat(
         contextText,
         messages,
         historyImages,
+        historyTextAttachments,
+        crossProvider: forwarded.length > 0,
         toolRounds,
         externalCalls,
         chain: visible,

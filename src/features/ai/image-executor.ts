@@ -1,3 +1,4 @@
+import { guardDispatchModel } from "./dispatch-model.ts";
 import * as v from "valibot";
 import type { DatabaseStore } from "../../db/database.ts";
 import type {
@@ -7,7 +8,7 @@ import type {
 import type { AiService } from "./service.ts";
 import type { AttemptUsage, TaskExecutor } from "./task-executor.ts";
 import { readAiAsset, withStagedAsset } from "./asset-service.ts";
-import { decryptApiKey } from "./crypto.ts";
+import { readProviderKey } from "./crypto.ts";
 import { AiServiceError } from "./errors.ts";
 import { imageArguments } from "./image-proposal.ts";
 import {
@@ -151,7 +152,9 @@ export function imageExecutor(
             };
         },
         guard(db, input) {
-            guardImage(db, input, parseImageRequest(input.payload), now());
+            const p = parseImageRequest(input.payload);
+            guardDispatchModel(db, input.userId, p.modelPk, p.configurationId, edit ? "imageEditing" : "imageGeneration");
+            guardImage(db, input, p, now());
         },
         async execute(ctx) {
             const { userId, taskId, signal } = ctx;
@@ -159,8 +162,8 @@ export function imageExecutor(
             if (p.count > ctx.budget.maxImages || p.count > ctx.budget.maxCalls)
                 throw new AiServiceError("张数超出本次预算");
             const { provider, model, imageProtocol } = await resolve(userId, p);
-            const apiKey = await decryptApiKey(
-                provider.encryptedApiKey,
+            const apiKey = await readProviderKey(
+                provider,
                 service.encryptionKey,
             );
             const source = await store.nativeTransaction((db) =>
@@ -189,18 +192,20 @@ export function imageExecutor(
                     apiKey,
                     modelId: model.modelId,
                     protocol: imageProtocol,
+                    providerProtocol: provider.protocol,
                     prompt: p.prompt,
                     size: p.size,
                     reference,
                     signal,
                     fetchFn: service.fetchFn,
                 });
-                const usage: AttemptUsage = { costMicros: null };
+                const usage: AttemptUsage = { costMicros: null, size: p.size, inputImages: reference ? 1 : 0 };
                 const original = await receiveOriginal(
                     response,
                     service.fetchFn,
                     usage,
                     (id) => ctx.accepted(attempt, id),
+                    signal,
                 );
                 if (!original || signal.aborted) {
                     await ctx.settle(attempt, usage);

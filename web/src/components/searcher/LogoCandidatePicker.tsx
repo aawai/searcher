@@ -18,7 +18,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from "../ui/dialog.tsx";
-import { Button, buttonVariants } from "../ui/button.tsx";
+import { Button } from "../ui/button.tsx";
 import { routes } from "../../app/routes.ts";
 import { Input } from "../ui/input.tsx";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group.tsx";
@@ -79,26 +79,15 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
         );
     }
 
-    if (!models.length) {
+    if (session.modelError) {
         return (
-            <SettingsRow
-                title=""
-                description="暂无可用模型，请先在 AI 设置中配置。"
-            >
-                <Link
-                    to={routes.settings("ai")}
-                    className={buttonVariants({
-                        variant: "outline",
-                        size: "sm",
-                    })}
-                    onClick={session.onClose}
-                >
-                    AI 设置
-                </Link>
+            <SettingsRow title="图标模型加载失败" description={session.modelError}>
+                <Button type="button" variant="outline" size="sm" onClick={session.reloadModels}>
+                    重试加载模型
+                </Button>
             </SettingsRow>
         );
     }
-
     const modelItems = models.map((item) => ({
         value: item.id,
         label: `${item.displayName} · ${
@@ -140,17 +129,28 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     />
                 </SettingsRow>
             )}
-            <SettingsRow title="模型" labelFor="ai-model-select">
+            <SettingsRow
+                title={session.effectiveReference ? "编辑模型" : "生成模型"}
+                labelFor="ai-model-select"
+                message={session.permissionHint || (session.staleSelection ? "原模型已不可用，请重新选择。" : undefined)}
+                messageId="ai-model-hint"
+                description={!models.length ? (
+                    <>
+                        {session.effectiveReference ? "暂无可编辑图片的模型。" : "暂无可生成图片的模型。"}
+                        <Link to={routes.settings("ai")} className="text-[var(--accent)]" onClick={session.onClose}>前往 AI 设置</Link>
+                    </>
+                ) : undefined}
+            >
                 <Select
                     items={modelItems}
-                    value={session.selectedId}
+                    value={session.selectedId || null}
                     onValueChange={(next) => {
                         if (next !== null) session.setSelectedId(next);
                     }}
-                    disabled={busy}
+                    disabled={busy || !models.length}
                 >
-                    <SelectTrigger id="ai-model-select" aria-label="模型">
-                        <SelectValue />
+                    <SelectTrigger id="ai-model-select" aria-label="模型" aria-describedby="ai-model-hint">
+                        <SelectValue placeholder="请选择模型" />
                     </SelectTrigger>
                     <SelectContent>
                         {modelItems.map((item) => (
@@ -214,33 +214,15 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     ))}
                 </RadioGroup>
             </SettingsRow>
-            <SettingsRow
-                title="图片协议"
-                message={session.effectiveReference &&
-                        session.imageProtocol === "openai"
-                    ? "参考图调用 /images/edits；若不支持请切换 Gemini 原生"
-                    : undefined}
-                messageId="ai-image-protocol-hint"
-            >
-                <RadioGroup
-                    id="ai-image-protocol"
-                    variant="segmented"
-                    aria-label="图片协议"
-                    aria-describedby="ai-image-protocol-hint"
-                    value={session.imageProtocol}
-                    disabled={busy}
-                    onValueChange={(next) => {
-                        if (next === "openai" || next === "gemini") {
-                            session.setImageProtocol(next);
-                        }
-                    }}
+            {session.imageProtocol && (
+                <SettingsRow
+                    title="图片协议"
+                    message={session.protocolConflict ? "与旧图标偏好不同，生成前请核对模型协议。" : undefined}
+                    messageId="ai-image-protocol-hint"
                 >
-                    <RadioGroupItem value="openai">
-                        OpenAI Images
-                    </RadioGroupItem>
-                    <RadioGroupItem value="gemini">Gemini 原生</RadioGroupItem>
-                </RadioGroup>
-            </SettingsRow>
+                    {session.imageProtocol === "gemini" ? "Gemini 原生" : "OpenAI Images"}
+                </SettingsRow>
+            )}
             <SettingsRow
                 title="补充描述"
                 labelFor="ai-description-input"
@@ -329,7 +311,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={busy || !session.selectedId ||
+                    disabled={busy || !!session.permissionHint || !session.selectedId ||
                         !session.siteName.trim() ||
                         (isPromptCustomized && !effectivePrompt.trim())}
                     onClick={session.promptGenerateConfirm}
@@ -430,7 +412,9 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                             <DialogHeader>
                                 <DialogTitle>生成 AI 图标</DialogTitle>
                                 <DialogDescription>
-                                    将发送至服务商，可能产生费用。
+                                    {confirmSnapshot.reviewedProtocol
+                                        ? "旧图标偏好与模型协议不同，请核对下方协议。下一步确认费用。"
+                                        : "请核对接收方、提示词和图片数量。下一步确认费用。"}
                                 </DialogDescription>
                             </DialogHeader>
                             <div className="flex flex-col gap-2 min-h-0 overflow-y-auto py-1 text-[length:var(--font-body-size)] text-[var(--foreground)]">
@@ -489,11 +473,17 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                 )}
                                 <div className="mt-1 pt-2 border-t border-[var(--border)] flex flex-col gap-1">
                                     <div className="text-[length:var(--font-metadata-size)] text-[var(--muted)]">
-                                        提示词
+                                        {confirmSnapshot.isPromptCustomized && confirmSnapshot.count > 1
+                                            ? "所有图片使用同一提示词" : "提示词"}
                                     </div>
-                                    <pre className="m-0 p-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] text-[var(--foreground)] font-[family-name:var(--font-mono)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] whitespace-pre-wrap break-words max-h-[140px] overflow-y-auto">
-                                        {confirmSnapshot.finalPrompt}
-                                    </pre>
+                                    {confirmSnapshot.prompts.map((prompt, index) => (
+                                        <div key={index}>
+                                            {confirmSnapshot.prompts.length > 1 && `第 ${index + 1} 张`}
+                                            <pre className="m-0 p-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] text-[var(--foreground)] font-[family-name:var(--font-mono)] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] whitespace-pre-wrap break-words max-h-[140px] overflow-y-auto">
+                                                {prompt}
+                                            </pre>
+                                        </div>
+                                    ))}
                                 </div>
                             </div>
                             <DialogFooter>
@@ -508,14 +498,11 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                 <Button
                                     type="button"
                                     variant="default"
-                                    disabled={busy}
-                                    onClick={() => {
-                                        const snapshot = confirmSnapshot;
-                                        closeConfirm();
-                                        void session.executeGenerate(snapshot);
-                                    }}
+                                    data-agent-confirm="核对图标接收方、生成参数和参考图后继续"
+                                    disabled={busy || !!session.permissionHint}
+                                    onClick={() => void session.executeGenerate(confirmSnapshot)}
                                 >
-                                    确认生成
+                                    {confirmSnapshot.reviewedProtocol ? "使用模型协议并继续" : "继续确认费用"}
                                 </Button>
                             </DialogFooter>
                         </>

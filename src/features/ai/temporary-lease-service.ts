@@ -5,7 +5,7 @@ import type { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
 import type { ActiveStreamTracker } from "./active-stream-tracker.ts";
 import { defaultAiBlobStore } from "./attachments.ts";
 import { collectAiAssets } from "./asset-service.ts";
-import { purgeConversationTasks } from "./task-service.ts";
+import { purgeConversationTasks, purgeUnleasedTasks } from "./task-state.ts";
 import { AiServiceError } from "./errors.ts";
 
 export const TEMP_LEASE_TTL_MS = 30 * 60 * 1000;
@@ -115,9 +115,12 @@ export class AiTemporaryLeaseService {
             if (!conversation.length) {
                 throw new AiServiceError("临时对话不存在", 404);
             }
+            const now = this.#now();
+            // Opening a new tab cannot reinstate a previous task's lease.
+            purgeUnleasedTasks(db, conversationId, now);
             const lease = {
                 id: crypto.randomUUID(),
-                expiresAt: this.#now() + TEMP_LEASE_TTL_MS,
+                expiresAt: now + TEMP_LEASE_TTL_MS,
             };
             db.prepare(`insert into ai_temporary_leases
                 (id, conversation_id, user_id, expires_at, claimed, released)
@@ -211,12 +214,12 @@ export class AiTemporaryLeaseService {
                 )
                 .all(conversationId, this.#now());
             if (!protectedLease.length) {
+                purgeConversationTasks(db, conversationId);
                 if (this.#activeStreams.has(conversationId)) {
                     db.prepare(
                         "update ai_conversations set temporary_delete_pending = 1 where id = ?",
                     ).run(conversationId);
                 } else {
-                    purgeConversationTasks(db, conversationId);
                     db.prepare("delete from ai_conversations where id = ?").run(
                         conversationId,
                     );
@@ -244,8 +247,8 @@ export class AiTemporaryLeaseService {
             let count = 0;
             for (const row of expired) {
                 const id = String(row.id);
-                if (this.#activeStreams.has(id)) continue;
                 purgeConversationTasks(db, id);
+                if (this.#activeStreams.has(id)) continue;
                 remove.run(id);
                 count++;
             }

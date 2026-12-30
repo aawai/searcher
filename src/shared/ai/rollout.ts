@@ -12,6 +12,9 @@ export const aiFeatures = [
 export type AiFeature = (typeof aiFeatures)[number];
 export type AiStage = "read" | "write" | "send";
 export type AiRollout = Record<AiFeature, AiStage>;
+export type AiRolloutResponse = AiRollout & {
+    reason?: "account" | "deployment" | "invalid" | "production";
+};
 export function aiStage(stage: AiStage): AiRollout {
     return Object.fromEntries(
         aiFeatures.map((feature) => [feature, stage]),

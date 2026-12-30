@@ -8,10 +8,16 @@ import {
     withAiTestStore,
 } from "./test-helpers.ts";
 import { assertStorageCapacity } from "./usage-ledger.ts";
+import { managePrice } from "./pricing.ts";
 import { AiConversationService } from "./conversation-service.ts";
 import { AiServiceError } from "./errors.ts";
 import { retentionMs } from "./task-state.ts";
 
+async function legacyDeclaration(store: Parameters<Parameters<typeof withAiTestStore>[0]>[0], attemptId: string, cost: number) {
+    await store.nativeTransaction(db => db.prepare(
+        "update ai_task_attempts set personal_cost_micros=? where id=?",
+    ).run(cost, attemptId));
+}
 const owner = TEST_USER.id;
 const target = {
     providerId: "shared",
@@ -33,6 +39,174 @@ function register(service: AiTaskService, execute: TaskExecutor["execute"]) {
         execute,
     });
 }
+
+it.each([
+    { cap: 0, currency: "USD", upper: 1, permitted: false },
+    { cap: 0, currency: "USD", upper: 0, permitted: true },
+    { cap: 500, currency: "EUR", upper: 1, permitted: false },
+    { cap: 500, currency: "USD", upper: null, permitted: false },
+    { cap: null, currency: "EUR", upper: null, permitted: true },
+])("个人硬限制区分零、未启用、无上界与异币种 %j", ({ cap, currency, upper, permitted }) =>
+    withAiTestStore(async store => {
+        const tasks = new AiTaskService({ store });
+        const scope = "user:" + owner;
+        const { limits } = await tasks.limits(scope);
+        await tasks.setLimits(scope, { ...limits, maxCostMicros: cap }, 0);
+        let sent = 0;
+        register(tasks, async ctx => {
+            const attemptId = await ctx.reserve({ ...quote, currency, upperMicros: upper });
+            await ctx.dispatch(attemptId);
+            sent++;
+            return { finalAttempt: { attemptId, usage: { costMicros: 0 } } };
+        });
+        const task = await tasks.submit(owner, request);
+        const result = await tasks.wait(owner, task.taskId);
+        expect(result.status).toBe(permitted ? "succeeded" : "failed");
+        expect(sent).toBe(Number(permitted));
+        expect(await tasks.usage(owner)).toMatchObject({ calls: Number(permitted), possibleCalls: 0, holds: [] });
+    }));
+
+it("未获受理证据的派发保守占额，迟到受理与回执各只归类一次", () =>
+    withAiTestStore(async store => {
+        const tasks = new AiTaskService({ store });
+        const scope = "user:" + owner;
+        const { limits } = await tasks.limits(scope);
+        await tasks.setLimits(scope, { ...limits, maxCostMicros: 100 }, 0);
+        let context!: Parameters<TaskExecutor["execute"]>[0];
+        let sent = 0;
+        register(tasks, async ctx => {
+            const id = await ctx.reserve({ ...quote, images: 2 });
+            await ctx.dispatch(id);
+            sent++;
+            context = ctx;
+            return {};
+        });
+        const { taskId } = await tasks.submit(owner, request);
+        const task = await tasks.wait(owner, taskId);
+        const id = task.attempts[0].attemptId;
+        const holds = [{ currency: "USD", reservedMicros: 100 }];
+        expect(await tasks.usage(owner)).toMatchObject({ calls: 0, possibleCalls: 1, holds, pendingImages: 2, images: 0 });
+        const blocked = await tasks.submit(owner, { ...request, requestKey: "next" });
+        expect((await tasks.wait(owner, blocked.taskId)).status).toBe("failed");
+        await context.accepted(id, "late");
+        expect(await tasks.usage(owner)).toMatchObject({ calls: 1, possibleCalls: 0, holds, pendingImages: 2 });
+        const usage = { upstreamId: "late", costMicros: 35, images: 1, inputTokens: 4 };
+        await context.settle(id, usage);
+        await context.settle(id, usage);
+        expect(await tasks.usage(owner)).toMatchObject({ calls: 1, possibleCalls: 0, holds: [], pendingImages: 0,
+            images: 1, requestedImages: 2, inputTokens: 4, missingDuration: 1,
+            totals: [{ receipts: 1, settledMicros: 35 }] });
+        expect(sent).toBe(1);
+    }));
+
+it("月界以派发时区为准；缺项、按图及多币种不影响累计上限", () =>
+    withAiTestStore(async store => {
+        let now = Date.parse("2026-03-31T15:59:00Z");
+        const tasks = new AiTaskService({ store, now: () => now });
+        const scope = "user:" + owner;
+        const { limits } = await tasks.limits(scope);
+        await tasks.setLimits(scope, { ...limits, maxCalls: 2 }, 0);
+        register(tasks, async ctx => {
+            const first = ctx.payload === "earlier";
+            const attemptId = await ctx.reserve({ ...quote, currency: first ? "USD" : "EUR",
+                purpose: first ? "chat" : "image", images: first ? 0 : 2 });
+            await ctx.dispatch(attemptId);
+            now += 100;
+            return { finalAttempt: { attemptId, usage: first
+                ? { inputTokens: 5, outputTokens: 0, costMicros: 8 }
+                : { images: 1, costMicros: 11 } } };
+        });
+        for (const key of ["earlier", "later"]) {
+            const task = await tasks.submit(owner, { ...request, requestKey: key, payload: key });
+            await tasks.wait(owner, task.taskId);
+            now += 60000;
+        }
+        const month = await tasks.usage(owner, "month", "Asia/Shanghai");
+        expect(month).toMatchObject({
+            since: Date.parse("2026-03-31T16:00:00Z"), calls: 1, missingInput: 1, missingOutput: 1,
+            images: 1, requestedImages: 2, pendingImages: 0, durationMs: 100,
+            groups: [{ providerId: "shared", modelId: "model", purpose: "image", calls: 1 }],
+            totals: [{ currency: "EUR", settledMicros: 11 }],
+        });
+        expect(await tasks.usage(owner, "month", "UTC")).toMatchObject({
+            calls: 2, inputTokens: 5, missingInput: 1, missingOutput: 1,
+        });
+        const recent = await tasks.usage(owner, "30d", "Asia/Shanghai");
+        expect(recent.since).toBe(Date.parse("2026-03-02T16:00:00Z"));
+        expect(recent.totals).toEqual(expect.arrayContaining([
+            expect.objectContaining({ currency: "USD", settledMicros: 8 }),
+            expect.objectContaining({ currency: "EUR", settledMicros: 11 }),
+        ]));
+        const extra = await tasks.submit(owner, { ...request, requestKey: "extra" });
+        expect((await tasks.wait(owner, extra.taskId)).status).toBe("failed");
+        await expect(tasks.usage(owner, "month", "not/a-zone")).rejects.toThrow("时区");
+    }));
+
+it("派发时冻结费率；到期后首张可信回执替换估算，重复与冲突不改计量或正文", () =>
+    withAiTestStore(async store => {
+        let now = 1000;
+        const tasks = new AiTaskService({ store, now: () => now });
+        const scope = "user:" + owner;
+        const { limits } = await tasks.limits(scope);
+        await tasks.setLimits(scope, { ...limits, maxCostMicros: 100 }, 0);
+        await store.nativeTransaction(db => {
+            db.prepare("insert into ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at) values('shared',?,'user','provider','https://example.org','unused',1,1)").run(owner);
+            db.exec("insert into ai_models(id,provider_id,model_id,display_name,updated_at) values('m','shared','model','m',1)");
+        });
+        const setPrice = (call: string) => store.nativeTransaction(db => {
+            const { revision } = managePrice(db, TEST_USER, "m", now);
+            managePrice(db, TEST_USER, "m", now, { revision, manual: {
+                kind: "metered", currency: "USD", unit: "token", prices: { call },
+            } });
+        });
+        await setPrice("0.000000001");
+        let settle!: Parameters<TaskExecutor["execute"]>[0]["settle"];
+        register(tasks, async ctx => {
+            const attemptId = await ctx.reserve(quote);
+            await ctx.dispatch(attemptId);
+            settle = ctx.settle;
+            await ctx.accepted(attemptId, "accepted");
+            now += 10;
+            await setPrice("0.9");
+            return { resultId: "original", finalAttempt: { attemptId, usage: { inputTokens: 7, outputTokens: 2 } } };
+        });
+        const { taskId } = await tasks.submit(owner, request);
+        const done = await tasks.wait(owner, taskId);
+        const id = done.attempts[0].attemptId;
+        expect(await tasks.usage(owner)).toMatchObject({ calls: 1, outstanding: 1,
+            totals: [{ estimatedPicos: "1000", receipts: 0, reservedMicros: 100 }],
+        });
+        now += retentionMs + 1;
+        await tasks.recover();
+        await expect(tasks.get(owner, taskId)).rejects.toMatchObject({ statusCode: 404 });
+        const receipt = { costMicros: 40, currency: "USD", priceVersion: quote.priceVersion,
+            upstreamId: "accepted", inputTokens: 999 };
+        let authorized = false;
+        const lookup = vi.fn<NonNullable<TaskExecutor["reconcile"]>>().mockResolvedValue(receipt);
+        const restart = new AiTaskService({ store, now: () => now });
+        restart.register("test", { async authorize() {
+            return authorized ? target : { ...target, authorizationVersion: "changed" };
+        }, execute: vi.fn(), reconcile: lookup });
+        await restart.recover();
+        expect(lookup).not.toHaveBeenCalled();
+        authorized = true;
+        for (const mismatch of [{ currency: "EUR" }, { priceVersion: "changed" }, { upstreamId: "other" }]) {
+            lookup.mockResolvedValueOnce({ ...receipt, ...mismatch });
+            await restart.recover();
+            expect((await restart.usage(owner)).holds).toEqual([{ currency: "USD", reservedMicros: 100 }]);
+        }
+        await restart.recover();
+        await settle(id, receipt);
+        await settle(id, { ...receipt, costMicros: 99 });
+        expect(await restart.usage(owner)).toMatchObject({ calls: 1, conflicts: 1, inputTokens: 7,
+            outputTokens: 2, durationMs: 10, outstanding: 0, holds: [],
+            totals: [{ receipts: 1, settledMicros: 40, estimatedPicos: "0", estimates: 0 }],
+        });
+        expect(await store.nativeTransaction(db => db.prepare(
+            "select payload_json,progress_json,target_json,result_id,terminal_at from ai_tasks where id=?",
+        ).get(taskId))).toMatchObject({ payload_json: null, progress_json: null, target_json: null,
+            result_id: null, terminal_at: done.updatedAt });
+    }));
 
 it("三模型并发两路，前两次结算后第三次使用独立截止时间", () =>
     withAiTestStore(async (store) => {
@@ -122,7 +296,7 @@ it("保存进度和读取快照均在事务内重查权限", () =>
         await expect(tasks.get(owner, task.taskId)).rejects.toMatchObject({ statusCode: 404 });
     }));
 
-it.each(["task", "user", "provider", "system"])("缺失费用回执仅阻止相应作用域内的预占派发：%s", (scope) =>
+it.each(["task", "user", "provider", "system"])("缺失费用回执保留可靠上界，仍可使用剩余额度：%s", (scope) =>
     withAiTestStore(async (store) => {
         const tasks = new AiTaskService({ store });
         const ready = Promise.withResolvers<void>();
@@ -151,9 +325,10 @@ it.each(["task", "user", "provider", "system"])("缺失费用回执仅阻止相�
         const done = await tasks.wait(owner, a.taskId);
         resume.resolve();
         await tasks.wait(SECOND_USER.id, b.taskId);
-        expect(dispatched).toEqual(scope === "provider" || scope === "system" ? [owner] : [owner, SECOND_USER.id]);
-        expect(done.attempts[0].overLimit).toBe(true);
-        if (scope === "user") expect((await tasks.usage(owner)).overLimit).toBe(true);
+        expect(dispatched).toEqual([owner, SECOND_USER.id]);
+        expect(done.attempts[0].overLimit).toBe(false);
+        expect((await tasks.usage(owner)).holds).toEqual(scope === "user"
+            ? [{ currency: "USD", reservedMicros: 100 }] : []);
     }));
 
 it.each([true, false])("恢复按未知尝试核账，保留原终态：取消=%s", (cancel) =>
@@ -175,10 +350,10 @@ it.each([true, false])("恢复按未知尝试核账，保留原终态：取消=%
         resume.resolve();
         const { attempts } = await tasks.wait(owner, taskId);
         const id = attempts[0].attemptId;
-        if (!cancel) await tasks.reconcile(owner, taskId, id, 0, "个人申报");
+        if (!cancel) await legacyDeclaration(store, id, 0);
         const restart = new AiTaskService({ store });
         const execute = vi.fn<TaskExecutor["execute"]>();
-        const reconcile = vi.fn<NonNullable<TaskExecutor["reconcile"]>>().mockResolvedValue({ costMicros: 42 });
+        const reconcile = vi.fn<NonNullable<TaskExecutor["reconcile"]>>().mockResolvedValue({ ...quote, costMicros: 42, upstreamId: "receipt-id" });
         restart.register("test", { async authorize() { return target; }, execute, reconcile });
         await restart.recover();
         await restart.recover();
@@ -227,7 +402,6 @@ it.each(["none", "retention", "lease", "late-lease"])("取消前后收到受理�
         expect(commit).not.toHaveBeenCalled();
         const id = stopped.attempts[0].attemptId;
         if (expired) {
-            await tasks.reconcile(owner, taskId, id, 0, "个人申报");
             if (temporary) {
                 const conversations = new AiConversationService({
                     store, now: () => now,
@@ -246,12 +420,12 @@ it.each(["none", "retention", "lease", "late-lease"])("取消前后收到受理�
         }
         const restart = new AiTaskService({ store, now: () => now });
         const execute = vi.fn<TaskExecutor["execute"]>();
-        const reconcile = vi.fn<NonNullable<TaskExecutor["reconcile"]>>().mockResolvedValue({ costMicros: 42 });
+        const reconcile = vi.fn<NonNullable<TaskExecutor["reconcile"]>>().mockResolvedValue({ ...quote, costMicros: 42, upstreamId: "late-id" });
         restart.register("test", { async authorize() { return target; }, execute, reconcile });
         await restart.recover();
         await restart.recover();
         expect(reconcile).toHaveBeenCalledExactlyOnceWith(
-            expect.objectContaining({ taskId, payload: expired ? null : request.payload }), id, "late-id",
+            expect.objectContaining({ taskId, payload: null }), id, "late-id",
         );
         expect(execute).not.toHaveBeenCalled();
         expect((await restart.usage(owner)).totals[0]).toMatchObject({ settledMicros: 42, reservedMicros: 0 });
@@ -382,7 +556,7 @@ describe("持久任务", () => {
             await restart.recover();
             expect(await restart.submit(owner, request)).toEqual(done);
             expect([sent, commits]).toEqual([1, 1]);
-            expect((await tasks.usage(owner)).totals).toEqual([
+            expect((await tasks.usage(owner)).totals).toMatchObject([
                 { currency: "USD", reservedMicros: 0, settledMicros: 75 },
             ]);
             now += retentionMs;
@@ -454,26 +628,13 @@ describe("持久任务", () => {
             expect(sent).toBe(when === "dispatching" ? 0 : 1);
             if (when === "receipt") {
                 expect(result.attempts[0].costMicros).toBe(90);
-                await expect(next.reconcile(owner, taskId, first, 80, "重复申报"))
-                    .rejects.toMatchObject({ statusCode: 409 });
             } else if (!safe) {
-                expect((await next.usage(owner)).totals[0].reservedMicros).toBe(
-                    100,
-                );
-                await expect(
-                    next.reconcile(SECOND_USER.id, taskId, first, 0, "未收费"),
-                ).rejects.toMatchObject({ statusCode: 404 });
-                const report = await next.reconcile(
-                    owner,
-                    taskId,
-                    first,
-                    80,
-                    "账单 1",
-                );
-                expect(report.totals[0]).toMatchObject({
-                    reservedMicros: 0,
-                    settledMicros: 80,
+                expect(await next.usage(owner)).toMatchObject({
+                    calls: when === "dispatching" ? 0 : 1,
+                    possibleCalls: when === "dispatching" ? 1 : 0,
+                    outstanding: 1, holds: [],
                 });
+                expect((await next.usage(SECOND_USER.id)).outstanding).toBe(0);
             }
             gate.resolve();
             await new Promise<void>((resolve) => setImmediate(resolve));
@@ -859,7 +1020,7 @@ it.each(["reserve", "dispatch", "result"])(
         }),
 );
 
-it("费用未报告时同键仍返回原任务；核账后到期仅保留不可复用的键", () =>
+it("费用未报告不延长保留期；到期仅保留不可复用的键", () =>
     withAiTestStore(async (store) => {
         let now = 1000;
         let calls = 0;
@@ -876,19 +1037,8 @@ it("费用未报告时同键仍返回原任务；核账后到期仅保留不可�
         const item = await tasks.submit(owner, request);
         const done = await tasks.wait(owner, item.taskId);
         expect(done.status).toBe("succeeded");
-        now += retentionMs + 1;
         expect(await tasks.submit(owner, request)).toEqual(done);
-        const report = await tasks.reconcile(
-            owner,
-            item.taskId,
-            done.attempts[0].attemptId,
-            70,
-            "local receipt",
-        );
-        expect(report.totals[0]).toMatchObject({
-            reservedMicros: 0,
-            settledMicros: 70,
-        });
+        expect(await tasks.usage(owner)).toMatchObject({ calls: 1, outstanding: 1, unknown: 1 });
         now += retentionMs + 1;
         await expect(tasks.submit(owner, request)).rejects.toMatchObject({
             statusCode: 409,
@@ -918,10 +1068,10 @@ it.each(["provider:shared", "system"])(
             const task = await tasks.wait(owner, taskId);
             expect(task.status).toBe("unknown");
             const attempt = task.attempts[0].attemptId;
-            const report = await tasks.reconcile(owner, taskId, attempt, cost, "账单");
-            expect(report.pending).toEqual([]);
-            expect(report.totals[0].settledMicros).toBe(cost);
-            await expect(tasks.reconcile(owner, taskId, attempt, 1, "重复")).rejects.toMatchObject({ statusCode: 409 });
+            await legacyDeclaration(store, attempt, cost);
+            expect((await tasks.usage(owner)).totals[0]).toMatchObject({
+                legacyMicros: cost, settledMicros: 0, receipts: 0,
+            });
         };
         await declare(0);
         const blocked = await tasks.submit(SECOND_USER.id, request);
@@ -952,7 +1102,7 @@ it.each([-1, 0.5, 1e12 + 1])("非法回执 %s 保留待核对并释放并发", (
         const next = await tasks.submit(owner, { ...request, requestKey: "next" });
         expect((await tasks.wait(owner, bad.taskId)).status).toBe("unknown");
         expect((await tasks.wait(owner, next.taskId)).status).toBe("succeeded");
-        expect((await tasks.usage(owner)).pending[0].taskId).toBe(bad.taskId);
+        expect((await tasks.usage(owner)).possibleCalls).toBe(1);
         expect(commit).not.toHaveBeenCalled();
     }));
 
@@ -1023,23 +1173,17 @@ it.each([false, true])("停止后迟到回执取代预占或个人申报，不�
         const convert = () => conversations.updateConversation(owner, "c", {
             expectedRevision: 0, historyEnabled: false, confirmTemporary: true,
         });
-        await expect(convert()).rejects.toThrow("待对账调用");
-        await expect(conversations.updateConversation(owner, "c", {
-            expectedRevision: 0, spaceId: "space",
-        })).rejects.toThrow("待对账调用");
-        if (declared) {
-            await tasks.reconcile(owner, taskId, stopped.attempts[0].attemptId, 0, "申报");
-            await expect(convert()).resolves.toMatchObject({ historyEnabled: false });
-        } else {
-            expect((await tasks.usage(owner)).totals[0].reservedMicros).toBe(100);
-        }
+        if (declared) await legacyDeclaration(store, stopped.attempts[0].attemptId, 0);
+        expect((await tasks.usage(owner)).possibleCalls).toBe(1);
+        await expect(convert()).resolves.toMatchObject({ historyEnabled: false });
         gate.resolve();
         await vi.waitFor(async () => {
             const report = await tasks.usage(owner);
             expect(report.totals[0]).toMatchObject({ settledMicros: 85, reservedMicros: 0 });
         });
-        if (!declared) await expect(convert()).resolves.toMatchObject({ historyEnabled: false });
-        expect(await tasks.get(owner, taskId)).toMatchObject({ status: "cancelled", resultId: null });
+        expect(await store.nativeTransaction(db => db.prepare(
+            "select result_id from ai_tasks where id=?",
+        ).get(taskId))).toMatchObject({ result_id: null });
         expect(commit).not.toHaveBeenCalled();
     }));
 

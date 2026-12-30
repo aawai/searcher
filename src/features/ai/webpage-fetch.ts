@@ -17,6 +17,8 @@ const EXTRA_BLOCKED_HOSTNAMES = [
     /^instance-data$/i,
 ];
 
+export type SuspendPageTimer = (wait: () => Promise<void>) => Promise<void>;
+
 export interface FetchWebpageOptions {
     /** Match exact origins before DNS on every hop. */
     allowedOrigins?: ReadonlySet<string>;
@@ -25,7 +27,7 @@ export interface FetchWebpageOptions {
     maxChars?: number;
     maxRedirects?: number;
     allowDnsLookup?: boolean;
-    fetchFn?: typeof fetch;
+    fetchFn?: (input: Parameters<typeof fetch>[0], init: RequestInit, suspendTimer: SuspendPageTimer) => Promise<Response>;
     signal?: AbortSignal;
 }
 
@@ -205,7 +207,7 @@ function isHtmlContentType(contentType: string): boolean {
 function combineSignals(
     timeoutMs: number,
     externalSignal?: AbortSignal,
-): { signal: AbortSignal; cleanup: () => void; isTimedOut: () => boolean } {
+) {
     const controller = new AbortController();
     let timedOut = false;
 
@@ -223,14 +225,34 @@ function combineSignals(
         }
     }
 
-    const timer = setTimeout(() => {
+    let remaining = timeoutMs;
+    let started = performance.now();
+    const expire = () => {
         timedOut = true;
         controller.abort(new Error("网页读取超时"));
-    }, timeoutMs);
+    };
+    let timer = setTimeout(expire, remaining);
 
     return {
         signal: controller.signal,
         isTimedOut: () => timedOut,
+        async suspendTimer(wait: () => Promise<void>) {
+            controller.signal.throwIfAborted();
+            clearTimeout(timer);
+            remaining -= performance.now() - started;
+            if (remaining <= 0) {
+                expire();
+                controller.signal.throwIfAborted();
+            }
+            try {
+                await wait();
+            } finally {
+                if (!controller.signal.aborted) {
+                    started = performance.now();
+                    timer = setTimeout(expire, remaining);
+                }
+            }
+        },
         cleanup: () => {
             clearTimeout(timer);
             externalSignal?.removeEventListener("abort", onExternalAbort);
@@ -252,7 +274,7 @@ export async function fetchWebpage(
         signal: externalSignal,
     } = options;
 
-    const { signal, cleanup, isTimedOut } = combineSignals(
+    const { signal, cleanup, isTimedOut, suspendTimer } = combineSignals(
         timeoutMs,
         externalSignal,
     );
@@ -277,7 +299,7 @@ export async function fetchWebpage(
                         "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.5",
                     "User-Agent": "Searcher-AI/1.0",
                 },
-            });
+            }, suspendTimer);
 
             if (REDIRECT_STATUSES.has(response.status)) {
                 await response.body?.cancel();

@@ -16,6 +16,7 @@ import {
     SSE_DONE,
 } from "./test-helpers.ts";
 import { comparisonExecutor } from "./comparison-task.ts";
+import { withCostRequest } from "./cost-consent.ts";
 import { comparisonView } from "./comparison-store.ts";
 import type {
     ComparisonRequest,
@@ -348,6 +349,11 @@ test("比较仅发送本次勾选资料；双端选叶发生 ABA 后已派发候
                         revision: payload.revision + 1,
                     });
             }
+            await expect(withCostRequest({ path: "/api/ai/tasks" }, () => submit())).rejects.toMatchObject({
+                statusCode: 428,
+                data: { eachTime: true, scope: expect.stringContaining("所选 1 份资料全文") },
+            });
+            expect(sent).toEqual([]);
             const task = await submit();
             await dispatched;
             try {

@@ -1,32 +1,36 @@
-import { expect, test, vi } from "vitest";
+import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
+import { expect, test } from "vitest";
 import { purposes } from "@shared/ai/capability.ts";
 import { withMounted } from "../../testing/react.ts";
 import {
     flushMicrotasks,
     okEnvelopeResponse,
+    requestPath,
     withMockFetch,
 } from "../../testing/helpers.ts";
 
-const writable = vi.hoisted(() => vi.fn(() => true));
-vi.mock("../ask/ai-access.tsx", () => ({ useAiAccess: () => writable }));
+import { ConfirmedAccountProvider } from "../../app/confirmed-account.tsx";
+import { aiStage } from "@shared/ai/rollout.ts";
 
 test("read-only hidden defaults are stale rather than inherited", async () => {
-    writable.mockReturnValue(false);
-    try {
-        await withMockFetch(
-            async () => okEnvelopeResponse({ models: [], defaults: { tools: "" } }),
-            () => withMounted(async (ctx) => {
-                // UI primitives need the DOM installed by withMounted.
-                const { PurposeDefaultsSettings } = await import("./PurposeDefaultsSettings.tsx");
-                await ctx.render(<PurposeDefaultsSettings spaceId="space" />);
-                await ctx.actFlush(() => flushMicrotasks(8));
-                expect(ctx.host.textContent).toContain("已失效");
-                expect(ctx.host.textContent).toContain("沿用个人设置");
-            }),
-        );
-    } finally {
-        writable.mockReturnValue(true);
-    }
+    await withMockFetch(
+        async (url) => okEnvelopeResponse(requestPath(url) === "/api/ai/rollout"
+            ? { ...aiStage("send"), spaces: "read" }
+            : { models: [], defaults: { tools: "" } }),
+        () => withMounted(async (ctx) => {
+            // UI primitives need the DOM installed by withMounted.
+            const { PurposeDefaultsSettings } = await import("./PurposeDefaultsSettings.tsx");
+            await ctx.render(
+                <ConfirmedAccountProvider owner="owner">
+                    <PurposeDefaultsSettings spaceId="space" />
+                </ConfirmedAccountProvider>,
+            );
+            await ctx.actFlush(() => flushMicrotasks(8));
+            expect(ctx.host.textContent).toContain("当前空间仅允许查看");
+            expect(ctx.host.textContent).toContain("已失效");
+            expect(ctx.host.textContent).toContain("沿用个人设置");
+        }),
+    );
 });
 
 test("non-chat models invalidate tool defaults but remain valid for images", async () => {
@@ -54,4 +58,41 @@ test("non-chat models invalidate tool defaults but remain valid for images", asy
             expect(selected("编辑图片")).toContain("Draw");
         }),
     );
+});
+
+
+test("选定图片用途时空间已撤权，不修改偏好", async () => {
+    let allow = true;
+    const writes: string[] = [];
+    const image = {
+        id: "img", displayName: "Studio",
+        capabilityStates: Object.fromEntries(
+            purposes.map((purpose) => [purpose, { effective: purpose === "imageGeneration" }]),
+        ),
+    };
+    await withMockFetch(async (url, init) => {
+        if (requestPath(url) === "/api/ai/rollout") {
+            return okEnvelopeResponse({ ...aiStage("write"), spaces: allow ? "write" : "read" });
+        }
+        if (init?.method === "PATCH") writes.push(requestPath(url));
+        return okEnvelopeResponse({ models: [image], defaults: {} });
+    }, () => withMounted(async (ctx) => {
+        // UI primitives need the DOM installed by withMounted.
+        const { PurposeDefaultsSettings } = await import("./PurposeDefaultsSettings.tsx");
+        await ctx.render(
+            <EscapeLayerProvider>
+                <ConfirmedAccountProvider owner="owner">
+                    <PurposeDefaultsSettings spaceId="space" />
+                </ConfirmedAccountProvider>
+            </EscapeLayerProvider>,
+        );
+        const select = ctx.mustQuery('[aria-label="生成图片默认模型"]');
+        await ctx.actFlush(() => select.click());
+        const option = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="option"]'))
+            .find((item) => item.textContent?.includes("Studio"));
+        allow = false;
+        await ctx.actFlush(() => option!.click());
+        expect(ctx.host.textContent).toContain("当前空间仅允许查看");
+        expect(writes).toEqual([]);
+    }));
 });

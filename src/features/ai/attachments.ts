@@ -130,9 +130,12 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
         }
 
         const mimeLower = att.mimeType.toLowerCase();
-        const isImage =
-            ALLOWED_IMAGE_MIME_TYPES.includes(mimeLower) ||
-            (att.type === "image" && mimeLower.startsWith("image/"));
+        const isImage = mimeLower.startsWith("image/");
+        if (att.type !== (isImage ? "image" : "text")) {
+            throw new AttachmentValidationError(
+                `附件 ${att.name} 的类型与 MIME 类型不符`,
+            );
+        }
         const isText = !isImage && isAllowedTextMime(mimeLower);
 
         if (!isImage && !isText) {
@@ -333,10 +336,7 @@ export async function withStagedAttachments<T>(
         while (parts.length < attachments.length) {
             const att = attachments[parts.length];
             const mimeType = att.mimeType.toLowerCase();
-            if (
-                att.type === "image" ||
-                ALLOWED_IMAGE_MIME_TYPES.includes(mimeType)
-            ) {
+            if (att.type === "image") {
                 return await withStagedAsset(
                     store,
                     blobStore,

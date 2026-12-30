@@ -582,6 +582,9 @@ test("G3: a signed image link is fetched once without provider credentials and n
 
 test.each([
     [202, { task_id: "async-1" }],
+    [202, { id: "async-1" }],
+    [200, { id: "async-1" }],
+    [200, { data: [{ id: "async-1" }] }],
     [200, { data: [{ task_id: "rejected", status: "failed" }, { job_id: "async-1" }] }],
     [200, { data: [{ job_id: "async-1" }, { task_id: "rejected", status: "failed" }] }],
     [200, { candidates: [{ status: "failed", taskId: "rejected" }, { jobId: "async-1" }] }],
@@ -616,6 +619,8 @@ test.each([
 
 test.each([
     { status: "failed", data: { task_id: "declined" } },
+    { id: "declined", promptFeedback: { blockReason: "SAFETY" } },
+    { responseId: "declined", candidates: [{ finishReason: "IMAGE_SAFETY" }] },
     { status: "failed", task_id: "declined" },
     { task_id: "declined", data: [{ state: "rejected" }] },
 ])("an explicit failure settles the job across envelope levels: %j", (body) =>
@@ -650,6 +655,49 @@ test.each(["first", "last", "gemini"])("a rejected sibling (%s) neither consumes
         expect(result.attempts[0].upstreamId).not.toBe("rejected");
         expect(calls).toBe(2);
         expect((await readGallery(store, owner, {})).items.map((item) => item.position).sort((a, b) => a - b)).toEqual([1, 2]);
+    }));
+
+test.each([
+    { id: "job-1" },
+    { task_id: "A", status: "failed", data: [{ task_id: "B", b64_json: "AA==" }] },
+    { taskId: "A", state: "blocked", candidates: [{ jobId: "B", content: { parts: [{ inlineData: { data: "AA==" } }] } }] },
+    { data: [{ b64_json: "AA==" }] },
+    { data: [] },
+])("unverified image output retains the last available slot: %j", (body) =>
+    withAiTestStore(async (store) => {
+        let calls = 0;
+        const { service, run, payload } = await setup(store, () => {
+            calls++;
+            return Response.json(body);
+        });
+        const scope = "user:" + owner;
+        const { limits, revision } = await service.tasks.limits(scope);
+        await service.tasks.setLimits(scope, { ...limits, maxImages: 1 }, revision);
+        const request = { ...payload, count: 2 };
+        const result = await run(request, "unverified");
+        expect(result.status).toBe("unknown");
+        if (body.task_id || body.taskId)
+            expect(result.attempts[0]).toMatchObject({ status: "unknown", upstreamId: "B" });
+        expect((await run(request, "unverified")).taskId).toBe(result.taskId);
+        expect(await service.tasks.usage(owner)).toMatchObject({ pendingImages: 1, images: 0 });
+        expect((await readGallery(store, owner, {})).total).toBe(0);
+        expect(calls).toBe(1);
+    }));
+
+test("only verified outputs count when an unsolicited batch includes corrupt images", () =>
+    withAiTestStore(async (store) => {
+        const good = { b64_json: (await png("purple")).toBase64() };
+        const bad = { b64_json: "AA==" };
+        let calls = 0;
+        const { run, payload } = await setup(store, () => {
+            calls++;
+            return Response.json({ data: [bad, good, good, bad] });
+        });
+        const result = await run({ ...payload, count: 2 });
+        expect(result.status).toBe("partial");
+        expect(result.attempts[0]).toMatchObject({ status: "settled", images: 2 });
+        expect((await readGallery(store, owner, {})).total).toBe(1);
+        expect(calls).toBe(1);
     }));
 
 test("a sibling job is not resolved by the first valid image", () =>

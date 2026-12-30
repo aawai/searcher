@@ -82,7 +82,7 @@ async function run(name: string, scenario: "load" | "restart" | "race") {
         const usd = report.totals.find(
             (row) => row.currency === quote.currency,
         );
-        const reserved = usd?.reservedMicros ?? 0;
+        const reserved = report.holds.find(row => row.currency === quote.currency)?.reservedMicros ?? 0;
         const settled = usd?.settledMicros ?? 0;
         const available = cap - reserved - settled;
         phases.push({
@@ -258,9 +258,8 @@ async function run(name: string, scenario: "load" | "restart" | "race") {
         for (const [index, t] of final.entries()) {
             if (restart)
                 check(
-                    t.attempts[0]?.costMicros === 75 &&
-                        t.attempts[0].personalCostMicros === null,
-                    "missing actual receipt or unexpected declaration",
+                    t.attempts[0]?.costMicros === 75,
+                    "missing actual receipt",
                 );
             const sent = dispatches.filter((d) => d.taskId === t.taskId);
             const denied =

@@ -27,6 +27,7 @@ export type TaskRow = {
     result_id: string | null;
     reason: string | null;
     started_at: number | null;
+    terminal_at?: number | null;
     created_at: number;
     updated_at: number;
 };
@@ -90,12 +91,28 @@ export function snapshot(
         ).get(lease.id, row.conversation_id, row.user_id);
         if (current) lease.expiresAt = current.expires_at;
     }
+    let expiresAt = row.terminal_at == null ? undefined : row.terminal_at + retentionMs;
+    // Follow-up tasks and image tasks may lack the initial lease in progress.
+    // Their cached copies may not outlive the last current holder either.
+    if (row.conversation_id && expiresAt !== undefined && !lease) {
+        const lastLease = db.prepare(
+            "select max(expires_at) as deadline from ai_temporary_leases where conversation_id=? and user_id=? and released=0",
+        ).get(row.conversation_id, row.user_id);
+        if (typeof lastLease?.deadline === "number") expiresAt = Math.min(expiresAt, lastLease.deadline);
+    }
     const attempts = db
         .prepare(
-            `select id as attemptId,model_id as modelId,provider_id as providerId,status,upper_micros as upperMicros,cost_micros as costMicros,personal_cost_micros as personalCostMicros,currency,price_version as priceVersion,duration_ms as durationMs,input_tokens as inputTokens,output_tokens as outputTokens,images,upstream_id as upstreamId,over_limit as overLimit from ai_task_attempts where task_id=? order by ordinal`,
+            `select id as attemptId,model_id as modelId,provider_id as providerId,status,upper_micros as upperMicros,cost_micros as costMicros,estimated_picos as estimatedPicos,estimate_partial as estimatePartial,
+                    json_extract(price_snapshot_json,'$.currency') as estimateCurrency,
+                    receipt_conflict as receiptConflict,currency,price_version as priceVersion,duration_ms as durationMs,input_tokens as inputTokens,output_tokens as outputTokens,images,reported_images as reportedImages,requested_images as requestedImages,upstream_id as upstreamId,over_limit as overLimit from ai_task_attempts where task_id=? order by ordinal`,
         )
         .all(row.id)
-        .map((a) => ({ ...a, overLimit: !!a.overLimit })) as TaskAttempt[];
+        .map((a) => ({
+            ...a,
+            overLimit: !!a.overLimit,
+            estimatePartial: !!a.estimatePartial,
+            receiptConflict: !!a.receiptConflict,
+        })) as TaskAttempt[];
     return {
         taskId: row.id,
         kind: row.kind,
@@ -110,6 +127,7 @@ export function snapshot(
         reason: row.reason,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
+        expiresAt,
         budget: JSON.parse(row.budget_json),
         attempts,
     };
@@ -124,23 +142,40 @@ export function abandon(db: DatabaseSync, id: string) {
         )
         .get(id);
 }
-function redact(db: DatabaseSync, id: string) {
-    // Shared usage can remain unknown even after a personal declaration.
-    // Acceptance may arrive after the request itself has been erased.
-    const keepBilling = abandon(db, id);
+export function redact(db: DatabaseSync, id: string, now?: number) {
+    // An execution receipt need not contain a price. Keep authorization
+    // for late billing independently of personal declarations.
+    const keepBilling = abandon(db, id) || !!db.prepare(
+        `select 1 from ai_task_attempts where task_id=? and status='settled' and cost_micros is null`,
+    ).get(id);
     db.prepare("delete from ai_research where task_id=?").run(id);
+    // A revoked worker cannot finish its streaming placeholder on restore.
+    db.prepare("delete from ai_messages where task_id=? and role='assistant' and status='streaming'").run(id);
     db.prepare(
         `update ai_tasks set request_hash=null,payload_json=null,
          target_json=case when ? then json_object(
              'providerId',provider_id,'modelId',model_id,
              'authorizationVersion',json_extract(target_json,'$.authorizationVersion'),
-             'conversationId',json_extract(target_json,'$.conversationId'),
-             'recipients',json_extract(target_json,'$.recipients')
+             'recipients',(
+                 select json_group_array(json_object('providerId',a.provider_id,'modelId',a.model_id))
+                 from ai_task_attempts a where a.task_id=ai_tasks.id and a.user_id=ai_tasks.user_id
+                 and a.status in ('unknown','settled') and a.cost_micros is null
+                 and exists(select 1 from json_each(ai_tasks.target_json,'$.recipients') r
+                     where r.value->>'providerId'=a.provider_id and r.value->>'modelId'=a.model_id)
+             )
          ) end,kind=case when ? then kind else '' end,
+         terminal_at=coalesce(terminal_at,?),
          progress_json=null,predecessor_id=null,conversation_id=null,result_id=null,reason=null,
          provider_id='',model_id='',budget_json='{}',confirmed=0,seq=seq+1,generation=generation+1,
-         status=case when status in ('queued','running','cancel_requested') then 'cancelled' else status end where id=?`,
-    ).run(Number(keepBilling), Number(keepBilling), id);
+         status=case when status in ('queued','running','cancel_requested') then 'cancelled' else status end where id=? and payload_json is not null`,
+    ).run(Number(keepBilling), Number(keepBilling), now ?? null, id);
+}
+export function purgeAccountTasks(db: DatabaseSync, userId: string, now: number) {
+    const rows = db.prepare(
+        "select id,status from ai_tasks where user_id=? and payload_json is not null",
+    ).all(userId) as Pick<TaskRow, "id" | "status">[];
+    for (const row of rows) redact(db, row.id, now);
+    return rows;
 }
 export function purgeConversationTasks(
     db: DatabaseSync,
@@ -152,20 +187,61 @@ export function purgeConversationTasks(
         redact(db, String(row.id));
     }
 }
+/** A later lease or history conversion must not resurrect expired task copies. */
+export function purgeUnleasedTasks(db: DatabaseSync, conversationId: string, now: number) {
+    if (!db.prepare(
+        `select 1 from ai_temporary_leases where conversation_id=? and released=0 and expires_at>?`,
+    ).get(conversationId, now))
+        purgeConversationTasks(db, conversationId);
+}
+
+/** Run in the scope-change transaction, before publishing the new scope. */
+export function freezeUnresolvedTasks(
+    db: DatabaseSync,
+    userId: string,
+    scope: { conversationId: string } | { spaceId: string },
+) {
+    const conversations = "conversationId" in scope
+        ? "select id from ai_conversations where user_id=? and id=?"
+        : "select id from ai_conversations where user_id=? and space_id=? and deleted_at is null";
+    const id = "conversationId" in scope ? scope.conversationId : scope.spaceId;
+    if (db.prepare(
+        `with affected as (${conversations})
+         select 1 from ai_tasks where conversation_id in affected and user_id=?
+             and status in ('queued','running','cancel_requested')
+         union all select 1 from ai_messages where conversation_id in affected and status='streaming'
+         limit 1`,
+    ).get(userId, id, userId))
+        throw new AiServiceError("对话中有排队或正在生成的任务，请先等待或停止。", 409);
+    for (const row of db.prepare(
+        `select id from ai_tasks t where user_id=? and conversation_id in (${conversations}) and
+         (status='unknown' or exists(select 1 from ai_task_attempts a
+             where a.task_id=t.id and a.status in ('dispatching','unknown')))`,
+    ).all(userId, userId, id))
+        redact(db, String(row.id));
+}
+
 export function expire(db: DatabaseSync, now: number) {
+    for (const owner of db.prepare(
+        `select id,soft_deleted_at from users where soft_deleted_at is not null
+         and exists(select 1 from ai_tasks where user_id=users.id and payload_json is not null)`,
+    ).all())
+        purgeAccountTasks(db, String(owner.id), Number(owner.soft_deleted_at));
     for (const row of db
         .prepare(
-            `select id from ai_tasks t where payload_json is not null and status in ('succeeded','failed','partial','cancelled') and updated_at<=? and not exists(
-                select 1 from ai_task_attempts a where a.task_id=t.id
-                and a.status in ('unknown','settled') and a.cost_micros is null and a.personal_cost_micros is null
-            )`,
+            `select id from ai_tasks where terminal_at<=? and payload_json is not null
+             and status in ('succeeded','failed','partial','cancelled','unknown')`,
         )
         .all(now - retentionMs))
         redact(db, String(row.id));
     for (const row of db
         .prepare(
-            `select distinct conversation_id from ai_tasks t where conversation_id is not null and not exists(select 1 from ai_conversations c where c.id=t.conversation_id and c.user_id=t.user_id and (c.history_enabled=1 or exists(select 1 from ai_temporary_leases l where l.conversation_id=c.id and l.user_id=c.user_id and l.released=0 and l.expires_at>?)))`,
+            `select id from ai_tasks t where conversation_id is not null and not exists(
+                select 1 from ai_conversations c where c.id=t.conversation_id and c.user_id=t.user_id
+                and c.deleted_at is null and c.temporary_delete_pending=0 and
+                (c.history_enabled=1 or exists(select 1 from ai_temporary_leases l
+                    where l.conversation_id=c.id and l.user_id=c.user_id and l.released=0 and l.expires_at>?)))`,
         )
         .all(now))
-        purgeConversationTasks(db, String(row.conversation_id));
+        redact(db, String(row.id));
 }

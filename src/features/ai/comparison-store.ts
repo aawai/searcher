@@ -8,7 +8,7 @@ import type {
     ComparisonView,
 } from "../../shared/ai/comparison.ts";
 import type { MessageContext } from "../../shared/ai/context.ts";
-import { assertVisible, digest, snapshot, type TaskRow } from "./task-state.ts";
+import { assertVisible, digest, retentionMs, snapshot, type TaskRow } from "./task-state.ts";
 import { messageVersion, ReplayAccess } from "./replay-access.ts";
 import { requireBranch } from "./branch.ts";
 import { AiServiceError } from "./errors.ts";
@@ -85,9 +85,9 @@ export function comparisonView(
         .all(userId, conversationId, questionId);
     const tasks = db
         .prepare(
-            `SELECT * FROM ai_tasks WHERE user_id=? AND conversation_id=? AND kind='comparison' AND json_extract(payload_json,'$.question.id')=? ORDER BY created_at DESC LIMIT 10`,
+            `SELECT * FROM ai_tasks WHERE user_id=? AND conversation_id=? AND kind='comparison' AND (terminal_at IS NULL OR terminal_at>?) AND json_extract(payload_json,'$.question.id')=? ORDER BY created_at DESC LIMIT 10`,
         )
-        .all(userId, conversationId, questionId);
+        .all(userId, conversationId, now - retentionMs, questionId);
     return {
         question: prompt,
         answers: rows
@@ -120,11 +120,11 @@ export function checkComparison(
         phase !== "result" &&
         db
             .prepare(
-                `SELECT 1 FROM ai_messages WHERE conversation_id=? AND status='streaming' UNION ALL SELECT 1 FROM ai_tasks WHERE user_id=? AND conversation_id=? AND id<>? AND (status IN ('running','cancel_requested','unknown') OR (?='submit' AND status='queued')) LIMIT 1`,
+                `SELECT 1 FROM ai_messages WHERE conversation_id=? AND status='streaming' UNION ALL SELECT 1 FROM ai_tasks WHERE user_id=? AND conversation_id=? AND id<>? AND (status IN ('running','cancel_requested') OR (?='submit' AND status='queued')) LIMIT 1`,
             )
             .get(conversationId, userId, conversationId, taskId, phase)
     )
-        throw new AiServiceError("请先等待其他生成结束或完成对账", 409);
+        throw new AiServiceError("请先等待其他生成结束或停止任务", 409);
     const prompt = question(db, conversationId, p.question.id);
     if (prompt.digest !== p.question.digest) comparisonConflict();
     const select = db.prepare(answerSql + " AND m.id=?");
@@ -141,9 +141,9 @@ export function checkComparison(
         if (row.taskId) {
             const task = db
                 .prepare(
-                    `SELECT progress_json FROM ai_tasks WHERE user_id=? AND conversation_id=? AND id=? AND kind='comparison'`,
+                    `SELECT progress_json FROM ai_tasks WHERE user_id=? AND conversation_id=? AND id=? AND kind='comparison' AND (terminal_at IS NULL OR terminal_at>?)`,
                 )
-                .get(userId, conversationId, row.taskId);
+                .get(userId, conversationId, row.taskId, now - retentionMs);
             if (task?.progress_json) {
                 const progress: ComparisonProgress = JSON.parse(
                     String(task.progress_json),

@@ -29,6 +29,7 @@ function messageText(row: Record<string, unknown>) {
 export interface ReferenceData {
     entry: ContextEntry;
     body: string;
+    messageIds?: string[];
     check: (db: DatabaseSync) => void;
 }
 interface Summary extends ConversationSummary {
@@ -162,6 +163,8 @@ function loadDiscussion(
         .all(root, conversation, conversation, Number(message), conversation);
     if (!rows.length) throw missing();
     const inputs: string[] = [];
+    const messageIds: string[] = [];
+    let offset = 0;
     const used: string[] = [];
     const access = new ReplayAccess(db, userId, ownConversation, policy);
     for (const row of rows) {
@@ -175,7 +178,12 @@ function loadDiscussion(
         access.check(String(row.id));
         used.push(String(row.id));
         const text = messageText(row);
-        if (text) inputs.push(text);
+        if (!text) continue;
+        inputs.push(text);
+        const end = offset + text.length;
+        if (Math.max(offset, ref.start ?? 0) < Math.min(end, ref.end ?? Infinity))
+            messageIds.push(String(row.id));
+        offset = end + 2; // inputs are joined with two newlines
     }
     if (!inputs.length) throw missing();
     const record = db
@@ -188,7 +196,7 @@ function loadDiscussion(
         Boolean(record.title_manual),
         inputs[0],
     );
-    return { title, conv, used, body: selection(inputs.join("\n\n"), ref) };
+    return { title, conv, used, messageIds, body: selection(inputs.join("\n\n"), ref) };
 }
 
 export function resolveReference(
@@ -202,7 +210,7 @@ export function resolveReference(
         return readDocument(db, userId, conversationId, ref);
     if (ref.type === "source")
         throw new AiServiceError("空间资料必须指定授权版本");
-    const { title, body, conv, used } = loadDiscussion(
+    const { title, body, conv, used, messageIds } = loadDiscussion(
         db,
         userId,
         ref,
@@ -231,6 +239,7 @@ export function resolveReference(
             updated: ref.version !== undefined && ref.version !== version,
         },
         body,
+        messageIds,
         check: (native) => {
             const live = requireBranch(native, userId, conv.id);
             const access = new ReplayAccess(

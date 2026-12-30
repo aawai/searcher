@@ -1,5 +1,6 @@
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import type { SourceVersion } from "@shared/ai/sources.ts";
+import { useAiSubmission } from "../../lib/use-ai-submission.ts";
 import { useEffect, useRef, useState } from "react";
 import type { AiConversationDto } from "@shared/ai/types.ts";
 import type {
@@ -8,6 +9,7 @@ import type {
     ImageResultPart,
     ImageTarget,
 } from "@shared/ai/image-studio.ts";
+import { attemptUsage } from "./usage-display.ts";
 import { isTaskActive, type TaskSnapshot } from "@shared/ai/tasks.ts";
 import { Button } from "../../components/ui/button.tsx";
 import {
@@ -17,11 +19,12 @@ import {
     DialogTitle,
     DialogClose,
 } from "../../components/ui/dialog.tsx";
-import { api, json } from "../../lib/api.ts";
+import { api, ApiError, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import { ImageDetail, ImageGallery } from "./ImageGallery.tsx";
 import { ImageSave } from "./ImageSave.tsx";
 import { useAiAccess } from "./ai-access.tsx";
+import { subscribeAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
 import {
     imageUrl,
     referenceUrl,
@@ -31,6 +34,7 @@ import {
 import "./image-studio.css";
 
 interface StudioProps {
+    entry?: "generate" | "edit";
     conversation: AiConversationDto | null;
     spaceId?: string | null;
     historyEnabled: boolean;
@@ -162,17 +166,17 @@ export function ImageStudio(props: StudioProps) {
         <>
             {canSend && (
                 <Button
-                    variant="ghost"
+                    variant={props.entry ? "default" : "ghost"}
                     data-ask-action="image-create"
                     onClick={() =>
                         actions.compose({
-                            edit: false,
+                            edit: props.entry === "edit",
                             prompt: props.initialPrompt ?? "",
                             count: 1,
                         })
                     }
                 >
-                    生成图片
+                    {props.entry === "edit" ? "编辑图片" : "生成图片"}
                 </Button>
             )}
             <Button
@@ -233,11 +237,6 @@ function ImageForm({
     const can = useAiAccess();
     const canSend = can("images", "send");
     const canUseSources = can("knowledge", "send");
-    const pendingUpload = useRef<AbortController | null>(null);
-    useEffect(() => {
-        if (!canSend) return;
-        return () => pendingUpload.current?.abort();
-    }, [canSend]);
     const [scope, setScope] = useState(() => ({
         conversationId: conversation?.id ?? null,
         spaceId: conversation
@@ -275,6 +274,7 @@ function ImageForm({
         | undefined
     >(undefined);
     const [refresh, setRefresh] = useState(0);
+    useEffect(() => subscribeAiCapabilitiesChanged(() => setRefresh((n) => n + 1)), []);
     useEffect(() => {
         if (!canSend) return;
         const ctl = new AbortController();
@@ -330,16 +330,36 @@ function ImageForm({
         setPreview(url);
         return () => URL.revokeObjectURL(url);
     }, [file]);
+    function forgetTask() {
+        uploaded.current = undefined;
+        key.current = { fingerprint: "", key: "" };
+        setTask(undefined);
+        setPrompt("");
+        setSource(null);
+        setFile(undefined);
+        setError("任务已到期或不可访问，请重新核对图片和提示词。");
+    }
     useEffect(() => {
-        if (!task || !isTaskActive(task.status)) return;
+        if (!task) return;
+        if (!isTaskActive(task.status)) {
+            if (task.expiresAt === undefined) return;
+            const timer = setTimeout(forgetTask, task.expiresAt - Date.now());
+            return () => clearTimeout(timer);
+        }
         const ctl = new AbortController();
         const timer = setTimeout(() => {
             api<TaskSnapshot>("/api/ai/tasks/" + task.taskId, {
                 signal: ctl.signal,
             })
-                .then(setTask)
+                .then((next) => {
+                    if (ctl.signal.aborted) return;
+                    if (next.expiresAt !== undefined && next.expiresAt <= Date.now()) forgetTask();
+                    else setTask(next);
+                })
                 .catch((e) => {
-                    if (!ctl.signal.aborted) setError(e.message);
+                    if (ctl.signal.aborted) return;
+                    if (e instanceof ApiError && [401, 403, 404].includes(e.code)) forgetTask();
+                    else setError(e.message);
                 });
         }, 800);
         return () => {
@@ -353,6 +373,7 @@ function ImageForm({
     );
     const blockedSource =
         editing && source?.startsWith("source:") && !canUseSources;
+    const submissionSignal = useAiSubmission(canSend && !blockedSource);
     const proof = source ? referenceUrl(source, scope) : preview;
     const [loaded, setLoaded] = useState("");
     const [broken, setBroken] = useState("");
@@ -363,6 +384,7 @@ function ImageForm({
         if (!canSend || blockedSource || !target || sending || task) return;
         setSending(true);
         setError("");
+        const signal = submissionSignal();
         try {
             const payload: ImageRequest = {
                 ...scope,
@@ -376,8 +398,6 @@ function ImageForm({
             };
             if (editing && file) {
                 if (uploaded.current?.file !== file) {
-                    const upload = new AbortController();
-                    pendingUpload.current = upload;
                     const body = new FormData();
                     body.append("file", file);
                     body.append("confirmed", "true");
@@ -389,11 +409,11 @@ function ImageForm({
                             conversationId: string;
                         }>("/api/ai/images/references", {
                             method: "POST",
-                            signal: upload.signal,
+                            signal,
                             body,
                         })),
                     };
-                    if (upload.signal.aborted) return;
+                    if (signal.aborted) return;
                 }
                 payload.sourceId = uploaded.current.sourceId;
                 payload.conversationId = uploaded.current.conversationId;
@@ -403,18 +423,19 @@ function ImageForm({
                 key.current = { fingerprint, key: createRandomId() };
             const result = await api<TaskSnapshot>(
                 "/api/ai/tasks",
-                json("POST", {
-                    requestKey: key.current.key,
-                    kind: editing ? "image-editing" : "image-generation",
-                    payload,
-                    confirmUnknownCost: true,
-                }),
+                {
+                    ...json("POST", {
+                        requestKey: key.current.key,
+                        kind: editing ? "image-editing" : "image-generation",
+                        payload,
+                    }),
+                    signal,
+                },
             );
             setTask(result);
         } catch (e) {
             setError(e instanceof Error ? e.message : "提交失败");
         } finally {
-            pendingUpload.current = null;
             setSending(false);
         }
     }
@@ -663,7 +684,7 @@ function ImageForm({
                             将向 {target.origin} 发送描述、参数
                             {editing ? "和所选原图" : ""}
                             ，不发送对话历史。最多调用 {count}{" "}
-                            次，费用未知，可能收费。
+                            次。
                         </p>
                     )}
                     <Button
@@ -701,9 +722,12 @@ function ImageForm({
                                 : (task.reason ?? "未完成")}{" "}
                         · 已保存 {progress?.saved ?? 0}/{count} 张
                     </p>
-                    {task.attempts.some(
-                        (a) => a.costMicros === null && a.status === "settled",
-                    ) && <p>服务商未提供确切费用，请在用量中核对。</p>}
+                    {(task.status === "unknown" || task.attempts.some((a) => a.status === "unknown")) && (
+                        <p>结果未知，可能已执行，请勿重复提交。</p>
+                    )}
+                    {task.attempts.map((attempt) => (
+                        <p key={attempt.attemptId}>{attemptUsage(attempt)}</p>
+                    ))}
                     {active && (
                         <Button
                             disabled={task.status === "cancel_requested"}
@@ -744,9 +768,7 @@ function ImageForm({
                                 重新确认第 {position} 张
                             </Button>
                         ))}
-                    {task.attempts.some((a) => a.status === "unknown") && (
-                        <p>上游结果未知，请先核对费用，不会自动重发。</p>
-                    )}
+
                 </>
             )}
             {error && (

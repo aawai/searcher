@@ -1,5 +1,8 @@
 import sharp from "sharp";
-import { normalizeBaseUrl } from "./client.ts";
+import type { ProviderProtocol } from "@shared/ai/provider-protocol.ts";
+import { normalizeBaseUrl, openAIUsage } from "./client.ts";
+import { geminiUsage } from "./native-client.ts";
+import { geminiEndpoint } from "./native-request.ts";
 import { geminiGenerateContentUrl, readResponseBytes } from "./images.ts";
 import { providerFetch } from "./provider-fetch.ts";
 import { fetchWithSafeLimit } from "../webapp-icons/fetcher.ts";
@@ -32,6 +35,7 @@ export function requestOriginal(input: {
     apiKey: string;
     modelId: string;
     protocol: keyof typeof imageSizes;
+    providerProtocol: ProviderProtocol;
     prompt: string;
     size: string;
     reference?: Original;
@@ -49,11 +53,16 @@ export function requestOriginal(input: {
         signal,
         fetchFn,
     } = input;
+    signal.throwIfAborted();
+    const native = input.providerProtocol === "gemini";
+    if (input.providerProtocol !== "openai-compatible" && !(native && protocol === "gemini"))
+        throw new AiServiceError("模型不支持此图片协议");
+    if (!apiKey.trim()) throw new AiServiceError("请检查服务商的认证配置");
     const headers = new Headers({ Authorization: "Bearer " + apiKey });
     let target: string, body: BodyInit;
     if (protocol === "gemini") {
-        target = geminiGenerateContentUrl(baseUrl, model);
-        if (new URL(target).hostname === "generativelanguage.googleapis.com") {
+        target = native ? geminiEndpoint(baseUrl, model, false) : geminiGenerateContentUrl(baseUrl, model);
+        if (native || new URL(target).hostname === "generativelanguage.googleapis.com") {
             headers.delete("Authorization");
             headers.set("x-goog-api-key", apiKey);
         }
@@ -107,62 +116,61 @@ export function requestOriginal(input: {
 function record(x: unknown): Record<string, unknown> {
     return x && typeof x === "object" ? (x as Record<string, unknown>) : {};
 }
-function tokens(x: unknown) {
-    return typeof x === "number" && Number.isSafeInteger(x) && x >= 0
-        ? x
-        : undefined;
-}
 /** A receipt is not an image. Keep dispatches open until the outcome is known. */
 export async function receiveOriginal(
     response: Response,
     fetchFn: typeof fetch,
     usage: AttemptUsage,
     accepted: (id: string) => Promise<void>,
+    signal?: AbortSignal,
 ) {
     const header = response.headers.get("x-request-id")?.trim().slice(0, 200);
     if (!response.ok) {
         if (header) await accepted(header);
         await response.body?.cancel();
         if (response.status < 400 || response.status === 408 || response.status >= 500)
-            throw new AiServiceError("上游执行状态未知，请核对费用", 502);
+            throw new AiServiceError("上游执行状态未知，可能已执行，请勿重复提交", 502);
         usage.images = 0;
         return;
     }
     let json: Record<string, unknown>;
     try {
         json = record(
-            JSON.parse(new TextDecoder().decode(await readResponseBytes(response))),
+            JSON.parse(new TextDecoder().decode(await readResponseBytes(response, signal))),
         );
     } catch (error) {
         if (header) await accepted(header);
         throw error;
     }
-    const counters = record(json.usage ?? json.usageMetadata);
-    usage.inputTokens = tokens(
-        counters.input_tokens ?? counters.promptTokenCount,
-    );
-    usage.outputTokens = tokens(
-        counters.output_tokens ?? counters.candidatesTokenCount,
-    );
+    if (json.usageMetadata) Object.assign(usage, geminiUsage(json.usageMetadata));
+    else if (json.usage) Object.assign(usage, openAIUsage({ usage: json.usage }));
     const receipt = inspectImages(json);
     const pending = response.status === 202 || receipt.active;
-    const upstreamId = receipt.taskId || (pending && receipt.id) || header;
+    const upstreamId = receipt.taskId || receipt.id || header || receiptId(json.responseId);
     if (upstreamId) await accepted(upstreamId);
     // Explicit work in progress wins even when the wrapper reports a failure.
     if (!pending && !receipt.separateTask && receipt.failed) {
         usage.images = 0;
         return;
     }
-    if (!pending && !receipt.separateTask) {
-        try {
-            usage.images = receipt.count;
-            return await decodeOriginal(receipt, fetchFn);
-        } catch {
-            // A job identifier without a verified result is not a terminal failure.
-            if (!receipt.taskId) return;
+    if (!pending && !receipt.separateTask && !receipt.overflow) {
+        let first: Original | undefined;
+        let verified = 0;
+        for (const candidate of receipt.candidates) {
+            try {
+                const original = await decodeOriginal(candidate, fetchFn, signal);
+                first ??= original;
+                verified++;
+            } catch {
+                signal?.throwIfAborted();
+            }
+        }
+        if (first) {
+            usage.images = verified;
+            return first;
         }
     }
-    throw new AiServiceError("上游已受理，请核对结果和费用", 502);
+    throw new AiServiceError("上游执行结果未知，请勿重复提交", 502);
 }
 
 function* envelopes(value: unknown) {
@@ -177,23 +185,25 @@ function receiptId(value: unknown) {
         : "";
 }
 
+type ImageCandidate = { encoded?: string; url?: string };
+
 // One dispatch requests one image. Traverse only the supported envelope shapes,
 // so a receipt cannot be counted as an image or settle an unrelated sibling.
 function inspectImages(json: Record<string, unknown>) {
     type Kind = "root" | "candidate" | "content" | "part" | "image" | "inline" | "receipt";
-    let count = 0, encoded: string | undefined, url: string | undefined;
-    let active = false, activeId = "", fallback = "";
+    const candidates: ImageCandidate[] = [];
+    let overflow = false;
+    let active = false, activeId = "", fallback = "", failedId = "";
     let activeTask = "", otherTask = "", imageTask = "", failedTask = "";
 
     function visit(
         item: Record<string, unknown>, kind: Kind, parentTask = "", parentFailed = false,
     ): boolean {
-        const before = count;
+        const before = candidates.length;
         const task = receiptId(item.task_id) || receiptId(item.taskId) ||
             receiptId(item.job_id) || receiptId(item.jobId);
         const sameJob = !task || !parentTask || task === parentTask;
         const id = receiptId(item.id);
-        fallback ||= id;
         const states = [item.status, item.state];
         if (item.accepted === true || item.queued === true || states.some((value) =>
             typeof value === "string" &&
@@ -203,8 +213,15 @@ function inspectImages(json: Record<string, unknown>) {
             activeTask ||= task || parentTask;
             activeId ||= id;
         }
-        const failed = (parentFailed && sameJob) || states.some((value) =>
-            typeof value === "string" && /^(failed|rejected|cancelled|canceled|error)$/i.test(value.trim()));
+        const blockReason = record(item.promptFeedback).blockReason;
+        const blocked = (typeof blockReason === "string" &&
+            /^(SAFETY|BLOCKLIST|PROHIBITED_CONTENT|IMAGE_SAFETY|OTHER)$/.test(blockReason)) ||
+            (typeof item.finishReason === "string" &&
+                /^(SAFETY|RECITATION|BLOCKLIST|PROHIBITED_CONTENT|SPII|IMAGE_SAFETY|IMAGE_PROHIBITED_CONTENT|IMAGE_RECITATION|NO_IMAGE)$/.test(item.finishReason));
+        const failed = (parentFailed && sameJob) || blocked || states.some((value) =>
+            typeof value === "string" && /^(failed|rejected|cancelled|canceled|error|blocked)$/i.test(value.trim()));
+        if (failed) failedId ||= id;
+        else fallback ||= id;
         let hasChildren = false, allFailed = true;
         function descend(value: unknown, childKind: Kind) {
             for (const child of envelopes(value)) {
@@ -226,38 +243,43 @@ function inspectImages(json: Record<string, unknown>) {
             const body = typeof bytes === "string" && bytes ? bytes : undefined;
             const address = typeof link === "string" && link ? link : undefined;
             if (body || address) {
-                if (!count) {
-                    encoded = body;
-                    url = address;
-                }
-                count++;
+                // Bound unsolicited downloads and decoding to one Images batch.
+                if (candidates.length >= 10) overflow = true;
+                else candidates.push({ encoded: body, url: address });
             }
         }
         const rejected = failed || (hasChildren && allFailed);
         if (task && task !== parentTask) {
             if (rejected) failedTask ||= task;
-            else if (before === 0 && count > 0) imageTask ||= task;
+            else if (sameJob && before === 0 && candidates.length > 0) imageTask ||= task;
             else otherTask ||= task;
+        } else if (!task && id && !rejected && before === candidates.length) {
+            otherTask ||= id;
         }
         return sameJob && rejected;
     }
     const failed = visit(json, "root");
     return {
-        active, failed, separateTask: !!otherTask, count, encoded, url,
-        taskId: activeTask || otherTask || imageTask || (failed ? failedTask : ""),
-        id: activeId || fallback,
+        active, failed, separateTask: !!otherTask, candidates, overflow,
+        taskId: activeTask || activeId || otherTask || imageTask || (failed ? failedTask : ""),
+        id: fallback || (failed ? failedId : ""),
     };
 }
 async function decodeOriginal(
-    output: ReturnType<typeof inspectImages>,
+    output: ImageCandidate,
     fetchFn: typeof fetch,
+    signal?: AbortSignal,
 ) {
+    signal?.throwIfAborted();
     const { encoded, url } = output;
     if (typeof encoded === "string")
         return validateOriginal(Uint8Array.fromBase64(encoded));
     if (typeof url === "string") {
         const { bytes } = await fetchWithSafeLimit(url, {
-            fetchFn,
+            fetchFn: signal ? (input, init) => {
+                signal.throwIfAborted();
+                return fetchFn(input, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
+            } : fetchFn,
             maxBytes: maxImageBytes,
         });
         return validateOriginal(

@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useSpaceResource } from "./space-resource.ts";
 import {
     isTaskActive,
-    type TaskAttempt,
     type TaskSnapshot,
     type TaskStatus,
 } from "@shared/ai/tasks.ts";
@@ -16,6 +15,7 @@ import {
     DialogTrigger,
 } from "../../components/ui/dialog.tsx";
 import { chatProgress, type ChatTaskState } from "./useChatTasks.ts";
+import { attemptUsage } from "./usage-display.ts";
 import "./task-tray.css";
 
 interface Props {
@@ -30,7 +30,7 @@ const labels: Record<TaskStatus, string> = {
     partial: "回答中断",
     cancelled: "已停止",
     failed: "未完成",
-    unknown: "结果待核对",
+    unknown: "结果未知",
 };
 const dates = new Intl.DateTimeFormat("zh-CN", {
     month: "numeric",
@@ -39,40 +39,9 @@ const dates = new Intl.DateTimeFormat("zh-CN", {
     minute: "2-digit",
     second: "2-digit",
 });
-function cost(a: TaskAttempt) {
-    const amount = (value: number) => value / 1_000_000 + " " + a.currency;
-    if (a.costMicros === null && a.personalCostMicros != null)
-        return "个人申报 " + amount(a.personalCostMicros);
-    switch (a.status) {
-        case "released":
-            return "已释放预留";
-        case "settled":
-            return a.costMicros === null
-                ? "费用未知"
-                : "已结算 " +
-                      amount(a.costMicros) +
-                      (a.overLimit ? "（超出上限）" : "");
-        case "unknown":
-            return (
-                "待对账" +
-                (a.upperMicros === null
-                    ? ""
-                    : "，预留 " + amount(a.upperMicros))
-            );
-        default:
-            return a.upperMicros === null
-                ? "费用未知"
-                : "已预留 " + amount(a.upperMicros);
-    }
-}
 function notice(task: TaskSnapshot) {
-    if (
-        task.status === "unknown" ||
-        task.attempts.some(
-            (a) => a.status === "unknown" && a.personalCostMicros == null,
-        )
-    )
-        return "调用可能已计费。请先核对用量和服务商账单，避免重复发送。";
+    if (task.status === "unknown")
+        return "请求可能已执行并产生费用，请勿重复提交。";
     if (task.status === "failed") {
         switch (task.reason) {
             case "上轮未推进分支，已暂停，请确认分支后重新提交":
@@ -152,10 +121,7 @@ function Row({
             </div>
             {task.attempts.map((a) => (
                 <div key={a.attemptId} className="chat-task-info">
-                    {cost(a)}
-                    {a.outputTokens !== null
-                        ? " · 输出 " + a.outputTokens + " token"
-                        : ""}
+                    {attemptUsage(a)}
                 </div>
             ))}
             {warning && <p>{warning}</p>}

@@ -10,6 +10,7 @@ import {
 } from "./features/documents/assets.ts";
 import { AuthService } from "./features/auth/service.ts";
 import { AiService } from "./features/ai/service.ts";
+import { deploymentRollout } from "./features/ai/rollout.ts";
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
@@ -102,6 +103,8 @@ function appOrigin(): string {
 
 if (import.meta.main) {
     const origin = appOrigin();
+    if (deploymentRollout().reason === "invalid")
+        logger.warn("AI_ROLLOUT 配置为空或包含未知能力、无效阶段，已回退为只读");
     const port = Number(process.env.PORT ?? "34567");
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
         throw new Error("Invalid PORT");

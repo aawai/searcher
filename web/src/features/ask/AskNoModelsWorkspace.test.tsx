@@ -17,12 +17,14 @@ const StubLink: PageHost["Link"] = (
 
 function renderNoModels(opts: {
     isAdmin: boolean;
+    imageOnly?: boolean;
     desktopSidebarCollapsed?: boolean;
 }): string {
     return ReactDOMServer.renderToString(
         <TooltipProvider>
             <AskNoModelsWorkspace
                 isAdmin={opts.isAdmin}
+                imageOnly={opts.imageOnly}
                 desktopSidebarCollapsed={opts.desktopSidebarCollapsed ?? false}
                 onOpenDrawer={() => {}}
                 onExpandSidebar={() => {}}
@@ -46,6 +48,13 @@ test("AskNoModelsWorkspace: renders a single page h1 and an h2 empty state for s
         true,
     );
     assertEquals(html.includes(`href="${routes.settings("ai")}"`), true);
+});
+
+test("仅有图片模型时，不提示用户重复添加服务商", () => {
+    const html = renderNoModels({ isAdmin: false, imageOnly: true });
+    assertEquals(html.includes("图片工作台"), true);
+    assertEquals(html.includes("请添加服务商"), false);
+    assertEquals(html.includes("配置对话模型"), true);
 });
 
 test("AskNoModelsWorkspace: renders admin hint and collapsed sidebar toggle without duplicating h1", () => {

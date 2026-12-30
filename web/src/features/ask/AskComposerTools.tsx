@@ -38,10 +38,11 @@ import { chatProgress } from "./useChatTasks.ts";
 interface Props {
     session: AskSession;
 }
-export function SessionImages({ session: s }: Props) {
+export function SessionImages({ session: s, entry }: Props & { entry?: "generate" | "edit" }) {
     return (
         <ImageStudio
             key={s.image?.id ?? s.conversation?.id ?? "new"}
+            entry={entry}
             initialPrompt={s.image?.prompt}
             autoOpen={!!s.image}
             conversation={s.conversation}
@@ -149,7 +150,7 @@ function SendReview({ session: { delivery: d } }: Props) {
                     <AlertDialogTitle>核对发送范围</AlertDialogTitle>
                     <AlertDialogDescription>
                         {p &&
-                            `${p.recipient} · ${p.model}，${p.batchInputTokens ? "累计输入" : "输入"}约 ${p.estimatedTokens} Token，${callSummary(p)}，费用未知。`}
+                            `${p.recipient} · ${p.model}，${p.batchInputTokens ? "累计输入" : "输入"}约 ${p.estimatedTokens} Token，${callSummary(p)}。${p.price ?? ""}`}
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 {p && (
@@ -261,14 +262,18 @@ export function AskComposerTools({ session: s }: Props) {
                 {s.model && (
                     <span className="ask-recipient">
                         {s.model.providerName && s.model.providerName + " · "}
-                        {s.model.displayName} ·
-                        费用未知，发送即确认
+                        {s.model.displayName}
                     </span>
                 )}
             </div>
             {s.guard && !editor.checking && (
                 <div role="status" className="ask-scope-status">
                     {s.guard}
+                    {s.clearReasoning && (
+                        <Button variant="ghost" size="sm" onClick={s.clearReasoning}>
+                            清除推理档位
+                        </Button>
+                    )}
                     {editor.missingBackground && (
                         <Button
                             variant="ghost"

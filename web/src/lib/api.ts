@@ -1,3 +1,4 @@
+import { askAiConfirmation, cancelAiConfirmation } from "./ai-confirmation.ts";
 import type { Envelope } from "@shared/contracts.ts";
 export class ApiError extends Error {
     constructor(
@@ -32,44 +33,56 @@ export const sessionConfirmGate = new SessionConfirmGate();
 type ApiInit = RequestInit & {
     expectedUserId?: string;
     onStalePasswordRevocation?: () => void;
+    verifyAiPermission?: () => Promise<boolean>;
 };
 let account: { id: string | null; confirmation?: Promise<boolean> } | undefined;
 
 export function bindApiAccount(id: string | null) {
+    cancelAiConfirmation();
     account = {
         id,
         confirmation: sessionConfirmGate.isHeld() ? sessionConfirmGate.wait() : undefined,
     };
 }
 
-export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+type Transport = (path: string, init: RequestInit) => Promise<Response>;
+
+async function send(path: string, init: ApiInit, transport: Transport) {
+    const method = (init.method ?? "GET").toUpperCase();
+    const paid = method === "POST" && (
+        path === "/api/ai/chat/stream" || path === "/api/ai/tasks" ||
+        path === "/api/ai/capability-checks" || path === "/api/ai/logo-candidates" ||
+        /^\/api\/ai\/research\/[^/]+\/control$/.test(path)
+    );
     let epoch = account;
     const documentRequest =
         path.startsWith("/api/document") ||
         path.startsWith("/api/portability/documents") ||
         path.startsWith("/api/ai/artifacts");
     const {
-        expectedUserId = documentRequest ? epoch?.id : undefined,
+        expectedUserId = documentRequest || paid ? epoch?.id : undefined,
+        verifyAiPermission,
         onStalePasswordRevocation,
         ...options
     } = init;
     const checkOwner = () => {
         if (
-            expectedUserId !== undefined &&
-            (!expectedUserId ||
-                epoch !== account ||
-                (epoch && epoch.id !== expectedUserId))
+            (paid && epoch !== account) ||
+            (expectedUserId !== undefined &&
+                (!expectedUserId || epoch !== account || (epoch && epoch.id !== expectedUserId)))
         ) {
             throw new ApiError(401, "账户已变更，请重新登录");
         }
     };
     checkOwner();
-    const method = (init.method ?? "GET").toUpperCase();
     if (
         sessionConfirmGate.isHeld() &&
         method !== "GET" && method !== "HEAD" &&
         path.startsWith("/api/") && !path.startsWith("/api/auth/")
     ) {
+        // Reconnecting must not release a deferred AI submission.
+        if (paid || path === "/api/ai/images/references")
+            throw new ApiError(401, "请等待登录确认后重新发送。");
         const confirmation = sessionConfirmGate.wait();
         if (!(await confirmation)) {
             throw new ApiError(401, "未登录");
@@ -86,11 +99,48 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
     if (typeof init.body === "string" && !headers.has("Content-Type")) {
         headers.set("Content-Type", "application/json");
     }
-    const response = await fetch(path, {
-        ...options,
-        headers,
-        credentials: "same-origin",
-    });
+    const request: RequestInit = { ...options, headers, credentials: "same-origin" };
+    if (paid) request.redirect = "error";
+    let response = await transport(path, request);
+    if (paid && response.status === 428 && typeof options.body === "string") {
+        const challenge = await response.json();
+        const ensureCurrent = () => {
+            checkOwner();
+            options.signal?.throwIfAborted();
+            if (!expectedUserId || sessionConfirmGate.isHeld())
+                throw new ApiError(401, "请重新登录后再发送。");
+        };
+        ensureCurrent();
+        const key = JSON.parse(options.body)?.requestKey;
+        const token = await askAiConfirmation(challenge, key, options.signal);
+        ensureCurrent();
+        if (!token) throw new ApiError(428, "已取消本次 AI 调用，未发送给服务商。");
+        if (verifyAiPermission && !(await verifyAiPermission()))
+            throw new ApiError(403, "发送条件已变化，请重新核对。");
+        ensureCurrent();
+        const confirmed = new Headers(headers);
+        confirmed.set("X-AI-Confirmation", token);
+        response = await transport(path, { ...request, headers: confirmed });
+    }
+    if (paid) checkOwner();
+    const handleExpiry = () => {
+        if (response.status === 401 && epoch === account) {
+            sessionConfirmGate.resolve(false);
+            globalThis.dispatchEvent(new Event("searcher:auth-expired"));
+        }
+    };
+    return { response, epoch, method, expectedUserId, onStalePasswordRevocation, checkOwner, handleExpiry };
+}
+
+export async function chatStream(init: ApiInit, transport: Transport = fetch) {
+    const { response, handleExpiry } = await send("/api/ai/chat/stream", init, transport);
+    handleExpiry();
+    return response;
+}
+
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+    const { response, epoch, method, expectedUserId, onStalePasswordRevocation, checkOwner, handleExpiry } =
+        await send(path, init, fetch);
     const result: Envelope<T> | undefined =
         response.headers.get("content-type")?.includes("application/json")
             ? await response.json()
@@ -106,10 +156,7 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
         onStalePasswordRevocation?.();
     }
     if (!logoutReceipt) checkOwner();
-    if (response.status === 401 && epoch === account) {
-        sessionConfirmGate.resolve(false);
-        globalThis.dispatchEvent(new Event("searcher:auth-expired"));
-    }
+    handleExpiry();
     if (!response.ok || !result?.status) {
         throw new ApiError(
             response.status,

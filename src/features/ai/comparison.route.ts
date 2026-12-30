@@ -21,8 +21,9 @@ export function registerComparisonRoutes(
     routes.get<{ conversationId: string; questionId: string }>(
         "/api/ai/comparisons/:conversationId/:questionId",
         validator({ conversationId: param(id), questionId: param(id) }),
-        (c, data) =>
-            aiResponse(c, () =>
+        (c, data) => {
+            c.header("Cache-Control", "private, no-store");
+            return aiResponse(c, () =>
                 deps.store.nativeTransaction((db) =>
                     comparisonView(
                         db,
@@ -32,6 +33,7 @@ export function registerComparisonRoutes(
                         now(),
                     ),
                 ),
-            ),
+            );
+        },
     );
 }

@@ -117,7 +117,7 @@ function SaveEditor({
     }>();
     const [rewrite, setRewrite] = useState(false);
     const [showLinks, setShowLinks] = useState(false);
-    const modelState = useAiModelsState(open && canRewrite && rewrite);
+    const modelState = useAiModelsState(open && canRewrite && rewrite, expectedUserId);
     const anchor = useRef<HTMLButtonElement>(null);
 
     const cursor = useRef({ start: 0, end: 0, scroll: 0 });
@@ -735,6 +735,7 @@ function SaveEditor({
                                             >
                                                 <Rewrite
                                                     open
+                                                    userId={expectedUserId}
                                                     modelsOverride={
                                                         modelState.models
                                                     }

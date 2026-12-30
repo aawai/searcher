@@ -1,5 +1,8 @@
 import { expect, test, vi } from "vitest";
 import { aiWriteGate } from "./rollout.ts";
+import { aiStage } from "@shared/ai/rollout.ts";
+import type { ProviderPreview } from "@shared/ai/provider-preview.ts";
+import type { AiModelDto, AiProviderDto } from "./types.ts";
 import { startHttpServer } from "@internal/fs/runtime.ts";
 import { assertEquals } from "@std/assert";
 import { join } from "node:path";
@@ -34,6 +37,7 @@ import { AiService } from "./service.ts";
 import {
     ADMIN_USER,
     createOpenAIMockFetch,
+    confirmTestCharge,
     createTestProvider,
     geminiImageResponse,
     openaiImageResponse,
@@ -110,16 +114,17 @@ async function reqJson(
     body?: unknown,
     headers?: Record<string, string>,
 ): Promise<Response> {
-    return await app.request(path, {
+    const paid = method === "POST" && ["/api/ai/chat/stream", "/api/ai/logo-candidates", "/api/ai/tasks", "/api/ai/capability-checks"].includes(path);
+    const payload = paid ? { requestKey: crypto.randomUUID(), ...body as object } : body;
+    const send = (confirmation: Record<string, string>) => app.request(path, {
         method,
         headers: {
-            ...(body !== undefined
-                ? { "Content-Type": "application/json" }
-                : {}),
-            ...headers,
+            ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+            ...headers, ...confirmation,
         },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        ...(body !== undefined ? { body: JSON.stringify(payload) } : {}),
     });
+    return paid ? confirmTestCharge(send) : send({});
 }
 
 const postLogo = (app: Hono<AppEnv>, body: Record<string, unknown>) =>
@@ -128,7 +133,7 @@ const postLogo = (app: Hono<AppEnv>, body: Record<string, unknown>) =>
 test("AI Route: HTTP POST /api/ai/providers creates provider & /models endpoint lists them", async () => {
     await withRouteApp(
         ADMIN_USER,
-        createOpenAIMockFetch({ models: ["model-route-1", "model-route-2"] }),
+        createOpenAIMockFetch({ models: [{ id: "model-route-1", supports_text: true }, "model-route-2"] }),
         async ({ app }) => {
             const postRes = await reqJson(app, "POST", "/api/ai/providers", {
                 name: "OpenAI Official",
@@ -406,16 +411,17 @@ test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provider g
 
         try {
             const response = await withDeadline(
-                fetch(`http://127.0.0.1:${server.port}/api/ai/chat/stream`, {
+                confirmTestCharge((headers) => fetch(`http://127.0.0.1:${server.port}/api/ai/chat/stream`, {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json", ...headers },
                     body: JSON.stringify({
+                        requestKey: "tcp-disconnect",
                         providerId: provider.id,
                         modelId: "tcp-disconnect-model",
                         message: "Disconnect after the first token",
                     }),
                     signal: clientAbort.signal,
-                }),
+                })),
                 "AI chat HTTP response",
                 5_000,
             );
@@ -1126,7 +1132,7 @@ test("AI Logo candidates route validates model, styles, metadata lengths, auth, 
             if (!url.endsWith("/images/generations")) return null;
             providerCalls++;
             return openaiImageResponse(
-                3,
+                1,
                 returnCorruptImage
                     ? btoa("definitely-not-a-valid-image-format-bytes")
                     : PNG_1X1_BASE64,
@@ -1185,8 +1191,8 @@ test("AI Logo candidates route validates model, styles, metadata lengths, auth, 
             }
 
             for (const extra of [
-                { style: "minimal", siteDomain: "a".repeat(254) },
-                { style: "minimal", description: "d".repeat(301) },
+                { style: "crisp_flat", siteDomain: "a".repeat(254) },
+                { style: "crisp_flat", description: "d".repeat(301) },
             ]) {
                 assertEquals(
                     (
@@ -1214,7 +1220,7 @@ test("AI Logo candidates route validates model, styles, metadata lengths, auth, 
             );
 
             providerCalls = 0;
-            const minimal = { ...base, style: "minimal" };
+            const minimal = { ...base, style: "crisp_flat" };
             assertEquals(
                 (
                     await postLogo(
@@ -1244,17 +1250,20 @@ test("AI Logo candidates route validates model, styles, metadata lengths, auth, 
             });
             returnCorruptImage = true;
             assertEquals((await postLogo(app, minimal)).status, 400);
+            assertEquals(providerCalls, 1);
         },
     );
 });
 
 test("AI Logo errors never disclose system credentials to ordinary users", async () => {
     const secret = 'sk-review-secret-with-"quote';
+    let attempts = 0;
     let mode: "json" | "text" | "transport" = "json";
     const mockFetch = createOpenAIMockFetch({
         models: [{ id: "image-model", supports_image_generation: true }],
         onRequest: (url) => {
             if (url.endsWith("/models")) return null;
+            attempts++;
             const msg =
                 "Invalid credential: Bearer " +
                 secret +
@@ -1280,7 +1289,7 @@ test("AI Logo errors never disclose system credentials to ordinary users", async
                 providerId: provider.id,
                 modelId: "image-model",
                 siteName: "Searcher",
-                style: "minimal",
+                style: "crisp_flat",
             });
             assertEquals(res.status, 400);
             const result = await res.json();
@@ -1296,6 +1305,7 @@ test("AI Logo errors never disclose system credentials to ordinary users", async
                 false,
             );
         }
+        assertEquals(attempts, 3);
     });
 });
 
@@ -1311,7 +1321,7 @@ test("AI image protocol selection preserves model aliases and text chat", async 
             return Promise.resolve(
                 Response.json({
                     data: [
-                        { id: "text-model" },
+                        { id: "text-model", supports_text: true },
                         { id: "google/gemini-3.1-flash-image", supports_image_generation: true },
                         { id: "models/gemini-3.1-flash-image", supports_image_generation: true },
                     ],
@@ -1348,6 +1358,8 @@ test("AI image protocol selection preserves model aliases and text chat", async 
             name: "Mixed",
             baseUrl,
         });
+        const gemini = (await service.listModels(TEST_USER.id)).find(m => m.modelId === "models/gemini-3.1-flash-image")!;
+        await service.updateModel(TEST_USER.id, gemini.id, { imageProtocol: "gemini" });
         const undeclared = await postLogo(app, {
             providerId: provider.id,
             modelId: "text-model",
@@ -1612,6 +1624,8 @@ test("AI Logo candidates route supports referenceIconAssetId, customPrompt, cust
                         .run(),
                 );
 
+                const gemini = (await service.listModels(TEST_USER.id)).find(m => m.modelId === "gemini-3.1-flash-image")!;
+                await service.updateModel(TEST_USER.id, gemini.id, { imageProtocol: "gemini" });
                 const geminiData = await expectOk<{
                     usedReference: boolean;
                     images: unknown[];
@@ -1741,20 +1755,21 @@ test("createApp wires shared icons into pre-created AiService when icons was omi
                     PNG_1X1_BYTES,
                 );
 
-                const payload = await ctx.ok<{
+                const payload = await expectOk<{
                     usedReference: boolean;
                     images: unknown[];
-                }>("/api/ai/logo-candidates", {
-                    method: "POST",
+                }>(await confirmTestCharge((headers) => ctx.request("/api/ai/logo-candidates", {
+                    method: "POST", headers,
                     cookie: session.cookie,
                     body: {
+                        requestKey: "wire-shared-icons",
                         providerId: provider.id,
                         modelId: "gpt-image-1",
                         siteName: "Example",
                         style: "brand_soft3d",
                         referenceIconAssetId: asset.id,
                     },
-                });
+                })));
                 assertEquals(
                     [payload.usedReference, payload.images.length],
                     [true, 1],
@@ -2184,4 +2199,303 @@ test("按账户分阶段启用：只读可回看和原路对话，可逆写入�
     } finally {
         vi.unstubAllEnvs();
     }
+});
+
+test("运行模式、显式顺序、非法配置和账号名单均按八项策略返回，不回显名单", async () => {
+    try {
+        vi.stubEnv("AI_ROLLOUT_USERS", undefined);
+        vi.stubEnv("AI_ROLLOUT", undefined);
+        await withRouteApp(ADMIN_USER, undefined, async ({ app }) => {
+            const policy = async () => expectOk(await app.request("/api/ai/rollout"));
+            for (const mode of [undefined, "development", "test"]) {
+                vi.stubEnv("NODE_ENV", mode);
+                expect(await policy()).toEqual(aiStage("send"));
+            }
+            for (const mode of ["production", "staging"]) {
+                vi.stubEnv("NODE_ENV", mode);
+                expect(await policy()).toEqual({ ...aiStage("read"), reason: "production" });
+            }
+            for (const value of ["", "*=send,", "models=send,bad=write", "models=bad", "images=send=read"]) {
+                vi.stubEnv("AI_ROLLOUT", value);
+                expect(await policy()).toEqual({ ...aiStage("read"), reason: "invalid" });
+            }
+            vi.stubEnv("AI_ROLLOUT", "models=send,images=send");
+            expect(await policy()).toEqual({ ...aiStage("read"), models: "send", images: "send" });
+            vi.stubEnv("AI_ROLLOUT", "research=write,*=send,research=read");
+            expect(await policy()).toEqual({ ...aiStage("send"), research: "read" });
+            for (const users of ["", TEST_USER.id]) {
+                vi.stubEnv("AI_ROLLOUT_USERS", users);
+                expect(await policy()).toEqual({ ...aiStage("read"), reason: "account" });
+            }
+            vi.stubEnv("AI_ROLLOUT_USERS", TEST_USER.id + ", " + ADMIN_USER.id);
+            vi.stubEnv("AI_ROLLOUT", "models=write");
+            expect(await policy()).toEqual({ ...aiStage("read"), models: "write", reason: "deployment" });
+        });
+    } finally {
+        vi.unstubAllEnvs();
+    }
+});
+
+const providerPath = "/api/ai/providers";
+const previewConnection = { name: "Proxy", baseUrl: "https://example.test/tenant/v1", apiKey: "test-preview-only-key" };
+
+test("兼容同名模型只采纳已确认的对话建议：预览、创建、重识别和手动关闭一致，不触发验证", async () => {
+    const calls: string[] = [];
+    const astra = "gpt-6.3-astra", sol = "gpt-6.2-sol", terra = "gpt-6.1-terra", luna = "gpt-6-luna";
+    const levels = ["low", "medium", "high", "xhigh", "max"];
+    const mock = createOpenAIMockFetch({
+        models: [astra, sol, terra, luna, "tenant/" + astra, astra + "-promo", "gpt-image-2", "constructor"].map(id => ({ id })),
+        onRequest(url) { calls.push(url); return null; },
+    });
+    await withRouteApp(TEST_USER, mock, async ({ app, service }) => {
+        const view = await expectOk<ProviderPreview>(await reqJson(app, "POST", providerPath + "/preview", previewConnection));
+        const [a, b, c, d, ...other] = view.models;
+        expect(a).toMatchObject({ id: astra, vision: false, tools: false, reasoning: [], imageGeneration: false, imageEditing: false,
+            chatSuggestion: { vision: true, tools: true, reasoning: { enabled: true, levels }, nativeWebSearch: { mode: "openai_responses" } } });
+        expect(b.chatSuggestion).toEqual(a.chatSuggestion);
+        for (const row of [c, d]) {
+            expect(row.chatSuggestion?.reasoning).toEqual({ enabled: true, levels: ["none", ...levels], defaultLevel: "medium" });
+            expect(row.chatSuggestion?.tools).toBeUndefined();
+        }
+        for (const row of other) expect(row.chatSuggestion).toBeUndefined();
+        const accept = (id: string) => ({ id, acceptChatSuggestions: true });
+        for (const choice of [accept("tenant/" + astra), { ...accept(astra), chat: false }, { ...accept(astra), reasoning: true }]) {
+            const failed = await reqJson(app, "POST", providerPath, { ...previewConnection, previewId: view.previewId, changes: [choice] });
+            expect(failed.status).toBe(400);
+        }
+        const provider = await expectOk<AiProviderDto>(await reqJson(app, "POST", providerPath,
+            { ...previewConnection, previewId: view.previewId, changes: [accept(astra)] }));
+        const list = () => service.providers.listModels(TEST_USER.id, provider.id);
+        const [saved, skipped] = await list();
+        expect(saved).toMatchObject({ modelId: astra, supportsTools: true, supportsVision: true, supportsReasoning: true,
+            reasoningEfforts: levels, defaultReasoningEffort: null, nativeWebSearchMode: "openai_responses", isDefault: false,
+            supportsImageGeneration: false, supportsImageEditing: false, fields: { vision: { source: "manual", automatic: { source: "unknown" } } },
+            capabilityStates: { vision: { status: "unverified" }, reasoning: { status: "unverified" }, nativeWebSearch: { status: "unverified" } } });
+        expect(saved.chatSuggestion).toBeUndefined();
+        expect(skipped).toMatchObject({ modelId: sol, supportsTools: false, supportsVision: false, nativeWebSearchMode: "disabled" });
+        expect(skipped.chatSuggestion).toMatchObject({ vision: true, tools: true });
+        const patch = (changes: Record<string, unknown>) => reqJson(app, "PATCH", "/api/ai/models/" + saved.id, changes).then(expectOk<AiModelDto>);
+        const off = await patch({ nativeWebSearchMode: "disabled", supportsVision: false, reasoningOverride: { enabled: true, levels, defaultLevel: null } });
+        expect(off.chatSuggestion).toBeUndefined();
+        expect(off.defaultReasoningEffort).toBeNull();
+        const path = providerPath + "/" + provider.id;
+        const review = await expectOk<ProviderPreview>(await reqJson(app, "POST", path + "/preview", {}));
+        expect(review.models[0].chatSuggestion).toBeUndefined();
+        expect(review.models[1].changed).toBe(false);
+        const apply = (selected: string[]) => reqJson(app, "POST", path + "/apply", { previewId: review.previewId, selected, changes: [accept(sol)] });
+        expect((await apply([astra])).status).toBe(400);
+        expect((await apply([sol])).status).toBe(200);
+        const [unchanged, adopted, untouched] = await list();
+        expect(unchanged).toMatchObject({ supportsVision: false, nativeWebSearchMode: "disabled", updatedAt: off.updatedAt });
+        expect(adopted).toMatchObject({ supportsVision: true, supportsTools: true, reasoningEfforts: levels, nativeWebSearchMode: "openai_responses" });
+        expect(untouched.supportsVision).toBe(false);
+        expect((await patch({ reset: "vision" })).chatSuggestion).toEqual({ vision: true });
+        expect(calls).toEqual(Array(2).fill(previewConnection.baseUrl + "/models"));
+    });
+});
+
+test("服务商预览只读取目录：绑定账号、连接、版本，差量与默认原子写入，重试不重复创建", async () => {
+    const calls: string[] = [];
+    const mock = createOpenAIMockFetch({
+        models: [{ id: "unknown" }, { id: "gpt-image-2" }, { id: "chat", supports_text: true, unrelated: "private-field" }],
+        onRequest(url) { calls.push(url); return null; },
+    });
+    await withRouteApp(TEST_USER, mock, async ({ app, service }) => {
+        const preview = () => reqJson(app, "POST", providerPath + "/preview", previewConnection).then(expectOk<ProviderPreview>);
+        const first = await preview();
+        const competing = await preview();
+        expect(first.models).toMatchObject([
+            { id: "unknown", source: "unknown" },
+            { id: "gpt-image-2", source: "suggestion", chat: false, imageGeneration: false, imageEditing: false, suggestedImageGeneration: true },
+            { id: "chat", source: "provider" },
+        ]);
+        expect(JSON.stringify(first)).not.toContain(previewConnection.apiKey);
+        expect(JSON.stringify(first)).not.toContain("private-field");
+        const body = { ...previewConnection, previewId: first.previewId, requestKey: first.previewId,
+            changes: [{ id: "gpt-image-2", imageGeneration: true }], generationDefault: "gpt-image-2" };
+        const save = (patch: Record<string, unknown> = {}) => reqJson(app, "POST", providerPath, { ...body, ...patch });
+        await expect(service.createProvider(SECOND_USER.id, body)).rejects.toMatchObject({ statusCode: 404 });
+        for (const change of [{ apiKey: "another" }, { baseUrl: "https://example.test/other/v1" }, { discoveryMode: "cliproxyapi" }])
+            expect((await save(change)).status).toBe(409);
+        for (const invalid of [
+            { changes: [{ id: "unknown", source: "preset" }] }, { changes: [{ id: "missing", chat: true }] },
+            { changes: [...body.changes, ...body.changes] }, { editingDefault: "gpt-image-2" },
+        ]) expect((await save(invalid)).status).toBe(400);
+        expect(await service.listProviders(TEST_USER.id)).toEqual([]);
+        expect((await service.providers.capabilities(TEST_USER.id)).defaults).toEqual({});
+        const [a, b] = await Promise.all([save().then(expectOk<AiProviderDto>), save().then(expectOk<AiProviderDto>)]);
+        expect(a.id).toBe(b.id);
+        expect((await save({ changes: [] })).status).toBe(409);
+        expect((await save({ previewId: competing.previewId, requestKey: competing.previewId })).status).toBe(409);
+        expect(await service.listProviders(TEST_USER.id)).toHaveLength(1);
+        const { models, defaults } = await service.providers.capabilities(TEST_USER.id);
+        expect(models.find((row) => row.isDefault)?.modelId).toBe("chat");
+        expect(models.find((row) => row.id === defaults.imageGeneration)).toMatchObject({
+            modelId: "gpt-image-2", supportsText: false, supportsImageGeneration: true,
+            supportsImageEditing: false, capabilityStates: { imageGeneration: { status: "unverified" } },
+        });
+        expect(defaults.imageEditing).toBeUndefined();
+        expect(calls).toEqual(Array(2).fill(previewConnection.baseUrl + "/models"));
+        const wrongAddress = await reqJson(app, "PUT", providerPath + "/" + a.id, { baseUrl: "https://other.test/v1" });
+        expect(wrongAddress.status).toBe(400);
+        expect(calls).toHaveLength(2);
+        const [refreshed, repeated] = await Promise.all([service.refreshProviderModels(TEST_USER.id, a.id), save().then(expectOk<AiProviderDto>)]);
+        expect(repeated.id).toBe(a.id);
+        expect(refreshed.find((row) => row.id === defaults.imageGeneration)).toMatchObject({ supportsImageGeneration: true });
+        expect((await reqJson(app, "PATCH", "/api/ai/models/" + defaults.imageGeneration, { metadataJson: "{}" })).status).toBe(400);
+    });
+});
+
+test("手动批量添加不访问目录，重复与撤权不落库，图片默认互不覆盖", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    await withRouteApp(ADMIN_USER, fetch, async ({ app, service }) => {
+        const body = { ...previewConnection, requestKey: "offline", manualModels: [
+            { id: "paint", imageGeneration: true }, { id: "retouch", imageEditing: true, imageProtocol: "gemini" },
+        ], generationDefault: "paint", editingDefault: "retouch" };
+        const add = (patch: Record<string, unknown> = {}) => reqJson(app, "POST", providerPath, { ...body, ...patch });
+        for (const manualModels of [[], [{ id: "paint" }], [...body.manualModels, ...body.manualModels],
+            [{ id: "a".repeat(257), chat: true }], Array.from({ length: 101 }, (_, i) => ({ id: String(i), chat: true }))])
+            expect((await add({ manualModels })).status).toBe(400);
+        try {
+            vi.stubEnv("AI_ROLLOUT", "models=read,images=send");
+            expect((await add()).status).toBe(403);
+            expect(await service.listProviders(ADMIN_USER.id, true)).toEqual([]);
+            vi.stubEnv("AI_ROLLOUT", "models=write");
+            const provider = await expectOk<AiProviderDto>(await add());
+            expect(provider).toMatchObject({ scope: "user", ownerUserId: ADMIN_USER.id, manualOnly: true });
+            expect((await expectOk<AiProviderDto>(await add())).id).toBe(provider.id);
+            expect((await add({ name: "Conflicting" })).status).toBe(409);
+            await service.updateProvider(ADMIN_USER.id, provider.id, { name: "Local", apiKey: "replacement" }, true);
+            await service.refreshProviderModels(ADMIN_USER.id, provider.id, true);
+            expect((await service.providers.resolvePurposeModel(ADMIN_USER.id, "imageGeneration")).model.modelId).toBe("paint");
+            expect((await service.providers.resolvePurposeModel(ADMIN_USER.id, "imageEditing")).imageProtocol).toBe("gemini");
+            await expect(service.resolveTargetModel(ADMIN_USER.id)).rejects.toThrow("未配置可用模型");
+            expect((await service.providers.capabilities(TEST_USER.id)).defaults).toEqual({});
+            expect(fetch).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+});
+
+test("旧共享服务商保留即时对话，确认前拒绝图片派发，旧版审批不能放开新连接", async () => {
+    let sent = 0;
+    const mock = createOpenAIMockFetch({
+        models: [{ id: "chat", supports_text: true }, { id: "paint", supports_image_generation: true }], chatText: "ordinary",
+        onRequest(url) {
+            if (!url.endsWith("/images/generations")) return null;
+            sent++;
+            return openaiImageResponse();
+        },
+    });
+    try {
+        vi.stubEnv("NODE_ENV", undefined);
+        vi.stubEnv("AI_ROLLOUT", undefined);
+        await withRouteApp(ADMIN_USER, mock, async ({ app, service, store }) => {
+            const provider = await createTestProvider(service, ADMIN_USER.id, { scope: "system" });
+            await store.nativeTransaction((db) => db.prepare("UPDATE ai_providers SET shared_usage_pending=1 WHERE id=?").run(provider.id));
+            const member = buildRouteApp(store, TEST_USER, mock).app;
+            const path = providerPath + "/" + provider.id;
+            const confirm = { approveSharedUsage: true, expectedUpdatedAt: provider.updatedAt };
+            const logo = () => postLogo(member, { providerId: provider.id, modelId: "paint", siteName: "Private", style: "crisp_flat" });
+            const chat = await reqJson(member, "POST", "/api/ai/chat/stream", { message: "Hi" });
+            expect(await chat.text()).toContain("ordinary");
+            expect((await service.tasks.usage(TEST_USER.id)).affectedModels).toMatchObject([{ providerId: provider.id, modelId: "chat" }]);
+            expect((await logo()).status).toBe(403);
+            expect((await reqJson(member, "PUT", path, confirm)).status).toBe(403);
+            const changed = await expectOk<AiProviderDto>(await reqJson(app, "PUT", path, { name: "Updated" }));
+            expect(changed.sharedUsagePending).toBe(true);
+            expect((await reqJson(app, "PUT", path, confirm)).status).toBe(409);
+            expect(sent).toBe(0);
+            await expectOk(await reqJson(app, "PUT", path, { ...confirm, expectedUpdatedAt: changed.updatedAt }));
+            vi.stubEnv("AI_ROLLOUT", "models=send,images=read");
+            expect((await logo()).status).toBe(403);
+            expect(sent).toBe(0);
+            vi.stubEnv("AI_ROLLOUT", undefined);
+            expect((await logo()).status).toBe(200);
+            expect(sent).toBe(1);
+        });
+    } finally {
+        vi.unstubAllEnvs();
+    }
+});
+
+test("服务商目录回显密钥时不返回预览或持久化", async () => {
+    const mock = createOpenAIMockFetch({ models: [{ id: "unsafe", display_name: "echo " + previewConnection.apiKey }] });
+    await withRouteApp(TEST_USER, mock, async ({ app, service }) => {
+        for (const path of [providerPath, providerPath + "/preview"]) {
+            const response = await reqJson(app, "POST", path, previewConnection);
+            expect(response.status).toBe(400);
+            expect(await response.text()).not.toContain(previewConnection.apiKey);
+        }
+        expect(await service.listProviders(TEST_USER.id)).toEqual([]);
+    });
+});
+
+
+test("重新识别只应用选中的快照差异，跨账号和并发旧版本不能写入", async () => {
+    let changed = false;
+    let calls = 0;
+    const fetchFn = createOpenAIMockFetch({
+        onRequest(url) {
+            expect(url).toBe(previewConnection.baseUrl + "/models");
+            calls++;
+            return Response.json({ data: [
+                { id: "first", supports_text: true, supports_tools: changed },
+                { id: "second", supports_text: true, supports_vision: changed },
+                ...(changed ? [{ id: "new", supports_image_generation: true }] : []),
+            ] });
+        },
+    });
+    await withRouteApp(TEST_USER, fetchFn, async ({ app, service }) => {
+        const original = await service.createProvider(TEST_USER.id, previewConnection);
+        const path = providerPath + "/" + original.id;
+        const preview = () => reqJson(app, "POST", path + "/preview", {}).then(expectOk<ProviderPreview>);
+        const rows = () => service.listModels(TEST_USER.id, original.id);
+        const initial = await rows();
+        changed = true;
+        const first = await preview();
+        const second = await preview();
+        expect(first.models.find(m => m.id === "first")).toMatchObject({ changed: true, previous: { tools: false }, tools: true });
+        const body = { previewId: first.previewId, selected: ["first", "new"] };
+        const apply = (patch = {}) => reqJson(app, "POST", path + "/apply", { ...body, ...patch });
+        await expect(service.providers.applyExisting(SECOND_USER.id, original.id, body)).rejects.toMatchObject({ statusCode: 404 });
+        expect((await apply({ changes: [{ id: "second", chat: false }] })).status).toBe(400);
+        expect((await apply({ editingDefault: "new" })).status).toBe(400);
+        expect(await rows()).toEqual(initial);
+        const results = await Promise.all([apply(), apply()]);
+        expect(results.map(result => result.status)).toEqual([200, 200]);
+        expect((await apply({ previewId: second.previewId })).status).toBe(409);
+        const updated = await rows();
+        expect(updated.find(m => m.modelId === "first")).toMatchObject({ supportsTools: true });
+        expect(updated.find(m => m.modelId === "second")).toEqual(initial.find(m => m.modelId === "second"));
+        expect(updated.filter(m => m.modelId === "new")).toHaveLength(1);
+        expect(calls).toBe(3);
+        const next = await preview();
+        expect(next.models.filter(m => m.changed).map(m => m.id)).toEqual(["second"]);
+        expect((await apply({ previewId: next.previewId, selected: ["first"] })).status).toBe(200);
+        expect(await rows()).toEqual(updated);
+    });
+});
+
+test("免密仅限显式本机 Ollama，手动模型别名不覆盖原始调用 ID", async () => {
+    const fetchFn = vi.fn<typeof globalThis.fetch>();
+    await withRouteApp(TEST_USER, fetchFn, async ({ app, service }) => {
+        const body = { name: "Local", baseUrl: "http://localhost:11434", authMode: "none", protocol: "ollama",
+            requestKey: "local-manual", manualModels: [{ id: "tenant/a:1", alias: "工作", chat: true }] };
+        const save = (patch = {}) => reqJson(app, "POST", providerPath, { ...body, ...patch });
+        for (const patch of [{ protocol: "auto" }, { protocol: "gemini" }, { authMode: "key" },
+            { baseUrl: "https://example.test" }, { apiKey: "not-needed" }]) expect((await save(patch)).status).toBe(400);
+        const provider = await expectOk<AiProviderDto>(await save());
+        expect(provider).toMatchObject({ protocol: "ollama", authMode: "none", apiKeyMasked: "" });
+        const { model, provider: stored } = await service.providers.resolveTargetModel(TEST_USER.id);
+        expect(model).toMatchObject({ modelId: "tenant/a:1", displayName: "工作" });
+        expect(stored.encryptedApiKey).toBe("");
+        const path = providerPath + "/" + provider.id;
+        expect((await reqJson(app, "PUT", path, { baseUrl: "https://example.test" })).status).toBe(400);
+        expect((await reqJson(app, "POST", path + "/manual", { manualModels: body.manualModels })).status).toBe(409);
+        expect((await reqJson(app, "POST", path + "/manual", { manualModels: [{ id: "b", alias: "工作", chat: true }] })).status).toBe(200);
+        expect((await service.listModels(TEST_USER.id)).map(m => m.modelId)).toEqual(["tenant/a:1", "b"]);
+        expect(fetchFn).not.toHaveBeenCalled();
+    });
 });

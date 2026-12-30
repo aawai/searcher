@@ -226,10 +226,14 @@ test("reasoning config resolution, level toggling, and override payload construc
         resolveInitialReasoningConfig(makeModel("plain-custom-model")),
         {
             enabled: false,
-            levels: ["low", "medium", "high"],
-            defaultLevel: "low",
+            levels: [],
+            defaultLevel: null,
         },
     );
+
+    assertEquals(resolveInitialReasoningConfig(makeModel("no-dials", { metadataJson: JSON.stringify({
+        capabilities: { discovered: { reasoning: { status: "supported", levels: [], source: "provider" } } },
+    }) })), { enabled: true, levels: [], defaultLevel: null });
 
     const expectToggle = (
         levels: Parameters<typeof toggleReasoningLevel>[0],
@@ -242,11 +246,17 @@ test("reasoning config resolution, level toggling, and override payload construc
             levels: expLevels,
             defaultLevel: expDef,
         });
-    expectToggle(["low", "medium"], "low", "low", ["medium"], "medium");
+    expectToggle(["low", "medium"], "low", "low", ["medium"], null);
     expectToggle(["medium"], "medium", "medium", [], null);
-    expectToggle([], null, "high", ["high"], "high");
+    expectToggle([], null, "high", ["high"], null);
+    expectToggle(["low", "medium"], null, "medium", ["low"], null);
     expectToggle(["low"], "low", "high", ["low", "high"], "low");
 
+    assertEquals(buildReasoningOverride(true, ["low", "high"], null), {
+        enabled: true,
+        levels: ["low", "high"],
+        defaultLevel: null,
+    });
     assertEquals(buildReasoningOverride(true, ["low", "high"], "high"), {
         enabled: true,
         levels: ["low", "high"],

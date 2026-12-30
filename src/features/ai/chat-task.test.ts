@@ -349,7 +349,7 @@ test.each([false, true])("普通重新生成不重复计算原提问，排除纯
     const sent: unknown[] = [];
     await withAiService(
         { mock: {
-            models: [{ id: "small", context_length: 4096 }, { id: "visual", supports_vision: true }],
+            models: [{ id: "small", supports_text: true, supports_streaming: true, context_length: 4096 }, { id: "visual", supports_text: true, supports_streaming: true, supports_vision: true }],
             onChat: ({ body }) => { sent.push(body.messages); return reply("回答"); },
         } },
         async ({ service }) => {
@@ -384,7 +384,7 @@ test.each(["先建议", "后建议", "超限"])("工具读取与生图建议：%
     let documentId = "";
     await withAiService(
         { mock: {
-            models: [{ id: "tool-model", supports_tools: true, context_length: 4096 }],
+            models: [{ id: "tool-model", supports_text: true, supports_streaming: true, supports_tools: true, context_length: 4096 }],
             onChat: ({ body }) => {
                 sent.push(body.messages);
                 if (sent.length > 1) return reply("综合回答");
@@ -473,7 +473,7 @@ test("工具文档在第二次请求发出后被锁定，实时流不发送迟�
     await withAiService(
         {
             mock: {
-                models: [{ id: "tool-model", supports_tools: true }],
+                models: [{ id: "tool-model", supports_text: true, supports_streaming: true, supports_tools: true }],
                 async onChat() {
                     if (++calls === 1) return requestDocument(documentId);
                     await lock();
@@ -518,7 +518,7 @@ test.each([false, true])(
         await withAiService(
             {
                 mock: {
-                    models: [{ id: "tool-model", supports_tools: true }],
+                    models: [{ id: "tool-model", supports_text: true, supports_streaming: true, supports_tools: true }],
                     onChat: () =>
                         ++calls === 1
                             ? requestDocument(documentId)
@@ -661,7 +661,7 @@ test.each([
         await withAiService(
             {
                 mock: {
-                    models: [{ id: "tool-model", supports_tools: true }],
+                    models: [{ id: "tool-model", supports_text: true, supports_streaming: true, supports_tools: true }],
                     onRequest(url) {
                         if (!url.includes("google.serper.dev")) return null;
                         searches++;
@@ -669,6 +669,7 @@ test.each([
                             throw new TypeError("connection reset");
                         if (fault === "超时")
                             throw new DOMException("timeout", "TimeoutError");
+                        if (fault === "HTTP 202") return Response.json({ job_id: "queued-search" }, { status: 202 });
                         if (fault === "响应体中断")
                             return new Response(
                                 new ReadableStream({
@@ -721,6 +722,7 @@ test.each([
                 const task = await service.tasks.submit(owner, request);
                 const result = await service.tasks.wait(owner, task.taskId);
                 const refused = fault === "HTTP 429";
+                if (fault === "HTTP 202") expect(result.attempts[1].upstreamId).toBe("queued-search");
                 expect(result.status).toBe(refused ? "succeeded" : "unknown");
                 expect(result.attempts[1]).toMatchObject({
                     providerId: "search:serper",
@@ -794,7 +796,7 @@ test.each([false, true])("未知工具、空查询与被拦截网页不记尝试
     await withAiService(
         {
             mock: {
-                models: [{ id: "tool-model", supports_tools: true }],
+                models: [{ id: "tool-model", supports_text: true, supports_streaming: true, supports_tools: true }],
                 onRequest(url) {
                     if (url === "https://1.1.1.1/") {
                         pages++;
@@ -891,15 +893,21 @@ test.each([false, true])("未知工具、空查询与被拦截网页不记尝试
     );
 });
 
-for (const switchAway of [false, true])
-    test(`排队续问${switchAway ? "遇 A→B→A 停止，不把旧结果当成活动分支" : "只沿已推进的前驱续写"}`, async () => {
+for (const scenario of ["只沿已推进的前驱续写", "遇 A→B→A 停止，不把旧结果当成活动分支", "前驱新增图片时停止", "前驱新增文本附件时停止"])
+    test(`排队续问${scenario}`, async () => {
+        const switchAway = scenario.startsWith("遇");
+        const attachments = scenario.includes("图片")
+            ? [{ id: "img", name: "one.png", mimeType: "image/png", type: "image", data: PNG_1X1_DATA_URL }]
+            : scenario.includes("文本附件")
+              ? [{ id: "txt", name: "one.txt", mimeType: "text/plain", type: "text", data: "附件正文" }]
+              : undefined;
         const started = Promise.withResolvers<void>(),
             release = Promise.withResolvers<void>();
         const calls: string[] = [];
         await withAiService(
             {
                 mock: {
-                    models: ["gpt-4o"],
+                    models: [{ id: "gpt-4o", supports_vision: true }],
                     onChat: async ({ body }) => {
                         calls.push(JSON.stringify(body));
                         if (calls.length === 2) {
@@ -911,6 +919,9 @@ for (const switchAway of [false, true])
                 },
             },
             async ({ service }) => {
+                const [model] = await service.listModels(owner);
+                await service.providers.setPurposeDefault(owner, "chat", model.id);
+                await service.providers.setPurposeDefault(owner, "vision", model.id);
                 const first = (
                     await collectChatStream(
                         service.streamChat(owner, { message: "根节点" }),
@@ -927,7 +938,7 @@ for (const switchAway of [false, true])
                 const submit: TaskRequest = {
                     kind: "chat",
                     requestKey: "second",
-                    payload,
+                    payload: { ...payload, attachments },
                     confirmUnknownCost: true,
                 };
                 const next = await service.tasks.submit(owner, submit);
@@ -968,7 +979,7 @@ for (const switchAway of [false, true])
                 expect(
                     messages.find((m) => m.id === second.resultId)?.content,
                 ).toBe("回答2");
-                if (switchAway) {
+                if (switchAway || attachments) {
                     expect(third.status).toBe("failed");
                     await expect(
                         service.tasks.originalQuestion(owner, third.taskId),
@@ -981,10 +992,10 @@ for (const switchAway of [false, true])
                     ).rejects.toMatchObject({ statusCode: 404 });
                     expect(calls).toHaveLength(2);
                     expect(conversation.activeLeafMessageId).toBe(
-                        first.messageId,
+                        switchAway ? first.messageId : second.resultId,
                     );
                 } else {
-                    expect(third.status).toBe("succeeded");
+                    expect(third.status, third.reason).toBe("succeeded");
                     await expect(
                         service.tasks.originalQuestion(owner, third.taskId),
                     ).rejects.toMatchObject({ statusCode: 404 });
@@ -1031,9 +1042,8 @@ test.each([400, 408, 502, 504])(
                 ]);
                 const usage = await service.tasks.usage(owner);
                 // HTTP status settles acceptance, not a missing price. Do not infer zero cost.
-                expect(usage.pending.map((a) => a.attemptId)).toEqual([
-                    task.attempts[0].attemptId,
-                ]);
+                expect(usage.outstanding).toBe(1);
+                expect(usage.unknown).toBe(1);
                 expect(task.attempts[0].costMicros).toBeNull();
                 if (refused) expect(usage.reservedMs).toBe(0);
                 else expect(usage.reservedMs).toBeGreaterThan(0);
@@ -1058,7 +1068,7 @@ test.each([
         await withAiService(
             {
                 mock: {
-                    models: [{ id: "gpt-4o", supports_vision: true }],
+                    models: [{ id: "gpt-4o", supports_text: true, supports_streaming: true, supports_vision: true }],
                     onChat: ({ body }) => {
                         calls.push(JSON.stringify(body));
                         return reply("唯一回答");

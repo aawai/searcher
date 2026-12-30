@@ -1,4 +1,5 @@
 import type { DatabaseStore } from "../../db/database.ts";
+import { requireFinalResponse } from "./accepted-response.ts";
 import {
     type AiBlobStore,
     encodeBytesToBase64,
@@ -31,15 +32,14 @@ import type { TaskCompletion, TaskContext } from "./task-executor.ts";
 import { projectMessage } from "@shared/ai/projection.ts";
 export type { PreparedChat } from "./chat-plan.ts";
 
-import { decryptApiKey } from "./crypto.ts";
+import { readProviderKey } from "./crypto.ts";
 import {
-    type StreamEvent,
+    type OpenAIChatMessage,
     isProviderRejection,
     outputIncomplete,
-    streamOpenAIChat,
+    streamUsage,
 } from "./client.ts";
-import { streamOpenAIResponses } from "./responses-client.ts";
-import { streamGeminiSearch } from "./gemini-search-client.ts";
+import { streamProviderChat } from "./provider-chat.ts";
 import type { AiStreamDonePayload } from "@shared/contracts.ts";
 import { defaultAiBlobStore } from "./attachments.ts";
 import {
@@ -265,7 +265,7 @@ export class AiChatStreamOrchestrator {
         try {
             const opened = await this.#store.nativeTransaction((db) => {
                 plan.guard(db, true);
-                const result = openChat(db, userId, plan, now, task?.taskId);
+                const result = openChat(db, userId, plan, task ? this.#now() : now, task?.taskId);
                 this.#activeStreams.register(result.id);
                 registered = true;
                 return result;
@@ -281,7 +281,7 @@ export class AiChatStreamOrchestrator {
                 userId,
                 opened.id,
                 now,
-                task?.taskId,
+                task ? { id: task.taskId, now: this.#now } : undefined,
             );
             const {
                 assistantMessageId: assistantMsgId,
@@ -336,17 +336,7 @@ export class AiChatStreamOrchestrator {
                         init?.signal?.throwIfAborted();
                         await task.dispatch(attempt);
                         const response = await this.#fetchFn(input, init);
-                        if (
-                            response.status === 202 ||
-                            response.status === 408 ||
-                            response.status >= 500
-                        ) {
-                            await response.body?.cancel();
-                            throw new AiServiceError(
-                                "联网请求结果未知，请核对用量。",
-                                502,
-                            );
-                        }
+                        await requireFinalResponse(response, task, attempt);
                         if (response.ok && onAccepted) onAccepted(attempt);
                         else await task.settle(attempt, {});
                         return response;
@@ -379,8 +369,8 @@ export class AiChatStreamOrchestrator {
                   }
                 : undefined;
             // 7. Stream and multi-round tool loop
-            const apiKey = await decryptApiKey(
-                provider.encryptedApiKey,
+            const apiKey = await readProviderKey(
+                provider,
                 this.#encryptionKey,
             );
 
@@ -494,36 +484,15 @@ export class AiChatStreamOrchestrator {
                         const attempt = await task?.reserve();
                         if (attempt && task) await task.dispatch(attempt);
                         plan.manifest.estimatedTokens += roundInput;
-                        const stream: AsyncGenerator<
-                            StreamEvent,
-                            void,
-                            unknown
-                        > =
-                            searchChannel === "openai_responses" &&
-                            !isFinalForcedRound
-                                ? streamOpenAIResponses(
-                                      provider.baseUrl,
-                                      apiKey,
-                                      requestPayload,
-                                      this.#fetchFn,
-                                      signal,
-                                  )
-                                : searchChannel === "gemini_native" &&
-                                    !isFinalForcedRound
-                                  ? streamGeminiSearch(
-                                        provider.baseUrl,
-                                        apiKey,
-                                        requestPayload,
-                                        this.#fetchFn,
-                                        signal,
-                                    )
-                                  : streamOpenAIChat(
-                                        provider.baseUrl,
-                                        apiKey,
-                                        requestPayload,
-                                        this.#fetchFn,
-                                        signal,
-                                    );
+                        const stream = streamProviderChat(
+                            provider,
+                            apiKey,
+                            requestPayload,
+                            this.#fetchFn,
+                            signal,
+                            !isFinalForcedRound && (searchChannel === "gemini_native" || searchChannel === "openai_responses")
+                                ? searchChannel : undefined,
+                        );
 
                         let roundHadToolCalls = false;
                         let roundContent = "";
@@ -578,17 +547,17 @@ export class AiChatStreamOrchestrator {
                             yield* appendSafeText(markupGuard.push(rawToken));
                         };
                         for await (const chunk of stream) {
+                            if (task && attempt && chunk.type === "error" && chunk.upstreamId)
+                                await task.accepted(attempt, chunk.upstreamId);
                             if (
                                 chunk.type === "done" ||
                                 chunk.type === "tool_calls" ||
+                                chunk.terminalFailure ||
                                 isProviderRejection(chunk)
                             ) {
                                 recordUsage(chunk);
                                 if (task && attempt)
-                                    await task.settle(attempt, {
-                                        inputTokens: chunk.inputTokens,
-                                        outputTokens: chunk.outputTokens,
-                                    });
+                                    await task.settle(attempt, streamUsage(chunk, roundMessages));
                             }
                             if (signal?.aborted) {
                                 finalStatus = "interrupted";
@@ -676,14 +645,7 @@ export class AiChatStreamOrchestrator {
                             ) {
                                 yield* appendSafeText(markupGuard.flush());
 
-                                const toolCallMessages: Array<{
-                                    id: string;
-                                    type: "function";
-                                    function: {
-                                        name: string;
-                                        arguments: string;
-                                    };
-                                }> = [];
+                                const toolCallMessages: NonNullable<OpenAIChatMessage["tool_calls"]> = [];
 
                                 for (const tc of chunk.toolCalls) {
                                     let parsedArgs: Record<string, unknown> =
@@ -724,6 +686,7 @@ export class AiChatStreamOrchestrator {
                                     hadToolCalls = true;
                                     toolCallMessages.push({
                                         id: tc.id,
+                                        thoughtSignature: tc.thoughtSignature,
                                         type: "function",
                                         function: {
                                             name: tc.name,

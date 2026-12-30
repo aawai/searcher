@@ -190,7 +190,7 @@ export function createOpenAIMockFetch(
             return jsonResponse({
                 object: "list",
                 data: opts.models.map((m) =>
-                    typeof m === "string" ? { id: m, object: "model" } : m
+                    typeof m === "string" ? { id: m, object: "model", supports_text: true, supports_streaming: true } : m
                 ),
             });
         }
@@ -225,6 +225,16 @@ export function createOpenAIMockFetch(
     };
 }
 
+/** Controlled upstream tests only. Approval follows a real server challenge for this exact request. */
+export async function confirmTestCharge(send: (headers: Record<string, string>) => Promise<Response> | Response) {
+    const response = await send({});
+    if (response.status !== 428) return response;
+    const { data } = await response.json();
+    if (data?.kind !== "ai-cost-confirmation" || !data.token || !data.requestKey)
+        throw new Error("缺少本次调用的费用确认信息");
+    return send({ "X-AI-Confirmation": data.token });
+}
+
 export function createTestProvider(
     service: AiService,
     userId = TEST_USER.id,
@@ -237,11 +247,11 @@ export function createTestProvider(
         {
             name: input.name ?? "Test Provider",
             baseUrl: input.baseUrl ?? "https://api.example.com/v1",
-            apiKey: input.apiKey ?? "sk-test-key-12345",
+            apiKey: input.authMode === "none" ? input.apiKey : input.apiKey ?? "sk-test-key-12345",
             scope,
-            ...(input.discoveryMode !== undefined
-                ? { discoveryMode: input.discoveryMode }
-                : {}),
+            discoveryMode: input.discoveryMode,
+            protocol: input.protocol,
+            authMode: input.authMode,
         },
         isAdmin ?? scope === "system",
     );
