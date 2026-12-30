@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { withMounted } from "../testing/react.ts";
-import { okEnvelopeResponse, requestPath, withMockFetch } from "../testing/helpers.ts";
+import { jsonResponse, okEnvelopeResponse, requestPath, withMockFetch } from "../testing/helpers.ts";
 import { usePagePresenter } from "./page-host.tsx";
 import { createDeferred } from "../lib/deferred.ts";
 
@@ -43,7 +43,7 @@ for (const outcome of ["success", "refresh failure", "patch failure", "default",
             if (requestPath(url).startsWith("/api/ai/models/")) {
                 writes.push(requestPath(url).slice(-1));
                 if (outcome === "batch removed") {
-                    return new Response(JSON.stringify({ status: false, message: "Model unavailable" }), { status: 404 });
+                    return jsonResponse({ status: false, message: "Model unavailable" }, 404);
                 }
             }
             if (outcome === "batch removed" && writes.length &&
