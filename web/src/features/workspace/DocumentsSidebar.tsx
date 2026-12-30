@@ -686,15 +686,13 @@ export function DocumentsSidebar({
         commitExpanded(next);
         if (open) void loadNode(key);
     };
-    const patchDocumentRef = useRef<(doc: DocumentDto) => void>(() => {});
-    const handleExternalSseFlushRef = useRef<(ids: string[]) => void>(() => {});
     useEffect(() => {
         if (!eventSubscriptions) return;
         const coalescer = new SidebarSseCoalescer({
             userId,
             selfEcho: selfEchoRegistry,
             onFlush: (ids, positions) => {
-                if (!positions) return handleExternalSseFlushRef.current(ids);
+                if (!positions) return void handleExternalSseFlushRef.current(ids);
                 // Evict stale placements, not the whole tree: an echo for a move
                 // already rendered must not unmount the next drag's source or target.
                 // Let queued pagination finish. Its response is checked against
@@ -740,6 +738,8 @@ export function DocumentsSidebar({
         };
         const unsubscribe = eventSubscriptions.subscribeAll((event) => {
             if (event.restricted) invalidate(event.documentId);
+            // A grant transfer can unmount the target row before its dialog completes.
+            else if (event.permanentlyUnlocked) refresh();
             else coalescer.handleEvent(event);
         });
         const stopLock = eventSubscriptions.subscribeLock(() => invalidate());
@@ -943,7 +943,7 @@ export function DocumentsSidebar({
             return listResult.changed ? { ...cur, items: listResult.items } : cur;
         });
     };
-    patchDocumentRef.current = applyDocumentPatch;
+    const patchDocumentRef = useCommittedRef(applyDocumentPatch);
 
     const handleExternalSseFlush = async (ids: string[]) => {
         if (!alive.current || ids.length === 0) return;
@@ -1010,9 +1010,7 @@ export function DocumentsSidebar({
             }
         }
     };
-    handleExternalSseFlushRef.current = (ids) => {
-        void handleExternalSseFlush(ids);
-    };
+    const handleExternalSseFlushRef = useCommittedRef(handleExternalSseFlush);
 
     const listLoading = list.loading ||
         (!treeMode && !list.error && list.loadedKey !== activeListKey);

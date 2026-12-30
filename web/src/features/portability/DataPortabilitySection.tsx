@@ -91,6 +91,7 @@ export function DataPortabilitySection({
     const [preview, setPreview] = useState<BookmarkImportPreview | null>(null);
 
     async function handleFileSelected(file: File) {
+        if (!authSession.isCurrent() || !authSession.userId) return;
         if (file.size === 0) {
             onNotify("书签文件不能为空", "error");
             return;
@@ -108,14 +109,15 @@ export function DataPortabilitySection({
                 "/api/portability/bookmarks/preview",
                 {
                     method: "POST",
+                    expectedUserId: authSession.userId,
                     body: form,
                 },
             );
-            if (!mounted.current) return;
+            if (!mounted.current || !authSession.isCurrent()) return;
             setPendingFile(file);
             setPreview(result);
         } catch (error) {
-            if (!mounted.current) return;
+            if (!mounted.current || !authSession.isCurrent()) return;
             onNotify(
                 formatErrorMessage(error, "书签解析失败，请检查格式"),
                 "error",
@@ -126,7 +128,7 @@ export function DataPortabilitySection({
     }
 
     async function handleConfirmImport() {
-        if (!pendingFile || importing) return;
+        if (!pendingFile || importing || !authSession.isCurrent() || !authSession.userId) return;
         setImporting(true);
         try {
             const form = new FormData();
@@ -135,10 +137,11 @@ export function DataPortabilitySection({
                 "/api/portability/bookmarks/import",
                 {
                     method: "POST",
+                    expectedUserId: authSession.userId,
                     body: form,
                 },
             );
-            if (!mounted.current) return;
+            if (!mounted.current || !authSession.isCurrent()) return;
             setPreview(null);
             setPendingFile(null);
 
@@ -151,7 +154,7 @@ export function DataPortabilitySection({
             }
             onNotify(parts.join("，"), "success");
         } catch (error) {
-            if (!mounted.current) return;
+            if (!mounted.current || !authSession.isCurrent()) return;
             onNotify(
                 formatErrorMessage(error, "导入书签失败，请重试"),
                 "error",
@@ -176,6 +179,7 @@ export function DataPortabilitySection({
                 credentials: "same-origin",
                 headers: { "X-Expected-User-Id": authSession.userId },
             });
+            if (!authSession.isCurrent()) return;
             if (response.status === 401) {
                 globalThis.dispatchEvent(new Event("searcher:auth-expired"));
                 throw new ApiError(401, "登录已失效，请重新登录");

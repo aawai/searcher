@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { BotanicalSpecies } from "@shared/wallpaper.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { useCalmClock } from "../../features/home-calm/useHomeCalm.ts";
 import type {
     BackdropPolarity,
@@ -248,7 +249,7 @@ export default function BotanicalSceneCanvas({
 }: BotanicalSceneCanvasProps) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const dateKey = formatLocalDateKey(useCalmClock("day"));
-    const propsRef = useRef({
+    const propsRef = useCommittedRef({
         overPhoto,
         backdropPolarity,
         backdropBands,
@@ -256,14 +257,6 @@ export default function BotanicalSceneCanvas({
         dormant,
         sceneSide,
     });
-    propsRef.current = {
-        overPhoto,
-        backdropPolarity,
-        backdropBands,
-        scheme,
-        dormant,
-        sceneSide,
-    };
     const prevDormantRef = useRef(dormant);
     const refreshThemeRef = useRef<((checkInsets?: boolean) => void) | null>(
         null,

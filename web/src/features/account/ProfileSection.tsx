@@ -88,19 +88,18 @@ export function ProfileSection({
         setEmail(user.email ?? "");
     }, [user]);
 
+    const avatarLoad = useRef<AbortController | null>(null);
     useEffect(() => {
-        let cancelled = false;
-        void api<{ avatar: AvatarMetaDto | null }>("/api/account/avatar")
-            .then((res) => {
-                if (!cancelled && isCurrent()) {
-                    setAvatarMeta(res.avatar);
-                }
-            })
-            .catch(() => {});
-        return () => {
-            cancelled = true;
-        };
-    }, [authSession, user.id]);
+        const request = new AbortController();
+        avatarLoad.current = request;
+        void api<{ avatar: AvatarMetaDto | null }>("/api/account/avatar", {
+            expectedUserId: user.id,
+            signal: request.signal,
+        }).then((res) => {
+            if (!request.signal.aborted && isCurrent()) setAvatarMeta(res.avatar);
+        }).catch(() => {});
+        return () => request.abort();
+    }, [authSession, isCurrent, user.id]);
 
     useEffect(() => {
         return () => {
@@ -115,10 +114,7 @@ export function ProfileSection({
         setCropDialogOpen(false);
         setCropFile(null);
         setAvatarDialogError("");
-        setCropPreviewUrl((prev) => {
-            if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
-            return null;
-        });
+        setCropPreviewUrl(null);
     };
 
     const handleAvatarFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -174,6 +170,7 @@ export function ProfileSection({
                 );
             }
             if (!isCurrent()) return;
+            avatarLoad.current?.abort();
             setAvatarMeta(res.avatar);
             updateProfile({ ...user, avatarUrl: res.avatarUrl });
             setAvatarActionSuccess(
@@ -181,10 +178,7 @@ export function ProfileSection({
             );
             setCropDialogOpen(false);
             setCropFile(null);
-            setCropPreviewUrl((prev) => {
-                if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
-                return null;
-            });
+            setCropPreviewUrl(null);
         } catch (err) {
             if (isCurrent()) setAvatarDialogError(errorMessage(err));
         } finally {
@@ -201,6 +195,7 @@ export function ProfileSection({
                 method: "DELETE",
             });
             if (!isCurrent()) return;
+            avatarLoad.current?.abort();
             setAvatarMeta(null);
             updateProfile({ ...user, avatarUrl: null });
             setRemoveAvatarOpen(false);

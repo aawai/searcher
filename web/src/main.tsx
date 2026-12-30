@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App.tsx";
+import { RouterProvider } from "react-router-dom";
+import { createAppRouter } from "./App.tsx";
 import { EscapeLayerProvider } from "./components/ui/escape-layer-stack.tsx";
 import { installFocusRecovery } from "./components/ui/focus-recovery.ts";
 import { installScrollActivity } from "./design-system/scroll-activity.ts";
@@ -22,10 +23,11 @@ installScrollActivity();
 installFocusRecovery();
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing app root");
+const router = createAppRouter();
 createRoot(root).render(
     <React.StrictMode>
         <EscapeLayerProvider>
-            <App />
+            <RouterProvider router={router} />
         </EscapeLayerProvider>
     </React.StrictMode>,
 );

@@ -533,8 +533,12 @@ export function DocumentEditor({
 }: DocumentEditorProps) {
     // 1. Session Setup & useSyncExternalStore
     const documentEditorOwner = useId();
-    const createdIdRef = useRef<string | undefined>(undefined);
-    const callbacksRef = useRef({
+    const [created, setCreated] = useState<{
+        id: string;
+        target: DocumentEditorProps["target"];
+    }>();
+    const callbacksRef = useCommittedRef({
+        enginePool,
         onCreated,
         onChanged,
         onDocumentUpdated,
@@ -544,29 +548,16 @@ export function DocumentEditor({
         onRestorePendingTasks,
         onTaskConflict,
     });
-    callbacksRef.current = {
-        onCreated,
-        onChanged,
-        onDocumentUpdated,
-        onDraftSync,
-        onTaskBridgeChange,
-        onTakePendingTasks,
-        onRestorePendingTasks,
-        onTaskConflict,
-    };
 
-    const sessionDocumentId = requestedDocumentId === createdIdRef.current
-        ? undefined
-        : requestedDocumentId;
+    // Adopting the new ID must not replace the session that created it.
+    const adopted = created && requestedDocumentId === created.id;
+    const sessionDocumentId = adopted ? undefined : requestedDocumentId;
     const recovered = useRef(resumeDraft);
     useLayoutEffect(() => { recovered.current = undefined; }, []);
-    const targetRef = useRef(target);
-    if (!createdIdRef.current || requestedDocumentId !== createdIdRef.current) {
-        targetRef.current = target;
-    }
-    const notebookId = targetRef.current?.notebookId ?? null;
-    const isHomeFixed = targetRef.current?.isHomeFixed ?? false;
-    const kind = targetRef.current?.kind;
+    const sessionTarget = adopted ? created.target : target;
+    const notebookId = sessionTarget?.notebookId ?? null;
+    const isHomeFixed = sessionTarget?.isHomeFixed ?? false;
+    const kind = sessionTarget?.kind;
     const session = useMemo(() =>
         createDocumentSession({
             userId,
@@ -574,7 +565,7 @@ export function DocumentEditor({
             resumeDraft: recovered.current,
             target: { notebookId, isHomeFixed, ...(kind ? { kind } : {}) },
             onCreated: (id) => {
-                createdIdRef.current = id;
+                setCreated({ id, target: { notebookId, isHomeFixed, ...(kind ? { kind } : {}) } });
                 callbacksRef.current.onCreated?.(id);
             },
             onDocumentUpdated: (doc) =>
@@ -585,7 +576,7 @@ export function DocumentEditor({
                 callbacksRef.current.onRestorePendingTasks?.(id, toggles),
             onTaskConflict: (doc) => callbacksRef.current.onTaskConflict?.(doc),
             onSessionLocked: () => {
-                enginePool?.purgeIdle();
+                callbacksRef.current.enginePool?.purgeIdle();
                 clearDocumentAssetCache();
                 callbacksRef.current.onChanged?.();
             },
@@ -903,8 +894,6 @@ export function DocumentEditor({
     const [selectedAttachment, setSelectedAttachment] = useState<
         SelectedAttachmentState | null
     >(null);
-    const selectedAttachmentRef = useRef(selectedAttachment);
-    selectedAttachmentRef.current = selectedAttachment;
     const attachmentInputRef = useRef<HTMLInputElement>(null);
     const showToolbar = !quiet && !readOnly && !resolveToolbarCollapsed(
         devicePreferences.toolbarCollapsed,
@@ -1035,8 +1024,7 @@ export function DocumentEditor({
     const [lockDialogMode, setLockDialogMode] = useState<
         DocumentLockDialogMode | null
     >(null);
-    const isLockedDocRef = useRef(false);
-    isLockedDocRef.current = privateDoc || unavailable;
+    const isLockedDocRef = useCommittedRef(privateDoc || unavailable);
 
     const purgeUnlockedEditorState = useCallback(() => {
         pooledEngineRef.current?.release({ purge: true });
@@ -1141,21 +1129,16 @@ export function DocumentEditor({
     const [selectedImage, setSelectedImage] = useState<
         SelectedImageState | null
     >(null);
-    const hasVisibleOverlayRef = useRef(false);
-    hasVisibleOverlayRef.current = Boolean(
+    const hasVisibleOverlayRef = useCommittedRef(Boolean(
         activeTableUi || selectedImage || selectedAttachment || linkPopover,
-    );
+    ));
     const [slashState, setSlashState] = useState<
         {
             match: SlashQueryMatch;
+            activeIndex: number;
             position: { top: number; bottom: number; left: number };
         } | null
     >(null);
-    const [slashActiveIndex, setSlashActiveIndex] = useState(0);
-    const slashStateRef = useRef(slashState);
-    slashStateRef.current = slashState;
-    const slashActiveIndexRef = useRef(slashActiveIndex);
-    slashActiveIndexRef.current = slashActiveIndex;
     const slashDismissedFromRef = useRef<number | null>(null);
     const [activeCommands, setActiveCommands] = useState<ToolbarCommandState>(
         {},
@@ -1216,14 +1199,12 @@ export function DocumentEditor({
             view.dom.removeAttribute("aria-readonly");
         }
     }, [readOnly, editorReady, richMode]);
-    const paperSettingsRef = useRef(paperSettings);
-    paperSettingsRef.current = paperSettings;
+    const paperSettingsRef = useCommittedRef(paperSettings);
     const loadedPaperDocIdRef = useRef<string | null>(null);
     const paperLoadSeqRef = useRef(0);
     const paginationRef = useRef<DocumentPagination | null>(null);
     const paginationViewportRef = useRef<HTMLDivElement>(null);
-    const viewModeRef = useRef(viewMode);
-    viewModeRef.current = viewMode;
+    const viewModeRef = useCommittedRef(viewMode);
     const localEnginePoolRef = useRef<MilkdownEnginePool | null>(null);
     const pooledEngineRef = useRef<PooledEngineHandle | null>(null);
 
@@ -1251,10 +1232,13 @@ export function DocumentEditor({
 
     const needsPagination = viewMode === "page" || printRequested ||
         snapshot.body.includes("<!-- pagebreak -->");
-    useEffect(() => {
+    useLayoutEffect(() => {
         setPaperPreview(null);
+        setPaperSettings(null);
+        setPaperError(null);
         loadedPaperDocIdRef.current = null;
-    }, [documentId]);
+        return () => { paperLoadSeqRef.current++; };
+    }, [session, unavailable]);
     useEffect(() => {
         if (!paperOpen) setPaperPreview(null);
     }, [paperOpen]);
@@ -1262,12 +1246,12 @@ export function DocumentEditor({
         if (
             (needsPagination || paperOpen) &&
             documentId &&
-            !snapshot.document?.locked &&
+            !unavailable &&
             loadedPaperDocIdRef.current !== documentId
         ) {
             void loadPaper(documentId);
         }
-    }, [documentId, loadPaper, needsPagination, paperOpen, snapshot.document?.locked]);
+    }, [session, documentId, loadPaper, needsPagination, paperOpen, unavailable]);
 
     // 4. Refs for editor DOM and instances
     const editorRootRef = useRef<HTMLDivElement>(null);
@@ -1500,6 +1484,16 @@ export function DocumentEditor({
         return result.assetId;
     }, [session, userId]);
 
+    // A remote revision invalidates insertion positions, not the file list.
+    const assetAccessEpoch = useRef(0);
+    useLayoutEffect(() => {
+        setExtractingAssetId(null);
+        setUploadingAttachments([]);
+        setUploadError(null);
+        return () => { assetAccessEpoch.current++; };
+    }, [session, unavailable]);
+    const assetEpoch = useRef(0);
+    useLayoutEffect(() => () => { assetEpoch.current++; }, [session, snapshot.editorEpoch, unavailable, richMode]);
     const attachmentsLoadSeqRef = useRef(0);
     const loadAttachments = useCallback(
         async (targetId: string) => {
@@ -1543,7 +1537,6 @@ export function DocumentEditor({
         setAttachments([]);
         if (!currentId || snapshot.document?.locked) {
             attachmentsLoadSeqRef.current++;
-            setUploadingAttachments([]);
             setAttachmentsError(null);
             setAttachmentsLoading(false);
             return;
@@ -1570,10 +1563,28 @@ export function DocumentEditor({
         }));
     }, [attachments, visibleAttachments, quiet, snapshot.body]);
 
+    // A metadata refresh invalidates insertion positions, not access to results.
+    // Entering read-only stops new writes even while an earlier request settles.
+    const captureAttachmentScope = useCallback((id: string) => {
+        const access = assetAccessEpoch.current;
+        const epoch = assetEpoch.current;
+        const editorEpoch = session.getSnapshot().editorEpoch;
+        const writable = captureDocumentWrite(userId, id);
+        const canAccess = () => {
+            const current = session.getSnapshot();
+            return access === assetAccessEpoch.current && !current.accessSuspended &&
+                current.document?.id === id && !current.document.locked;
+        };
+        const sameEditor = () => epoch === assetEpoch.current &&
+            editorEpoch === session.getSnapshot().editorEpoch;
+        return { canAccess, sameEditor, canWrite: () => canAccess() && writable() };
+    }, [session, userId]);
+
     const handleUploadAttachment = useCallback(
         async (file: File): Promise<DocumentAssetDto> => {
             const id = session.getSnapshot().document?.id;
             if (!id) throw new Error("请先输入文档内容再上传附件");
+            const scope = captureAttachmentScope(id);
             const queueId = `q_${Date.now()}_${
                 Math.random().toString(36).slice(2, 7)
             }`;
@@ -1585,20 +1596,24 @@ export function DocumentEditor({
                 const uploaded = await runDocumentWrite(userId, id, () =>
                     uploadDocumentAsset(id, file, "file")
                 );
-                const latest = session.getSnapshot().document;
-                if (latest?.id !== id || latest.locked) throw new Error("文档访问已失效");
+                if (!scope.canAccess()) throw new Error("文档访问已失效");
                 setAttachments((prev) => [
                     uploaded,
                     ...prev.filter((a) => a.assetId !== uploaded.assetId),
                 ]);
+                if (!scope.sameEditor() || !scope.canWrite()) {
+                    throw new Error("文档已更新，请从附件面板重新插入");
+                }
                 return uploaded;
             } finally {
-                setUploadingAttachments((prev) =>
-                    prev.filter((item) => item.id !== queueId)
-                );
+                if (scope.canAccess()) {
+                    setUploadingAttachments((prev) =>
+                        prev.filter((item) => item.id !== queueId)
+                    );
+                }
             }
         },
-        [session],
+        [captureAttachmentScope, session, userId],
     );
 
     const handleUploadError = useCallback((message: string) => {
@@ -1610,19 +1625,7 @@ export function DocumentEditor({
         !snapshot.document?.locked &&
         (Boolean(snapshot.document) || isNewSession);
 
-    const pooledBindingRef = useRef<PooledEngineBinding>({
-        getDocumentId: () => "",
-        onChange: () => {},
-        onComposition: () => {},
-        onUpload: () => Promise.reject(new Error("编辑器未就绪")),
-        onUploadAttachment: () => Promise.reject(new Error("编辑器未就绪")),
-        getAssetMeta: () => undefined,
-        onError: () => {},
-        onToolbarStateChange: () => {},
-        onKeyDown: () => false,
-        onPaginationLayout: () => {},
-    });
-    pooledBindingRef.current = {
+    const pooledBindingRef = useCommittedRef<PooledEngineBinding>({
         getDocumentId: () => session.getSnapshot().document?.id ?? "",
         beforeChange: (body) => {
             const current = session.getSnapshot();
@@ -1647,15 +1650,15 @@ export function DocumentEditor({
         onToolbarStateChange: (view) => {
             setActiveCommands(getDocumentToolbarState(view.state));
             setActiveTextStyle(getActiveTextStyle(view.state));
-            syncContextualOverlaysRef.current(view);
+            syncContextualOverlays(view);
         },
-        onKeyDown: (view, event) => handleEditorKeyDownRef.current(view, event),
+        onKeyDown: (view, event) => handleEditorKeyDown(view, event),
         onPaginationLayout: (layout) => {
             setPageCount(layout.pages);
             restoreModeScrollAnchor(layout.mode);
             readingPosition.layout();
         },
-    };
+    });
 
     useEffect(() => () => {
         localEnginePoolRef.current?.destroyAll();
@@ -1675,6 +1678,7 @@ export function DocumentEditor({
             (localEnginePoolRef.current ??= new MilkdownEnginePool({
                 maxIdle: 0,
             }));
+        const bindingAccess = assetAccessEpoch.current;
         const binding: PooledEngineBinding = {
             getDocumentId: () => pooledBindingRef.current.getDocumentId(),
             beforeChange: (body) =>
@@ -1687,7 +1691,9 @@ export function DocumentEditor({
                 pooledBindingRef.current.onUploadAttachment(file),
             getAssetMeta: (assetId) =>
                 pooledBindingRef.current.getAssetMeta(assetId),
-            onError: (message) => pooledBindingRef.current.onError(message),
+            onError: (message) => {
+                if (bindingAccess === assetAccessEpoch.current) pooledBindingRef.current.onError(message);
+            },
             onToolbarStateChange: (view) =>
                 pooledBindingRef.current.onToolbarStateChange(view),
             onKeyDown: (view, event) =>
@@ -1861,6 +1867,7 @@ export function DocumentEditor({
         paperSettings,
         editorReady,
         snapshot.title,
+        snapshot.body,
         snapshot.document,
     ]);
 
@@ -1940,7 +1947,7 @@ export function DocumentEditor({
 
     const executeSlashItem = (item: SlashMenuItem) => {
         const handle = editorHandleRef.current;
-        const currentSlash = slashStateRef.current;
+        const currentSlash = slashState;
         if (!handle || !currentSlash) return;
         const { view } = handle;
         const { from, to } = currentSlash.match;
@@ -1948,7 +1955,6 @@ export function DocumentEditor({
             view.dispatch(view.state.tr.delete(from, to));
         }
         setSlashState(null);
-        setSlashActiveIndex(0);
         slashDismissedFromRef.current = null;
 
         switch (item.action.kind) {
@@ -1982,23 +1988,18 @@ export function DocumentEditor({
         ) {
             try {
                 const coords = view.coordsAtPos(slashMatch.to);
-                setSlashState((prev) => {
-                    if (
-                        !prev ||
-                        prev.match.query !== slashMatch.query ||
-                        prev.match.from !== slashMatch.from
-                    ) {
-                        setSlashActiveIndex(0);
-                    }
-                    return {
-                        match: slashMatch,
-                        position: {
-                            top: coords.top,
-                            bottom: coords.bottom + 6,
-                            left: coords.left,
-                        },
-                    };
-                });
+                setSlashState((prev) => ({
+                    match: slashMatch,
+                    activeIndex: prev && prev.match.query === slashMatch.query &&
+                            prev.match.from === slashMatch.from
+                        ? prev.activeIndex
+                        : 0,
+                    position: {
+                        top: coords.top,
+                        bottom: coords.bottom + 6,
+                        left: coords.left,
+                    },
+                }));
             } catch {
                 setSlashState(null);
             }
@@ -2135,8 +2136,7 @@ export function DocumentEditor({
         });
     };
 
-    const syncContextualOverlaysRef = useRef(syncContextualOverlays);
-    syncContextualOverlaysRef.current = syncContextualOverlays;
+    const syncContextualOverlaysRef = useCommittedRef(syncContextualOverlays);
 
     useEffect(() => {
         if (
@@ -2161,9 +2161,9 @@ export function DocumentEditor({
         event: globalThis.KeyboardEvent,
     ): boolean => {
         if (event.isComposing || isDocumentReadOnly(userId, documentId)) return false;
-        const currentSlash = slashStateRef.current;
+        const currentSlash = slashState;
         if (!currentSlash) {
-            if (event.key === "Escape" && selectedAttachmentRef.current) {
+            if (event.key === "Escape" && selectedAttachment) {
                 event.preventDefault();
                 setSelectedAttachment(null);
                 return true;
@@ -2172,26 +2172,21 @@ export function DocumentEditor({
         }
         const items = filterSlashMenuItems(currentSlash.match.query);
 
-        if (event.key === "ArrowDown") {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             if (items.length > 0) {
-                setSlashActiveIndex((idx) => (idx + 1) % items.length);
-            }
-            return true;
-        }
-        if (event.key === "ArrowUp") {
-            event.preventDefault();
-            if (items.length > 0) {
-                setSlashActiveIndex(
-                    (idx) => (idx - 1 + items.length) % items.length,
-                );
+                const step = event.key === "ArrowDown" ? 1 : items.length - 1;
+                setSlashState((prev) => prev && ({
+                    ...prev,
+                    activeIndex: (prev.activeIndex + step) % items.length,
+                }));
             }
             return true;
         }
         if (event.key === "Enter") {
             if (items.length === 0) return false;
             event.preventDefault();
-            const chosen = items[slashActiveIndexRef.current] ?? items[0];
+            const chosen = items[currentSlash.activeIndex] ?? items[0];
             if (chosen) executeSlashItem(chosen);
             return true;
         }
@@ -2203,9 +2198,6 @@ export function DocumentEditor({
         }
         return false;
     };
-
-    const handleEditorKeyDownRef = useRef(handleEditorKeyDown);
-    handleEditorKeyDownRef.current = handleEditorKeyDown;
 
     const handleInsertPageBreak = () => {
         if (richMode && editorHandleRef.current) {
@@ -2224,6 +2216,7 @@ export function DocumentEditor({
         const file = e.target.files?.[0];
         e.target.value = "";
         if (!file || isUploading) return;
+        const epoch = assetEpoch.current;
         try {
             setIsUploading(true);
             setUploadError(null);
@@ -2243,6 +2236,7 @@ export function DocumentEditor({
                     session.getSnapshot().body.length;
                 const end = ta?.selectionEnd ?? start;
                 const assetId = await handleUpload(file);
+                if (epoch !== assetEpoch.current || sourceTextareaRef.current !== ta) return;
                 spliceSource(
                     start,
                     end,
@@ -2250,6 +2244,7 @@ export function DocumentEditor({
                 );
             }
         } catch (err) {
+            if (epoch !== assetEpoch.current) return;
             setUploadError(
                 err instanceof Error ? err.message : "图片上传失败",
             );
@@ -2259,12 +2254,20 @@ export function DocumentEditor({
     };
 
     const handleUploadAttachmentFiles = async (files: File[]) => {
-        const canWrite = captureDocumentWrite(userId, documentId);
-        if (files.length === 0 || !canWrite()) return;
+        if (files.length === 0) return;
+        if (!documentId) {
+            setUploadError("请先输入文档内容再上传附件");
+            return;
+        }
+        const scope = captureAttachmentScope(documentId);
+        if (!scope.canWrite()) return;
+        const reportError = (message: string) => {
+            if (scope.canAccess()) setUploadError(message);
+        };
         setUploadError(null);
         for (const file of files) {
-            if (!canWrite()) return;
-            if (richMode && editorHandleRef.current) {
+            if (!scope.canWrite()) return;
+            if (scope.sameEditor() && richMode && editorHandleRef.current) {
                 await uploadAndInsertDocumentAttachment(
                     editorHandleRef.current.view,
                     file,
@@ -2272,12 +2275,15 @@ export function DocumentEditor({
                     {
                         documentId,
                         onUploadAttachment: handleUploadAttachment,
-                        onError: handleUploadError,
+                        onError: reportError,
                     },
                 );
             } else {
                 try {
                     const asset = await handleUploadAttachment(file);
+                    if (!scope.canWrite()) return;
+                    // The rest of the batch belongs in the panel, not the new body.
+                    if (!scope.sameEditor()) continue;
                     const ta = sourceTextareaRef.current;
                     const start = ta?.selectionStart ??
                         session.getSnapshot().body.length;
@@ -2288,9 +2294,7 @@ export function DocumentEditor({
                         `${buildAttachmentMarkdown(asset.assetId, asset.originalName)}\n`,
                     );
                 } catch (err) {
-                    setUploadError(
-                        err instanceof Error ? err.message : "附件上传失败",
-                    );
+                    reportError(err instanceof Error ? err.message : "附件上传失败");
                 }
             }
         }
@@ -2339,8 +2343,8 @@ export function DocumentEditor({
         afterCardPos?: number,
     ) => {
         const targetDocId = documentId;
-        const canWrite = captureDocumentWrite(userId, documentId);
-        if (!targetDocId || extractingAssetId || !canWrite()) return;
+        const scope = captureAttachmentScope(targetDocId);
+        if (!targetDocId || extractingAssetId || !scope.canWrite()) return;
         setExtractingAssetId(asset.assetId);
         setUploadError(null);
         try {
@@ -2349,17 +2353,23 @@ export function DocumentEditor({
             );
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const bytes = new Uint8Array(await res.arrayBuffer());
+            if (!scope.canAccess()) return;
             const { parseDocumentBytesToMarkdown } = await import(
                 "../../lib/document-parser.ts"
             );
             const extracted = (
                 await parseDocumentBytesToMarkdown(bytes, asset.originalName)
             ).trim();
-            if (!canWrite() || session.getSnapshot().document?.id !== targetDocId) return;
+            if (!scope.canAccess()) return;
             if (!extracted) {
                 setUploadError("未能从该附件中提取出有效正文内容");
                 return;
             }
+            if (!scope.sameEditor()) {
+                setUploadError("文档已更新，请重新提取正文");
+                return;
+            }
+            if (!scope.canWrite()) return;
             if (richMode && editorHandleRef.current) {
                 const handle = editorHandleRef.current;
                 if (typeof afterCardPos === "number") {
@@ -2389,11 +2399,12 @@ export function DocumentEditor({
                 });
             }
         } catch (err) {
+            if (!scope.canAccess()) return;
             setUploadError(
                 err instanceof Error ? err.message : "提取正文失败",
             );
         } finally {
-            setExtractingAssetId(null);
+            if (scope.canAccess()) setExtractingAssetId(null);
         }
     };
 
@@ -4028,12 +4039,16 @@ export function DocumentEditor({
                 createPortal(attachmentsView, attachmentsDrawerMount)}
 
             <DocumentPaperSettingsDialog
+                session={session}
                 documentId={documentId}
                 settings={paperSettings}
                 open={paperOpen}
                 onOpenChange={setPaperOpen}
                 onSaved={(saved) => {
+                    paperLoadSeqRef.current++;
+                    loadedPaperDocIdRef.current = documentId;
                     setPaperSettings(saved);
+                    setPaperError(null);
                     setPaperPreview(null);
                 }}
                 onPreview={setPaperPreview}
@@ -4273,10 +4288,12 @@ export function DocumentEditor({
                 !readOnly && slashState && (
                 <EditorSlashMenu
                     items={filterSlashMenuItems(slashState.match.query)}
-                    activeIndex={slashActiveIndex}
+                    activeIndex={slashState.activeIndex}
                     position={slashState.position}
                     portalContainer={overlayHost}
-                    onHoverIndex={setSlashActiveIndex}
+                    onHoverIndex={(activeIndex) => setSlashState((prev) =>
+                        !prev || prev.activeIndex === activeIndex ? prev : { ...prev, activeIndex }
+                    )}
                     onSelect={executeSlashItem}
                 />
             )}

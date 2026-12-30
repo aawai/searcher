@@ -8,6 +8,7 @@ import {
     documentDisplayTitle,
     documentSnippet,
     extractPrimaryCommand,
+    parseDocumentMarkdown,
 } from "../features/documents/markdown.ts";
 import type { DatabaseStore, SearchDatabase } from "./database.ts";
 import { documentLinks, documents, documentTags } from "./schema.ts";
@@ -43,16 +44,17 @@ export function computeDocumentMaterializedMetadata(
     title: string | null,
     body: string,
 ): DocumentMaterializedMetadata {
+    const parsed = parseDocumentMarkdown(body);
     const tasks = body.includes("[")
-        ? analyzeDocumentTasks(body)
+        ? analyzeDocumentTasks(parsed)
         : { open: 0, total: 0 };
-    const cmd = extractPrimaryCommand(body);
+    const cmd = extractPrimaryCommand(parsed);
     const { tags, links } = body.includes("#") || body.includes("[[")
-        ? extractDocumentMetadata(body)
+        ? extractDocumentMetadata(parsed)
         : { tags: [], links: [] };
     // Both columns identify a binding: a literal [[id:...]] can never
     // produce the same pair through title normalization.
-    const uniqueLinks: DocumentLinkRowInput[] = documentLinkIds(body).map(
+    const uniqueLinks: DocumentLinkRowInput[] = documentLinkIds(parsed).map(
         (id) => ({ targetNorm: `id:${id}`, rawTarget: id }),
     );
     const seenLinkKeys = new Set<string>();
@@ -66,8 +68,8 @@ export function computeDocumentMaterializedMetadata(
         uniqueLinks.push({ targetNorm, rawTarget });
     }
     return {
-        displayTitle: documentDisplayTitle(title, body),
-        snippet: documentSnippet(body),
+        displayTitle: documentDisplayTitle(title, parsed),
+        snippet: documentSnippet(parsed),
         openTaskCount: tasks.open,
         totalTaskCount: tasks.total,
         primaryCommand: cmd?.command ?? null,

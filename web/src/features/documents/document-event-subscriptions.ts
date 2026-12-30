@@ -7,7 +7,10 @@ export interface DocumentEventSource {
     addEventListener(type: string, listener: EventListener): void;
     close(): void;
 }
-export type DocumentUpdatedNotification = DocumentUpdatedEvent;
+export type DocumentUpdatedNotification = DocumentUpdatedEvent & {
+    /** Local DELETE receipt only; ordinary saves and SSE echoes do not change visibility. */
+    permanentlyUnlocked?: true;
+};
 export type DocumentLockChangedNotification = DocumentLockUpdatedEvent;
 interface LockParticipant {
     prepare(): Promise<() => number>;
@@ -233,7 +236,7 @@ export function createDocumentEventSubscriptions(
         publishUnlock({ id, version, updatedAt }) {
             if (disposed) return;
             for (const editor of editors.get(id) ?? []) editor.unlocked(version);
-            publish({ documentId: id, version, updatedAt });
+            publish({ documentId: id, version, updatedAt, permanentlyUnlocked: true });
         },
         publishRestriction({ id, version, updatedAt }) {
             if (!disposed) publish({ documentId: id, version, updatedAt, restricted: true });

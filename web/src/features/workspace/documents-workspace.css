@@ -1,5 +1,12 @@
 @import "../../components/searcher/highlighted-code.css";
 /* Documents Workspace: layout, drawer, notebook tree & summary rows */
+/* Keep page spacing inside the scrollport in short editor windows. */
+.documents-editor-pane > .page-shell:has(> .route-error-fallback) {
+    overflow: auto;
+    margin-block: 0;
+    padding-block: var(--space-page-block) calc(var(--space-10) + env(safe-area-inset-bottom, 0px));
+}
+
 .documents-layout {
     &[data-drawer] > .documents-editor-pane {
         background: var(--surface-l3);
@@ -140,7 +147,7 @@
         outline-offset: calc(-1 * var(--space-half));
     }
 }
-:is(.window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden]), .documents-sidebar-drawer) {
+:is(.window-frame[data-window-id="notes"] > :where(.window-frame__content):not([data-window-fullscreen]) .documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden]), .documents-sidebar-drawer) {
     & .documents-fixed-entries {
         --indicator-bg: var(--window-sidebar-active-bg);
         --indicator-shadow: var(--window-sidebar-active-shadow);
@@ -189,7 +196,7 @@
     }
 }
 @media (forced-colors: none) {
-    :root:not([data-contrast="more"]) :is(.window-frame[data-window-id="notes"]:not(:has([data-window-fullscreen])) .documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden]), .documents-sidebar-drawer) .documents-fixed-entries[data-indicator-ready="true"] > [data-slot="button"].documents-entry[aria-pressed="true"] {
+    :root:not([data-contrast="more"]) :is(.window-frame[data-window-id="notes"] > :where(.window-frame__content):not([data-window-fullscreen]) .documents-layout:not([data-drawer]) > .documents-sidebar:not([hidden]), .documents-sidebar-drawer) .documents-fixed-entries[data-indicator-ready="true"] > [data-slot="button"].documents-entry[aria-pressed="true"] {
         background: transparent;
         box-shadow: none;
     }
@@ -742,6 +749,10 @@
         color: var(--accent);
         font-weight: var(--font-title-weight);
     }
+}
+/* Typing in quick-add must not relayout every row in the adjacent list. */
+[data-documents-overview="tasks"] > .documents-overview__scroll {
+    contain: layout;
 }
 .documents-tasks-quick-add {
     border-bottom: var(--space-hairline) solid var(--border-subtle);

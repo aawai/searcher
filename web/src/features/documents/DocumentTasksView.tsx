@@ -1,5 +1,6 @@
 import {
     type FormEvent,
+    memo,
     type ReactNode,
     useCallback,
     useEffect,
@@ -15,6 +16,7 @@ import type {
     QuickAddTaskResultDto,
 } from "@shared/documents.ts";
 import { api, json } from "../../lib/api.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import {
     captureDocumentWrite,
     READ_ONLY_MESSAGE,
@@ -23,8 +25,9 @@ import {
 import {
     listTasks,
     removeTaskAt,
-    setTaskChecked,
+    replayTaskToggles,
     taskRowText,
+    type TaskToggle,
 } from "../home-layouts/note-tasks.ts";
 import {
     EmptyState,
@@ -54,19 +57,159 @@ export interface DocumentTasksViewProps {
     onDocumentUpdated?: (document: DocumentDto) => void;
 }
 
-interface TaskGroupRow {
-    index: number;
-    text: string;
-    checked: boolean;
-}
-
 interface TaskDocumentGroup {
     doc: DocumentDto;
-    openCount: number;
-    totalCount: number;
-    completedCount: number;
-    tasks: TaskGroupRow[];
+    tasks: TaskToggle[];
+    openTasks: TaskToggle[];
 }
+
+function taskGroup(
+    doc: DocumentDto,
+    previous?: TaskDocumentGroup,
+): TaskDocumentGroup {
+    if (previous?.doc.body === doc.body) {
+        // Keep rows stable on a refresh; write handlers use the confirmed DTO.
+        const old = previous.doc;
+        if (old.version === doc.version && old.kind === doc.kind &&
+            old.displayTitle === doc.displayTitle && old.isLocked === doc.isLocked) {
+            return previous;
+        }
+        return { ...previous, doc };
+    }
+    const tasks = listTasks(doc.body);
+    return { doc, tasks, openTasks: tasks.filter((task) => !task.checked) };
+}
+
+function replaceGroup(
+    groups: TaskDocumentGroup[] | null,
+    doc: DocumentDto,
+    insert = false,
+) {
+    if (!groups) return groups;
+    const index = groups.findIndex((group) => group.doc.id === doc.id);
+    if (index >= 0) return groups.with(index, taskGroup(doc, groups[index]));
+    if (doc.kind === "inbox") return [taskGroup(doc), ...groups];
+    return insert ? [...groups, taskGroup(doc)] : groups;
+}
+
+interface TaskActions {
+    open: (id: string) => void;
+    toggle: (doc: DocumentDto, task: TaskToggle, checked: boolean) => void;
+    remove: (doc: DocumentDto, task: TaskToggle) => void;
+}
+
+const TaskRow = memo(function TaskRow({ doc, task, disabled, actions }: {
+    doc: DocumentDto;
+    task: TaskToggle;
+    disabled: boolean;
+    actions: { readonly current: TaskActions };
+}) {
+    return (
+        <li
+            className="documents-tasks-row flex min-w-0 items-start gap-[var(--space-2-5)] py-[var(--space-2)]"
+            data-checked={task.checked
+                ? "true"
+                : undefined}
+        >
+            <span className="inline-flex shrink-0 items-center justify-center min-h-[var(--font-body-line-height)]">
+                <Checkbox
+                    checked={task.checked}
+                    disabled={disabled}
+                    aria-label={task.text}
+                    onCheckedChange={(next) => actions.current.toggle(doc, task, next)}
+                />
+            </span>
+            <span className="documents-tasks-label relative min-w-0 flex-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--foreground)] [overflow-wrap:anywhere]">
+                <span className="documents-tasks-text">
+                    {task.text}
+                </span>
+            </span>
+            <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="documents-tasks-delete ms-auto flex-none"
+                data-tasks-action="delete-task"
+                aria-label={`删除待办：${task.text}`}
+                disabled={disabled}
+                onClick={() => actions.current.remove(doc, task)}
+            >
+                <ChromeIcon
+                    name="trash"
+                    fallback={Trash2}
+                    className="icon-sm"
+                    aria-hidden="true"
+                />
+            </Button>
+        </li>
+    );
+});
+
+const TaskGroups = memo(function TaskGroups({
+    groups, showAll, togglingKeys, deletingDocIds, actions,
+}: {
+    groups: TaskDocumentGroup[];
+    showAll: boolean;
+    togglingKeys: ReadonlySet<string>;
+    deletingDocIds: ReadonlySet<string>;
+    actions: { readonly current: TaskActions };
+}) {
+    return (
+        <div className="documents-tasks-groups flex flex-col gap-[var(--space-5)]">
+            {groups.map((group, groupIndex) => {
+                const isInbox = group.doc.kind === "inbox";
+                const divided = !isInbox && groupIndex > 0 &&
+                    groups[groupIndex - 1].doc.kind === "inbox";
+                return (
+                    <section
+                        key={group.doc.id}
+                        className={`documents-tasks-group flex min-w-0 flex-col${
+                            divided
+                                ? " documents-tasks-group--divided"
+                                : ""
+                        }`}
+                        data-task-group-id={group.doc.id}
+                        data-task-group-kind={isInbox
+                            ? "inbox"
+                            : "doc"}
+                    >
+                        {!isInbox && (
+                            <div className="documents-tasks-group__head flex items-center gap-[var(--space-2)] pb-[var(--space-1-5)]">
+                                <button
+                                    type="button"
+                                    className="documents-tasks-group__title min-w-0 truncate border-0 bg-transparent p-0 text-start text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)] cursor-pointer hover:text-[var(--foreground)]"
+                                    onClick={() =>
+                                        actions.current.open(group.doc.id)}
+                                    aria-label={`打开文档：${group.doc.displayTitle}`}
+                                >
+                                    {group.doc.displayTitle}
+                                </button>
+                                <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums opacity-75">
+                                    {group.openTasks.length}
+                                </span>
+                            </div>
+                        )}
+                        <ul className="m-0 flex list-none flex-col p-0">
+                            {(showAll ? group.tasks : group.openTasks).map((task) => {
+                                const key = `${group.doc.id}:${task.index}`;
+                                const busy = togglingKeys.has(key);
+                                return (
+                                    <TaskRow
+                                        key={key}
+                                        task={task}
+                                        doc={group.doc}
+                                        actions={actions}
+                                        disabled={busy || deletingDocIds.has(group.doc.id)}
+                                    />
+                                );
+                            })}
+                        </ul>
+                    </section>
+                );
+            })}
+        </div>
+    );
+});
 
 const getErrorMessage = (cause: unknown, fallback: string) =>
     cause instanceof Error && cause.message.trim() ? cause.message : fallback;
@@ -80,14 +223,15 @@ export default function DocumentTasksView({
     onChanged,
     onDocumentUpdated,
 }: DocumentTasksViewProps) {
-    const [overview, setOverview] = useState<DocumentTasksOverviewDto | null>(
-        null,
-    );
-    const [loading, setLoading] = useState(true);
+    const [overview, setOverview] = useState<TaskDocumentGroup[] | null>(null);
+    const inbox = overview?.[0]?.doc.kind === "inbox" ? overview[0].doc : null;
     const [error, setError] = useState<string | null>(null);
+    const loading = !overview && !error;
     const [actionError, setActionError] = useState<string | null>(null);
     const [filter, setFilter] = useState<"open" | "all">("open");
-    const [draftText, setDraftText] = useState("");
+    // Let the input own the draft (including IME composition). The surrounding
+    // view only needs to render when the submit button changes visibility.
+    const [hasDraft, setHasDraft] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [sweepKey, setSweepKey] = useState(0);
     const [pendingClear, setPendingClear] = useState(false);
@@ -106,7 +250,7 @@ export default function DocumentTasksView({
     const inputRef = useRef<HTMLInputElement>(null);
     const mountedRef = useRef(true);
     const confirmedDocsRef = useRef<Map<string, DocumentDto>>(new Map());
-    const pendingTogglesRef = useRef<Map<string, Map<number, boolean>>>(
+    const pendingTogglesRef = useRef<Map<string, Map<number, TaskToggle>>>(
         new Map(),
     );
     const toggleQueueRef = useRef<Map<string, Promise<void>>>(new Map());
@@ -133,12 +277,10 @@ export default function DocumentTasksView({
     const applyPendingToDoc = useCallback((doc: DocumentDto): DocumentDto => {
         const pending = pendingTogglesRef.current.get(doc.id);
         if (!pending || pending.size === 0) return doc;
-        let nextBody = doc.body;
-        for (const [taskIndex, checked] of pending.entries()) {
-            const patched = setTaskChecked(nextBody, taskIndex, checked);
-            if (patched !== null) nextBody = patched;
-        }
-        return nextBody === doc.body ? doc : { ...doc, body: nextBody };
+        const nextBody = replayTaskToggles(doc.body, pending.values(), "skip");
+        return nextBody === null || nextBody === doc.body
+            ? doc
+            : { ...doc, body: nextBody };
     }, []);
 
     const refresh = useCallback(() => {
@@ -149,12 +291,10 @@ export default function DocumentTasksView({
         eventSubscriptions,
         refresh,
     ]);
-    useEffect(() => refresh(), [revision, refresh]);
 
     useEffect(() => {
         const controller = new AbortController();
         setError(null);
-        if (!overview) setLoading(true);
         api<DocumentTasksOverviewDto>("/api/documents/tasks/overview", {
             signal: controller.signal,
         })
@@ -169,14 +309,24 @@ export default function DocumentTasksView({
                     confirmedDocsRef.current.set(doc.id, canonical);
                     return applyPendingToDoc(canonical);
                 };
-                const inbox = data.inbox ? reconcile(data.inbox) : null;
-                const items = (data.items ?? [])
-                    .filter((item) =>
-                        item.kind !== "inbox" && item.id !== data.inbox?.id
-                    )
-                    .map(reconcile);
-                setOverview({ inbox, items });
-                setLoading(false);
+                const seen = new Set<string>();
+                const docs: DocumentDto[] = [];
+                if (data.inbox) {
+                    seen.add(data.inbox.id);
+                    docs.push(reconcile(data.inbox));
+                }
+                for (const doc of data.items) {
+                    if (doc.kind === "inbox" || seen.has(doc.id)) continue;
+                    seen.add(doc.id);
+                    docs.push(reconcile(doc));
+                }
+                setOverview((previous) => {
+                    const byId = new Map<string, TaskDocumentGroup>();
+                    if (previous) {
+                        for (const group of previous) byId.set(group.doc.id, group);
+                    }
+                    return docs.map((doc) => taskGroup(doc, byId.get(doc.id)));
+                });
             })
             .catch((cause: unknown) => {
                 if (
@@ -185,10 +335,9 @@ export default function DocumentTasksView({
                         cause.name === "AbortError")
                 ) return;
                 setError(getErrorMessage(cause, "加载待办失败"));
-                setLoading(false);
             });
         return () => controller.abort();
-    }, [reloadTick, applyPendingToDoc]);
+    }, [revision, reloadTick, applyPendingToDoc]);
 
     const applyDocumentUpdate = useCallback((updated: DocumentDto) => {
         const existing = confirmedDocsRef.current.get(updated.id);
@@ -197,94 +346,37 @@ export default function DocumentTasksView({
             : existing;
         confirmedDocsRef.current.set(updated.id, canonical);
         const displayDoc = applyPendingToDoc(canonical);
-        setOverview((cur) => {
-            if (!cur) return cur;
-            const isInbox = canonical.kind === "inbox" ||
-                cur.inbox?.id === canonical.id;
-            if (isInbox) {
-                return {
-                    ...cur,
-                    inbox: displayDoc,
-                    items: cur.items.filter((item) => item.id !== canonical.id),
-                };
-            }
-            const exists = cur.items.some((item) => item.id === canonical.id);
-            const nextItems = exists
-                ? cur.items.map((item) =>
-                    item.id === canonical.id ? displayDoc : item
-                )
-                : [...cur.items, displayDoc];
-            return { ...cur, items: nextItems };
-        });
+        setOverview((current) => replaceGroup(current, displayDoc, true));
         onDocumentUpdated?.(canonical);
         onChanged?.();
     }, [applyPendingToDoc, onDocumentUpdated, onChanged]);
 
-    const groups = useMemo<TaskDocumentGroup[]>(() => {
-        if (!overview) return [];
-        const docs: DocumentDto[] = [];
-        const seen = new Set<string>();
-        if (overview.inbox) {
-            docs.push(overview.inbox);
-            seen.add(overview.inbox.id);
-        }
-        for (const item of overview.items) {
-            if (seen.has(item.id)) continue;
-            seen.add(item.id);
-            docs.push(item);
-        }
-        return docs
-            .map((doc) => {
-                const all = listTasks(doc.body);
-                const openCount = all.filter((task) => !task.checked).length;
-                const completedCount = all.length - openCount;
-                const tasks = filter === "open"
-                    ? all.filter((task) => !task.checked)
-                    : all;
-                return {
-                    doc,
-                    openCount,
-                    totalCount: all.length,
-                    completedCount,
-                    tasks,
-                };
-            })
-            .filter((group) => group.tasks.length > 0);
-    }, [overview, filter]);
-
-    const totals = useMemo(() => {
-        if (!overview) return { open: 0, total: 0, inboxCompleted: 0 };
-        const docs: DocumentDto[] = [];
-        const seen = new Set<string>();
-        if (overview.inbox) {
-            docs.push(overview.inbox);
-            seen.add(overview.inbox.id);
-        }
-        for (const item of overview.items) {
-            if (seen.has(item.id)) continue;
-            seen.add(item.id);
-            docs.push(item);
-        }
+    const { groups, totals } = useMemo(() => {
         let open = 0;
         let total = 0;
-        for (const doc of docs) {
-            const all = listTasks(doc.body);
-            total += all.length;
-            open += all.filter((task) => !task.checked).length;
+        let inboxCompleted = 0;
+        const groups: TaskDocumentGroup[] = [];
+        for (const group of overview ?? []) {
+            total += group.tasks.length;
+            open += group.openTasks.length;
+            if (group.doc.kind === "inbox") {
+                inboxCompleted = group.tasks.length - group.openTasks.length;
+            }
+            if (filter === "all" ? group.tasks.length : group.openTasks.length) {
+                groups.push(group);
+            }
         }
-        const inboxCompleted = overview.inbox
-            ? listTasks(overview.inbox.body).filter((task) => task.checked)
-                .length
-            : 0;
-        return { open, total, inboxCompleted };
-    }, [overview]);
+        return { groups, totals: { open, total, inboxCompleted } };
+    }, [overview, filter]);
 
     const handleQuickAdd = async (event: FormEvent) => {
         event.preventDefault();
-        const text = draftText.trim();
-        if (!text || submitting) return;
-        if (!overview) return;
-        const inboxId = overview.inbox?.id ?? "__inbox__";
+        const input = inputRef.current;
+        if (!input || submitting || !overview) return;
+        const draft = input.value;
+        const text = draft.trim();
+        if (!text) return;
+        const inboxId = inbox?.id ?? "__inbox__";
         setSubmitting(true);
         setActionError(null);
         try {
@@ -294,7 +386,10 @@ export default function DocumentTasksView({
                     json("POST", { text }),
                 ),
             );
-            setDraftText((value) => (value === draftText ? "" : value));
+            if (input.value === draft) {
+                input.value = "";
+                setHasDraft(false);
+            }
             setSweepKey((value) => value + 1);
             clearUndoForDoc(result.document.id);
             applyDocumentUpdate(result.document);
@@ -308,7 +403,7 @@ export default function DocumentTasksView({
 
     const handleToggleTask = (
         doc: DocumentDto,
-        task: TaskGroupRow,
+        task: TaskToggle,
         checked: boolean,
     ) => {
         const canWrite = captureDocumentWrite(userId, doc.id);
@@ -324,42 +419,30 @@ export default function DocumentTasksView({
             docPending = new Map();
             pendingTogglesRef.current.set(doc.id, docPending);
         }
-        docPending.set(task.index, checked);
+        const toggle = { ...task, checked };
+        docPending.set(task.index, toggle);
         const optimisticDoc = applyPendingToDoc(
             confirmedDocsRef.current.get(doc.id)!,
         );
 
         setActionError(null);
         setTogglingKeys((cur) => new Set(cur).add(key));
-        setOverview((cur) => {
-            if (!cur) return cur;
-            if (cur.inbox?.id === doc.id || optimisticDoc.kind === "inbox") {
-                return { ...cur, inbox: optimisticDoc };
-            }
-            return {
-                ...cur,
-                items: cur.items.map((item) =>
-                    item.id === doc.id ? optimisticDoc : item
-                ),
-            };
-        });
+        setOverview((current) => replaceGroup(current, optimisticDoc));
 
         const prev = toggleQueueRef.current.get(doc.id) ?? Promise.resolve();
         const run = async () => {
             try {
                 const pendingNow = pendingTogglesRef.current.get(doc.id);
-                if (pendingNow?.get(task.index) !== checked) return;
+                if (pendingNow?.get(task.index) !== toggle) return;
                 const latest = confirmedDocsRef.current.get(doc.id) ?? doc;
-                const nextBody = setTaskChecked(
-                    latest.body,
-                    task.index,
-                    checked,
-                );
+                const nextBody = replayTaskToggles(latest.body, [toggle]);
                 if (nextBody === null) {
+                    // A refresh can invalidate one row without invalidating later clicks.
                     pendingNow.delete(task.index);
-                    if (pendingNow.size === 0) {
-                        pendingTogglesRef.current.delete(doc.id);
-                    }
+                    if (!pendingNow.size) pendingTogglesRef.current.delete(doc.id);
+                    const display = applyPendingToDoc(latest);
+                    setOverview((current) => replaceGroup(current, display));
+                    setActionError("待办列表已更新，请重试");
                     return;
                 }
                 if (!canWrite()) throw new Error(READ_ONLY_MESSAGE);
@@ -373,7 +456,7 @@ export default function DocumentTasksView({
                     ),
                 );
                 const afterPending = pendingTogglesRef.current.get(doc.id);
-                if (afterPending?.get(task.index) === checked) {
+                if (afterPending?.get(task.index) === toggle) {
                     afterPending.delete(task.index);
                     if (afterPending.size === 0) {
                         pendingTogglesRef.current.delete(doc.id);
@@ -384,18 +467,7 @@ export default function DocumentTasksView({
                 // Drop queued mutations for this doc, revert to last confirmed state, and re-sync.
                 pendingTogglesRef.current.delete(doc.id);
                 const fallback = confirmedDocsRef.current.get(doc.id) ?? doc;
-                setOverview((cur) => {
-                    if (!cur) return cur;
-                    if (cur.inbox?.id === doc.id || fallback.kind === "inbox") {
-                        return { ...cur, inbox: fallback };
-                    }
-                    return {
-                        ...cur,
-                        items: cur.items.map((item) =>
-                            item.id === doc.id ? fallback : item
-                        ),
-                    };
-                });
+                setOverview((current) => replaceGroup(current, fallback));
                 setActionError(getErrorMessage(cause, "更新待办失败"));
                 refresh();
             } finally {
@@ -415,7 +487,7 @@ export default function DocumentTasksView({
         });
     };
 
-    const handleDeleteTask = (doc: DocumentDto, task: TaskGroupRow) => {
+    const handleDeleteTask = (doc: DocumentDto, task: TaskToggle) => {
         const canWrite = captureDocumentWrite(userId, doc.id);
         if (!canWrite()) return setActionError(READ_ONLY_MESSAGE);
         const key = `${doc.id}:${task.index}`;
@@ -433,35 +505,13 @@ export default function DocumentTasksView({
         clearUndoForDoc(doc.id);
         setActionError(null);
         setDeletingDocIds((cur) => new Set(cur).add(doc.id));
-        setOverview((cur) => {
-            if (!cur) return cur;
-            if (cur.inbox?.id === doc.id || optimisticDoc.kind === "inbox") {
-                return { ...cur, inbox: optimisticDoc };
-            }
-            return {
-                ...cur,
-                items: cur.items.map((item) =>
-                    item.id === doc.id ? optimisticDoc : item
-                ),
-            };
-        });
+        setOverview((current) => replaceGroup(current, optimisticDoc));
 
         const prev = toggleQueueRef.current.get(doc.id) ?? Promise.resolve();
         const run = async () => {
             const revertOptimistic = (latest: DocumentDto) => {
                 const fallback = applyPendingToDoc(latest);
-                setOverview((cur) => {
-                    if (!cur) return cur;
-                    if (cur.inbox?.id === doc.id || fallback.kind === "inbox") {
-                        return { ...cur, inbox: fallback };
-                    }
-                    return {
-                        ...cur,
-                        items: cur.items.map((item) =>
-                            item.id === doc.id ? fallback : item
-                        ),
-                    };
-                });
+                setOverview((current) => replaceGroup(current, fallback));
             };
             try {
                 const latest = confirmedDocsRef.current.get(doc.id) ?? doc;
@@ -528,6 +578,8 @@ export default function DocumentTasksView({
         if (!canWrite()) return setActionError(READ_ONLY_MESSAGE);
         setUndoDelete(null);
         setActionError(null);
+        // Restoring a deleted task shifts row indices just like deleting it.
+        setDeletingDocIds((cur) => new Set(cur).add(target.docId));
 
         const prev = toggleQueueRef.current.get(target.docId) ??
             Promise.resolve();
@@ -547,11 +599,16 @@ export default function DocumentTasksView({
                             }),
                         ),
                 );
-                pendingTogglesRef.current.delete(target.docId);
                 applyDocumentUpdate(updated);
             } catch (cause) {
                 setActionError(getErrorMessage(cause, "撤销删除失败"));
                 refresh();
+            } finally {
+                setDeletingDocIds((cur) => {
+                    const next = new Set(cur);
+                    next.delete(target.docId);
+                    return next;
+                });
             }
         };
         const nextPromise = prev.catch(() => {}).then(run);
@@ -564,7 +621,6 @@ export default function DocumentTasksView({
     };
 
     const handleClearCompleted = async () => {
-        const inbox = overview?.inbox;
         if (!inbox || pendingClear) return;
         clearUndoForDoc(inbox.id);
         setPendingClear(true);
@@ -584,6 +640,12 @@ export default function DocumentTasksView({
             setPendingClear(false);
         }
     };
+
+    const actions = useCommittedRef<TaskActions>({
+        open: onOpenDocument,
+        toggle: handleToggleTask,
+        remove: handleDeleteTask,
+    });
 
     return (
         <section
@@ -665,15 +727,17 @@ export default function DocumentTasksView({
                     ref={inputRef}
                     type="text"
                     className="documents-tasks-quick-add__input min-w-0 flex-1 border-0 bg-transparent py-[var(--space-1-5)] text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--foreground)] placeholder:text-[var(--muted)] focus:outline-none"
-                    value={draftText}
-                    onChange={(event) => setDraftText(event.target.value)}
+                    onChange={(event) => {
+                        const filled = event.currentTarget.value.trim().length > 0;
+                        if (filled !== hasDraft) setHasDraft(filled);
+                    }}
                     placeholder="添加待办…"
                     aria-label="添加待办"
                     enterKeyHint="done"
                     disabled={submitting}
                     maxLength={500}
                 />
-                {draftText.trim().length > 0 && (
+                {hasDraft && (
                     <Button
                         type="submit"
                         variant="ghost"
@@ -744,116 +808,13 @@ export default function DocumentTasksView({
                     />
                 )}
                 {!error && groups.length > 0 && (
-                    <div className="documents-tasks-groups flex flex-col gap-[var(--space-5)]">
-                        {groups.map((group, groupIndex) => {
-                            const isInbox = group.doc.kind === "inbox";
-                            const divided = !isInbox && groupIndex > 0 &&
-                                groups[groupIndex - 1].doc.kind === "inbox";
-                            return (
-                                <section
-                                    key={group.doc.id}
-                                    className={`documents-tasks-group flex min-w-0 flex-col${
-                                        divided
-                                            ? " documents-tasks-group--divided"
-                                            : ""
-                                    }`}
-                                    data-task-group-id={group.doc.id}
-                                    data-task-group-kind={isInbox
-                                        ? "inbox"
-                                        : "doc"}
-                                >
-                                    {!isInbox && (
-                                        <div className="documents-tasks-group__head flex items-center gap-[var(--space-2)] pb-[var(--space-1-5)]">
-                                            <button
-                                                type="button"
-                                                className="documents-tasks-group__title min-w-0 truncate border-0 bg-transparent p-0 text-start text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)] cursor-pointer hover:text-[var(--foreground)]"
-                                                onClick={() =>
-                                                    onOpenDocument(
-                                                        group.doc.id,
-                                                    )}
-                                                aria-label={`打开文档：${group.doc.displayTitle}`}
-                                            >
-                                                {group.doc.displayTitle}
-                                            </button>
-                                            <span className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums opacity-75">
-                                                {group.openCount}
-                                            </span>
-                                        </div>
-                                    )}
-                                    <ul className="m-0 flex list-none flex-col p-0">
-                                        {group.tasks.map((task) => {
-                                            const key = `${group.doc.id}:${task.index}`;
-                                            const busy = togglingKeys.has(key);
-                                            return (
-                                                <li
-                                                    key={key}
-                                                    className="documents-tasks-row flex min-w-0 items-start gap-[var(--space-2-5)] py-[var(--space-2)]"
-                                                    data-checked={task.checked
-                                                        ? "true"
-                                                        : undefined}
-                                                >
-                                                    <span className="inline-flex shrink-0 items-center justify-center min-h-[var(--font-body-line-height)]">
-                                                        <Checkbox
-                                                            checked={task
-                                                                .checked}
-                                                            disabled={busy ||
-                                                                deletingDocIds
-                                                                    .has(
-                                                                        group
-                                                                            .doc
-                                                                            .id,
-                                                                    )}
-                                                            aria-label={task
-                                                                .text}
-                                                            onCheckedChange={(
-                                                                next,
-                                                            ) =>
-                                                                void handleToggleTask(
-                                                                    group.doc,
-                                                                    task,
-                                                                    Boolean(
-                                                                        next,
-                                                                    ),
-                                                                )}
-                                                        />
-                                                    </span>
-                                                    <span className="documents-tasks-label relative min-w-0 flex-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] text-[var(--foreground)] [overflow-wrap:anywhere]">
-                                                        <span className="documents-tasks-text">
-                                                            {task.text}
-                                                        </span>
-                                                    </span>
-                                                    <Button
-                                                        type="button"
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        className="documents-tasks-delete ms-auto flex-none"
-                                                        data-tasks-action="delete-task"
-                                                        aria-label={`删除待办：${task.text}`}
-                                                        disabled={busy ||
-                                                            deletingDocIds.has(
-                                                                group.doc.id,
-                                                            )}
-                                                        onClick={() =>
-                                                            handleDeleteTask(
-                                                                group.doc,
-                                                                task,
-                                                            )}
-                                                    >
-                                                        <ChromeIcon
-                                                            name="trash"
-                                                            fallback={Trash2}
-                                                            className="icon-sm"
-                                                            aria-hidden="true"
-                                                        />
-                                                    </Button>
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                </section>
-                            );
-                        })}
-                    </div>
+                    <TaskGroups
+                        groups={groups}
+                        showAll={filter === "all"}
+                        togglingKeys={togglingKeys}
+                        deletingDocIds={deletingDocIds}
+                        actions={actions}
+                    />
                 )}
             </div>
 

@@ -4,6 +4,7 @@ import {
     useCallback,
     useEffect,
     useId,
+    useLayoutEffect,
     useRef,
     useState,
 } from "react";
@@ -98,12 +99,12 @@ export function InlineRenameInput({
         // and defer blur-commit until that initial frame settles.
         if (typeof requestAnimationFrame === "function") {
             const raf = requestAnimationFrame(() => {
-                if (!mounted || settledRef.current) return;
-                if (input.ownerDocument.activeElement !== input) {
+                if (!mounted) return;
+                readyForBlurRef.current = true;
+                if (!settledRef.current && input.ownerDocument.activeElement !== input) {
                     input.focus({ preventScroll: true });
                     input.select();
                 }
-                readyForBlurRef.current = true;
             });
             return () => {
                 mounted = false;
@@ -115,6 +116,10 @@ export function InlineRenameInput({
             mounted = false;
         };
     }, []);
+
+    useLayoutEffect(() => {
+        if (!saving && error) inputRef.current?.focus({ preventScroll: true });
+    }, [saving, error]);
 
     const commit = useCallback(async () => {
         if (settledRef.current || saving) return;
@@ -144,17 +149,19 @@ export function InlineRenameInput({
         }
         setValue(currentValue);
         setError(null);
+        settledRef.current = true;
         setSaving(true);
         try {
             await onCommit(trimmed);
-            settledRef.current = true;
             restoreFocus();
         } catch (err) {
+            settledRef.current = false;
             const msg = err instanceof Error ? err.message : String(err);
             setError(msg);
             onError?.(msg);
-            setSaving(false);
-            inputRef.current?.focus({ preventScroll: true });
+        } finally {
+            // A successful commit stays locked until the parent removes the editor.
+            if (!settledRef.current) setSaving(false);
         }
     }, [
         allowEmpty,

@@ -15,6 +15,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { createPortal } from "react-dom";
 import { MEDIA_QUERIES } from "../../design-system/breakpoints.ts";
 import { useEscapeLayer } from "./escape-layer-stack.tsx";
@@ -183,8 +184,7 @@ export function WindowModalRoot({
     const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
     const open = controlledOpen ?? uncontrolledOpen;
     const isControlled = controlledOpen !== undefined;
-    const onOpenChangeRef = useRef(onOpenChange);
-    onOpenChangeRef.current = onOpenChange;
+    const onOpenChangeRef = useCommittedRef(onOpenChange);
 
     const idBase = useId();
     const titleId = `${idBase}-title`;
@@ -235,7 +235,7 @@ export function WindowModalRoot({
         if (!isControlled && !details.canceled) {
             setUncontrolledOpen(next);
         }
-    }, [isControlled]);
+    }, [isControlled, onOpenChangeRef]);
 
     const effectiveOutsidePress = role === "alertdialog"
         ? false
@@ -493,12 +493,11 @@ export function WindowModalContent({
     const ctx = useWindowModalContext();
     const starting = useContext(StartingStateContext);
     const panelRef = useRef<HTMLDivElement>(null);
-    const initialFocusRef = useRef(initialFocus);
-    initialFocusRef.current = initialFocus;
-    const finalFocusRef = useRef(finalFocus);
-    finalFocusRef.current = finalFocus;
+    const initialFocusRef = useCommittedRef(initialFocus);
+    const finalFocusRef = useCommittedRef(finalFocus);
     const previousFocusRef = useRef<HTMLElement | null>(null);
     const wasOpenRef = useRef(false);
+    const triggerRef = ctx?.triggerRef;
 
     useLayoutEffect(() => {
         if (!ctx || !ctx.mounted || !ctx.overlayHost) {
@@ -590,17 +589,20 @@ export function WindowModalContent({
                 }
             }
         }
-    }, [ctx?.open, ctx?.mounted, ctx?.role, ctx?.overlayHost]);
+    }, [
+        ctx?.open, ctx?.mounted, ctx?.role, ctx?.overlayHost, ctx?.triggerRef,
+        initialFocusRef, finalFocusRef,
+    ]);
 
     // Ensure unmount while open also restores focus if possible.
     useEffect(() => () => {
-        if (!wasOpenRef.current || !ctx) return;
+        if (!wasOpenRef.current || !triggerRef) return;
         wasOpenRef.current = false;
         const explicitFinal = resolveFocusOption(finalFocusRef.current);
         if (explicitFinal === "none") return;
         const restoreTarget = explicitFinal instanceof HTMLElement
             ? explicitFinal
-            : previousFocusRef.current ?? ctx.triggerRef.current;
+            : previousFocusRef.current ?? triggerRef.current;
         if (
             restoreTarget &&
             restoreTarget.isConnected &&
@@ -608,7 +610,7 @@ export function WindowModalContent({
         ) {
             restoreTarget.focus({ preventScroll: true });
         }
-    }, []);
+    }, [triggerRef, finalFocusRef]);
 
     if (!ctx || !ctx.mounted || !ctx.overlayHost) return null;
 

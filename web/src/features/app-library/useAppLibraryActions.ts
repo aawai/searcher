@@ -11,6 +11,7 @@ import type { ExtendedWebApp, WebAppGroup } from "./library-types.ts";
 import { buildWebAppIconUrl } from "@shared/webapp-icon-presentation.ts";
 import { errorMessage } from "../../app/state.tsx";
 import { api } from "../../lib/api.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import {
     createLibraryActions,
     type LibraryActions,
@@ -46,20 +47,21 @@ function useIconBackfill(
 ) {
     const [progress, setProgress] = useState("");
     const [busy, setBusy] = useState(false);
+    const source = useCommittedRef({ apps, status });
     const queue = useRef({
-        apps,
-        status,
         mounted: false,
         running: false,
         attempted: new Set<string>(),
         controller: null as AbortController | null,
     });
-    queue.current.apps = apps;
-    queue.current.status = status;
 
     const run = useCallback(async () => {
         const state = queue.current;
-        if (!state.mounted || state.running || state.status !== "ready") {
+        if (
+            !state.mounted ||
+            state.running ||
+            source.current.status !== "ready"
+        ) {
             return;
         }
         state.running = true;
@@ -67,8 +69,8 @@ function useIconBackfill(
         let completed = 0;
         let failed = 0;
         try {
-            while (state.mounted) {
-                const candidate = state.apps.find(
+            while (state.mounted && source.current.status === "ready") {
+                const candidate = source.current.apps.find(
                     (app) =>
                         !state.attempted.has(app.id) && needsWebsiteIcon(app),
                 );
@@ -82,7 +84,10 @@ function useIconBackfill(
                         `/api/webapps/${candidate.id}/fetch-icon`,
                         { method: "POST", signal: controller.signal },
                     );
-                    if (!state.mounted) break;
+                    if (!state.mounted || controller.signal.aborted) {
+                        state.attempted.delete(candidate.id);
+                        break;
+                    }
                     setApps((current) =>
                         current.map((app) =>
                             app.id === updated.id &&
@@ -126,7 +131,8 @@ function useIconBackfill(
                           : "",
                 );
                 if (
-                    state.apps.some(
+                    source.current.status === "ready" &&
+                    source.current.apps.some(
                         (app) =>
                             !state.attempted.has(app.id) &&
                             needsWebsiteIcon(app),
@@ -135,7 +141,7 @@ function useIconBackfill(
                     void run();
             }
         }
-    }, [setApps]);
+    }, [setApps, source]);
 
     useEffect(() => {
         const state = queue.current;
@@ -186,8 +192,7 @@ export function useAppLibraryActions({
     onFolderDeleted?: (groupId: string) => void;
 }): AppLibraryController {
     const [actionError, setActionError] = useState("");
-    const latest = useRef({ apps, groups, persist, onFolderDeleted });
-    latest.current = { apps, groups, persist, onFolderDeleted };
+    const latest = useCommittedRef({ apps, groups, persist, onFolderDeleted });
     const actions = useMemo(
         () =>
             createLibraryActions({
@@ -201,7 +206,7 @@ export function useAppLibraryActions({
                 reportError: (cause) => setActionError(errorMessage(cause)),
                 onFolderDeleted: (id) => latest.current.onFolderDeleted?.(id),
             }),
-        [setApps, setGroups],
+        [setApps, setGroups, latest],
     );
     const icons = useIconBackfill(apps, status, setApps);
     return {

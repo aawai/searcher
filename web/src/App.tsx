@@ -12,7 +12,6 @@ import {
     Link,
     Navigate,
     Outlet,
-    RouterProvider,
     useLocation,
     useNavigate,
 } from "react-router-dom";
@@ -72,12 +71,11 @@ import {
 } from "./app/navigation-guards.tsx";
 import { hasUnsyncedDocumentDrafts } from "./features/documents/local-drafts.ts";
 import { hasAccountDrafts } from "./app/session-drafts.ts";
-import { clearDocumentAssetCache } from "./features/documents/document-attachments-api.ts";
-import { clearCachedDocumentLockStatus } from "./features/documents/document-lock-api.ts";
 import type { AppOutletContext } from "./app/outlet-context.ts";
 import { useAiModelsState } from "./features/omnibox/useAiModels.ts";
 import {
     RouteErrorBoundary,
+    RouteErrorFallback,
     RouteLoadingFallback,
 } from "./app/RouteErrorBoundary.tsx";
 import { Button } from "./components/ui/button.tsx";
@@ -519,8 +517,6 @@ function Layout() {
     >(null);
     const [logoutBusy, setLogoutBusy] = useState(false);
     useEffect(() => {
-        clearDocumentAssetCache();
-        clearCachedDocumentLockStatus();
         setLogoutSession(null);
         setLogoutBusy(false);
         setError("");
@@ -913,70 +909,68 @@ function TrashRoute() {
     const { user } = useAppState();
     return user ? null : <TrashPage />;
 }
-export function App() {
-    const [router] = useState(() =>
-        createBrowserRouter([
-            {
-                path: routes.home,
-                element: (
-                    <AppState>
-                        <TooltipProvider>
-                            <DockProvider>
-                                <NavigationGuardProvider>
-                                    <Layout />
-                                </NavigationGuardProvider>
-                            </DockProvider>
-                        </TooltipProvider>
-                    </AppState>
-                ),
-                // Page links need the data router's navigation options, including
-                // viewTransition; descendant <Routes> would discard them.
-                children: [
-                    { index: true, element: <HomeRoute /> },
-                    { path: routes.designLab, element: <DesignLab /> },
-                    { path: "/design-lab/motion", element: <MotionLab /> },
-                    { path: "/design-lab/windows", element: <WindowLab /> },
-                    { path: "/design-lab/accent", element: <AccentLab /> },
-                    { path: "/design-lab/palette", element: <PaletteLab /> },
-                    {
-                        path: "/design-lab/illustrations",
-                        element: <IllustrationLab />,
-                    },
-                    { path: routes.login, element: <AuthPage kind="login" /> },
-                    {
-                        path: routes.register,
-                        element: <AuthPage kind="register" />,
-                    },
-                    {
-                        path: `${routes.settings()}/*`,
-                        element: <SettingsRoute />,
-                    },
-                    // Signed-in users see /ask and /ask/:id as the AI window; the
-                    // route only renders the guest sign-in prompt.
-                    { path: `${routes.ask}/:id?`, element: <AskRoute /> },
-                    { path: routes.account, element: <AccountRoute /> },
-                    {
-                        path: `${routes.admin()}/overview`,
-                        element: <Navigate to={routes.admin()} replace />,
-                    },
-                    {
-                        path: `${routes.admin()}/*`,
-                        element: (
-                            <AdminAuthGate>
-                                <AdminPage />
-                            </AdminAuthGate>
-                        ),
-                    },
-                    { path: routes.trash, element: <TrashRoute /> },
-                    { path: routes.share, element: <SharePage /> },
-                    {
-                        path: "/design-lab/omnibox",
-                        element: <OmniboxLab />,
-                    },
-                    { path: "*", element: <NotFoundPage /> },
-                ],
-            },
-        ]),
-    );
-    return <RouterProvider router={router} />;
+export function createAppRouter() {
+    return createBrowserRouter([
+        {
+            path: routes.home,
+            errorElement: <RouteErrorFallback />,
+            element: (
+                <AppState>
+                    <TooltipProvider>
+                        <DockProvider>
+                            <NavigationGuardProvider>
+                                <Layout />
+                            </NavigationGuardProvider>
+                        </DockProvider>
+                    </TooltipProvider>
+                </AppState>
+            ),
+            // Page links need the data router's navigation options, including
+            // viewTransition; descendant <Routes> would discard them.
+            children: [
+                { index: true, element: <HomeRoute /> },
+                { path: routes.designLab, element: <DesignLab /> },
+                { path: "/design-lab/motion", element: <MotionLab /> },
+                { path: "/design-lab/windows", element: <WindowLab /> },
+                { path: "/design-lab/accent", element: <AccentLab /> },
+                { path: "/design-lab/palette", element: <PaletteLab /> },
+                {
+                    path: "/design-lab/illustrations",
+                    element: <IllustrationLab />,
+                },
+                { path: routes.login, element: <AuthPage kind="login" /> },
+                {
+                    path: routes.register,
+                    element: <AuthPage kind="register" />,
+                },
+                {
+                    path: `${routes.settings()}/*`,
+                    element: <SettingsRoute />,
+                },
+                // Signed-in users see /ask and /ask/:id as the AI window; the
+                // route only renders the guest sign-in prompt.
+                { path: `${routes.ask}/:id?`, element: <AskRoute /> },
+                { path: routes.account, element: <AccountRoute /> },
+                {
+                    path: `${routes.admin()}/overview`,
+                    element: <Navigate to={routes.admin()} replace />,
+                },
+                {
+                    path: `${routes.admin()}/*`,
+                    element: (
+                        <AdminAuthGate>
+                            <AdminPage />
+                        </AdminAuthGate>
+                    ),
+                },
+                { path: routes.trash, element: <TrashRoute /> },
+                { path: routes.share, element: <SharePage /> },
+                {
+                    path: "/design-lab/omnibox",
+                    element: <OmniboxLab />,
+                },
+                { path: "*", element: <NotFoundPage /> },
+            ],
+        },
+    ]);
 }

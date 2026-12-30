@@ -1,8 +1,9 @@
 import {
     type ComponentPropsWithoutRef,
     type ReactNode,
+    createContext,
+    useContext,
     useMemo,
-    useRef,
 } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -25,7 +26,7 @@ const noteSanitizeSchema = {
     ...defaultSchema,
     tagNames: [...(defaultSchema.tagNames ?? []), "colgroup", "col"],
     attributes: {
-        ...(defaultSchema.attributes ?? {}),
+        ...defaultSchema.attributes,
         table: [
             ...(defaultSchema.attributes?.table ?? []),
             "dataHasSpans",
@@ -87,9 +88,9 @@ function remarkDocumentAssetLinks(documentId?: string) {
                         encodeURIComponent(rawId)
                     }`;
                     record.data = {
-                        ...(record.data ?? {}),
+                        ...record.data,
                         hProperties: {
-                            ...(record.data?.hProperties ?? {}),
+                            ...record.data?.hProperties,
                             download: "",
                             dataAttachmentLink: "true",
                         },
@@ -97,9 +98,9 @@ function remarkDocumentAssetLinks(documentId?: string) {
                 } else {
                     record.url = "#";
                     record.data = {
-                        ...(record.data ?? {}),
+                        ...record.data,
                         hProperties: {
-                            ...(record.data?.hProperties ?? {}),
+                            ...record.data?.hProperties,
                             dataInvalidAssetLink: "true",
                         },
                     };
@@ -126,11 +127,10 @@ type MdProps<K extends keyof React.JSX.IntrinsicElements> =
     & ComponentPropsWithoutRef<K>
     & { node?: unknown };
 
-export function NoteMarkdown(
-    { body, documentId, onToggleTask, taskLockedTitle }: NoteMarkdownProps,
-): ReactNode {
-    const latest = useRef({ onToggleTask, taskLockedTitle });
-    latest.current = { onToggleTask, taskLockedTitle };
+const TaskOptions = createContext<Pick<NoteMarkdownProps, "onToggleTask" | "taskLockedTitle">>({});
+
+export function NoteMarkdown(props: NoteMarkdownProps): ReactNode {
+    const { body, documentId } = props;
     // Stable renderer types preserve focused task controls across optimistic updates.
     const components = useMemo(() => ({
         a: ({ href, children, onClick, node: _n, ...props }: MdProps<"a">) => {
@@ -275,34 +275,32 @@ export function NoteMarkdown(
                 {...props}
                 className={className}
                 onClick={(event) => {
-                    if (
-                        !latest.current.onToggleTask ||
-                        !className?.split(" ").includes("task-list-item")
-                    ) return;
+                    if (!className?.split(" ").includes("task-list-item")) return;
                     const target = event.target;
                     if (
                         !(target instanceof Element) ||
                         target.closest("li") !== event.currentTarget ||
                         target.closest("a")
                     ) return;
-                    event.currentTarget.querySelector<HTMLInputElement>(
+                    const box = event.currentTarget.querySelector<HTMLInputElement>(
                         ":scope > input[type='checkbox']",
-                    )?.click();
+                    );
+                    if (box && !box.disabled) box.click();
                 }}
             >
                 {children}
             </li>
         ),
-        input: ({
+        input: function TaskInput({
             type,
             checked,
             disabled: _d,
             onClick,
             node: _n,
             ...props
-        }: MdProps<"input">) => {
+        }: MdProps<"input">) {
+            const { onToggleTask, taskLockedTitle } = useContext(TaskOptions);
             if (type !== "checkbox") return <input {...props} type={type} />;
-            const { onToggleTask, taskLockedTitle } = latest.current;
             const stopClick = (e: React.MouseEvent<HTMLInputElement>) => {
                 e.stopPropagation();
                 onClick?.(e);
@@ -364,12 +362,14 @@ export function NoteMarkdown(
     if (!content) return null;
 
     return (
-        <ReactMarkdown
-            remarkPlugins={remarkPlugins}
-            rehypePlugins={[[rehypeSanitize, noteSanitizeSchema]]}
-            components={components}
-        >
-            {content}
-        </ReactMarkdown>
+        <TaskOptions.Provider value={props}>
+            <ReactMarkdown
+                remarkPlugins={remarkPlugins}
+                rehypePlugins={[[rehypeSanitize, noteSanitizeSchema]]}
+                components={components}
+            >
+                {content}
+            </ReactMarkdown>
+        </TaskOptions.Provider>
     );
 }

@@ -193,11 +193,8 @@ export function LibraryAppsView({
         setFolderId(null);
     }
     function toggleManaging() {
-        setManaging((current) => {
-            const next = !current;
-            if (next) setQuery("");
-            return next;
-        });
+        if (!managing) setQuery("");
+        setManaging(!managing);
     }
     const workspaceActive = useContext(WorkspaceActivity);
     useEscapeLayer(

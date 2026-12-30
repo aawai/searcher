@@ -254,7 +254,7 @@ export function DesktopHost({
     const overlayActive = useEscapeLayerActive("overlay");
     const currentUserIdRef = useCommittedRef(user?.id ?? null);
     const componentMountedRef = useRef(true);
-    useEffect(() => {
+    useLayoutEffect(() => {
         componentMountedRef.current = true;
         return () => {
             componentMountedRef.current = false;
@@ -264,10 +264,8 @@ export function DesktopHost({
         componentMountedRef.current && currentUserIdRef.current === ownerId;
     // Navigation and local view are supplied by the presenter.
     const consumedNavigationRef = useRef<string | null>(null);
-    const captureNoteRef = useRef<(note: SharedNote) => Promise<boolean>>(() =>
-        Promise.resolve(false),
-    );
-    const openDocumentRef = useRef<(id: string) => void>(() => {});
+    const captureNoteRef = useCommittedRef(captureNote);
+    const openDocumentRef = useCommittedRef(openDocument);
     const updatingNotesRef = useRef<Set<string>>(new Set());
     const [engine, setEngine] = useState<EngineId>(appearance.engine);
     const [reachability, setReachability] = useState<Reachability>({});
@@ -361,10 +359,8 @@ export function DesktopHost({
         libraryState.documents.route,
         authSession,
     );
-    const notesOpenRef = useRef(notesOpen);
-    notesOpenRef.current = notesOpen;
-    const locationRef = useRef(location);
-    locationRef.current = location;
+    const notesOpenRef = useCommittedRef(notesOpen);
+    const locationRef = useCommittedRef(location);
     const restoreIntentRef = useRef(0);
     const [restoreSettledFor, setRestoreSettledFor] = useState<{
         userId: string;
@@ -410,7 +406,7 @@ export function DesktopHost({
         restoreSettledFor?.session === authSession &&
         !pendingDocumentNavigation;
     useEffect(() => {
-        if (!notesWindow) setDrawerOpen(false);
+        if (!notesOpen) setDrawerOpen(false);
         else if (
             notesRestoreSettled &&
             !persistentSidebar &&
@@ -419,15 +415,14 @@ export function DesktopHost({
         )
             setDrawerOpen(true);
     }, [
-        Boolean(notesWindow),
+        notesOpen,
         persistentSidebar,
         noteFullScreen,
         libraryState.documents.route.view,
         notesRestoreSettled,
     ]);
 
-    const libraryRef = useRef(libraryState);
-    libraryRef.current = libraryState;
+    const libraryRef = useCommittedRef(libraryState);
     const libraryOpen = activeLibrary !== null;
     const libraryOpener = useRef<HTMLElement | null>(null);
     const home = useHomeViewport();
@@ -579,7 +574,6 @@ export function DesktopHost({
         if (rect) windowManager?.recordOrigin("notes", rect);
         selectLibrary({ kind: "notes" }, { view: "documents/edit", id });
     }
-    openDocumentRef.current = openDocument;
     // Route state hands over either a target document id or a system share (`/share`).
     useEffect(() => {
         const intent = readRouteIntent(location.state);
@@ -604,6 +598,8 @@ export function DesktopHost({
         navigate,
         authSession,
         ownsCurrentUserData,
+        openDocumentRef,
+        captureNoteRef,
     ]);
     function requestLibraryEntry(request: "notes" | "apps") {
         if (!currentUserIdRef.current) return;
@@ -639,7 +635,7 @@ export function DesktopHost({
         } else if (libraryRef.current.open) {
             dispatchLibrary({ type: "leave" });
         }
-    }, [notesOpen, ownsCurrentUserData]);
+    }, [notesOpen, ownsCurrentUserData, libraryRef]);
     useEffect(() => {
         if (!notesOpen || !ownsCurrentUserData || !user) {
             setRestoreSettledFor(null);
@@ -695,7 +691,7 @@ export function DesktopHost({
         return () => {
             active = false;
         };
-    }, [notesOpen, user?.id, ownsCurrentUserData, authSession, currentUserIdRef]);
+    }, [notesOpen, user?.id, ownsCurrentUserData, authSession, currentUserIdRef, notesOpenRef, locationRef, libraryRef]);
     // Account changes clear old workspace & data; same-account reloads retain it.
     useEffect(() => {
         dirtyForm.current = false;
@@ -718,7 +714,7 @@ export function DesktopHost({
         setError("");
         editorTaskBridgeRef.current = null;
         setEditorDraft(null);
-    }, [user?.id, cancelPendingAction]);
+    }, [user?.id, cancelPendingAction, setHomeNotes]);
     const [error, setError] = useState("");
     const [taskConflictId, setTaskConflictId] = useState<string | null>(null);
     const editorTaskBridgeRef = useRef<DocumentEditorTaskBridge | null>(null);
@@ -1070,7 +1066,7 @@ export function DesktopHost({
             setReloadApps((count) => count + 1);
             if (change.domain === "webapps") void dock.refreshApps();
         });
-    }, [authSession, user?.id, dock.refreshApps]);
+    }, [authSession, user?.id, dock.refreshApps, removeByTrashItem]);
 
     useEffect(() => {
         if (
@@ -1416,7 +1412,6 @@ export function DesktopHost({
             return false;
         }
     }
-    captureNoteRef.current = captureNote;
     function pinCapture(recordId: string) {
         return runPinCapture(recordId, {
             pin: async (item) => {
@@ -1787,17 +1782,15 @@ export function DesktopHost({
         const slot = libraryWindows[id];
         return slot && !slot.minimized ? slot.surface : null;
     };
-    const undoOriginLibraryRef = useRef<"apps" | "notes" | null | undefined>(
-        undefined,
-    );
-    if (currentUndoQueue.length === 0) {
-        undoOriginLibraryRef.current = undefined;
-    } else if (undoOriginLibraryRef.current === undefined) {
-        undoOriginLibraryRef.current = activeLibrary;
+    // Keep the first host (including the desktop) until the queue empties.
+    const [undoOrigin, setUndoOrigin] = useState<LibraryWindowId | null>();
+    if (currentUndoQueue.length === 0 && undoOrigin !== undefined) {
+        setUndoOrigin(undefined);
+    } else if (currentUndoQueue.length > 0 && undoOrigin === undefined) {
+        setUndoOrigin(activeLibrary);
     }
-    const activeUndoHost = undoOriginLibraryRef.current
-        ? (visibleLibrarySurface(undoOriginLibraryRef.current)?.overlayHost ??
-          null)
+    const activeUndoHost = undoOrigin
+        ? (visibleLibrarySurface(undoOrigin)?.overlayHost ?? null)
         : null;
     const undoFeedback = (
         <UndoToast

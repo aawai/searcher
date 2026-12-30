@@ -89,12 +89,12 @@ function BotanicalCanvasWorkbench({
     >("生长绘制中");
 
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const runtimeRef = useRef(createBotanicalRuntimeState());
+    const runtimeRef = useRef<ReturnType<typeof createBotanicalRuntimeState> | null>(null);
     const driftersRef = useRef<
         Parameters<typeof renderBotanicalFrame>[0]["drifters"]
     >([]);
     const sceneRef = useRef<BotanicalScene | null>(null);
-    const growthStartRef = useRef(performance.now() / 1000);
+    const growthStartRef = useRef(0);
     const scheduleRef = useRef<(() => void) | null>(null);
 
     const dateKey = useMemo(
@@ -180,7 +180,8 @@ function BotanicalCanvasWorkbench({
                 { sceneSide, archetype: resolvedArchetype },
             );
             sceneRef.current = scene;
-            runtimeRef.current = createBotanicalRuntimeState();
+            const runtime = createBotanicalRuntimeState();
+            runtimeRef.current = runtime;
             driftersRef.current = [];
             const prefersReduced = globalThis.matchMedia(
                 "(prefers-reduced-motion: reduce)",
@@ -238,14 +239,14 @@ function BotanicalCanvasWorkbench({
                     drifters: driftersRef.current,
                     lastDriftSpawn,
                     frameSeq,
-                    runtime: runtimeRef.current,
+                    runtime,
                     sceneSide,
                     cache: renderCache,
                     dpr,
                 });
 
                 const active = isBotanicalSceneActive({
-                    runtime: runtimeRef.current,
+                    runtime,
                     rawProgress,
                     timeSec,
                     scene,
@@ -287,6 +288,7 @@ function BotanicalCanvasWorkbench({
             cancel();
             invalidateBotanicalCache(renderCache);
             scheduleRef.current = null;
+            runtimeRef.current = null;
         };
     }, [
         concreteSpecies,
@@ -299,6 +301,7 @@ function BotanicalCanvasWorkbench({
     ]);
 
     const triggerResonance = (kind: BotanicalResonanceKind) => {
+        if (!runtimeRef.current) return;
         const isDark = surfaceMode === "dark" ||
             surfaceMode === "overPhotoSilk" ||
             surfaceMode === "overPhotoGongbi";
@@ -555,6 +558,7 @@ function BotanicalCanvasWorkbench({
                     size="sm"
                     variant="outline"
                     onClick={() => {
+                        if (!runtimeRef.current) return;
                         triggerBotanicalGust(
                             runtimeRef.current,
                             performance.now() / 1000,

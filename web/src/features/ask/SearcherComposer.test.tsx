@@ -62,14 +62,16 @@ function ComposerHarness({
     }) => void;
 }) {
     const aui = useAui();
-    onComposer?.(aui);
     const [tools, setTools] = useMentionState({ apps: incompatible });
     const [items, setItems] = useMentionState<MentionedNoteItem[]>(
         mentionCommand ? [mentionCommand.note] : [],
     );
-    onReady?.({
-        addAttachment: (file: File) => aui.composer.addAttachment(file),
-    });
+    useLayoutEffect(() => {
+        onComposer?.(aui);
+        onReady?.({
+            addAttachment: (file: File) => aui.composer.addAttachment(file),
+        });
+    }, [aui, onComposer, onReady]);
 
     return (
         <SearcherComposer

@@ -35,7 +35,7 @@ import {
     memoryOnlyCaptures,
     additionText,
     appendSeparator,
-    capturePath,
+    createCapturePathResolver,
     completedCapture,
     forgetCapture,
     newCapture,
@@ -73,7 +73,7 @@ async function readLocation(userId: string, id: string) {
               cache: "no-store",
           })
         : [];
-    return { doc, folders, path: capturePath(doc, folders) };
+    return { doc, folders, path: createCapturePathResolver(folders)(doc) };
 }
 
 function TargetPicker({
@@ -118,11 +118,12 @@ function TargetPicker({
                       )
                     : [];
                 if (signal.aborted) return;
+                const capturePath = createCapturePathResolver(folders);
                 setNotebooks(folders);
                 setItems(
                     docs.map((doc) => ({
                         doc,
-                        path: capturePath(doc, folders),
+                        path: capturePath(doc),
                     })),
                 );
                 setStatus(docs.length ? "" : "没有可追加的文档");

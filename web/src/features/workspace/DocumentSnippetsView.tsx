@@ -10,6 +10,7 @@ import { Check, Copy, Plus } from "lucide-react";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import {
     DOCUMENT_PAGE_MAX_LIMIT,
+    type DocumentPageDto,
     type DocumentSnippetLangCountDto,
     type DocumentSnippetLangsDto,
     type DocumentSummaryDto,
@@ -31,11 +32,6 @@ import {
 import type { DocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
 import { errorText } from "./workspace-dialogs.tsx";
 
-interface SnippetsPageDto {
-    items: DocumentSummaryDto[];
-    nextCursor: string | null;
-}
-
 export interface DocumentSnippetsViewProps {
     leading?: ReactNode;
     revision: number;
@@ -51,18 +47,27 @@ export default function DocumentSnippetsView({
     onOpenDocument,
     onNewSnippet,
 }: DocumentSnippetsViewProps) {
-    const [items, setItems] = useState<DocumentSummaryDto[]>([]);
+    const [result, setResult] = useState<DocumentPageDto & {
+        lang: string;
+        revision: number;
+        reloadTick: number;
+        signal: AbortSignal;
+    }>();
     const [langCounts, setLangCounts] = useState<DocumentSnippetLangCountDto[]>(
         [],
     );
-    const [nextCursor, setNextCursor] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
     const [loadingMore, setLoadingMore] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
     const [selectedLang, setSelectedLang] = useState<string>("all");
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [reloadTick, setReloadTick] = useState(0);
+    const page = result?.lang === selectedLang ? result : undefined;
+    const items = page?.items ?? [];
+    const fresh = page?.revision === revision && page.reloadTick === reloadTick;
+    const loading = !error && !fresh && items.length === 0;
+    const nextCursor = fresh ? page.nextCursor : null;
+    const copyRequest = useRef(0);
     const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const refresh = useCallback(() => {
@@ -73,9 +78,9 @@ export default function DocumentSnippetsView({
         eventSubscriptions,
         refresh,
     ]);
-    useEffect(() => refresh(), [revision, refresh]);
     useEffect(() => {
         return () => {
+            copyRequest.current++;
             if (copyTimerRef.current !== null) {
                 clearTimeout(copyTimerRef.current);
             }
@@ -101,26 +106,35 @@ export default function DocumentSnippetsView({
             })
             .catch(() => {});
         return () => controller.abort();
-    }, [reloadTick]);
+    }, [reloadTick, revision]);
 
     useEffect(() => {
         const controller = new AbortController();
         setError(null);
         setLoadMoreError(null);
-        if (items.length === 0) setLoading(true);
+        setLoadingMore(false);
+        // A refresh can keep its rows, but switching back must not revive a cancelled cursor.
+        setResult((current) =>
+            current?.lang === selectedLang ? current : undefined
+        );
         const params = new URLSearchParams({
             scope: "snippets",
             limit: String(DOCUMENT_PAGE_MAX_LIMIT),
         });
         if (selectedLang !== "all") params.set("lang", selectedLang);
-        api<SnippetsPageDto>(`/api/documents?${params}`, {
+        api<DocumentPageDto>(`/api/documents?${params}`, {
             signal: controller.signal,
         })
-            .then((page) => {
+            .then((data) => {
                 if (controller.signal.aborted) return;
-                setItems(page.items ?? []);
-                setNextCursor(page.nextCursor ?? null);
-                setLoading(false);
+                setResult({
+                    items: data.items,
+                    nextCursor: data.nextCursor,
+                    lang: selectedLang,
+                    revision,
+                    reloadTick,
+                    signal: controller.signal,
+                });
             })
             .catch((cause: unknown) => {
                 if (
@@ -129,13 +143,12 @@ export default function DocumentSnippetsView({
                         cause.name === "AbortError")
                 ) return;
                 setError(errorText(cause, "加载片段失败"));
-                setLoading(false);
             });
         return () => controller.abort();
-    }, [reloadTick, selectedLang]);
+    }, [revision, reloadTick, selectedLang]);
 
     const handleLoadMore = async () => {
-        if (!nextCursor || loadingMore) return;
+        if (!page || !nextCursor || loadingMore || page.signal.aborted) return;
         setLoadingMore(true);
         setLoadMoreError(null);
         try {
@@ -145,23 +158,29 @@ export default function DocumentSnippetsView({
                 cursor: nextCursor,
             });
             if (selectedLang !== "all") params.set("lang", selectedLang);
-            const page = await api<SnippetsPageDto>(`/api/documents?${params}`);
-            setItems((cur) => {
-                const seen = new Set(cur.map((entry) => entry.id));
-                return [
-                    ...cur,
-                    ...(page.items ?? []).filter((entry) => !seen.has(entry.id)),
-                ];
+            const data = await api<DocumentPageDto>(
+                `/api/documents?${params}`,
+                { signal: page.signal },
+            );
+            if (page.signal.aborted) return;
+            const seen = new Set(page.items.map((entry) => entry.id));
+            setResult({
+                ...page,
+                items: [
+                    ...page.items,
+                    ...data.items.filter((entry) => !seen.has(entry.id)),
+                ],
+                nextCursor: data.nextCursor,
             });
-            setNextCursor(page.nextCursor ?? null);
         } catch (cause) {
-            setLoadMoreError(errorText(cause, "加载更多片段失败"));
+            if (!page.signal.aborted) {
+                setLoadMoreError(errorText(cause, "加载更多片段失败"));
+            }
         } finally {
-            setLoadingMore(false);
+            if (!page.signal.aborted) setLoadingMore(false);
         }
     };
 
-    const filteredItems = items;
     const totalCount = useMemo(
         () =>
             selectedLang === "all"
@@ -174,8 +193,10 @@ export default function DocumentSnippetsView({
     const handleCopy = async (item: DocumentSummaryDto) => {
         const command = item.primaryCommand?.trim();
         if (!command) return;
+        const request = ++copyRequest.current;
         try {
             await navigator.clipboard.writeText(command);
+            if (request !== copyRequest.current) return;
             setCopiedId(item.id);
             if (copyTimerRef.current !== null) {
                 clearTimeout(copyTimerRef.current);
@@ -278,7 +299,7 @@ export default function DocumentSnippetsView({
                         </div>
                     </StatusBanner>
                 )}
-                {!loading && !error && filteredItems.length === 0 && (
+                {!loading && !error && items.length === 0 && (
                     <EmptyState
                         illustration="empty-documents"
                         illustrationSize="sm"
@@ -302,9 +323,9 @@ export default function DocumentSnippetsView({
                             : undefined}
                     />
                 )}
-                {!error && filteredItems.length > 0 && (
+                {!error && items.length > 0 && (
                     <div className="documents-snippets-grid">
-                        {filteredItems.map((item) => {
+                        {items.map((item) => {
                             const command = item.primaryCommand?.trim() ?? "";
                             const lang = normalizeCodeLang(
                                 item.primaryCommandLang,

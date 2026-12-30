@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
     DOCUMENT_VERSION_PAGE_SIZE,
     type DocumentCleanupPreview,
@@ -20,6 +20,7 @@ import {
     LoadingState,
     StatusBanner,
 } from "../../components/searcher/semantic.tsx";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { ApiError } from "../../lib/api.ts";
 import { useDocumentReadOnly } from "./document-readonly.ts";
 import type { DocumentSession } from "./document-session-types.ts";
@@ -66,16 +67,18 @@ export function DocumentHistoryDialog({
     >();
     const [original, setOriginal] = useState(false);
     const selection = useRef(0);
-    const mounted = useRef(false);
+    const listRequest = useRef(0);
+    const previewRequest = useRef(0);
+    const owner = useRef(0);
+    const active = useCommittedRef({ session, onOpenChange });
     const compare = baseline ?? current;
     const fail = useCallback(
         (err: unknown) => {
-            if (!mounted.current) return;
             if (
                 err instanceof ApiError &&
                 [401, 403, 404, 423].includes(err.code)
             ) {
-                onOpenChange(false);
+                active.current.onOpenChange(false);
                 return;
             }
             setPlan(undefined);
@@ -83,16 +86,17 @@ export function DocumentHistoryDialog({
                 err instanceof Error ? err.message : "读取版本失败，请重试",
             );
         },
-        [onOpenChange],
+        [active],
     );
 
     const load = useCallback(
         async (before?: number) => {
+            const request = ++listRequest.current;
             setLoading(true);
             setError("");
             try {
                 const list = await session.listVersions(before);
-                if (!mounted.current) return;
+                if (request !== listRequest.current) return;
                 setVersions((prev) => (before ? [...prev, ...list] : list));
                 setCursor(
                     list.length === DOCUMENT_VERSION_PAGE_SIZE
@@ -100,24 +104,34 @@ export function DocumentHistoryDialog({
                         : undefined,
                 );
             } catch (err) {
-                fail(err);
+                if (request === listRequest.current) fail(err);
             } finally {
-                if (mounted.current) setLoading(false);
+                if (request === listRequest.current) setLoading(false);
             }
         },
         [session, fail],
     );
-    useEffect(() => {
-        mounted.current = true;
-        void load();
+    useLayoutEffect(() => {
+        setVersions((rows) => rows.length ? [] : rows);
+        setCursor(undefined);
+        setSelected(undefined);
+        setBaseline(undefined);
+        setPending(undefined);
+        setBusy(false);
+        setNotice("");
+        setError("");
+        setLoading(true);
         return () => {
-            mounted.current = false;
+            owner.current++;
             selection.current++;
+            listRequest.current++;
         };
-    }, [load]);
-    useEffect(() => {
+    }, [session]);
+    useEffect(() => { void load(); }, [load]);
+    useLayoutEffect(() => {
         setPlan(undefined);
-    }, [readOnly]);
+        return () => { previewRequest.current++; };
+    }, [readOnly, session]);
 
     const select = async (row: DocumentVersionDto) => {
         const request = ++selection.current;
@@ -144,6 +158,8 @@ export function DocumentHistoryDialog({
     };
     const prepare = async (cleanup: boolean) => {
         if (!selected || busy || readOnly) return;
+        const generation = owner.current;
+        const request = ++previewRequest.current;
         setBusy(true);
         setError("");
         setNotice("");
@@ -158,20 +174,21 @@ export function DocumentHistoryDialog({
                       selected.version,
                       current.version,
                   );
-            if (mounted.current) setPlan(preview);
+            if (request === previewRequest.current) setPlan(preview);
         } catch (err) {
-            fail(err);
+            if (request === previewRequest.current) fail(err);
         } finally {
-            setBusy(false);
+            if (generation === owner.current) setBusy(false);
         }
     };
     const applyVersionPlan = async () => {
         if (!plan || busy || readOnly) return;
+        const request = owner.current;
         setBusy(true);
         try {
             if ("files" in plan) {
                 await session.cleanupVersion(plan, revision);
-                if (!mounted.current) return;
+                if (request !== owner.current) return;
                 setVersions((rows) =>
                     rows.filter((row) => row.version !== plan.targetVersion),
                 );
@@ -181,25 +198,27 @@ export function DocumentHistoryDialog({
                     `已清理 #${plan.targetVersion}，实际释放空间以存储用量为准`,
                 );
             } else if (await session.restoreVersion(plan, revision)) {
-                onChanged?.();
-                if (mounted.current) onOpenChange(false);
+                // A successful restore can remount the editor's version-keyed dialog.
+                if (active.current.session === session) onChanged?.();
+                if (request === owner.current) active.current.onOpenChange(false);
             } else {
                 throw new Error(
                     session.getSnapshot().error || "当前文档已变化，请重新比较",
                 );
             }
         } catch (err) {
-            fail(err);
+            if (request === owner.current) fail(err);
         } finally {
-            setBusy(false);
+            if (request === owner.current) setBusy(false);
         }
     };
     const copy = async (text: string) => {
+        const request = owner.current;
         try {
             await navigator.clipboard.writeText(text);
-            setNotice("已复制原文");
+            if (request === owner.current) setNotice("已复制原文");
         } catch {
-            setError("无法访问剪贴板，请查看原文并手动复制");
+            if (request === owner.current) setError("无法访问剪贴板，请查看原文并手动复制");
         }
     };
     const blocked =

@@ -1,4 +1,5 @@
-import { type SubmitEvent, useEffect, useRef, useState } from "react";
+import { type SubmitEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import {
     DOCUMENT_LOCK_PASSWORD_MAX_LENGTH,
     DOCUMENT_LOCK_PASSWORD_MIN_LENGTH,
@@ -67,8 +68,16 @@ export function DocumentLockDialog({
     const readOnly = useDocumentReadOnly(authSession.userId ?? "", documentId);
     const needsTitleInput = mode === "lock" && !(currentTitle?.trim());
 
-    const currentTitleRef = useRef(currentTitle);
-    currentTitleRef.current = currentTitle;
+    const currentTitleRef = useCommittedRef(currentTitle);
+    const generation = useRef(0);
+    const mounted = useRef(false);
+    useLayoutEffect(() => {
+        generation.current++;
+        mounted.current = true;
+        setSubmitting(false);
+        setStatus(null);
+        return () => { mounted.current = false; };
+    }, [open, documentId, mode, authSession]);
 
     useEffect(() => {
         if (!open) return;
@@ -77,25 +86,25 @@ export function DocumentLockDialog({
         setTitleDraft(currentTitleRef.current ?? "");
         setError("");
         setLoadingStatus(true);
-        let cancelled = false;
+        const owner = generation.current;
         void fetchDocumentLockStatus({ force: true })
             .then((next) => {
-                if (!cancelled) {
+                if (mounted.current && owner === generation.current) {
                     setStatus(next);
                     setLoadingStatus(false);
-                    inputRef.current?.focus();
                 }
             })
             .catch((err) => {
-                if (!cancelled) {
+                if (mounted.current && owner === generation.current) {
                     setError(errorMessage(err));
                     setLoadingStatus(false);
                 }
             });
-        return () => {
-            cancelled = true;
-        };
-    }, [open, documentId, mode]);
+    }, [open, documentId, mode, authSession, currentTitleRef]);
+
+    useEffect(() => {
+        if (open && status) inputRef.current?.focus();
+    }, [open, status]);
 
     const needsSetup = mode === "lock" && status !== null && !status.hasPassword;
     const isSessionUnlockedForDoc = status !== null &&
@@ -135,15 +144,21 @@ export function DocumentLockDialog({
             return;
         }
 
+        const owner = generation.current;
+        // A layout change or grant transfer can remove the submitting row.
+        // Switching targets in the same dialog still supersedes this operation.
+        const canContinue = () => owner === generation.current && authSession.isCurrent();
+        const active = () => mounted.current && canContinue();
+        const onLeave = needsVerifyPassword && status.autoLockPolicy === "on_leave";
         setSubmitting(true);
         try {
-            if (needsVerifyPassword && status.autoLockPolicy === "on_leave") {
+            if (onLeave) {
                 const accepted = await authSession.documentEvents.leaveBeforePassword(documentId);
-                if (!authSession.isCurrent()) return;
                 if (!accepted) {
-                    onOpenChange(false);
+                    if (active()) onOpenChange(false);
                     return;
                 }
+                if (!canContinue()) return;
             }
             if (mode === "lock") {
                 const nextTitle = needsTitleInput ? titleDraft.trim() : "";
@@ -151,7 +166,7 @@ export function DocumentLockDialog({
                     ? prepareTitleWrite(authSession, documentId)
                     : null;
                 const verify = await authSession.documentEvents.prepareLock(documentId);
-                if (!authSession.isCurrent()) return;
+                if (!canContinue()) return;
                 verify();
                 if (needsSetup) {
                     await setupDocumentLockPassword({
@@ -159,8 +174,10 @@ export function DocumentLockDialog({
                         unlockSession: true,
                         documentId,
                     });
+                    if (!canContinue()) return;
                 }
                 const lock = () => {
+                    if (!canContinue()) throw new Error("文档已变化，请重新确认锁定");
                     const version = verify() ?? currentVersion;
                     if (currentVersion !== undefined && version !== currentVersion)
                         throw new Error("文档已变化，请重新确认锁定");
@@ -174,6 +191,7 @@ export function DocumentLockDialog({
                 // Do not wait for SSE or a follow-up GET: the owner may close the editor now.
                 if (!authSession.isCurrent()) return;
                 authSession.documentEvents.publishRestriction(doc);
+                if (!active()) return;
                 onCompleted(doc);
                 onOpenChange(false);
             } else {
@@ -182,13 +200,14 @@ export function DocumentLockDialog({
                 );
                 if (!authSession.isCurrent()) return;
                 authSession.documentEvents.publishUnlock(doc);
+                if (!active()) return;
                 onCompleted(doc);
                 onOpenChange(false);
             }
         } catch (err) {
-            setError(errorMessage(err));
+            if (active()) setError(errorMessage(err));
         } finally {
-            setSubmitting(false);
+            if (active()) setSubmitting(false);
         }
     };
 

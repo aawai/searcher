@@ -1,9 +1,39 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
-import { useRef, useState } from "react";
+import { startTransition, Suspense, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { withMounted } from "../../testing/react.ts";
 import { useWindowPointerActivation } from "./window-pointer-activation.ts";
+
+test("pointer activation keeps the committed handler during suspended navigation", () =>
+    withMounted(async ({ host, render, actFlush }) => {
+        const pending = new Promise<never>(() => {});
+        const activations: string[] = [];
+        let navigate!: () => void;
+        let attempted = false;
+        function Frame() {
+            const [page, setPage] = useState("current");
+            const frame = useRef<HTMLElement>(null);
+            useWindowPointerActivation(frame, true, () => {
+                activations.push(page);
+            });
+            if (page === "pending") {
+                attempted = true;
+                throw pending;
+            }
+            navigate = () => startTransition(() => setPage("pending"));
+            return <section ref={frame} />;
+        }
+        await render(
+            <Suspense fallback={null}>
+                <Frame />
+            </Suspense>,
+        );
+        await actFlush(navigate);
+        assertEquals(attempted, true);
+        host.querySelector("section")!.dispatchEvent(new Event("pointerdown"));
+        assertEquals(activations, ["current"]);
+    }));
 
 test("useWindowPointerActivation: activates background frame on portaled body/toolbar and preserves dismiss guard", () =>
     withMounted(async ({ host, render, actFlush, mustQuery }) => {

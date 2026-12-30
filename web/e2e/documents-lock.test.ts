@@ -274,6 +274,44 @@ test("a pending draft and a dismissed conflict both hide header and selection AI
     await page.locator('[data-dialog="conflict"]').waitFor({ state: "hidden" });
     await checkSelection(false);
 });
+test("sidebar password setup completes locking after switching to the narrow layout", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY);
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openDocumentPage(harness, "sidebar_setup", ({ note }) =>
+        note({ title: "Resize during setup", body: "Private after setup" })
+    );
+    const { page, fixture } = session;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const panel = await openNoteRows(page);
+    await panel.locator('[data-document-id="' + fixture.id + '"] .documents-row-action').click();
+    await page.locator('[data-doc-action="lock"]').click();
+    const dialog = page.locator('[data-doc-lock-dialog="lock"]');
+    await dialog.locator('[data-doc-lock-input="new-password"]').fill(LOCK_PASSWORD);
+    await dialog.locator('[data-doc-lock-input="confirm-password"]').fill(LOCK_PASSWORD);
+    const setup = Promise.withResolvers<boolean>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/documents/lock/setup", async (route) => {
+        const response = await route.fetch();
+        setup.resolve(response.ok());
+        await release.promise;
+        await route.fulfill({ response });
+    });
+    const path = "/api/documents/" + fixture.id;
+    const locked = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === path + "/lock" && response.request().method() === "POST"
+    );
+    try {
+        await dialog.locator('[data-doc-lock-action="confirm"]').click();
+        assert(await setup.promise);
+        await page.setViewportSize({ width: 800, height: 900 });
+        await dialog.waitFor({ state: "detached" });
+    } finally {
+        release.resolve();
+    }
+    assert((await locked).ok());
+    assert((await apiRequest<{ isLocked: boolean }>(page, path, "GET")).isLocked);
+});
+
 test("a failed save blocks locking from both the editor and the sidebar", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY);
     await using harness = await openE2eHarness({ domOnly: true });
@@ -593,7 +631,7 @@ test.each(["lock", "unlock-permanent"])("sidebar %s protects unsaved changes in 
     await using harness = await openE2eHarness({ domOnly: true });
     await using session = await openDocumentPage(harness, "sidebar_grant", async ({ note }) => ({
         first: await note({ title: "Private A", body: "server baseline" }),
-        second: await note({ title: "Target B", body: "target" }),
+        second: await note({ title: "Target B", body: "target #granttransfer\n\n- [ ] Target task" }),
     }));
     const { page, fixture: { first, second } } = session;
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -605,6 +643,13 @@ test.each(["lock", "unlock-permanent"])("sidebar %s protects unsaved changes in 
         await apiRequest(page, target + "/lock", "POST", { password: LOCK_PASSWORD });
     const path = "/api/documents/" + first.id;
     await apiRequest(page, path + "/lock", "POST", { password: LOCK_PASSWORD });
+    if (mode === "unlock-permanent") {
+        const connected = page.waitForResponse((response) =>
+            new URL(response.url()).pathname === "/api/documents/events" && response.ok()
+        );
+        await page.reload();
+        await connected;
+    }
     const panel = await openNoteRows(page);
     await panel.locator('[data-document-id="' + first.id + '"] h4 button').click();
     await page.locator('[data-doc-action="relock"]').waitFor();
@@ -625,6 +670,19 @@ test.each(["lock", "unlock-permanent"])("sidebar %s protects unsaved changes in 
         const status = await apiRequest<{ unlockedDocumentId: string }>(page, "/api/documents/lock/status", "GET");
         assertEquals(status.unlockedDocumentId, first.id);
         if (choice === "retry") await page.unroute("**" + path);
+        if (choice === "retry" && mode === "unlock-permanent") {
+            const refreshed = Promise.all(["tags", "tasks/summary"].map((suffix) =>
+                page.waitForResponse((response) =>
+                    new URL(response.url()).pathname === "/api/documents/" + suffix && response.ok()
+                )
+            ));
+            // Let A's relock remove the dialog and fetch summaries while B is still private.
+            await page.route("**" + target + "/lock", async (route) => {
+                await refreshed;
+                await dialog.waitFor({ state: "detached" });
+                await route.continue();
+            }, { times: 1 });
+        }
         // Relocking the first document can hide the dialog before the target write completes.
         const completed = choice === "retry" ? page.waitForResponse((response) =>
             new URL(response.url()).pathname === target + "/lock" &&
@@ -637,6 +695,10 @@ test.each(["lock", "unlock-permanent"])("sidebar %s protects unsaved changes in 
     }
     const result = await apiRequest<{ isLocked?: boolean }>(page, target, "GET");
     assertEquals(Boolean(result.isLocked), mode === "lock");
+    if (mode === "unlock-permanent") {
+        await panel.locator(".documents-tag-chip").filter({ hasText: "#granttransfer" }).waitFor();
+        await panel.locator('[data-notes-view="tasks"] .documents-entry-count').filter({ hasText: /^1$/ }).waitFor();
+    }
     await apiRequest(page, "/api/documents/lock/unlock", "POST", { documentId: first.id, password: LOCK_PASSWORD });
     assertEquals((await apiRequest<{ body: string }>(page, path, "GET")).body, "private unpublished input");
 });

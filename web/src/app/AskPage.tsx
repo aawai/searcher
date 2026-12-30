@@ -37,6 +37,7 @@ import "../features/ask/ask-workspace.css";
 import { AskNoModelsWorkspace } from "../features/ask/AskNoModelsWorkspace.tsx";
 import { useAiAccess } from "../features/ask/ai-access.tsx";
 import { useAskSession } from "../features/ask/useAskSession.ts";
+import { type ConversationEdit, conversationEdit, useConversationHistory } from "../features/ask/useConversationHistory.ts";
 import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import {
     readConversation,
@@ -213,7 +214,7 @@ function AskWorkspaceContent({
     );
     const [modelPinned, setModelPinned] = useState(false);
     const explicitModel = useRef(false);
-    const [history, setHistory] = useState<AiConversationDto[]>([]);
+    const { history, loadHistory, updateHistory } = useConversationHistory(accountId);
     const [conversation, setConversation] =
         useState<ConversationFullData | null>(handedOver);
     const [baseLoaded, setBaseLoaded] = useState(false);
@@ -281,8 +282,16 @@ function AskWorkspaceContent({
     const [undoConversation, setUndoConversation] = useState<{
         id: string;
         title: string;
-        timer: number;
     } | null>(null);
+    useEffect(() => {
+        if (!undoConversation) return;
+        const timer = globalThis.setTimeout(() => {
+            setUndoConversation((current) =>
+                current === undoConversation ? null : current,
+            );
+        }, 5000);
+        return () => globalThis.clearTimeout(timer);
+    }, [undoConversation]);
 
     // Generation epoch counter to prevent old stream callbacks from hijacking switched conversation
     const generationEpochRef = useRef(0);
@@ -319,7 +328,7 @@ function AskWorkspaceContent({
         selectedModelId,
         conversation,
         setConversation,
-        setHistory,
+        loadHistory,
         setError,
         newConvHistoryEnabled,
         newConvSystemInstruction,
@@ -346,7 +355,7 @@ function AskWorkspaceContent({
         ready: !connectionError && loaded && (!!routeId || openedRouteRef.current === null),
         data: conversation,
         setData: setConversation,
-        setHistory,
+        loadHistory,
         leaseOwner,
         streaming: isStreaming || handedOverStreaming,
         epoch: generationEpochRef,
@@ -510,9 +519,6 @@ function AskWorkspaceContent({
             generationEpochRef.current += 1;
             stopStream();
             purgeTemporaryIfNeeded(convRef.current);
-            if (undoConversation?.timer) {
-                clearTimeout(undoConversation.timer);
-            }
         };
     }, []);
 
@@ -530,15 +536,14 @@ function AskWorkspaceContent({
             usesSharedModels
                 ? Promise.resolve<AiModelDto[] | null>(null)
                 : api<AiModelDto[]>("/api/ai/models"),
-            api<AiConversationDto[]>("/api/ai/conversations"),
+            loadHistory(),
             api<AiCapabilitiesDto>("/api/ai/capabilities"),
             loadPreferences(),
         ])
-            .then(([p, m, h, caps, preferences]) => {
+            .then(([p, m, , caps, preferences]) => {
                 if (!alive) return;
                 setProviders(p);
                 if (m !== null) setFetchedModels(usableModels(m));
-                setHistory(h);
                 setCapabilities(caps);
                 const defaults = preferences?.aiGenerationDefaults ?? {};
                 setUserDefaults(defaults);
@@ -556,7 +561,7 @@ function AskWorkspaceContent({
         return () => {
             alive = false;
         };
-    }, [accountId, usesSharedModels, loadPreferences]);
+    }, [accountId, usesSharedModels, loadPreferences, loadHistory]);
 
     // Refresh runtime capabilities when admin updates web search settings
     useEffect(() => {
@@ -625,11 +630,7 @@ function AskWorkspaceContent({
                 ? (event.stop ?? null)
                 : null;
             if (!event.isStreaming) {
-                void api<AiConversationDto[]>("/api/ai/conversations")
-                    .then((items) => {
-                        if (alive) setHistory(items);
-                    })
-                    .catch(() => {});
+                void loadHistory("silent").catch(() => {});
             }
         });
         return () => {
@@ -638,7 +639,7 @@ function AskWorkspaceContent({
             setHandedOverStreaming(false);
             handedOverStopRef.current = null;
         };
-    }, [routeId, aiHandoff]);
+    }, [routeId, aiHandoff, loadHistory]);
 
     // The URL names the conversation: /ask/:id opens it (deep link, sidebar,
     // history navigation) and /ask is the empty workspace.
@@ -813,7 +814,7 @@ function AskWorkspaceContent({
                 void patchConversation(
                     id,
                     { closed: false },
-                    { syncHistory: true, checkEpoch: true },
+                    { original: data.conversation, checkEpoch: true },
                 );
 
             if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
@@ -838,8 +839,8 @@ function AskWorkspaceContent({
 
     async function patchConversation(
         id: string,
-        patch: Record<string, unknown>,
-        options?: { syncHistory?: boolean; checkEpoch?: boolean },
+        patch: ConversationEdit,
+        options?: { original: AiConversationDto | undefined; checkEpoch?: boolean },
     ): Promise<AiConversationDto | null> {
         const epoch = generationEpochRef.current;
         try {
@@ -850,14 +851,11 @@ function AskWorkspaceContent({
             if (options?.checkEpoch && epoch !== generationEpochRef.current) {
                 return null;
             }
-            if (options?.syncHistory) {
-                setHistory((items) =>
-                    items.map((item) => (item.id === id ? result : item)),
-                );
-            }
+            const merge = conversationEdit(patch, result, options?.original);
+            if (!("systemInstruction" in patch)) updateHistory((items) => items.map(merge));
             setConversation((curr) =>
                 curr?.conversation.id === id
-                    ? { ...curr, conversation: result }
+                    ? { ...curr, conversation: merge(curr.conversation) }
                     : curr,
             );
             return result;
@@ -874,7 +872,8 @@ function AskWorkspaceContent({
             id,
             { title: nextTitle },
             {
-                syncHistory: true,
+                original: history.find((item) => item.id === id) ??
+                    (conversation?.conversation.id === id ? conversation.conversation : undefined),
             },
         );
     }
@@ -883,7 +882,7 @@ function AskWorkspaceContent({
     async function deleteConversation(id: string, title: string) {
         try {
             await api(conversationPath(id), { method: "DELETE" });
-            setHistory((items) => items.filter((item) => item.id !== id));
+            updateHistory((items) => items.filter((item) => item.id !== id));
             draft.forget(id);
             if (conversation?.conversation.id === id) {
                 generationEpochRef.current += 1;
@@ -893,13 +892,7 @@ function AskWorkspaceContent({
                 draft.newDraft();
                 void navigate(routes.ask, { replace: true });
             }
-            if (undoConversation?.timer) clearTimeout(undoConversation.timer);
-            const timer = Number(
-                globalThis.setTimeout(() => {
-                    setUndoConversation(null);
-                }, 5000),
-            );
-            setUndoConversation({ id, title, timer });
+            setUndoConversation({ id, title });
         } catch (e) {
             setError(errorMessage(e));
         }
@@ -908,15 +901,13 @@ function AskWorkspaceContent({
     async function undoDelete() {
         if (!undoConversation) return;
         const { id } = undoConversation;
-        clearTimeout(undoConversation.timer);
         setUndoConversation(null);
         try {
             await api(`${conversationPath(id)}/restore`, json("POST", {}));
-            const [restoredConv, items] = await Promise.all([
+            const [restoredConv] = await Promise.all([
                 api<ConversationFullData>(conversationPath(id)),
-                api<AiConversationDto[]>("/api/ai/conversations"),
+                loadHistory(),
             ]);
-            setHistory(items);
             explicitModel.current = false;
             setConversation(restoredConv);
         } catch (e) {
@@ -1401,10 +1392,7 @@ function AskWorkspaceContent({
                 open={undoConversation !== null}
                 message={`已删除“${undoConversation?.title ?? ""}”`}
                 onUndo={() => void undoDelete()}
-                onClose={() => {
-                    if (undoConversation) clearTimeout(undoConversation.timer);
-                    setUndoConversation(null);
-                }}
+                onClose={() => setUndoConversation(null)}
             />
         </PageShell>
     );

@@ -43,6 +43,24 @@ function createSubHarness(
     return { sources, subscriptions };
 }
 
+test("only a live session's permanent unlock receipt marks a visibility change", () => {
+    const { sources, subscriptions } = createSubHarness();
+    const received: unknown[] = [];
+    subscriptions.subscribeAll((event) => received.push(event));
+    const receipt = { id: "b", version: 3, updatedAt: 1 };
+    const update = { documentId: "b", version: 3, updatedAt: 1 };
+    sources[0].emitUpdate("b", 2);
+    subscriptions.publishUnlock(receipt);
+    sources[0].emitUpdate("b", 3);
+    subscriptions.dispose();
+    subscriptions.publishUnlock(receipt);
+    assertEquals(received, [
+        { ...update, version: 2 },
+        { ...update, permanentlyUnlocked: true },
+        update,
+    ]);
+});
+
 test("document updates preserve independent position and access changes", () => {
     const { sources, subscriptions } = createSubHarness();
     const received: unknown[] = [];

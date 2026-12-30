@@ -11,6 +11,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import {
     Link,
     type Location,
@@ -141,20 +142,9 @@ export function DesktopCoordinator(
 ) {
     const { user, authSession } = useAuthState();
     const authenticated = Boolean(user);
-    const epoch = useRef({ session: authSession, authenticated, value: 0 });
-    if (
-        epoch.current.session !== authSession ||
-        epoch.current.authenticated !== authenticated
-    ) {
-        epoch.current = {
-            session: authSession,
-            authenticated,
-            value: epoch.current.value + 1,
-        };
-    }
     return (
         <WindowSession
-            key={epoch.current.value}
+            key={authSession.generation}
             authenticated={authenticated}
             aiModels={aiModels}
             aiModelsLoaded={aiModelsLoaded}
@@ -200,9 +190,12 @@ function WindowSession(
         DEFAULT_WINDOW_WIDTHS,
     );
     const stateRef = useRef(state);
-    stateRef.current = state;
-    const locationRef = useRef(location);
-    locationRef.current = location;
+    // Background AI replacements also publish synchronously to subsequent actions.
+    useLayoutEffect(() => {
+        stateRef.current = state;
+    }, [state]);
+    const navigateRef = useCommittedRef(navigate);
+    const locationRef = useCommittedRef(location);
     const pending = useRef<PendingWindowAction | null>(null);
     const focusDesktop = useRef<DesktopFocus>(null);
     const closeGuards = useRef(new Map<WindowId, CloseGuard>());
@@ -246,7 +239,7 @@ function WindowSession(
         const aligned = askEntry && askEntry.from === locationUrl(location)
             ? askEntry
             : undefined;
-        if (aligned) navigate(aligned.to, { replace: true });
+        if (aligned) navigateRef.current(aligned.to, { replace: true });
         const shown: Location = aligned
             ? { ...location, ...parsePath(aligned.to), state: null }
             : location;
@@ -256,7 +249,7 @@ function WindowSession(
         const focus = focusDesktop.current;
         if (focus && location.pathname === routes.home && !location.search) {
             focusDesktop.current = null;
-            requestAnimationFrame(() => {
+            const frame = requestAnimationFrame(() => {
                 const opener = desktopFocus.current?.();
                 const guestSettingsTrigger = !authenticated
                     ? document.querySelector<HTMLElement>(
@@ -278,10 +271,11 @@ function WindowSession(
                     : document.querySelector<HTMLElement>(".wordmark-small");
                 target?.focus();
             });
+            return () => cancelAnimationFrame(frame);
         } else if (location.pathname !== routes.home) {
             focusDesktop.current = null;
         }
-    }, [location, navigationType, authenticated]);
+    }, [location, navigationType, authenticated, navigateRef]);
 
     const destination = useCallback((id: WindowId) => {
         const record = stateRef.current.windows.find((window) =>
@@ -428,7 +422,7 @@ function WindowSession(
                 windows: updateWindows(current.windows),
             }));
         },
-        [authenticated, navigate],
+        [authenticated, navigate, locationRef],
     );
     const navigateWindow = useCallback(
         (id: WindowId) => (id === "ai" ? aiNavigate : navigate),
@@ -572,6 +566,12 @@ function ActiveDesktopStage(
     const desktop = useRef<HTMLDivElement>(null);
     useBackgroundTabSkip(desktop, currentId !== null);
     const lastLocations = useRef<Partial<Record<WindowId, Location>>>({});
+    // Exit animations may only retain addresses that actually reached the screen.
+    useLayoutEffect(() => {
+        for (const record of state.windows) {
+            lastLocations.current[record.id] = record.location;
+        }
+    }, [state.windows]);
     const [nodes, setNodes] = useState<Record<string, HTMLElement | null>>({});
     const [surfaces, setSurfaces] = useState<
         Partial<Record<WindowId, WindowSurface | null>>
@@ -855,7 +855,6 @@ function ActiveDesktopStage(
                         : undefined;
                     const active = visible && currentId === id &&
                         record?.status === "visible";
-                    if (record) lastLocations.current[id] = record.location;
                     const windowLocation = resolveWindowLocation(
                         record,
                         lastLocations.current[id],

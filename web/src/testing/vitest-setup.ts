@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { threadId } from "node:worker_threads";
 
 function createMemoryStorage(): Storage {
     const data = new Map<string, string>();
@@ -27,6 +28,14 @@ function createMemoryStorage(): Storage {
 }
 
 const globalRecord = globalThis as Record<string, unknown>;
+
+// Node broadcasts across Vitest workers. Keep each worker's simulated tabs
+// on their own origin, while retaining native delivery and sender exclusion.
+globalRecord.BroadcastChannel = class extends BroadcastChannel {
+    constructor(name: string) {
+        super(`vitest:${threadId}:${name}`);
+    }
+};
 
 // Deno exposes Window-like EventTarget methods on globalThis; Node does not.
 if (typeof globalRecord.addEventListener !== "function") {

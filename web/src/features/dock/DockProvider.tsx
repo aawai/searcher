@@ -8,6 +8,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import {
     DEFAULT_DOCK_LAYOUT,
     DEFAULT_DOCK_PREFERENCES,
@@ -77,6 +78,7 @@ function toggleInList<T>(list: readonly T[], item: T, include: boolean): T[] {
 
 export interface DockSessionProps {
     userId: string | null;
+    isSessionCurrent?: () => boolean;
     authConfirmed?: boolean;
     awaitSessionConfirmed?: () => Promise<boolean>;
     loadPreferences?: (options?: {
@@ -90,6 +92,7 @@ export interface DockSessionProps {
 
 export function DockProviderSession({
     userId,
+    isSessionCurrent,
     authConfirmed = true,
     awaitSessionConfirmed,
     loadPreferences,
@@ -98,21 +101,20 @@ export function DockProviderSession({
     deviceLocalOverride = false,
     children,
 }: DockSessionProps) {
-    const ownerRef = useRef<string | null>(userId);
-    ownerRef.current = userId;
-    const authConfirmedRef = useRef(authConfirmed);
-    authConfirmedRef.current = authConfirmed;
-    const awaitSessionConfirmedRef = useRef(awaitSessionConfirmed);
-    awaitSessionConfirmedRef.current = awaitSessionConfirmed;
-    const deviceLocalOverrideRef = useRef(deviceLocalOverride);
-    deviceLocalOverrideRef.current = deviceLocalOverride;
+    const ownerRef = useCommittedRef(userId);
+    const authConfirmedRef = useCommittedRef(authConfirmed);
+    const awaitSessionConfirmedRef = useCommittedRef(awaitSessionConfirmed);
+    const deviceLocalOverrideRef = useCommittedRef(deviceLocalOverride);
     const prevDeviceLocalOverrideRef = useRef(deviceLocalOverride);
     const prevOverrideOwnerRef = useRef<string | null>(userId);
     const prefsLoadedRef = useRef(false);
     const localPrefsLoadedRef = useRef(false);
     const sessionRef = useRef(0);
-    const isActive = (s: number) =>
-        sessionRef.current === s && ownerRef.current === userId;
+    const isActive = useCallback(
+        (s: number) => sessionRef.current === s && ownerRef.current === userId &&
+            (isSessionCurrent?.() ?? true),
+        [userId, ownerRef, isSessionCurrent],
+    );
 
     const [preferences, setPreferences] = useState<DockPreferences>({
         ...DEFAULT_DOCK_PREFERENCES,
@@ -127,7 +129,8 @@ export function DockProviderSession({
 
     const layoutLoadedRef = useRef(false);
     const layoutRevisionRef = useRef(0);
-    const layoutQueueRef = useRef<Promise<void>>(Promise.resolve());
+    const [emptyQueue] = useState(() => Promise.resolve());
+    const layoutQueueRef = useRef(emptyQueue);
 
     const confirmedPreferencesRef = useRef<DockPreferences>({
         ...DEFAULT_DOCK_PREFERENCES,
@@ -136,7 +139,7 @@ export function DockProviderSession({
 
     const mutationRevisionRef = useRef(0);
     const pendingMutationsRef = useRef(0);
-    const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
+    const syncQueueRef = useRef(emptyQueue);
     const refreshEpochRef = useRef(0);
     const lastRefreshAtRef = useRef(0);
 
@@ -185,7 +188,14 @@ export function DockProviderSession({
                 });
             }
         },
-        [userId, localPrefsKey],
+        [
+            userId,
+            localPrefsKey,
+            isActive,
+            deviceLocalOverrideRef,
+            authConfirmedRef,
+            awaitSessionConfirmedRef,
+        ],
     );
 
     // 1. Initial layout load per session with revision guard against early setLayout
@@ -204,7 +214,7 @@ export function DockProviderSession({
         latestPreferencesRef.current = { ...DEFAULT_DOCK_PREFERENCES };
         mutationRevisionRef.current = 0;
         pendingMutationsRef.current = 0;
-        syncQueueRef.current = Promise.resolve();
+        syncQueueRef.current = emptyQueue;
         refreshEpochRef.current = 0;
         lastRefreshAtRef.current = 0;
         const initialRevision = ++layoutRevisionRef.current;
@@ -224,7 +234,7 @@ export function DockProviderSession({
         return () => {
             sessionRef.current++;
         };
-    }, [userId, layoutKey]);
+    }, [userId, layoutKey, emptyQueue, isActive]);
     // 2. Persist layout changes via sequential queue
     useEffect(() => {
         if (!layoutLoadedRef.current) return;
@@ -240,23 +250,23 @@ export function DockProviderSession({
                 }
             }
         });
-    }, [layout, layoutKey]);
+    }, [layout, layoutKey, isActive]);
 
     // 3. Refresh apps and preferences with revision and pending mutation barrier
     const runRefresh = useCallback(
         async (force: boolean): Promise<void> => {
+            const currentSession = sessionRef.current;
+            if (!isActive(currentSession)) return;
             if (!userId) {
                 setReady(true);
                 return;
             }
 
-            const currentSession = sessionRef.current;
             const epoch = ++refreshEpochRef.current;
             const startRevision = mutationRevisionRef.current;
             const isCurrent = () =>
                 isActive(currentSession) && refreshEpochRef.current === epoch;
 
-            if (!isActive(currentSession)) return;
             const confirmPromise = authConfirmedRef.current
                 ? null
                 : (awaitSessionConfirmedRef.current?.() ??
@@ -420,6 +430,7 @@ export function DockProviderSession({
                     }
                 } else {
                     await hydrateLocalOverridePrefs();
+                    if (!isCurrent()) return;
                 }
                 if (Array.isArray(webappsList)) setApps(webappsList);
                 setError("");
@@ -455,6 +466,7 @@ export function DockProviderSession({
                     }
                 } else {
                     await hydrateLocalOverridePrefs();
+                    if (!isCurrent()) return;
                 }
                 setError(errorMessage(err));
             } finally {
@@ -466,6 +478,10 @@ export function DockProviderSession({
             localPrefsKey,
             loadPreferences,
             loadWebApps,
+            isActive,
+            authConfirmedRef,
+            awaitSessionConfirmedRef,
+            deviceLocalOverrideRef,
             persistLocalOverridePrefs,
         ],
     );
@@ -496,7 +512,7 @@ export function DockProviderSession({
         return () => {
             globalThis.removeEventListener("focus", onFocus);
         };
-    }, [userId, runRefresh]);
+    }, [userId, runRefresh, ownerRef]);
 
     // 5.5 Sync local override storage when toggling device-local override for the same user
     useEffect(() => {
@@ -540,6 +556,7 @@ export function DockProviderSession({
         async (
             updater: (prev: DockPreferences) => DockPreferences,
         ): Promise<void> => {
+            if (!isActive(sessionRef.current)) return;
             if (!userId) {
                 const next = updater(latestPreferencesRef.current);
                 latestPreferencesRef.current = next;
@@ -640,7 +657,15 @@ export function DockProviderSession({
             syncQueueRef.current = syncQueueRef.current.then(task, task);
             await syncQueueRef.current;
         },
-        [userId, updatePreferencesCache, persistLocalOverridePrefs],
+        [
+            userId,
+            updatePreferencesCache,
+            persistLocalOverridePrefs,
+            isActive,
+            authConfirmedRef,
+            awaitSessionConfirmedRef,
+            deviceLocalOverrideRef,
+        ],
     );
 
     const setPinned = useCallback(
@@ -761,6 +786,7 @@ export interface DockProviderProps {
 export function DockProvider({ children }: DockProviderProps) {
     const {
         user,
+        authSession,
         authConfirmed,
         awaitSessionConfirmed,
         loadPreferences,
@@ -771,6 +797,7 @@ export function DockProvider({ children }: DockProviderProps) {
     return (
         <DockProviderSession
             userId={user?.id ?? null}
+            isSessionCurrent={authSession.isPreferenceSessionCurrent}
             authConfirmed={authConfirmed}
             awaitSessionConfirmed={awaitSessionConfirmed}
             loadPreferences={loadPreferences}

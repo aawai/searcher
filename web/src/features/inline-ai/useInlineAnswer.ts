@@ -10,7 +10,6 @@ import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
 import { useAskStream } from "../ask/useAskStream.ts";
 import type {
     AiCapabilitiesDto,
-    AiConversationDto,
     AiModelDto,
     ConversationFullData,
     GenerationConfig,
@@ -76,7 +75,6 @@ export function useInlineAnswer(
     const [error, setError] = useState<string | null>(null);
     const [settings, setSettings] = useState<AnswerSettings | null>(null);
     const [pending, setPending] = useState<string | null>(null);
-    const [, setHistory] = useState<AiConversationDto[]>([]);
     const generationEpochRef = useRef(0);
     const askRef = useRef(0);
 
@@ -122,7 +120,6 @@ export function useInlineAnswer(
             selectedModelId: model?.id ?? null,
             conversation,
             setConversation,
-            setHistory,
             setError,
             newConvHistoryEnabled: true,
             newConvSystemInstruction: null,

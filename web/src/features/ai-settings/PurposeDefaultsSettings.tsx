@@ -38,18 +38,12 @@ export const purposeNames: Record<ModelPurpose, string> = {
 
 interface PurposeSettingsProps {
     spaceId?: string;
-    models?: AiModelDto[];
+    revision?: number;
 }
 export function PurposeDefaultsSettings(props: PurposeSettingsProps) {
     return <DefaultSelectors key={props.spaceId ?? ""} {...props} />;
 }
-function DefaultSelectors({
-    spaceId,
-    models,
-}: {
-    spaceId?: string;
-    models?: AiModelDto[];
-}) {
+function DefaultSelectors({ spaceId, revision }: PurposeSettingsProps) {
     const can = useAiAccess();
     const writable =
         can("models", "write") && (!spaceId || can("spaces", "write"));
@@ -74,7 +68,7 @@ function DefaultSelectors({
         return () => {
             active = false;
         };
-    }, [spaceId, models]);
+    }, [spaceId, revision]);
     async function save(purpose: ModelPurpose, modelPk: string) {
         if (!writable || saving) return;
         setSaving(true);

@@ -8,6 +8,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { api, json } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
 import type { Appearance } from "../../app/state.tsx";
@@ -66,36 +67,24 @@ function normalizeUrl(input: string): string | null {
 export function useAppSession(options: AppSessionOptions) {
     const { sessionKey, groups, appearance, existingApps, expandIcon = false } =
         options;
-    const entry = useRef({
+    const [entry, setEntry] = useState(() => ({
         key: sessionKey,
+        controllers: new Set<AbortController>(),
         revision: 0,
         app: options.editingApp,
         group: options.defaultGroupId,
-    });
-    if (entry.current.key !== sessionKey) {
-        entry.current = {
-            key: sessionKey,
-            revision: entry.current.revision + 1,
-            app: options.editingApp,
-            group: options.defaultGroupId,
-        };
+    }));
+    const changing = entry.revision === 0 || entry.key !== sessionKey;
+    const editingApp = changing ? options.editingApp : entry.app;
+    const defaultGroupId = changing ? options.defaultGroupId : entry.group;
+    const revision = changing ? entry.revision + 1 : entry.revision;
+    const latest = useCommittedRef(options);
+    const committedRevision = useCommittedRef(revision);
+    const mounted = useRef(false);
+    function isCurrent(owner: number) {
+        return mounted.current && committedRevision.current === owner && Boolean(sessionKey);
     }
-    const editingApp = entry.current.app;
-    const defaultGroupId = entry.current.group;
-    const latest = useRef(options);
-    latest.current = options;
-    const alive = useRef(true);
-    useEffect(() => {
-        alive.current = true;
-        return () => {
-            alive.current = false;
-        };
-    }, []);
-    function isCurrent(revision: number) {
-        return alive.current && entry.current.revision === revision &&
-            Boolean(latest.current.sessionKey);
-    }
-    const controllers = useMemo(() => new Set<AbortController>(), [sessionKey]);
+    const { controllers } = entry;
     const request = useCallback(async <T>(
         path: string,
         init: RequestInit = {},
@@ -107,10 +96,6 @@ export function useAppSession(options: AppSessionOptions) {
         } finally {
             controllers.delete(controller);
         }
-    }, [controllers]);
-    useEffect(() => () => {
-        for (const controller of controllers) controller.abort();
-        controllers.clear();
     }, [controllers]);
 
     // Form fields
@@ -138,24 +123,26 @@ export function useAppSession(options: AppSessionOptions) {
     >("idle");
     const [urlFetchMessage, setUrlFetchMessage] = useState("");
     const [formError, setFormError] = useState("");
-    const [, setIsSubmitting] = useState(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
     const [isUploadingIcon, setIsUploadingIcon] = useState(false);
     const [isFetchingUrlIcon, setIsFetchingUrlIcon] = useState(false);
 
     const [confirmDialog, setConfirmDialog] = useState<
         { type: "duplicate" | "icon_update"; parsedHref: string } | null
     >(null);
-    const lastConfirmTypeRef = useRef<"duplicate" | "icon_update">("duplicate");
-    if (confirmDialog) lastConfirmTypeRef.current = confirmDialog.type;
-    const activeConfirmType = confirmDialog?.type ?? lastConfirmTypeRef.current;
+    const [activeConfirmType, setActiveConfirmType] = useState<
+        "duplicate" | "icon_update"
+    >("duplicate");
+    if (confirmDialog && activeConfirmType !== confirmDialog.type) {
+        setActiveConfirmType(confirmDialog.type);
+    }
     const submitTriggerRef = useRef<HTMLElement | null>(null);
     const lastFetchedUrlRef = useRef("");
     const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
         undefined,
     );
 
-    const latestFields = useRef({ appUrl, appName, iconTab });
-    latestFields.current = { appUrl, appName, iconTab };
+    const latestFields = useCommittedRef({ appUrl, appName, iconTab });
     const urlRevision = useRef(0);
     const iconRevision = useRef(0);
     const urlPending = useRef<
@@ -177,6 +164,7 @@ export function useAppSession(options: AppSessionOptions) {
     }
 
     function setIconTab(tab: IconTab) {
+        if (!isCurrent(revision)) return;
         if (tab !== iconTab) {
             iconRevision.current++;
             uploadPending.current?.controller.abort();
@@ -193,6 +181,7 @@ export function useAppSession(options: AppSessionOptions) {
             iconRevision.current === operation.version;
     }
     function setIconImageUrl(value: string) {
+        if (!isCurrent(revision)) return;
         if (value !== iconImageUrl) {
             iconRevision.current++;
             imagePending.current?.controller.abort();
@@ -208,14 +197,14 @@ export function useAppSession(options: AppSessionOptions) {
     }, [appUrl]);
 
     // Only a domain session transition initializes the draft.
-    const [initializedKey, setInitializedKey] = useState<string | null>(null);
-    if (initializedKey !== sessionKey) {
-        setInitializedKey(sessionKey);
-        iconRevision.current++;
-        urlPending.current = null;
-        uploadPending.current = null;
-        imagePending.current = null;
-        savePending.current = null;
+    if (changing) {
+        setEntry({
+            key: sessionKey,
+            revision,
+            app: editingApp,
+            group: defaultGroupId,
+            controllers: entry.revision === 0 ? controllers : new Set<AbortController>(),
+        });
 
         setFormError("");
         setUrlValidationError("");
@@ -245,7 +234,6 @@ export function useAppSession(options: AppSessionOptions) {
                         : null))
                 : null,
         );
-        lastFetchedUrlRef.current = editingApp?.url ?? "";
         setIconTabState(
             initialSource === "upload" || initialSource === "url" ||
                 initialSource === "ai"
@@ -254,7 +242,22 @@ export function useAppSession(options: AppSessionOptions) {
         );
     }
 
-    useEffect(() => () => clearTimeout(debounceTimerRef.current), [sessionKey]);
+    // Suspense disconnects layout effects while retaining the draft and its busy flags.
+    useEffect(() => {
+        mounted.current = true;
+        lastFetchedUrlRef.current = editingApp?.url ?? "";
+        return () => {
+            mounted.current = false;
+            clearTimeout(debounceTimerRef.current);
+            urlPending.current = null;
+            uploadPending.current = null;
+            imagePending.current = null;
+            savePending.current = null;
+            submitTriggerRef.current = null;
+            for (const controller of controllers) controller.abort();
+            controllers.clear();
+        };
+    }, [revision, editingApp, controllers]);
 
     const isDirty = useMemo(() => {
         if (editingApp) {
@@ -295,7 +298,8 @@ export function useAppSession(options: AppSessionOptions) {
 
     // Perform URL detection
     async function doDetectUrl(targetUrl: string) {
-        const operationKey = entry.current.revision;
+        const operationKey = revision;
+        if (!isCurrent(operationKey)) return;
         if (
             urlPending.current?.url === targetUrl &&
             urlPending.current.revision === operationKey
@@ -351,6 +355,7 @@ export function useAppSession(options: AppSessionOptions) {
     }
 
     function handleUrlChange(val: string) {
+        if (!isCurrent(revision)) return;
         setAppUrl(val);
         setFormError("");
         setUrlValidationError("");
@@ -369,7 +374,7 @@ export function useAppSession(options: AppSessionOptions) {
         clearDebounce();
 
         if (normalized && normalized !== lastFetchedUrlRef.current) {
-            const scheduledRevision = entry.current.revision;
+            const scheduledRevision = revision;
             debounceTimerRef.current = setTimeout(() => {
                 if (isCurrent(scheduledRevision)) void doDetectUrl(normalized);
             }, 750);
@@ -377,6 +382,7 @@ export function useAppSession(options: AppSessionOptions) {
     }
 
     function handleUrlBlur() {
+        if (!isCurrent(revision)) return;
         const normalized = normalizeUrl(appUrl);
         if (
             normalized &&
@@ -389,6 +395,7 @@ export function useAppSession(options: AppSessionOptions) {
     }
 
     function handleRetryFetch() {
+        if (!isCurrent(revision)) return;
         clearDebounce();
         const normalized = normalizeUrl(appUrl);
         if (normalized) void doDetectUrl(normalized);
@@ -405,9 +412,9 @@ export function useAppSession(options: AppSessionOptions) {
         ) => Promise<{ id: string; url: string }>;
         onFinally?: () => void;
     }) {
-        if (params.slot.current) return;
+        if (!isCurrent(revision) || params.slot.current) return;
         const operation: IconOperation = {
-            revision: entry.current.revision,
+            revision: revision,
             version: ++iconRevision.current,
             controller: new AbortController(),
         };
@@ -433,7 +440,7 @@ export function useAppSession(options: AppSessionOptions) {
     }
 
     async function handleFileUpload(e: ChangeEvent<HTMLInputElement>) {
-        if (uploadPending.current) return;
+        if (!isCurrent(revision) || uploadPending.current) return;
         const file = e.target.files?.[0];
         if (!file) return;
         if (file.size > WEBAPP_ICON_UPLOAD_MAX_BYTES) {
@@ -482,7 +489,7 @@ export function useAppSession(options: AppSessionOptions) {
         overrideIconSource?: IconSource;
         overrideIconPreviewUrl?: string | null;
     }) {
-        const operationKey = entry.current.revision;
+        const operationKey = revision;
         // Persist the current draft immediately; missing icons are filled after
         // creation by the workspace queue, not by awaiting remote metadata here.
         clearDebounce();
@@ -544,7 +551,8 @@ export function useAppSession(options: AppSessionOptions) {
         task: (operationKey: number) => Promise<void>,
         clearConfirm = false,
     ) {
-        const operationKey = entry.current.revision;
+        const operationKey = revision;
+        if (!isCurrent(operationKey) || savePending.current !== null) return;
         savePending.current = operationKey;
         setIsSubmitting(true);
         setFormError("");
@@ -564,9 +572,12 @@ export function useAppSession(options: AppSessionOptions) {
     }
 
     function handleCancelConfirm() {
-        if (savePending.current !== null) return;
+        if (!isCurrent(revision) || savePending.current !== null) return;
         setConfirmDialog(null);
-        requestAnimationFrame(() => submitTriggerRef.current?.focus());
+        const trigger = submitTriggerRef.current;
+        requestAnimationFrame(() => {
+            if (isCurrent(revision)) trigger?.focus();
+        });
     }
 
     async function handleConfirmDuplicate() {
@@ -597,9 +608,9 @@ export function useAppSession(options: AppSessionOptions) {
     }
 
     async function handleSubmit(e: FormEvent) {
-        const operationKey = entry.current.revision;
+        const operationKey = revision;
         e.preventDefault();
-        if (savePending.current !== null) return;
+        if (!isCurrent(operationKey) || savePending.current !== null) return;
         setFormError("");
 
         const raw = appUrl.trim();
@@ -661,7 +672,7 @@ export function useAppSession(options: AppSessionOptions) {
         if (iconError) setIconExpanded(true);
     }, [iconError]);
     const logo = useLogoSession({
-        sessionKey: sessionKey ? `${sessionKey}:${entry.current.revision}` : "",
+        sessionKey: sessionKey ? `${sessionKey}:${revision}` : "",
         enabled: iconTab === "ai",
         get iconEpoch() {
             return iconRevision.current;
@@ -695,9 +706,7 @@ export function useAppSession(options: AppSessionOptions) {
         urlFetchMessage,
         urlValidationError,
         formError,
-        get isSubmitting() {
-            return savePending.current !== null;
-        },
+        isSubmitting,
         isUploadingIcon,
         isFetchingUrlIcon,
         confirmDialog,

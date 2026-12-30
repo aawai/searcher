@@ -6,6 +6,7 @@ import {
     useContext,
     useEffect,
     useLayoutEffect,
+    useMemo,
     useRef,
     useState,
 } from "react";
@@ -17,6 +18,7 @@ import {
     useNavigate,
     useNavigationType,
 } from "react-router-dom";
+import { useCommittedRef } from "../lib/use-committed-ref.ts";
 
 /** A guard decides whether this particular navigation destroys its content. */
 export type NavigationIntent = Parameters<BlockerFunction>[0];
@@ -205,8 +207,7 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
         }
     }, [blocker]);
 
-    const blockerRef = useRef(blocker);
-    blockerRef.current = blocker;
+    const blockerRef = useCommittedRef(blocker);
 
     const reset = useCallback((decision?: Pending) => {
         const previous = current.current;
@@ -216,7 +217,7 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
         actionInterrupted.current = false;
         setPending(null);
         if (blockerRef.current.state === "blocked") blockerRef.current.reset();
-    }, []);
+    }, [blockerRef]);
 
     const proceed = useCallback((decision: Pending) => {
         const previous = current.current;
@@ -317,7 +318,7 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
         }
         committed.current = { intent: previous.intent, callbacks: approved };
         latest.proceed();
-    }, [navigate]);
+    }, [navigate, blockerRef]);
 
     const register = useCallback((id: symbol, guard: GuardRef) => {
         guards.current.set(id, guard);
@@ -384,16 +385,12 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
             globalThis.removeEventListener("beforeunload", preventUnload);
     }, []);
 
+    const value = useMemo(
+        () => ({ register, pending, proceed, reset, requestDestructiveAction }),
+        [register, pending, proceed, reset, requestDestructiveAction],
+    );
     return (
-        <NavigationGuardContext.Provider
-            value={{
-                register,
-                pending,
-                proceed,
-                reset,
-                requestDestructiveAction,
-            }}
-        >
+        <NavigationGuardContext.Provider value={value}>
             {children}
         </NavigationGuardContext.Provider>
     );
@@ -419,12 +416,11 @@ export function useNavigationGuard(
 ): BlockedNavigation | null {
     const context = useContext(NavigationGuardContext);
     if (!context) throw new Error("NavigationGuardProvider is required");
-    const id = useRef(Symbol("navigation-guard"));
-    const latest = useRef(guard);
-    latest.current = guard;
+    const [id] = useState(() => Symbol("navigation-guard"));
+    const latest = useCommittedRef(guard);
     const { register, pending, proceed, reset } = context;
-    useLayoutEffect(() => register(id.current, latest), [register]);
-    if (!pending || pending.owners[pending.index] !== id.current) return null;
+    useLayoutEffect(() => register(id, latest), [register, id, latest]);
+    if (!pending || pending.owners[pending.index] !== id) return null;
     // A delayed relock response belongs to this decision, never the next one.
     return {
         location: pending.intent.nextLocation,

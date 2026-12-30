@@ -11,6 +11,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -531,11 +532,10 @@ export function WorkspaceDock({
     const [dndActive, setDndActive] = useState<boolean>(
         () => dndLoader.getCached() !== null,
     );
-    const loadedDndRef = useRef<WorkspaceDockDndPrimitives | null>(loadedDnd);
-    loadedDndRef.current = loadedDnd;
-    const dndActiveRef = useRef(dndActive);
-    dndActiveRef.current = dndActive;
+    const loadedDndRef = useCommittedRef(loadedDnd);
+    const dndActiveRef = useCommittedRef(dndActive);
     const mountedRef = useRef(true);
+    const focusFrame = useRef<number | null>(null);
     const pendingFocusTargetRef = useRef<DockFocusTarget>(null);
     const pendingDndSwapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
         null,
@@ -677,10 +677,14 @@ export function WorkspaceDock({
         Boolean(itemMenu) ||
         isDraggingItem ||
         Boolean(error);
-    useEffect(() => {
+    useLayoutEffect(() => {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
+            if (focusFrame.current !== null) {
+                cancelAnimationFrame(focusFrame.current);
+                focusFrame.current = null;
+            }
             if (pendingDndSwapTimerRef.current !== null) {
                 clearTimeout(pendingDndSwapTimerRef.current);
                 pendingDndSwapTimerRef.current = null;
@@ -703,7 +707,7 @@ export function WorkspaceDock({
                 // Keep static dock functional if lazy DnD chunk fails to load.
             },
         );
-    }, [dndLoader]);
+    }, [dndLoader, loadedDndRef]);
 
     const barPresence = usePresence<HTMLElement>(isMounted && !isCollapsed);
     const ballPresence = usePresence<HTMLButtonElement>(
@@ -920,6 +924,7 @@ export function WorkspaceDock({
         };
     }, [
         barPresence.mounted,
+        barPresence.ref,
         isMobile,
         vertical,
         visibleSystemIds.length,
@@ -1084,10 +1089,12 @@ export function WorkspaceDock({
                 setLayout({ collapsed: false });
             }
             revealDock();
-            requestAnimationFrame(() => {
-                const dockNav = document.querySelector<HTMLElement>(
-                    "nav[aria-label='任务栏']",
-                );
+            if (focusFrame.current !== null) {
+                cancelAnimationFrame(focusFrame.current);
+            }
+            focusFrame.current = requestAnimationFrame(() => {
+                focusFrame.current = null;
+                const dockNav = barPresence.ref.current;
                 if (dockNav) {
                     const target =
                         dockNav.querySelector<HTMLElement>(
@@ -1113,6 +1120,7 @@ export function WorkspaceDock({
         layout.collapsed,
         setLayout,
         revealDock,
+        barPresence.ref,
     ]);
 
     // Navigation handler
@@ -1153,7 +1161,9 @@ export function WorkspaceDock({
     const closeItemMenu = () => {
         const anchor = itemMenu?.anchor;
         setItemMenu(null);
-        requestAnimationFrame(() => {
+        if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
+        focusFrame.current = requestAnimationFrame(() => {
+            focusFrame.current = null;
             const fallback = optionsRef.current?.isConnected
                 ? optionsRef.current
                 : barPresence.ref.current?.querySelector<HTMLElement>("button");
@@ -1399,14 +1409,17 @@ export function WorkspaceDock({
         return () => clearTimeout(timer);
     }, [barPresence.mounted, loadedDnd, requestDockDnd]);
 
-    const swapBlockedRef = useRef(false);
-    swapBlockedRef.current =
-        !barPresence.mounted ||
+    const swapBlocked = !barPresence.mounted ||
         barPresence.ending ||
         itemMenu !== null ||
         optionsMenuOpen ||
         isDraggingItem ||
         Boolean(ballDragState?.isDragging);
+    // A long press blocks the swap synchronously, before its menu commits.
+    const swapBlockedRef = useRef(swapBlocked);
+    useLayoutEffect(() => {
+        swapBlockedRef.current = swapBlocked;
+    }, [swapBlocked]);
 
     const activateDndIfSafe = useCallback(() => {
         if (
@@ -1421,7 +1434,7 @@ export function WorkspaceDock({
             document.activeElement,
         );
         setDndActive(true);
-    }, [barPresence.ref]);
+    }, [barPresence.ref, loadedDndRef, dndActiveRef, swapBlockedRef]);
 
     useEffect(() => {
         if (loadedDnd && !dndActive) activateDndIfSafe();
@@ -1446,7 +1459,7 @@ export function WorkspaceDock({
             pendingDndSwapTimerRef.current = null;
             activateDndIfSafe();
         }, 0);
-    }, [activateDndIfSafe]);
+    }, [activateDndIfSafe, loadedDndRef, dndActiveRef]);
 
     useLayoutEffect(() => {
         if (!dndActive || !pendingFocusTargetRef.current) return;

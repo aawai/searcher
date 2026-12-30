@@ -592,6 +592,26 @@ test("summarizeMastheadEntry handles code, tasks-only, prose, and untitled notes
     );
 });
 
+test("masthead projections distinguish same-version edits and restored snapshots", () => {
+    const note = noteFixture({ title: "计划", body: "- [ ] 原任务" });
+    const edited = { ...note, body: "- [x] 临时任务" };
+    const redacted = { ...note, body: "", isLocked: true, locked: true };
+    for (const [source, text, done] of [
+        [note, "原任务", 0],
+        [edited, "临时任务", 1],
+        [note, "原任务", 0],
+    ] as const) {
+        assertEquals(summarizeMastheadEntry(source), {
+            kind: "tasks-only", text: `待办 ${done} / 1`, total: 1, done,
+        });
+        const model = aggregateMastheadTasks([source]);
+        assertEquals(model.done, done);
+        assertEquals(model.items.map((task) => task.text), [text]);
+    }
+    assertEquals(aggregateMastheadTasks([redacted]).items, []);
+    assertEquals(summarizeMastheadEntry(redacted), { kind: "text", segments: [] });
+});
+
 test("aggregateMastheadTasks aligns ordinals with setTaskChecked", () => {
     const noteA = noteFixture({
         id: "n-a",

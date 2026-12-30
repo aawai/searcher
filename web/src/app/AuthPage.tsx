@@ -21,11 +21,11 @@ import {
 import { Button } from "../components/ui/button.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { api, json } from "../lib/api.ts";
+import { errorMessage, useAppState } from "./state.tsx";
 import {
-    errorMessage,
+    appearanceFromInitialPreferences,
     extractGuestRegistrationPreferences,
-    useAppState,
-} from "./state.tsx";
+} from "./registration-appearance.ts";
 import { authDestination, routes } from "./routes.ts";
 import "./narrow-form.css";
 import "./auth.css";
@@ -43,12 +43,11 @@ const pageTitles: Record<AuthKind, string> = {
 export function AuthPage({ kind }: { kind: AuthKind }) {
     const navigate = useNavigate();
     const location = useLocation();
-    const { login, user, ready, appearance } = useAppState();
+    const { login, loginPending: busy, user, ready, appearance } = useAppState();
     const [username, setUsername] = useState("");
     const [displayName, setDisplayName] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
-    const [busy, setBusy] = useState(false);
     const [usernameTouched, setUsernameTouched] = useState(false);
     const [passwordTouched, setPasswordTouched] = useState(false);
     // A submit attempt belongs to the page it happened on, so switching
@@ -155,6 +154,7 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
 
     async function submit(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (busy) return;
         if (kind === "register" && registrationAvailability !== "open") {
             let message = "正在检查注册状态，请稍候";
             if (registrationAvailability === "closed") {
@@ -175,7 +175,6 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
             return;
         }
         setError("");
-        setBusy(true);
         try {
             const path = kind === "login"
                 ? "/api/auth/login"
@@ -186,19 +185,15 @@ export function AuthPage({ kind }: { kind: AuthKind }) {
             const body = kind === "login"
                 ? { username, password }
                 : { username, displayName, password, initialPreferences };
-            const result = await api<{ user: UserDto }>(
-                path,
-                json("POST", body),
-            );
-            // The `ready && user` effect then leaves for the destination, once.
-            login(
-                result.user,
-                initialPreferences ? { initialPreferences } : undefined,
+            // The ready/user effect handles navigation, including a remounted form.
+            await login(
+                () => api<{ user: UserDto }>(path, json("POST", body)),
+                initialPreferences
+                    ? appearanceFromInitialPreferences(initialPreferences)
+                    : undefined,
             );
         } catch (err) {
             setError(errorMessage(err));
-        } finally {
-            setBusy(false);
         }
     }
     const destination = authDestination(location.search);

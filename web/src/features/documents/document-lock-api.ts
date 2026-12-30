@@ -4,6 +4,7 @@ import type {
     DocumentLockStatusDto,
 } from "@shared/documents.ts";
 import { api, json } from "../../lib/api.ts";
+import { registerDocumentSessionCache } from "./document-session-caches.ts";
 
 export const DOCUMENT_LOCK_POLICY_OPTIONS: ReadonlyArray<{
     value: DocumentAutoLockPolicy;
@@ -49,6 +50,8 @@ export function clearCachedDocumentLockStatus(): void {
     inflightStatus = null;
     currentStatus = null;
 }
+
+registerDocumentSessionCache("lock", clearCachedDocumentLockStatus);
 
 export async function fetchDocumentLockStatus(
     options?: { force?: boolean },

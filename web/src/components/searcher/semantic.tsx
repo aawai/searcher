@@ -451,13 +451,11 @@ function UndoToastLayer(
     const pointerInside = useRef(false);
     const focusInside = useRef(false);
     const paused = useRef(false);
-    const pauseChangeRef = useRef(onPauseChange);
-    pauseChangeRef.current = onPauseChange;
     function updatePause() {
         const next = pointerInside.current || focusInside.current;
         if (next === paused.current) return;
         paused.current = next;
-        pauseChangeRef.current?.(next);
+        onPauseChange?.(next);
     }
     const surface = useWindowSurface();
     const effectiveHost = host !== undefined

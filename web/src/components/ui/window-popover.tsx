@@ -8,6 +8,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils.ts";
 import { useEscapeLayer } from "./escape-layer-stack.tsx";
@@ -99,16 +100,11 @@ export function WindowPopover({
         (typeof document !== "undefined" ? document.body : null);
     const inWindow = Boolean(surface?.overlayHost);
     const panelRef = useRef<HTMLDivElement>(null);
-    const onOpenChangeRef = useRef(onOpenChange);
-    onOpenChangeRef.current = onOpenChange;
-    const anchorRefLatest = useRef(anchorRef);
-    anchorRefLatest.current = anchorRef;
-    const closeOnOutsidePressRef = useRef(closeOnOutsidePress);
-    closeOnOutsidePressRef.current = closeOnOutsidePress;
-    const autoFocusRef = useRef(autoFocus);
-    autoFocusRef.current = autoFocus;
-    const restoreFocusRefLatest = useRef(restoreFocusRef);
-    restoreFocusRefLatest.current = restoreFocusRef;
+    const onOpenChangeRef = useCommittedRef(onOpenChange);
+    const anchorRefLatest = useCommittedRef(anchorRef);
+    const closeOnOutsidePressRef = useCommittedRef(closeOnOutsidePress);
+    const autoFocusRef = useCommittedRef(autoFocus);
+    const restoreFocusRefLatest = useCommittedRef(restoreFocusRef);
     const previousFocusRef = useRef<HTMLElement | null>(null);
     const closedByOutsidePressRef = useRef(false);
     const [coords, setCoords] = useState<PopoverCoords>({
@@ -229,7 +225,7 @@ export function WindowPopover({
             maxHeight,
             side: resolvedSide,
         });
-    }, [anchorRef, align, padding, side, sideOffset, surface?.frameElement, surface?.overlayHost]);
+    }, [anchorRef, onOpenChangeRef, align, padding, side, sideOffset, surface?.frameElement, surface?.overlayHost]);
 
     useLayoutEffect(() => {
         if (!open) return;
@@ -302,7 +298,10 @@ export function WindowPopover({
                 restore.focus({ preventScroll: true });
             }
         };
-    }, [open]);
+    }, [
+        open, anchorRefLatest, autoFocusRef, closeOnOutsidePressRef,
+        onOpenChangeRef, restoreFocusRefLatest,
+    ]);
 
     if (!presence.mounted || !portalHost) return null;
 

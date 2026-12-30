@@ -1,7 +1,33 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
-import { useRef, useState } from "react";
+import { startTransition, Suspense, useRef, useState } from "react";
+import { WindowOverlay } from "./window-overlay.tsx";
 import { hoverMouse, withUi } from "./test-helpers.ts";
+
+test("WindowOverlay: Escape ignores an uncommitted replacement handler", () =>
+    withUi(async ({ render, root, actFlush, keyDown, mustQuery }, ui) => {
+        const calls: string[] = [];
+        const pending = new Promise<never>(() => {});
+        function Suspend(): never {
+            throw pending;
+        }
+        const view = (label: string) => (
+            <ui.EscapeLayerProvider>
+                <Suspense fallback={null}>
+                    <WindowOverlay open label={label} onOpenChange={() => calls.push(label)}>
+                        <button>{label}</button>
+                        {label === "pending" && <Suspend />}
+                    </WindowOverlay>
+                </Suspense>
+            </ui.EscapeLayerProvider>
+        );
+        await render(view("first"));
+        await actFlush(() => startTransition(() => root.render(view("pending"))));
+        keyDown(mustQuery("button"), "Escape");
+        await render(view("second"));
+        keyDown(mustQuery("button"), "Escape");
+        assertEquals(calls, ["first", "second"]);
+    }));
 
 test("Phase 2 overlays: Tooltip Escape layer and recent-escape suppression", () =>
     withUi(

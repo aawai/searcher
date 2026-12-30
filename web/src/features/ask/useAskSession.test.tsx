@@ -10,6 +10,7 @@ import type { DocumentUpdatedEvent } from "@shared/documents.ts";
 import * as chat from "./useChatTasks.ts";
 import * as spaces from "./SpaceNavigator.tsx";
 import { useAskSession, type AskSession } from "./useAskSession.ts";
+import { useConversationHistory } from "./useConversationHistory.ts";
 import { makeAiMessage } from "./test-helpers.ts";
 import type { ConversationFullData } from "./types.ts";
 import type { ContextPreview } from "@shared/ai/context.ts";
@@ -47,6 +48,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
     const onError = vi.fn();
     const sendImmediate = vi.fn(async () => true);
     let session!: AskSession;
+    let sidebar!: ReturnType<typeof useConversationHistory>;
     const models = ["model", "special", "space-model"].map((id, i) => ({
         id, modelId: id, providerId: "p-" + id, enabled: true, visibleToUsers: true,
         supportsStreaming: true, supportsText: true, supportsVision: i > 0,
@@ -61,14 +63,17 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
         const [instruction, setInstruction] = useState<string | null>("private");
         const [data, setData] = useState<ConversationFullData | null>(
             existing ? {
-                conversation: { id: "c-1", activeLeafMessageId: "answer", historyEnabled: true, spaceId },
+                conversation: { id: "c-1", activeLeafMessageId: "answer", historyEnabled: true, spaceId, title: "chat", updatedAt: 1 },
                 messages: [message, original],
             } as ConversationFullData : null,
         );
+        sidebar = useConversationHistory(owner);
+        const { loadHistory } = sidebar;
         session = useAskSession({
-            data, setData, routeId, inputRef, epoch, instruction, retryOpen,
+            loadHistory, data, setData, routeId, inputRef, epoch, instruction, retryOpen,
             sendImmediate, onError,
             host: { location: { search: "" } },
+            leaseOwner: { forget: vi.fn() },
             ready, aiHandoff: handoff,
             historyEnabled: true,
             accountId: owner,
@@ -91,9 +96,76 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
     return {
         Editor, submit, read, onError, sendImmediate, retryOpen, epoch,
         get session() { return session; },
+        get history() { return sidebar.history; },
+        get loadHistory() { return sidebar.loadHistory; },
     };
 }
 
+test("a superseded history failure does not leave a banner after the latest refresh succeeds", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        const first = Promise.withResolvers<unknown>();
+        const latest = Promise.withResolvers<unknown>();
+        f.read.mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise);
+        f.session.refreshHistory();
+        f.session.refreshHistory();
+        await actFlush(() => first.reject(new Error("obsolete failure")));
+        const rows = [{ id: "c-2", title: "latest" }];
+        await actFlush(() => latest.resolve(rows));
+        expect(f.history).toEqual(rows);
+        expect(f.onError).not.toHaveBeenCalled();
+        f.read.mockRejectedValueOnce(new Error("offline"));
+        await actFlush(() => f.session.refreshHistory());
+        expect(f.onError).toHaveBeenCalledWith("网络异常，请重试");
+    });
+});
+
+test("moving a conversation uses the instruction belonging to the accepted revision", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        const saved = {
+            id: "c-1", userId: "owner", historyEnabled: true, title: "chat",
+            revision: 1, createdAt: 1, updatedAt: 2, systemInstruction: "old",
+        };
+        await actFlush(() => f.session.moved(saved));
+        expect(f.session.delivery.build("first").systemInstruction).toBe("old");
+        const moved = {
+            ...saved, revision: 3, updatedAt: 4, spaceId: "space", systemInstruction: null,
+            title: "Renamed before moving", titleManual: true,
+        };
+        f.read.mockResolvedValueOnce([moved]);
+        await actFlush(() => f.session.moved(moved));
+        expect(f.history).toEqual([moved]);
+        expect(f.session.delivery.build("next").systemInstruction).toBeUndefined();
+        await actFlush(() => f.session.moved(saved));
+        expect(f.session.delivery.build("again").systemInstruction).toBeUndefined();
+        expect(f.session.conversation?.title).toBe(moved.title);
+    });
+});
+
+test("only a successful silent refresh supersedes a user refresh failure", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        for (const success of [true, false]) {
+            const pin = Promise.withResolvers<unknown>();
+            const stream = Promise.withResolvers<unknown>();
+            f.read.mockReturnValueOnce(pin.promise).mockReturnValueOnce(stream.promise);
+            f.session.refreshHistory();
+            const silent = f.loadHistory("silent").catch(() => {});
+            await actFlush(async () => {
+                if (success) stream.resolve([{ id: "c-1", pinnedAt: 100 }]);
+                else stream.reject(new Error("offline"));
+                await silent;
+                pin.reject(new Error("offline"));
+            });
+            expect(f.onError).toHaveBeenCalledTimes(success ? 0 : 1);
+            expect(f.history).toEqual([{ id: "c-1", pinnedAt: 100 }]);
+        }
+    });
+});
 test("background confirmation rechecks chat permission even without references", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const permission = vi.spyOn(access, "useAiAccess").mockReturnValue(() => true);

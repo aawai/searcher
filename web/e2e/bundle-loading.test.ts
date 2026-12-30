@@ -7,7 +7,13 @@ import {
     type ManifestChunk,
     readProductionManifest,
 } from "./helpers/manifest.ts";
-import { type E2eHarness, openE2eHarness } from "./helpers/production-app.ts";
+import { ensureSidebarOpen, libraryWindow } from "./helpers/library.ts";
+import { choosePreset, DESKTOP } from "./helpers/window-geometry.ts";
+import {
+    type E2eHarness,
+    openAuthenticatedPage,
+    openE2eHarness,
+} from "./helpers/production-app.ts";
 
 function navigateClientSide(page: Page, path: string): Promise<void> {
     // Guests have no AI link: navigate client-side like a router link would.
@@ -248,6 +254,98 @@ test("production bundle loading and route isolation contracts", async () => {
                 0,
                 "Error boundary must clear when navigating to Home",
             );
+        },
+    );
+
+    await runE2eStep(
+        "A failed shell chunk outside the outlet shows a recoverable root error",
+        async () => {
+            assert(botanicalKey, "guest wallpaper is part of the shell");
+            await using isolated = await openIsolatedPage(harness);
+            const { page } = isolated;
+            const url = origin + "/" + manifest[botanicalKey].file;
+            const illustration = Object.values(manifest).find((chunk) =>
+                chunk.src?.endsWith("illustrations/botanical.tsx")
+            );
+            assert(illustration, "the recovery illustration is a lazy asset");
+            const illustrationUrl = origin + "/" + illustration.file;
+            for (const asset of [url, illustrationUrl]) {
+                await page.route(asset, (route) => route.fulfill({ status: 404 }), { times: 1 });
+            }
+            const failedDecoration = page.waitForResponse(illustrationUrl);
+            await page.goto(origin + "/");
+            assertEquals((await failedDecoration).status(), 404);
+            const boundary = page.locator('[data-testid="route-error-boundary"]');
+            await boundary.waitFor();
+            await boundary.locator('[data-illustration="load-error"]').waitFor({ state: "detached" });
+            assert((await boundary.innerText()).includes("页面加载失败"));
+            assertEquals(await page.locator(".topbar").count(), 0);
+            await Promise.all([
+                page.waitForEvent("load"),
+                boundary.locator('[data-testid="route-retry-button"]').click(),
+            ]);
+            await page.locator('[data-testid="home-wallpaper-surface-scene"]').waitFor();
+            await page.locator(".topbar").waitFor();
+            assertEquals(await boundary.count(), 0);
+        },
+    );
+
+    await runE2eStep(
+        "A failed tasks chunk leaves the workspace usable and can be retried",
+        async () => {
+            await using session = await openAuthenticatedPage(harness, {
+                username: "tasks_chunk_retry",
+                path: "/?view=notes",
+                contextOptions: { ...DESKTOP, serviceWorkers: "block" },
+            });
+            const { page } = session;
+            await ensureSidebarOpen(page);
+            const frame = libraryWindow(page);
+            await choosePreset(page, frame, "resize-s");
+            for (let i = 0; i < 60; i++) await page.keyboard.press("ArrowUp");
+            await page.keyboard.press("Enter");
+            await page.waitForFunction(() =>
+                document.querySelector('[data-window-id="notes"]')
+                    ?.getBoundingClientRect().height === 240
+            );
+            await page.route(
+                "**/assets/DocumentTasksView-*.js",
+                (route) => route.fulfill({ status: 404, body: "Not found" }),
+                { times: 1 },
+            );
+            const trigger = page.locator('[data-notes-view="tasks"]');
+            await trigger.click();
+            const boundary = page.locator('[data-testid="route-error-boundary"]');
+            await boundary.waitFor();
+            assert(await trigger.isVisible());
+            await boundary.locator('[data-illustration="load-error"] > *').first()
+                .waitFor({ state: "attached" });
+            // A Playwright click can scroll overflow:hidden programmatically.
+            // Require wheel input to reveal both actions before clicking.
+            await boundary.hover();
+            await page.mouse.wheel(0, 800);
+            await page.waitForFunction(() => {
+                const shell = document.querySelector('[data-testid="route-error-boundary"]');
+                if (!shell || !shell.scrollTop) return false;
+                const bounds = shell.getBoundingClientRect();
+                const actions = shell.querySelectorAll("button");
+                return actions.length === 2 && Array.from(actions).every((button) => {
+                    const rect = button.getBoundingClientRect();
+                    return rect.top >= bounds.top && rect.bottom <= bounds.bottom &&
+                        button.contains(document.elementFromPoint(
+                            rect.left + rect.width / 2,
+                            rect.top + rect.height / 2,
+                        ));
+                });
+            });
+            await Promise.all([
+                page.waitForEvent("load"),
+                boundary.locator('[data-testid="route-retry-button"]').click(),
+            ]);
+            await ensureSidebarOpen(page);
+            await trigger.click();
+            await page.locator('[data-documents-overview="tasks"] input').waitFor();
+            assertEquals(await boundary.count(), 0);
         },
     );
 });

@@ -8,6 +8,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { MEDIA_QUERIES } from "../../design-system/breakpoints.ts";
@@ -96,14 +97,9 @@ export function WindowDrawer({
         (typeof document !== "undefined" ? document.body : null);
     const layerRef = useRef<HTMLDivElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
-    const onOpenChangeRef = useRef(onOpenChange);
-    onOpenChangeRef.current = onOpenChange;
-    const restoreRefLatest = useRef(restoreFocusRef);
-    restoreRefLatest.current = restoreFocusRef;
-    const restoreFocusFlagRef = useRef(restoreFocus);
-    restoreFocusFlagRef.current = restoreFocus;
-    const initialFocusRef = useRef(initialFocus);
-    initialFocusRef.current = initialFocus;
+    const restoreRefLatest = useCommittedRef(restoreFocusRef);
+    const restoreFocusFlagRef = useCommittedRef(restoreFocus);
+    const initialFocusRef = useCommittedRef(initialFocus);
     const previousFocusRef = useRef<HTMLElement | null>(null);
     const backdropPointerDownActiveRef = useRef(false);
     const lastInputModalityRef = useRef<"pointer" | "keyboard" | null>(null);
@@ -138,7 +134,7 @@ export function WindowDrawer({
         Boolean(open && (!surface || surface.active)),
         () => {
             lastInputModalityRef.current = "keyboard";
-            onOpenChangeRef.current(false);
+            onOpenChange(false);
         },
         "window-overlay",
     );
@@ -187,7 +183,7 @@ export function WindowDrawer({
                 restore.focus(focusOptions);
             }
         };
-    }, [open, portalHost]);
+    }, [open, portalHost, initialFocusRef, restoreFocusFlagRef, restoreRefLatest]);
 
     if (!portalHost || (!keepMounted && !presence.mounted)) return null;
 
@@ -251,7 +247,7 @@ export function WindowDrawer({
                         backdropPointerDownActiveRef.current
                     ) {
                         lastInputModalityRef.current = "pointer";
-                        onOpenChangeRef.current(false);
+                        onOpenChange(false);
                     }
                 }}
                 {...backdropAttributes}
@@ -290,7 +286,7 @@ export function WindowDrawer({
                                 aria-label="关闭"
                                 onClick={() => {
                                     lastInputModalityRef.current = "pointer";
-                                    onOpenChangeRef.current(false);
+                                    onOpenChange(false);
                                 }}
                             >
                                 <X

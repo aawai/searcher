@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { dirname, join } from "node:path";
 import type { DatabaseStore } from "../../db/database.ts";
 import {
@@ -180,7 +181,7 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
                 );
             }
             // Text size in bytes
-            const size = new TextEncoder().encode(att.data).length;
+            const size = Buffer.byteLength(att.data);
             if (size > MAX_TEXT_SIZE) {
                 throw new AttachmentValidationError(
                     `文本附件 ${att.name} 大小超过 1 MB 上限`,
@@ -193,6 +194,11 @@ export function validateAttachments(attachments?: AttachmentInput[]): void {
 function getBase64Payload(data: string): string {
     const commaIndex = data.indexOf(",");
     return commaIndex >= 0 ? data.slice(commaIndex + 1) : data;
+}
+
+const BASE64_CHAR = new Uint8Array(128);
+for (const ch of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") {
+    BASE64_CHAR[ch.charCodeAt(0)] = 1;
 }
 
 function validateBase64AndMeasure(raw: string): number | null {
@@ -208,14 +214,7 @@ function validateBase64AndMeasure(raw: string): number | null {
     if (padding > 0 && len % 4 !== 0) return null;
     const bodyLen = len - padding;
     for (let i = 0; i < bodyLen; i++) {
-        const c = raw.charCodeAt(i);
-        const valid =
-            (c >= 0x41 && c <= 0x5a) || // A-Z
-            (c >= 0x61 && c <= 0x7a) || // a-z
-            (c >= 0x30 && c <= 0x39) || // 0-9
-            c === 0x2b || // +
-            c === 0x2f; // /
-        if (!valid) return null;
+        if (!BASE64_CHAR[raw.charCodeAt(i)]) return null;
     }
     return Math.floor((len * 3) / 4) - padding;
 }
@@ -363,7 +362,7 @@ export async function withStagedAttachments<T>(
                 id: att.id || crypto.randomUUID(),
                 name: att.name,
                 mimeType,
-                size: new TextEncoder().encode(att.data).length,
+                size: Buffer.byteLength(att.data),
                 data: att.data,
             });
         }

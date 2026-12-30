@@ -4,7 +4,10 @@ import {
     extractRichTableCellTexts,
     parseSafeRichTableHtml,
 } from "@shared/rich-table.ts";
-import { documentSnippet } from "./markdown.ts";
+import {
+    documentSnippet,
+    type ParsedDocumentMarkdown,
+} from "../../shared/markdown.ts";
 
 const processor = remark().use(remarkGfm);
 
@@ -145,10 +148,12 @@ function extractFromText(
  * Strictly ignores fenced/indented code blocks, inline code, HTML, URL fragments,
  * and pure numeric hashtags such as `#123`.
  */
-export function extractDocumentMetadata(body: string): DocumentLinksAndTags {
-    if (!body || typeof body !== "string") return { tags: [], links: [] };
+export function extractDocumentMetadata(
+    body: string | ParsedDocumentMarkdown,
+): DocumentLinksAndTags {
+    if (!body) return { tags: [], links: [] };
 
-    const tree = processor.parse(body) as MdastNode;
+    const tree = typeof body === "string" ? processor.parse(body) : body.root;
     const tags: string[] = [];
     const seenTags = new Set<string>();
     const links: WikiLinkRef[] = [];

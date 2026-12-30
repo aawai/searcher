@@ -3,9 +3,12 @@ import { assertEquals } from "@std/assert";
 import { act, useEffect } from "react";
 import {
     type DockContextValue,
+    DockProvider,
     DockProviderSession,
     useDock,
 } from "./DockProvider.tsx";
+import { AppState, useAppState } from "../../app/state.tsx";
+import { writeFirstFrameOwner, writeFirstFrameUser } from "../../app/appearance-first-frame.ts";
 import { DOCK_SYSTEM_ITEMS, moveDockItem } from "./DockOrderList.tsx";
 import type { PreferencesDto } from "@shared/contracts.ts";
 import { DEFAULT_DOCK_PREFERENCES } from "@shared/dock.ts";
@@ -176,6 +179,108 @@ test("DockProvider: unmount prevents queued second mutation task from sending re
             );
         },
     );
+});
+
+for (const local of [true, false]) {
+    test("同账号首次登录确认保留排队的任务栏偏好，本机覆盖=" + local, async () => {
+        const original = globalThis.indexedDB;
+        setupMockIndexedDB();
+        const user = { id: "dock-first-" + local, username: "alice", displayName: "Alice", role: "user" as const };
+        const session = Promise.withResolvers<Response>();
+        const patches: string[][] = [];
+        try {
+            await withMockFetch(async (input, init) => {
+                if (requestUrl(input) === "/api/auth/session") return session.promise;
+                if (requestUrl(input) === "/api/webapps") return okEnvelopeResponse([]);
+                if (init?.method === "PATCH" && typeof init.body === "string") {
+                    const { dock } = JSON.parse(init.body) as Pick<PreferencesDto, "dock">;
+                    patches.push(dock.appIds);
+                    return okEnvelopeResponse({ dock });
+                }
+                return defaultDockResponse();
+            }, () => withMounted(async (ctx) => {
+                writeFirstFrameOwner(localStorage, user.id);
+                writeFirstFrameUser(localStorage, user);
+                let state!: ReturnType<typeof useAppState>;
+                let dock!: DockContextValue;
+                function Probe() {
+                    state = useAppState();
+                    dock = useDock();
+                    return null;
+                }
+                await ctx.render(<AppState><DockProvider><Probe /></DockProvider></AppState>);
+                const submitted = Promise.withResolvers<{ user: typeof user }>();
+                let login!: Promise<void>;
+                await ctx.actFlush(() => { login = state.login(() => submitted.promise); });
+                if (local) await ctx.actFlush(() => state.setDeviceLocalAppearanceOverride(true));
+                let writes!: Promise<void[]>;
+                await ctx.actFlush(() => {
+                    writes = Promise.all([dock.setPinned("first", true), dock.setPinned("second", true)]);
+                });
+                assertEquals(patches, []);
+                await ctx.actFlush(async () => {
+                    submitted.resolve({ user });
+                    await Promise.all([login, writes]);
+                    session.resolve(okEnvelopeResponse({ user: null }));
+                });
+                const expected = ["first", "second"];
+                assertEquals(dock.preferences.appIds, expected);
+                if (local) {
+                    assertEquals(patches, []);
+                    const saved = await getLocal<PreferencesDto["dock"]>("dock_local_prefs:" + user.id);
+                    assertEquals(saved?.appIds, expected);
+                } else {
+                    assertEquals(patches, [["first"], expected]);
+                    assertEquals((await state.loadPreferences())?.dock.appIds, expected);
+                }
+            }));
+        } finally {
+            globalThis.indexedDB = original;
+        }
+    });
+}
+
+test("同账号重新登录后，旧任务栏请求不能覆盖新偏好或继续发送排队写入", async () => {
+    const oldPatch = Promise.withResolvers<Response>();
+    const sent = Promise.withResolvers<void>();
+    let patches = 0;
+    let epoch = 1;
+    await withMockFetch(async (_input, init) => {
+        if (init?.method === "PATCH") {
+            patches++;
+            sent.resolve();
+            return oldPatch.promise;
+        }
+        return defaultDockResponse();
+    }, () => withMounted(async ({ render, actFlush, host }) => {
+        let dock!: DockContextValue;
+        const session = (generation: number) => (
+            <DockProviderSession
+                userId="same-account"
+                isSessionCurrent={() => epoch === generation}
+                loadPreferences={async () => ({
+                    dock: { ...DEFAULT_DOCK_PREFERENCES, appIds: ["session-" + generation] },
+                } as PreferencesDto)}
+                loadWebApps={async () => []}
+            >
+                <Harness onDock={(value) => { dock = value; }} />
+            </DockProviderSession>
+        );
+        await render(session(1));
+        let writes!: Promise<void[]>;
+        await actFlush(() => {
+            writes = Promise.all([dock.setPinned("old", true), dock.setPinned("queued", true)]);
+        });
+        await sent.promise;
+        epoch = 2;
+        await render(session(2));
+        await actFlush(async () => {
+            oldPatch.resolve(defaultDockResponse());
+            await writes;
+        });
+        assertEquals(patches, 1);
+        assertEquals(host.textContent, "session-2");
+    }));
 });
 
 test("DockProvider: refreshApps does not overwrite pending in-flight optimistic mutation", async () => {

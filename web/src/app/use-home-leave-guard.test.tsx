@@ -1,6 +1,7 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
-import { act, useRef, useState } from "react";
+import { act, useState } from "react";
+import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import {
     createMemoryRouter,
     Outlet,
@@ -91,8 +92,7 @@ test("useHomeLeaveGuard: blocks dirty external note when app form is closed and 
             currentPath = location.pathname;
             goTo = (to) => navigate(to);
             setFormMode = setMode;
-            const navRef = useRef<AppSessionNavigation | null>(null);
-            navRef.current = mode.session;
+            const navRef = useCommittedRef(mode.session);
             useHomeLeaveGuard({
                 sessionKey: mode.sessionKey,
                 navigationRef: navRef,

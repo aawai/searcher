@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { Fragment, useCallback, useEffect, useRef } from "react";
 import { buttonVariants } from "../components/ui/button.tsx";
 import { EmptyState, StatusBanner } from "../components/searcher/semantic.tsx";
 import { useAppState } from "./state.tsx";
@@ -34,7 +34,10 @@ export function AccountContent(
             mounted.current = false;
         };
     }, []);
-    const isCurrent = () => mounted.current && authSession.isCurrent();
+    const isCurrent = useCallback(
+        () => mounted.current && authSession.isCurrent(),
+        [authSession],
+    );
 
     if (!user) {
         const emptyContent = (
@@ -66,7 +69,7 @@ export function AccountContent(
     const isForcedReset = Boolean(user.mustChangePassword);
 
     const accountBody = (
-        <>
+        <Fragment key={authSession.generation}>
             {isForcedReset && (
                 <StatusBanner
                     tone="warning"
@@ -102,7 +105,7 @@ export function AccountContent(
                 mountedRef={mounted}
                 isCurrent={isCurrent}
             />
-        </>
+        </Fragment>
     );
 
     return embeddedInShell ? accountBody : (

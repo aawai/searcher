@@ -38,22 +38,27 @@ export function setTaskChecked(
     index: number,
     checked: boolean,
 ): string | null {
-    const task = taskAt(body, index);
-    if (!task) return null;
-    const mark = task.offset + task.marker[0].length - 2;
-    return body.slice(0, mark) + (checked ? "x" : " ") + body.slice(mark + 1);
+    const mark = taskMark(body, index);
+    return mark === null ? null : replaceMark(body, mark, checked);
 }
 
-/** Returns the marker match and source offset of the `index`-th task, or null. */
-function taskAt(
+function replaceMark(body: string, mark: number, checked: boolean) {
+    const value = checked ? "x" : " ";
+    return body[mark] === value
+        ? body
+        : body.slice(0, mark) + value + body.slice(mark + 1);
+}
+
+/** Offset of the character inside the checkbox, not of the list marker. */
+function taskMark(
     body: string,
     index: number,
-): { offset: number; marker: RegExpExecArray } | null {
-    const offset = taskOffsets(parseNoteMarkdown(body), [])[index];
+    offsets = taskOffsets(parseNoteMarkdown(body), []),
+) {
+    const offset = offsets[index];
     if (offset === undefined) return null;
     const marker = TASK_MARKER.exec(body.slice(offset));
-    if (!marker) return null;
-    return { offset, marker };
+    return marker ? offset + marker[0].length - 2 : null;
 }
 
 function countTasks(
@@ -91,8 +96,8 @@ function taskLine(body: string, start: number): string {
  * source has no such task.
  */
 export function taskRowText(body: string, index: number): string | null {
-    const task = taskAt(body, index);
-    return task ? taskLine(body, task.offset + task.marker[0].length) : null;
+    const mark = taskMark(body, index);
+    return mark === null ? null : taskLine(body, mark + 2);
 }
 
 /** A checkbox change, identified by ordinal plus the row text it was made on. */
@@ -106,35 +111,45 @@ export interface TaskToggle {
  * Lists every task list item in document order (code blocks excluded) in the
  * same ordinal space as `setTaskChecked`.
  */
-export function listTasks(body: string): TaskToggle[] {
-    const offsets = taskOffsets(parseNoteMarkdown(body), []);
+export function listTasks(
+    body: string,
+    root?: ReturnType<typeof parseNoteMarkdown>,
+): TaskToggle[] {
+    if (!body.includes("[")) return [];
+    const offsets = taskOffsets(root ?? parseNoteMarkdown(body), []);
     const items: TaskToggle[] = [];
     for (let index = 0; index < offsets.length; index++) {
-        const offset = offsets[index];
-        const marker = TASK_MARKER.exec(body.slice(offset));
-        if (!marker) continue;
+        const mark = taskMark(body, index, offsets);
+        if (mark === null) continue;
         items.push({
             index,
-            text: taskLine(body, offset + marker[0].length),
-            checked: marker[1] !== " ",
+            text: taskLine(body, mark + 2),
+            checked: body[mark] !== " ",
         });
     }
     return items;
 }
 
 /**
- * Applies `toggles` in order to `body`. Returns null when any target task is
- * missing or its row text differs, so a stale toggle never lands on another row.
+ * Writes reject the whole batch if any target changed. A transient preview can
+ * skip invalid rows while still showing the remaining queued decisions.
  */
 export function replayTaskToggles(
     body: string,
-    toggles: readonly TaskToggle[],
+    toggles: Iterable<TaskToggle>,
+    onStale: "reject" | "skip" = "reject",
 ): string | null {
-    let next: string | null = body;
+    // Changing a checkbox replaces one code unit; all GFM task offsets stay valid.
+    let offsets: number[] | undefined;
+    let next = body;
     for (const toggle of toggles) {
-        if (next === null) return null;
-        if (taskRowText(next, toggle.index) !== toggle.text) return null;
-        next = setTaskChecked(next, toggle.index, toggle.checked);
+        offsets ??= taskOffsets(parseNoteMarkdown(body), []);
+        const mark = taskMark(next, toggle.index, offsets);
+        if (mark === null || taskLine(next, mark + 2) !== toggle.text) {
+            if (onStale === "skip") continue;
+            return null;
+        }
+        next = replaceMark(next, mark, toggle.checked);
     }
     return next;
 }

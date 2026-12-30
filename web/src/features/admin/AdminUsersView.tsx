@@ -268,7 +268,6 @@ export function AdminUsersView() {
             if (q.trim()) qs.set("q", q);
             return `/api/admin/users?${qs}`;
         },
-        deps: [userFilter],
     });
 
     function openModal(

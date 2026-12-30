@@ -89,6 +89,21 @@ test("taskRowText, replayTaskToggles, and taskProgress", () => {
     assertEquals(taskProgress("no tasks\n\n```\n- [ ] example\n```"), null);
 });
 
+test("replayTaskToggles keeps source offsets for out-of-order, repeated and stale rows", () => {
+    const body = "> - [ ] 父任务\r\n>   - [X] 子任务\r\n\r\n1. [ ] 末尾\r\n";
+    const clicks = [
+        { index: 2, text: "末尾", checked: true },
+        { index: 0, text: "父任务", checked: true },
+        { index: 1, text: "子任务", checked: false },
+        { index: 0, text: "父任务", checked: false },
+    ];
+    assertEquals(
+        replayTaskToggles(body, clicks),
+        "> - [ ] 父任务\r\n>   - [ ] 子任务\r\n\r\n1. [x] 末尾\r\n",
+    );
+    assertEquals(replayTaskToggles(body.replace("子任务", "已更名"), clicks), null);
+});
+
 test("removeTaskAt removes first/middle/last/only tasks, handles CRLF, ignores fenced code, and promotes subtasks", () => {
     assertEquals(
         removeTaskAt("- [ ] first\n- [ ] second\n- [ ] third", 0),

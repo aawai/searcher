@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useEffectEvent, useState } from "react";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -12,11 +12,9 @@ import {
 
 /** Keeps the last non-null value so closing dialogs retain their content during exit transitions. */
 export function useLastDefined<T>(value: T | null): T | null {
-    const lastRef = useRef<T | null>(null);
-    if (value !== null) {
-        lastRef.current = value;
-    }
-    return value ?? lastRef.current;
+    const [last, setLast] = useState(() => value);
+    if (value !== null && !Object.is(value, last)) setLast(() => value);
+    return value ?? last;
 }
 
 /** Clears a transient notice (e.g. saved timestamp or status banner) after `delayMs`. */
@@ -25,9 +23,10 @@ export function useAutoClear(
     onClear: () => void,
     delayMs: number,
 ) {
+    const clear = useEffectEvent(onClear);
     useEffect(() => {
         if (!active) return;
-        const timer = setTimeout(onClear, delayMs);
+        const timer = setTimeout(clear, delayMs);
         return () => clearTimeout(timer);
     }, [active, delayMs]);
 }

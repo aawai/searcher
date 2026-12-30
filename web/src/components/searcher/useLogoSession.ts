@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import type {
     AiModelDto,
     AiProviderDto,
@@ -16,6 +17,18 @@ import {
 import type { PreferencesDto } from "@shared/contracts.ts";
 import { type api, json } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
+
+const initialDefaults: {
+    modelId: string;
+    style: LogoStyle;
+    count: 1 | 2 | 3;
+    protocol: ImageProtocol;
+} = {
+    modelId: "",
+    style: DEFAULT_ICON_STYLE_ID,
+    count: ICON_CANDIDATE_COUNT_DEFAULT,
+    protocol: "openai",
+};
 
 interface Candidate {
     dataUrl: string;
@@ -81,20 +94,10 @@ export function useLogoSession(options: LogoSessionOptions) {
         onClose,
         request,
     } = options;
-    const latest = useRef(options);
-    latest.current = options;
-    const alive = useRef(true);
-    useEffect(() => {
-        alive.current = true;
-        return () => {
-            alive.current = false;
-        };
-    }, []);
-    function isCurrent(key: string) {
-        return alive.current && Boolean(key) &&
-            latest.current.sessionKey === key;
-    }
-
+    const latest = useCommittedRef(options);
+    const [owner, setOwner] = useState<{ key: string | null }>({ key: null });
+    const activeOwner = useCommittedRef(owner);
+    const mounted = useRef(false);
     const [loadingModels, setLoadingModels] = useState(true);
     const [models, setModels] = useState<AiModelDto[]>([]);
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
@@ -120,25 +123,26 @@ export function useLogoSession(options: LogoSessionOptions) {
         number | null
     >(null);
     const [busy, setBusy] = useState(false);
-    const loadedKey = useRef("");
-    const busyRun = useRef<
-        { key: string; version: number; iconEpoch: number } | null
-    >(null);
-    const operationVersion = useRef(0);
-    const initialModelId = useRef("");
-    const initialStyle = useRef<string>(DEFAULT_ICON_STYLE_ID);
-    const initialCount = useRef<1 | 2 | 3>(ICON_CANDIDATE_COUNT_DEFAULT);
-    const initialProtocol = useRef<ImageProtocol>("openai");
+    const modelLoad = useRef<Promise<unknown> | null>(null);
+    const busyRun = useRef<{
+        iconEpoch: number;
+        controller: AbortController;
+    } | null>(null);
+    const [defaults, setDefaults] = useState(initialDefaults);
+    // A hidden Suspense subtree still owns its model load and candidate task.
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+            modelLoad.current = null;
+            busyRun.current?.controller.abort();
+            busyRun.current = null;
+        };
+    }, [owner]);
 
-    const [initializedKey, setInitializedKey] = useState<string | null>(null);
-    if (initializedKey !== sessionKey) {
-        setInitializedKey(sessionKey);
-        busyRun.current = null;
-        operationVersion.current++;
-        initialModelId.current = "";
-        initialStyle.current = DEFAULT_ICON_STYLE_ID;
-        initialCount.current = ICON_CANDIDATE_COUNT_DEFAULT;
-        initialProtocol.current = "openai";
+    if (owner.key !== sessionKey) {
+        setOwner({ key: sessionKey });
+        setDefaults(initialDefaults);
         setModels([]);
         setProviders([]);
         setIconPrefs({});
@@ -148,14 +152,7 @@ export function useLogoSession(options: LogoSessionOptions) {
         setCount(ICON_CANDIDATE_COUNT_DEFAULT);
         setImageProtocol("openai");
         setDescription("");
-        setReferenceIcon(
-            currentIconAssetId && currentIconPreviewUrl
-                ? {
-                    assetId: currentIconAssetId,
-                    previewUrl: currentIconPreviewUrl,
-                }
-                : null,
-        );
+        setReferenceIcon(null);
         setUseReferenceIcon(true);
         setCustomPrompt(null);
         setPromptExpanded(false);
@@ -166,36 +163,39 @@ export function useLogoSession(options: LogoSessionOptions) {
         setBusy(false);
     }
 
-    useEffect(() => {
-        if (!currentIconAssetId || !currentIconPreviewUrl) {
-            if (currentIconSource === "default") setReferenceIcon(null);
-            return;
+    // An AI result must not replace the original used for regeneration.
+    if (owner.key === sessionKey) {
+        if (currentIconAssetId && currentIconPreviewUrl) {
+            if ((!referenceIcon || currentIconSource !== "ai") &&
+                (referenceIcon?.assetId !== currentIconAssetId ||
+                    referenceIcon.previewUrl !== currentIconPreviewUrl)) {
+                setReferenceIcon({
+                    assetId: currentIconAssetId,
+                    previewUrl: currentIconPreviewUrl,
+                });
+            }
+        } else if (currentIconSource === "default" && referenceIcon) {
+            setReferenceIcon(null);
         }
-        if (currentIconSource !== "ai" || !referenceIcon) {
-            setReferenceIcon({
-                assetId: currentIconAssetId,
-                previewUrl: currentIconPreviewUrl,
-            });
-        }
-    }, [currentIconAssetId, currentIconPreviewUrl, currentIconSource]);
+    }
 
     useEffect(() => {
-        if (!enabled || !sessionKey || loadedKey.current === sessionKey) return;
-        loadedKey.current = sessionKey;
-        setLoadingModels(true);
-        void Promise.all([
+        if (!enabled || !sessionKey || modelLoad.current) return;
+        const load = Promise.all([
             request<AiModelDto[]>("/api/ai/models"),
             request<AiProviderDto[]>("/api/ai/providers"),
             request<PreferencesDto>("/api/preferences").catch(() => null),
-        ]).then(([items, availableProviders, prefs]) => {
-            if (!isCurrent(sessionKey)) return;
+        ]);
+        modelLoad.current = load;
+        const isCurrent = () => activeOwner.current === owner && modelLoad.current === load;
+        void load.then(([items, availableProviders, prefs]) => {
+            if (!isCurrent()) return;
             setProviders(availableProviders);
             const available = items.filter((item) =>
                 item.enabled && item.visibleToUsers &&
                 item.providerEnabled !== false
             );
             setModels(available);
-            initialModelId.current = available[0]?.id || "";
             setSelectedId((current) => current || available[0]?.id || "");
 
             const ig = prefs?.aiGenerationDefaults?.iconGeneration ?? {};
@@ -207,20 +207,23 @@ export function useLogoSession(options: LogoSessionOptions) {
             const nextStyle = resolvedDefault?.id ?? DEFAULT_ICON_STYLE_ID;
             const nextCount = ig.defaultCount ?? ICON_CANDIDATE_COUNT_DEFAULT;
             const nextProtocol = ig.defaultProtocol ?? "openai";
-            initialStyle.current = nextStyle;
-            initialCount.current = nextCount;
-            initialProtocol.current = nextProtocol;
+            setDefaults({
+                modelId: available[0]?.id || "",
+                style: nextStyle,
+                count: nextCount,
+                protocol: nextProtocol,
+            });
             setStyle(nextStyle);
             setCount(nextCount);
             setImageProtocol(nextProtocol);
         }).catch((error) => {
-            if (isCurrent(sessionKey) && latest.current.enabled) {
+            if (isCurrent() && latest.current.enabled) {
                 latest.current.onError(errorMessage(error));
             }
         }).finally(() => {
-            if (isCurrent(sessionKey)) setLoadingModels(false);
+            if (isCurrent()) setLoadingModels(false);
         });
-    }, [sessionKey, enabled, request]);
+    }, [sessionKey, enabled, request, latest, activeOwner, owner]);
 
     const styleOptions: StyleOption[] = useMemo(() => [
         ...BUILTIN_ICON_STYLES.map((item) => ({
@@ -331,38 +334,37 @@ export function useLogoSession(options: LogoSessionOptions) {
         task: (check: {
             isCurrentRun: () => boolean;
             isActive: () => boolean;
+            signal: AbortSignal;
         }) => Promise<void>,
         options?: {
             requireEnabledOnError?: boolean;
             onErrorCleanup?: () => void;
         },
     ) {
-        const key = sessionKey;
-        if (busyRun.current || !isCurrent(key)) return;
+        if (!mounted.current || !sessionKey || busyRun.current || activeOwner.current !== owner) return;
         const operation = {
-            key,
-            version: ++operationVersion.current,
+            controller: new AbortController(),
             iconEpoch: latest.current.iconEpoch,
         };
         const isCurrentRun = () =>
-            isCurrent(key) && busyRun.current === operation;
+            activeOwner.current === owner && busyRun.current === operation;
         const isActive = (requireEnabled = true) =>
             isCurrentRun() &&
             latest.current.iconEpoch === operation.iconEpoch &&
             (!requireEnabled || latest.current.enabled);
         busyRun.current = operation;
         setBusy(true);
-        before();
         try {
-            await task({ isCurrentRun, isActive: () => isActive(true) });
+            before();
+            await task({ isCurrentRun, isActive, signal: operation.controller.signal });
         } catch (error) {
             if (!isActive(options?.requireEnabledOnError ?? true)) return;
-            onError(error instanceof Error ? error.message : String(error));
+            latest.current.onError(error instanceof Error ? error.message : String(error));
             options?.onErrorCleanup?.();
         } finally {
             if (busyRun.current === operation) {
                 busyRun.current = null;
-                if (isCurrent(key)) setBusy(false);
+                setBusy(false);
             }
         }
     }
@@ -409,8 +411,11 @@ export function useLogoSession(options: LogoSessionOptions) {
     async function choose(candidate: Candidate, index: number) {
         await runLogoTask(
             () => setSelectedCandidateIndex(index),
-            async ({ isActive }) => {
-                const blob = await (await fetch(candidate.dataUrl)).blob();
+            async ({ isActive, signal }) => {
+                const response = await fetch(candidate.dataUrl, { signal });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                if (!isActive()) return;
+                const blob = await response.blob();
                 if (!isActive()) return;
                 const form = new FormData();
                 form.append("icon", blob, "generated-icon.webp");
@@ -452,10 +457,10 @@ export function useLogoSession(options: LogoSessionOptions) {
         busy,
         hasDraft: Boolean(description.trim()) ||
             isPromptCustomized ||
-            selectedId !== initialModelId.current ||
-            style !== initialStyle.current ||
-            count !== initialCount.current ||
-            imageProtocol !== initialProtocol.current ||
+            selectedId !== defaults.modelId ||
+            style !== defaults.style ||
+            count !== defaults.count ||
+            imageProtocol !== defaults.protocol ||
             candidates.length > 0 ||
             busy,
         setSelectedId,

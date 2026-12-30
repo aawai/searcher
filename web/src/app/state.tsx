@@ -15,7 +15,6 @@ import {
     normalizeDarkWallpaperMode,
     normalizeVisualStyle,
     type PreferencesDto,
-    type RegistrationInitialPreferences,
     type TabIcon,
     type ThemeId,
     type UserDto,
@@ -37,6 +36,7 @@ import {
 import {
     createContext,
     type ReactNode,
+    type RefObject,
     useCallback,
     useContext,
     useEffect,
@@ -61,6 +61,7 @@ import {
     createDocumentEventSubscriptions,
     scheduleIdleConnect,
 } from "../features/documents/document-event-subscriptions.ts";
+import { clearDocumentSessionCaches } from "../features/documents/document-session-caches.ts";
 import type { ExtendedWebApp } from "../features/app-library/library-types.ts";
 import {
     applyWallpaperAccent,
@@ -84,6 +85,7 @@ import {
 } from "../design-system/wallpaper-accent.ts";
 import { api, ApiError, bindApiAccount, json, sessionConfirmGate } from "../lib/api.ts";
 import { createDeferred } from "../lib/deferred.ts";
+import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import { deleteLocal, getLocal, setLocal } from "../lib/local.ts";
 import {
     clearAllSnapshots,
@@ -355,71 +357,6 @@ function appearanceFromPreferences(prefs: PreferencesDto): Partial<Appearance> {
     return patch;
 }
 
-/**
- * Extracts pure scalar appearance preferences to seed a newly registered
- * account from the current anonymous browser session. Intentionally excludes
- * anonymous wallpaper blobs/URLs and account-only settings.
- */
-export function extractGuestRegistrationPreferences(
-    appearance: Appearance,
-): RegistrationInitialPreferences {
-    return {
-        defaultEngine: appearance.engine,
-        theme: appearance.theme,
-        accent: appearance.accent,
-        searchShape: appearance.shape,
-        glassIntensity: appearance.glassIntensity,
-        visualStyle: appearance.visualStyle,
-        tabIcon: appearance.tabIcon,
-        darkWallpaperMode: appearance.darkWallpaperMode,
-        botanicalScene: appearance.botanicalScene,
-        searchTarget: appearance.target === "new_tab" ? "new" : "same",
-        showHomeDate: appearance.showHomeDate,
-        showHomeTime: appearance.showHomeTime,
-        homeMastheadCollapsed: appearance.homeMastheadCollapsed,
-    };
-}
-
-export function appearanceFromInitialPreferences(
-    prefs: RegistrationInitialPreferences,
-): Partial<Appearance> {
-    const patch: Partial<Appearance> = {};
-    if (prefs.defaultEngine !== undefined) patch.engine = prefs.defaultEngine;
-    if (prefs.theme !== undefined) patch.theme = prefs.theme;
-    if (prefs.accent !== undefined) {
-        patch.accent = normalizeAccent(prefs.accent);
-    }
-    if (prefs.searchShape !== undefined) patch.shape = "rounded";
-    if (prefs.glassIntensity !== undefined) {
-        patch.glassIntensity = normalizeUiGlassIntensity(prefs.glassIntensity);
-    }
-    if (prefs.visualStyle !== undefined) {
-        patch.visualStyle = normalizeVisualStyle(prefs.visualStyle);
-    }
-    if (prefs.tabIcon !== undefined) patch.tabIcon = prefs.tabIcon;
-    if (prefs.darkWallpaperMode !== undefined) {
-        patch.darkWallpaperMode = normalizeDarkWallpaperMode(
-            prefs.darkWallpaperMode,
-        );
-    }
-    if (prefs.botanicalScene !== undefined) {
-        patch.botanicalScene = prefs.botanicalScene;
-    }
-    if (prefs.searchTarget !== undefined) {
-        patch.target = prefs.searchTarget === "new" ? "new_tab" : "current";
-    }
-    if (prefs.showHomeDate !== undefined) {
-        patch.showHomeDate = prefs.showHomeDate;
-    }
-    if (prefs.showHomeTime !== undefined) {
-        patch.showHomeTime = prefs.showHomeTime;
-    }
-    if (prefs.homeMastheadCollapsed !== undefined) {
-        patch.homeMastheadCollapsed = prefs.homeMastheadCollapsed;
-    }
-    return patch;
-}
-
 /** Validates and opens a web app URL according to its configured target. */
 export function openWebAppUrl(
     app: {
@@ -505,6 +442,8 @@ function createSessionCache<T, Empty>(
             if (!ownerId) return;
             cache.ownerId = ownerId;
             cache.data = data;
+            // A read started before this mutation must not replace its result.
+            cache.inFlight = null;
         },
         reset(ownerId) {
             cache.ownerId = ownerId;
@@ -517,14 +456,18 @@ function createSessionCache<T, Empty>(
 let authGeneration = 0;
 function createAuthSession(
     userId: string | null,
-    isCurrent: (session: AuthSession) => boolean,
+    sessionRef: RefObject<AuthSession | null>,
 ): AuthSession {
     bindApiAccount(userId);
+    clearDocumentSessionCaches();
+    const isPreferenceSessionCurrent = (): boolean =>
+        sessionRef.current?.isPreferenceSessionCurrent === isPreferenceSessionCurrent;
     const session: AuthSession = {
         generation: ++authGeneration,
         draftEpoch: userId ? readDraftEpoch(userId) : null,
         userId,
-        isCurrent: () => isCurrent(session),
+        isCurrent: () => sessionRef.current === session,
+        isPreferenceSessionCurrent,
         aiHandoff: null,
         documentEvents: createDocumentEventSubscriptions(undefined, {
             scheduleConnect: scheduleIdleConnect,
@@ -611,6 +554,7 @@ type AuthSession = {
     draftEpoch: string | null;
     userId: string | null;
     isCurrent: () => boolean;
+    isPreferenceSessionCurrent: () => boolean;
     documentEvents: ReturnType<typeof createDocumentEventSubscriptions>;
     aiHandoff: AiHandoff | null;
 };
@@ -697,10 +641,11 @@ export type AuthState = {
     syncFailed: boolean;
     connectionError: boolean;
     retryConnection: () => Promise<void>;
+    loginPending: boolean;
     login: (
-        user: UserDto,
-        options?: { initialPreferences?: RegistrationInitialPreferences },
-    ) => void;
+        request: () => Promise<{ user: UserDto }>,
+        seedAppearance?: Partial<Appearance>,
+    ) => Promise<void>;
     updateProfile: (user: UserDto) => void;
     /** 登出：有未同步草稿时返回 false 并由调用方弹确认（V-003）。 */
     logout: (options?: { force?: boolean; passwordChanged?: boolean }) => Promise<boolean>;
@@ -760,22 +705,29 @@ export const LOGOUT_DRAFT_WARNING =
 
 const AUTH_CHANGE = "searcher:auth-change";
 
+function accountChangeMarker() {
+    try {
+        return localStorage.getItem(AUTH_CHANGE);
+    } catch {
+        return undefined;
+    }
+}
+
 function listenForAccountChange(changed: () => void) {
     if (typeof BroadcastChannel === "undefined") return;
     const channel = new BroadcastChannel(AUTH_CHANGE);
-    channel.addEventListener("message", changed);
-    return () => {
-        channel.removeEventListener("message", changed);
-        channel.close();
-    };
+    channel.onmessage = changed;
+    return channel;
 }
 
-function notifyAccountChange() {
+function notifyAccountChange(sender: BroadcastChannel | undefined) {
     try {
         localStorage.setItem(AUTH_CHANGE, crypto.randomUUID());
     } catch {
         // Storage may be disabled while cookies and BroadcastChannel still work.
-        if (typeof BroadcastChannel !== "undefined") {
+        // A new sender would echo back to this tab's own listener.
+        if (sender) sender.postMessage(null);
+        else if (typeof BroadcastChannel !== "undefined") {
             const channel = new BroadcastChannel(AUTH_CHANGE);
             channel.postMessage(null);
             channel.close();
@@ -783,24 +735,62 @@ function notifyAccountChange() {
     }
 }
 
+interface SessionBootstrap {
+    firstFrame: Storage | null;
+    initialUser: UserDto | null;
+    initialSession: AuthSession;
+    confirmation: ReturnType<typeof createDeferred<boolean>>;
+}
+
 export function AppState({ children }: { children: ReactNode }) {
-    const [firstFrame] = useState(firstFrameStorage);
-    const [initialUser] = useState<UserDto | null>(() => {
+    const sessionRef = useRef<AuthSession | null>(null);
+    const [boot, setBoot] = useState<SessionBootstrap | null>(null);
+    // Bind the API epoch and hold optimistic writes before any child can issue
+    // requests. A discarded render must not change the account of a live tree.
+    useLayoutEffect(() => {
+        const firstFrame = firstFrameStorage();
         const cached = readFirstFrameUser(firstFrame);
-        const matched =
-            cached && cached.id === readFirstFrameOwner(firstFrame)
-                ? cached
-                : null;
-        if (matched) sessionConfirmGate.hold();
-        return matched;
-    });
+        const initialUser = cached && cached.id === readFirstFrameOwner(firstFrame)
+            ? cached
+            : null;
+        if (initialUser) sessionConfirmGate.hold();
+        const initialSession = createAuthSession(
+            initialUser?.id ?? null,
+            sessionRef,
+        );
+        sessionRef.current = initialSession;
+        const confirmation = createDeferred<boolean>();
+        setBoot({ firstFrame, initialUser, initialSession, confirmation });
+        return () => {
+            const session = sessionRef.current!;
+            sessionRef.current = null;
+            session.documentEvents.dispose();
+            session.aiHandoff?.dispose();
+            confirmation.resolve(false);
+            sessionConfirmGate.resolve(false);
+        };
+    }, []);
+    return boot && (
+        <AppSessionState key={boot.initialSession.generation} boot={boot} sessionRef={sessionRef}>
+            {children}
+        </AppSessionState>
+    );
+}
+
+function AppSessionState({ boot, sessionRef, children }: {
+    boot: SessionBootstrap;
+    sessionRef: RefObject<AuthSession | null>;
+    children: ReactNode;
+}) {
+    const { firstFrame, initialUser, initialSession, confirmation } = boot;
+    const [authSession, setAuthSession] = useState(initialSession);
     const [user, setUser] = useState<UserDto | null>(initialUser);
     const [authReady, setAuthReady] = useState(false);
     const [authConfirmed, setAuthConfirmed] = useState(false);
     const authConfirmedRef = useRef(false);
-    const confirmDeferredRef = useRef(createDeferred<boolean>());
+    const confirmationPromise = useRef(confirmation.promise);
     const awaitSessionConfirmed = useCallback(
-        () => confirmDeferredRef.current.promise,
+        () => confirmationPromise.current,
         [],
     );
     const [hydrated, setHydrated] = useState(false);
@@ -830,7 +820,6 @@ export function AppState({ children }: { children: ReactNode }) {
             ),
         );
     const deviceLocalOverrideRef = useRef(deviceLocalAppearanceOverride);
-    deviceLocalOverrideRef.current = deviceLocalAppearanceOverride;
     const [syncFailed, setSyncFailed] = useState(false);
     const [authConnectionError, setAuthConnectionError] = useState(false);
     const userRef = useRef<UserDto | null>(initialUser);
@@ -915,11 +904,6 @@ export function AppState({ children }: { children: ReactNode }) {
         },
         [firstFrame, scheduleWriteFirstFrame],
     );
-    const sessionRef = useRef<AuthSession | null>(null);
-    sessionRef.current ??= createAuthSession(
-        initialUser?.id ?? null,
-        (s) => sessionRef.current === s,
-    );
     const [preferencesCache] = useState(() =>
         createSessionCache(
             () => userRef.current?.id ?? null,
@@ -934,10 +918,21 @@ export function AppState({ children }: { children: ReactNode }) {
             (): ExtendedWebApp[] => [],
         ),
     );
-    const { load: loadPreferences, update: updatePreferencesCache } =
-        preferencesCache;
-    const { load: loadWebApps, update: updateWebAppsCache } = webAppsCache;
+    const { load: loadPreferences } = preferencesCache;
+    const { load: loadWebApps } = webAppsCache;
+    const updatePreferencesCache = useCallback((prefs: PreferencesDto) => {
+        if (authSession.isPreferenceSessionCurrent()) preferencesCache.update(prefs);
+    }, [authSession, preferencesCache]);
+    const updateWebAppsCache = useCallback((apps: ExtendedWebApp[]) => {
+        if (authSession.isCurrent()) webAppsCache.update(apps);
+    }, [authSession, webAppsCache]);
+    const accountChannel = useRef<BroadcastChannel | undefined>(undefined);
+    const loginAttempt = useRef(0);
+    const postingLogin = useRef(false);
+    const [loginPending, setLoginPending] = useState(false);
 
+    const [firstQueue] = useState(() => emptySyncQueue(initialUser?.id ?? null));
+    const sync = useRef(firstQueue);
     // Object identity is the auth epoch, renewed even when the same account logs in again.
     const updateUser = useCallback(
         (
@@ -974,14 +969,23 @@ export function AppState({ children }: { children: ReactNode }) {
             }
             if (renew || previousUserId !== nextUserId) {
                 if (!preserveSearch) searchContinuation.current = null;
+                if (renew) loginAttempt.current++;
                 preferencesCache.reset(nextUserId);
                 webAppsCache.reset(nextUserId);
-                sessionRef.current!.documentEvents.dispose();
-                sessionRef.current!.aiHandoff?.dispose();
-                sessionRef.current = createAuthSession(
-                    nextUserId,
-                    (s) => sessionRef.current === s,
-                );
+                const previous = sessionRef.current!;
+                previous.documentEvents.dispose();
+                previous.aiHandoff?.dispose();
+                const session = createAuthSession(nextUserId, sessionRef);
+                // Only initial, unconfirmed writes can follow the login that
+                // authorizes them. A real re-login always gets a fresh queue.
+                if (renew && nextUserId && sessionConfirmGate.isHeld() &&
+                    previous.userId === nextUserId && previous.draftEpoch === session.draftEpoch) {
+                    session.isPreferenceSessionCurrent = previous.isPreferenceSessionCurrent;
+                } else {
+                    sync.current = emptySyncQueue(nextUserId);
+                }
+                sessionRef.current = session;
+                setAuthSession(session);
             }
             // An optimistic cached identity must never receive a transfer channel.
             if (authConfirmedRef.current && nextUserId)
@@ -990,15 +994,11 @@ export function AppState({ children }: { children: ReactNode }) {
             userRef.current = next;
             setUser(renew && next ? { ...next } : next);
         },
-        [firstFrame, getOrCreateStore, preferencesCache, webAppsCache],
+        [firstFrame, getOrCreateStore, preferencesCache, sessionRef, webAppsCache],
     );
     useEffect(() => {
         void cleanupLegacyNoteDrafts().catch(() => undefined);
-        return () => sessionRef.current!.documentEvents.dispose();
     }, []);
-    const sync = useRef<AppearanceSyncQueue>(
-        emptySyncQueue(initialUser?.id ?? null),
-    );
     // Per-owner revisions live inside storeRef.current.
     useEffect(() => {
         // 旧缓存未关联用户，不能作为匿名或账号偏好继续使用。
@@ -1013,11 +1013,12 @@ export function AppState({ children }: { children: ReactNode }) {
         Promise.resolve(),
     );
     const sendPendingAppearance = useCallback(
-        (queue: AppearanceSyncQueue, owner: string) =>
-            queueAppearanceSync(
+        (queue: AppearanceSyncQueue, owner: string) => {
+            const active = () => sessionRef.current !== null && sync.current === queue && userRef.current?.id === owner;
+            return queueAppearanceSync(
                 queue,
                 owner,
-                () => sync.current === queue && userRef.current?.id === owner,
+                active,
                 async (patch) => {
                     const payload = deviceLocalOverrideRef.current
                         ? omitDeviceLocalPatch(patch)
@@ -1027,27 +1028,24 @@ export function AppState({ children }: { children: ReactNode }) {
                         "/api/preferences",
                         json("PATCH", payload),
                     );
-                    if (userRef.current?.id === owner)
-                        updatePreferencesCache(updated);
+                    if (active()) preferencesCache.update(updated);
                 },
                 () => setSyncFailed(false),
                 (error) => {
                     if (!isUnauthorized(error)) setSyncFailed(true);
                 },
-            ),
-        [updatePreferencesCache],
+            );
+        },
+        [preferencesCache, sessionRef],
     );
 
     const markConfirmed = useCallback((confirmed: boolean) => {
+        setAuthReady(true);
         authConfirmedRef.current = true;
         setAuthConfirmed(true);
-        confirmDeferredRef.current.resolve(confirmed);
-        confirmDeferredRef.current = {
-            promise: Promise.resolve(confirmed),
-            resolve: () => {},
-            reject: () => {},
-        };
-    }, []);
+        confirmation.resolve(confirmed);
+        confirmationPromise.current = Promise.resolve(confirmed);
+    }, [confirmation]);
     const clearAuthCache = useCallback(
         (nextOwner: string | null = null) => {
             sessionConfirmGate.resolve(false);
@@ -1056,10 +1054,35 @@ export function AppState({ children }: { children: ReactNode }) {
         },
         [firstFrame],
     );
-    const checkAuth = useCallback(async () => {
-        const session = sessionRef.current!;
-        const optimisticId = userRef.current?.id ?? null;
+    const retryFailedAppearanceSync = useCallback(async () => {
+        const queue = sync.current;
+        const owner = queue.owner;
+        if (!owner || userRef.current?.id !== owner) return;
+        await sendPendingAppearance(queue, owner).catch(() => {});
+        if (!sessionRef.current || sync.current !== queue || userRef.current?.id !== owner) return;
         try {
+            await retryAppearanceLoad.current();
+        } catch (error) {
+            if (
+                sync.current === queue &&
+                userRef.current?.id === owner &&
+                !isUnauthorized(error)
+            ) {
+                setSyncFailed(true);
+            }
+        }
+    }, [sendPendingAppearance, sessionRef]);
+
+    // The online event, retry button and StrictMode replay may race. Even an
+    // ignored 401 expires an account in api(), so share the request itself.
+    const authCheck = useRef<{ session: AuthSession; promise: Promise<void> } | null>(null);
+    const checkAuth = useCallback((retry = false) => {
+        const session = sessionRef.current;
+        if (!session) return Promise.resolve();
+        if (authCheck.current?.session === session) return authCheck.current.promise;
+        const optimisticId = userRef.current?.id ?? null;
+        const alreadyConfirmed = authConfirmedRef.current;
+        const verify = async () => {
             let outcome:
                 | { type: "success"; user: UserDto | null }
                 | { type: "error"; error: unknown };
@@ -1082,13 +1105,18 @@ export function AppState({ children }: { children: ReactNode }) {
             );
             if (!next.connectionError) {
                 const nextId = next.user?.id ?? null;
+                if (alreadyConfirmed && nextId !== optimisticId) loginAttempt.current++;
+                if (retry && !alreadyConfirmed && nextId && nextId === optimisticId) {
+                    // A pre-confirmation GET can predate an entire offline interval.
+                    preferencesCache.reset(nextId);
+                }
                 const matched =
                     next.user !== null &&
                     (optimisticId === null || optimisticId === nextId);
                 if (next.user === null || (optimisticId && !matched)) {
                     clearAuthCache(nextId);
                     if (next.user) writeFirstFrameUser(firstFrame, next.user);
-                    confirmDeferredRef.current.resolve(false);
+                    confirmation.resolve(false);
                     markConfirmed(next.user !== null);
                 } else {
                     sessionConfirmGate.resolve(true);
@@ -1099,35 +1127,20 @@ export function AppState({ children }: { children: ReactNode }) {
                     markConfirmed(next.user !== null);
                 }
             }
+            if (next.connectionError) setAuthReady(true);
             updateUser(next.user);
             setAuthConnectionError(next.connectionError);
-        } finally {
-            setAuthReady(true);
-        }
-    }, [clearAuthCache, firstFrame, markConfirmed, updateUser]);
-
-    const retryFailedAppearanceSync = useCallback(async () => {
-        const queue = sync.current;
-        const owner = queue.owner;
-        if (!owner || userRef.current?.id !== owner) return;
-        await sendPendingAppearance(queue, owner).catch(() => {});
-        if (sync.current !== queue || userRef.current?.id !== owner) return;
-        try {
-            await retryAppearanceLoad.current();
-        } catch (error) {
-            if (
-                sync.current === queue &&
-                userRef.current?.id === owner &&
-                !isUnauthorized(error)
-            ) {
-                setSyncFailed(true);
+            if (retry && alreadyConfirmed && !next.connectionError && session.isCurrent()) {
+                await retryFailedAppearanceSync();
             }
-        }
-    }, [sendPendingAppearance]);
-    const retryConnection = useCallback(async () => {
-        await checkAuth();
-        await retryFailedAppearanceSync();
-    }, [checkAuth, retryFailedAppearanceSync]);
+        };
+        const promise = verify().finally(() => {
+            if (authCheck.current?.promise === promise) authCheck.current = null;
+        });
+        authCheck.current = { session, promise };
+        return promise;
+    }, [clearAuthCache, confirmation, firstFrame, markConfirmed, preferencesCache, retryFailedAppearanceSync, sessionRef, updateUser]);
+    const retryConnection = useCallback(() => checkAuth(true), [checkAuth]);
 
     useEffect(() => {
         if (!prefetchRef.current) {
@@ -1153,16 +1166,13 @@ export function AppState({ children }: { children: ReactNode }) {
         const store = getOrCreateStore(userId);
         setValue(store.current());
         const active = () =>
-            storeRef.current === store &&
+            authSession.isCurrent() && storeRef.current === store &&
             store.isAlive() &&
             (userRef.current?.id ?? null) === userId;
         const initialRevision = store.revision();
-        if (sync.current.owner !== userId) {
-            sync.current = emptySyncQueue(userId);
-        }
         setSyncFailed(false);
         async function loadCloudAppearance(force = false) {
-            if (!userId || !authConfirmedRef.current) return;
+            if (!userId || !authConfirmedRef.current || !active()) return;
             const prefs = await loadPreferences({ force });
             if (
                 !prefs ||
@@ -1211,6 +1221,7 @@ export function AppState({ children }: { children: ReactNode }) {
     }, [
         authReady,
         authConfirmed,
+        authSession,
         user?.id,
         getOrCreateStore,
         loadPreferences,
@@ -1219,6 +1230,8 @@ export function AppState({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         const expired = () => {
+            if (!sessionRef.current) return;
+            if (authConfirmedRef.current) loginAttempt.current++;
             clearAuthCache();
             markConfirmed(false);
             updateUser(null, false, true);
@@ -1226,6 +1239,7 @@ export function AppState({ children }: { children: ReactNode }) {
             setAuthConnectionError(false);
         };
         const changed = () => {
+            if (!sessionRef.current) return;
             // Do not erase the new tab's shared account cache or adopt its user.
             sessionConfirmGate.resolve(false);
             markConfirmed(false);
@@ -1234,7 +1248,8 @@ export function AppState({ children }: { children: ReactNode }) {
             setAuthConnectionError(false);
         };
         const storage = (event: StorageEvent) => {
-            const session = sessionRef.current!;
+            const session = sessionRef.current;
+            if (!session) return;
             if (event.key === AUTH_CHANGE || event.key === null ||
                 (session.userId && event.key === epochKey(session.userId) &&
                     (!event.newValue || event.newValue !== session.draftEpoch))) {
@@ -1243,39 +1258,32 @@ export function AppState({ children }: { children: ReactNode }) {
         };
         // A frozen tab can miss storage events. Keep its editor only if the
         // browser's auth generation is unchanged across the suspension.
-        const generation = () => {
-            try {
-                return localStorage.getItem(AUTH_CHANGE);
-            } catch {
-                return undefined;
-            }
-        };
         let suspended: string | null | undefined;
-        const suspend = () => { suspended = generation(); };
+        const suspend = () => { suspended = accountChangeMarker(); };
         const resume = (event: PageTransitionEvent) => {
-            if (event.persisted && (suspended === undefined || suspended !== generation())) changed();
+            if (event.persisted && (suspended === undefined || suspended !== accountChangeMarker())) changed();
         };
-        const stopChannel = listenForAccountChange(changed);
+        accountChannel.current = listenForAccountChange(changed);
         window.addEventListener("storage", storage);
         window.addEventListener("pagehide", suspend);
         window.addEventListener("pageshow", resume);
         globalThis.addEventListener("searcher:auth-expired", expired);
         return () => {
-            stopChannel?.();
+            accountChannel.current?.close();
+            accountChannel.current = undefined;
             window.removeEventListener("storage", storage);
             window.removeEventListener("pagehide", suspend);
             window.removeEventListener("pageshow", resume);
             globalThis.removeEventListener("searcher:auth-expired", expired);
         };
-    }, [clearAuthCache, markConfirmed, updateUser]);
+    }, [clearAuthCache, markConfirmed, sessionRef, updateUser]);
 
     const [prefersDark, setPrefersDark] = useState(() =>
         typeof globalThis.matchMedia === "function"
             ? globalThis.matchMedia("(prefers-color-scheme: dark)").matches
             : false,
     );
-    const themeRef = useRef<ThemeId>(appearance.theme);
-    themeRef.current = appearance.theme;
+    const themeRef = useCommittedRef(appearance.theme);
     const resolvedTheme = useMemo(
         () => resolveTheme(appearance.theme, prefersDark),
         [appearance.theme, prefersDark],
@@ -1321,7 +1329,7 @@ export function AppState({ children }: { children: ReactNode }) {
         };
         media.addEventListener("change", onChange);
         return () => media.removeEventListener("change", onChange);
-    }, []);
+    }, [themeRef]);
     const accentSampleSource =
         resolvedScheme === "dark" && appearance.darkWallpaperMode === "custom"
             ? appearance.darkWallpaper
@@ -1463,6 +1471,7 @@ export function AppState({ children }: { children: ReactNode }) {
                 if (
                     !prefs ||
                     deviceLocalOverrideRef.current ||
+                    sync.current !== queue ||
                     userRef.current?.id !== ownerId ||
                     storeRef.current !== store ||
                     !store.isAlive()
@@ -1482,7 +1491,7 @@ export function AppState({ children }: { children: ReactNode }) {
                 }
                 await store.applyCloud(cloudPatch, startRevision);
             } catch (err) {
-                if (userRef.current?.id === ownerId && !isUnauthorized(err)) {
+                if (sync.current === queue && userRef.current?.id === ownerId && !isUnauthorized(err)) {
                     setSyncFailed(true);
                 }
             }
@@ -1499,43 +1508,44 @@ export function AppState({ children }: { children: ReactNode }) {
         [],
     );
 
-    const login = useCallback(
-        (
-            nextUser: UserDto,
-            options?: { initialPreferences?: RegistrationInitialPreferences },
-        ) => {
-            const previous = sessionRef.current!;
+    // A startup probe may discard a cached identity while an explicit login
+    // is pending. Only another account action, not that probe, cancels it.
+    // A remounted form must not send a second cookie-setting request. Ignoring
+    // a stale response is too late: the browser has already applied Set-Cookie.
+    const login = useCallback<AuthState["login"]>(async (request, seedAppearance) => {
+        if (!sessionRef.current || postingLogin.current) return;
+        const attempt = loginAttempt.current;
+        postingLogin.current = true;
+        setLoginPending(true);
+        try {
+            const { user: nextUser } = await request();
+            // Set-Cookie also affects future page loads. Fence off pending
+            // logout cleanups before notifying other tabs, even for a stale UI.
+            renewDraftSession(nextUser.id);
+            notifyAccountChange(accountChannel.current);
+            const previous = sessionRef.current;
+            if (!previous || attempt !== loginAttempt.current) return;
             setAuthConnectionError(false);
             markConfirmed(true);
-            renewDraftSession(nextUser.id);
-            notifyAccountChange();
             writeFirstFrameOwner(firstFrame, nextUser.id);
             writeFirstFrameUser(firstFrame, nextUser);
-            updateUser(
-                nextUser,
-                true,
-                false,
-                options?.initialPreferences
-                    ? appearanceFromInitialPreferences(
-                          options.initialPreferences,
-                      )
-                    : undefined,
-            );
+            updateUser(nextUser, true, false, seedAppearance);
             // Release only the writes queued for this optimistic account. A
             // concurrent logout also fences off a login with the same id.
-            sessionConfirmGate.resolve(
-                previous.userId === nextUser.id &&
-                previous.draftEpoch === sessionRef.current!.draftEpoch,
-            );
-        },
-        [firstFrame, markConfirmed, updateUser],
-    );
+            const matched = previous.userId === nextUser.id &&
+                previous.draftEpoch === sessionRef.current!.draftEpoch;
+            sessionConfirmGate.resolve(matched);
+        } finally {
+            postingLogin.current = false;
+            if (sessionRef.current) setLoginPending(false);
+        }
+    }, [firstFrame, markConfirmed, sessionRef, updateUser]);
 
     const updateProfile = useCallback(
         (next: UserDto) => {
-            if (userRef.current?.id === next.id) updateUser(next);
+            if (authSession.isCurrent() && userRef.current?.id === next.id) updateUser(next);
         },
-        [updateUser],
+        [authSession, updateUser],
     );
 
     // Cleanup outlives the session that authorized it, including its logout dialog.
@@ -1551,7 +1561,6 @@ export function AppState({ children }: { children: ReactNode }) {
             );
         }
     }, []);
-    const authSession = sessionRef.current!;
     const logout = useCallback<AuthState["logout"]>(async (options) => {
         const session = authSession;
         if (!session.isCurrent()) return false;
@@ -1559,10 +1568,11 @@ export function AppState({ children }: { children: ReactNode }) {
         // Password changes revoke the cookie and settle their own AI lease.
         // They are not consent to remove local documents or captures.
         if (options?.passwordChanged) {
+            loginAttempt.current++;
             clearAuthCache();
             markConfirmed(false);
             updateUser(null);
-            notifyAccountChange();
+            notifyAccountChange(accountChannel.current);
             return true;
         }
         if (!options?.force) {
@@ -1590,6 +1600,11 @@ export function AppState({ children }: { children: ReactNode }) {
             }
         }
         if (!session.isCurrent()) return false;
+        const departureMarker = accountChangeMarker();
+        // The shell's storage/channel listeners can disappear before the reply.
+        // Keep the BroadcastChannel fallback alive for this receipt only.
+        let superseded = false;
+        const departureChannel = listenForAccountChange(() => { superseded = true; });
         const cleanup = captureDraftCleanup(session.userId);
         try {
             await api("/api/auth/logout", {
@@ -1599,20 +1614,33 @@ export function AppState({ children }: { children: ReactNode }) {
         } catch (error) {
             cleanup(false);
             throw error;
+        } finally {
+            departureChannel?.close();
         }
         cleanup(true);
         if (!session.isCurrent()) {
+            // A root error may have unmounted the shell after the server
+            // accepted logout. Do not clear a newer login, even for the same id.
+            const owner = readFirstFrameOwner(firstFrame);
+            if (!sessionRef.current && authGeneration === session.generation &&
+                !superseded && departureMarker === accountChangeMarker() &&
+                (owner === null || owner === session.userId)) {
+                writeFirstFrameOwner(firstFrame, null);
+                void clearUserSnapshots(session.userId);
+                notifyAccountChange(accountChannel.current);
+            }
             if (plan) await cleanAfterLogout(plan);
             return false;
         }
+        loginAttempt.current++;
         clearAuthCache();
         markConfirmed(false);
         updateUser(null);
-        notifyAccountChange();
+        notifyAccountChange(accountChannel.current);
         const signedOut = sessionRef.current!;
         if (plan) await cleanAfterLogout(plan);
         return signedOut.isCurrent();
-    }, [authSession, cleanAfterLogout, clearAuthCache, markConfirmed, updateUser]);
+    }, [authSession, cleanAfterLogout, clearAuthCache, firstFrame, markConfirmed, sessionRef, updateUser]);
 
     const appearanceValue = useMemo<AppearanceState>(
         () => ({
@@ -1654,6 +1682,7 @@ export function AppState({ children }: { children: ReactNode }) {
             connectionError: authConnectionError,
             retryConnection,
             login,
+            loginPending,
             updateProfile,
             logout,
             loadPreferences,
@@ -1671,6 +1700,7 @@ export function AppState({ children }: { children: ReactNode }) {
             authConnectionError,
             retryConnection,
             login,
+            loginPending,
             updateProfile,
             logout,
             loadPreferences,

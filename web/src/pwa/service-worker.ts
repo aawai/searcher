@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SERVICE_WORKER_PATH } from "@shared/pwa.ts";
+import { createDeferred } from "../lib/deferred.ts";
 import { pageRunsBuild } from "./sw-policy.ts";
 import type {
     ServiceWorkerMessage,
@@ -15,19 +16,27 @@ function send(
     worker.postMessage(message, transfer);
 }
 
-function workerBuild(worker: ServiceWorker): Promise<ServiceWorkerReply> {
-    const channel = new MessageChannel();
-    return new Promise((resolve, reject) => {
-        const timer = setTimeout(
-            () => reject(new Error("Service worker did not answer")),
-            5000,
-        );
-        channel.port1.onmessage = (event: MessageEvent<ServiceWorkerReply>) => {
-            clearTimeout(timer);
-            resolve(event.data);
-        };
-        send(worker, { type: "build" }, [channel.port2]);
-    });
+async function workerBuild(worker: ServiceWorker, signal: AbortSignal) {
+    const { port1, port2 } = new MessageChannel();
+    const reply = createDeferred<ServiceWorkerReply>();
+    const cancel = () => reply.reject(signal.reason);
+    const timer = setTimeout(
+        () => reply.reject(new Error("Service worker did not answer")),
+        5000,
+    );
+    signal.addEventListener("abort", cancel);
+    try {
+        port1.onmessage = (event: MessageEvent<ServiceWorkerReply>) =>
+            reply.resolve(event.data);
+        send(worker, { type: "build" }, [port2]);
+        return await reply.promise;
+    } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", cancel);
+        port1.onmessage = null;
+        port1.close();
+        port2.close();
+    }
 }
 
 /** Same-origin paths of every script and stylesheet this page has loaded. */
@@ -59,27 +68,35 @@ export function useServiceWorkerUpdate(): {
     useEffect(() => {
         if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
         const container = navigator.serviceWorker;
-        let disposed = false;
+        const lifetime = new AbortController();
+        const { signal } = lifetime;
+        let installing: ServiceWorker | null = null;
         let registration: ServiceWorkerRegistration | undefined;
         // A worker of the build this page runs may take over now; any other
         // worker, waiting or already activated by another tab, needs a reload.
         const consider = async (worker: ServiceWorker) => {
-            const build = await workerBuild(worker).catch(() => null);
-            if (disposed || !build) return;
+            const build = await workerBuild(worker, signal).catch(() => null);
+            if (signal.aborted || !build || worker.state === "redundant") return;
             if (!pageRunsBuild(loadedAssetPaths(), build.shellAssets)) {
                 setNewer(worker);
             } else if (worker.state === "installed") {
                 send(worker, { type: "activate" });
             }
         };
+        const onStateChange = () => {
+            const worker = installing;
+            if (!worker || worker.state === "installing" || worker.state === "parsed") return;
+            worker.removeEventListener("statechange", onStateChange);
+            installing = null;
+            // The first install has no page to replace and activates itself.
+            if (worker.state === "installed" && container.controller) {
+                void consider(worker);
+            }
+        };
         const onUpdateFound = () => {
-            const worker = registration?.installing;
-            worker?.addEventListener("statechange", () => {
-                // The first install has no page to replace and activates itself.
-                if (worker.state === "installed" && container.controller) {
-                    void consider(worker);
-                }
-            });
+            installing?.removeEventListener("statechange", onStateChange);
+            installing = registration?.installing ?? null;
+            installing?.addEventListener("statechange", onStateChange);
         };
         const onControllerChange = () => {
             if (reloading.current) {
@@ -96,16 +113,18 @@ export function useServiceWorkerUpdate(): {
         document.addEventListener("visibilitychange", onVisibilityChange);
         container.register(SERVICE_WORKER_PATH, { updateViaCache: "none" })
             .then((registered) => {
-                if (disposed) return;
+                if (signal.aborted) return;
                 registration = registered;
                 registered.addEventListener("updatefound", onUpdateFound);
+                onUpdateFound();
                 if (registered.waiting && container.controller) {
                     void consider(registered.waiting);
                 }
             })
             .catch(() => undefined);
         return () => {
-            disposed = true;
+            lifetime.abort();
+            installing?.removeEventListener("statechange", onStateChange);
             registration?.removeEventListener("updatefound", onUpdateFound);
             container.removeEventListener(
                 "controllerchange",

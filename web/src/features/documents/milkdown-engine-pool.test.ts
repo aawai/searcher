@@ -1,7 +1,8 @@
 import { test } from "vitest";
+import type { DocumentAssetDto } from "@shared/documents.ts";
 import { assert, assertEquals } from "@std/assert";
 import { TextSelection } from "@milkdown/prose/state";
-import { withHappyDomRoot } from "../../testing/helpers.ts";
+import { flushMicrotasks, withHappyDomRoot } from "../../testing/helpers.ts";
 import { DEFAULT_PAPER_SETTINGS } from "./paper.ts";
 import {
     MilkdownEnginePool,
@@ -25,6 +26,59 @@ function makeBinding(
         onPaginationLayout: () => {},
     };
 }
+
+test.each(["next", "original"])("attachment paste cannot publish to a replacement binding for %s", (nextId) =>
+    withHappyDomRoot(async ({ document }) => {
+        const pool = new MilkdownEnginePool();
+        const viewport = document.createElement("div");
+        const mountPoint = document.createElement("div");
+        viewport.appendChild(mountPoint);
+        document.body.appendChild(viewport);
+        const params = { userId: "u1", mountPoint, viewport, mode: "continuous" as const, paper: DEFAULT_PAPER_SETTINGS };
+        const failed = Promise.withResolvers<never>();
+        const success = Promise.withResolvers<DocumentAssetDto>();
+        const errors: string[] = [];
+        const uploads: string[] = [];
+        try {
+            const first = await pool.createAndAcquire({
+                ...params, markdown: "first",
+                binding: {
+                    ...makeBinding("original"),
+                    onUploadAttachment(file) {
+                        uploads.push(file.name);
+                        return file.name === "failed.pdf" ? failed.promise : success.promise;
+                    },
+                    onError: (message) => errors.push(message),
+                },
+            });
+            assert(first);
+            const { view } = first.editor;
+            const files = ["failed.pdf", "success.pdf"].map((name) =>
+                new File(["pdf"], name, { type: "application/pdf" })
+            );
+            const event = { clipboardData: { files }, preventDefault() {} } as unknown as ClipboardEvent;
+            view.someProp("handlePaste", (paste) => paste(view, event, null as never, false));
+            assertEquals(uploads, ["failed.pdf", "success.pdf"]);
+            first.release();
+            const next = await pool.createAndAcquire({
+                ...params, markdown: "second",
+                binding: { ...makeBinding(nextId), onError: (message) => errors.push(message) },
+            });
+            assert(next?.reused);
+            const before = next.editor.getMarkdown();
+            failed.reject(new Error("first upload failed"));
+            success.resolve({
+                documentId: "original", assetId: "stale", kind: "file", originalName: "success.pdf",
+                byteSize: 3, mimeType: "application/pdf", sha256: "abc", createdAt: 1,
+            });
+            await flushMicrotasks();
+            assertEquals(next.editor.getMarkdown(), before);
+            assertEquals(errors, []);
+            next.release();
+        } finally {
+            pool.destroyAll();
+        }
+    }, { url: "https://localhost:3000", raf: true }));
 
 test("B05: heading IDs, selection and pagination never publish normalized Markdown", () =>
     withHappyDomRoot(

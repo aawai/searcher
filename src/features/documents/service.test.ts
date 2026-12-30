@@ -924,6 +924,9 @@ test("DocumentsService - search: CJK/short-term matching, title-before-body rank
         ["咖", [coffee.id]],
         ["ab-1", [coffee.id]],
         ["ab", [coffee.id]],
+        ["咖啡 ab", [coffee.id]],
+        ["aB 12", [coffee.id]],
+        ["灵感 ab", []],
         ["灵感来源 散步", [inspiration.id]],
         ["来源 咖啡馆", []],
         ["来源 咖", []],
@@ -1507,6 +1510,36 @@ test("DocumentsService: concurrent ensureInbox is idempotent and legacy null met
     assertEquals(snippets.items.map((item) => item.id), [legacy.id]);
 });
 
+test("tasks backfill crosses the page boundary without counting deleted or other owners' tasks", async () => {
+    await using ctx = await openDocsService();
+    const { service, store } = ctx;
+    const inbox = await service.ensureInbox("user-1");
+    await store.nativeTransaction((db) => {
+        const insert = db.prepare(`
+            INSERT INTO documents (id, user_id, current_body, open_task_count,
+                total_task_count, meta_synced, deleted_at, created_at, updated_at)
+            VALUES (?, ?, '- [ ] 待办', ?, ?, ?, ?, 1, 1)
+        `);
+        for (let i = 0; i < 201; i++) {
+            insert.run(`legacy-${i}`, "user-1", 0, i % 2 ? 0 : null, i % 2 ? 0 : 1, null);
+        }
+        insert.run("trash", "user-1", 1, 1, 1, 2);
+        insert.run("other", "user-2", 1, 1, 1, null);
+    });
+    assertEquals(await service.tasksSummary("user-1"), {
+        inboxId: inbox.id,
+        inboxTitle: "待办",
+        inboxOpenCount: 0,
+        totalOpenCount: 201,
+    });
+    const overview = await service.tasksOverview("user-1");
+    assertEquals(overview.inbox, inbox);
+    assertEquals(
+        overview.items.map(({ id }) => id).sort(),
+        Array.from({ length: 201 }, (_, i) => `legacy-${i}`).sort(),
+    );
+});
+
 test("DocumentsService: quickAddTask enforces body max length and records throttled snapshots", async () => {
     await using ctx = await openDocsService();
     const { service, advanceTime } = ctx;
@@ -1669,4 +1702,14 @@ test("DocumentsService: tasksSummary, tasksOverview dedupe, snippetLangs, and sn
         scope: { type: "snippets", lang: "ts" },
     });
     assertEquals(tsList.items.map((item) => item.id), [tsSnippet.id]);
+
+    // Legacy spelling variants must still contribute to one normalized group.
+    await ctx.store.run((db) => db.update(documents)
+        .set({ primaryCommandLang: " BASH " })
+        .where(eq(documents.id, bashSnippet.id)).run());
+    await service.create("user-2", { body: docWithBash.body });
+    await service.softDelete("user-1", tsSnippet.id, tsSnippet.version);
+    assertEquals(await service.snippetLangs("user-1"), {
+        items: [{ lang: "bash", count: 2 }],
+    });
 });

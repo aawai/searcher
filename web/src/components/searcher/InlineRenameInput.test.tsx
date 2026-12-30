@@ -1,7 +1,13 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { assertEquals, assertExists } from "@std/assert";
 import { withUi } from "../ui/test-helpers.ts";
 import { InlineRenameInput } from "./InlineRenameInput.tsx";
+
+function changeValue(input: HTMLInputElement, value: string) {
+    const property = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    property?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+}
 
 test("InlineRenameInput: Enter commits trimmed value and Escape cancels without blur commit", () =>
     withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
@@ -37,7 +43,7 @@ test("InlineRenameInput: Enter commits trimmed value and Escape cancels without 
     }));
 
 test("InlineRenameInput: IME composition ignores Enter and empty value announces alert", () =>
-    withUi(async ({ env, host, render, actFlush, keyDown, mustQuery }, ui) => {
+    withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const committed: string[] = [];
 
         await render(
@@ -63,13 +69,8 @@ test("InlineRenameInput: IME composition ignores Enter and empty value announces
         assertEquals(committed.length, 0);
 
         // Clear value and press Enter -> role="alert" error
-        const setter = Object.getOwnPropertyDescriptor(
-            env.win.HTMLInputElement.prototype,
-            "value",
-        )?.set;
         await actFlush(() => {
-            setter?.call(input, "   ");
-            input.dispatchEvent(new Event("input", { bubbles: true }));
+            changeValue(input, "   ");
         }, 10);
         await actFlush(() => {
             keyDown(input, "Enter");
@@ -79,8 +80,75 @@ test("InlineRenameInput: IME composition ignores Enter and empty value announces
         assertExists(host.querySelector('[role="alert"]'));
     }));
 
+test("InlineRenameInput: repeated Enter submits once and a failed save can be retried", () =>
+    withUi(async ({ render, actFlush, keyDown, mustQuery }, ui) => {
+        const request = Promise.withResolvers<void>();
+        const committed: string[] = [];
+        await render(
+            <ui.EscapeLayerProvider>
+                <InlineRenameInput
+                    initialValue="Old"
+                    ariaLabel="重命名"
+                    onCommit={(name) => {
+                        committed.push(name);
+                        if (committed.length === 1) return request.promise;
+                    }}
+                    onCancel={() => { throw new Error("Unexpected cancel"); }}
+                />
+            </ui.EscapeLayerProvider>,
+        );
+        const input = mustQuery<HTMLInputElement>("[data-inline-rename-input]");
+        await actFlush(() => {
+            changeValue(input, " New ");
+            keyDown(input, "Enter");
+            keyDown(input, "Enter");
+        });
+        assertEquals(committed, ["New"]);
+        assertEquals(input.disabled, true);
+        await actFlush(() => request.reject(new Error("Conflict")));
+        assertEquals(input.disabled, false);
+        assertEquals(input.ownerDocument.activeElement === input, true);
+        await actFlush(() => { keyDown(input, "Enter"); });
+        assertEquals(committed, ["New", "New"]);
+    }));
+
+test("InlineRenameInput: blur retries when the first save spanned the opening frame", () =>
+    withUi(async ({ render, actFlush, keyDown, mustQuery }, ui) => {
+        const request = Promise.withResolvers<void>();
+        const commit = vi.fn().mockReturnValueOnce(request.promise);
+        let frame!: FrameRequestCallback;
+        const raf = vi.spyOn(globalThis, "requestAnimationFrame")
+            .mockImplementation((callback) => {
+                frame = callback;
+                return 1;
+            });
+        try {
+            await render(
+                <ui.EscapeLayerProvider>
+                    <InlineRenameInput
+                        initialValue="Old"
+                        ariaLabel="重命名"
+                        onCommit={commit}
+                        onCancel={vi.fn()}
+                    />
+                </ui.EscapeLayerProvider>,
+            );
+            const input = mustQuery<HTMLInputElement>("[data-inline-rename-input]");
+            await actFlush(() => {
+                changeValue(input, "New");
+                keyDown(input, "Enter");
+            });
+            frame(0);
+            await actFlush(() => request.reject(new Error("Conflict")));
+            await actFlush(() => input.blur());
+            assertEquals(commit.mock.calls, [["New"], ["New"]]);
+        } finally {
+            raf.mockRestore();
+        }
+    }));
+
 test("InlineRenameInput: whitespace-padded unchanged value cancels without calling onCommit", () =>
-    withUi(async ({ env, host, render, actFlush, keyDown, mustQuery }, ui) => {
+    withUi(async ({ host, render, actFlush, keyDown, mustQuery }, ui) => {
         const committed: string[] = [];
         let canceled = 0;
 
@@ -101,13 +169,8 @@ test("InlineRenameInput: whitespace-padded unchanged value cancels without calli
         await actFlush(() => {}, 10);
 
         const input = mustQuery<HTMLInputElement>("[data-inline-rename-input]", host);
-        const setter = Object.getOwnPropertyDescriptor(
-            env.win.HTMLInputElement.prototype,
-            "value",
-        )?.set;
         await actFlush(() => {
-            setter?.call(input, "  Foo  ");
-            input.dispatchEvent(new Event("input", { bubbles: true }));
+            changeValue(input, "  Foo  ");
         }, 10);
         await actFlush(() => {
             keyDown(input, "Enter");

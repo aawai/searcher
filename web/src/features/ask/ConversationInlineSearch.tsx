@@ -6,6 +6,7 @@ import {
     useRef,
     useState,
 } from "react";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { visibleMessageText } from "@shared/ai/projection.ts";
 import { ChevronDown, ChevronUp, List, Search, X } from "lucide-react";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
@@ -101,8 +102,8 @@ export function ConversationInlineSearch({
     const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const hasJumpedRef = useRef(false);
     const prevConversationIdRef = useRef<string | null>(conversationId);
-    const onOpenChangeRef = useRef(onOpenChange);
-    onOpenChangeRef.current = onOpenChange;
+    const onOpenChangeRef = useCommittedRef(onOpenChange);
+    const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const escapeStack = useOptionalEscapeLayerStack();
 
@@ -131,6 +132,10 @@ export function ConversationInlineSearch({
         clearOpenTimer();
         clearCloseTimer();
         clearFocusTimer();
+        if (restoreTimerRef.current !== null) {
+            globalThis.clearTimeout(restoreTimerRef.current);
+            restoreTimerRef.current = null;
+        }
     }, [clearOpenTimer, clearCloseTimer, clearFocusTimer]);
 
     const closeSearch = useCallback(
@@ -143,12 +148,13 @@ export function ConversationInlineSearch({
             hasJumpedRef.current = false;
             onOpenChangeRef.current(false);
             if (restoreTriggerFocus) {
-                globalThis.setTimeout(() => {
+                restoreTimerRef.current = globalThis.setTimeout(() => {
+                    restoreTimerRef.current = null;
                     triggerRef.current?.focus();
                 }, 0);
             }
         },
-        [clearAllTimers],
+        [clearAllTimers, onOpenChangeRef],
     );
 
     const isExpanded = open || hoverOpen;
@@ -195,7 +201,7 @@ export function ConversationInlineSearch({
                 onOpenChangeRef.current(false);
             }
         }
-    }, [conversationId, open, clearAllTimers]);
+    }, [conversationId, open, clearAllTimers, onOpenChangeRef]);
 
     // Focus input when opened or re-triggered via shortcut/menu
     useEffect(() => {

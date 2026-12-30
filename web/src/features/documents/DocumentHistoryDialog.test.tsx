@@ -93,3 +93,87 @@ test("history fetches only selected versions, reuses both sides and cancels perm
         await click("取消");
         assertEquals(requests, ["", "/2", "/1", "/2/cleanup-preview"]);
     }));
+
+test("switching history sessions discards selected text and pending detail", () =>
+    withMounted(async ({ env, render, actFlush }) => {
+        const current = makeDocumentDto({ id: "history", version: 4 });
+        const pending = Promise.withResolvers<never>();
+        const rows = [3, 2].map((version) => ({
+            id: String(version), documentId: current.id, version,
+            source: "ai", reason: "manual", createdAt: 1000, protected: false,
+        }));
+        const previous = createDocumentSession({
+            userId: "u",
+            documentId: current.id,
+            request: async <T,>(url: string) => {
+                if (url.endsWith("/2")) return pending.promise;
+                if (url.endsWith("/3")) return { ...rows[0], body: "旧版本甲", title: "old" } as T;
+                return rows as T;
+            },
+        });
+        const active = createDocumentSession({
+            userId: "u", documentId: current.id, request: async <T,>() => [] as T,
+        });
+        const show = (session: typeof active) => render(
+            <EscapeLayerProvider>
+                <DocumentHistoryDialog session={session} userId="u" current={current}
+                    revision={0} onOpenChange={() => {}} />
+            </EscapeLayerProvider>,
+        );
+        await show(previous);
+        const body = env.document.body;
+        for (const version of [3, 2]) {
+            const button = Array.from(body.querySelectorAll("button")).find(
+                (node) => node.textContent?.startsWith("#" + version),
+            );
+            assert(button);
+            await actFlush(() => button.click());
+            assertStringIncludes(body.textContent ?? "", version === 3 ? "旧版本甲" : "正在读取 #2");
+        }
+        await show(active);
+        await actFlush(() => pending.reject(new Error("old failure")));
+        const text = body.textContent ?? "";
+        assertStringIncludes(text, "暂无版本");
+        assert(!/旧版本甲|old failure|正在读取 #2/.test(text));
+    }));
+
+test("a late version list failure cannot replace the active session's history", () =>
+    withMounted(async ({ env, render, actFlush }) => {
+        const current = makeDocumentDto({ id: "history", version: 4 });
+        let rejectList!: (error: Error) => void;
+        const previous = createDocumentSession({
+            userId: "u",
+            documentId: current.id,
+            request: <T,>() => new Promise<T>((_, reject) => { rejectList = reject; }),
+        });
+        const active = createDocumentSession({
+            userId: "u",
+            documentId: current.id,
+            request: async <T,>() => [{
+                documentId: current.id,
+                id: "v3",
+                version: 3,
+                source: "ai",
+                reason: "manual",
+                createdAt: 1000,
+                protected: false,
+            }] as T,
+        });
+        const show = (session: typeof active) => render(
+            <EscapeLayerProvider>
+                <DocumentHistoryDialog
+                    session={session}
+                    userId="u"
+                    current={current}
+                    revision={0}
+                    onOpenChange={() => {}}
+                />
+            </EscapeLayerProvider>,
+        );
+        await show(previous);
+        await show(active);
+        await actFlush(() => rejectList(new Error("obsolete history failure")));
+        const text = env.document.body.textContent ?? "";
+        assertStringIncludes(text, "#3");
+        assert(!text.includes("obsolete history failure"));
+    }));

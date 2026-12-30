@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import {
@@ -114,26 +114,33 @@ function SessionList({
     const [revokeOthersOpen, setRevokeOthersOpen] = useState(false);
     const [revokeOthersPending, setRevokeOthersPending] = useState(false);
 
-    const loadDevices = async () => {
+    const pendingLoad = useRef<AbortController | null>(null);
+    const loadDevices = useCallback(async () => {
+        if (!authSession.isCurrent()) return;
+        pendingLoad.current?.abort();
+        const request = new AbortController();
+        pendingLoad.current = request;
+        const active = () => !request.signal.aborted && isCurrent();
         setDevicesLoading(true);
         setDevicesError("");
         try {
             const res = await api<{ devices: SessionDevice[] }>(
                 "/api/auth/devices",
-                { expectedUserId: userId },
+                { expectedUserId: userId, signal: request.signal },
             );
-            if (!isCurrent()) return;
-            setDevices(res.devices);
+            if (active()) setDevices(res.devices);
         } catch (err) {
-            if (isCurrent()) setDevicesError(errorMessage(err));
+            if (active()) setDevicesError(errorMessage(err));
         } finally {
-            if (isCurrent()) setDevicesLoading(false);
+            if (active()) setDevicesLoading(false);
+            if (pendingLoad.current === request) pendingLoad.current = null;
         }
-    };
+    }, [authSession, isCurrent, userId]);
 
     useEffect(() => {
         void loadDevices();
-    }, [authSession, userId]);
+        return () => pendingLoad.current?.abort();
+    }, [loadDevices]);
 
     const handleRevokeDevice = (device: SessionDevice) => {
         if (device.isCurrent) setLogoutCurrentOpen(true);

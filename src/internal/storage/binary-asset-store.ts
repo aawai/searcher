@@ -18,7 +18,6 @@ export const SAFE_BINARY_ASSET_ID_RE = /^[A-Za-z0-9_-]+$/;
 const FS_STORAGE_REF_RE = /^fs:([A-Za-z0-9_-]+\.bin)$/;
 const SAFE_BIN_FILENAME_RE = /^[A-Za-z0-9_-]+\.bin$/;
 const DATA_URL_BASE64_PREFIX_RE = /^data:[^,]*;base64$/i;
-const BASE64_ALIGNED_CHUNK_BYTES = 3 * 1024 * 16; // 49,152 bytes (divisible by 3)
 
 export function isSafeBinaryAssetId(assetId: string): boolean {
     return SAFE_BINARY_ASSET_ID_RE.test(assetId);
@@ -56,29 +55,16 @@ export function stripBase64DataUrlPrefix(value: string): string {
 export function decodeBase64ToBytes(input: string): Uint8Array<ArrayBuffer> {
     const raw = stripBase64DataUrlPrefix(input);
     const cleaned = /\s/.test(raw) ? raw.replace(/\s+/g, "") : raw;
-    const binary = atob(cleaned);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
+    try {
+        return Uint8Array.fromBase64(cleaned);
+    } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new DOMException("Invalid character", "InvalidCharacterError");
     }
-    return bytes;
 }
 
 export function encodeBytesToBase64(bytes: Uint8Array): string {
-    if (bytes.byteLength === 0) return "";
-    const out: string[] = [];
-    for (let i = 0; i < bytes.byteLength; i += BASE64_ALIGNED_CHUNK_BYTES) {
-        const slice = bytes.subarray(
-            i,
-            Math.min(bytes.byteLength, i + BASE64_ALIGNED_CHUNK_BYTES),
-        );
-        let binary = "";
-        for (let j = 0; j < slice.length; j++) {
-            binary += String.fromCharCode(slice[j]);
-        }
-        out.push(btoa(binary));
-    }
-    return out.join("");
+    return bytes.toBase64();
 }
 
 export interface BinaryAssetStoreOptions {

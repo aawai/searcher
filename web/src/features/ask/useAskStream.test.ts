@@ -2,6 +2,8 @@ import { test } from "vitest";
 import { assertEquals, assertNotEquals } from "@std/assert";
 import { createElement } from "react";
 import { withMounted } from "../../testing/react.ts";
+import { okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
+import { conversationEdit, useConversationHistory } from "./useConversationHistory.ts";
 import {
     applySseEvent,
     createOptimisticStreamSnapshot,
@@ -821,7 +823,6 @@ function streamOptions(): UseAskStreamOptions {
         selectedModelId: "m1",
         conversation: null,
         setConversation: () => {},
-        setHistory: () => {},
         setError: () => {},
         newConvHistoryEnabled: true,
         newConvSystemInstruction: null,
@@ -833,6 +834,160 @@ function streamOptions(): UseAskStreamOptions {
         generationConfig: {},
     };
 }
+
+test("late stream history cannot replace a newer answer or resurrect a deleted conversation", async () => {
+    const first = Promise.withResolvers<Response>();
+    const last = Promise.withResolvers<Response>();
+    const row = makeConversation([]).conversation;
+    let requests = 0;
+    await withMockFetch(async (input) => {
+        if (requestPath(input) === "/api/ai/chat/stream") {
+            return new Response(
+                'event: meta\ndata: {"conversationId":"c-1","userMessageId":"u1","assistantMessageId":"a1"}\n\n' +
+                'event: done\ndata: {}\n\n',
+            );
+        }
+        requests++;
+        if (requests === 1) return first.promise;
+        if (requests === 2) return okEnvelopeResponse([{ ...row, title: "latest" }]);
+        return last.promise;
+    }, () => withMounted(async (ctx) => {
+        let stream!: ReturnType<typeof useAskStream>;
+        let sidebar!: ReturnType<typeof useConversationHistory>;
+        function Harness() {
+            sidebar = useConversationHistory("u1");
+            stream = useAskStream({ ...streamOptions(), loadHistory: sidebar.loadHistory });
+            return null;
+        }
+        await ctx.render(createElement(Harness));
+        for (const question of ["first", "second"]) {
+            await ctx.actFlush(async () => {
+                assertEquals(await stream.sendChatRequest(question), true);
+            });
+        }
+        assertEquals(sidebar.history[0]?.title, "latest");
+        await ctx.actFlush(() => first.resolve(okEnvelopeResponse([row])));
+        assertEquals(sidebar.history[0]?.title, "latest");
+        await ctx.actFlush(async () => {
+            const loading = sidebar.loadHistory();
+            sidebar.updateHistory((items) => items.filter((item) => item.id !== row.id));
+            last.resolve(okEnvelopeResponse([row]));
+            await loading;
+        });
+        assertEquals(sidebar.history, []);
+    }));
+});
+
+test("late reopen and rename acknowledgements preserve a concurrent pin and newer content", async () => {
+    const read = Promise.withResolvers<Response>();
+    const old = makeConversation([], { closedAt: 101 }).conversation;
+    const reopened = { ...old, closedAt: null };
+    const newer = { ...reopened, pinnedAt: 120, updatedAt: 130, activeLeafMessageId: "new", branchRevision: 3 };
+    await withMockFetch(() => read.promise, () => withMounted(async (ctx) => {
+        let sidebar!: ReturnType<typeof useConversationHistory>;
+        function Harness() {
+            sidebar = useConversationHistory("u1");
+            return null;
+        }
+        await ctx.render(createElement(Harness));
+        await ctx.actFlush(async () => {
+            const loading = sidebar.loadHistory();
+            const reopen = conversationEdit({ closed: false }, reopened, old);
+            sidebar.updateHistory((rows) => rows.map(reopen));
+            read.resolve(okEnvelopeResponse([newer]));
+            await loading;
+        });
+        assertEquals(sidebar.history, [newer]);
+        await ctx.actFlush(() => {
+            const rename = conversationEdit({ title: " Local " }, {
+                ...old, title: "Local", titleManual: true, updatedAt: 110,
+            }, old);
+            sidebar.updateHistory((rows) => rows.map(rename));
+        });
+        assertEquals(sidebar.history, [{ ...newer, title: "Local", titleManual: true }]);
+    }));
+});
+
+test("an instruction receipt carries an earlier manual rename without rolling back a later title", () => {
+    const original = makeConversation([], { titleManual: true, revision: 1 }).conversation;
+    const renamed = { ...original, title: "Renamed", updatedAt: 110 };
+    const instructed = { ...renamed, systemInstruction: "New instruction", updatedAt: 120, revision: 2 };
+    const rename = conversationEdit({ title: "Renamed" }, renamed, original);
+    const instruct = conversationEdit({ systemInstruction: "New instruction", expectedRevision: 1 }, instructed, original);
+    assertEquals(rename(instruct(original)), instructed);
+    assertEquals(instruct(rename(original)), instructed);
+    for (const updatedAt of [120, 130]) {
+        const later = { ...original, title: "Later", updatedAt };
+        assertEquals(rename(instruct(later)), { ...instructed, title: "Later", updatedAt });
+    }
+});
+
+test("a pending SSE snapshot keeps a later manual rename and closure over delayed PATCH receipts", async () => {
+    const original = makeConversation([], { titleManual: true, closedAt: 101 }).conversation;
+    const renamed = { ...original, title: "A", updatedAt: 110, closedAt: null };
+    const remote = { ...renamed, title: "B", updatedAt: 120, closedAt: 121, favoriteAt: 122 };
+    const read = Promise.withResolvers<Response>();
+    await withMockFetch(() => read.promise, () => withMounted(async (ctx) => {
+        let sidebar!: ReturnType<typeof useConversationHistory>;
+        function Harness() {
+            sidebar = useConversationHistory("u1");
+            return null;
+        }
+        await ctx.render(createElement(Harness));
+        const reopen = conversationEdit({ closed: false }, { ...original, closedAt: null }, original);
+        const rename = conversationEdit({ title: "A" }, renamed, original);
+        assertEquals(rename(reopen(original)), renamed);
+        assertEquals(rename(reopen(remote)), remote);
+        const reverted = { ...remote, title: original.title };
+        assertEquals(rename(reverted), reverted);
+        const tied = { ...remote, updatedAt: renamed.updatedAt };
+        assertEquals(rename(tied), tied);
+        await ctx.actFlush(async () => {
+            const loading = sidebar.loadHistory();
+            sidebar.updateHistory((rows) => rows.map(reopen));
+            sidebar.updateHistory((rows) => rows.map(rename));
+            read.resolve(okEnvelopeResponse([remote]));
+            await loading;
+        });
+        assertEquals(sidebar.history, [remote]);
+    }));
+});
+test("startup history survives a pending, failed refresh and merges local edits with remote changes", async () => {
+    const startup = Promise.withResolvers<Response>();
+    const reset = Promise.withResolvers<Response>();
+    const refresh = Promise.withResolvers<Response>();
+    const row = makeConversation([]).conversation;
+    const other = { ...row, id: "c-2", title: "old" };
+    const requests = [startup, reset, refresh];
+    await withMockFetch(() => requests.shift()!.promise, () => withMounted(async (ctx) => {
+        let sidebar!: ReturnType<typeof useConversationHistory>;
+        function Harness() {
+            sidebar = useConversationHistory("u1");
+            return null;
+        }
+        await ctx.render(createElement(Harness));
+        const initial = sidebar.loadHistory();
+        const second = sidebar.loadHistory().catch((error: unknown) => error);
+        await ctx.actFlush(async () => {
+            startup.resolve(okEnvelopeResponse([row, other]));
+            await initial;
+        });
+        assertEquals(sidebar.history, [row, other]);
+        const failure = new Error("offline");
+        reset.reject(failure);
+        assertEquals(await second, failure);
+        assertEquals(sidebar.history, [row, other]);
+        await ctx.actFlush(async () => {
+            const pending = sidebar.loadHistory();
+            sidebar.updateHistory((rows) => rows.map((item) =>
+                item.id === row.id ? { ...item, title: "local" } : item,
+            ));
+            refresh.resolve(okEnvelopeResponse([row, { ...other, title: "remote" }]));
+            await pending;
+        });
+        assertEquals(sidebar.history.map((item) => item.title), ["local", "remote"]);
+    }));
+});
 
 for (const scenario of ["offline", "server error", "stop"] as const) {
     test(`useAskStream: ${scenario} while reading a response survives a failed refresh`, async () => {
@@ -860,7 +1015,9 @@ for (const scenario of ["offline", "server error", "stop"] as const) {
                 const options = streamOptions();
                 options.setInput = (value) => { draft = value; };
                 options.setError = (value) => { error = value; };
+                let replayMeta: (() => ConversationFullData | null) | undefined;
                 options.setConversation = (next) => {
+                    if (typeof next === "function") replayMeta ??= () => next(null);
                     conversation = typeof next === "function" ? next(conversation) : next;
                 };
                 const answer = () => conversation?.messages.at(-1);
@@ -893,6 +1050,9 @@ for (const scenario of ["offline", "server error", "stop"] as const) {
                     : "AI 请求失败，请检查网络后重试。";
                 assertEquals(error, expected);
                 assertEquals(draft, stopped ? "" : "中途断网");
+                const initialAnswer = replayMeta?.()?.messages.at(-1);
+                assertEquals(initialAnswer?.status, "streaming");
+                assertEquals(initialAnswer?.content, "");
                 assertEquals(answer()?.content, "部分回答");
                 assertEquals(answer()?.status, stopped ? "interrupted" : "failed");
                 assertEquals(answer()?.failureReason, expected ?? undefined);

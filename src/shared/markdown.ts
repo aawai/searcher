@@ -38,11 +38,23 @@ export {
     PRIMARY_COMMAND_MAX_LENGTH,
 };
 
+/** Bind source offsets and the GFM tree for one save, never across users or versions. */
+export function parseDocumentMarkdown(body: string) {
+    return { body, root: processor.parse(body) };
+}
+
+export type ParsedDocumentMarkdown = ReturnType<typeof parseDocumentMarkdown>;
+type MarkdownInput = string | ParsedDocumentMarkdown;
+
+function markdownRoot(input: MarkdownInput): MdastNode {
+    return typeof input === "string" ? processor.parse(input) : input.root;
+}
+
 /** 仅统计 Markdown 任务列表节点，避免把代码示例误当作待办。 */
 export function analyzeDocumentTasks(
-    body: string,
+    body: MarkdownInput,
 ): { open: number; total: number } {
-    if (!body || typeof body !== "string") return { open: 0, total: 0 };
+    if (!body) return { open: 0, total: 0 };
     let open = 0;
     let total = 0;
     const walk = (node: MdastNode): void => {
@@ -52,7 +64,7 @@ export function analyzeDocumentTasks(
         }
         for (const child of node.children ?? []) walk(child);
     };
-    walk(processor.parse(body) as MdastNode);
+    walk(markdownRoot(body));
     return { open, total };
 }
 
@@ -71,10 +83,10 @@ export interface PrimaryCommandInfo {
  * paragraph from a Markdown document (leading prose/headings are allowed).
  */
 export function extractPrimaryCommand(
-    body: string,
+    body: MarkdownInput,
 ): PrimaryCommandInfo | null {
-    if (!body || typeof body !== "string") return null;
-    const root = processor.parse(body) as MdastNode;
+    if (!body) return null;
+    const root = markdownRoot(body);
     const find = (nodes: readonly MdastNode[]): PrimaryCommandInfo | null => {
         for (const node of nodes) {
             if (node.type === "code" && typeof node.value === "string") {
@@ -226,8 +238,9 @@ export function documentPlainText(body: string): string {
  * Derives a short plain-text snippet from Markdown content.
  * Guarantees no HTML tags, normalized single-space separation, and maximum length boundary.
  */
-export function documentSnippet(body: string, maxLength = 160): string {
-    const singleLine = documentPlainText(body).replace(/\s+/g, " ").trim();
+export function documentSnippet(body: MarkdownInput, maxLength = 160): string {
+    if (!body) return "";
+    const singleLine = extractNodeText(markdownRoot(body)).replace(/\s+/g, " ").trim();
     return singleLine.length <= maxLength
         ? singleLine
         : singleLine.slice(0, maxLength).trim();
@@ -235,7 +248,7 @@ export function documentSnippet(body: string, maxLength = 160): string {
 
 export function documentDisplayTitle(
     title: string | null,
-    body: string,
+    body: MarkdownInput,
 ): string {
     const explicit = title?.trim();
     if (explicit) return explicit;
@@ -252,7 +265,7 @@ export function documentDisplayTitle(
         }
         return "";
     };
-    return firstReadable(processor.parse(body) as MdastNode) || "无标题文档";
+    return firstReadable(markdownRoot(body)) || "无标题文档";
 }
 
 export function documentAssetIdFromUrl(url: string | undefined) {
@@ -313,7 +326,8 @@ function walkAstForAssets(
  */
 export function documentAssetReferences(body: string): Set<string> {
     const refs = new Set<string>();
-    if (!body || typeof body !== "string") return refs;
+    // Markdown entities can spell the scheme without a literal "asset".
+    if (!body || typeof body !== "string" || !/asset|&/.test(body)) return refs;
 
     const definitions = new Map<string, string>();
     const refIds: string[] = [];

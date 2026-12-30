@@ -1,6 +1,8 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
+import { withFakeTimers } from "../../testing/helpers.ts";
+import { withMounted } from "../../testing/react.ts";
 import { assertEquals, assertMatch, assertNotMatch } from "@std/assert";
-import { type ComponentProps, createElement } from "react";
+import { act, type ComponentProps, createElement, StrictMode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
     formatWallpaperCss,
@@ -8,6 +10,45 @@ import {
 } from "./WallpaperSurface.tsx";
 
 const UPLOADED = "/api/wallpaper/12345678-1234-1234-1234-123456789abc";
+
+test("壁纸快速切换：迟到的解码不覆盖新图，过渡期只保留上一张已显示图片", () =>
+    withMounted(({ root, mustQuery }) => withFakeTimers(async (clock) => {
+        const first = "https://example.com/first.jpg";
+        const slow = "https://example.com/slow.jpg";
+        const last = "https://example.com/last.jpg";
+        const pending = Promise.withResolvers<void>();
+        vi.stubGlobal("Image", class {
+            src = "";
+            complete = true;
+            naturalWidth = 1;
+            decode() {
+                return this.src === slow ? pending.promise : Promise.resolve();
+            }
+        });
+        const show = (source: string) => act(async () => {
+            root.render(createElement(StrictMode, null, createElement(WallpaperSurface, { source })));
+        });
+        const layers = () => {
+            const style = mustQuery(".wallpaper-surface").style;
+            return [style.getPropertyValue("--wallpaper-image"), style.getPropertyValue("--wallpaper-previous-image")];
+        };
+        try {
+            await show(first);
+            await show(slow);
+            assertEquals(layers(), [formatWallpaperCss(first), "none"]);
+            await show(last);
+            await act(async () => pending.resolve());
+            assertEquals(layers(), [formatWallpaperCss(last), formatWallpaperCss(first)]);
+            await act(() => clock.tick(200));
+            await show(first);
+            await act(() => clock.tick(120));
+            assertEquals(layers(), [formatWallpaperCss(first), formatWallpaperCss(last)]);
+            await act(() => clock.tick(200));
+            assertEquals(layers(), [formatWallpaperCss(first), "none"]);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    })));
 
 function assertSurface(
     props: ComponentProps<typeof WallpaperSurface>,
