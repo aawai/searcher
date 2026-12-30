@@ -1,3 +1,4 @@
+import { pickDefaultAiModel } from "@shared/ai/capability.ts";
 import type { AiModelDto } from "@shared/ai/types.ts";
 
 export type EditorAiPresetId =
@@ -152,12 +153,6 @@ export interface EditorAiPromptResult {
     truncated: boolean;
 }
 
-export function pickDefaultAiModel(
-    models: readonly AiModelDto[],
-): AiModelDto | null {
-    return models.find((m) => m.isDefault) ?? models[0] ?? null;
-}
-
 function modelPreferenceStorageKey(userId?: string): string {
     return `searcher:editor-ai-model:${userId || "default"}`;
 }
@@ -188,16 +183,12 @@ export function writePreferredEditorAiModelId(
     }
 }
 
-/** Resolves preferred model -> default model -> first usable model. */
+/** Never silently redirect document content when the preferred target disappears. */
 export function resolveEditorAiModel(
     models: readonly AiModelDto[],
-    preferredId: string | null | undefined,
+    preferredId: string | undefined,
 ): AiModelDto | null {
-    if (models.length === 0) return null;
-    if (preferredId) {
-        const matched = models.find((m) => m.id === preferredId);
-        if (matched) return matched;
-    }
+    if (preferredId !== undefined) return models.find((m) => m.id === preferredId) ?? null;
     return pickDefaultAiModel(models);
 }
 

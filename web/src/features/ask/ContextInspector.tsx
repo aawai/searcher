@@ -1,3 +1,4 @@
+import { priceSummary } from "@shared/ai/pricing.ts";
 import { useAiAccess } from "./ai-access.tsx";
 import { useEffect, useEffectEvent, useState } from "react";
 import type {
@@ -672,11 +673,16 @@ function Inspector({
                 )}
                 {!result && <small role="status">正在核对范围与容量…</small>}
                 {preview && !stale && (
-                    <ContextManifest
-                        context={preview}
-                        onOpenDocument={onOpenDocument}
-                        onOpenMessage={onOpenMessage}
-                    />
+                    <>
+                        <small className="[overflow-wrap:anywhere]">
+                            {preview.price || priceSummary(null)}
+                        </small>
+                        <ContextManifest
+                            context={preview}
+                            onOpenDocument={onOpenDocument}
+                            onOpenMessage={onOpenMessage}
+                        />
+                    </>
                 )}
             </div>
             <details>

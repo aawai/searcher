@@ -51,8 +51,9 @@ async function windowText(page: Page, text: string) {
     );
 }
 
-async function askAndWait(page: Page, text: string, expected = LAST_WORDS) {
+async function askAndWait(page: Page, text: string, expected = LAST_WORDS, firstUse = false) {
     await ask(page, text);
+    if (firstUse) await page.locator('[data-ask-action="approve-cost"]').click();
     await windowText(page, expected);
     await asked(page);
     return conversationId(page);
@@ -194,6 +195,7 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
                         page,
                         "第一个问题",
                         FIRST_WORDS,
+                        true,
                     );
                     const aborts = fake.abortCount();
 

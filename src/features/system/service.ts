@@ -1,5 +1,6 @@
 import { collectAiAssets, reserveAiFile, withAiRestoreLock } from "../../db/ai-asset-cleanup.ts";
 import { freezeBackupTasks, installAiBackup, prepareAiBackup } from "./ai-backup.ts";
+import { markAiSnapshot, reconcileAiRestore } from "./ai-recovery.ts";
 import { backup, DatabaseSync } from "node:sqlite";
 import {
     mkdir,
@@ -613,6 +614,7 @@ export class SystemService {
 
     async #captureSnapshotAndCounts(native: DatabaseSync): Promise<{
         snapshotPath: string;
+        snapshotAt: number;
         counts: BackupManifest["counts"];
     }> {
         const snapshotPath = await makeTempFile({
@@ -620,6 +622,8 @@ export class SystemService {
             suffix: ".sqlite",
         });
         try {
+            markAiSnapshot(native);
+            const snapshotAt = this.#now();
             await backup(native, snapshotPath);
             const countTable = (name: string) =>
                 Number(
@@ -629,6 +633,7 @@ export class SystemService {
                 );
             return {
                 snapshotPath,
+                snapshotAt,
                 counts: {
                     users: countTable("users"),
                     webapps: countTable("webapps"),
@@ -732,6 +737,7 @@ export class SystemService {
 
     async #packageArchive(
         snapshotPath: string,
+        snapshotAt: number,
         counts: BackupManifest["counts"],
         rescueWarnings?: string[],
     ): Promise<Uint8Array> {
@@ -743,7 +749,7 @@ export class SystemService {
             const copy = new DatabaseSync(snapshotPath);
             try {
                 copy.exec("PRAGMA journal_mode=DELETE");
-                prepareAiBackup(copy);
+                prepareAiBackup(copy, this.#now());
                 referencedFiles = this.#collectReferencedBinaryAssets(copy);
             } finally {
                 copy.close();
@@ -830,7 +836,7 @@ export class SystemService {
             }
             const manifest: BackupManifest = {
                 version: "2.0.0",
-                createdAt: this.#now(),
+                createdAt: snapshotAt,
                 appName: "Searcher",
                 counts,
                 assets,
@@ -907,24 +913,25 @@ export class SystemService {
     }
 
     async #rescueArchive(native: DatabaseSync, warnings: string[]): Promise<Uint8Array> {
-        const { snapshotPath, counts } =
+        const { snapshotPath, snapshotAt, counts } =
             await this.#captureSnapshotAndCounts(native);
-        return await this.#packageArchive(snapshotPath, counts, warnings);
+        return await this.#packageArchive(snapshotPath, snapshotAt, counts, warnings);
     }
 
     async createFullBackupZip(): Promise<Uint8Array> {
         return await this.#withAssetLock(async () => {
             // Hold the DB exclusive window only for the online snapshot and table counts;
             // journal normalization, asset reads, and zip compression run outside the DB lock.
-            const { snapshotPath, counts } = await this.#store.exclusiveNative(
+            const { snapshotPath, snapshotAt, counts } = await this.#store.exclusiveNative(
                 (native) => this.#captureSnapshotAndCounts(native),
             );
-            return await this.#packageArchive(snapshotPath, counts);
+            return await this.#packageArchive(snapshotPath, snapshotAt, counts);
         });
     }
 
     async #unpack(zipBytes: Uint8Array): Promise<{
         files: fflate.Unzipped;
+        preTasks: boolean;
         manifest: BackupManifest;
         settings: SystemSettingsDto;
         warnings: string[];
@@ -1022,8 +1029,10 @@ export class SystemService {
         }
         const testDb = new DatabaseSync(":memory:");
         const warnings: string[] = [];
+        let preTasks: boolean;
         try {
             testDb.deserialize(files["database.sqlite"]);
+            preTasks = !testDb.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='ai_tasks'").get();
             if (
                 testDb.prepare("PRAGMA quick_check").all()[0]?.quick_check !==
                     "ok" ||
@@ -1108,13 +1117,13 @@ export class SystemService {
                 validateBackupConsistency({ files, manifest, db: testDb });
             }
             // Older archives may contain live queue rows. Freeze before installation.
-            const frozen = freezeBackupTasks(testDb);
+            const frozen = freezeBackupTasks(testDb, this.#now());
             if (frozen || hasLegacyData || isOlderKnownMigration)
                 files["database.sqlite"] = await this.#snapshotNative(testDb);
         } finally {
             testDb.close();
         }
-        return { files, manifest, settings, warnings };
+        return { files, manifest, settings, warnings, preTasks };
     }
 
     async validateBackupZip(zipBytes: Uint8Array): Promise<{
@@ -1221,7 +1230,7 @@ export class SystemService {
         snapshotPath: string;
         warnings: string[];
     }> {
-        const { files, manifest, settings, warnings } =
+        const { files, manifest, settings, warnings, preTasks } =
             await this.#unpack(zipBytes);
         const runRestore = async () => {
             const install = () => this.#store.exclusiveRestore(
@@ -1308,6 +1317,9 @@ export class SystemService {
                         const incoming = new DatabaseSync(":memory:");
                         try {
                             incoming.deserialize(files["database.sqlite"]);
+                            const boundary = reconcileAiRestore(native, incoming, manifest.createdAt, this.#now(), preTasks);
+                            if (boundary !== null)
+                                warnings.push(`AI 记录只能确认到备份时间 ${new Date(boundary).toISOString()}。其后的派发、用量、删除和预占可能缺失，已隔离未核实的任务正文并暂停调用。请管理员核对服务商账单、未决请求和限额后在备份页放行。`);
                             await installAiBackup(native, incoming, files, this.#aiBlobStore, installedAi);
                             // Finish verification before any reader or queued write
                             // can see the candidate database.

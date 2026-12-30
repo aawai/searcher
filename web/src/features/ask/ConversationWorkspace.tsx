@@ -42,6 +42,7 @@ interface ConversationWorkspaceProps extends SearcherComposerProps {
     allMessages: AiMessageDto[];
     view?: ConversationView;
     navigation?: React.ReactNode;
+    imageOnlyActions?: React.ReactNode;
     isStreaming: boolean;
     modelsLoaded?: boolean;
     draftCommand: ComposerDraftCommand;

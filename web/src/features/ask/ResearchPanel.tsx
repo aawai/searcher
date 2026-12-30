@@ -1,3 +1,4 @@
+import { useAiSubmission } from "../../lib/use-ai-submission.ts";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AiConversationDto, AiModelDto } from "@shared/ai/types.ts";
@@ -9,6 +10,7 @@ import type {
 } from "@shared/ai/research.ts";
 import type { SourceVersion, SourceSelection } from "@shared/ai/sources.ts";
 import type { EvidenceAnchor } from "@shared/ai/context.ts";
+import { attemptUsage } from "./usage-display.ts";
 import { isTaskActive, type TaskSnapshot } from "@shared/ai/tasks.ts";
 import {
     Dialog,
@@ -53,7 +55,7 @@ const status = {
     failed: "研究失败",
     cancelled: "已中止",
     cancel_requested: "正在中止",
-    unknown: "结果未知，可能已收费",
+    unknown: "结果未知，可能已执行，请勿重复提交",
     succeeded: "研究完成",
 };
 function toggle<T>(list: T[], value: T, checked: boolean) {
@@ -80,6 +82,7 @@ export function ResearchPanel(props: Props) {
                         (props.conversation?.historyEnabled ? (
                             <Workspace
                                 key={JSON.stringify([
+                                    props.conversation.userId,
                                     props.conversation.id,
                                     props.conversation.spaceId,
                                     props.spaceId,
@@ -109,7 +112,7 @@ function Workspace(props: Saved) {
             can("spaces", "send"));
     const [history, setHistory] = useState<History[]>([]);
     const [taskId, setTaskId] = useState<string>();
-    const [seed, setSeed] = useState<ResearchRecord>();
+    const [seed, setSeed] = useState<ResearchSeed>();
     const [error, setError] = useState("");
     const [epoch, setEpoch] = useState(0);
     useEffect(() => {
@@ -172,7 +175,8 @@ function Workspace(props: Saved) {
                     {...props}
                     taskId={current}
                     restart={(record) => {
-                        setSeed(record);
+                        // Copy only the requested restart inputs, never the report or progress.
+                        setSeed({ request: record.request, budget: record.task.budget });
                         setTaskId("");
                     }}
                 />
@@ -202,6 +206,7 @@ function useCurrentResearch() {
     return mounted;
 }
 
+type ResearchSeed = { request: ResearchRequest; budget: TaskSnapshot["budget"] };
 function Plan({
     conversation,
     spaceId,
@@ -209,7 +214,7 @@ function Plan({
     models,
     seed,
     start,
-}: Saved & { seed?: ResearchRecord; start: (id: string) => void }) {
+}: Saved & { seed?: ResearchSeed; start: (id: string) => void }) {
     const can = useAiAccess();
     const canUseSources = can("knowledge", "send");
     const mounted = useCurrentResearch();
@@ -231,9 +236,9 @@ function Plan({
         () => initial?.sources ?? [],
     );
     const chosen = canUseSources ? selected : [];
-    const [calls, setCalls] = useState(seed?.task.budget.maxCalls ?? 6);
+    const [calls, setCalls] = useState(seed?.budget.maxCalls ?? 6);
     const [minutes, setMinutes] = useState(
-        (seed?.task.budget.maxDurationMs ?? 300000) / 60000,
+        (seed?.budget.maxDurationMs ?? 300000) / 60000,
     );
     const [channel, setChannel] = useState<ResearchChannel | null>(null);
     const [busy, setBusy] = useState(false);
@@ -274,6 +279,7 @@ function Plan({
     };
     const budget = { maxCalls: calls, maxDurationMs: minutes * 60000 };
     const hash = JSON.stringify([payload, budget]);
+    const submissionSignal = useAiSubmission(hash);
     async function submit() {
         if (busy || approved !== hash) return;
         setBusy(true);
@@ -283,13 +289,15 @@ function Plan({
         try {
             const task = await api<TaskSnapshot>(
                 "/api/ai/tasks",
-                json("POST", {
-                    kind: "research",
-                    payload,
-                    budget,
-                    confirmUnknownCost: true,
-                    requestKey: key.current.id,
-                }),
+                {
+                    ...json("POST", {
+                        kind: "research",
+                        payload,
+                        budget,
+                        requestKey: key.current.id,
+                    }),
+                    signal: submissionSignal(),
+                },
             );
             if (mounted.current) start(task.taskId);
         } catch (e) {
@@ -426,7 +434,7 @@ function Plan({
                 />
                 同意按此范围访问网络，并将计划和所选资料、网页的标题与摘录发送给{" "}
                 {model?.providerName ?? model?.providerId ?? "所选服务商"}
-                。费用未知，可能收费。
+                。
             </label>
             {error && <p role="alert">{error}</p>}
             <Button
@@ -479,6 +487,18 @@ function Run({
     const [busy, setBusy] = useState(false);
     const [epoch, setEpoch] = useState(0);
     const path = base + "/" + encodeURIComponent(taskId);
+    const deadline = r?.task.expiresAt;
+    const controlSignal = useAiSubmission(JSON.stringify([
+        taskId, can("research", "send"), can("spaces", "send"), can("knowledge", "send"),
+    ]));
+    useEffect(() => {
+        if (deadline === undefined) return;
+        const timer = setTimeout(() => {
+            revoke();
+            setError("研究记录已到期。已保存的报告仍可在对话中查看。");
+        }, deadline - Date.now());
+        return () => clearTimeout(timer);
+    }, [deadline]);
     useEffect(() => {
         if (busy) return;
         const ac = new AbortController();
@@ -489,6 +509,11 @@ function Run({
                     signal: ac.signal,
                 });
                 if (ac.signal.aborted) return;
+                if (next.task.expiresAt !== undefined && next.task.expiresAt <= Date.now()) {
+                    revoke();
+                    setError("研究记录已到期。已保存的报告仍可在对话中查看。");
+                    return;
+                }
                 onScope(next.request.sources);
                 setRecord(next);
                 if (isTaskActive(next.task.status))
@@ -555,11 +580,15 @@ function Run({
         act(async () => {
             await api(
                 path + "/control",
-                json("POST", {
-                    paused,
-                    scope,
-                    revision: scope ? editRevision.current : r.revision,
-                }),
+                {
+                    ...json("POST", {
+                        paused,
+                        scope,
+                        requestKey: scope ? createRandomId() : undefined,
+                        revision: scope ? editRevision.current : r.revision,
+                    }),
+                    signal: controlSignal(),
+                },
             );
             setEdit(undefined);
         });
@@ -569,7 +598,7 @@ function Run({
             {warning}
             <strong role="status" data-research-status={task.status}>
                 {active && r.paused ? "已暂停" : status[task.status]} ·{" "}
-                {attempts.length}/{task.budget.maxCalls} 次 ·{" "}
+                {attempts.filter((a) => a.status !== "prepared").length}/{task.budget.maxCalls} 次（含可能派发） ·{" "}
                 {r.evidence.length} 条证据
             </strong>
             <p>{p.plan}</p>
@@ -597,12 +626,7 @@ function Run({
                 ))}
                 {attempts.map((a) => (
                     <p key={a.attemptId}>
-                        {a.providerId} · {a.modelId} · 输入{" "}
-                        {a.inputTokens ?? "未知"} / 输出{" "}
-                        {a.outputTokens ?? "未知"} · {a.durationMs ?? "—"} ms ·{" "}
-                        {a.costMicros === null
-                            ? "费用未知"
-                            : a.costMicros / 1000000 + " " + a.currency}
+                        {a.providerId} · {a.modelId} · {attemptUsage(a)}
                     </p>
                 ))}
             </details>

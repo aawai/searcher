@@ -27,6 +27,14 @@ export async function decryptApiKey(
     return await vault.fields.decrypt(cipher);
 }
 
+export async function readProviderKey(
+    provider: { encryptedApiKey: string; authMode?: string },
+    encryptionKey?: string,
+): Promise<string> {
+    if (provider.authMode === "none") return "";
+    return decryptApiKey(provider.encryptedApiKey, encryptionKey);
+}
+
 export function maskApiKey(apiKey: string): string {
     if (!apiKey) return "";
     const trimmed = apiKey.trim();

@@ -1,3 +1,4 @@
+import { guardDispatchModel } from "./dispatch-model.ts";
 import * as v from "valibot";
 import sharp from "sharp";
 import { purposes } from "@shared/ai/capability.ts";
@@ -6,15 +7,14 @@ import { AiServiceError } from "./errors.ts";
 import { configurationId } from "./capability-policy.ts";
 import type { AiProviderService } from "./provider-service.ts";
 import type { TaskExecutor, AttemptUsage } from "./task-executor.ts";
-import { decryptApiKey } from "./crypto.ts";
+import { readProviderKey } from "./crypto.ts";
 import { imageSizes, receiveOriginal, requestOriginal } from "./image-protocol.ts";
 import {
     outputIncomplete,
-    streamOpenAIChat,
+    streamUsage,
     type OpenAIChatCompletionRequest,
 } from "./client.ts";
-import { streamOpenAIResponses } from "./responses-client.ts";
-import { streamGeminiSearch } from "./gemini-search-client.ts";
+import { streamProviderChat } from "./provider-chat.ts";
 import {
     resolveEffectiveCapability,
     resolveReasoningTransport,
@@ -25,9 +25,8 @@ export const ProbeFields = {
     modelPk: v.pipe(v.string(), v.minLength(1), v.maxLength(120)),
     purpose: v.picklist(purposes),
     configurationId: v.pipe(v.string(), v.length(64)),
-    confirmCall: v.literal(true),
 };
-const probe = v.strictObject(ProbeFields);
+const probe = v.strictObject({ ...ProbeFields, confirmCall: v.optional(v.literal(true)) });
 export function createCapabilityExecutor(
     providers: AiProviderService,
     fetchFn: typeof fetch,
@@ -47,50 +46,16 @@ export function createCapabilityExecutor(
         );
         const image =
             purpose === "imageGeneration" || purpose === "imageEditing";
-        return { ...selected, purpose, image };
+        const mode = selected.dto.nativeWebSearchMode;
+        const search = purpose === "nativeWebSearch" && (mode === "gemini_native" || mode === "openai_responses")
+            ? mode : undefined;
+        if (purpose === "nativeWebSearch" && !search) throw new AiServiceError("请先配置联网协议");
+        return { ...selected, purpose, image, search };
     }
     return {
         guard(db, { userId, payload }) {
-            // Close the authorization/dispatch race on the ledger's write connection.
-            const { modelPk, configurationId: expected } = v.parse(
-                probe,
-                payload,
-            );
-            const row = db
-                .prepare(`SELECT p.id,p.owner_user_id,p.scope,p.base_url,p.encrypted_api_key,p.discovery_mode,
-                m.model_id,m.metadata_json,m.supports_text,m.supports_streaming,m.supports_vision,m.supports_tools
-                FROM ai_models m JOIN ai_providers p ON p.id=m.provider_id JOIN users u ON u.id=?
-                WHERE u.disabled=0 AND m.id=? AND p.enabled=1 AND m.enabled=1 AND m.visible_to_users=1
-                AND ((p.scope='user' AND p.owner_user_id=u.id) OR (p.scope='system' AND u.role='admin'))`)
-                .get(userId, modelPk);
-            if (!row) throw new AiServiceError("模型不存在", 404);
-            const current = configurationId(
-                {
-                    id: String(row.id),
-                    ownerUserId: row.owner_user_id as string | null,
-                    scope: row.scope as "user" | "system",
-                    baseUrl: String(row.base_url),
-                    encryptedApiKey: String(row.encrypted_api_key),
-                    discoveryMode: row.discovery_mode as
-                        | "auto"
-                        | "openai-compatible"
-                        | "cliproxyapi",
-                    enabled: true,
-                },
-                {
-                    id: modelPk,
-                    modelId: String(row.model_id),
-                    metadataJson: row.metadata_json as string | null,
-                    enabled: true,
-                    visibleToUsers: true,
-                    supportsText: Boolean(row.supports_text),
-                    supportsStreaming: Boolean(row.supports_streaming),
-                    supportsVision: Boolean(row.supports_vision),
-                    supportsTools: Boolean(row.supports_tools),
-                },
-            );
-            if (current !== expected)
-                throw new AiServiceError("模型配置已变更，请重新确认", 409);
+            const { modelPk, configurationId: expected, purpose } = v.parse(probe, payload);
+            guardDispatchModel(db, userId, modelPk, expected, purpose, true);
         },
         async authorize({ userId, payload }) {
             const selected = await target(userId, payload);
@@ -102,17 +67,17 @@ export function createCapabilityExecutor(
             };
         },
         async execute(ctx) {
-            const { model, provider, dto, purpose, image, imageProtocol } =
+            const { model, provider, dto, purpose, image, imageProtocol, search } =
                 await target(ctx.userId, ctx.payload);
-            const apiKey = await decryptApiKey(
-                provider.encryptedApiKey,
+            const apiKey = await readProviderKey(
+                provider,
                 encryptionKey,
             );
             const signal = AbortSignal.any([
                 ctx.signal,
                 AbortSignal.timeout(image ? 60000 : 30000),
             ]);
-            const usage: AttemptUsage = {};
+            const usage: AttemptUsage = { inputImages: purpose === "vision" || purpose === "imageEditing" ? 1 : 0 };
             const color = ["red", "green", "blue"][
                 crypto.getRandomValues(new Uint8Array(1))[0] % 3
             ];
@@ -208,11 +173,13 @@ export function createCapabilityExecutor(
             let reason: string | null = null;
             try {
                 if (image) {
+                    usage.size = imageSizes[imageProtocol][0];
                     const response = await requestOriginal({
                         baseUrl: provider.baseUrl,
                         apiKey,
                         modelId: model.modelId,
                         protocol: imageProtocol,
+                        providerProtocol: provider.protocol,
                         size: imageSizes[imageProtocol][0],
                         prompt: "Draw one small yellow circle on a white background.",
                         reference: sample
@@ -226,26 +193,22 @@ export function createCapabilityExecutor(
                         fetchFn,
                         usage,
                         (id) => ctx.accepted(attemptId, id),
+                        signal,
                     );
                     terminal = true;
                     if (!original) inconclusive = true;
                 } else {
-                    const stream =
-                        purpose !== "nativeWebSearch"
-                            ? streamOpenAIChat
-                            : dto.nativeWebSearchMode === "gemini_native"
-                              ? streamGeminiSearch
-                              : streamOpenAIResponses;
                     let text = "",
                         overflow = false,
                         tools = false,
                         sources = false;
-                    for await (const event of stream(
-                        provider.baseUrl,
+                    for await (const event of streamProviderChat(
+                        provider,
                         apiKey,
                         request,
                         boundedFetch,
                         signal,
+                        search,
                     )) {
                         // Ignore leading whitespace; beyond the buffer only whitespace is valid.
                         if (event.type === "token" && !overflow) {
@@ -259,16 +222,17 @@ export function createCapabilityExecutor(
                         }
                         if (event.type === "sources" && event.sources?.length)
                             sources = true;
-                        if (
-                            event.type === "tool_calls" &&
-                            event.toolCalls?.some((c) => c.name === "probe")
-                        )
-                            tools = true;
-                        if (event.type === "done" || event.type === "tool_calls") {
-                            terminal = true;
-                            usage.inputTokens = event.inputTokens;
-                            usage.outputTokens = event.outputTokens;
+                        if (purpose === "tools" && event.type === "tool_calls") {
+                            const calls = event.toolCalls;
+                            tools = calls?.length === 1 && calls[0].name === "probe" &&
+                                !!calls[0].id.trim() && /^\s*\{\s*\}\s*$/.test(calls[0].arguments);
                         }
+                        if (event.type === "done" || event.type === "tool_calls" || event.terminalFailure) {
+                            terminal = true;
+                            Object.assign(usage, streamUsage(event, request.messages));
+                        }
+                        if (event.type === "error" && event.upstreamId)
+                            await ctx.accepted(attemptId, event.upstreamId);
                         if (event.type === "error" || outputIncomplete(event)) {
                             inconclusive = true;
                             break;
@@ -301,7 +265,7 @@ export function createCapabilityExecutor(
             const refused = status >= 400 && status < 500 && status !== 408;
             if (refused && image) usage.images = 0;
             if (!refused && (!terminal || (!image && status === 202) || status >= 300 || signal.aborted))
-                throw new AiServiceError("调用结果未知，请先核对用量", 502);
+                throw new AiServiceError("调用结果未知，可能已执行，请勿重复提交", 502);
             // Request, credential and transport errors aren't evidence about a model.
             if (status >= 300 || inconclusive)
                 return {

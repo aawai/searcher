@@ -1,3 +1,4 @@
+import { protocolChoices } from "@shared/ai/provider-protocol.ts";
 import { rollout, requireStage } from "./rollout.ts";
 import { ChatStreamFields, revision } from "./chat-request.ts";
 import { readAiAssetMeta } from "./asset-service.ts";
@@ -5,7 +6,6 @@ import { STATUS_CODE } from "@std/http/status";
 import { aiResponse } from "./ai-response.ts";
 import { jsonFields, param, validator } from "@internal/validator/hono.ts";
 import {
-    type ErrorStatusCode,
     sseResponse,
 } from "@internal/hono/middleware/response.ts";
 import type { Routes } from "@internal/hono/routes.ts";
@@ -13,15 +13,10 @@ import * as v from "valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { decodeBase64ToBytes } from "../../internal/storage/binary-asset-store.ts";
 import { type AiService, AiServiceError } from "./service.ts";
-import { OpenAIClientError } from "./client.ts";
+import { LogoFields } from "./logo-service.ts";
 import { withAdmin } from "../auth/middleware.ts";
-import { NATIVE_WEB_SEARCH_MODES } from "./model-capabilities.ts";
-import {
-    DEFAULT_ICON_STYLE_ID,
-    ICON_PROMPT_MAX_LENGTH,
-} from "@shared/icon-prompts.ts";
+import { CANONICAL_REASONING_EFFORTS, NATIVE_WEB_SEARCH_MODES } from "./model-capabilities.ts";
 import { IMAGE_PROTOCOLS, WEB_SEARCH_PROVIDER_TYPES } from "./types.ts";
-import type { ReasoningOverride } from "./types.ts";
 
 const ProviderNameSchema = v.pipe(
     v.string("服务商名称必须为字符串"),
@@ -49,16 +44,46 @@ const DiscoveryModeSchema = v.optional(
     v.picklist(["auto", "openai-compatible", "cliproxyapi"]),
 );
 
-const CreateProviderFields = {
+const ModelId = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(256));
+const Alias = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100));
+const ConnectionMode = {
+    protocol: v.optional(v.picklist(protocolChoices)),
+    authMode: v.optional(v.picklist(["key", "none"])),
+};
+const ModelChoice = v.strictObject({
+    acceptChatSuggestions: BooleanSchema,
+    alias: v.optional(Alias),
+    id: ModelId,
+    chat: BooleanSchema,
+    imageGeneration: BooleanSchema,
+    imageEditing: BooleanSchema,
+    imageProtocol: v.optional(v.picklist(IMAGE_PROTOCOLS)),
+});
+const ProviderConnectionFields = {
     name: ProviderNameSchema,
     baseUrl: BaseUrlSchema,
-    apiKey: ApiKeySchema,
+    ...ConnectionMode,
+    apiKey: v.optional(v.pipe(v.string(), v.trim())),
     scope: ScopeSchema,
     discoveryMode: DiscoveryModeSchema,
     enabled: BooleanSchema,
 };
 
+const CreateProviderFields = {
+    replaceDefaults: BooleanSchema,
+    ...ProviderConnectionFields,
+    previewId: v.optional(ModelId),
+    requestKey: v.optional(ModelId),
+    changes: v.optional(v.pipe(v.array(ModelChoice), v.maxLength(4096))),
+    manualModels: v.optional(v.pipe(v.array(ModelChoice), v.minLength(1), v.maxLength(100))),
+    generationDefault: v.optional(ModelId),
+    editingDefault: v.optional(ModelId),
+};
+
 const UpdateProviderFields = {
+    ...ConnectionMode,
+    approveSharedUsage: BooleanSchema,
+    expectedUpdatedAt: v.optional(v.pipe(v.number(), v.integer())),
     name: v.optional(ProviderNameSchema),
     baseUrl: v.optional(BaseUrlSchema),
     apiKey: v.optional(ApiKeySchema),
@@ -68,6 +93,9 @@ const UpdateProviderFields = {
 };
 
 const UpdateModelFields = {
+    alias: v.optional(v.nullable(Alias)),
+    convertToManual: BooleanSchema,
+    reset: v.optional(v.picklist(["all", "chat", "tools", "vision", "nativeWebSearch", "reasoning", "imageGeneration", "imageEditing", "imageProtocol"])),
     resetCapabilities: BooleanSchema,
     displayName: v.optional(
         v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
@@ -75,7 +103,11 @@ const UpdateModelFields = {
     enabled: BooleanSchema,
     visibleToUsers: BooleanSchema,
     isDefault: BooleanSchema,
-    reasoningOverride: v.optional(v.nullable(v.unknown())),
+    reasoningOverride: v.optional(v.nullable(v.strictObject({
+        enabled: v.boolean(),
+        levels: v.optional(v.pipe(v.array(v.picklist(CANONICAL_REASONING_EFFORTS)), v.maxLength(CANONICAL_REASONING_EFFORTS.length))),
+        defaultLevel: v.optional(v.nullable(v.picklist(CANONICAL_REASONING_EFFORTS))),
+    }))),
     nativeWebSearchMode: v.optional(v.picklist(NATIVE_WEB_SEARCH_MODES)),
     supportsText: BooleanSchema,
     supportsTools: BooleanSchema,
@@ -83,7 +115,7 @@ const UpdateModelFields = {
     supportsImageEditing: BooleanSchema,
     imageProtocol: v.optional(v.picklist(IMAGE_PROTOCOLS)),
     supportsVision: BooleanSchema,
-    metadataJson: v.optional(v.nullable(v.string())),
+    metadataJson: v.optional(v.never("请使用模型能力字段，不能提交原始元数据")),
 };
 
 const WebSearchProviderSchema = v.picklist(
@@ -129,34 +161,6 @@ const ConversationTitleSchema = v.pipe(
     v.maxLength(200, "标题最多 200 个字符"),
 );
 
-const LogoFields = {
-    providerId: v.pipe(v.string(), v.minLength(1)),
-    modelId: v.pipe(v.string(), v.minLength(1)),
-    siteName: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
-    siteDomain: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(253))),
-    description: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(300))),
-    style: v.optional(
-        v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(64)),
-        DEFAULT_ICON_STYLE_ID,
-    ),
-    imageProtocol: v.optional(v.picklist(IMAGE_PROTOCOLS), "openai"),
-    count: v.optional(
-        v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(3)),
-        1,
-    ),
-    referenceIconAssetId: v.optional(
-        v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(128)),
-    ),
-    customPrompt: v.optional(
-        v.pipe(
-            v.string(),
-            v.trim(),
-            v.minLength(1),
-            v.maxLength(ICON_PROMPT_MAX_LENGTH),
-        ),
-    ),
-};
-
 function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {
     if (!header) return false;
     return header.split(",").some((part) => {
@@ -181,6 +185,44 @@ export function registerAiRoutes(
         return c.success(
             await service.listProviders(user.id, user.role === "admin"),
         );
+    });
+
+    routes.post(
+        "/api/ai/providers/preview",
+        validator(jsonFields(ProviderConnectionFields)),
+        (c, data) => {
+            const user = c.get("user");
+            return aiResponse(c, () => service.providers.previewProvider(user.id, data, user.role === "admin"));
+        },
+    );
+
+    routes.post("/api/ai/providers/:id/preview", idParam, (c, { id }) => {
+        const user = c.get("user");
+        return aiResponse(c, () => service.providers.previewExisting(user.id, id, user.role === "admin"));
+    });
+    routes.post("/api/ai/providers/:id/apply", validator({
+        id: param(IdParamSchema),
+        ...jsonFields({
+            previewId: ModelId,
+            selected: v.pipe(v.array(ModelId), v.minLength(1), v.maxLength(8192)),
+            changes: CreateProviderFields.changes,
+            generationDefault: CreateProviderFields.generationDefault,
+            editingDefault: CreateProviderFields.editingDefault,
+            replaceDefaults: BooleanSchema,
+        }),
+    }), (c, { id, ...input }) => {
+        const user = c.get("user");
+        return aiResponse(c, () => service.providers.applyExisting(user.id, id, input, user.role === "admin"));
+    });
+    routes.post("/api/ai/providers/:id/manual", validator({
+        id: param(IdParamSchema),
+        ...jsonFields({
+            manualModels: v.pipe(v.array(ModelChoice), v.minLength(1), v.maxLength(100)),
+            requestKey: v.optional(ModelId),
+        }),
+    }), (c, { id, ...input }) => {
+        const user = c.get("user");
+        return aiResponse(c, () => service.providers.addManualModels(user.id, id, input, user.role === "admin"));
     });
 
     // 2. POST /api/ai/providers - 创建 Provider (系统/用户)
@@ -262,18 +304,12 @@ export function registerAiRoutes(
         }),
         (c, data) => {
             const user = c.get("user");
-            const { id, reasoningOverride, ...rest } = data;
+            const { id, ...rest } = data;
             return aiResponse(c, () =>
                 service.updateModel(
                     user.id,
                     id,
-                    {
-                        ...rest,
-                        reasoningOverride: reasoningOverride as
-                            | ReasoningOverride
-                            | null
-                            | undefined,
-                    },
+                    rest,
                     user.role === "admin",
                 ),
             );
@@ -523,7 +559,7 @@ export function registerAiRoutes(
     // 12. POST /api/ai/chat/stream - 核心流式对话 (SSE)
     routes.post(
         "/api/ai/chat/stream",
-        validator(jsonFields(ChatStreamFields)),
+        validator(jsonFields({ ...ChatStreamFields, requestKey: IdParamSchema })),
         (c, data) =>
             aiResponse(c, async () =>
                 sseResponse(
@@ -535,38 +571,6 @@ export function registerAiRoutes(
     routes.post(
         "/api/ai/logo-candidates",
         validator(jsonFields(LogoFields)),
-        async (c, data) => {
-            try {
-                return c.success(
-                    await service.generateLogo(c.get("user").id, {
-                        ...data,
-                        icons: deps.icons,
-                    }),
-                );
-            } catch (err) {
-                if (err instanceof AiServiceError) {
-                    return c.fail(
-                        err.statusCode as ErrorStatusCode,
-                        err.message,
-                    );
-                }
-                if (err instanceof OpenAIClientError) {
-                    const message =
-                        err.statusCode === 429
-                            ? "图像服务商请求过于频繁，请稍后重试"
-                            : err.statusCode === 401 || err.statusCode === 403
-                              ? "图像服务商拒绝了请求，请检查服务商配置"
-                              : (err.statusCode === 404 ||
-                                      err.statusCode === 405 ||
-                                      err.statusCode === 501) &&
-                                  data.referenceIconAssetId &&
-                                  data.imageProtocol === "openai"
-                                ? "当前 OpenAI 图像服务商不支持参考图编辑，请关闭“基于当前图标美化”或切换 Gemini 原生协议"
-                                : "图标生成失败，请检查服务商配置后重试";
-                    return c.fail(400, message);
-                }
-                throw err;
-            }
-        },
+        (c, data) => aiResponse(c, () => service.generateLogo(c.get("user").id, data)),
     );
 }

@@ -5,6 +5,7 @@ import {
     text,
     uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 import { users } from "./schema.ts";
 import type { TaskStatus, TaskAttempt } from "../shared/ai/tasks.ts";
 
@@ -33,6 +34,7 @@ export const aiTasks = sqliteTable(
         resultId: text("result_id"),
         reason: text("reason"),
         startedAt: integer("started_at"),
+        terminalAt: integer("terminal_at"),
         createdAt: integer("created_at").notNull(),
         updatedAt: integer("updated_at").notNull(),
     },
@@ -40,6 +42,7 @@ export const aiTasks = sqliteTable(
         uniqueIndex("ai_tasks_key").on(t.userId, t.keyHash),
         index("ai_tasks_queue").on(t.status, t.createdAt),
         index("ai_tasks_recent").on(t.userId, t.updatedAt),
+        index("ai_tasks_terminal").on(t.terminalAt).where(sql`${t.payloadJson} IS NOT NULL AND ${t.terminalAt} IS NOT NULL`),
         index("ai_tasks_conversation").on(t.conversationId, t.status),
     ],
 );
@@ -55,6 +58,18 @@ export const aiTaskAttempts = sqliteTable(
         providerId: text("provider_id").notNull(),
         modelId: text("model_id").notNull(),
         status: text("status").$type<TaskAttempt["status"]>().notNull(),
+        purpose: text("purpose"),
+        priceSnapshotJson: text("price_snapshot_json"),
+        estimatedPicos: text("estimated_picos"),
+        estimatePartial: integer("estimate_partial", { mode: "boolean" }).notNull().default(false),
+        estimateCoveredJson: text("estimate_covered_json"),
+        estimateTier: text("estimate_tier"),
+        requestedImages: integer("requested_images"),
+        reportedImages: integer("reported_images"),
+        cacheReadTokens: integer("cache_read_tokens"),
+        cacheWriteTokens: integer("cache_write_tokens"),
+        receivedAt: integer("received_at"),
+        receiptConflict: integer("receipt_conflict", { mode: "boolean" }).notNull().default(false),
         upperMicros: integer("upper_micros"),
         costMicros: integer("cost_micros"),
         personalCostMicros: integer("personal_cost_micros"),
@@ -77,6 +92,7 @@ export const aiTaskAttempts = sqliteTable(
     (t) => [
         uniqueIndex("ai_task_attempt_ordinal").on(t.taskId, t.ordinal),
         index("ai_task_attempt_account").on(t.userId, t.status),
+        index("ai_task_attempt_dispatched").on(t.userId, t.dispatchedAt),
         index("ai_task_attempt_provider").on(t.providerId, t.status),
     ],
 );

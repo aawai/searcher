@@ -8,6 +8,7 @@ const model = (patch: Partial<AiModelDto>) => ({
     enabled: true,
     visibleToUsers: true,
     supportsText: true,
+    supportsStreaming: true,
     providerEnabled: true,
     ...patch,
 } as AiModelDto);
@@ -38,6 +39,7 @@ test("only usable models can be asked", () => {
             model({ id: "disabled-provider", providerEnabled: false }),
             usable,
             model({ id: "image", supportsText: false }),
+            model({ id: "non-streaming", supportsStreaming: false }),
         ]),
         [usable],
     );

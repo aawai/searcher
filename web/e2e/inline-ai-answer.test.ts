@@ -105,6 +105,10 @@ async function askWithAltEnter(page: Page, text = QUESTION) {
         .waitFor();
     await search.press("Alt+Enter");
     await card(page).waitFor({ state: "visible" });
+    // This fixture sends each question to the configured external search service.
+    await page.locator('[data-ask-action="approve-cost"]').click();
+    await waitSearchFocus(page, true);
+    await suggestions(page).waitFor({ state: "hidden" });
 }
 
 const waitCardDone = (page: Page) =>
@@ -244,6 +248,11 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                     eq(aiModels.providerId, provider.id),
                 ).run()
             );
+            const preferences = await setup.request.patch(origin + "/api/preferences", {
+                headers: { Origin: origin },
+                data: { aiGenerationDefaults: { tools: { documents: true, webSearch: true } } },
+            });
+            if (!preferences.ok()) throw new Error(await preferences.text());
             await post("/api/documents", {
                 title: NOTE_TITLE,
                 body: "路线图：先做搜索框，再做 AI 回答",

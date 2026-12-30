@@ -8,7 +8,6 @@ import {
     useState,
 } from "react";
 import type {
-    AiCapabilitiesDto,
     AiConversationDto,
     AiModelDto,
     ConversationFullData,
@@ -38,6 +37,7 @@ import { chatProgress, useChatTasks } from "./useChatTasks.ts";
 import { conversationUrl, useConversationView } from "./useConversationView.ts";
 import { conversationRevision } from "./useConversationHistory.ts";
 import { useAskDraft } from "./useAskDraft.ts";
+import type { useAskCapabilities } from "./useAskCapabilities.ts";
 import { useAskDelivery } from "./useAskDelivery.ts";
 import { useSpaces } from "./SpaceNavigator.tsx";
 import { useSpaceResource } from "./space-resource.ts";
@@ -92,7 +92,8 @@ interface Options {
     models: AiModelDto[];
     model: AiModelDto | null;
     modelPinned: boolean;
-    capabilities: AiCapabilitiesDto | null;
+    runtime: ReturnType<typeof useAskCapabilities>;
+    clearReasoning: () => void;
     onDefault: (id: string | null) => void;
 }
 const emptyMessages: ConversationFullData["messages"] = [];
@@ -261,7 +262,8 @@ export function useAskSession(options: Options) {
     );
     const [vision, setVision] = useState(false);
     const tools = space?.toolPreference === "off" ? {} : options.tools;
-    const defaults = options.capabilities?.defaults;
+    const { data: capabilities, status, isCurrent } = options.runtime;
+    const defaults = capabilities?.defaults;
     const purposes = chatPurposes({
         vision,
         tools,
@@ -274,7 +276,7 @@ export function useAskSession(options: Options) {
     function recipientFor(purpose: ModelPurpose) {
         if (!automatic) return model;
         const id = preferredChatModel([purpose], policy.data?.defaults, defaults);
-        return id ? options.models.find((m) => m.id === id) : model;
+        return id !== undefined ? options.models.find((m) => m.id === id) : model;
     }
     const capable = (purpose: ModelPurpose) => {
         const recipient = recipientFor(purpose);
@@ -282,12 +284,14 @@ export function useAskSession(options: Options) {
     };
     const reasoningModel = recipientFor("reasoning");
     const effort = options.generation.reasoningEffort;
+    const invalidEffort = effort && (!model ||
+        !effectiveCapability(model, "reasoning") || !model.reasoningEfforts.includes(effort));
     const modelProblem = (includeDraft: boolean) => model && (
-        (purposes.includes("reasoning") && effort && !model.reasoningEfforts.includes(effort)) ||
+        invalidEffort ||
         purposes.some((purpose) =>
         (includeDraft || purpose !== "vision") &&
         !effectiveCapability(model, purpose) &&
-        !(purpose === "nativeWebSearch" && options.capabilities?.tools.webSearch &&
+        !(purpose === "nativeWebSearch" && capabilities?.tools.webSearch &&
             effectiveCapability(model, "tools")),
         )
     ) ? "当前模型不支持本次请求，请更换模型或调整附件、工具和推理设置。" : null;
@@ -322,7 +326,9 @@ export function useAskSession(options: Options) {
                 : null;
     const historyGuard = !accountId || draft.revoked
         ? "重新登录后才能发送。"
-        : !ready || policy.loading || !!(routeId && routeId !== id)
+        : status === "failed"
+          ? "请重试读取模型设置。"
+          : status !== "ready" || (automatic && target?.id !== model?.id) || !ready || policy.loading || !!(routeId && routeId !== id)
           ? "正在读取对话设置…"
           : scopeError ||
             modelProblem(false) ||
@@ -363,6 +369,7 @@ export function useAskSession(options: Options) {
         tools,
         generation: options.generation,
         context: editor.selection,
+        isCurrent,
         guard: guard ?? null,
         historyGuard: historyGuard ?? null,
         restricted,
@@ -379,10 +386,10 @@ export function useAskSession(options: Options) {
         expectsAttachments: () => !!draft.current?.attachments,
     });
     useLayoutEffect(() => {
-        if (!automatic || !ready || !accountId || policy.loading || policy.error ||
+        if (status !== "ready" || !automatic || !ready || !accountId || policy.loading || policy.error ||
             (routeId && routeId !== id) || delivery.busy || streaming) return;
         if (target?.id !== model?.id) options.onDefault(target?.id ?? null);
-    }, [automatic, ready, accountId, policy.loading, policy.error, routeId, id,
+    }, [status, automatic, ready, accountId, policy.loading, policy.error, routeId, id,
         delivery.busy, streaming, target?.id, model?.id]);
     const open = (conversationId: string, messageId?: string) => {
         setHome(null);
@@ -546,6 +553,7 @@ export function useAskSession(options: Options) {
         editor,
         delivery,
         guard,
+        clearReasoning: invalidEffort && status === "ready" ? options.clearReasoning : undefined,
         home,
         setHome,
         moving,

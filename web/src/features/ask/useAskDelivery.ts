@@ -36,6 +36,7 @@ interface Options {
     tools: ToolsConfig;
     generation: GenerationConfig;
     context: ContextSelection;
+    isCurrent?: () => boolean;
     guard: string | null;
     historyGuard: string | null;
     view: ConversationView;
@@ -130,7 +131,7 @@ export function useAskDelivery(opts: Options) {
     useLayoutEffect(() => {
         preview.current = null;
         decide(false);
-    }, [opts.draftIdentity]);
+    }, [opts.draftIdentity, opts.isCurrent]);
     useEffect(() => {
         setBackground(false);
         preview.current = null;
@@ -236,6 +237,11 @@ export function useAskDelivery(opts: Options) {
         const authorized = () => {
             const latest = session.current;
             if (
+                !opts.isCurrent?.() ||
+                latest.model?.id !== model.id ||
+                latest.model.configurationId !== model.configurationId ||
+                latest.model.providerId !== model.providerId ||
+                latest.model.modelId !== model.modelId ||
                 latest.draftIdentity !== opts.draftIdentity ||
                 latest.accountId !== opts.accountId ||
                 (!editing && latest.context !== context)
@@ -262,13 +268,6 @@ export function useAskDelivery(opts: Options) {
                 )
                     return false;
                 if (!authorized()) return false;
-                const current = session.current.model;
-                if (
-                    current?.id !== model.id ||
-                    current.configurationId !== model.configurationId ||
-                    current.providerId !== model.providerId ||
-                    current.modelId !== model.modelId
-                ) return false;
                 if (inQueue && (proposed.batchInputTokens ?? 0) > 0) {
                     onError("分批分析不能排队，请等待上一轮结束后重新预览。");
                     return false;
@@ -300,13 +299,11 @@ export function useAskDelivery(opts: Options) {
                 request.previewId = proposed.previewId;
             } else if (inspected) request.previewId = inspected.id;
             const key = createRandomId();
-            request.confirmUnknownCost = true;
             if (background) {
                 const next = await tasks.submit({
                     kind: "chat",
                     requestKey: key,
                     payload: request,
-                    confirmUnknownCost: true,
                     predecessorId: tasks.active?.taskId,
                 });
                 confirmDraft?.();

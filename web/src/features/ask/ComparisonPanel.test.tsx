@@ -96,10 +96,10 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
         async (_url, init) => {
             if (init?.method === "POST") {
                 writes.push(JSON.parse(init.body as string));
-                if (status === 200) return okEnvelopeResponse({ taskId: "t", status: "queued" });
+                if (status === 200) return okEnvelopeResponse({ taskId: "t", status: "queued", attempts: [] });
                 if (writes.length === 1) throw new Error("响应丢失");
                 if (writes.length === 2) return rejection.promise;
-                return okEnvelopeResponse({ taskId: "second", status: "queued" });
+                return okEnvelopeResponse({ taskId: "second", status: "queued", attempts: [] });
             }
             if (rejected) return reload.promise;
             return okEnvelopeResponse({
@@ -187,7 +187,7 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
                 expect(writes).toEqual([
                     expect.objectContaining({
                         kind: "comparison",
-                        confirmUnknownCost: true,
+                        requestKey: expect.any(String),
                         payload: expect.objectContaining({
                             mode: "synthesis",
                             allowForwarding: true,

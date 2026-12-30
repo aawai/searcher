@@ -22,6 +22,7 @@ const conversation = {
 };
 const preview: ContextPreview = {
     previewId: "new",
+    price: "人工费率：每百万输入 2 元",
     references: [
         { type: "message", id: "old-q", conversationId: "old", title: "同名" },
         { type: "document", id: "doc", title: "同名" },
@@ -191,7 +192,7 @@ test("关闭不请求，草稿变化废弃过时预览，未授权时不擅自�
                 await ctx.actFlush(() => {}, 210);
                 await ctx.actFlush(() =>
                     first.resolve(
-                        okEnvelopeResponse({ ...preview, previewId: "old" }),
+                        okEnvelopeResponse({ ...preview, previewId: "old", price: "历史报价" }),
                     ),
                 );
                 expect(calls).toEqual([
@@ -202,6 +203,8 @@ test("关闭不请求，草稿变化废弃过时预览，未授权时不擅自�
                     [preview],
                 ]);
                 expect(ctx.document.body.textContent).toContain("Provider");
+                expect(ctx.document.body.textContent).toContain(preview.price);
+                expect(ctx.document.body.textContent).not.toContain("历史报价");
             }),
     );
 });

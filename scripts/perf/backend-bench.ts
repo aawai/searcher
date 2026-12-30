@@ -1139,11 +1139,8 @@ export async function runBackendBench(): Promise<BackendBenchResult> {
 
         for (let i = 0; i < AI_STREAM_ITERATIONS; i++) {
             const start = performance.now();
-            const res = await fetch(`${origin}/api/ai/chat/stream`, {
-                method: "POST",
-                headers: jsonHeaders,
-                body: JSON.stringify({
-                    providerId,
+            const body = JSON.stringify({
+                    requestKey: crypto.randomUUID(), providerId,
                     modelId: "bench-vision-model",
                     message: `请简述第 ${i + 1} 次基准测试图片内容。`,
                     historyEnabled: true,
@@ -1155,8 +1152,16 @@ export async function runBackendBench(): Promise<BackendBenchResult> {
                         data: imageDataUrl,
                         size: pngBytes.byteLength,
                     }],
-                }),
+                });
+            const send = (headers: Record<string, string>) => fetch(`${origin}/api/ai/chat/stream`, {
+                method: "POST", headers: { ...jsonHeaders, ...headers }, body,
             });
+            let res = await send({});
+            if (res.status === 428) {
+                const { data } = await res.json();
+                if (data.kind !== "ai-cost-confirmation") throw Error("Unexpected local AI challenge");
+                res = await send({ "X-AI-Confirmation": data.token });
+            }
             streamStatuses.push(res.status);
             if (res.status !== 200 || !res.body) {
                 const errText = await res.text();

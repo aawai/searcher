@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { acceptedResponseId } from "./accepted-response.ts";
 import { _iterSSEMessages } from "openai/core/streaming";
 import { isPublicProviderIp, providerFetch } from "./provider-fetch.ts";
 import type { SourceCitation } from "./types.ts";
@@ -20,6 +21,7 @@ export interface OpenAIChatMessage {
         id: string;
         type: "function";
         function: { name: string; arguments: string };
+        thoughtSignature?: string;
     }>;
 }
 
@@ -103,7 +105,26 @@ function createClient(
     });
 }
 
-export interface StreamEvent {
+export interface StreamUsage {
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    tools?: number;
+    upstreamId?: string;
+}
+
+export function streamUsage(event: StreamUsage, messages?: OpenAIChatMessage[]) {
+    const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, upstreamId, tools } = event;
+    let inputImages = 0;
+    if (messages) for (const message of messages) {
+        if (typeof message.content === "string") continue;
+        for (const block of message.content) if (block.type === "image_url") inputImages++;
+    }
+    return { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, upstreamId, tools, inputImages };
+}
+
+export interface StreamEvent extends StreamUsage {
     type:
         | "token"
         | "tool_calls"
@@ -115,9 +136,8 @@ export interface StreamEvent {
     token?: string;
     error?: string;
     httpStatus?: number;
+    terminalFailure?: boolean;
     finishReason?: string;
-    inputTokens?: number;
-    outputTokens?: number;
     sources?: SourceCitation[];
     callId?: string;
     toolName?: "webSearch";
@@ -127,6 +147,7 @@ export interface StreamEvent {
         id: string;
         name: string;
         arguments: string;
+        thoughtSignature?: string;
     }>;
 }
 
@@ -148,26 +169,37 @@ export function outputIncomplete(event: StreamEvent) {
     );
 }
 
-interface ExtractedChunkUsage {
-    promptTokens?: number;
-    completionTokens?: number;
+export function tokenCount(value: unknown): number | undefined {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+        ? value
+        : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return Boolean(value) && typeof value === "object";
 }
 
-function extractChunkUsage(chunk: unknown): ExtractedChunkUsage | undefined {
-    if (!isRecord(chunk) || !isRecord(chunk.usage)) return undefined;
+export function openAIUsage(chunk: unknown): StreamUsage {
+    const result: StreamUsage = {};
+    if (!isRecord(chunk)) return result;
+    if (typeof chunk.id === "string" && chunk.id.trim()) result.upstreamId = chunk.id.trim().slice(0, 200);
+    if (!isRecord(chunk.usage)) return result;
     const u = chunk.usage;
-    return {
-        promptTokens:
-            typeof u.prompt_tokens === "number" ? u.prompt_tokens : undefined,
-        completionTokens:
-            typeof u.completion_tokens === "number"
-                ? u.completion_tokens
-                : undefined,
-    };
+    const details = isRecord(u.input_tokens_details) ? u.input_tokens_details : undefined;
+    const prompt = isRecord(u.prompt_tokens_details) ? u.prompt_tokens_details : undefined;
+    const input = tokenCount(u.input_tokens) ?? tokenCount(u.prompt_tokens);
+    const output = tokenCount(u.output_tokens) ?? tokenCount(u.completion_tokens);
+    const cached = tokenCount(details?.cached_tokens) ?? tokenCount(prompt?.cached_tokens) ??
+        tokenCount(u.prompt_cache_hit_tokens) ?? tokenCount(u.cache_read_input_tokens);
+    const written = tokenCount(details?.cache_write_tokens) ?? tokenCount(prompt?.cache_write_tokens) ??
+        tokenCount(details?.cache_creation_tokens) ?? tokenCount(prompt?.cache_creation_tokens) ??
+        tokenCount(u.prompt_cache_write_tokens) ?? tokenCount(u.cache_creation_input_tokens) ??
+        tokenCount(u.cache_write_input_tokens) ?? tokenCount(u.cache_write_tokens);
+    if (input !== undefined) result.inputTokens = input;
+    if (output !== undefined) result.outputTokens = output;
+    if (cached !== undefined) result.cacheReadTokens = cached;
+    if (written !== undefined) result.cacheWriteTokens = written;
+    return result;
 }
 
 interface ExtractedToolCallDelta {
@@ -207,8 +239,7 @@ export async function* streamOpenAIChat(
     const client = createClient(baseUrl, apiKey, fetchFn);
     let streaming = false;
     let finishReason: string | undefined;
-    let inputTokens: number | undefined;
-    let outputTokens: number | undefined;
+    const usage: StreamUsage = {};
     const accumulatedToolCalls = new Map<
         number,
         { id: string; name: string; arguments: string }
@@ -228,6 +259,11 @@ export async function* streamOpenAIChat(
             )
             .asResponse();
         streaming = true;
+        if (rawResponse.status === 202) {
+            const upstreamId = await acceptedResponseId(rawResponse);
+            yield { type: "error", httpStatus: 202, upstreamId, error: "服务商已受理，结果未知" };
+            return;
+        }
         const streamController = new AbortController();
         const abortStream = () => streamController.abort();
         if (signal?.aborted) {
@@ -245,11 +281,11 @@ export async function* streamOpenAIChat(
                 }
                 const chunk: unknown = JSON.parse(message.data);
                 if (message.event === "error" || (isRecord(chunk) && chunk.error)) {
-                    yield { type: "error", error: "服务商返回流式错误" };
+                    yield { type: "error", upstreamId: usage.upstreamId, error: "服务商返回流式错误" };
                     return;
                 }
                 if (signal?.aborted) {
-                    yield { type: "error", error: "请求已中断" };
+                    yield { type: "error", upstreamId: usage.upstreamId, error: "请求已中断" };
                     return;
                 }
 
@@ -261,16 +297,8 @@ export async function* streamOpenAIChat(
                     )
                         finishReason = choice.finish_reason;
                 }
-                // Capture usage if provider returned it in chunk
-                const chunkUsage = extractChunkUsage(chunk);
-                if (chunkUsage) {
-                    if (chunkUsage.promptTokens !== undefined) {
-                        inputTokens = chunkUsage.promptTokens;
-                    }
-                    if (chunkUsage.completionTokens !== undefined) {
-                        outputTokens = chunkUsage.completionTokens;
-                    }
-                }
+                if (isRecord(chunk) && (chunk.usage || !usage.upstreamId))
+                    Object.assign(usage, openAIUsage(chunk));
 
                 // Handle delta text content
                 const content = extractChunkContent(chunk);
@@ -304,12 +332,12 @@ export async function* streamOpenAIChat(
         }
 
         if (signal?.aborted) {
-            yield { type: "error", error: "请求已中断" };
+            yield { type: "error", upstreamId: usage.upstreamId, error: "请求已中断" };
             return;
         }
 
         if (!done && !finishReason) {
-            yield { type: "error", error: "服务商响应未完整结束" };
+            yield { type: "error", upstreamId: usage.upstreamId, error: "服务商响应未完整结束" };
             return;
         }
 
@@ -327,8 +355,7 @@ export async function* streamOpenAIChat(
                 yield {
                     type: "tool_calls",
                     toolCalls: calls,
-                    inputTokens,
-                    outputTokens,
+                    ...usage,
                 };
                 return;
             }
@@ -338,12 +365,11 @@ export async function* streamOpenAIChat(
         yield {
             type: "done",
             ...(finishReason ? { finishReason } : {}),
-            ...(inputTokens !== undefined ? { inputTokens } : {}),
-            ...(outputTokens !== undefined ? { outputTokens } : {}),
+            ...usage,
         };
     } catch (error: unknown) {
         if (signal?.aborted) {
-            yield { type: "error", error: "请求已中断" };
+            yield { type: "error", upstreamId: usage.upstreamId, error: "请求已中断" };
             return;
         }
         if (error instanceof OpenAI.APIError && error.status !== undefined) {
@@ -364,6 +390,7 @@ export async function* streamOpenAIChat(
         }
         yield {
             type: "error",
+            upstreamId: usage.upstreamId,
             error: streaming
                 ? "读取 AI 服务商的回答失败，已生成的内容会保留。"
                 : "连接 AI 服务商失败，请检查网络和服务商配置。",

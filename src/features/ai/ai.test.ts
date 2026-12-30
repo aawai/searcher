@@ -82,7 +82,7 @@ test("AI Crypto: encryptApiKey & decryptApiKey works with mask", async () => {
 test("AI Service: Provider creation requires /models discovery & sets default model", async () => {
     await withAiService(
         {
-            mock: { models: ["mock-model-1", "mock-model-2"] },
+            mock: { models: [{ id: "mock-model-1" }, { id: "mock-model-2", supports_text: true }] },
             withProvider: false,
         },
         async ({ service }) => {
@@ -113,7 +113,7 @@ test("AI Service: Provider creation requires /models discovery & sets default mo
             );
             assertEquals(
                 models.map((m) => [m.modelId, m.isDefault]),
-                [["mock-model-1", true], ["mock-model-2", false]],
+                [["mock-model-1", false], ["mock-model-2", true]],
             );
         },
     );
@@ -1040,7 +1040,7 @@ test("pending releases survive restart, while a new holder or history conversion
 
 test("AI Service: personal owner retains disabled models, visibility stays synced, and default invariants hold", async () => {
     await withAiService(
-        { mock: { models: ["m1", "m2"], chatText: "ok" }, withProvider: false },
+        { mock: { models: [{ id: "m1", supports_text: true }, "m2"], chatText: "ok" }, withProvider: false },
         async ({ service }) => {
             const userProvider = await createTestProvider(service, "user-1", {
                 name: "My Personal AI",

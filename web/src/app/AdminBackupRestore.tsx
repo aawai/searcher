@@ -2,6 +2,7 @@ import {
     type ChangeEvent,
     type DragEvent,
     type RefObject,
+    useEffect,
     useRef,
     useState,
 } from "react";
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import type { ConfigImportPreviewDto } from "@shared/contracts.ts";
 import { Button } from "../components/ui/button.tsx";
+import { Checkbox } from "../components/ui/checkbox.tsx";
 import { StatusBanner } from "../components/searcher/semantic.tsx";
 import { api, json } from "../lib/api.ts";
 import { errorMessage } from "./state.tsx";
@@ -128,6 +130,68 @@ function describeConfigImport(preview: ConfigImportPreviewDto): string {
     }
     if (providersTouched) sentences.push("文件中未列出的服务商保持不变。");
     return sentences.join("");
+}
+
+interface RecoveryBlock {
+    revision: string;
+    snapshotAt: number;
+    blockedAt: number;
+}
+
+function AiRecovery({ restoring }: { restoring: boolean }) {
+    const [block, setBlock] = useState<RecoveryBlock | null>(null);
+    const [verified, setVerified] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const [released, setReleased] = useState(false);
+    const endpoint = "/api/admin/system/ai-recovery";
+    useEffect(() => {
+        setVerified(false);
+        setReleased(false);
+        if (restoring) return;
+        let current = true;
+        void api<{ block: RecoveryBlock | null }>(endpoint).then(({ block }) => {
+            if (current) setBlock(block);
+        }).catch(() => {
+            if (current) setError("无法读取 AI 恢复状态，请刷新页面或重新登录。");
+        });
+        return () => { current = false; };
+    }, [restoring]);
+
+    async function release() {
+        if (!verified || !block) return;
+        setBusy(true);
+        setError("");
+        try {
+            await api(endpoint, json("POST", { revision: block.revision, verified }));
+            setBlock(null);
+            setReleased(true);
+        } catch (err) {
+            setError(errorMessage(err));
+        } finally {
+            setBusy(false);
+        }
+    }
+    if (released) return <StatusBanner tone="success">已放行新的 AI 调用。旧任务不会重发。</StatusBanner>;
+    if (!block && !error) return null;
+    return (
+        <div className="flex flex-col items-start gap-3">
+            {block && <>
+                <StatusBanner tone="warning">
+                    AI 调用已暂停。从备份时间 {formatAdminTime(block.snapshotAt, "compact")} 到还原时间 {formatAdminTime(block.blockedAt, "compact")}，派发、删除和费用记录可能不完整。放行不会补回缺失记录或重新发送旧任务。
+                </StatusBanner>
+                <label className="flex items-start gap-2">
+                    <Checkbox checked={verified} disabled={busy || restoring}
+                        onCheckedChange={setVerified} />
+                    已核实服务商账单、未决请求和账户归属，并检查个人与共享限额。
+                </label>
+                <Button variant="outline" disabled={!verified || busy || restoring} onClick={release}>
+                    {busy ? "正在放行…" : "批准恢复 AI 调用"}
+                </Button>
+            </>}
+            {error && <StatusBanner tone="error">{error}</StatusBanner>}
+        </div>
+    );
 }
 
 export function AdminBackupRestore() {
@@ -341,6 +405,7 @@ export function AdminBackupRestore() {
     return (
         <div className="admin-ops-section flex flex-col gap-5 min-w-0 [&>.admin-panel-header]:mb-0">
             <AdminPanelHeader title="备份" />
+            <AiRecovery key={String(restoring)} restoring={restoring} />
 
             <div className="admin-backup-grid grid gap-5 items-stretch min-w-0">
                 <AdminOpsCard
@@ -732,7 +797,7 @@ export function AdminBackupRestore() {
                 onOpenChange={setRestoreModalOpen}
                 finalFocus={restoreTriggerRef}
                 title="还原此备份？"
-                description={`将用“${zip.file?.name}”覆盖当前数据、设置、图标和壁纸。`}
+                description={`将用“${zip.file?.name}”覆盖当前数据、设置、图标和壁纸。AI 任务不会重发，已清理的正文和附件不会恢复。若无法核对备份后的用量，将暂停 AI 调用，直至管理员核实放行。`}
                 confirmLabel={restoring ? "还原中…" : "还原备份"}
                 agentConfirm="用所选备份覆盖当前数据库、系统设置、图标和壁纸"
                 busy={restoring}

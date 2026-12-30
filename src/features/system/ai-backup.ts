@@ -5,7 +5,7 @@ import {
     computeSha256Hex,
     decodeBase64ToBytes,
 } from "../../internal/storage/binary-asset-store.ts";
-import { abandon } from "../ai/task-state.ts";
+import { abandon, expire, redact } from "../ai/task-state.ts";
 
 // Incoming names and deletion tickets have no ownership in the destination.
 // Journal writes in the live DB; its replacement atomically claims the new
@@ -52,7 +52,7 @@ export async function installAiBackup(
 
 // Only called on private copies. The running instance may have sent even a
 // queued request after this snapshot; ordinary crash recovery is not safe here.
-export function freezeBackupTasks(db: DatabaseSync) {
+export function freezeBackupTasks(db: DatabaseSync, now: number) {
     const tasks = db
         .prepare("SELECT id FROM ai_tasks WHERE status IN ('queued','running','cancel_requested')")
         .all();
@@ -60,12 +60,12 @@ export function freezeBackupTasks(db: DatabaseSync) {
         WHEN ? THEN 'unknown'
         WHEN EXISTS(SELECT 1 FROM ai_task_attempts WHERE task_id=ai_tasks.id AND status='settled') THEN 'partial'
         ELSE 'cancelled' END,
-        generation=generation+1,seq=seq+1,reason='备份任务已停止，请核对上游结果后再发起新请求'
+        terminal_at=coalesce(terminal_at,?),generation=generation+1,seq=seq+1,reason='备份任务已停止，请核对上游结果后再发起新请求'
         WHERE id=?`);
     db.exec("BEGIN");
     for (const task of tasks) {
         const id = String(task.id);
-        freeze.run(Number(abandon(db, id)), id);
+        freeze.run(Number(abandon(db, id)), now, id);
     }
     const interrupted = db
         .prepare("UPDATE ai_messages SET status='interrupted' WHERE status='streaming'")
@@ -74,9 +74,10 @@ export function freezeBackupTasks(db: DatabaseSync) {
     return tasks.length > 0 || interrupted.changes > 0;
 }
 
-export function prepareAiBackup(db: DatabaseSync) {
+export function prepareAiBackup(db: DatabaseSync, now: number) {
     db.exec("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON");
-    freezeBackupTasks(db);
+    freezeBackupTasks(db, now);
+    expire(db, now);
     // A first request may not yet have created its conversation. Once bound,
     // the current history setting wins over the original request (explicit save).
     db.exec(`BEGIN;
@@ -85,13 +86,11 @@ export function prepareAiBackup(db: DatabaseSync) {
             conversation_id IN (SELECT id FROM ai_conversations WHERE history_enabled=0)
             OR (conversation_id IS NULL AND CASE WHEN json_valid(payload_json)
                 THEN json_extract(payload_json,'$.historyEnabled')=0 END);
-        DELETE FROM ai_research WHERE task_id IN private_tasks;
-        UPDATE ai_tasks SET request_hash=NULL,payload_json=NULL,target_json=NULL,
-            progress_json=NULL,predecessor_id=NULL,conversation_id=NULL,result_id=NULL,
-            reason=NULL,kind='',provider_id='',model_id='',budget_json='{}',confirmed=0
-            WHERE id IN private_tasks;
-        DROP TABLE private_tasks;
-        DELETE FROM ai_conversations WHERE history_enabled=0;
+        DELETE FROM ai_cost_consents;
+        DELETE FROM ai_research WHERE task_id IN private_tasks;`);
+    for (const task of db.prepare("SELECT id FROM private_tasks").iterate()) redact(db, String(task.id));
+    db.exec(`DROP TABLE private_tasks;
+        DELETE FROM ai_conversations WHERE history_enabled=0 OR temporary_delete_pending=1 OR deleted_at IS NOT NULL;
         DELETE FROM ai_blobs WHERE state IN ('pending','deleting')
             AND NOT EXISTS(SELECT 1 FROM ai_asset_holds WHERE asset_id=ai_blobs.id);
         DELETE FROM ai_asset_deletions;

@@ -314,7 +314,7 @@ test.each(["is_locked=1", "deleted_at=1", "current_version=current_version+1"])(
         await withAiService(
             {
                 mock: {
-                    models: [{ id: "tool-model", supports_tools: true }],
+                    models: [{ id: "tool-model", supports_text: true, supports_streaming: true, supports_tools: true }],
                     onChat: ({ body }) => {
                         sent.push(JSON.stringify(body));
                         return sseResponse([
@@ -1030,7 +1030,7 @@ test("临界容量的重新生成不重复计费，附件按外发包装预估�
     const sent: unknown[] = [];
     await withAiService({
         mock: {
-            models: [{ id: "o3", context_length: 4096 }],
+            models: [{ id: "o3", supports_text: true, supports_streaming: true, context_length: 4096 }],
             onChat({ body }) {
                 sent.push(body.messages);
                 return answer("答复");
@@ -1070,7 +1070,7 @@ test("临界容量的重新生成不重复计费，附件按外发包装预估�
 test("系统、临时背景与重放提问分别计入容量，超出时不创建回答", async () => {
     let calls = 0;
     await withAiService({ mock: {
-        models: [{ id: "o3", context_length: 4096 }],
+        models: [{ id: "o3", supports_text: true, supports_streaming: true, context_length: 4096 }],
         onChat() { calls++; return answer("答复"); },
     } }, async ({ service }) => {
         for (const length of [3871, 3873]) {
@@ -1100,7 +1100,7 @@ test("系统、临时背景与重放提问分别计入容量，超出时不创�
 test.each([false, true])("附件按实际文本或混合块计数，含图片：%s", async (image) => {
     let input = 0;
     await withAiService({ mock: {
-        models: [{ id: "visual", supports_vision: true }],
+        models: [{ id: "visual", supports_text: true, supports_streaming: true, supports_vision: true }],
         onChat({ body }) {
             input = 0;
             for (const message of body.messages as OpenAIChatMessage[]) {
@@ -1132,7 +1132,7 @@ test.each([false, true])("附件按实际文本或混合块计数，含图片：
 test("全文分析按实际分批和综合消息计算容量，刚好装下时可以提交", async () => {
     let calls = 0;
     await withAiService({ mock: {
-        models: [{ id: "o3", context_length: 4096 }],
+        models: [{ id: "o3", supports_text: true, supports_streaming: true, context_length: 4096 }],
         onChat({ body }) {
             calls++;
             return answer(calls === 1
@@ -1170,7 +1170,7 @@ test.each(["直接回答", "联网后回答", "后续轮超容量"])(
         const inputs: number[] = [];
         let searches = 0;
         await withAiService({ mock: {
-            models: [{ id: "tool-model", supports_tools: true, context_length: 32768 }],
+            models: [{ id: "tool-model", supports_text: true, supports_streaming: true, supports_tools: true, context_length: 32768 }],
             onRequest(url) {
                 if (!url.includes("google.serper.dev")) return null;
                 searches++;
@@ -1235,7 +1235,7 @@ test.each(["直接回答", "联网后回答", "后续轮超容量"])(
 test.each([1, 15])("全文分析确认包含联网与后续综合，工具请求 %i 次，过低预算在分批前拒绝", async (count) => {
     let calls = 0, searches = 0;
     await withAiService({ mock: {
-        models: [{ id: "tool-model", supports_tools: true }],
+        models: [{ id: "tool-model", supports_text: true, supports_streaming: true, supports_tools: true }],
         onRequest(url) {
             if (!url.includes("google.serper.dev")) return null;
             searches++;
@@ -1323,7 +1323,7 @@ test("发现的容量既约束预览也阻断超额外发，严格推理端只�
     await withAiService(
         {
             mock: {
-                models: [{ id: "o3", context_length: 4096 }],
+                models: [{ id: "o3", supports_text: true, supports_streaming: true, context_length: 4096 }],
                 onChat({ body }) {
                     sent.push(body);
                     return answer("有限回答");

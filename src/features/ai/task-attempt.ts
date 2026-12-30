@@ -1,4 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { PriceSnapshot } from "../../shared/ai/pricing.ts";
+import { estimatePrice, snapshotPrice } from "./pricing.ts";
 import type { AttemptQuote, AttemptUsage } from "./task-executor.ts";
 import type { TaskRow } from "./task-state.ts";
 import type { TaskBudget } from "../../shared/ai/tasks.ts";
@@ -38,12 +40,13 @@ export function reserveAttempt(
             prior.upper_micros !== upper ||
             prior.currency !== unit ||
             prior.images !== images ||
+            prior.purpose !== (quote.purpose ?? row.kind) ||
             prior.price_version !== (quote.priceVersion ?? null)
         )
             throw new AiServiceError("预占信息变化，请重新确认", 409);
     } else {
         db.prepare(
-            `insert into ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,upper_micros,price_version,currency,images,prepared_at) values(?,?,?,?,?,?,'prepared',?,?,?,?,?)`,
+            `insert into ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,upper_micros,price_version,currency,images,requested_images,purpose,prepared_at) values(?,?,?,?,?,?,'prepared',?,?,?,?,?,?,?)`,
         ).run(
             crypto.randomUUID(),
             row.id,
@@ -55,6 +58,8 @@ export function reserveAttempt(
             quote.priceVersion ?? null,
             unit,
             images,
+            images,
+            quote.purpose ?? row.kind,
             now,
         );
     }
@@ -93,6 +98,7 @@ export function attemptQuote(
     if (!a) throw new AiServiceError("尝试已派发或已失效", 409);
     return {
         durationMs: Number(a.reserved_ms),
+        purpose: String(a.purpose),
         providerId: String(a.provider_id),
         modelId: String(a.model_id),
         images: Number(a.images),
@@ -110,7 +116,7 @@ export function dispatchAttempt(
 ) {
     const a = db
         .prepare(
-            `update ai_task_attempts set status='dispatching',dispatched_at=? where task_id=? and id=? and status='prepared' returning provider_id,reserved_ms,images`,
+            `update ai_task_attempts set status='dispatching',dispatched_at=? where task_id=? and id=? and status='prepared' returning provider_id,model_id,reserved_ms,images`,
         )
         .get(now, row.id, id);
     if (!a) throw new AiServiceError("尝试已派发或已失效", 409);
@@ -134,6 +140,10 @@ export function dispatchAttempt(
     );
     if (!a.reserved_ms)
         throw new AiServiceError("没有时长预占，请重新提交", 409);
+    const price = snapshotPrice(db, String(a.provider_id), String(a.model_id), now);
+    if (price) db.prepare(
+        "update ai_task_attempts set price_snapshot_json=?,currency=case when price_version is null then coalesce(nullif(?,''),currency) else currency end,price_version=coalesce(price_version,?) where id=?",
+    ).run(JSON.stringify(price), price.currency, price.version, id);
     return now + Number(a.reserved_ms);
 }
 export function settleAttempt(
@@ -149,32 +159,47 @@ export function settleAttempt(
         )
         .get(taskId, id);
     if (!a) throw new AiServiceError("尝试不存在", 404);
-    if (a.status === "settled") return false;
-    if (a.status !== "dispatching" && a.status !== "unknown")
+    const settled = a.status === "settled";
+    if (!settled && a.status !== "dispatching" && a.status !== "unknown")
         throw new AiServiceError("尝试尚未派发", 409);
     const cost = usage.costMicros == null ? null : amount(usage.costMicros);
-    const images = amount(usage.images ?? a.images);
+    if ((usage.upstreamId !== undefined && (!usage.upstreamId.trim() ||
+            (a.upstream_id !== null && a.upstream_id !== usage.upstreamId))) ||
+        (usage.currency !== undefined && usage.currency !== a.currency) ||
+        (usage.priceVersion !== undefined && usage.priceVersion !== a.price_version) ||
+        (settled && a.cost_micros !== null && cost !== null && cost !== a.cost_micros)) {
+        db.prepare("update ai_task_attempts set receipt_conflict=1 where id=?").run(id);
+        return false;
+    }
+    if (settled && (a.cost_micros !== null || cost === null)) return false;
+    // A subsequent payment receipt must refer to the original acceptance. A
+    // callback without that evidence cannot retroactively price an execution.
+    if (settled && (!a.upstream_id || usage.upstreamId !== a.upstream_id ||
+        usage.currency !== a.currency || usage.priceVersion !== a.price_version)) return false;
+    const reported = settled ? a.reported_images : usage.images === undefined ? null : amount(usage.images);
+    // Without a measured output keep the requested upper bound for the image cap.
+    const images = Number(reported ?? a.images);
+    const duration = settled ? a.duration_ms : usage.durationMs !== undefined
+        ? amount(usage.durationMs) : a.status === "unknown" ? null
+        : Math.max(0, now - Number(a.dispatched_at));
+    const price: PriceSnapshot | null = a.price_snapshot_json ? JSON.parse(String(a.price_snapshot_json)) : null;
+    const estimate = cost === null && price ? estimatePrice(price, { ...usage, calls: 1 }) : null;
+    const count = (n: number | undefined) => n === undefined || settled ? null : amount(n);
     db.prepare(
-        `update ai_task_attempts set status='settled',cost_micros=?,images=?,input_tokens=coalesce(?,input_tokens),output_tokens=coalesce(?,output_tokens),upstream_id=coalesce(upstream_id,?),duration_ms=coalesce(duration_ms,?),settled_at=? where id=?`,
+        `update ai_task_attempts set status='settled', cost_micros=?, received_at=?, images=?,reported_images=?,
+         input_tokens=coalesce(input_tokens,?),output_tokens=coalesce(output_tokens,?),
+         cache_read_tokens=coalesce(cache_read_tokens,?),cache_write_tokens=coalesce(cache_write_tokens,?),
+         upstream_id=coalesce(upstream_id,?),duration_ms=?,settled_at=coalesce(settled_at,?),
+         estimated_picos=?,estimate_partial=?,estimate_covered_json=?,estimate_tier=? where id=?`,
     ).run(
-        cost,
-        images,
-        usage.inputTokens === undefined ? null : amount(usage.inputTokens),
-        usage.outputTokens === undefined ? null : amount(usage.outputTokens),
-        usage.upstreamId ?? null,
-        a.status === "unknown"
-            ? Number(a.reserved_ms)
-            : Math.max(0, now - Number(a.dispatched_at)),
-        now,
-        id,
+        cost, cost === null ? null : now, images, reported, count(usage.inputTokens), count(usage.outputTokens),
+        count(usage.cacheReadTokens), count(usage.cacheWriteTokens), usage.upstreamId ?? null,
+        duration, now, estimate?.picos ?? null, Number(estimate?.partial ?? false),
+        estimate ? JSON.stringify(estimate.covered) : null, estimate?.tier ?? null, id,
     );
-    let over =
-        (a.status === "dispatching" &&
-            now - Number(a.dispatched_at) > Number(a.reserved_ms)) ||
-        images > Number(a.images) ||
-        (cost !== null &&
-            a.upper_micros !== null &&
-            cost > Number(a.upper_micros));
+    let over = Number(duration) > Number(a.reserved_ms) ||
+        images > Number(a.requested_images ?? a.images) ||
+        (cost !== null && a.upper_micros !== null && cost > Number(a.upper_micros));
     const budget: TaskBudget = JSON.parse(String(a.budget_json));
     try {
         checkLedger(
@@ -189,9 +214,6 @@ export function settleAttempt(
         if (!(error instanceof AiServiceError)) throw error;
         over = true;
     }
-    if (over)
-        db.prepare("update ai_task_attempts set over_limit=1 where id=?").run(
-            id,
-        );
+    db.prepare("update ai_task_attempts set over_limit=? where id=?").run(Number(over), id);
     return true;
 }

@@ -56,10 +56,22 @@ export function preferredChatModel(
     for (const defaults of [space, user]) {
         if (!defaults) continue;
         for (const purpose of requested) {
-            if (defaults[purpose]) return defaults[purpose];
+            if (defaults[purpose] !== undefined) return defaults[purpose];
         }
     }
     return space?.chat ?? user?.chat;
+}
+
+type ChatCandidate = Pick<AiModelDto, "id" | "fields" | "deprecated"> & { isDefault?: boolean };
+
+/** Only called on usable chat models. Unclassified models remain manually selectable. */
+export function pickDefaultAiModel<T extends ChatCandidate>(models: readonly T[]): T | null {
+    return models.find((model) => model.isDefault) ?? models.find(({ deprecated, fields }) => {
+        if (deprecated) return false;
+        const chat = fields?.chat;
+        // Older configurations predate per-field provenance.
+        return !chat || (chat.value === true && ["provider", "preset", "home", "manual"].includes(chat.source));
+    }) ?? null;
 }
 
 export function effectiveCapability(

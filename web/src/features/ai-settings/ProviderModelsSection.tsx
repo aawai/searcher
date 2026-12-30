@@ -17,7 +17,7 @@ import {
     Star,
     Trash2,
 } from "lucide-react";
-import { useAiAccess } from "../ask/ai-access.tsx";
+import { useAiPolicy } from "../ask/ai-access.tsx";
 import type { AiModelDto, AiProviderDto } from "@shared/ai/types.ts";
 import { effectiveCapability } from "@shared/ai/capability.ts";
 import { resolveEffectiveCapability } from "@shared/ai/model-capabilities.ts";
@@ -63,7 +63,7 @@ interface ProviderModelsSectionProps {
     pendingModelIds: ReadonlySet<string>;
     onToggleCollapse: (providerId: string) => void;
     onFilterChange: (providerId: string, value: string) => void;
-    onEditProvider: (provider: AiProviderDto) => void;
+    onEditProvider: (provider: AiProviderDto, action?: "manual" | "review") => void;
     onToggleProviderEnabled: (provider: AiProviderDto) => void;
     onRefreshProvider: (providerId: string) => void;
     onDeleteProvider: (provider: AiProviderDto) => void;
@@ -104,10 +104,15 @@ export function ProviderModelsSection({
     onBatchToggleModels,
     onOpenModelConfig,
 }: ProviderModelsSectionProps) {
-    const can = useAiAccess();
+    const { can, authorize } = useAiPolicy();
     const canSetDefault = can("models", "write");
     const providerModels = sortProviderModels(models, provider.scope);
-    const usableCount = providerModels.filter(isModelUsable).length;
+    const usableCount = providerModels.reduce((count, model) => {
+        const usable = provider.enabled
+            ? effectiveCapability(model, "chat") || effectiveCapability(model, "imageGeneration") || effectiveCapability(model, "imageEditing")
+            : isModelUsable(model);
+        return usable ? count + 1 : count;
+    }, 0);
     const showToolbar = providerModels.length > MODEL_FILTER_THRESHOLD;
     const filteredModels = filterProviderModels(providerModels, filterValue);
     const panelId = `ai-provider-panel-${provider.id}`;
@@ -134,8 +139,16 @@ export function ProviderModelsSection({
             );
 
         const metaParts: string[] = [];
+        if (model.deprecated) metaParts.push("已弃用");
+        if (model.manual) metaParts.push("手动添加");
+        if (model.missing) metaParts.push("目录缺席，已停止派发");
+        if (manageable && canSetDefault && model.chatSuggestion) metaParts.push("能力建议待确认");
+        if (model.alias) metaParts.push("别名：" + model.alias);
         const baseSummary = buildModelCapabilitySummary(model);
         if (baseSummary) metaParts.push(baseSummary);
+        if (model.suggestedImageGeneration) metaParts.push("生成图片待确认");
+        else if (!(model.supportsText && model.supportsStreaming) && !model.supportsImageGeneration && !model.supportsImageEditing)
+            metaParts.push("无可用对话或图片用途");
         if (model.supportsReasoning) {
             metaParts.push(reasoning.label);
         }
@@ -173,7 +186,7 @@ export function ProviderModelsSection({
                                 {model.modelId}
                             </span>
                         )}
-                        {!manageable && isDefault && (
+                        {(!manageable || !canSetDefault) && isDefault && (
                             <Badge variant="secondary">默认</Badge>
                         )}
                         {manageable &&
@@ -193,8 +206,8 @@ export function ProviderModelsSection({
                     )}
                 </div>
 
-                {manageable && (
-                    <div className="ai-model-actions inline-flex items-center gap-1.5 shrink-0">
+                <div className="ai-model-actions inline-flex items-center gap-1.5 shrink-0">
+                    {manageable && canSetDefault && model.supportsText && model.supportsStreaming && (
                         <Tooltip>
                             <TooltipTrigger
                                 render={
@@ -207,13 +220,12 @@ export function ProviderModelsSection({
                                         aria-pressed={isDefault}
                                         aria-label={`设为本服务商默认 ${model.displayName}`}
                                         disabled={
-                                            !canSetDefault ||
                                             !usable ||
                                             controlsDisabled ||
                                             !effectiveCapability(model, "chat")
                                         }
-                                        onClick={() => {
-                                            if (canSetDefault && !isDefault) {
+                                        onClick={async () => {
+                                            if (!isDefault && await authorize("write")) {
                                                 onSetDefaultModel(model.id);
                                             }
                                         }}
@@ -238,58 +250,9 @@ export function ProviderModelsSection({
                                 {isDefault ? "默认模型" : "设为默认"}
                             </TooltipContent>
                         </Tooltip>
+                    )}
 
-                        {provider.scope === "system" && (
-                            <Tooltip>
-                                <TooltipTrigger
-                                    render={
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            className="ai-model-icon-btn"
-                                            data-dim={
-                                                !model.visibleToUsers ||
-                                                undefined
-                                            }
-                                            aria-pressed={model.visibleToUsers}
-                                            aria-label={`对用户可见 ${model.displayName}`}
-                                            disabled={controlsDisabled}
-                                            onClick={() =>
-                                                onToggleModelVisible(
-                                                    model,
-                                                    !model.visibleToUsers,
-                                                )
-                                            }
-                                        >
-                                            {model.visibleToUsers ? (
-                                                <ChromeIcon
-                                                    name="eye"
-                                                    fallback={Eye}
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                            ) : (
-                                                <ChromeIcon
-                                                    name="eye-off"
-                                                    fallback={EyeOff}
-                                                    size="1em"
-                                                    className="icon-sm"
-                                                    aria-hidden="true"
-                                                />
-                                            )}
-                                        </Button>
-                                    }
-                                />
-                                <TooltipContent>
-                                    {model.visibleToUsers
-                                        ? "所有用户可见"
-                                        : "仅管理员可见"}
-                                </TooltipContent>
-                            </Tooltip>
-                        )}
-
+                    {manageable && provider.scope === "system" && (
                         <Tooltip>
                             <TooltipTrigger
                                 render={
@@ -297,28 +260,79 @@ export function ProviderModelsSection({
                                         type="button"
                                         variant="ghost"
                                         size="icon"
-                                        className="ai-model-icon-btn ai-model-config-btn"
-                                        aria-label={`能力设置 ${model.displayName}`}
+                                        className="ai-model-icon-btn"
+                                        data-dim={
+                                            !model.visibleToUsers ||
+                                            undefined
+                                        }
+                                        aria-pressed={model.visibleToUsers}
+                                        aria-label={`对用户可见 ${model.displayName}`}
                                         disabled={controlsDisabled}
-                                        onClick={() => onOpenModelConfig(model)}
+                                        onClick={() =>
+                                            onToggleModelVisible(
+                                                model,
+                                                !model.visibleToUsers,
+                                            )
+                                        }
                                     >
-                                        <SlidersHorizontal
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        {hasManualConfig && (
-                                            <span
-                                                className="ai-model-config-dot absolute top-1 right-1 w-[5px] h-[5px] rounded-[var(--radius-pill)] bg-[var(--accent)] pointer-events-none"
+                                        {model.visibleToUsers ? (
+                                            <ChromeIcon
+                                                name="eye"
+                                                fallback={Eye}
+                                                size="1em"
+                                                className="icon-sm"
+                                                aria-hidden="true"
+                                            />
+                                        ) : (
+                                            <ChromeIcon
+                                                name="eye-off"
+                                                fallback={EyeOff}
+                                                size="1em"
+                                                className="icon-sm"
                                                 aria-hidden="true"
                                             />
                                         )}
                                     </Button>
                                 }
                             />
-                            <TooltipContent>能力设置</TooltipContent>
+                            <TooltipContent>
+                                {model.visibleToUsers
+                                    ? "所有用户可见"
+                                    : "仅管理员可见"}
+                            </TooltipContent>
                         </Tooltip>
+                    )}
 
+                    <Tooltip>
+                        <TooltipTrigger
+                            render={
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="ai-model-icon-btn ai-model-config-btn"
+                                    aria-label={`能力设置 ${model.displayName}`}
+                                    disabled={modelPending || working}
+                                    onClick={() => onOpenModelConfig(model)}
+                                >
+                                    <SlidersHorizontal
+                                        size="1em"
+                                        className="icon-sm"
+                                        aria-hidden="true"
+                                    />
+                                    {hasManualConfig && (
+                                        <span
+                                            className="ai-model-config-dot absolute top-1 right-1 w-[5px] h-[5px] rounded-[var(--radius-pill)] bg-[var(--accent)] pointer-events-none"
+                                            aria-hidden="true"
+                                        />
+                                    )}
+                                </Button>
+                            }
+                        />
+                        <TooltipContent>{manageable && canSetDefault ? "能力设置" : "查看模型能力"}</TooltipContent>
+                    </Tooltip>
+
+                    {manageable && (
                         <Switch
                             aria-label={`启用 ${model.displayName}`}
                             checked={effectiveEnabled}
@@ -327,8 +341,8 @@ export function ProviderModelsSection({
                                 onToggleModelEnabled(provider, model, checked)
                             }
                         />
-                    </div>
-                )}
+                    )}
+                </div>
             </div>
         );
     };
@@ -376,6 +390,8 @@ export function ProviderModelsSection({
                                             ? "系统共享"
                                             : "个人"}
                                     </Badge>
+                                    {provider.manualOnly && <Badge variant="secondary">手动添加</Badge>}
+                                    {provider.sharedUsagePending && <Badge variant="secondary">新付费用途待管理员确认</Badge>}
                                     {providerDisabled && (
                                         <Badge variant="destructive">
                                             已禁用
@@ -389,7 +405,7 @@ export function ProviderModelsSection({
                                 </span>
                             </span>
                             <span className="ai-provider-meta text-[var(--muted)] tabular-nums truncate">
-                                {`${provider.baseUrl} · Key ${provider.apiKeyMasked}`}
+                                {`${provider.baseUrl} · ${provider.authMode === "none" ? "本机免认证" : "Key " + provider.apiKeyMasked}`}
                             </span>
                         </span>
                     </CollapsibleTrigger>
@@ -422,7 +438,17 @@ export function ProviderModelsSection({
                                     />
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent>
-                                    <DropdownMenuItem
+                                    {canSetDefault && !provider.manualOnly && (
+                                        <DropdownMenuItem onClick={() => onEditProvider(provider, "review")}>
+                                            重新识别
+                                        </DropdownMenuItem>
+                                    )}
+                                    {canSetDefault && (
+                                        <DropdownMenuItem onClick={() => onEditProvider(provider, "manual")}>
+                                            手动添加模型
+                                        </DropdownMenuItem>
+                                    )}
+                                    {!provider.manualOnly && <DropdownMenuItem
                                         disabled={working}
                                         onClick={() =>
                                             onRefreshProvider(provider.id)
@@ -434,7 +460,7 @@ export function ProviderModelsSection({
                                             aria-hidden="true"
                                         />
                                         <span>刷新模型</span>
-                                    </DropdownMenuItem>
+                                    </DropdownMenuItem>}
                                     <DropdownMenuItem
                                         onClick={() => onEditProvider(provider)}
                                     >
@@ -555,17 +581,17 @@ export function ProviderModelsSection({
 
                     {providerModels.length === 0 ? (
                         <SettingsRow title="暂无模型">
-                            {manageable && (
+                            {manageable && (!provider.manualOnly || canSetDefault) && (
                                 <Button
                                     type="button"
                                     variant="outline"
                                     size="sm"
                                     disabled={working}
-                                    onClick={() =>
-                                        onRefreshProvider(provider.id)
-                                    }
+                                    onClick={() => provider.manualOnly
+                                        ? onEditProvider(provider, "manual")
+                                        : onRefreshProvider(provider.id)}
                                 >
-                                    刷新
+                                    {provider.manualOnly ? "手动添加模型" : "刷新"}
                                 </Button>
                             )}
                         </SettingsRow>

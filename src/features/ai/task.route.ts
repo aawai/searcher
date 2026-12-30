@@ -13,6 +13,7 @@ import type { AiService } from "./service.ts";
 import { aiResponse } from "./ai-response.ts";
 import { withAdmin } from "../auth/middleware.ts";
 import { AiServiceError } from "./errors.ts";
+import { usageWindow } from "./usage-ledger.ts";
 
 const id = v.pipe(v.string(), v.nonEmpty(), v.maxLength(256));
 const count = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1e12));
@@ -51,6 +52,7 @@ function eventSince(
         "status",
         "reason",
         "resultId",
+        "expiresAt",
         "conversationId",
         "attempts",
     ] as const) {
@@ -98,52 +100,32 @@ export function registerTaskRoutes(
                 kind: id,
                 payload: v.unknown(),
                 predecessorId: v.optional(id),
-                confirmUnknownCost: v.optional(v.boolean()),
                 budget: v.optional(v.partial(budget)),
             }),
         ),
-        (c, data) => aiResponse(c, () => tasks.submit(c.get("user").id, data)),
+        (c, data) => aiResponse(c, () => {
+            if (data.kind === "logo") throw new AiServiceError("请从图标生成入口确认候选参数", 400);
+            return tasks.submit(c.get("user").id, data);
+        }),
     );
-    routes.get("/api/ai/tasks", (c) =>
-        aiResponse(c, () => tasks.recent(c.get("user").id)),
-    );
-    routes.get("/api/ai/tasks/:id", byId, (c, data) =>
-        aiResponse(c, () => tasks.get(c.get("user").id, data.id)),
-    );
-    routes.get("/api/ai/tasks/:id/question", byId, (c, data) =>
-        aiResponse(c, () => tasks.originalQuestion(c.get("user").id, data.id)),
-    );
+    routes.get("/api/ai/tasks", (c) => {
+        c.header("Cache-Control", "no-store");
+        return aiResponse(c, () => tasks.recent(c.get("user").id));
+    });
+    routes.get("/api/ai/tasks/:id", byId, (c, data) => {
+        c.header("Cache-Control", "no-store");
+        return aiResponse(c, () => tasks.get(c.get("user").id, data.id));
+    });
+    routes.get("/api/ai/tasks/:id/question", byId, (c, data) => {
+        c.header("Cache-Control", "no-store");
+        return aiResponse(c, () => tasks.originalQuestion(c.get("user").id, data.id));
+    });
     routes.post("/api/ai/tasks/:id/cancel", byId, (c, data) =>
         aiResponse(c, () => tasks.cancel(c.get("user").id, data.id)),
     );
-    routes.post(
-        "/api/ai/tasks/:id/reconcile",
-        validator({
-            id: param(id),
-            ...jsonFields({
-                attemptId: id,
-                costMicros: count,
-                evidence: v.pipe(
-                    v.string(),
-                    v.trim(),
-                    v.nonEmpty(),
-                    v.maxLength(500),
-                ),
-            }),
-        }),
-        (c, data) =>
-            aiResponse(c, () =>
-                tasks.reconcile(
-                    c.get("user").id,
-                    data.id,
-                    data.attemptId,
-                    data.costMicros,
-                    data.evidence,
-                ),
-            ),
-    );
     routes.get("/api/ai/tasks/:id/events", byId, (c, data) =>
         aiResponse(c, async () => {
+            c.header("Cache-Control", "no-store");
             const controller = new AbortController();
             const signal = AbortSignal.any([
                 controller.signal,
@@ -196,20 +178,23 @@ export function registerTaskRoutes(
         }),
     );
     routes.get("/api/ai/usage", (c) =>
-        aiResponse(c, () => tasks.usage(c.get("user").id)),
+        aiResponse(c, () => tasks.usage(c.get("user").id, c.req.query("period"), c.req.query("timeZone"))),
     );
     routes.put("/api/ai/usage", account, (c, data) =>
         aiResponse(c, async () => {
             const userId = c.get("user").id;
+            const period = c.req.query("period");
+            const timeZone = c.req.query("timeZone");
+            usageWindow(period, timeZone, Date.now());
             await tasks.setLimits(`user:${userId}`, data.limits, data.revision, userId);
-            return tasks.usage(userId);
+            return tasks.usage(userId, period, timeZone);
         }),
     );
     routes.get(
         "/api/ai/usage/:scope",
         validator({ scope: param(adminScope) }),
         (c, data) =>
-            withAdmin(c, () => aiResponse(c, () => tasks.limits(data.scope))),
+            withAdmin(c, () => aiResponse(c, () => tasks.adminUsage(data.scope, c.get("user").id))),
     );
     routes.put(
         "/api/ai/usage/:scope",

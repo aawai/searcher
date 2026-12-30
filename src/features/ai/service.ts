@@ -99,20 +99,22 @@ export class AiService {
             activeStreams,
             getAiBlobs,
         });
+        this.tasks = new AiTaskService({ store: deps.store, now });
         this.#logos = new AiLogoService({
+            tasks: this.tasks,
             store: deps.store,
             encryptionKey: deps.encryptionKey,
             fetchFn,
             providers: this.#providers,
             getIcons: () => this.#icons,
         });
+        this.tasks.register("logo", this.#logos);
         this.#webSearch = new AiWebSearchService({
             store: deps.store,
             now,
             encryptionKey: deps.encryptionKey,
             fetchFn,
         });
-        this.tasks = new AiTaskService({ store: deps.store, now });
         this.#chatStreams = new AiChatStreamOrchestrator({
             store: deps.store,
             now,

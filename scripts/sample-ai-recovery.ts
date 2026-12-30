@@ -143,6 +143,10 @@ async function prepare(path: string) {
                 })
                 .run();
         });
+        const tasks = new AiTaskService({ store });
+        const scope = "user:" + owner;
+        const { limits } = await tasks.limits(scope);
+        await tasks.setLimits(scope, { ...limits, maxCostMicros: 100 }, 0);
         await store.nativeTransaction((db) =>
             db
                 .prepare(
@@ -228,26 +232,18 @@ async function exercise(base: string, fault: Cut) {
                 assert.equal(messages[0].id, result.resultId);
                 assert.equal(messages[0].content, "received");
             }
-            const held = (await tasks.usage(owner)).totals[0].reservedMicros;
+            const report = await tasks.usage(owner);
+            const balance = report.totals[0];
+            const held = balance.reservedMicros;
             assert.equal(held, saved || receiptOnly ? 0 : 100);
+            assert.equal(balance.settledMicros, saved || receiptOnly ? 75 : 0);
+            assert.equal(report.possibleCalls, fault === "dispatchCommitted" ? 1 : 0);
+            assert.equal(report.calls, calls.length);
+            assert.equal(report.outstanding, saved || receiptOnly ? 0 : 1);
             if (receiptOnly) {
                 assert.equal(prior.state, "settled");
                 assert.equal(result.attempts[0].costMicros, 75);
-                await assert.rejects(
-                    tasks.reconcile(owner, same.taskId, attempt, 80, "duplicate"),
-                    { statusCode: 409 },
-                );
-            } else if (!saved)
-                await tasks.reconcile(
-                    owner,
-                    same.taskId,
-                    attempt,
-                    calls.length ? 75 : 0,
-                    "loopback receipt count",
-                );
-            const balance = (await tasks.usage(owner)).totals[0];
-            assert.equal(balance.reservedMicros, 0);
-            assert.equal(balance.settledMicros, calls.length * 75);
+            }
             return {
                 fault,
                 before: prior.state ?? prior.status,

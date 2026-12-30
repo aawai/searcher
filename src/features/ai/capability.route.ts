@@ -62,7 +62,6 @@ export function registerCapabilityRoutes(
                 const task = await service.tasks.submit(userId, {
                     kind: "capability.probe",
                     payload,
-                    confirmUnknownCost: true,
                     requestKey,
                 });
                 return await service.tasks.wait(userId, task.taskId);

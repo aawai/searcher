@@ -18,6 +18,8 @@ import type {
 } from "./task-executor.ts";
 import { outsideRequestSession, requestSessionValid } from "../auth/service.ts";
 import { guardTaskStage } from "./rollout.ts";
+import { checkCostConditions, CostConsents } from "./cost-consent.ts";
+import { assertAiDispatchAllowed } from "../../db/ai-restore.ts";
 import { AiServiceError } from "./errors.ts";
 import {
     checkLedger,
@@ -25,7 +27,8 @@ import {
     readLimits,
     updateLimits,
     usageReport,
-    amount,
+    adminUsage,
+    requireSharedScope,
 } from "./usage-ledger.ts";
 import {
     abandon,
@@ -58,6 +61,9 @@ export type {
 function compatible(target: TaskTarget, next: TaskTarget) {
     if (
         target.authorizationVersion !== next.authorizationVersion ||
+        target.disclosure?.scope !== next.disclosure?.scope ||
+        target.disclosure?.spaceId !== next.disclosure?.spaceId ||
+        !!target.disclosure?.eachTime !== !!next.disclosure?.eachTime ||
         (target.recipients ?? []).some(
             (entry) =>
                 !next.recipients?.some(
@@ -90,7 +96,7 @@ const taskState = taskReader("status", "generation", "conversation_id");
 const taskSnapshot = taskReader(
     "id", "user_id", "kind", "provider_id", "model_id", "conversation_id",
     "budget_json", "status", "generation", "seq", "progress_json", "result_id",
-    "reason", "created_at", "updated_at",
+    "reason", "created_at", "updated_at", "terminal_at",
 );
 const taskPayload = taskReader("conversation_id", "payload_json");
 const priorTask = taskReader("target_json", "result_id", "status", "conversation_id");
@@ -154,16 +160,19 @@ export class AiTaskService {
     readonly #workers = new Set<Promise<void>>();
     readonly #creating = new Set<string>();
     readonly #revocations = new Map<string, number>();
-    async revokeUser(userId: string) {
+    readonly #consents = new CostConsents();
+    #maintenance?: NodeJS.Timeout;
+    async revokeUser(userId: string, purged?: readonly Pick<TaskRow, "id" | "status">[]) {
         this.#revocations.set(userId, (this.#revocations.get(userId) ?? 0) + 1);
-        const rows = await this.#store.nativeTransaction((db) => {
+        // Soft deletion already terminalized the rows in the account transaction.
+        const rows = purged ?? await this.#store.nativeTransaction((db) => {
             const rows = db
                 .prepare(
                     `select id,status from ai_tasks where user_id=? and status in ('queued','running','cancel_requested')`,
                 )
-                .all(userId);
+                .all(userId) as Pick<TaskRow, "id" | "status">[];
             for (const row of rows) {
-                if (row.status === "queued") abandon(db, String(row.id));
+                if (row.status === "queued") abandon(db, row.id);
                 db.prepare(
                     `update ai_tasks set status=?,reason='账户已退出，任务已停止',updated_at=?,seq=seq+1 where id=?`,
                 ).run(
@@ -174,23 +183,30 @@ export class AiTaskService {
             }
             return rows;
         });
-        for (const row of rows) {
-            const id = String(row.id);
+        for (const { id, status } of rows) {
+            if (!isTaskActive(status)) continue;
             this.#running.get(id)?.abort();
             this.#notify(userId, id);
         }
     }
     async shutdown() {
         this.#closed = true;
+        clearInterval(this.#maintenance);
         for (const controller of this.#running.values()) controller.abort();
         await Promise.allSettled(this.#workers);
     }
-    #lastSweep = -Infinity;
+    #nextSweep = -Infinity;
     async #sweep() {
-        const now = this.#now();
-        if (now - this.#lastSweep < 60000) return;
-        await this.#store.nativeTransaction((db) => expire(db, now));
-        this.#lastSweep = now;
+        if (this.#closed || this.#now() < this.#nextSweep) return;
+        await this.#store.nativeTransaction((db) => {
+            const now = this.#now();
+            if (now < this.#nextSweep) return;
+            expire(db, now);
+            const first = db.prepare(
+                "SELECT terminal_at FROM ai_tasks WHERE payload_json IS NOT NULL AND terminal_at IS NOT NULL ORDER BY terminal_at LIMIT 1",
+            ).get();
+            this.#nextSweep = Math.min(now + 60_000, first ? Number(first.terminal_at) + retentionMs : Infinity);
+        });
     }
     constructor(deps: { store: DatabaseStore; now?: () => number }) {
         this.#store = deps.store;
@@ -257,7 +273,7 @@ export class AiTaskService {
             userId,
             payload: structuredClone(request.payload),
         };
-        const target = await executor.authorize(input, "submit");
+        const target = { ...await executor.authorize(input, "submit") };
         // Only the synchronous SSE entry attaches its stream at creation.
         if (request.kind === "chat" && onCreated) target.interactiveChat = true;
         const budget = effectiveBudget(request, target);
@@ -285,13 +301,10 @@ export class AiTaskService {
                     )
                         throw new AiServiceError("前驱任务不属于当前对话", 409);
                 }
-                guardTaskStage(
-                    userId,
-                    request.kind,
-                    input.payload,
-                    target.interactiveChat,
-                );
+                guardTaskStage(db, userId, request.kind, input.payload, target);
                 executor.guard?.(db, input, "submit");
+                if (request.kind !== "source-index") assertAiDispatchAllowed(db);
+                const confirmed = this.#consents.admit(db, userId, request, hash, target, budget, now, this.#store.publication);
                 db.prepare(
                     `insert into ai_tasks(id,user_id,key_hash,request_hash,kind,payload_json,target_json,provider_id,model_id,conversation_id,predecessor_id,budget_json,confirmed,status,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?)`,
                 ).run(
@@ -307,7 +320,7 @@ export class AiTaskService {
                     target.conversationId ?? null,
                     request.predecessorId ?? null,
                     JSON.stringify(budget),
-                    request.confirmUnknownCost === true ? 1 : 0,
+                    confirmed ? 1 : 0,
                     now,
                     now,
                 );
@@ -370,6 +383,8 @@ export class AiTaskService {
         } catch {
             throw new AiServiceError("任务不存在", 404);
         }
+        // Reauthorize after awaits, including the exact expiry boundary.
+        await this.#sweep();
         return this.#store.nativeTransaction((db) => {
             const current = taskSnapshot(db, id, userId);
             assertVisible(db, userId, current.conversation_id, this.#now());
@@ -486,6 +501,11 @@ export class AiTaskService {
         return this.get(userId, id);
     }
     async recover() {
+        if (!this.#closed && !this.#maintenance) {
+            this.#maintenance = setInterval(() => {
+                void this.#sweep().catch(() => console.error("AI 任务到期清理失败"));
+            }, 60_000).unref();
+        }
         const changed = await this.#store.nativeTransaction((db) => {
             const now = this.#now();
             expire(db, now);
@@ -534,110 +554,92 @@ export class AiTaskService {
             this.#notify(row.user_id, row.id);
         }
         this.#kick();
-        const unknown = await this.#store.nativeTransaction(
-            (db) =>
-                db
-                    .prepare(
-                        `select * from ai_tasks where target_json is not null and id in (
-                            select task_id from ai_task_attempts where status='unknown' and upstream_id is not null
-                        )`,
-                    )
-                    .all() as TaskRow[],
-        );
+        const unknown = await this.#store.nativeTransaction((db) => db.prepare(
+            `select id,user_id,kind,target_json from ai_tasks where target_json is not null and id in (
+                select task_id from ai_task_attempts where status in ('unknown','settled')
+                and cost_micros is null and upstream_id is not null and upstream_id!=''
+            )`,
+        ).all() as Pick<TaskRow, "id" | "user_id" | "kind" | "target_json">[]);
         for (const row of unknown) await this.#queryUpstream(row);
     }
-    async #queryUpstream(row: TaskRow) {
+    async #queryUpstream(row: Pick<TaskRow, "id" | "user_id" | "kind" | "target_json">) {
         const executor = this.#executors.get(row.kind);
         if (!executor?.reconcile) return;
-        const ids = await this.#store.nativeTransaction((db) =>
-            db
-                .prepare(
-                    `select id,upstream_id from ai_task_attempts where task_id=? and status='unknown' and upstream_id is not null`,
-                )
-                .all(row.id),
-        );
+        const ids = await this.#store.nativeTransaction((db) => db.prepare(
+            `select id,upstream_id,provider_id,model_id,currency,price_version from ai_task_attempts
+             where task_id=? and user_id=? and status in ('unknown','settled') and cost_micros is null
+             and upstream_id is not null and upstream_id!=''`,
+        ).all(row.id, row.user_id));
         for (const a of ids) {
             try {
-                // Expired tasks retain only billing authorization, never the request.
-                const input = row.payload_json === null
-                    ? { taskId: row.id, userId: row.user_id, payload: null }
-                    : identity(row);
-                compatible(
-                    JSON.parse(row.target_json),
-                    await executor.authorize(input, "dispatch"),
-                );
-                const usage = await executor.reconcile(
-                    input,
-                    String(a.id),
-                    String(a.upstream_id),
-                );
-                if (usage) await this.#receipt(row, String(a.id), usage);
+                const target: TaskTarget = JSON.parse(row.target_json);
+                if (!target.authorizationVersion || ![target, ...target.recipients ?? []].some(
+                    t => t.providerId === a.provider_id && t.modelId === a.model_id,
+                )) continue;
+                const input = { taskId: row.id, userId: row.user_id, payload: null };
+                const quote = { providerId: String(a.provider_id), modelId: String(a.model_id),
+                    currency: String(a.currency), priceVersion: a.price_version === null ? undefined : String(a.price_version) };
+                const authorize = async () => {
+                    const next = await executor.authorize(input, "dispatch", quote);
+                    // A read-only lookup cannot restore the original conversation grant.
+                    compatible({ ...target, conversationId: null }, { ...next, conversationId: null });
+                };
+                await authorize();
+                const usage = await executor.reconcile(input, String(a.id), String(a.upstream_id));
+                if (!usage || !usage.upstreamId || !usage.currency || usage.priceVersion === undefined) continue;
+                await authorize();
+                await this.#receipt(row, String(a.id), usage, (db) => {
+                    if (!db.prepare("select 1 from ai_tasks where id=? and user_id=? and target_json=?")
+                        .get(row.id, row.user_id, row.target_json))
+                        throw new AiServiceError("核实授权已变化", 409);
+                    executor.guard?.(db, input, "dispatch", quote);
+                });
             } catch {
+                // A revoked, unavailable or malformed lookup cannot release the hold.
                 continue;
             }
         }
     }
-    async #receipt(row: TaskRow, attemptId: string, usage: AttemptUsage) {
+    async #receipt(row: Pick<TaskRow, "id" | "user_id">, attemptId: string, usage: AttemptUsage,
+        guard?: (db: DatabaseSync) => void) {
         const saved = await this.#store.nativeTransaction((db) => {
-            if (!settleAttempt(db, row.id, attemptId, usage, this.#now()))
-                return false;
-            this.#resolved(db, row.id);
+            guard?.(db);
+            const prior = db.prepare("select status from ai_task_attempts where id=? and task_id=? and user_id=?")
+                .get(attemptId, row.id, row.user_id);
+            if (!prior || !settleAttempt(db, row.id, attemptId, usage, this.#now())) return false;
+            db.prepare(
+                `update ai_tasks set seq=seq+1,
+                 status=case when status='unknown' and not exists(
+                    select 1 from ai_task_attempts where task_id=? and status='unknown'
+                 ) then 'partial' else status end,
+                 reason=case when status in ('unknown','cancelled') and not exists(
+                    select 1 from ai_task_attempts where task_id=? and status='unknown'
+                 ) then case when status='cancelled' then '任务已取消，服务商已确认执行'
+                         else '服务商已确认执行，请检查可用结果' end else reason end
+                 where id=? and payload_json is not null`,
+            ).run(row.id, row.id, row.id);
             db.prepare(
                 `update ai_tasks set kind='',target_json=null
                  where id=? and payload_json is null and not exists(
-                     select 1 from ai_task_attempts where task_id=? and status='unknown'
+                    select 1 from ai_task_attempts where task_id=? and status in ('unknown','settled') and cost_micros is null
                  )`,
             ).run(row.id, row.id);
-            return true;
+            // Never reopen a result commit when only the invoice changed.
+            return prior.status !== "settled";
         });
         if (saved) this.#notify(row.user_id, row.id);
         return saved;
     }
-    #resolved(db: DatabaseSync, id: string) {
-        db.prepare(
-            `update ai_tasks set seq=seq+1,updated_at=?,
-                status=case when status='unknown' and not exists(
-                    select 1 from ai_task_attempts where task_id=? and status='unknown' and personal_cost_micros is null
-                ) then 'partial' else status end,
-                reason=case when status in ('unknown','cancelled') and not exists(
-                    select 1 from ai_task_attempts where task_id=? and status in ('unknown','settled') and cost_micros is null and personal_cost_micros is null
-                ) then case when status='cancelled' then '任务已取消，费用已记录'
-                            else '费用已记录，请检查可用结果' end else reason end
-             where id=? and payload_json is not null`,
-        ).run(this.#now(), id, id, id);
+    usage(userId: string, period?: string, timeZone?: string) {
+        return this.#store.nativeTransaction((db) => usageReport(db, userId, period, timeZone, this.#now()));
     }
-    async reconcile(
-        userId: string,
-        id: string,
-        attemptId: string,
-        costMicros: number,
-        evidence: string,
-    ) {
-        if (!evidence.trim() || evidence.length > 500)
-            throw new AiServiceError("请提供对账依据");
-        await this.#store.nativeTransaction((db) => {
-            const a = db
-                .prepare(
-                    `select status,cost_micros,personal_cost_micros from ai_task_attempts where task_id=? and user_id=? and id=?`,
-                )
-                .get(id, userId, attemptId);
-            if (!a) throw new AiServiceError("尝试不存在", 404);
-            if (
-                a.personal_cost_micros !== null ||
-                a.cost_micros !== null ||
-                (a.status !== "unknown" && a.status !== "settled")
-            )
-                throw new AiServiceError("此尝试无需对账", 409);
-            db.prepare(
-                "update ai_task_attempts set personal_cost_micros=?,evidence=? where task_id=? and user_id=? and id=?",
-            ).run(amount(costMicros), evidence.trim(), id, userId, attemptId);
-            this.#resolved(db, id);
+    adminUsage(scope: string, actorId: string) {
+        return this.#store.nativeTransaction((db) => {
+            if (!requestSessionValid(db, actorId)) throw new AiServiceError("未登录或登录已失效", 401);
+            if (!db.prepare("select 1 from users where id=? and role='admin'").get(actorId))
+                throw new AiServiceError("权限不足，仅管理员可访问", 403);
+            return adminUsage(db, scope);
         });
-        this.#notify(userId, id);
-        return this.usage(userId);
-    }
-    usage(userId: string) {
-        return this.#store.nativeTransaction((db) => usageReport(db, userId));
     }
     async setLimits(scope: string, limits: UsageLimits, revision: number, actorId?: string) {
         const settings = await this.#store.nativeTransaction((db) => {
@@ -649,6 +651,7 @@ export class AiTaskService {
                     !db.prepare("select 1 from users where id=? and role='admin'").get(actorId)
                 )
                     throw new AiServiceError("权限不足，仅管理员可访问", 403);
+                if (scope !== `user:${actorId}`) requireSharedScope(db, scope);
             }
             updateLimits(db, scope, limits, revision);
             return readLimits(db, scope);
@@ -796,7 +799,7 @@ export class AiTaskService {
         };
         const executor = this.#executors.get(row.kind);
         const mutate = async <T>(
-            fn: (db: DatabaseSync, current: TaskState) => T,
+            fn: (db: DatabaseSync, current: TaskState, now: number) => T,
             phase?: "claim" | "dispatch" | "result" | "checkpoint",
             quote?: AttemptQuote,
         ) => {
@@ -806,18 +809,20 @@ export class AiTaskService {
                 if (signal.aborted || this.#now() >= deadline)
                     throw new AiServiceError("任务已停止或时长耗尽", 409);
                 assertVisible(db, userId, current.conversation_id, this.#now());
-                if (phase === "claim" || phase === "dispatch")
-                    guardTaskStage(
-                        userId,
-                        row.kind,
-                        input.payload,
-                        target.interactiveChat,
-                    );
+                if (phase === "claim" || phase === "dispatch") {
+                    guardTaskStage(db, userId, row.kind, input.payload, target);
+                    if (row.kind !== "source-index") assertAiDispatchAllowed(db);
+                }
                 if (phase && phase !== "checkpoint")
                     executor?.guard?.(db, input, phase, quote);
-                const value = fn(db, current);
+                const now = this.#now();
+                if (phase === "claim" || phase === "dispatch") {
+                    if (now >= deadline) throw new AiServiceError("任务已停止或时长耗尽", 409);
+                    checkCostConditions(db, target, row.kind, now);
+                }
+                const value = fn(db, current, now);
                 // Checkpoints advance the sequence in the progress write itself.
-                if (phase !== "checkpoint") touch(db, id, this.#now());
+                if (phase !== "checkpoint") touch(db, id, now);
                 return value;
             });
             // Token checkpoints belong to this task's stream. The account channel
@@ -913,13 +918,7 @@ export class AiTaskService {
                         )
                             throw new AiServiceError("接收方未获授权", 409);
                         const end = await mutate(
-                            (db) =>
-                                dispatchAttempt(
-                                    db,
-                                    row,
-                                    attemptId,
-                                    this.#now(),
-                                ),
+                            (db, _current, now) => dispatchAttempt(db, row, attemptId, now),
                             "dispatch",
                             quote,
                         );
@@ -948,9 +947,9 @@ export class AiTaskService {
                         if (
                             !db
                                 .prepare(
-                                    `update ai_task_attempts set upstream_id=? where id=? and task_id=? and status in ('dispatching','unknown') and upstream_id is null`,
+                                    `update ai_task_attempts set upstream_id=? where id=? and task_id=? and status in ('dispatching','unknown') and (upstream_id is null or upstream_id=?)`,
                                 )
-                                .run(upstreamId, attemptId, id).changes
+                                .run(upstreamId, attemptId, id, upstreamId).changes
                         )
                             throw new AiServiceError("尝试已失效", 409);
                         db.prepare(
@@ -1091,7 +1090,7 @@ export class AiTaskService {
                 ).run(
                     status,
                     unknown
-                        ? "无法确认结果，可能已收费，请对账"
+                        ? "结果未知，可能已收费，请勿重复提交"
                         : cancelled
                           ? null
                           : errorReason(error),

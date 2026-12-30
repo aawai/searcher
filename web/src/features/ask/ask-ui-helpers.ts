@@ -1,3 +1,5 @@
+import { pickDefaultAiModel } from "@shared/ai/capability.ts";
+
 export interface HighlightSegment {
     text: string;
     match: boolean;
@@ -51,10 +53,8 @@ export function shouldUseVisualViewportHeight(params: {
     return params.viewportHeight < params.innerHeight - 1;
 }
 
-/** Picks the default model id, falling back to the first usable model. */
 export function pickDefaultModelId(
-    models: readonly { id: string; isDefault?: boolean }[],
+    models: Parameters<typeof pickDefaultAiModel>[0],
 ): string | null {
-    return models.find((model) => model.isDefault)?.id ??
-        models[0]?.id ?? null;
+    return pickDefaultAiModel(models)?.id ?? null;
 }

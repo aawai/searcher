@@ -1,32 +1,45 @@
+import type { DatabaseSync } from "node:sqlite";
 import type { MiddlewareHandler } from "hono";
+import type { TaskTarget } from "./task-executor.ts";
 import type { AppEnv } from "../../serve/env.ts";
 import {
     aiFeatures,
     aiStage,
     permitted,
     type AiFeature,
+    type AiRolloutResponse,
     type AiStage,
 } from "@shared/ai/rollout.ts";
 import { AiServiceError } from "./errors.ts";
 
 const readOnly = aiStage("read");
+const restricted = (reason: AiRolloutResponse["reason"]) => ({ ...readOnly, reason });
+const outsideScope = restricted("account");
+const invalid = restricted("invalid");
+const production = restricted("production");
 const all = aiStage("send");
 const paused = "此能力暂未开放，已有内容仍可查看。";
 
 /** Only grants are returned, never the allowlist. Invalid deployment settings fail closed. */
-export function rollout(userId: string) {
+export function rollout(userId: string): AiRolloutResponse {
     const users = process.env.AI_ROLLOUT_USERS;
     if (
         users !== undefined &&
         !users.split(",").some((id) => id.trim() === userId)
     )
-        return readOnly;
+        return outsideScope;
+    return deploymentRollout();
+}
+
+export function deploymentRollout(): AiRolloutResponse {
     const configured = process.env.AI_ROLLOUT;
-    if (configured === undefined)
-        return process.env.NODE_ENV === "test" ||
-            process.env.NODE_ENV === "development"
+    if (configured === undefined) {
+        // Keep production on its approved rollout until the separate release gate.
+        const mode = process.env.NODE_ENV;
+        return mode === undefined || mode === "test" || mode === "development"
             ? all
-            : readOnly;
+            : production;
+    }
     let stages = aiStage("read");
     for (const token of configured.split(",")) {
         const [feature, stage, ...rest] = token.trim().split("=");
@@ -34,13 +47,15 @@ export function rollout(userId: string) {
             rest.length ||
             !(stage === "read" || stage === "write" || stage === "send")
         )
-            return readOnly;
+            return invalid;
         if (feature === "*") stages = aiStage(stage);
         else if (aiFeatures.includes(feature as AiFeature))
             stages[feature as AiFeature] = stage;
-        else return readOnly;
+        else return invalid;
     }
-    return stages;
+    return stages.models !== "send" || stages.images !== "send"
+        ? { ...stages, reason: "deployment" }
+        : stages;
 }
 export function requireStage(
     userId: string,
@@ -51,22 +66,39 @@ export function requireStage(
         throw new AiServiceError(paused, 403);
 }
 
+export function needsSharedApproval() {
+    return process.env.AI_ROLLOUT === undefined &&
+        process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test";
+}
+
+export function requireSharedApproval(db: DatabaseSync, providerId: string) {
+    if (!needsSharedApproval()) return;
+    if (db.prepare("SELECT 1 FROM ai_providers WHERE id=? AND scope='system' AND shared_usage_pending=1").get(providerId))
+        throw new AiServiceError("请管理员先在服务商设置中确认共享模型的新增付费用途", 403);
+}
+
 /** A reconnection may read a receipt after rollback. Only new work, claims and dispatches need this gate. */
 export function guardTaskStage(
+    db: DatabaseSync,
     userId: string,
     kind: string,
     payload: unknown,
-    interactiveChat = false,
+    target: TaskTarget,
 ) {
+    if (!db.prepare("SELECT 1 FROM users WHERE id=? AND disabled=0 AND soft_deleted_at IS NULL").get(userId))
+        throw new AiServiceError("账户已停用，无法继续执行", 403);
     const request = payload as {
+        purpose?: string;
         spaceId?: string;
         sources?: unknown[];
         sourceId?: string | null;
     };
     switch (kind) {
         case "chat":
-            if (!interactiveChat) requireStage(userId, "chat", "send");
-            return;
+            if (target.interactiveChat) return;
+            requireStage(userId, "chat", "send");
+            break;
+        case "logo":
         case "image-generation":
         case "image-editing":
             requireStage(userId, "images", "send");
@@ -79,7 +111,9 @@ export function guardTaskStage(
             return;
         case "capability.probe":
             requireStage(userId, "models", "send");
-            return;
+            if (request.purpose === "imageGeneration" || request.purpose === "imageEditing")
+                requireStage(userId, "images", "send");
+            break;
         case "research":
         case "comparison":
             requireStage(userId, kind, "send");
@@ -90,6 +124,11 @@ export function guardTaskStage(
             return;
     }
     if (request.spaceId) requireStage(userId, "spaces", "send");
+    if (needsSharedApproval()) {
+        requireSharedApproval(db, target.providerId);
+        for (const recipient of target.recipients ?? [])
+            requireSharedApproval(db, recipient.providerId);
+    }
 }
 
 /** Owner checks remain in each service. Reads, exports, stopping, reconciliation and safe removals stay available. */

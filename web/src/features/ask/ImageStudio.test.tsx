@@ -89,7 +89,7 @@ test("image suggestion is review-only until explicit submission, and edits repla
                 expect(bodies).toHaveLength(1);
                 expect(JSON.parse(bodies[0])).toMatchObject({
                     kind: "image-generation",
-                    confirmUnknownCost: true,
+                    requestKey: expect.any(String),
                     payload: {
                         prompt: "revised",
                         count: 1,
@@ -147,4 +147,32 @@ test("gallery directs attachment regeneration to its original conversation", asy
             expect(opened).toEqual([["origin", "message"]]);
         }),
     );
+});
+
+test("仅支持编辑的图片工作台直接要求参考图，更新用途后刷新编辑目标，不请求生成", async () => {
+    const paths: string[] = [];
+    let preferred = "initial";
+    await withMockFetch(async (url, init) => {
+        const path = requestPath(url);
+        paths.push((init?.method ?? "GET") + " " + path);
+        if (path === "/api/ai/sources") return okEnvelopeResponse([]);
+        return okEnvelopeResponse([{
+            edit: true, preferred: true, modelPk: preferred, providerName: "Art", origin: "https://art.example",
+            modelId: preferred, configurationId: "test-config", sizes: ["1024x1024"],
+        }]);
+    }, () => withMounted(async (ctx) => {
+        const { ImageStudio } = await import("./ImageStudio.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        const { notifyAiModelsChanged } = await import("../omnibox/useAiModels.ts");
+        await ctx.render(<EscapeLayerProvider><ImageStudio entry="edit" conversation={null} historyEnabled onOpen={() => {}} /></EscapeLayerProvider>);
+        const trigger = ctx.mustQuery('[data-ask-action="image-create"]');
+        expect(trigger.textContent).toBe("编辑图片");
+        await ctx.actFlush(() => trigger.click());
+        expect(ctx.document.body.textContent).toContain("从图库选择");
+        expect(ctx.document.body.textContent).toContain("initial");
+        preferred = "replacement";
+        await ctx.actFlush(notifyAiModelsChanged);
+        expect(ctx.document.body.textContent).toContain("replacement");
+        expect(paths.every((path) => path === "GET /api/ai/sources" || path === "GET /api/ai/images/targets?edit=true")).toBe(true);
+    }));
 });

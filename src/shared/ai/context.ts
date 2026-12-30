@@ -87,6 +87,7 @@ export interface MessageContext {
     expectedCalls: number;
 }
 export interface ContextPreview extends MessageContext {
+    price?: string;
     previewId: string;
     permitted: string[];
     excluded: string[];

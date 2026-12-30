@@ -861,11 +861,14 @@ export function SearcherSearchInput({
                                     pointerFocusUntilRef.current =
                                         performance.now() + 500;
                                 }}
-                                onFocus={() => {
+                                onFocus={(event) => {
                                     const isPointerFocus = performance.now() <=
                                         pointerFocusUntilRef.current;
                                     pointerFocusUntilRef.current = 0;
                                     setFocused(true);
+                                    // Returning from a confirmation isn't a new search. Keep the
+                                    // submitted answer visible until the user edits or refocuses.
+                                    if (dismissed && event.relatedTarget?.closest?.('[role="alertdialog"]')) return;
                                     const trimmed = query.trim();
                                     if (
                                         submittedQueryRef.current !== null &&

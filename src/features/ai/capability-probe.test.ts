@@ -1,8 +1,10 @@
 import sharp from "sharp";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { acceptedResponseId } from "./accepted-response.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import { AiProviderService } from "./provider-service.ts";
 import { AiTaskService } from "./task-service.ts";
+import { AiService } from "./service.ts";
 import {
     createOpenAIMockFetch,
     openaiImageResponse,
@@ -35,6 +37,7 @@ async function setup(
     const [model] = await providers.listModels(user);
     const configured = await providers.updateModel(user, model.id, {
         supportsImageGeneration: true,
+        supportsTools: true,
         nativeWebSearchMode,
         reasoningOverride: reasoning ? { enabled: true, levels: ["high"] } : undefined,
     });
@@ -43,11 +46,69 @@ async function setup(
     return async (purpose: string, requestKey: string) => {
         const task = await tasks.submit(user, {
             kind: "capability.probe", requestKey, confirmUnknownCost: true,
-            payload: { purpose, modelPk: model.id, configurationId: configured.configurationId, confirmCall: true },
+            payload: { purpose, modelPk: model.id, configurationId: configured.configurationId },
         });
         return tasks.wait(user, task.taskId);
     };
 }
+
+test.each(["gemini", "anthropic", "ollama"] as const)("saved %s chat and capability checks use the same native recipient and record its usage", (protocol) =>
+    withAiTestStore(async (store) => {
+        const user = TEST_USER.id;
+        const baseUrl = protocol === "ollama" ? "http://localhost:11434" : "https://proxy.example/tenant";
+        const urls: string[] = [];
+        const payload = protocol === "gemini" ? sseResponse([
+            'data: {"candidates":[{"content":{"parts":[{"text":"OK"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":2,"cachedContentTokenCount":3}}\n\n',
+        ]) : protocol === "anthropic" ? sseResponse([
+            'data: {"type":"message_start","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":3}}}\n\n',
+            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"OK"}}\n\n',
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n',
+            'data: {"type":"message_stop"}\n\n',
+        ]) : Response.json({ done: true, message: { content: "OK" }, prompt_eval_count: 8, eval_count: 2 });
+        const service = new AiService({ store, encryptionKey: TEST_KEY, fetchFn: async (url) => {
+            urls.push(String(url));
+            return payload.clone();
+        } });
+        const provider = await service.createProvider(user, {
+            protocol, baseUrl, name: protocol, requestKey: "add-" + protocol,
+            ...(protocol === "ollama" ? { authMode: "none" as const } : { apiKey: "fake-test-only-key" }),
+            manualModels: [{ id: "chosen", chat: true }],
+        });
+        const [model] = await service.listModels(user);
+        expect(urls).toEqual([]);
+        const events = await Array.fromAsync(service.streamChat(user, { providerId: provider.id, modelId: model.modelId, message: "hello" }));
+        expect(events).toContainEqual({ event: "token", data: "OK" });
+        const tasks = new AiTaskService({ store });
+        tasks.register("capability.probe", service.providers.capabilityExecutor());
+        const task = await tasks.submit(user, {
+            kind: "capability.probe", requestKey: "check-" + protocol, confirmUnknownCost: true,
+            payload: { purpose: "chat", modelPk: model.id, configurationId: model.configurationId },
+        });
+        const result = await tasks.wait(user, task.taskId);
+        expect(result.status).toBe("succeeded");
+        expect(result.attempts[0]).toMatchObject({ inputTokens: 8, outputTokens: 2 });
+        expect(await store.nativeTransaction((db) => db.prepare(
+            "SELECT purpose FROM ai_task_attempts WHERE task_id=?",
+        ).get(task.taskId)?.purpose)).toBe("capability.probe");
+        if (protocol !== "ollama") expect(await store.nativeTransaction((db) => db.prepare(
+            "SELECT cache_read_tokens FROM ai_task_attempts WHERE task_id=?",
+        ).get(task.taskId)?.cache_read_tokens)).toBe(3);
+        const endpoint = baseUrl + (protocol === "gemini" ? "/models/chosen:streamGenerateContent?alt=sse" : protocol === "anthropic" ? "/messages" : "/api/chat");
+        expect(urls).toEqual([endpoint, endpoint]);
+    }));
+
+test("tool validation requires a single usable call, not just the function name", () =>
+    withAiTestStore(async (store) => {
+        let args = "{";
+        const run = await setup(store, () => sseResponse([
+            'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [
+                { index: 0, id: "c1", function: { name: "probe", arguments: args } },
+            ] } }] }) + "\n\n", SSE_DONE,
+        ]));
+        expect((await run("tools", "partial-call")).status).toBe("failed");
+        args = "{ }";
+        expect((await run("tools", "valid-call")).status).toBe("succeeded");
+    }));
 
 test("reasoning probe checks trailing tokens even after long whitespace", () =>
     withAiTestStore(async (store) => {
@@ -83,6 +144,63 @@ test("incomplete Responses probe charges reported tokens without passing validat
         expect(result.reason).toContain("不完整");
         expect(result.attempts[0]).toMatchObject({ inputTokens: 18, outputTokens: 7 });
     }));
+
+test("failed Responses probe settles reported usage without verifying the capability", () =>
+    withAiTestStore(async (store) => {
+        const run = await setup(store, () => sseResponse([
+            'data: {"type":"response.failed","response":{"id":"failed-1","usage":{"input_tokens":18,"output_tokens":7}}}\n\n',
+        ]), "openai_responses");
+        const result = await run("nativeWebSearch", "failed-usage");
+        expect(result.status).toBe("failed");
+        expect(result.attempts[0]).toMatchObject({
+            status: "settled", upstreamId: "failed-1", inputTokens: 18, outputTokens: 7,
+        });
+        expect(await store.nativeTransaction((db) => db.prepare(
+            "SELECT purpose FROM ai_capability_checks",
+        ).all())).toEqual([]);
+    }));
+
+test.each([
+    ["chat", '{"task_id":"pending-job"}'],
+    ["chat", 'data: {\ndata: "task_id":"pending-job"}\n\n'],
+    ["nativeWebSearch", ': heartbeat\r\n\r\ndata: {"type":"ping"}\r\n\r\ndata: {\r\ndata: "response":{"id":"pending-job","status":"completed"}}\r\n\r\n'],
+])("accepted %s probe retains the job id without settlement or replay: %s", (purpose, body) =>
+    withAiTestStore(async (store) => {
+        let calls = 0;
+        const run = await setup(store, () => {
+            calls++;
+            return new Response(body, { status: 202, headers: {
+                "content-type": body.startsWith("{") ? "application/json" : "text/event-stream",
+            } });
+        }, "openai_responses");
+        const result = await run(purpose, "pending");
+        expect(result.status).toBe("unknown");
+        expect(result.attempts).toMatchObject([{ status: "unknown", upstreamId: "pending-job" }]);
+        expect((await run(purpose, "pending")).taskId).toBe(result.taskId);
+        expect(calls).toBe(1);
+    }));
+
+test.each(["complete", "oversize", "timeout"])("bounded 202 receipt: %s", async (mode) => {
+    vi.useFakeTimers();
+    try {
+        const cancel = vi.fn();
+        const response = new Response(new ReadableStream({
+            start(controller) {
+                const encoder = new TextEncoder();
+                if (mode === "oversize") controller.enqueue(encoder.encode(" ".repeat(65537)));
+                controller.enqueue(encoder.encode('data: {\r\ndata: "task_id":"job"}\r\n'));
+                if (mode !== "timeout") controller.enqueue(encoder.encode("\r\n"));
+            },
+            cancel,
+        }), { status: 202, headers: { "request-id": "header" } });
+        const pending = acceptedResponseId(response);
+        await vi.advanceTimersByTimeAsync(mode === "timeout" ? 2000 : 0);
+        expect(await pending).toBe(mode === "complete" ? "job" : "header");
+        expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+        vi.useRealTimers();
+    }
+});
 
 test("probe keeps truncated SSE and gateway failures unresolved without replay", () =>
     withAiTestStore(async (store) => {

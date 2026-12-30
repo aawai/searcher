@@ -28,9 +28,10 @@ import {
     TextCursorInput,
     X,
 } from "lucide-react";
-import type { AiModelDto } from "@shared/ai/types.ts";
+import type { AiCapabilitiesDto, AiModelDto } from "@shared/ai/types.ts";
+import { useSpaceResource } from "../ask/space-resource.ts";
 import type { DocumentPageDto } from "@shared/documents.ts";
-import { api } from "../../lib/api.ts";
+import { api, ApiError, chatStream } from "../../lib/api.ts";
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -51,7 +52,7 @@ import {
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
 import { useWindowSurface } from "../../components/ui/window-surface.tsx";
 import { parseSseBlock } from "../ask/useAskStream.ts";
-import { useAiModels } from "../omnibox/useAiModels.ts";
+import { subscribeAiCapabilitiesChanged, useAiModels, useModelsRefreshing } from "../omnibox/useAiModels.ts";
 import {
     buildEditorAiPrompt,
     buildEditorAiPromptDetail,
@@ -70,7 +71,6 @@ import {
     MAX_EDITOR_AI_CONTEXT_CHARS,
     parseTagAndLinkSuggestions,
     parseTitleSuggestions,
-    pickDefaultAiModel,
     readPreferredEditorAiModelId,
     resolveEditorAiModel,
     type TagAndLinkCandidates,
@@ -84,7 +84,6 @@ export {
     EDITOR_AI_SELECTION_PRESETS,
     EDITOR_AI_SYSTEM_INSTRUCTION,
     MAX_EDITOR_AI_CONTEXT_CHARS,
-    pickDefaultAiModel,
 };
 export type {
     EditorAiContext,
@@ -281,6 +280,7 @@ export interface EditorAiAssistPanelProps {
 }
 
 interface EditorRequest {
+    candidates?: TagAndLinkCandidates;
     message: string;
     kind: EditorAiPresetKind;
     conversationId?: string;
@@ -332,7 +332,20 @@ export function EditorAiAssistPanel({
     const [preferredModelId, setPreferredModelId] = useState<string | null>(
         () => readPreferredEditorAiModelId(getSafeStorage(), userId),
     );
-    const activeModel = resolveEditorAiModel(models, preferredModelId);
+    const policy = useSpaceResource<AiCapabilitiesDto>(
+        open && signedIn && userId && !preferredModelId ? "/api/ai/capabilities" : null,
+        0,
+        userId,
+    );
+    useEffect(() => {
+        if (open && signedIn && userId && !preferredModelId)
+            return subscribeAiCapabilitiesChanged(policy.refresh);
+    }, [open, signedIn, userId, preferredModelId, policy.refresh]);
+    const modelsRefreshing = useModelsRefreshing(models);
+    const loadingModel = modelsRefreshing || policy.loading;
+    const activeModel = loadingModel || policy.error ? null : resolveEditorAiModel(
+        models, preferredModelId ?? policy.data?.defaults?.chat,
+    );
 
     const [customInstruction, setCustomInstruction] = useState("");
     const [pending, setPending] = useState<EditorRequest | null>(null);
@@ -352,8 +365,8 @@ export function EditorAiAssistPanel({
         knownTags: [],
         knownNoteTitles: [],
     });
-    const [selectedTags, setSelectedTags] = useState<string[]>([]);
-    const [selectedLinks, setSelectedLinks] = useState<string[]>([]);
+    const [excludedTags, setExcludedTags] = useState<string[]>([]);
+    const [excludedLinks, setExcludedLinks] = useState<string[]>([]);
 
     const inputId = useId();
     const customInputRef = useRef<HTMLInputElement | null>(null);
@@ -425,8 +438,8 @@ export function EditorAiAssistPanel({
         setIncludeContext(false);
         setPreviewMode("rendered");
         setTruncatedNotice(false);
-        setSelectedTags([]);
-        setSelectedLinks([]);
+        setExcludedTags([]);
+        setExcludedLinks([]);
     }, [stopStream, cleanupTempConversation, invalidateRequest]);
 
     const handleClose = useCallback(() => {
@@ -524,12 +537,12 @@ export function EditorAiAssistPanel({
         ],
     );
 
-    // Pre-select suggested tags & links when tags-links generation finishes.
-    useEffect(() => {
-        if (activeKind !== "tags-links" || isStreaming) return;
-        setSelectedTags(tagLinkSuggestions.tags.map((t) => t.value));
-        setSelectedLinks(tagLinkSuggestions.links.map((l) => l.title));
-    }, [activeKind, isStreaming, tagLinkSuggestions]);
+    const selectedTags = useMemo(() => tagLinkSuggestions.tags
+        .map((tag) => tag.value).filter((value) => !excludedTags.includes(value)),
+    [tagLinkSuggestions, excludedTags]);
+    const selectedLinks = useMemo(() => tagLinkSuggestions.links
+        .map((link) => link.title).filter((title) => !excludedLinks.includes(title)),
+    [tagLinkSuggestions, excludedLinks]);
 
     const diffSegments = useMemo(
         () =>
@@ -549,10 +562,7 @@ export function EditorAiAssistPanel({
 
             if (abortRef.current) return "error";
             invalidateRequest();
-            if (!params.conversationId) {
-                cleanupTempConversation();
-            }
-
+            const epoch = requestEpoch.current;
             const controller = new AbortController();
             abortRef.current = controller;
             const run: LastRunMeta = {
@@ -561,22 +571,9 @@ export function EditorAiAssistPanel({
                 kind: params.kind,
                 isFollowUp: Boolean(params.isFollowUp),
             };
-            lastRunRef.current = run;
             setIsStreaming(true);
             setError(null);
-            setOutput("");
-            setCopied(false);
-            setActiveKind(params.kind);
-            if (!params.isFollowUp) {
-                setPreviewMode("rendered");
-            }
-            if (params.truncated !== undefined) {
-                setTruncatedNotice(params.truncated);
-            }
 
-            if (params.customDraft !== undefined) {
-                setCustomInstruction((value) => value === params.customDraft ? "" : value);
-            }
             let statusResult: "ok" | "error" = "ok";
 
             try {
@@ -586,7 +583,7 @@ export function EditorAiAssistPanel({
                     configurationId: activeModel.configurationId,
                     historyEnabled: false,
                     requestKey: createRandomId(),
-                    confirmUnknownCost: true,
+                    entry: "editor",
                 };
                 if (params.conversationId) {
                     payload.conversationId = params.conversationId;
@@ -606,27 +603,16 @@ export function EditorAiAssistPanel({
                     payload.message = params.message;
                 }
 
-                const response = await fetchFnRef.current(
-                    "/api/ai/chat/stream",
-                    {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            ...(userId ? { "X-Expected-User-Id": userId } : {}),
-                        },
-                        credentials: "same-origin",
-                        signal: controller.signal,
-                        body: JSON.stringify(payload),
-                    },
-                );
+                const response = await chatStream({
+                    method: "POST",
+                    expectedUserId: userId ?? undefined,
+                    verifyAiPermission: async () => requestEpoch.current === epoch && await verify(),
+                    signal: controller.signal,
+                    body: JSON.stringify(payload),
+                }, fetchFnRef.current);
 
                 if (controller.signal.aborted) return "error";
                 if (!response.ok) {
-                    if (response.status === 401) {
-                        globalThis.dispatchEvent(
-                            new Event("searcher:auth-expired"),
-                        );
-                    }
                     if (response.status === 404 && params.conversationId) {
                         cleanupTempConversation();
                         setTurnCount(0);
@@ -650,6 +636,21 @@ export function EditorAiAssistPanel({
 
                 const reader = response.body?.getReader();
                 if (!reader) throw new Error("未收到流式响应内容");
+
+                // Keep the previous result and retry target until consent and acceptance.
+                if (!params.conversationId) cleanupTempConversation();
+                lastRunRef.current = run;
+                if (params.candidates) setCandidates(params.candidates);
+                setExcludedTags([]);
+                setExcludedLinks([]);
+                setOutput("");
+                setCopied(false);
+                setActiveKind(params.kind);
+                if (!params.isFollowUp) setPreviewMode("rendered");
+                if (params.truncated !== undefined) setTruncatedNotice(params.truncated);
+                if (params.customDraft !== undefined) {
+                    setCustomInstruction((value) => value === params.customDraft ? "" : value);
+                }
 
                 const decoder = new TextDecoder();
                 let buffer = "";
@@ -746,6 +747,7 @@ export function EditorAiAssistPanel({
                 }
             } catch (err: unknown) {
                 statusResult = "error";
+                if (err instanceof ApiError && err.code === 428 && params.conversationId) return "error";
                 if (!controller.signal.aborted && !(err instanceof Error && err.name === "AbortError")) {
                     setError(
                         err instanceof Error ? err.message : "AI 生成失败",
@@ -767,8 +769,6 @@ export function EditorAiAssistPanel({
             if (abortRef.current) return;
             const epoch = ++requestEpoch.current;
             if (preset.kind === "tags-links") {
-                setSelectedTags([]);
-                setSelectedLinks([]);
                 let fetchedCandidates: TagAndLinkCandidates = {
                     knownTags: [],
                     knownNoteTitles: [],
@@ -779,9 +779,9 @@ export function EditorAiAssistPanel({
                     // Continue with empty candidate pools on network error.
                 }
                 if (epoch !== requestEpoch.current || stale.current) return;
-                setCandidates(fetchedCandidates);
                 const built = buildTagAndLinkPrompt(promptContext, fetchedCandidates);
                 setPending({
+                    candidates: fetchedCandidates,
                     message: built.prompt,
                     kind: preset.kind,
                     truncated: built.truncated,
@@ -876,7 +876,7 @@ export function EditorAiAssistPanel({
 
     const handleCustomSubmit = (e: FormEvent) => {
         e.preventDefault();
-        if (customInstruction.trim() && !isStreaming && !pending && !targetStale) {
+        if (activeModel && customInstruction.trim() && !isStreaming && !pending && !targetStale) {
             runCustomOrFollowUp(customInstruction);
         }
     };
@@ -914,13 +914,13 @@ export function EditorAiAssistPanel({
     };
 
     const toggleTag = (tag: string) => {
-        setSelectedTags((prev) =>
+        setExcludedTags((prev) =>
             prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
         );
     };
 
     const toggleLink = (title: string) => {
-        setSelectedLinks((prev) =>
+        setExcludedLinks((prev) =>
             prev.includes(title)
                 ? prev.filter((t) => t !== title)
                 : [...prev, title],
@@ -1021,7 +1021,7 @@ export function EditorAiAssistPanel({
         [dragOffset, dragBoundsRef, windowSurface?.overlayHost],
     );
 
-    if (!activeModel || !signedIn) return null;
+    if (!signedIn || !models.length) return null;
 
     const CopyIcon = copied ? Check : Copy;
     const isRefining = turnCount > 0 && !error;
@@ -1123,11 +1123,11 @@ export function EditorAiAssistPanel({
                         )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                        {models.length > 1 ? (
+                        {!activeModel || models.length > 1 ? (
                             <Select
-                                value={activeModel.id}
+                                value={activeModel?.id ?? null}
                                 onValueChange={handleModelChange}
-                                disabled={isStreaming}
+                                disabled={isStreaming || modelsRefreshing}
                             >
                                 <SelectTrigger
                                     size="sm"
@@ -1135,7 +1135,7 @@ export function EditorAiAssistPanel({
                                     aria-label="选择 AI 模型"
                                 >
                                     <SelectValue>
-                                        {activeModel.displayName}
+                                        {activeModel?.displayName ?? "选择模型"}
                                     </SelectValue>
                                 </SelectTrigger>
                                 <SelectContent align="end">
@@ -1203,6 +1203,14 @@ export function EditorAiAssistPanel({
                     </div>
                 </div>
 
+                {!activeModel ? (
+                    <p role="status" className="m-0 text-[var(--muted)]">
+                        {loadingModel ? "正在读取模型偏好…" : policy.error
+                            ? "无法读取模型偏好，请手动选择接收文档的模型。"
+                            : "请先选择接收文档的模型。"}
+                    </p>
+                ) : null}
+                {activeModel && <>
                 {!pending && !isRefining && !targetStale && (
                     hasSelection ? (
                         context.beforeSelection || context.afterSelection ? (
@@ -1237,7 +1245,7 @@ export function EditorAiAssistPanel({
                             {pending.conversationId
                                 ? "将发送临时对话上下文。"
                                 : "仅用于本次临时对话。"}
-                            费用未知，确认后将发起一次请求。
+                            确认后将发起一次请求。
                         </span>
                         <details>
                             <summary>查看发送内容</summary>
@@ -1285,7 +1293,8 @@ export function EditorAiAssistPanel({
                     </div>
                 )}
 
-                <form
+                </>}
+                {(activeModel || loadingModel || customInstruction) && <form
                     className="flex items-center gap-2"
                     onSubmit={handleCustomSubmit}
                 >
@@ -1329,12 +1338,12 @@ export function EditorAiAssistPanel({
                             type="submit"
                             variant="default"
                             size="sm"
-                            disabled={targetStale || !!pending || !customInstruction.trim()}
+                            disabled={!activeModel || targetStale || !!pending || !customInstruction.trim()}
                         >
                             {isRefining ? "微调" : "生成"}
                         </Button>
                     )}
-                </form>
+                </form>}
 
                 {truncatedNotice && (
                     <div
@@ -1630,7 +1639,7 @@ export function EditorAiAssistPanel({
                                 type="button"
                                 variant="ghost"
                                 size="sm"
-                                disabled={isStreaming || targetStale}
+                                disabled={!activeModel || isStreaming || targetStale}
                                 onClick={() => void handleRetry()}
                                 aria-label="重新生成"
                             >

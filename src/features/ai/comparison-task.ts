@@ -29,12 +29,13 @@ import {
     type ProviderRow,
     type ModelRow,
 } from "./capability-policy.ts";
-import { decryptApiKey } from "./crypto.ts";
+import { readProviderKey } from "./crypto.ts";
 import {
-    streamOpenAIChat,
+    streamUsage,
     isProviderRejection,
     outputIncomplete,
 } from "./client.ts";
+import { streamProviderChat } from "./provider-chat.ts";
 
 const id = v.pipe(v.string(), v.nonEmpty(), v.maxLength(256));
 const revision = v.pipe(v.number(), v.integer(), v.minValue(0));
@@ -95,13 +96,15 @@ function guardModel(
 ) {
     const current = db
         .prepare(`SELECT c.configuration_id,c.reason FROM ai_models m JOIN ai_providers p ON p.id=m.provider_id JOIN users u ON u.id=? LEFT JOIN ai_capability_checks c ON c.model_pk=m.id AND c.purpose='chat'
- WHERE m.id=? AND p.id=? AND u.disabled=0 AND (p.scope='system' OR p.owner_user_id=u.id) AND p.enabled=1 AND m.enabled=1 AND m.visible_to_users=1 AND m.supports_text=1 AND m.supports_streaming=1 AND p.encrypted_api_key=? AND p.base_url=? AND m.model_id=? AND m.metadata_json IS ? AND p.updated_at=? AND m.updated_at=?`)
+ WHERE m.id=? AND p.id=? AND u.disabled=0 AND (p.scope='system' OR p.owner_user_id=u.id) AND p.enabled=1 AND m.enabled=1 AND m.visible_to_users=1 AND m.supports_text=1 AND m.supports_streaming=1 AND p.encrypted_api_key=? AND p.base_url=? AND p.protocol=? AND p.auth_mode=? AND m.model_id=? AND m.metadata_json IS ? AND p.updated_at=? AND m.updated_at=?`)
         .get(
             userId,
             model.id,
             provider.id,
             provider.encryptedApiKey,
             provider.baseUrl,
+            provider.protocol,
+            provider.authMode,
             model.modelId,
             model.metadataJson,
             provider.updatedAt,
@@ -259,15 +262,12 @@ export function comparisonExecutor(
                             ctx.budget.maxDurationMs / recipients.length,
                         ),
                     });
-                    const key = await decryptApiKey(
-                        provider.encryptedApiKey,
-                        service.encryptionKey,
-                    );
+                    const key = await readProviderKey(provider, service.encryptionKey);
                     await ctx.dispatch(attempt);
                     ctx.signal.throwIfAborted();
                     let text = "";
-                    for await (const event of streamOpenAIChat(
-                        provider.baseUrl,
+                    for await (const event of streamProviderChat(
+                        provider,
                         key,
                         {
                             model: model.modelId,
@@ -285,6 +285,7 @@ export function comparisonExecutor(
                         ctx.signal,
                     )) {
                         if (event.type === "error") {
+                            if (event.upstreamId) await ctx.accepted(attempt, event.upstreamId);
                             if (isProviderRejection(event)) settleId = attempt;
                             throw new AiServiceError(
                                 event.error ?? "服务商未返回结果",
@@ -298,8 +299,7 @@ export function comparisonExecutor(
                             event.type === "tool_calls"
                         ) {
                             settleId = attempt;
-                            usage.inputTokens = event.inputTokens;
-                            usage.outputTokens = event.outputTokens;
+                            Object.assign(usage, streamUsage(event));
                             if (outputIncomplete(event))
                                 throw new AiServiceError(
                                     "输出已截断，请缩小范围后重试",

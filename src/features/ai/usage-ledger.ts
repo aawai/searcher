@@ -1,8 +1,10 @@
-import type { DatabaseSync } from "node:sqlite";
+import { addPicos, type PriceSnapshot } from "../../shared/ai/pricing.ts";
+import { needsSharedApproval } from "./rollout.ts";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type {
     TaskBudget,
     UsageLimits,
-    UsageReport,
+    UsageReport, UsagePeriod, UsageMetrics, UsageGroup,
 } from "../../shared/ai/tasks.ts";
 import { AiServiceError } from "./errors.ts";
 
@@ -139,11 +141,11 @@ function totals(db: DatabaseSync, scope: Scope, id: string) {
         ? "coalesce(cost_micros,personal_cost_micros)"
         : "cost_micros";
     const rows = db
-        .prepare(`select currency,count(*) as calls,sum(images) as images,sum(duration_ms) as duration,sum(case when status!='settled' then reserved_ms else 0 end) as held,
+        .prepare(`select currency,count(*) as calls,sum(images) as images,sum(duration_ms) as duration,sum(case when duration_ms is null then reserved_ms else 0 end) as held,
  sum(${cost}) as settled,
  sum(case when ${cost} is null then upper_micros else 0 end) as reserved,
- sum(case when ${cost} is null and (status='settled' or upper_micros is null) then 1 else 0 end) as uncertain,
- sum(case when ${cost} is null and (status in ('unknown','settled') or upper_micros is null) then 1 else 0 end) as unknown,
+ sum(case when ${cost} is null and upper_micros is null then 1 else 0 end) as uncertain,
+ sum(case when cost_micros is null and dispatched_at is not null then 1 else 0 end) as outstanding,
  sum(case when status='dispatching' then 1 else 0 end) as active
  from ai_task_attempts where ${scope === "system" ? "" : `${scope}=? and `}status!='released' group by currency`)
         .all(...(scope === "system" ? [] : [id]));
@@ -154,7 +156,7 @@ function totals(db: DatabaseSync, scope: Scope, id: string) {
         images: sum("images"),
         durationMs: sum("duration"),
         reservedMs: sum("held"),
-        unknown: sum("unknown"),
+        outstanding: sum("outstanding"),
         active: sum("active"),
         uncertain: sum("uncertain"),
         totals: rows.map((row) => ({
@@ -165,7 +167,7 @@ function totals(db: DatabaseSync, scope: Scope, id: string) {
     };
 }
 function violation(
-    usage: Pick<UsageReport, "calls" | "images" | "durationMs" | "totals"> & {
+    usage: Pick<ReturnType<typeof totals>, "calls" | "images" | "durationMs" | "totals"> & {
         uncertain: number;
         reservedMs: number;
     },
@@ -192,28 +194,176 @@ function violation(
     }
     return null;
 }
-export function usageReport(db: DatabaseSync, userId: string): UsageReport {
-    const settings = readLimits(db, `user:${userId}`);
-    const usage = totals(db, "user_id", userId);
-    const size = storage(db, userId);
-    const pending = db
-        .prepare(
-            `select task_id as taskId,id as attemptId,provider_id as providerId,model_id as modelId,currency,upper_micros as upperMicros,dispatched_at as dispatchedAt from ai_task_attempts where user_id=? and status in ('unknown','settled') and cost_micros is null and personal_cost_micros is null order by dispatched_at desc limit 50`,
-        )
-        .all(userId) as UsageReport["pending"];
+export function requireSharedScope(db: DatabaseSync, scope: string) {
+    if (scope === "system") return;
+    if (!scope.startsWith("provider:") || !db.prepare(
+        "select 1 from ai_providers where id=? and scope='system'",
+    ).get(scope.slice(9))) throw new AiServiceError("共享服务商不存在", 404);
+}
+export function adminUsage(db: DatabaseSync, scope: string) {
+    requireSharedScope(db, scope);
+    const settings = readLimits(db, scope);
+    const provider = scope === "system" ? null : scope.slice(9);
+    const usage = totals(db, provider === null ? "system" : "provider_id", provider ?? "");
+    const affectedModels = db.prepare(
+        `select p.id as providerId,p.name as providerName,m.model_id as modelId
+         from ai_models m join ai_providers p on p.id=m.provider_id
+         where p.enabled=1 and m.enabled=1 and p.scope='system' and (? is null or p.id=?)`,
+    ).all(provider, provider);
     return {
         ...settings,
-        ...size,
-        pending,
-        totals: usage.totals,
-        calls: usage.calls,
-        images: usage.images,
-        durationMs: usage.durationMs,
-        reservedMs: usage.reservedMs,
-        unknown: usage.unknown,
-        overLimit:
-            !!violation(usage, settings.limits) ||
-            size.storageBytes > settings.limits.maxStorageBytes,
+        exposure: {
+            outstanding: usage.outstanding,
+            reason: violation(usage, settings.limits),
+            affectedModels,
+            holds: settings.limits.maxCostMicros === null ? [] : usage.totals
+                .filter(t => t.reservedMicros > 0).map(({ currency, reservedMicros }) => ({ currency, reservedMicros })),
+        },
+    };
+}
+export function usageWindow(period = "total", timeZone = "UTC", now: number): {
+    period: UsagePeriod; timeZone: string; since: number | null;
+} {
+    if (period !== "month" && period !== "30d" && period !== "total")
+        throw new AiServiceError("不支持的用量周期");
+    let calendar: Intl.DateTimeFormat;
+    try {
+        calendar = new Intl.DateTimeFormat("en-CA", {
+            timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+        });
+    } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        throw new AiServiceError("时区无效");
+    }
+    if (period === "total") return { period, timeZone, since: null };
+    // Compare local calendar days, not fixed UTC offsets: midnight may be skipped by DST.
+    const dayAt = (at: number) => {
+        const parts = calendar.formatToParts(at);
+        const value = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+        return Date.UTC(value("year"), value("month") - 1, value("day"));
+    };
+    const today = new Date(dayAt(now));
+    const first = period === "month" ? today.setUTCDate(1) : today.setUTCDate(today.getUTCDate() - 29);
+    let low = first - 86400000, high = first + 86400000;
+    while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (dayAt(mid) < first) low = mid + 1;
+        else high = mid;
+    }
+    return { period, timeZone, since: low };
+}
+function metrics(): UsageMetrics {
+    return {
+        calls: 0, possibleCalls: 0, inputTokens: 0, outputTokens: 0,
+        missingInput: 0, missingOutput: 0, images: 0, requestedImages: 0,
+        pendingImages: 0, missingImages: 0, durationMs: 0, missingDuration: 0, unknown: 0,
+        conflicts: 0, free: 0, subscription: 0, local: 0, totals: [],
+    };
+}
+function money(m: UsageMetrics, currency: string) {
+    let entry = m.totals.find((t) => t.currency === currency);
+    if (!entry) {
+        entry = {
+            currency, settledMicros: 0, reservedMicros: 0, receipts: 0,
+            receivedAt: null, legacyDeclarations: 0, legacyMicros: 0,
+            estimatedPicos: "0", estimates: 0, partial: 0, sources: [],
+        };
+        m.totals.push(entry);
+    }
+    return entry;
+}
+type Dispatch = Record<string, SQLOutputValue>;
+function countDispatch(m: UsageMetrics, a: Dispatch, personalCap: boolean, price: PriceSnapshot | null) {
+    const settled = a.status === "settled";
+    if (settled || a.upstream_id) m.calls++;
+    else m.possibleCalls++;
+    const requested = Number(a.requested_images ?? a.images);
+    m.requestedImages += requested;
+    if (!settled) m.pendingImages += requested;
+    else if (a.reported_images !== null) m.images += Number(a.reported_images);
+    else if (requested) m.missingImages++;
+    if (a.input_tokens === null) m.missingInput++;
+    else m.inputTokens += Number(a.input_tokens);
+    if (a.output_tokens === null) m.missingOutput++;
+    else m.outputTokens += Number(a.output_tokens);
+    if (a.duration_ms === null) m.missingDuration++;
+    else m.durationMs += Number(a.duration_ms);
+    if (a.receipt_conflict) m.conflicts++;
+    const unit = String(a.currency);
+    if (a.personal_cost_micros !== null) {
+        const t = money(m, unit);
+        t.legacyDeclarations++;
+        t.legacyMicros += Number(a.personal_cost_micros);
+    }
+    if (a.cost_micros !== null) {
+        const t = money(m, unit);
+        t.settledMicros += Number(a.cost_micros);
+        t.receipts++;
+        const received = a.received_at ?? a.settled_at;
+        if (received !== null) t.receivedAt = Math.max(t.receivedAt ?? 0, Number(received));
+        return;
+    }
+    if (personalCap && a.personal_cost_micros === null && a.upper_micros !== null)
+        money(m, unit).reservedMicros += Number(a.upper_micros);
+    if (price && price.kind !== "metered") m[price.kind]++;
+    if (!price || a.estimated_picos === null) {
+        if (price?.kind !== "free") m.unknown++;
+        return;
+    }
+    const total = money(m, price.currency);
+    total.estimatedPicos = addPicos(total.estimatedPicos, String(a.estimated_picos));
+    total.estimates++;
+    if (a.estimate_partial) total.partial++;
+    const tier = a.estimate_tier === null ? null : String(a.estimate_tier);
+    const covered: string[] = JSON.parse(String(a.estimate_covered_json ?? "[]"));
+    if (!total.sources.some((s) => s.version === price.version && s.source === price.source &&
+        s.updatedAt === price.updatedAt && s.tier === tier && s.covered.length === covered.length &&
+        s.covered.every((label, i) => label === covered[i]))) {
+        const { source, version, updatedAt } = price;
+        total.sources.push({ source, version, updatedAt, tier, covered });
+    }
+}
+export function usageReport(db: DatabaseSync, userId: string, period?: string, timeZone?: string, now = Date.now()): UsageReport {
+    const window = usageWindow(period, timeZone, now);
+    const settings = readLimits(db, `user:${userId}`);
+    const personalCap = settings.limits.maxCostMicros !== null;
+    const lifetime = totals(db, "user_id", userId);
+    const size = storage(db, userId);
+    const report = metrics();
+    const groups = new Map<string, UsageGroup>();
+    const visible = "(p.owner_user_id=? or p.scope='system')";
+    const attempts = db.prepare(`select a.provider_id,a.model_id,a.purpose,a.status,a.upstream_id,
+        a.requested_images,a.images,a.reported_images,a.input_tokens,a.output_tokens,a.duration_ms,a.receipt_conflict,
+        a.currency,a.personal_cost_micros,a.cost_micros,a.received_at,a.settled_at,a.upper_micros,
+        a.price_snapshot_json,a.estimated_picos,a.estimate_partial,a.estimate_tier,a.estimate_covered_json,
+        p.name as provider_name from ai_task_attempts a left join ai_providers p on p.id=a.provider_id and ${visible}
+        where a.user_id=? and a.status in ('dispatching','settled','unknown') and a.dispatched_at between ? and ?`)
+        .iterate(userId, userId, window.since ?? 0, now);
+    for (const a of attempts) {
+        const providerId = String(a.provider_id), modelId = String(a.model_id), purpose = String(a.purpose || "unknown");
+        const key = JSON.stringify([providerId, modelId, purpose]);
+        let group = groups.get(key);
+        if (!group) {
+            group = { ...metrics(), providerId, modelId, purpose,
+                ...(a.provider_name ? { providerName: String(a.provider_name) } : {}) };
+            groups.set(key, group);
+        }
+        const price = a.price_snapshot_json ? JSON.parse(String(a.price_snapshot_json)) : null;
+        countDispatch(report, a, personalCap, price);
+        countDispatch(group, a, personalCap, price);
+    }
+    const affectedModels = db.prepare(`select p.id as providerId,p.name as providerName,m.model_id as modelId
+        from ai_models m join ai_providers p on p.id=m.provider_id where p.enabled=1 and m.enabled=1 and (p.owner_user_id=? or
+        (p.scope='system' and m.visible_to_users=1 and (?=0 or p.shared_usage_pending=0
+            or (m.supports_text=1 and m.supports_streaming=1))))`)
+        .all(userId, Number(needsSharedApproval())) as unknown as UsageReport["affectedModels"];
+    return {
+        ...settings, ...size, ...window, ...report, groups: [...groups.values()], affectedModels,
+        outstanding: lifetime.outstanding,
+        holds: personalCap ? lifetime.totals.filter(t => t.reservedMicros > 0)
+            .map(({ currency, reservedMicros }) => ({ currency, reservedMicros })) : [],
+        reservedMs: lifetime.reservedMs,
+        overLimit: !!violation(lifetime, settings.limits) || size.storageBytes > settings.limits.maxStorageBytes,
     };
 }
 // Called inside the same transaction *after* tentative mutation: rollback is the release on denial.

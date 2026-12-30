@@ -1,3 +1,4 @@
+import { useAiSubmission } from "../../lib/use-ai-submission.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
     AiConversationDto,
@@ -14,6 +15,7 @@ import {
     type ComparisonView,
 } from "@shared/ai/comparison.ts";
 import { visibleMessageText } from "@shared/ai/projection.ts";
+import { attemptUsage } from "./usage-display.ts";
 import { isTaskActive, type TaskSnapshot } from "@shared/ai/tasks.ts";
 import { api, ApiError, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
@@ -73,7 +75,7 @@ export function ComparisonPanel(props: Props) {
                     </DialogHeader>
                     {open && (
                         <Questions
-                            key={props.conversation.id}
+                            key={JSON.stringify([props.conversation.userId, props.conversation.id, props.conversation.spaceId])}
                             {...props}
                             retryKeys={retryKeys}
                             denial={denial}
@@ -167,7 +169,7 @@ const states = {
     cancelled: "已停止",
     partial: "部分完成",
     succeeded: "已完成",
-    unknown: "调用待对账",
+    unknown: "结果未知，可能已执行，请勿重复提交",
 };
 function TaskDetails({
     task,
@@ -194,34 +196,22 @@ function TaskDetails({
                 </Button>
             )}
             {task.reason && <p>{task.reason}</p>}
-            {progress?.children.map((child) => {
-                const a = task.attempts.find(
-                    (a) =>
-                        a.providerId === child.providerId &&
-                        a.modelId === child.modelId,
-                );
-                return (
-                    <p key={child.providerId + ":" + child.modelId}>
-                        {child.providerName} / {child.modelId} ·{" "}
-                        {child.error ??
-                            (child.messageId
-                                ? "已保存"
-                                : isTaskActive(task.status)
-                                  ? "等待结果"
-                                  : "缺席")}
-                        {a && (
-                            <>
-                                {" "}
-                                · 输入 {a.inputTokens ?? "未知"} / 输出{" "}
-                                {a.outputTokens ?? "未知"} token ·{" "}
-                                {a.costMicros == null
-                                    ? "费用未知"
-                                    : `${a.costMicros / 1e6} ${a.currency}`}
-                            </>
-                        )}
-                    </p>
-                );
-            })}
+            {progress?.children.map((child) => (
+                <p key={child.providerId + ":" + child.modelId}>
+                    {child.providerName} / {child.modelId} ·{" "}
+                    {child.error ??
+                        (child.messageId
+                            ? "已保存"
+                            : isTaskActive(task.status)
+                              ? "等待结果"
+                              : "缺席")}
+                </p>
+            ))}
+            {task.attempts.map((attempt) => (
+                <p key={attempt.attemptId}>
+                    {attempt.providerId} / {attempt.modelId} · {attemptUsage(attempt)}
+                </p>
+            ))}
         </section>
     );
 }
@@ -248,6 +238,7 @@ function Comparison({
     const canSend =
         can("comparison", "send") &&
         (!conversation.spaceId || can("spaces", "send"));
+    const submissionSignal = useAiSubmission(canSend);
     const canContinue = can("chat", "write");
     const [requestedMode, setMode] = useState<ComparisonMode | "local">(
         "local",
@@ -270,6 +261,18 @@ function Comparison({
     const [refresh, setRefresh] = useState(0);
     const path = `/api/ai/comparisons/${encodeURIComponent(conversation.id)}/${encodeURIComponent(questionId)}`;
     const active = view?.tasks.find((t) => isTaskActive(t.status));
+    const deadline = view?.tasks.reduce((earliest, task) =>
+        Math.min(earliest, task.expiresAt ?? Infinity), Infinity);
+    useEffect(() => {
+        if (deadline === undefined || deadline === Infinity) return;
+        const timer = setTimeout(() => {
+            setView((current) => current && ({
+                ...current,
+                tasks: current.tasks.filter((t) => t.expiresAt === undefined || t.expiresAt > deadline),
+            }));
+        }, deadline - Date.now());
+        return () => clearTimeout(timer);
+    }, [deadline]);
     useEffect(() => {
         const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout>;
@@ -280,6 +283,8 @@ function Comparison({
                 });
                 if (controller.signal.aborted) return;
                 setLoadError("");
+                const now = Date.now();
+                next.tasks = next.tasks.filter((t) => t.expiresAt === undefined || t.expiresAt > now);
                 setView(next);
                 if (next.tasks.some((t) => isTaskActive(t.status)))
                     timer = setTimeout(load, 1500);
@@ -417,12 +422,10 @@ function Comparison({
         retryKeys.set(signature, requestKey);
         const task = await api<TaskSnapshot>(
             "/api/ai/tasks",
-            json("POST", {
-                kind: "comparison",
-                requestKey,
-                payload,
-                confirmUnknownCost: true,
-            }),
+            {
+                ...json("POST", { kind: "comparison", requestKey, payload }),
+                signal: submissionSignal(),
+            },
         );
         if (retryKeys.get(signature) === requestKey) retryKeys.delete(signature);
         reset();
@@ -644,7 +647,7 @@ function Comparison({
                                 )}
                                 。模型容量：
                                 {modelCapacity(m.metadataJson) ?? "未知"}
-                                。独立调用 1 次，最多 120 秒，费用未知。
+                                。独立调用 1 次，最多 120 秒。
                             </p>
                         ))}
                         <label>
@@ -657,8 +660,8 @@ function Comparison({
                                 }
                             />
                             {forwarding
-                                ? "允许将所选回答转发给上述模型（可能跨服务商），并确认可能收费"
-                                : "确认上述发送范围和可能产生的费用"}
+                                ? "允许将所选回答转发给上述模型（可能跨服务商）"
+                                : "确认上述发送范围"}
                         </label>
                         <Button
                             variant="default"

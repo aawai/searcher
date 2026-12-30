@@ -1,4 +1,5 @@
-import { useAiAccess } from "../ask/ai-access.tsx";
+import { Button } from "../../components/ui/button.tsx";
+import { useAiPolicy, useAiScope } from "../ask/ai-access.tsx";
 import { useEffect, useState } from "react";
 import {
     purposes,
@@ -22,7 +23,6 @@ import {
 import { api, json } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
 import {
-    notifyAiCapabilitiesChanged,
     notifyAiModelsChanged,
 } from "../omnibox/useAiModels.ts";
 
@@ -36,15 +36,44 @@ export const purposeNames: Record<ModelPurpose, string> = {
     imageEditing: "编辑图片",
 };
 
+export function ModelAccessNotice({ space = false }: { space?: boolean }) {
+    const { state, can, refresh, reason } = useAiPolicy();
+    if (state === "loading") return <StatusBanner>正在获取模型权限…</StatusBanner>;
+    if (state === "failed") {
+        return (
+            <StatusBanner tone="error">
+                模型权限获取失败，暂时只能查看。
+                <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+                    重试
+                </Button>
+            </StatusBanner>
+        );
+    }
+    if (can("models", "write")) {
+        return space && !can("spaces", "write")
+            ? <StatusBanner>当前空间仅允许查看，不能修改默认模型。</StatusBanner>
+            : null;
+    }
+    const reasons = {
+        account: "当前账户仅允许查看模型配置，请联系管理员开通权限。",
+        deployment: "当前部署仅允许查看模型配置。",
+        invalid: "部署权限配置无效，暂时只能查看。请联系管理员检查配置。",
+        production: "生产环境尚未开放模型配置，当前仅允许查看。",
+    };
+    return <StatusBanner>{reasons[reason ?? "deployment"]}</StatusBanner>;
+}
+
 interface PurposeSettingsProps {
     spaceId?: string;
     revision?: number;
+    onDefaults?: (value?: PurposePolicy["defaults"]) => void;
 }
 export function PurposeDefaultsSettings(props: PurposeSettingsProps) {
-    return <DefaultSelectors key={props.spaceId ?? ""} {...props} />;
+    const scope = useAiScope();
+    return <DefaultSelectors key={`${scope}:${props.spaceId ?? ""}`} {...props} />;
 }
-function DefaultSelectors({ spaceId, revision }: PurposeSettingsProps) {
-    const can = useAiAccess();
+function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProps) {
+    const { can, authorize } = useAiPolicy();
     const writable =
         can("models", "write") && (!spaceId || can("spaces", "write"));
     const [policy, setPolicy] = useState<PurposePolicy>();
@@ -53,13 +82,17 @@ function DefaultSelectors({ spaceId, revision }: PurposeSettingsProps) {
     useEffect(() => {
         let active = true;
         setPolicy(undefined);
+        onDefaults?.();
         setError("");
         void api<PurposePolicy>(
             "/api/ai/model-defaults" +
                 (spaceId ? "?spaceId=" + encodeURIComponent(spaceId) : ""),
         ).then(
             (data) => {
-                if (active) setPolicy(data);
+                if (active) {
+                    setPolicy(data);
+                    onDefaults?.(data.defaults);
+                }
             },
             (err) => {
                 if (active) setError(errorMessage(err));
@@ -68,12 +101,13 @@ function DefaultSelectors({ spaceId, revision }: PurposeSettingsProps) {
         return () => {
             active = false;
         };
-    }, [spaceId, revision]);
+    }, [spaceId, revision, onDefaults]);
     async function save(purpose: ModelPurpose, modelPk: string) {
-        if (!writable || saving) return;
+        if (!writable || saving || (policy?.defaults[purpose] ?? "inherit") === modelPk) return;
         setSaving(true);
         setError("");
         try {
+            if (!(await authorize("write", spaceId ? "spaces" : undefined))) return;
             const result = await api<PurposePolicy>(
                 "/api/ai/model-defaults",
                 json("PATCH", {
@@ -83,7 +117,7 @@ function DefaultSelectors({ spaceId, revision }: PurposeSettingsProps) {
                 }),
             );
             setPolicy(result);
-            notifyAiCapabilitiesChanged();
+            onDefaults?.(result.defaults);
             notifyAiModelsChanged();
         } catch (err) {
             setError(errorMessage(err));
@@ -100,6 +134,7 @@ function DefaultSelectors({ spaceId, revision }: PurposeSettingsProps) {
                     : "未设置的普通对话沿用原默认模型。专项用途未设置时需手动选择。"
             }
         >
+            <ModelAccessNotice space={!!spaceId} />
             {error && <StatusBanner tone="error">{error}</StatusBanner>}
             {policy &&
                 purposes.map((purpose) => {

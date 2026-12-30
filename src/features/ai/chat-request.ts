@@ -48,7 +48,7 @@ export const ChatStreamFields = {
     modelId: v.optional(id),
     configurationId: v.optional(id),
     requestKey: v.optional(id),
-    confirmUnknownCost: optBool,
+    entry: v.optional(v.picklist(["editor", "inline"])),
     message: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(1000000)), ""),
     parentMessageId: v.optional(id),
     editMessageId: v.optional(id),

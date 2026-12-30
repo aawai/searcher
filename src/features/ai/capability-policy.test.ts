@@ -11,6 +11,8 @@ import { sseResponse, sseContent, SSE_DONE, sseChunk, sseUsage } from "./test-he
 import { it, expect, vi } from "vitest";
 import { modelCapacity } from "@shared/ai/model-capabilities.ts";
 import { AiProviderService } from "./provider-service.ts";
+import { managePrice } from "./pricing.ts";
+import { nativeRequest } from "./native-request.ts";
 import { AiTaskService } from "./task-service.ts";
 import { AiSpaceService } from "./space-service.ts";
 import {
@@ -20,6 +22,7 @@ import {
     TEST_KEY,
     withAiTestStore,
     createOpenAIMockFetch,
+    confirmTestCharge,
     openaiImageResponse,
 } from "./test-helpers.ts";
 import type { DatabaseStore } from "../../db/database.ts";
@@ -251,6 +254,20 @@ it("image generation and editing use different endpoints, and protocol changes e
             supportsImageEditing: true,
             supportsText: false,
         });
+        try {
+            for (const stage of ["models=send,images=read", "models=write,images=send"]) {
+                vi.stubEnv("AI_ROLLOUT", stage);
+                for (const purpose of ["imageGeneration", "imageEditing"]) {
+                    await expect(tasks.submit(user, {
+                        kind: "capability.probe", requestKey: purpose + stage, confirmUnknownCost: true,
+                        payload: { purpose, modelPk: m.id, configurationId: configured.configurationId, confirmCall: true },
+                    })).rejects.toMatchObject({ statusCode: 403 });
+                }
+            }
+            expect(calls).toEqual([]);
+        } finally {
+            vi.unstubAllEnvs();
+        }
         for (const purpose of ["imageGeneration", "imageEditing"]) {
             const task = await tasks.submit(user, {
                 kind: "capability.probe",
@@ -410,6 +427,19 @@ it("isolates reasoning, vision, native search and tools; none can pass on a norm
             ).toBe("passed");
         }
         expect(sent).toEqual(["reasoning", "tools", "vision", "web"]);
+        const renamed = await providers.updateModel(user, model.id, { alias: "Display only", supportsTools: true });
+        expect(renamed.capabilityStates?.tools.status).toBe("passed");
+        expect(renamed.capabilityStates?.reasoning.status).toBe("passed");
+        for (const level of ["low", "high"] as const) {
+            const updated = await providers.updateModel(user, model.id, { reasoningOverride: { enabled: true, levels: [level] } });
+            expect(updated.capabilityStates?.reasoning.status).toBe("expired");
+            expect(updated.capabilityStates?.tools.status).toBe("passed");
+        }
+        for (const supportsTools of [false, true]) {
+            const updated = await providers.updateModel(user, model.id, { supportsTools });
+            expect(updated.capabilityStates?.tools.status).toBe("expired");
+            expect(updated.capabilityStates?.vision.status).toBe("passed");
+        }
         const changed = await providers.updateModel(user, model.id, {
             nativeWebSearchMode: "gemini_native",
         });
@@ -474,7 +504,7 @@ it("rejects unauthorized system probes and discards a result once the endpoint c
             await providers.updateProvider(
                 ADMIN_USER.id,
                 id,
-                { baseUrl: "https://two.example.test/v1" },
+                { baseUrl: "https://two.example.test/v1", apiKey: "new-endpoint-key" },
                 true,
             );
         } finally {
@@ -529,12 +559,13 @@ it("validates per-purpose API consent, ownership and idempotent results through 
         ]);
         const defaults = "/api/ai/model-defaults";
         const checks = "/api/ai/capability-checks";
-        function submit(path: string, body: unknown) {
-            return app.request(path, {
+        function submit(path: string, body: unknown, accept = false) {
+            const send = (headers: Record<string, string>) => app.request(path, {
                 method: path === defaults ? "PATCH" : "POST",
-                headers: { "content-type": "application/json" },
+                headers: { "content-type": "application/json", ...headers },
                 body: JSON.stringify(body),
             });
+            return accept ? confirmTestCharge(send) : send({});
         }
         const policy = await expectOk<PurposePolicy>(
             await app.request(defaults),
@@ -550,7 +581,7 @@ it("validates per-purpose API consent, ownership and idempotent results through 
             configurationId: model.configurationId,
             requestKey: "paid-call",
         };
-        expect((await submit(checks, request)).ok).toBe(false);
+        expect((await submit(checks, request)).status).toBe(428);
         expect(sent).toBe(0);
         account = SECOND_USER;
         expect((await submit(defaults, choice)).status).toBe(404);
@@ -561,7 +592,7 @@ it("validates per-purpose API consent, ownership and idempotent results through 
         for (let i = 0; i < 2; i++)
             expect(
                 await expectOk(
-                    await submit(checks, { ...request, confirmCall: true }),
+                    await submit(checks, request, true),
                 ),
             ).toMatchObject({ status: "succeeded" });
         expect(sent).toBe(1);
@@ -597,24 +628,236 @@ it.each(["refresh", "configuration"])("a stale catalog cannot roll back a newer 
 
 it("normalizes duplicate catalog IDs without replacing an existing model", () =>
     withAiTestStore(async (store) => {
-        const data = [{ id: "a" }];
+        const data = [{ id: "a", supports_text: true }];
         const { providers, provider } = await setup(store, createOpenAIMockFetch({
             onRequest: () => Response.json({ data }),
         }));
         const [model] = await providers.listModels(user);
         await providers.updateModel(user, model.id, { displayName: "custom" });
         for (const id of ["a", " a "]) {
-            data[1] = { id };
+            data[1] = { id, supports_text: true };
             expect(await providers.refreshProviderModels(user, provider.id)).toMatchObject([
                 { id: model.id, displayName: "custom", isDefault: true },
             ]);
         }
     }));
 
+it("纯图片模型不向对话端点发送依赖对话的验证请求，仍可独立验证生图", () =>
+    withAiTestStore(async store => {
+        const sent: string[] = [];
+        const { providers, tasks } = await setup(store, createOpenAIMockFetch({
+            models: [{ id: "art", supports_text: false, supports_vision: true, supports_tools: true, supports_image_generation: true }],
+            onRequest(url) {
+                if (url.endsWith("/models")) return null;
+                sent.push(url);
+                return openaiImageResponse();
+            },
+        }));
+        const [model] = await providers.listModels(user);
+        const probe = (purpose: string) => tasks.submit(user, {
+            kind: "capability.probe", requestKey: purpose, confirmUnknownCost: true,
+            payload: { purpose, modelPk: model.id, configurationId: model.configurationId, confirmCall: true },
+        });
+        try {
+            for (const purpose of ["vision", "tools"])
+                await expect(probe(purpose)).rejects.toMatchObject({ statusCode: 400 });
+            expect(sent).toEqual([]);
+            const { taskId } = await probe("imageGeneration");
+            expect((await tasks.wait(user, taskId)).status).toBe("succeeded");
+            expect(sent).toEqual(["https://example.com/v1/images/generations"]);
+        } finally { await tasks.shutdown(); }
+    }));
+
+it("同地址换密钥以完整主目录为准，Home 离线不丢补充能力、不接收密钥", () =>
+    withAiTestStore(async store => {
+        let down = false;
+        const primary: (string | null)[] = [], home: (string | null)[] = [];
+        const { providers, provider } = await setup(store, async (input, init) => {
+            const authorization = new Headers(init?.headers).get("authorization");
+            if (String(input).endsWith("/user/models")) {
+                home.push(authorization);
+                return down ? new Response(null, { status: 503 }) : Response.json({ models: [
+                    { id: "standard", supports_image_generation: true }, { id: "ghost" },
+                ] });
+            }
+            primary.push(authorization);
+            return Response.json({ data: [{ id: "standard", provider: "cliproxyapi" }, ...(down ? [] : [{ id: "old" }])] });
+        });
+        down = true;
+        await providers.updateProvider(user, provider.id, { apiKey: "rotated-fixture" });
+        const models = await providers.refreshProviderModels(user, provider.id);
+        expect(primary.slice(-2)).toEqual(["Bearer rotated-fixture", "Bearer rotated-fixture"]);
+        expect(home).toEqual([null, null, null]);
+        expect(models.find(m => m.modelId === "standard")?.supportsImageGeneration).toBe(true);
+        expect(models.find(m => m.modelId === "old")?.enabled).toBe(false);
+        expect(models.find(m => m.modelId === "ghost")).toBeUndefined();
+    }));
+
+it("明确的聊天声明优先于输出推断，Home 离线重识别也保留输入模态与明确否定", () =>
+    withAiTestStore(async store => {
+        let down = false, declare = false;
+        const { providers, provider } = await setup(store, async input => {
+            if (String(input).endsWith("/user/models")) return down ? new Response(null, { status: 503 })
+                : Response.json({ models: [
+                    { id: "ocr", input_modalities: ["image"] },
+                    { id: "denied", supports_text: false },
+                    { id: "allowed", supports_text: true, input_modalities: ["image"] },
+                ] });
+            return Response.json({ data: ["ocr", "denied", "allowed"].map(id => ({
+                id, provider: "cliproxyapi", output_modalities: ["text"],
+                ...(declare && { supports_text: id !== "allowed" }),
+            })) });
+        });
+        const read = async () => (await providers.listModels(user, provider.id)).map(row => [row.modelId, row.supportsText, row.isDefault]);
+        const initial = [["ocr", false, false], ["denied", false, false], ["allowed", true, true]];
+        expect(await read()).toEqual(initial);
+        down = true;
+        for (const explicit of [false, true]) {
+            declare = explicit;
+            const expected = explicit ? [["ocr", true, false], ["denied", true, false], ["allowed", false, false]] : initial;
+            const preview = await providers.previewExisting(user, provider.id);
+            expect(preview.models.map(row => [row.id, row.chat])).toEqual(expected.map(([id, chat]) => [id, chat]));
+            if (!explicit) expect(preview.models[0]).toMatchObject({ source: "suggestion", changed: false });
+            await providers.applyExisting(user, provider.id, { previewId: preview.previewId, selected: ["ocr", "denied", "allowed"] });
+            expect(await read()).toEqual(expected);
+            await providers.refreshProviderModels(user, provider.id);
+            expect(await read()).toEqual(expected);
+        }
+    }));
+
+it("Home 离线时用最终对话能力匹配主目录联网声明，恢复后不产生虚假变更", () =>
+    withAiTestStore(async store => {
+        let down = false, web = true;
+        const { providers, provider } = await setup(store, async input => {
+            if (String(input).endsWith("/user/models")) return down ? new Response(null, { status: 503 })
+                : Response.json({ models: [{ id: "gpt-6.3-astra", supports_text: true }] });
+            return Response.json({ data: [{
+                id: "gpt-6.3-astra", provider: "cliproxyapi", input_modalities: ["image"],
+                output_modalities: ["text"], supports_web_search: web,
+            }] });
+        });
+        const preview = async () => (await providers.previewExisting(user, provider.id)).models[0];
+        const online = await preview();
+        expect(online).toMatchObject({ chat: true, changed: false, source: "provider",
+            chatSuggestion: { nativeWebSearch: { mode: "openai_responses" } } });
+        down = true;
+        expect(await preview()).toMatchObject({ changed: false, source: online.source, chatSuggestion: online.chatSuggestion });
+        web = false;
+        const denied = await preview();
+        expect(denied).toMatchObject({ chat: true, changed: true, fields: { nativeWebSearch: { value: false, source: "provider" } } });
+        expect(denied.chatSuggestion?.nativeWebSearch).toBeUndefined();
+        await providers.refreshProviderModels(user, provider.id);
+        down = false;
+        expect(await preview()).toMatchObject({ changed: false, chat: true });
+    }));
+
+it("Home 离线后图片能力仍限制文本输出推导的对话，但不覆盖明确声明", () =>
+    withAiTestStore(async store => {
+        let down = false, explicit = false;
+        const { providers, provider } = await setup(store, async input => {
+            if (String(input).endsWith("/user/models")) return down ? new Response(null, { status: 503 })
+                : Response.json({ models: [{ id: "paint", supports_image_generation: true }] });
+            return Response.json({ data: [{ id: "paint", provider: "cliproxyapi", output_modalities: ["text", "image"],
+                supports_text: explicit || undefined }] });
+        });
+        down = true;
+        await providers.updateProvider(user, provider.id, { apiKey: "rotated-fixture" });
+        await expect(providers.resolveTargetModel(user)).rejects.toThrow();
+        const [paint] = await providers.refreshProviderModels(user, provider.id);
+        expect(paint).toMatchObject({ supportsText: false, supportsImageGeneration: true });
+        await expect(providers.resolveTargetModel(user)).rejects.toThrow();
+        explicit = true;
+        const preview = await providers.previewExisting(user, provider.id);
+        expect(preview.models[0]).toMatchObject({ chat: true, imageGeneration: true, changed: true });
+        await providers.applyExisting(user, provider.id, { previewId: preview.previewId, selected: ["paint"] });
+        expect((await providers.resolveTargetModel(user)).model.modelId).toBe("paint");
+        expect((await providers.previewExisting(user, provider.id)).models[0].changed).toBe(false);
+        const [refreshed] = await providers.refreshProviderModels(user, provider.id);
+        expect(refreshed).toMatchObject({ supportsText: true, supportsImageGeneration: true });
+    }));
+
+it("Gemini 代理保留租户 models 路径与不透明模型 ID", () =>
+    withAiTestStore(async store => {
+        const requested: string[] = [];
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: Date.now, fetchFn: async url => {
+            requested.push(String(url));
+            return Response.json({ models: [{ name: "models/foo", supportedGenerationMethods: ["generateContent"] }] });
+        } });
+        const root = "https://gateway.example/tenant/models";
+        const connection = { name: "Proxy", protocol: "gemini" as const, baseUrl: root + "/models", apiKey: "fixture" };
+        const preview = await providers.previewProvider(user, connection);
+        const provider = await providers.createProvider(user, { ...connection, previewId: preview.previewId });
+        expect(provider.baseUrl).toBe(root);
+        await providers.refreshProviderModels(user, provider.id);
+        await providers.updateProvider(user, provider.id, { baseUrl: root, apiKey: "rotated-fixture" });
+        expect(requested).toEqual(Array(3).fill(connection.baseUrl));
+        const add = (id: string) => providers.addManualModels(user, provider.id, { manualModels: [{ id, chat: true }] });
+        await expect(add("models/models/foo")).rejects.toMatchObject({ statusCode: 400 });
+        await add("tenant/a:1");
+        await expect(add("models/tenant/a:1")).rejects.toMatchObject({ statusCode: 409 });
+        const { model } = await providers.resolveTargetModel(user, provider.id, "tenant/a:1");
+        expect(nativeRequest("gemini", provider.baseUrl, "fixture", {
+            model: model.modelId, messages: [{ role: "user", content: "x" }],
+        }, false).url).toBe(connection.baseUrl + "/tenant%2Fa%3A1:streamGenerateContent?alt=sse");
+    }));
+it("粘贴目录地址后发现与原生派发使用同一根路径，Gemini 手动 ID、冲突和默认都按规范值处理", () =>
+    withAiTestStore(async store => {
+        const requested: string[] = [];
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: Date.now, fetchFn: async url => {
+            requested.push(String(url));
+            return Response.json({ models: String(url).endsWith("/tags")
+                ? [{ name: "model", capabilities: ["completion"] }]
+                : [{ name: "models/foo", supportedGenerationMethods: ["generateContent"] }] });
+        } });
+        const google = "https://generativelanguage.googleapis.com/v1beta";
+        const connection = { name: "Native", baseUrl: "https://GENERATIVELANGUAGE.GOOGLEAPIS.COM:443/v1beta/models/", apiKey: "fixture" };
+        const preview = await providers.previewProvider(user, connection);
+        const provider = await providers.createProvider(user, { ...connection, previewId: preview.previewId });
+        expect(provider).toMatchObject({ protocol: "gemini", baseUrl: google });
+        const messages = [{ role: "user" as const, content: "x" }];
+        expect(nativeRequest("gemini", provider.baseUrl, "fixture", { model: "foo", messages }, false).url)
+            .toBe(google + "/models/foo:streamGenerateContent?alt=sse");
+        const add = (...ids: string[]) => providers.addManualModels(user, provider.id, {
+            manualModels: ids.map(id => ({ id, chat: true })),
+        });
+        await expect(add("models/foo")).rejects.toMatchObject({ statusCode: 409 });
+        await expect(add("models/")).rejects.toMatchObject({ statusCode: 400 });
+        await expect(add("models/new", "new")).rejects.toMatchObject({ statusCode: 400 });
+        await providers.createProvider(user, { ...connection, name: "Manual", requestKey: "manual-art",
+            generationDefault: "models/art", manualModels: [{ id: "models/art", imageGeneration: true }] });
+        expect((await providers.resolvePurposeModel(user, "imageGeneration")).model.modelId).toBe("art");
+        const local = "http://localhost:11434/tenant/api";
+        const ollama = await providers.createProvider(user, { name: "Local", baseUrl: local + "/tags",
+            protocol: "ollama", authMode: "none", apiKey: "" });
+        expect(nativeRequest("ollama", ollama.baseUrl, "", { model: "model", messages }, false).url).toBe(local + "/chat");
+        expect(requested).toEqual([google + "/models", local + "/tags"]);
+    }));
+
+it("重新识别的倍率价格按新旧目录各自计算，自动基价消失不再沿用旧价", () =>
+    withAiTestStore(async store => {
+        let rate: string | undefined = "1";
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: Date.now, fetchFn: async () =>
+            Response.json({ data: [{ id: "model", pricing: rate ? { prompt: rate, completion: "1" } : undefined }] }) });
+        const provider = await providers.createProvider(user, { name: "Router", baseUrl: "https://openrouter.ai/api/v1", apiKey: "fixture" });
+        const [model] = await providers.listModels(user);
+        const owner = { id: user, role: "user" };
+        await store.nativeTransaction(db => {
+            const now = Date.now();
+            const { revision } = managePrice(db, owner, model.id, now);
+            managePrice(db, owner, model.id, now, { revision, manual: { kind: "multiplier", base: "automatic", multiplier: "3" } });
+        });
+        rate = "2";
+        const [review] = (await providers.previewExisting(user, provider.id)).models;
+        expect(review.previous?.price).toMatch(/输入 1.*基价 × 3/);
+        expect(review.price).toMatch(/输入 2.*基价 × 3/);
+        rate = undefined;
+        expect((await providers.previewExisting(user, provider.id)).models[0].price).toContain("价格未提供");
+    }));
+
 it("automatic chat skips non-streaming models without redirecting explicit targets", () =>
     withAiTestStore(async (store) => {
         const { providers, provider } = await setup(store, createOpenAIMockFetch({
-            models: [{ id: "offline", supports_streaming: false }, "online"],
+            models: [{ id: "offline", supports_streaming: false }, { id: "online", supports_text: true }],
         }));
         const rows = await providers.listModels(user);
         const offline = rows.find((m) => m.modelId === "offline")!;
@@ -632,7 +875,7 @@ it("automatic chat skips non-streaming models without redirecting explicit targe
 it("automatic chat skips a failed default without redirecting explicit requests", () =>
     withAiTestStore(async (store) => {
         const { providers, tasks, provider } = await setup(store, createOpenAIMockFetch({
-            models: ["bad", "good"],
+            models: [{ id: "bad", supports_text: true, supports_vision: true }, { id: "good", supports_text: true }],
             onChat: async () => sseResponse([sseContent(" "), SSE_DONE]),
         }));
         const models = await providers.listModels(user);
@@ -643,6 +886,8 @@ it("automatic chat skips a failed default without redirecting explicit requests"
         });
         expect((await tasks.wait(user, task.taskId)).status).toBe("failed");
         expect((await providers.resolveTargetModel(user)).model.modelId).toBe("good");
+        await expect(providers.resolveProbe(user, "vision", bad.id, bad.configurationId!)).rejects.toMatchObject({ statusCode: 400 });
+        expect((await providers.resolveProbe(user, "chat", bad.id, bad.configurationId!)).model.id).toBe(bad.id);
         await expect(providers.resolveTargetModel(user, provider.id, bad.modelId))
             .rejects.toThrow("未返回内容");
     }));
@@ -657,7 +902,10 @@ it("auto discovery keeps consulting the extension after a discriminator disappea
                     extensions++;
                     return Response.json({ models: [{ id: "extended" }] });
                 }
-                return Response.json({ data: [{ id: "standard", provider: first ? "cliproxyapi" : undefined }] });
+                return Response.json({ data: [
+                    { id: "standard", provider: first ? "cliproxyapi" : undefined },
+                    { id: "extended", supports_text: true },
+                ] });
             },
         }));
         const ext = (await providers.listModels(user)).find((m) => m.modelId === "extended")!;
@@ -669,8 +917,8 @@ it("auto discovery keeps consulting the extension after a discriminator disappea
         expect((await providers.listModels(user)).find((m) => m.id === ext.id)).toMatchObject({
             enabled: true, visibleToUsers: true, isDefault: true,
         });
-        await providers.updateProvider(user, provider.id, { baseUrl: "https://example.com/v2" });
-        expect(extensions).toBe(3);
+        await providers.updateProvider(user, provider.id, { baseUrl: "https://example.com/v2", apiKey: "replacement-key" });
+        expect(extensions).toBe(2);
         expect(refreshed.find((m) => m.id === ext.id)).toMatchObject({
             enabled: true, visibleToUsers: true, isDefault: true,
         });
@@ -695,10 +943,12 @@ it("failed extension refresh preserves model preferences until withdrawal is con
     withAiTestStore(async (store) => {
         let mode = "full";
         const { providers, provider } = await setup(store, createOpenAIMockFetch({
-            models: ["standard"],
             onRequest(url) {
-                if (!url.endsWith("/user/models")) return null;
-                if (mode === "down") return new Response(null, { status: 503 });
+                if (!url.endsWith("/user/models")) return Response.json({ data: [
+                    { id: "standard", ...(mode === "denied" && { supports_image_generation: false }) },
+                    ...(mode === "withdrawn" ? [] : [{ id: "extended", supports_text: true }]),
+                ] });
+                if (mode === "down" || mode === "denied") return new Response(null, { status: 503 });
                 if (mode === "invalid") return Response.json({ models: [{ id: "standard" }, { name: "extended" }] });
                 if (mode === "partial") return Response.json({ has_more: true, data: [{ id: "standard" }] });
                 return Response.json({ models: mode === "full"
@@ -714,8 +964,13 @@ it("failed extension refresh preserves model preferences until withdrawal is con
             expect(refreshed.find((m) => m.id === ext.id)).toMatchObject({
                 enabled: true, visibleToUsers: true, isDefault: true,
             });
-            expect(refreshed.find((m) => m.modelId === "standard")?.supportsImageGeneration).toBe(true);
+            expect(refreshed.find((m) => m.modelId === "standard")).toMatchObject({
+                supportsImageGeneration: true, supportsText: false,
+            });
         }
+        mode = "denied";
+        const denied = await providers.refreshProviderModels(user, provider.id);
+        expect(denied.find((m) => m.modelId === "standard")?.supportsImageGeneration).toBe(false);
         mode = "withdrawn";
         const refreshed = await providers.refreshProviderModels(user, provider.id);
         expect(refreshed.find((m) => m.id === ext.id)).toMatchObject({
@@ -859,7 +1114,7 @@ it("blocks capability edits and recovery at read stage but permits hiding a mode
         const [model] = await providers.listModels(user);
         vi.stubEnv("AI_ROLLOUT", "*=read");
         try {
-            for (const update of [{ supportsVision: true }, { resetCapabilities: true }, { reasoningOverride: null }])
+            for (const update of [{ supportsVision: true }, { resetCapabilities: true }, { reasoningOverride: null }, { isDefault: true }])
                 await expect(providers.updateModel(user, model.id, update)).rejects.toMatchObject({ statusCode: 403 });
             expect((await providers.updateModel(user, model.id, { enabled: false })).enabled).toBe(false);
         } finally {
@@ -898,4 +1153,195 @@ it("legacy overrides without a declaration snapshot are reset from the original 
             supportsTools: true,
             supportsVision: true,
         });
+    }));
+
+it("拒绝过期预览、撤权后的确认和另一端已替换的用途默认，不改已有模型", () =>
+    withAiTestStore(async (store) => {
+        let time = 1000;
+        const { providers } = await setup(store, createOpenAIMockFetch({
+            models: [{ id: "draw", supports_image_generation: true }],
+        }), () => time);
+        const [model] = await providers.listModels(user);
+        const input = { name: "Another", baseUrl: "https://another.test/v1", apiKey: "fixture-only" };
+        const { previewId } = await providers.previewProvider(user, input);
+        const commit = () => providers.createProvider(user, { ...input, previewId, generationDefault: "draw" });
+        try {
+            vi.stubEnv("AI_ROLLOUT", "models=read");
+            await expect(commit()).rejects.toMatchObject({ statusCode: 403 });
+        } finally {
+            vi.unstubAllEnvs();
+        }
+        await providers.setPurposeDefault(user, "imageGeneration", model.id);
+        await expect(commit()).rejects.toMatchObject({ statusCode: 409 });
+        expect((await providers.resolvePurposeModel(user, "imageGeneration")).model.id).toBe(model.id);
+        time += 5 * 60_000;
+        await expect(commit()).rejects.toMatchObject({ statusCode: 404 });
+        expect(await providers.listProviders(user)).toHaveLength(1);
+    }));
+
+it("仅补空缺：主目录、扩展和手动否定、非流式及明确缺少 Responses 的代理不能被同名建议覆盖", () =>
+    withAiTestStore(async store => {
+        const models = [
+            { id: "gpt-6.3-astra", supports_vision: false, reasoning: false, endpoints: ["v1/chat/completions"] },
+            { id: "gpt-6.2-sol", supports_function_calling: true, reasoning: true, supports_native_web_search: false },
+            { id: "gpt-6.1-terra", supports_streaming: false },
+            { id: "gpt-6-luna", supports_text: false },
+            { id: "other", supports_vision: true, web_search: true, endpoints: ["/v1/chat/completions", "/v1/responses"] },
+        ];
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: Date.now, fetchFn: async url =>
+            String(url).endsWith("/user/models") ? Response.json({ models: [
+                { id: "gpt-6.3-astra", supports_vision: true, supports_tools: false, reasoning: true, web_search: true },
+            ] }) : Response.json({ data: models }),
+        });
+        const base = { name: "Proxy", baseUrl: "https://example.test/v1", apiKey: "test-key", discoveryMode: "cliproxyapi" as const };
+        const preview = await providers.previewProvider(user, base);
+        expect(preview.models.map(m => m.chatSuggestion)).toEqual([
+            undefined, { vision: true }, undefined, undefined, { nativeWebSearch: { mode: "openai_responses" } },
+        ]);
+        expect(preview.models[0].fields).toMatchObject({ nativeWebSearch: { value: false, source: "provider" }, tools: { value: false, source: "home" } });
+        const provider = await providers.createProvider(user, { ...base, previewId: preview.previewId, changes: [{ id: "gpt-6.2-sol", acceptChatSuggestions: true }] });
+        const [, sol] = await providers.listModels(user, provider.id);
+        expect(sol).toMatchObject({ supportsVision: true, supportsTools: true, supportsReasoning: true, reasoningEfforts: [], nativeWebSearchMode: "disabled" });
+        expect(sol.chatSuggestion).toBeUndefined();
+        const google = new AiProviderService({ store, encryptionKey: TEST_KEY, now: Date.now, fetchFn: async () => Response.json({ models: [
+            { name: "models/gemini-3-pro", supportedGenerationMethods: ["generateContent"] },
+            { name: "models/gemini-3-flash", supportedGenerationMethods: ["generateContent"], supports_web_search: false },
+        ] }) });
+        const gemini = await google.previewProvider(user, { name: "Native", baseUrl: "https://generativelanguage.googleapis.com/v1beta", apiKey: "test-key" });
+        expect(gemini.models.map(m => m.chatSuggestion)).toEqual([{ nativeWebSearch: { mode: "gemini_native" } }, undefined]);
+    }));
+
+it("官方图片预设和代理建议分别落库，普通未知模型不抢默认，刷新无变化保留模型版本", () =>
+    withAiTestStore(async (store) => {
+        let time = 1000;
+        const { providers, provider } = await setup(store, createOpenAIMockFetch({
+            models: [{ id: "gpt-image-2" }, { id: "gpt-image-2.6-flare" }, { id: "unclassified" }, { id: "gpt-6.3-astra" }],
+        }), () => time);
+        const original = await providers.listModels(user);
+        expect(original[0].suggestedImageGeneration).toBe(true);
+        expect(original.map((row) => [row.supportsText, row.isDefault, row.supportsImageGeneration])).toEqual([
+            [false, false, false], [false, false, false], [true, false, false], [true, false, false],
+        ]);
+        time++;
+        const unchanged = await providers.refreshProviderModels(user, provider.id);
+        expect(unchanged.map((m) => m.updatedAt)).toEqual(original.map((m) => m.updatedAt));
+        const input = { name: "Official", baseUrl: "https://api.openai.com/v1", apiKey: "fixture-only" };
+        const preview = await providers.previewProvider(user, input);
+        expect(preview.models[0]).toMatchObject({ source: "preset", chat: false, imageGeneration: true, imageEditing: true });
+        const official = await providers.createProvider(user, { ...input, previewId: preview.previewId });
+        const [image, alias, unknown, chat] = await providers.listModels(user, official.id);
+        expect(image).toMatchObject({ supportsImageGeneration: true, supportsImageEditing: true, isDefault: false });
+        expect(alias).toMatchObject({ supportsImageGeneration: false, supportsText: false });
+        expect(unknown.isDefault).toBe(false);
+        expect(chat).toMatchObject({ isDefault: true, supportsTools: true, supportsVision: true, reasoningCapabilitySource: "preset" });
+        await providers.updateModel(user, image.id, { supportsImageEditing: false });
+        expect((await providers.refreshProviderModels(user, official.id))[0].supportsImageEditing).toBe(false);
+        expect((await providers.updateModel(user, image.id, { resetCapabilities: true })).supportsImageEditing).toBe(true);
+    }));
+
+
+it("keeps false and unknown separate, resets only the selected override and never reroutes withdrawn defaults", () =>
+    withAiTestStore(async store => {
+        let now = 100;
+        const target = { id: "tenant/image:1", supports_image_generation: true, supports_image_editing: false };
+        let include = true;
+        const { providers, provider } = await setup(store, createOpenAIMockFetch({
+            onRequest: () => Response.json({ data: [
+                ...(include ? [target] : []), { id: "other", supports_image_generation: true },
+            ] }),
+        }), () => now);
+        const [model] = await providers.listModels(user);
+        expect(model.fields?.imageEditing).toMatchObject({ value: false, source: "provider", updatedAt: now });
+        expect(model.fields?.tools).toMatchObject({ value: null, source: "unknown" });
+        await providers.setPurposeDefault(user, "imageGeneration", model.id);
+        now++;
+        const edited = await providers.updateModel(user, model.id, { alias: "Alias", supportsImageEditing: true, supportsTools: true });
+        expect(edited.fields?.imageEditing).toMatchObject({ value: true, source: "manual", updatedAt: now,
+            automatic: { value: false, source: "provider" } });
+        now++;
+        const reset = await providers.updateModel(user, model.id, { reset: "imageEditing" });
+        expect(reset).toMatchObject({ supportsImageGeneration: true, supportsImageEditing: false, supportsTools: true,
+            displayName: "Alias", fields: { imageEditing: model.fields!.imageEditing, tools: edited.fields!.tools } });
+        include = false;
+        const review = await providers.previewExisting(user, provider.id);
+        expect(review.models.find(row => row.id === target.id)).toMatchObject({ missing: true, defaults: ["imageGeneration"] });
+        await providers.applyExisting(user, provider.id, { previewId: review.previewId, selected: [target.id] });
+        await expect(providers.resolvePurposeModel(user, "imageGeneration")).rejects.toMatchObject({ statusCode: 404 });
+        await expect(providers.updateModel(user, model.id, { enabled: true })).rejects.toMatchObject({ statusCode: 400 });
+        const manual = await providers.updateModel(user, model.id, { convertToManual: true });
+        expect(manual).toMatchObject({ manual: true, enabled: true, visibleToUsers: true, missing: false, displayName: "Alias" });
+        await providers.refreshProviderModels(user, provider.id);
+        expect((await providers.resolvePurposeModel(user, "imageGeneration")).model.modelId).toBe(target.id);
+    }));
+
+it("skips unknown automatic targets without preventing an explicit basic chat choice", () =>
+    withAiTestStore(async store => {
+        const { providers, provider } = await setup(store, createOpenAIMockFetch({ models: [{ id: "opaque" }] }));
+        await expect(providers.resolveTargetModel(user)).rejects.toMatchObject({ statusCode: 400 });
+        expect((await providers.resolveTargetModel(user, provider.id, "opaque")).model.modelId).toBe("opaque");
+    }));
+
+it("persists native endpoints across refresh, binds preview auth and refuses implicit credential forwarding", () =>
+    withAiTestStore(async store => {
+        const requests: string[] = [];
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: () => 123,
+            fetchFn: createOpenAIMockFetch({ onRequest(url, init) {
+                requests.push(url);
+                const headers = new Headers(init?.headers);
+                expect(headers.get("x-goog-api-key")).toBe("fixture-key");
+                expect(headers.has("authorization")).toBe(false);
+                return Response.json({ models: [{ name: "models/art", supportedGenerationMethods: ["generateContent"],
+                    supports_image_generation: true, inputTokenLimit: 800, outputTokenLimit: 50 }] });
+            } }),
+        });
+        const input = { name: "Native", baseUrl: "https://gateway.example/tenant/v1", apiKey: "fixture-key", protocol: "gemini" as const };
+        const preview = await providers.previewProvider(user, input);
+        expect(preview.models[0]).toMatchObject({ id: "art", imageProtocol: "gemini", contextWindow: 800, outputLimit: 50 });
+        await expect(providers.createProvider(user, { ...input, previewId: preview.previewId, protocol: "openai-compatible" }))
+            .rejects.toMatchObject({ statusCode: 409 });
+        const provider = await providers.createProvider(user, { ...input, previewId: preview.previewId });
+        await expect(providers.updateProvider(user, provider.id, { protocol: "anthropic" })).rejects.toMatchObject({ statusCode: 400 });
+        const [refreshed] = await providers.refreshProviderModels(user, provider.id);
+        expect(refreshed).toMatchObject({ protocol: "gemini", imageProtocol: "gemini", supportsImageEditing: false });
+        expect(requests).toEqual([input.baseUrl + "/models", input.baseUrl + "/models"]);
+    }));
+
+it("does not carry Home detection from withdrawn and manual models to a different tenant", () =>
+    withAiTestStore(async store => {
+        const requests: string[] = [];
+        const { providers, provider } = await setup(store, createOpenAIMockFetch({
+            onRequest(url) {
+                requests.push(url);
+                if (url.endsWith("/user/models")) return Response.json({ models: [{ id: "first" }] });
+                return Response.json({ data: url.includes("/tenant/") ? [{ id: "new" }]
+                    : [{ id: "first", provider: "cliproxyapi" }, { id: "second" }] });
+            },
+        }));
+        const [first] = await providers.listModels(user);
+        await providers.updateModel(user, first.id, { convertToManual: true });
+        const baseUrl = "https://example.com/tenant/v1";
+        await providers.updateProvider(user, provider.id, { baseUrl, apiKey: "replacement-test-only-key" });
+        await providers.refreshProviderModels(user, provider.id);
+        await expect(providers.updateProvider(user, provider.id, {
+            expectedUpdatedAt: provider.updatedAt, apiKey: "stale-test-only-key",
+        })).rejects.toMatchObject({ statusCode: 409 });
+        expect(requests.filter(url => url.includes("/tenant/"))).toEqual([baseUrl + "/models", baseUrl + "/models"]);
+    }));
+
+it("never picks an image model from a provider alone; partial primary catalogs lock existing rows", () =>
+    withAiTestStore(async store => {
+        let partial = false;
+        const { providers, provider } = await setup(store, createOpenAIMockFetch({
+            onRequest: () => Response.json({ data: [
+                { id: "paint", supports_image_generation: true }, { id: partial ? "new" : "old" },
+            ], partial }),
+        }));
+        await expect(providers.resolvePurposeModel(user, "imageGeneration", { providerId: provider.id }))
+            .rejects.toMatchObject({ statusCode: 400 });
+        partial = true;
+        const preview = await providers.previewExisting(user, provider.id);
+        expect(preview.models.filter(row => row.locked).map(row => row.id).sort()).toEqual(["old", "paint"]);
+        await expect(providers.applyExisting(user, provider.id, {
+            previewId: preview.previewId, selected: ["paint"], changes: [{ id: "paint", chat: true }],
+        })).rejects.toMatchObject({ statusCode: 400 });
     }));

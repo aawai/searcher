@@ -505,7 +505,7 @@ function Layout() {
         wasOnline.current = online;
     }, [online, connectionError, retryConnection]);
     // Reloads only on auth/account changes or explicit AI settings mutations.
-    const { models: aiModels, loaded: aiModelsLoaded } = useAiModelsState(
+    const { models: aiModels, loaded: aiModelsLoaded, workspaceAvailable } = useAiModelsState(
         Boolean(user),
         user?.id ?? "",
     );
@@ -689,7 +689,7 @@ function Layout() {
                     <nav className="top-actions" aria-label="账户与设置">
                         {!desktopTopbar &&
                             !isAuthPage &&
-                            aiModels.length > 0 && (
+                            workspaceAvailable && (
                                 <AiTopbarLink pathname={location.pathname} />
                             )}
                         <ThemeToggle
@@ -865,7 +865,7 @@ function Layout() {
                         <Outlet context={outletContext} />
                     </Suspense>
                 </RouteErrorBoundary>
-                <WorkspaceDock aiAvailable={aiModels.length > 0} />
+                <WorkspaceDock aiAvailable={workspaceAvailable} />
                 <CommandPaletteHost aiModels={aiModels} />
             </div>
         </DesktopCoordinator>

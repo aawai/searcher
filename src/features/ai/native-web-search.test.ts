@@ -24,6 +24,84 @@ function sseResponse(events: string[]): Response {
     );
 }
 
+test("Responses preserves multiline events, proxy prefix and final usage without waiting for EOF", async () => {
+    let cancelled = false;
+    const urls: string[] = [];
+    const events = await Array.fromAsync(streamOpenAIResponses(
+        "https://proxy.example/tenant/v1", "key", { model: "model", messages: [] },
+        async (url) => {
+            urls.push(String(url));
+            return new Response(new ReadableStream({
+                start(c) { c.enqueue(new TextEncoder().encode(
+                    'event: response.output_text.delta\ndata: {\ndata: "delta":"result"}\n\n' +
+                    'data: {"type":"response.completed","response":{"id":"r1","usage":{"output_tokens":4}}}\n\n',
+                )); },
+                cancel() { cancelled = true; },
+            }));
+        },
+    ));
+    expect(urls).toEqual(["https://proxy.example/tenant/v1/responses"]);
+    expect(events).toMatchObject([{ type: "token", token: "result" }, { type: "done", upstreamId: "r1", outputTokens: 4 }]);
+    expect(cancelled).toBe(true);
+});
+
+test("aborting a stalled Responses stream cancels the reader and retains the accepted ID", async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const stream = streamOpenAIResponses("https://proxy.example/v1", "key", { model: "model", messages: [] },
+        async () => new Response(new ReadableStream({
+            start(c) { c.enqueue(new TextEncoder().encode(
+                'data: {"type":"response.created","response":{"id":"r1"}}\n\n' +
+                'data: {"type":"response.output_text.delta","delta":"partial"}\n\n',
+            )); },
+            cancel() { cancelled = true; },
+        })), controller.signal);
+    expect((await stream.next()).value).toMatchObject({ type: "token", token: "partial" });
+    const next = stream.next();
+    controller.abort();
+    expect((await next).value).toMatchObject({ type: "error", upstreamId: "r1", error: "请求已中断" });
+    expect(cancelled).toBe(true);
+});
+
+test("Responses and Gemini gateway receipts never become completed answers", async () => {
+    for (const stream of [streamOpenAIResponses, streamGeminiSearch]) {
+        const events = await Array.fromAsync(stream(
+            "https://proxy.example/v1", "key", { model: "model", messages: [] },
+            async () => Response.json({ data: { job_id: "pending" } }, { status: 202 }),
+        ));
+        expect(events).toMatchObject([{ type: "error", httpStatus: 202, upstreamId: "pending" }]);
+    }
+});
+
+test("chat settles a failed Responses turn without accepting a later success frame", () =>
+    withAiTestStore(async (store) => {
+        const service = new AiService({
+            store, encryptionKey: TEST_KEY,
+            fetchFn: async () => sseResponse([
+                'data: {"type":"response.failed","response":{"id":"r1","usage":{"input_tokens":18,"output_tokens":7}}}',
+                'data: {"type":"response.completed","response":{"id":"r1"}}',
+            ]),
+        });
+        const user = ADMIN_USER.id;
+        const provider = await service.createProvider(user, {
+            name: "Responses", requestKey: "add-responses", baseUrl: "https://proxy.example/v1", apiKey: "test-key",
+            manualModels: [{ id: "chosen", chat: true }],
+        });
+        const [model] = await service.listModels(user);
+        await service.updateModel(user, model.id, { nativeWebSearchMode: "openai_responses" });
+        const task = await service.tasks.submit(user, {
+            kind: "chat", requestKey: "responses-failed", confirmUnknownCost: true,
+            payload: { providerId: provider.id, modelId: model.modelId, message: "search", tools: { webSearch: true } },
+        });
+        expect(await service.tasks.wait(user, task.taskId)).toMatchObject({
+            status: "failed",
+            attempts: [{ status: "settled", inputTokens: 18, outputTokens: 7, upstreamId: "r1" }],
+        });
+        expect(await store.nativeTransaction((db) => db.prepare(
+            "SELECT purpose FROM ai_task_attempts WHERE task_id=?",
+        ).get(task.taskId)?.purpose)).toBe("chat");
+    }));
+
 test("Responses incomplete keeps usage without reporting success", async () => {
     const events = await Array.fromAsync(streamOpenAIResponses(
         "http://127.0.0.1:8317/v1", "cli-key",

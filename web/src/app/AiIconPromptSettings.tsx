@@ -47,7 +47,6 @@ import {
 interface IconDefaultsState {
     defaultStyle: string;
     defaultCount: 1 | 2 | 3;
-    defaultProtocol: "openai" | "gemini";
     referenceTemplate: string;
     textTemplate: string;
 }
@@ -55,7 +54,6 @@ interface IconDefaultsState {
 const INITIAL_DEFAULTS: IconDefaultsState = {
     defaultStyle: DEFAULT_ICON_STYLE_ID,
     defaultCount: 1,
-    defaultProtocol: "openai",
     referenceTemplate: DEFAULT_REFERENCE_ICON_PROMPT_TEMPLATE,
     textTemplate: DEFAULT_TEXT_ICON_PROMPT_TEMPLATE,
 };
@@ -170,7 +168,6 @@ export function AiIconPromptSettings({
                 resolveIconStyle(ig.defaultStyle, list)?.id ??
                 DEFAULT_ICON_STYLE_ID,
             defaultCount: ig.defaultCount ?? 1,
-            defaultProtocol: ig.defaultProtocol ?? "openai",
             referenceTemplate:
                 ig.referenceTemplate?.trim() ||
                 DEFAULT_REFERENCE_ICON_PROMPT_TEMPLATE,
@@ -183,7 +180,7 @@ export function AiIconPromptSettings({
         patch: {
             defaultStyle?: string;
             defaultCount?: 1 | 2 | 3;
-            defaultProtocol?: "openai" | "gemini";
+            defaultProtocol?: null;
             referenceTemplate?: string | null;
             textTemplate?: string | null;
             customStyles?: CustomIconStylePreset[] | null;
@@ -219,7 +216,7 @@ export function AiIconPromptSettings({
             {
                 defaultStyle: defaults.defaultStyle,
                 defaultCount: defaults.defaultCount,
-                defaultProtocol: defaults.defaultProtocol,
+                defaultProtocol: null,
                 referenceTemplate: normalizeTemplate(
                     defaults.referenceTemplate,
                     DEFAULT_REFERENCE_ICON_PROMPT_TEMPLATE,
@@ -408,33 +405,8 @@ export function AiIconPromptSettings({
                             </SettingsRow>
                             <SettingsRow
                                 title="图片协议"
-                                description="参考图重绘推荐 Gemini"
-                            >
-                                <RadioGroup
-                                    variant="segmented"
-                                    aria-label="默认图片协议"
-                                    value={defaults.defaultProtocol}
-                                    disabled={busy}
-                                    onValueChange={(next) => {
-                                        if (
-                                            next === "openai" ||
-                                            next === "gemini"
-                                        ) {
-                                            setDefaults((p) => ({
-                                                ...p,
-                                                defaultProtocol: next,
-                                            }));
-                                        }
-                                    }}
-                                >
-                                    <RadioGroupItem value="openai">
-                                        OpenAI Images
-                                    </RadioGroupItem>
-                                    <RadioGroupItem value="gemini">
-                                        Gemini 原生
-                                    </RadioGroupItem>
-                                </RadioGroup>
-                            </SettingsRow>
+                                description="跟随所选模型。保存后将清除旧图标协议偏好。"
+                            />
                             <PromptTemplateRow
                                 id="ai-icon-ref-template"
                                 title="参考图重绘模板"

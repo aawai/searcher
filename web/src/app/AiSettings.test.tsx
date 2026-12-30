@@ -1,4 +1,7 @@
+import { EscapeLayerProvider } from "../components/ui/escape-layer-stack.tsx";
 import { expect, test, vi } from "vitest";
+import { ConfirmedAccountProvider } from "./confirmed-account.tsx";
+import { aiStage } from "@shared/ai/rollout.ts";
 import { MemoryRouter } from "react-router-dom";
 import { withMounted } from "../testing/react.ts";
 import { jsonResponse, okEnvelopeResponse, requestPath, withMockFetch } from "../testing/helpers.ts";
@@ -14,7 +17,6 @@ vi.mock("./state.tsx", () => ({
     errorMessage: (error: Error) => error.message,
 }));
 vi.mock("../features/omnibox/useAiModels.ts", () => ({ notifyAiModelsChanged: changed }));
-vi.mock("../features/ask/ai-access.tsx", () => ({ useAiAccess: () => () => true }));
 vi.mock("../features/ask/BoundedUsageSettings.tsx", () => ({ BoundedUsageSettings: () => null }));
 vi.mock("../features/ai-settings/WebSearchSettingsSection.tsx", () => ({ WebSearchSettingsSection: () => null }));
 vi.mock("./AiIconPromptSettings.tsx", () => ({ AiIconPromptSettings: () => null }));
@@ -286,5 +288,145 @@ test("批量操作只刷新一次用途策略，不阻塞其他服务商的更�
         for (const id of writes) {
             expect(ctx.mustQuery('[aria-label="启用 ' + id + '"]').getAttribute("aria-checked")).toBe("false");
         }
+    }));
+});
+
+
+test("共享模型对成员开放能力记录，但不开放管理和验证", async () => {
+    await withMockFetch(async (url) => {
+        switch (requestPath(url)) {
+            case "/api/ai/rollout": return okEnvelopeResponse(aiStage("send"));
+            case "/api/ai/model-defaults": return okEnvelopeResponse({ models: [], defaults: {} });
+            case "/api/ai/providers": return okEnvelopeResponse([
+                { ...provider, scope: "system", ownerUserId: null, baseUrl: "https://provider.example" },
+            ]);
+            case "/api/ai/models": return okEnvelopeResponse([model("shared")]);
+            default: throw new Error(requestPath(url));
+        }
+    }, () => withMounted(async (ctx) => {
+        // UI primitives require the DOM installed by withMounted.
+        const { AiSettings } = await import("./AiSettings.tsx");
+        function Page() {
+            return <AiSettings host={usePagePresenter()} />;
+        }
+        await ctx.render(
+            <EscapeLayerProvider>
+                <ConfirmedAccountProvider owner="owner">
+                    <MemoryRouter><Page /></MemoryRouter>
+                </ConfirmedAccountProvider>
+            </EscapeLayerProvider>,
+        );
+        expect(ctx.host.querySelector('[aria-label="启用 shared"]')).toBeNull();
+        await ctx.actFlush(() => ctx.mustQuery('[aria-label="能力设置 shared"]').click());
+        const dialog = ctx.document.querySelector('[aria-label="模型能力设置"]');
+        expect(dialog?.textContent).toContain("共享模型仅管理员可配置和验证");
+        expect(dialog?.textContent).not.toMatch(/恢复自动|保存|逐项验证/);
+    }));
+});
+
+test("只统计可用于对话或图片的模型，未确认的代理型号有明确入口", async () => {
+    await withMockFetch(async (url) => {
+        switch (requestPath(url)) {
+            case "/api/ai/providers": return okEnvelopeResponse([provider]);
+            case "/api/ai/models": return okEnvelopeResponse([
+                { ...model("gpt-image-2"), supportsText: false, suggestedImageGeneration: true },
+                { ...model("paint"), supportsText: false, supportsImageGeneration: true },
+                { ...model("non-streaming"), supportsStreaming: false },
+            ]);
+            case "/api/ai/model-defaults": return okEnvelopeResponse({ models: [], defaults: {} });
+            default: throw new Error(requestPath(url));
+        }
+    }, () => withMounted(async (ctx) => {
+        const { AiSettings } = await import("./AiSettings.tsx");
+        function Page() { return <AiSettings host={usePagePresenter()} />; }
+        await ctx.render(<EscapeLayerProvider><MemoryRouter><Page /></MemoryRouter></EscapeLayerProvider>);
+        expect(ctx.host.textContent).toContain("1 / 3 可用");
+        expect(ctx.host.textContent).toContain("生成图片待确认");
+        await ctx.actFlush(() => ctx.mustQuery('[aria-label="能力设置 gpt-image-2"]').click());
+        const dialog = ctx.mustQuery('[aria-label="模型能力设置"]');
+        expect(dialog.textContent).toContain("服务商未声明生成能力");
+        expect(dialog.querySelector('[aria-label="生成图片"]')?.getAttribute("aria-checked")).toBe("false");
+    }));
+});
+
+test("编辑时后台刷新了服务商，保存仍校验打开时的连接版本", async () => {
+    authSession.isCurrent.mockReturnValue(true);
+    const pending = createDeferred<Response>();
+    const original = { ...provider, baseUrl: "https://example.test/v1", updatedAt: 10 };
+    let current = original;
+    const updates: unknown[] = [];
+    await withMockFetch(async (url, init) => {
+        switch (requestPath(url)) {
+            case "/api/ai/providers": return okEnvelopeResponse([current]);
+            case "/api/ai/models": return okEnvelopeResponse([model("A")]);
+            case "/api/ai/model-defaults": return okEnvelopeResponse({ models: [], defaults: {} });
+            case "/api/ai/models/A": return pending.promise;
+            case "/api/ai/providers/p":
+                updates.push(JSON.parse(String(init?.body)));
+                return jsonResponse({ status: false, message: "请刷新服务商" }, 409);
+            default: throw new Error(requestPath(url));
+        }
+    }, () => withMounted(async (ctx) => {
+        const { AiSettings } = await import("./AiSettings.tsx");
+        function Page() { return <AiSettings host={usePagePresenter()} />; }
+        await ctx.render(<MemoryRouter><EscapeLayerProvider><Page /></EscapeLayerProvider></MemoryRouter>);
+        await ctx.actFlush(() => ctx.mustQuery('[aria-label="启用 A"]').click());
+        await ctx.actFlush(() => ctx.mustQuery('#provider-menu-p').click());
+        const edit = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+            .find((item) => item.textContent?.trim() === "编辑")!;
+        await ctx.actFlush(() => edit.click());
+        current = { ...original, baseUrl: "https://example.test/other", updatedAt: 20 };
+        await ctx.actFlush(() => pending.resolve(okEnvelopeResponse(model("A", false))));
+        const save = Array.from(ctx.document.querySelectorAll("button")).find((item) => item.textContent === "保存")!;
+        await ctx.actFlush(() => save.click());
+        expect(updates).toMatchObject([{ expectedUpdatedAt: 10, baseUrl: original.baseUrl }]);
+        expect(ctx.document.body.textContent).toContain("请刷新服务商");
+    }));
+});
+
+test("手动添加已成功但列表读取失败，只重试读取", async () => {
+    authSession.isCurrent.mockReturnValue(true);
+    let writes = 0;
+    let offline = true;
+    await withMockFetch(async (url, init) => {
+        switch (requestPath(url)) {
+            case "/api/ai/providers":
+                if (init?.method === "POST") {
+                    writes++;
+                    return okEnvelopeResponse(provider);
+                }
+                if (writes && offline) throw new Error("列表不可用");
+                return okEnvelopeResponse(writes ? [provider] : []);
+            case "/api/ai/models": return okEnvelopeResponse([]);
+            case "/api/ai/model-defaults": return okEnvelopeResponse({ models: [], defaults: {} });
+            default: throw new Error(requestPath(url));
+        }
+    }, () => withMounted(async (ctx) => {
+        const { AiSettings } = await import("./AiSettings.tsx");
+        const { setInputValue } = await import("../features/ask/test-helpers.ts");
+        function Page() { return <AiSettings host={usePagePresenter()} />; }
+        await ctx.render(<MemoryRouter><EscapeLayerProvider><Page /></EscapeLayerProvider></MemoryRouter>);
+        const button = (name: string) => Array.from(ctx.document.querySelectorAll("button"))
+            .find((item) => item.textContent?.trim() === name)!;
+        const click = (name: string) => ctx.actFlush(() => button(name).click());
+        const fill = (id: string, value: string) => ctx.actFlush(() => {
+            setInputValue(ctx.mustQuery<HTMLInputElement | HTMLTextAreaElement>("#" + id), value, ctx.env.win);
+        });
+        await click("添加服务商");
+        await fill("ai-provider-name", "Provider");
+        await fill("ai-provider-base-url", "https://example.test/v1");
+        await fill("ai-api-key", "test-key");
+        await click("手动添加");
+        await fill("ai-manual-ids", "a");
+        await ctx.actFlush(() => ctx.mustQuery('[aria-label="a 对话"]').click());
+        await click("添加并应用");
+        expect(ctx.host.textContent).toContain("服务商已保存，列表刷新失败");
+        expect(button("添加服务商").disabled).toBe(true);
+        await click("重新刷新列表");
+        offline = false;
+        await click("重新刷新列表");
+        expect(ctx.host.textContent).toContain("Provider");
+        expect(button("添加服务商").disabled).toBe(false);
+        expect(writes).toBe(1);
     }));
 });

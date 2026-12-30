@@ -20,6 +20,7 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "../components/ui/tooltip.tsx";
+import { effectiveCapability } from "@shared/ai/capability.ts";
 import { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
 import type {
     AiConversationDto,
@@ -58,7 +59,6 @@ import { ConversationSidebar } from "../features/ask/ConversationSidebar.tsx";
 import { ConversationWorkspace } from "../features/ask/ConversationWorkspace.tsx";
 import type { ComposerDraftCommand } from "../features/ask/assistant-runtime.tsx";
 import type {
-    AiCapabilitiesDto,
     ConversationFullData,
     GenerationConfig,
     ToolsConfig,
@@ -67,10 +67,8 @@ import { useAskStream } from "../features/ask/useAskStream.ts";
 import { pickDefaultModelId } from "../features/ask/ask-ui-helpers.ts";
 import { TemporaryLeaseOwner } from "../features/ask/temporary-lease.ts";
 import { api, json } from "../lib/api.ts";
-import {
-    subscribeAiCapabilitiesChanged,
-    usableModels,
-} from "../features/omnibox/useAiModels.ts";
+import { usableModels } from "../features/omnibox/useAiModels.ts";
+import { useAskCapabilities } from "../features/ask/useAskCapabilities.ts";
 import { askConversationId, authPath, routes } from "./routes.ts";
 import { useAppOutletContext } from "./outlet-context.ts";
 import { errorMessage, useAppState } from "./state.tsx";
@@ -206,8 +204,11 @@ function AskWorkspaceContent({
     const initialSelectedModelId = initialModelsLoaded
         ? pickDefaultModelId(initialModels)
         : null;
-    const [fetchedModels, setFetchedModels] = useState<AiModelDto[]>([]);
-    const models = usesSharedModels ? sharedAiModels : fetchedModels;
+    const runtime = useAskCapabilities(accountId);
+    const capabilities = runtime.data;
+    const models = useMemo(() => capabilities?.models
+        ? usableModels(capabilities.models)
+        : sharedAiModels ?? [], [capabilities, sharedAiModels]);
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
     const [selectedModelId, setSelectedModelId] = useState<string | null>(
         initialSelectedModelId,
@@ -218,9 +219,7 @@ function AskWorkspaceContent({
     const [conversation, setConversation] =
         useState<ConversationFullData | null>(handedOver);
     const [baseLoaded, setBaseLoaded] = useState(false);
-    const modelsLoaded = usesSharedModels
-        ? (sharedAiModelsLoaded ?? true)
-        : baseLoaded;
+    const modelsLoaded = !!capabilities;
     const loaded = baseLoaded && modelsLoaded;
     const defaultsAppliedRef = useRef(false);
     const userEditedConfigRef = useRef(false);
@@ -233,9 +232,7 @@ function AskWorkspaceContent({
         openedRouteRef.current = null;
         setConversation(handedOver);
     }, [aiHandoff, handedOver, location.state]);
-    const [capabilities, setCapabilities] = useState<AiCapabilitiesDto | null>(
-        null,
-    );
+
 
     // Generation and streaming states
     const [generationConfig, setGenerationConfig] = useState<GenerationConfig>(
@@ -300,6 +297,9 @@ function AskWorkspaceContent({
 
     const selectedModel = models.find((m) => m.id === selectedModelId) ?? null;
     const can = useAiAccess();
+    const imageModels = !models.length && can("images", "send") ? capabilities?.models : undefined;
+    const imageEntry = imageModels?.some((model) => effectiveCapability(model, "imageGeneration"))
+        ? "generate" : imageModels?.some((model) => effectiveCapability(model, "imageEditing")) ? "edit" : undefined;
     const effectiveToolsConfig: ToolsConfig = {
         documents: Boolean(
             capabilities?.tools.documents !== false &&
@@ -382,7 +382,8 @@ function AskWorkspaceContent({
         models,
         model: selectedModel,
         modelPinned,
-        capabilities,
+        runtime,
+        clearReasoning: () => setGenerationConfig(({ reasoningEffort: _reasoningEffort, ...rest }) => rest),
         onDefault: (id) => {
             if (id) handleSelectModel(id, { automatic: true });
             else {
@@ -533,18 +534,12 @@ function AskWorkspaceContent({
 
         Promise.all([
             api<AiProviderDto[]>("/api/ai/providers"),
-            usesSharedModels
-                ? Promise.resolve<AiModelDto[] | null>(null)
-                : api<AiModelDto[]>("/api/ai/models"),
             loadHistory(),
-            api<AiCapabilitiesDto>("/api/ai/capabilities"),
             loadPreferences(),
         ])
-            .then(([p, m, , caps, preferences]) => {
+            .then(([p, , preferences]) => {
                 if (!alive) return;
                 setProviders(p);
-                if (m !== null) setFetchedModels(usableModels(m));
-                setCapabilities(caps);
                 const defaults = preferences?.aiGenerationDefaults ?? {};
                 setUserDefaults(defaults);
                 setToolsConfig({
@@ -561,24 +556,7 @@ function AskWorkspaceContent({
         return () => {
             alive = false;
         };
-    }, [accountId, usesSharedModels, loadPreferences, loadHistory]);
-
-    // Refresh runtime capabilities when admin updates web search settings
-    useEffect(() => {
-        if (!accountId) return;
-        let alive = true;
-        const unsubscribe = subscribeAiCapabilitiesChanged(() => {
-            void api<AiCapabilitiesDto>("/api/ai/capabilities")
-                .then((caps) => {
-                    if (alive) setCapabilities(caps);
-                })
-                .catch(() => {});
-        });
-        return () => {
-            alive = false;
-            unsubscribe();
-        };
-    }, [accountId]);
+    }, [accountId, loadPreferences, loadHistory]);
 
     // Revocation never implicitly authorizes a new recipient.
     useEffect(() => {
@@ -1162,6 +1140,7 @@ function AskWorkspaceContent({
                 <AnswerActions session={session}>
                     {modelsLoaded && models.length === 0 && !conversation ? (
                         <AskNoModelsWorkspace
+                            imageOnly={!!imageEntry}
                             isAdmin={user.role === "admin"}
                             desktopSidebarCollapsed={desktopSidebarCollapsed}
                             hideDesktopSidebarToggle={useLeadingToggle}
@@ -1172,8 +1151,8 @@ function AskWorkspaceContent({
                             windowToolbar={windowToolbar}
                             mergeIntoTitlebar={mergeIntoTitlebar}
                         >
-                            <div className="ask-composer-rail">
-                                <SessionImages session={session} />
+                            <div className={imageEntry ? "flex items-center justify-center gap-2" : "ask-composer-rail"}>
+                                <SessionImages session={session} entry={imageEntry} />
                             </div>
                         </AskNoModelsWorkspace>
                     ) : (
@@ -1190,6 +1169,11 @@ function AskWorkspaceContent({
                             navigation={<SessionNavigation session={session} />}
                             mentions={session.editor.mentions}
                             onMentionsChange={session.editor.changeMentions}
+                            imageOnlyActions={modelsLoaded && imageEntry ? (
+                                <div className="flex items-center justify-center gap-2 py-3">
+                                    <SessionImages session={session} entry={imageEntry} />
+                                </div>
+                            ) : undefined}
                             extras={<AskComposerTools session={session} />}
                             sendLabel={session.delivery.label}
                             sendDisabled={session.delivery.disabled}
@@ -1363,7 +1347,15 @@ function AskWorkspaceContent({
                 </AlertDialogContent>
             </AlertDialog>
             <StatusBanner
-                open={Boolean(modelNotice) && !error}
+                open={runtime.status === "failed"}
+                tone="error"
+                className="ask-page-banner flex items-center justify-between gap-2"
+            >
+                无法读取模型设置，发送已暂停。
+                <Button variant="ghost" size="sm" onClick={runtime.retry}>重试</Button>
+            </StatusBanner>
+            <StatusBanner
+                open={Boolean(modelNotice) && !error && runtime.status !== "failed"}
                 tone="info"
                 density="compact"
                 className="ask-page-banner flex items-center justify-between gap-2"
@@ -1381,7 +1373,7 @@ function AskWorkspaceContent({
                 </Button>
             </StatusBanner>
             <StatusBanner
-                open={Boolean(error)}
+                open={Boolean(error) && runtime.status !== "failed"}
                 tone="error"
                 className="ask-page-banner"
             >

@@ -14,7 +14,9 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { avatarDisplayUrl } from "@shared/avatar.ts";
 import type { AdminUserDto } from "@shared/contracts.ts";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
+import { DatabaseStore } from "../../db/database.ts";
 import { sessions, userAvatars, users } from "../../db/schema.ts";
+import { purgeAccountTasks } from "../ai/task-state.ts";
 import { AuditService } from "../audit/service.ts";
 import { SystemSettingsStore } from "../system/settings-store.ts";
 import { withAdmin } from "../auth/middleware.ts";
@@ -280,6 +282,7 @@ export function registerUserRoutes(
                 auth.invalidateUserSessionsCache(targetId);
                 if (data.disabled) {
                     deps.documentLockGrants?.revokeUser(targetId);
+                    await deps.ai?.tasks.revokeUser(targetId);
                 }
                 await audit.log({
                     actorUserId: currentUser.id,
@@ -380,6 +383,7 @@ export function registerUserRoutes(
 
                 auth.invalidateUserSessionsCache(targetId);
                 deps.documentLockGrants?.revokeUser(targetId);
+                await deps.ai?.tasks.revokeUser(targetId);
                 await audit.log({
                     actorUserId: c.get("user").id,
                     action: "admin.user.reset_password",
@@ -434,24 +438,28 @@ export function registerUserRoutes(
                 }
 
                 const currentTime = now();
-                await store.run(async (db) => {
-                    await db.transaction(async (tx) => {
-                        await tx
+                const purged = await store.run((db) =>
+                    db.transaction(async (tx) => {
+                        const [removed] = await tx
                             .update(users)
                             .set({
                                 softDeletedAt: currentTime,
                                 disabled: true,
                                 updatedAt: currentTime,
                             })
-                            .where(eq(users.id, targetId));
-                        await tx.delete(sessions).where(
-                            eq(sessions.userId, targetId),
-                        );
-                    });
-                });
+                            .where(and(eq(users.id, targetId), eq(users.role, targetUser.role), isNull(users.softDeletedAt)))
+                            .returning({ id: users.id })
+                            .all();
+                        if (!removed) return;
+                        await tx.delete(sessions).where(eq(sessions.userId, targetId));
+                        return purgeAccountTasks(DatabaseStore.activeConnection(db), targetId, currentTime);
+                    }),
+                );
+                if (!purged) return failResponse(c, 404, "用户不存在");
 
                 auth.invalidateUserSessionsCache(targetId);
                 deps.documentLockGrants?.revokeUser(targetId);
+                await deps.ai?.tasks.revokeUser(targetId, purged);
                 await audit.log({
                     actorUserId: currentUser.id,
                     action: "admin.user.delete",

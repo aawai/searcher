@@ -49,6 +49,7 @@ function submissionError(e: unknown) {
             404: "对话或模型已不可用。",
             409: "分支、授权或预算已变化，请核对后再发送。",
             423: "内容已锁定。",
+            428: e.message,
             429: "任务过多，请稍后再试。",
         };
         return new ApiError(
@@ -129,6 +130,10 @@ export function createChatObserver(callbacks: Callbacks) {
         }
         const meta = chatProgress(task)?.meta,
             lease = meta?.temporaryLease;
+        if (task.expiresAt !== undefined && task.expiresAt <= Date.now()) {
+            remove(id);
+            return;
+        }
         if (lease && lease.expiresAt <= Date.now()) {
             // Reauthorize once by ID, never spin on a stale authoritative response.
             remove(id, !refreshed);
@@ -143,16 +148,17 @@ export function createChatObserver(callbacks: Callbacks) {
             activeIds.delete(id);
         }
         tasks.set(id, task);
+        const expiresAt = Math.min(lease?.expiresAt ?? Infinity, task.expiresAt ?? Infinity);
+        if (expiresAt !== Infinity && (!expirations.has(id) || old?.expiresAt !== task.expiresAt)) {
+            clearTimeout(expirations.get(id));
+            // Only leases can be renewed. Do not retain old progress in a timer.
+            const recheck = expiresAt < (task.expiresAt ?? Infinity);
+            expirations.set(id, setTimeout(() => {
+                remove(id, recheck);
+                emit();
+            }, expiresAt - Date.now()));
+        }
         if (meta && lease && meta.conversationId === task.conversationId) {
-            if (!expirations.has(id)) {
-                expirations.set(
-                    id,
-                    setTimeout(() => {
-                        remove(id, true);
-                        emit();
-                    }, lease.expiresAt - Date.now()),
-                );
-            }
             const prior = leases.get(meta.conversationId);
             if (!prior || lease.expiresAt > prior.expiresAt) {
                 leases.set(meta.conversationId, lease);
@@ -180,7 +186,7 @@ export function createChatObserver(callbacks: Callbacks) {
         read.timer = setTimeout(async () => {
             read.timer = undefined;
             try {
-                const task = await api<TaskSnapshot>(route(id), { signal });
+                const task = await api<TaskSnapshot>(route(id), { signal, expectedUserId: callbacks.expectedUserId });
                 if (signal.aborted || pending.get(id) !== read) return;
                 pending.delete(id);
                 revoked.delete(id);
@@ -301,7 +307,7 @@ export function createChatObserver(callbacks: Callbacks) {
     }
     async function load(signal: AbortSignal) {
         try {
-            const list = await api<TaskSnapshot[]>(root, { signal });
+            const list = await api<TaskSnapshot[]>(root, { signal, expectedUserId: callbacks.expectedUserId });
             if (signal.aborted) return;
             listFailures = 0;
             listError = false;
@@ -375,20 +381,11 @@ export function createChatObserver(callbacks: Callbacks) {
             task = await api<TaskSnapshot>(root, init);
         } catch (e) {
             signal.throwIfAborted();
-            if (
-                observation.aborted ||
-                (e instanceof ApiError && e.code >= 400 && e.code < 500)
-            )
-                throw submissionError(e);
-            // Exactly one transport recovery, with the original serialized request and key.
-            try {
-                task = await api<TaskSnapshot>(root, init);
-            } catch (error) {
-                throw submissionError(error);
-            }
+            throw submissionError(e);
         }
         signal.throwIfAborted();
-        if (revoked.has(task.taskId)) throw new Error("任务已不可访问。");
+        if (revoked.has(task.taskId) || (task.expiresAt !== undefined && task.expiresAt <= Date.now()))
+            throw new Error("任务已不可访问。");
         if (observation.aborted) {
             activeIds.add(task.taskId);
             schedule(task.taskId, 0);
@@ -417,6 +414,7 @@ export function createChatObserver(callbacks: Callbacks) {
             const next = await api<TaskSnapshot>(route(id) + "/cancel", {
                 method: "POST",
                 signal,
+                expectedUserId: callbacks.expectedUserId,
             });
             if (observation.aborted) {
                 if (!signal.aborted) schedule(id, 0);

@@ -1,4 +1,4 @@
-import { test } from "vitest";
+import { test, vi, expect } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
 import {
     extractReadableTextFromHtml,
@@ -189,6 +189,30 @@ test("webpage-fetch: enforces 1 MiB response size limit and 6000 char text trunc
     assertEquals(truncatedPage.charCount, 8_500);
     assertEquals(truncatedPage.content.length, WEBPAGE_FETCH_MAX_CHARS);
     assertEquals(truncatedPage.truncated, true);
+});
+
+test("webpage-fetch: dispatch waits preserve only the remaining network time", async () => {
+    vi.useFakeTimers();
+    try {
+        const page = fetchWebpage("https://example.com/slow", {
+            allowDnsLookup: false,
+            timeoutMs: 1000,
+            async fetchFn(_input, { signal }, suspendTimer) {
+                await vi.advanceTimersByTimeAsync(600);
+                await suspendTimer(async () => {
+                    await vi.advanceTimersByTimeAsync(2000);
+                });
+                await vi.advanceTimersByTimeAsync(399);
+                expect(signal?.aborted).toBe(false);
+                await vi.advanceTimersByTimeAsync(1);
+                signal?.throwIfAborted();
+                return new Response("unexpected success");
+            },
+        });
+        await expect(page).rejects.toThrow("超时");
+    } finally {
+        vi.useRealTimers();
+    }
 });
 
 test("webpage-fetch: aborts on timeout and rejects binary content types", async () => {

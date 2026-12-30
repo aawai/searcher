@@ -40,9 +40,9 @@ export function resolveEffectiveCapabilityFromMetadata(
         const levels: ReasoningEffort[] = Array.isArray(override.levels)
             ? filterValidLevels(override.levels)
             : ["low", "medium", "high"];
-        const defaultLevel =
+        const defaultLevel = override.defaultLevel === null ? undefined :
             resolveValidDefault(override.defaultLevel, levels) ??
-                (levels.includes("medium") ? "medium" : levels[0]);
+            (levels.includes("medium") ? "medium" : levels[0]);
         return { status: "supported", levels, defaultLevel, source: "manual" };
     }
 
@@ -59,10 +59,11 @@ export function resolveEffectiveCapabilityFromMetadata(
             defaultLevel: isValidReasoningEffort(discovered.defaultLevel)
                 ? discovered.defaultLevel
                 : undefined,
-            source: "provider",
+            source: discovered.source === "preset" ? "preset" : "provider",
         };
     }
 
+    if (metadata.fields) return { status: "unknown", levels: [], source: "unknown" };
     const preset = BUILTIN_MODEL_PRESETS[modelId.toLowerCase()];
     if (preset) {
         return {

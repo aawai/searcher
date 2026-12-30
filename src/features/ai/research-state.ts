@@ -7,6 +7,7 @@ import type {
     ResearchScope,
 } from "@shared/ai/research.ts";
 import type { MessageContext } from "@shared/ai/context.ts";
+import { retentionMs } from "./task-state.ts";
 import { AiServiceError } from "./errors.ts";
 import {
     freezeSources,
@@ -93,12 +94,16 @@ export function scopeOf(
         throw new AiServiceError("空间已关闭工具，无法读取网页", 409);
     return freezeSources(db, userId, p.spaceId, p.sources);
 }
-export function readRecord(db: DatabaseSync, userId: string, taskId: string) {
+export function readRecord(db: DatabaseSync, userId: string, taskId: string, now = Date.now()) {
     const row = db
         .prepare(
-            "select state,revision,message_id from ai_research where task_id=? and user_id=?",
+            `select r.state,r.revision,r.message_id from ai_research r
+             join ai_tasks t on t.id=r.task_id and t.user_id=r.user_id and t.conversation_id=r.conversation_id
+             join ai_conversations c on c.id=r.conversation_id and c.user_id=r.user_id
+             where r.task_id=? and r.user_id=? and t.payload_json is not null
+             and (t.terminal_at is null or t.terminal_at>?) and c.history_enabled=1 and c.deleted_at is null`,
         )
-        .get(taskId, userId);
+        .get(taskId, userId, now - retentionMs);
     if (!row) throw new AiServiceError("研究不存在", 404);
     const state: ResearchState = JSON.parse(String(row.state));
     // Earlier reports used free-form gaps and did not verify individual claims.
@@ -276,7 +281,7 @@ export function saveReport(
     taskId: string,
     now: number,
 ) {
-    const { state: s, messageId } = readRecord(db, userId, taskId);
+    const { state: s, messageId } = readRecord(db, userId, taskId, now);
     const p = s.request;
     if (messageId) {
         scopeOf(db, userId, p, false);

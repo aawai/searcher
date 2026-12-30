@@ -1,4 +1,4 @@
-import { requireStage } from "./rollout.ts";
+import { requireSharedApproval, requireStage } from "./rollout.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type {
     AiTaskService,
@@ -16,6 +16,7 @@ import {
     type PreparedChat,
 } from "./chat-stream-orchestrator.ts";
 import type { ChatStreamRequest } from "./types.ts";
+
 import { checkTaskAnswer, createConversation } from "./chat-persistence.ts";
 import { checkChatReferences } from "./chat-plan.ts";
 import { assertVisible } from "./task-state.ts";
@@ -24,6 +25,35 @@ import { requireBranch } from "./branch.ts";
 import { parseChatRequest } from "./chat-request.ts";
 import { AiServiceError } from "./errors.ts";
 import { isTaskActive } from "@shared/ai/tasks.ts";
+
+function chatDisclosure(plan: PreparedChat) {
+    const { manifest, request, search } = plan;
+    const source = request.entry === "editor" ? "文档辅助：选区和必要上下文"
+        : request.entry === "inline" ? "首页回答：问题和所选上下文" : "对话：问题和必要的上下文";
+    const scopes = [source];
+    if (plan.spaceId) scopes.push("空间背景");
+    if (manifest.memories.length) scopes.push("记忆");
+    if (manifest.mode !== "strict") scopes.push("当前分支历史消息（如有）");
+    if (manifest.summary) scopes.push("阶段摘要");
+    if (manifest.historyIds.length) scopes.push("空间历史消息");
+    if (plan.crossProvider) scopes.push("跨服务商转发历史消息");
+    if (manifest.references.some((ref) => ref.origin !== "tool") || request.context?.background) scopes.push("所选引用");
+    if (manifest.retrieved.length || manifest.coverage.length) scopes.push("知识资料");
+    if (request.attachments?.some((a) => a.type === "text")) scopes.push("本次文本附件");
+    if (request.attachments?.some((a) => a.type === "image")) scopes.push("本次图片附件");
+    if (plan.historyTextAttachments) scopes.push(`历史文本附件 ${plan.historyTextAttachments} 份`);
+    if (plan.historyImages.size) scopes.push(`历史图片附件 ${plan.historyImages.size} 张`);
+    if (request.tools?.documents) scopes.push("文档检索");
+    if (request.tools?.apps) scopes.push("应用检索");
+    if (search.channel !== "none") scopes.push(search.channel === "external" ? "外部联网搜索" : "原生联网搜索");
+    if (plan.evidence.batches.length) scopes.push("分批全文分析");
+    return {
+        scope: scopes.join("、"),
+        spaceId: plan.spaceId,
+        estimatedInput: manifest.estimatedTokens,
+        eachTime: plan.crossProvider || plan.evidence.batches.length > 0 || search.channel === "external",
+    };
+}
 
 interface ChatTaskDeps {
     now: () => number;
@@ -130,6 +160,7 @@ export class ChatTaskExecutor implements TaskExecutor {
         const search = chatSearchRecipient(plan.search);
         return {
             recipients: search ? [search, publicWebRecipient] : undefined,
+            disclosure: chatDisclosure(plan),
             providerId: plan.target.provider.id,
             modelId: plan.target.model.modelId,
             conversationId: request.conversationId,
@@ -174,24 +205,18 @@ export class ChatTaskExecutor implements TaskExecutor {
         if (phase !== "result") {
             const { userId } = input;
             const { request, manifest } = plan;
-            if (
-                plan.spaceId ||
-                manifest.memories.length ||
-                manifest.historyIds.length
-            )
-                requireStage(userId, "spaces", "send");
-            if (request.tools?.images) requireStage(userId, "images", "send");
-            if (manifest.references.some((r) => r.type === "source"))
-                requireStage(userId, "knowledge", "send");
-            if (
-                request.sideThreadId ||
-                request.context?.background ||
-                manifest.summary ||
-                manifest.references.some(
+            const inSpace = plan.spaceId || manifest.memories.length || manifest.historyIds.length;
+            const hasSources = manifest.references.some((r) => r.type === "source");
+            const extendedChat = request.sideThreadId || request.context?.background ||
+                manifest.summary || manifest.references.some(
                     (r) => r.type === "message" || r.type === "conversation",
-                )
-            )
-                requireStage(userId, "chat", "send");
+                );
+            if (inSpace) requireStage(userId, "spaces", "send");
+            if (request.tools?.images) requireStage(userId, "images", "send");
+            if (hasSources) requireStage(userId, "knowledge", "send");
+            if (extendedChat) requireStage(userId, "chat", "send");
+            if (inSpace || hasSources || extendedChat || request.tools?.images || plan.evidence.batches.length)
+                requireSharedApproval(db, plan.target.provider.id);
         }
         plan.guard(db, phase === "submit" || phase === "claim");
         if (!plan.branch && phase !== "submit") {
@@ -392,11 +417,7 @@ export class ChatTaskExecutor implements TaskExecutor {
                 kind: "chat",
                 requestKey: request.requestKey ?? crypto.randomUUID(),
                 payload: request,
-                confirmUnknownCost:
-                    request.confirmUnknownCost ??
-                    (!request.requestKey &&
-                        !request.context &&
-                        !request.spaceId),
+                confirmUnknownCost: request.confirmUnknownCost,
             },
             (id) => {
                 attached = true;

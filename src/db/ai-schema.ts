@@ -20,6 +20,11 @@ export const aiProviders = sqliteTable(
         name: text("name").notNull(),
         baseUrl: text("base_url").notNull(),
         encryptedApiKey: text("encrypted_api_key").notNull(),
+        protocol: text("protocol", { enum: ["openai-compatible", "gemini", "anthropic", "ollama"] })
+            .notNull().default("openai-compatible"),
+        authMode: text("auth_mode", { enum: ["key", "none"] }).notNull().default("key"),
+        manualOnly: integer("manual_only", { mode: "boolean" }).notNull().default(false),
+        sharedUsagePending: integer("shared_usage_pending", { mode: "boolean" }).notNull().default(false),
         discoveryMode: text("discovery_mode", {
             enum: ["auto", "openai-compatible", "cliproxyapi"],
         })

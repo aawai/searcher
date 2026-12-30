@@ -29,7 +29,7 @@ test("a failed candidate download never uploads the HTTP error body", () =>
             return null;
         }
         const download = vi.spyOn(globalThis, "fetch")
-            .mockResolvedValueOnce(Response.json({ status: true, data: [] }))
+            .mockResolvedValueOnce(Response.json({ status: true, data: { models: [], defaults: {} } }))
             .mockResolvedValueOnce(Response.json({ status: true, data: [] }))
             .mockResolvedValueOnce(Response.json({ status: true, data: {} }))
             .mockResolvedValue(new Response("Not found", { status: 404 }));

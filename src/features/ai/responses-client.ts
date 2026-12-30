@@ -1,4 +1,6 @@
+import { _iterSSEMessages } from "openai/core/streaming";
 import { providerFetch } from "./provider-fetch.ts";
+import { acceptedResponseId } from "./accepted-response.ts";
 import {
     normalizeBaseUrl,
     type OpenAIChatCompletionRequest,
@@ -7,6 +9,7 @@ import {
 } from "./client.ts";
 import { redactSensitiveData } from "./provider-adapter.ts";
 import type { ToolDefinition } from "./tools.ts";
+import { openAIUsage, type StreamUsage } from "./client.ts";
 import type { SourceCitation } from "./types.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -181,28 +184,6 @@ function extractUrlCitationsFromRecord(
     }
 }
 
-function extractResponsesUsage(responseObj: unknown): {
-    inputTokens?: number;
-    outputTokens?: number;
-} {
-    if (!isRecord(responseObj) || !isRecord(responseObj.usage)) return {};
-    const u = responseObj.usage;
-    return {
-        inputTokens:
-            typeof u.input_tokens === "number"
-                ? u.input_tokens
-                : typeof u.prompt_tokens === "number"
-                  ? u.prompt_tokens
-                  : undefined,
-        outputTokens:
-            typeof u.output_tokens === "number"
-                ? u.output_tokens
-                : typeof u.completion_tokens === "number"
-                  ? u.completion_tokens
-                  : undefined,
-    };
-}
-
 /**
  * Stream OpenAI Responses API with built-in `web_search` tool (and optional local function tools).
  * Compatible with OpenAI Platform and CLIProxyAPI `/v1/responses` endpoints.
@@ -258,7 +239,9 @@ export async function* streamOpenAIResponses(
     }
 
     let streaming = false;
+    const usage: StreamUsage = {};
     try {
+        signal?.throwIfAborted();
         const headers: Record<string, string> = {
             Accept: "text/event-stream",
             "Content-Type": "application/json",
@@ -275,6 +258,11 @@ export async function* streamOpenAIResponses(
             signal,
         });
 
+        if (resp.status === 202) {
+            const upstreamId = await acceptedResponseId(resp);
+            yield { type: "error", httpStatus: 202, upstreamId, error: "服务商已受理，结果未知" };
+            return;
+        }
         if (!resp.ok) {
             const rawErr = await resp.text().catch(() => "");
             const sanitized = redactSensitiveData(rawErr, apiKey).slice(0, 200);
@@ -304,14 +292,8 @@ export async function* streamOpenAIResponses(
         }
 
         streaming = true;
-        const reader = resp.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let currentEvent = "";
         let completed = false;
         let finishReason: string | undefined;
-        let inputTokens: number | undefined;
-        let outputTokens: number | undefined;
         const seenCitationUrls = new Set<string>();
         const startedSearchCalls = new Set<string>();
         const endedSearchCalls = new Set<string>();
@@ -326,13 +308,9 @@ export async function* streamOpenAIResponses(
         ): StreamEvent[] => {
             const events: StreamEvent[] = [];
             if (!dataStr || dataStr === "[DONE]") return events;
-            let payload: unknown;
-            try {
-                payload = JSON.parse(dataStr);
-            } catch {
-                return events;
-            }
-            if (!isRecord(payload)) return events;
+            const payload: unknown = JSON.parse(dataStr);
+            if (!isRecord(payload)) throw new Error("响应格式错误");
+            if (payload.response) Object.assign(usage, openAIUsage(payload.response));
 
             const type =
                 typeof payload.type === "string" ? payload.type : eventName;
@@ -447,13 +425,7 @@ export async function* streamOpenAIResponses(
 
             if (type === "response.incomplete" || type === "response.completed") {
                 if (type === "response.incomplete") finishReason = "incomplete";
-                const usage = extractResponsesUsage(payload.response);
-                if (usage.inputTokens !== undefined) {
-                    inputTokens = usage.inputTokens;
-                }
-                if (usage.outputTokens !== undefined) {
-                    outputTokens = usage.outputTokens;
-                }
+                if (startedSearchCalls.size) usage.tools = startedSearchCalls.size;
                 if (type === "response.incomplete") return events;
                 completed = true;
                 const fresh: SourceCitation[] = [];
@@ -495,6 +467,9 @@ export async function* streamOpenAIResponses(
                     "原生联网回答生成失败";
                 events.push({
                     type: "error",
+                    ...(type === "response.failed"
+                        ? { ...usage, terminalFailure: true, tools: startedSearchCalls.size || usage.tools }
+                        : { upstreamId: usage.upstreamId }),
                     error: redactSensitiveData(errMsg, apiKey),
                 });
             }
@@ -502,52 +477,35 @@ export async function* streamOpenAIResponses(
             return events;
         };
 
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        if (signal?.aborted) abort();
+        else signal?.addEventListener("abort", abort, { once: true });
         try {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (signal?.aborted) {
-                    yield { type: "error", error: "请求已中断" };
-                    return;
+            for await (const message of _iterSSEMessages(resp, controller)) {
+                if (message.data === "[DONE]") break;
+                for (const evt of handleSsePayload(message.event ?? "", message.data)) {
+                    signal?.throwIfAborted();
+                    yield evt;
+                    if (evt.type === "error") return;
                 }
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split(/\r?\n/);
-                buffer = lines.pop() ?? "";
-
-                for (const line of lines) {
-                    if (line.startsWith("event:")) {
-                        currentEvent = line.slice(6).trim();
-                    } else if (line.startsWith("data:")) {
-                        const dataStr = line.slice(5).trim();
-                        const emitted = handleSsePayload(currentEvent, dataStr);
-                        for (const evt of emitted) {
-                            yield evt;
-                            if (evt.type === "error") return;
-                        }
-                    } else if (line.trim() === "") {
-                        currentEvent = "";
-                    }
-                }
+                if (completed || finishReason) break;
             }
         } finally {
-            reader.releaseLock();
+            signal?.removeEventListener("abort", abort);
         }
 
-        if (signal?.aborted) {
-            yield { type: "error", error: "请求已中断" };
-            return;
-        }
+        signal?.throwIfAborted();
 
         if (!completed && !finishReason) {
-            yield { type: "error", error: "服务商响应未完整结束" };
+            yield { type: "error", upstreamId: usage.upstreamId, error: "服务商响应未完整结束" };
             return;
         }
         if (!finishReason && functionCalls.size > 0) {
             yield {
                 type: "tool_calls",
                 toolCalls: Array.from(functionCalls.values()),
-                inputTokens,
-                outputTokens,
+                ...usage,
             };
             return;
         }
@@ -555,16 +513,16 @@ export async function* streamOpenAIResponses(
         yield {
             type: "done",
             ...(finishReason ? { finishReason } : {}),
-            ...(inputTokens !== undefined ? { inputTokens } : {}),
-            ...(outputTokens !== undefined ? { outputTokens } : {}),
+            ...usage,
         };
     } catch (err: unknown) {
         if (signal?.aborted) {
-            yield { type: "error", error: "请求已中断" };
+            yield { type: "error", upstreamId: usage.upstreamId, error: "请求已中断" };
             return;
         }
         yield {
             type: "error",
+            upstreamId: usage.upstreamId,
             error: streaming
                 ? "读取原生联网回答失败，已生成的内容会保留。"
                 : redactSensitiveData(
