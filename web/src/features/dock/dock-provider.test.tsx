@@ -209,7 +209,9 @@ for (const local of [true, false]) {
                     return null;
                 }
                 await ctx.render(<AppState><DockProvider><Probe /></DockProvider></AppState>);
-                const finishLogin = state.beginLogin();
+                const submitted = Promise.withResolvers<{ user: typeof user }>();
+                let login!: Promise<void>;
+                await ctx.actFlush(() => { login = state.login(() => submitted.promise); });
                 if (local) await ctx.actFlush(() => state.setDeviceLocalAppearanceOverride(true));
                 let writes!: Promise<void[]>;
                 await ctx.actFlush(() => {
@@ -217,8 +219,8 @@ for (const local of [true, false]) {
                 });
                 assertEquals(patches, []);
                 await ctx.actFlush(async () => {
-                    finishLogin(user);
-                    await writes;
+                    submitted.resolve({ user });
+                    await Promise.all([login, writes]);
                     session.resolve(okEnvelopeResponse({ user: null }));
                 });
                 const expected = ["first", "second"];

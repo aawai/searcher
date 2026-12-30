@@ -15,7 +15,6 @@ import {
     normalizeDarkWallpaperMode,
     normalizeVisualStyle,
     type PreferencesDto,
-    type RegistrationInitialPreferences,
     type TabIcon,
     type ThemeId,
     type UserDto,
@@ -62,6 +61,7 @@ import {
     createDocumentEventSubscriptions,
     scheduleIdleConnect,
 } from "../features/documents/document-event-subscriptions.ts";
+import { clearDocumentSessionCaches } from "../features/documents/document-session-caches.ts";
 import type { ExtendedWebApp } from "../features/app-library/library-types.ts";
 import {
     applyWallpaperAccent,
@@ -357,71 +357,6 @@ function appearanceFromPreferences(prefs: PreferencesDto): Partial<Appearance> {
     return patch;
 }
 
-/**
- * Extracts pure scalar appearance preferences to seed a newly registered
- * account from the current anonymous browser session. Intentionally excludes
- * anonymous wallpaper blobs/URLs and account-only settings.
- */
-export function extractGuestRegistrationPreferences(
-    appearance: Appearance,
-): RegistrationInitialPreferences {
-    return {
-        defaultEngine: appearance.engine,
-        theme: appearance.theme,
-        accent: appearance.accent,
-        searchShape: appearance.shape,
-        glassIntensity: appearance.glassIntensity,
-        visualStyle: appearance.visualStyle,
-        tabIcon: appearance.tabIcon,
-        darkWallpaperMode: appearance.darkWallpaperMode,
-        botanicalScene: appearance.botanicalScene,
-        searchTarget: appearance.target === "new_tab" ? "new" : "same",
-        showHomeDate: appearance.showHomeDate,
-        showHomeTime: appearance.showHomeTime,
-        homeMastheadCollapsed: appearance.homeMastheadCollapsed,
-    };
-}
-
-export function appearanceFromInitialPreferences(
-    prefs: RegistrationInitialPreferences,
-): Partial<Appearance> {
-    const patch: Partial<Appearance> = {};
-    if (prefs.defaultEngine !== undefined) patch.engine = prefs.defaultEngine;
-    if (prefs.theme !== undefined) patch.theme = prefs.theme;
-    if (prefs.accent !== undefined) {
-        patch.accent = normalizeAccent(prefs.accent);
-    }
-    if (prefs.searchShape !== undefined) patch.shape = "rounded";
-    if (prefs.glassIntensity !== undefined) {
-        patch.glassIntensity = normalizeUiGlassIntensity(prefs.glassIntensity);
-    }
-    if (prefs.visualStyle !== undefined) {
-        patch.visualStyle = normalizeVisualStyle(prefs.visualStyle);
-    }
-    if (prefs.tabIcon !== undefined) patch.tabIcon = prefs.tabIcon;
-    if (prefs.darkWallpaperMode !== undefined) {
-        patch.darkWallpaperMode = normalizeDarkWallpaperMode(
-            prefs.darkWallpaperMode,
-        );
-    }
-    if (prefs.botanicalScene !== undefined) {
-        patch.botanicalScene = prefs.botanicalScene;
-    }
-    if (prefs.searchTarget !== undefined) {
-        patch.target = prefs.searchTarget === "new" ? "new_tab" : "current";
-    }
-    if (prefs.showHomeDate !== undefined) {
-        patch.showHomeDate = prefs.showHomeDate;
-    }
-    if (prefs.showHomeTime !== undefined) {
-        patch.showHomeTime = prefs.showHomeTime;
-    }
-    if (prefs.homeMastheadCollapsed !== undefined) {
-        patch.homeMastheadCollapsed = prefs.homeMastheadCollapsed;
-    }
-    return patch;
-}
-
 /** Validates and opens a web app URL according to its configured target. */
 export function openWebAppUrl(
     app: {
@@ -524,6 +459,7 @@ function createAuthSession(
     sessionRef: RefObject<AuthSession | null>,
 ): AuthSession {
     bindApiAccount(userId);
+    clearDocumentSessionCaches();
     const isPreferenceSessionCurrent = (): boolean =>
         sessionRef.current?.isPreferenceSessionCurrent === isPreferenceSessionCurrent;
     const session: AuthSession = {
@@ -705,10 +641,11 @@ export type AuthState = {
     syncFailed: boolean;
     connectionError: boolean;
     retryConnection: () => Promise<void>;
-    beginLogin: () => (
-        user: UserDto,
-        options?: { initialPreferences?: RegistrationInitialPreferences },
-    ) => void;
+    loginPending: boolean;
+    login: (
+        request: () => Promise<{ user: UserDto }>,
+        seedAppearance?: Partial<Appearance>,
+    ) => Promise<void>;
     updateProfile: (user: UserDto) => void;
     /** 登出：有未同步草稿时返回 false 并由调用方弹确认（V-003）。 */
     logout: (options?: { force?: boolean; passwordChanged?: boolean }) => Promise<boolean>;
@@ -991,6 +928,8 @@ function AppSessionState({ boot, sessionRef, children }: {
         if (authSession.isCurrent()) webAppsCache.update(apps);
     }, [authSession, webAppsCache]);
     const loginAttempt = useRef(0);
+    const postingLogin = useRef(false);
+    const [loginPending, setLoginPending] = useState(false);
 
     const [firstQueue] = useState(() => emptySyncQueue(initialUser?.id ?? null));
     const sync = useRef(firstQueue);
@@ -1570,9 +1509,15 @@ function AppSessionState({ boot, sessionRef, children }: {
 
     // A startup probe may discard a cached identity while an explicit login
     // is pending. Only another account action, not that probe, cancels it.
-    const beginLogin = useCallback<AuthState["beginLogin"]>(() => {
-        const attempt = ++loginAttempt.current;
-        return (nextUser, options) => {
+    // A remounted form must not send a second cookie-setting request. Ignoring
+    // a stale response is too late: the browser has already applied Set-Cookie.
+    const login = useCallback<AuthState["login"]>(async (request, seedAppearance) => {
+        if (!sessionRef.current || postingLogin.current) return;
+        const attempt = loginAttempt.current;
+        postingLogin.current = true;
+        setLoginPending(true);
+        try {
+            const { user: nextUser } = await request();
             const previous = sessionRef.current;
             if (!previous || attempt !== loginAttempt.current) return;
             setAuthConnectionError(false);
@@ -1581,22 +1526,16 @@ function AppSessionState({ boot, sessionRef, children }: {
             notifyAccountChange();
             writeFirstFrameOwner(firstFrame, nextUser.id);
             writeFirstFrameUser(firstFrame, nextUser);
-            updateUser(
-                nextUser,
-                true,
-                false,
-                options?.initialPreferences
-                    ? appearanceFromInitialPreferences(
-                          options.initialPreferences,
-                      )
-                    : undefined,
-            );
+            updateUser(nextUser, true, false, seedAppearance);
             // Release only the writes queued for this optimistic account. A
             // concurrent logout also fences off a login with the same id.
             const matched = previous.userId === nextUser.id &&
                 previous.draftEpoch === sessionRef.current!.draftEpoch;
             sessionConfirmGate.resolve(matched);
-        };
+        } finally {
+            postingLogin.current = false;
+            if (sessionRef.current) setLoginPending(false);
+        }
     }, [firstFrame, markConfirmed, sessionRef, updateUser]);
 
     const updateProfile = useCallback(
@@ -1659,6 +1598,10 @@ function AppSessionState({ boot, sessionRef, children }: {
         }
         if (!session.isCurrent()) return false;
         const departureMarker = accountChangeMarker();
+        // The shell's storage/channel listeners can disappear before the reply.
+        // Keep the BroadcastChannel fallback alive for this receipt only.
+        let superseded = false;
+        const stopListening = listenForAccountChange(() => { superseded = true; });
         const cleanup = captureDraftCleanup(session.userId);
         try {
             await api("/api/auth/logout", {
@@ -1668,14 +1611,17 @@ function AppSessionState({ boot, sessionRef, children }: {
         } catch (error) {
             cleanup(false);
             throw error;
+        } finally {
+            stopListening?.();
         }
         cleanup(true);
         if (!session.isCurrent()) {
             // A root error may have unmounted the shell after the server
             // accepted logout. Do not clear a newer login, even for the same id.
+            const owner = readFirstFrameOwner(firstFrame);
             if (!sessionRef.current && authGeneration === session.generation &&
-                departureMarker === accountChangeMarker() &&
-                readFirstFrameOwner(firstFrame) === session.userId) {
+                !superseded && departureMarker === accountChangeMarker() &&
+                (owner === null || owner === session.userId)) {
                 writeFirstFrameOwner(firstFrame, null);
                 void clearUserSnapshots(session.userId);
                 notifyAccountChange();
@@ -1732,7 +1678,8 @@ function AppSessionState({ boot, sessionRef, children }: {
             syncFailed,
             connectionError: authConnectionError,
             retryConnection,
-            beginLogin,
+            login,
+            loginPending,
             updateProfile,
             logout,
             loadPreferences,
@@ -1749,7 +1696,8 @@ function AppSessionState({ boot, sessionRef, children }: {
             syncFailed,
             authConnectionError,
             retryConnection,
-            beginLogin,
+            login,
+            loginPending,
             updateProfile,
             logout,
             loadPreferences,

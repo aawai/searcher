@@ -3,7 +3,7 @@ import { assertEquals, assertNotEquals } from "@std/assert";
 import { createElement } from "react";
 import { withMounted } from "../../testing/react.ts";
 import { okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
-import { useConversationHistory } from "./useConversationHistory.ts";
+import { conversationEdit, useConversationHistory } from "./useConversationHistory.ts";
 import {
     applySseEvent,
     createOptimisticStreamSnapshot,
@@ -875,6 +875,36 @@ test("late stream history cannot replace a newer answer or resurrect a deleted c
             await loading;
         });
         assertEquals(sidebar.history, []);
+    }));
+});
+
+test("late reopen and rename acknowledgements preserve a concurrent pin and newer content", async () => {
+    const read = Promise.withResolvers<Response>();
+    const old = makeConversation([], { closedAt: 101 }).conversation;
+    const reopened = { ...old, closedAt: null };
+    const newer = { ...reopened, pinnedAt: 120, updatedAt: 130, activeLeafMessageId: "new", branchRevision: 3 };
+    await withMockFetch(() => read.promise, () => withMounted(async (ctx) => {
+        let sidebar!: ReturnType<typeof useConversationHistory>;
+        function Harness() {
+            sidebar = useConversationHistory("u1");
+            return null;
+        }
+        await ctx.render(createElement(Harness));
+        await ctx.actFlush(async () => {
+            const loading = sidebar.loadHistory();
+            const reopen = conversationEdit({ closed: false }, reopened);
+            sidebar.updateHistory((rows) => rows.map(reopen));
+            read.resolve(okEnvelopeResponse([newer]));
+            await loading;
+        });
+        assertEquals(sidebar.history, [newer]);
+        await ctx.actFlush(() => {
+            const rename = conversationEdit({ title: " Local " }, {
+                ...old, title: "Local", titleManual: true, updatedAt: 110,
+            });
+            sidebar.updateHistory((rows) => rows.map(rename));
+        });
+        assertEquals(sidebar.history, [{ ...newer, title: "Local", titleManual: true }]);
     }));
 });
 

@@ -17,6 +17,7 @@ import {
     StatusBanner,
 } from "../components/searcher/semantic.tsx";
 import { api, json } from "../lib/api.ts";
+import { createDeferred, type Deferred } from "../lib/deferred.ts";
 import { notifyAiModelsChanged } from "../features/omnibox/useAiModels.ts";
 import { errorMessage, useAppState } from "./state.tsx";
 import {
@@ -97,9 +98,11 @@ export function AiSettings({ host }: { host: PageHost }) {
 
     const pendingLoad = useRef<{
         request: AbortController;
-        done: PromiseWithResolvers<void>;
+        done: Deferred<void>;
     } | null>(null);
     const mounted = useRef(false);
+    const modelWrites = useRef(new Map<string, Promise<void>>());
+    const defaultWrites = useRef(new Map<string, Promise<void>>());
     const refresh = useCallback(async (request: AbortController, expectedUserId: string) => {
         const options = { signal: request.signal, expectedUserId };
         try {
@@ -142,7 +145,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             return Promise.resolve();
         }
         // Superseded callers stay pending and share the latest snapshot or error.
-        const done = pendingLoad.current?.done ?? Promise.withResolvers<void>();
+        const done = pendingLoad.current?.done ?? createDeferred<void>();
         pendingLoad.current?.request.abort();
         const request = new AbortController();
         pendingLoad.current = { request, done };
@@ -189,7 +192,7 @@ export function AiSettings({ host }: { host: PageHost }) {
     async function changeModel(
         id: string,
         patch: Record<string, unknown>,
-        options?: { showPageError?: boolean; reload?: boolean },
+        options?: { showPageError?: boolean; reload?: boolean; defaultProviderId?: string },
     ): Promise<ChangeModelResult> {
         const showPageError = options?.showPageError ?? true;
         const reload = options?.reload ?? true;
@@ -197,26 +200,53 @@ export function AiSettings({ host }: { host: PageHost }) {
             return { ok: false, message: "" };
         }
         if (showPageError) setError("");
-        setPendingModelIds((prev) => updateSet(prev, id, "add"));
+        if (reload) setPendingModelIds((prev) => updateSet(prev, id, "add"));
         try {
-            const updated = await api<AiModelDto>(
-                "/api/ai/models/" + encodeURIComponent(id),
-                { ...json("PATCH", patch), expectedUserId: authSession.userId },
-            );
-            if (!mounted.current || !authSession.isCurrent()) {
-                return { ok: false, message: "" };
+            // A batch can overlap a row edit. Default selections also write every
+            // sibling's default flag, and updatedAt can tie across transactions.
+            const providerId = options?.defaultProviderId;
+            const previousModel = modelWrites.current.get(id);
+            const previousDefault = providerId && defaultWrites.current.get(providerId);
+            const done = createDeferred<void>();
+            modelWrites.current.set(id, done.promise);
+            if (providerId) defaultWrites.current.set(providerId, done.promise);
+            let updated: AiModelDto;
+            try {
+                if (previousModel) await previousModel;
+                if (previousDefault) await previousDefault;
+                if (!mounted.current || !authSession.isCurrent()) {
+                    return { ok: false, message: "" };
+                }
+                updated = await api<AiModelDto>(
+                    "/api/ai/models/" + encodeURIComponent(id),
+                    { ...json("PATCH", patch), expectedUserId: authSession.userId },
+                );
+            } finally {
+                if (modelWrites.current.get(id) === done.promise) modelWrites.current.delete(id);
+                if (providerId && defaultWrites.current.get(providerId) === done.promise) {
+                    defaultWrites.current.delete(providerId);
+                }
+                done.resolve();
             }
+            if (!authSession.isCurrent()) return { ok: false, message: "" };
+            if (reload) notifyAiModelsChanged();
+            if (!mounted.current) return reload ? { ok: false, message: "" } : { ok: true };
             // A batch defers its replacement GET until the last PATCH.
             pendingLoad.current?.request.abort();
             setModels((prev) => prev.map((model) => {
-                if (model.id === updated.id) return updated;
-                if (updated.isDefault && model.providerId === updated.providerId && model.isDefault) {
+                if (model.id === updated.id) {
+                    // An ordinary PATCH can clear a default, but cannot promote
+                    // a model from an old snapshot after another selection.
+                    return !providerId && updated.isDefault && !model.isDefault
+                        ? { ...updated, isDefault: false }
+                        : updated;
+                }
+                if (providerId && updated.isDefault && model.providerId === providerId && model.isDefault) {
                     return { ...model, isDefault: false };
                 }
                 return model;
             }));
             if (reload) {
-                notifyAiModelsChanged();
                 await load();
                 if (!mounted.current || !authSession.isCurrent()) {
                     return { ok: false, message: "" };
@@ -228,7 +258,9 @@ export function AiSettings({ host }: { host: PageHost }) {
             if (showPageError && mounted.current && authSession.isCurrent()) setError(message);
             return { ok: false, message };
         } finally {
-            setPendingModelIds((prev) => updateSet(prev, id, "delete"));
+            if (reload && mounted.current && authSession.isCurrent()) {
+                setPendingModelIds((prev) => updateSet(prev, id, "delete"));
+            }
         }
     }
 
@@ -371,7 +403,7 @@ export function AiSettings({ host }: { host: PageHost }) {
         try {
             const patch = modelEnablePatch(provider.scope, enable);
             for (const model of candidates) {
-                if (!mounted.current || !authSession.isCurrent()) return;
+                if (!mounted.current || !authSession.isCurrent()) break;
                 const result = await changeModel(model.id, patch, {
                     showPageError: false,
                     reload: false,
@@ -379,8 +411,9 @@ export function AiSettings({ host }: { host: PageHost }) {
                 if (result.ok) changed++;
                 else if (!firstError) firstError = result.message;
             }
-            if (!mounted.current || !authSession.isCurrent()) return;
+            if (!authSession.isCurrent()) return;
             if (changed > 0) notifyAiModelsChanged();
+            if (!mounted.current) return;
             await load();
             if (!mounted.current || !authSession.isCurrent()) return;
             if (firstError) {
@@ -395,7 +428,7 @@ export function AiSettings({ host }: { host: PageHost }) {
         } catch (error) {
             setError(errorMessage(error));
         } finally {
-            setBatchProviderId(null);
+            if (mounted.current && authSession.isCurrent()) setBatchProviderId(null);
         }
     }
 
@@ -546,7 +579,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                         void handleToggleModelVisible(m, checked)
                     }
                     onSetDefaultModel={(modelId) =>
-                        void changeModel(modelId, { isDefault: true })
+                        void changeModel(modelId, { isDefault: true }, { defaultProviderId: provider.id })
                     }
                     onBatchToggleModels={(p, targetModels, enable) =>
                         void batchToggleModels(p, targetModels, enable)

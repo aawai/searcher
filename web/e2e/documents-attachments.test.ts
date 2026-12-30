@@ -11,12 +11,17 @@ const PDF_BYTES = Buffer.from(
     "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n",
 );
 
-test("A remote favorite keeps the uploaded file but invalidates its source insertion", async () => {
+test.each([false, true])("A remote favorite keeps the upload batch but invalidates source insertion (first upload fails: %s)", async (failFirst) => {
     await using harness = await openE2eHarness({ domOnly: true });
     await using session = await openDocumentPage(harness, "source_upload", ({ note }) =>
         note({ title: "Source upload", body: "Keep this body" })
     );
     const { page, fixture: { id, version, body } } = session;
+    const connected = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === "/api/documents/events" && response.ok()
+    );
+    await page.reload();
+    await connected;
     await openNoteRows(page);
     await page.locator('[data-document-id="' + id + '"] h4 button').click();
     await switchDocumentMode(page, "source");
@@ -27,15 +32,24 @@ test("A remote favorite keeps the uploaded file but invalidates its source inser
     const panel = page.locator('[data-notes-attachments-panel="true"]');
     const release = Promise.withResolvers<void>();
     const assets = "**/api/documents/" + id + "/assets";
+    let first = true;
     await page.route(assets, async (route) => {
-        if (route.request().method() === "POST") await release.promise;
+        if (first && route.request().method() === "POST") {
+            first = false;
+            await release.promise;
+            if (failFirst) {
+                await route.fulfill({ status: 422, json: { status: false, message: "首个附件上传失败" } });
+                return;
+            }
+        }
         await route.continue();
     });
     const upload = page.waitForRequest(assets);
     try {
-        await panel.locator('input[type="file"]').setInputFiles({
-            name: "remote.pdf", mimeType: "application/pdf", buffer: PDF_BYTES,
-        });
+        await panel.locator('input[type="file"]').setInputFiles([
+            { name: "remote.pdf", mimeType: "application/pdf", buffer: PDF_BYTES },
+            { name: "remaining.pdf", mimeType: "application/pdf", buffer: Buffer.concat([PDF_BYTES, Buffer.from("\n")]) },
+        ]);
         await upload;
         const refreshed = page.waitForResponse(assets + "?kind=file");
         await apiRequest(page, "/api/documents/" + id, "PATCH", { version, isFavorite: true });
@@ -45,7 +59,11 @@ test("A remote favorite keeps the uploaded file but invalidates its source inser
     } finally {
         release.resolve();
     }
-    await panel.locator("[data-notes-attachment-item]").filter({ hasText: "remote.pdf" }).waitFor();
+    const items = panel.locator("[data-notes-attachment-item]");
+    await items.filter({ hasText: "remaining.pdf" }).waitFor();
+    assertEquals(await items.filter({ hasText: "remote.pdf" }).count(), failFirst ? 0 : 1);
+    const message = failFirst ? "首个附件上传失败" : "文档已更新，请从附件面板重新插入";
+    await page.getByText(message, { exact: true }).waitFor();
     assertEquals(await source.inputValue(), body);
 });
 

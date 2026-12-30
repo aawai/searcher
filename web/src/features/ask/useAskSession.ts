@@ -42,6 +42,27 @@ import { useSpaces } from "./SpaceNavigator.tsx";
 import { useSpaceResource } from "./space-resource.ts";
 import { pickDefaultModelId } from "./ask-ui-helpers.ts";
 
+function mergeScope(data: ConversationFullData | null, result: AiConversationDto) {
+    if (!data || data.conversation.id !== result.id) return data;
+    const row = data.conversation;
+    if ((row.revision ?? 0) > (result.revision ?? 0)) return data;
+    return {
+        ...data,
+        conversation: {
+            ...row,
+            revision: result.revision,
+            updatedAt: Math.max(row.updatedAt, result.updatedAt),
+            spaceId: result.spaceId,
+            historyEnabled: result.historyEnabled,
+            temporaryLease: result.temporaryLease,
+            // Converting to temporary explicitly removes all history marks.
+            ...(!result.historyEnabled && {
+                closedAt: null, favoriteAt: null, archivedAt: null, pinnedAt: null,
+            }),
+        },
+    };
+}
+
 interface Options {
     accountId: string | null;
     aiHandoff: AiHandoff | null;
@@ -494,8 +515,7 @@ export function useAskSession(options: Options) {
             if (start !== epoch.current) return;
             if (result.historyEnabled) leaseOwner.forget();
             else void leaseOwner.acquire(result.id, result.temporaryLease);
-            setData((data) => data?.conversation.id === row.id
-                ? { ...data, conversation: result } : data);
+            setData((data) => mergeScope(data, result));
             refreshHistory();
         } catch (error) {
             if (start === epoch.current) onError(errorMessage(error));
@@ -508,9 +528,7 @@ export function useAskSession(options: Options) {
     const moved = (row: AiConversationDto) => {
         if (id === row.id) {
             if (row.historyEnabled) leaseOwner.forget();
-            setData((c) =>
-                c?.conversation.id === row.id ? { ...c, conversation: row } : c,
-            );
+            setData((data) => mergeScope(data, row));
         }
         refreshHistory();
     };

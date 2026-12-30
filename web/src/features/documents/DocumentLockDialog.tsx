@@ -70,10 +70,13 @@ export function DocumentLockDialog({
 
     const currentTitleRef = useCommittedRef(currentTitle);
     const generation = useRef(0);
+    const mounted = useRef(false);
     useLayoutEffect(() => {
+        generation.current++;
+        mounted.current = true;
         setSubmitting(false);
         setStatus(null);
-        return () => { generation.current++; };
+        return () => { mounted.current = false; };
     }, [open, documentId, mode, authSession]);
 
     useEffect(() => {
@@ -86,13 +89,13 @@ export function DocumentLockDialog({
         const owner = generation.current;
         void fetchDocumentLockStatus({ force: true })
             .then((next) => {
-                if (owner === generation.current) {
+                if (mounted.current && owner === generation.current) {
                     setStatus(next);
                     setLoadingStatus(false);
                 }
             })
             .catch((err) => {
-                if (owner === generation.current) {
+                if (mounted.current && owner === generation.current) {
                     setError(errorMessage(err));
                     setLoadingStatus(false);
                 }
@@ -142,13 +145,11 @@ export function DocumentLockDialog({
         }
 
         const owner = generation.current;
-        const active = () => owner === generation.current && authSession.isCurrent();
+        // A layout change or grant transfer can remove the submitting row.
+        // Switching targets in the same dialog still supersedes this operation.
+        const canContinue = () => owner === generation.current && authSession.isCurrent();
+        const active = () => mounted.current && canContinue();
         const onLeave = needsVerifyPassword && status.autoLockPolicy === "on_leave";
-        // Relocking A can remove B's sidebar row. The confirmed grant transfer
-        // belongs to this session; only UI callbacks require the original dialog.
-        const transferringGrant = onLeave && status.unlocked;
-        const canContinue = () => authSession.isCurrent() &&
-            (transferringGrant || owner === generation.current);
         setSubmitting(true);
         try {
             if (onLeave) {
@@ -173,9 +174,10 @@ export function DocumentLockDialog({
                         unlockSession: true,
                         documentId,
                     });
-                    if (!active()) return;
+                    if (!canContinue()) return;
                 }
                 const lock = () => {
+                    if (!canContinue()) throw new Error("文档已变化，请重新确认锁定");
                     const version = verify() ?? currentVersion;
                     if (currentVersion !== undefined && version !== currentVersion)
                         throw new Error("文档已变化，请重新确认锁定");

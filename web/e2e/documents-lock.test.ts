@@ -274,6 +274,44 @@ test("a pending draft and a dismissed conflict both hide header and selection AI
     await page.locator('[data-dialog="conflict"]').waitFor({ state: "hidden" });
     await checkSelection(false);
 });
+test("sidebar password setup completes locking after switching to the narrow layout", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY);
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openDocumentPage(harness, "sidebar_setup", ({ note }) =>
+        note({ title: "Resize during setup", body: "Private after setup" })
+    );
+    const { page, fixture } = session;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const panel = await openNoteRows(page);
+    await panel.locator('[data-document-id="' + fixture.id + '"] .documents-row-action').click();
+    await page.locator('[data-doc-action="lock"]').click();
+    const dialog = page.locator('[data-doc-lock-dialog="lock"]');
+    await dialog.locator('[data-doc-lock-input="new-password"]').fill(LOCK_PASSWORD);
+    await dialog.locator('[data-doc-lock-input="confirm-password"]').fill(LOCK_PASSWORD);
+    const setup = Promise.withResolvers<boolean>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/documents/lock/setup", async (route) => {
+        const response = await route.fetch();
+        setup.resolve(response.ok());
+        await release.promise;
+        await route.fulfill({ response });
+    });
+    const path = "/api/documents/" + fixture.id;
+    const locked = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === path + "/lock" && response.request().method() === "POST"
+    );
+    try {
+        await dialog.locator('[data-doc-lock-action="confirm"]').click();
+        assert(await setup.promise);
+        await page.setViewportSize({ width: 800, height: 900 });
+        await dialog.waitFor({ state: "detached" });
+    } finally {
+        release.resolve();
+    }
+    assert((await locked).ok());
+    assert((await apiRequest<{ isLocked: boolean }>(page, path, "GET")).isLocked);
+});
+
 test("a failed save blocks locking from both the editor and the sidebar", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY);
     await using harness = await openE2eHarness({ domOnly: true });

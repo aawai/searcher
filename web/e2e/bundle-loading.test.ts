@@ -7,7 +7,8 @@ import {
     type ManifestChunk,
     readProductionManifest,
 } from "./helpers/manifest.ts";
-import { ensureSidebarOpen } from "./helpers/library.ts";
+import { ensureSidebarOpen, libraryWindow } from "./helpers/library.ts";
+import { choosePreset, DESKTOP } from "./helpers/window-geometry.ts";
 import {
     type E2eHarness,
     openAuthenticatedPage,
@@ -295,10 +296,18 @@ test("production bundle loading and route isolation contracts", async () => {
             await using session = await openAuthenticatedPage(harness, {
                 username: "tasks_chunk_retry",
                 path: "/?view=notes",
-                contextOptions: { serviceWorkers: "block" },
+                contextOptions: { ...DESKTOP, serviceWorkers: "block" },
             });
             const { page } = session;
             await ensureSidebarOpen(page);
+            const frame = libraryWindow(page);
+            await choosePreset(page, frame, "resize-s");
+            for (let i = 0; i < 60; i++) await page.keyboard.press("ArrowUp");
+            await page.keyboard.press("Enter");
+            await page.waitForFunction(() =>
+                document.querySelector('[data-window-id="notes"]')
+                    ?.getBoundingClientRect().height === 240
+            );
             await page.route(
                 "**/assets/DocumentTasksView-*.js",
                 (route) => route.fulfill({ status: 404, body: "Not found" }),
@@ -309,6 +318,26 @@ test("production bundle loading and route isolation contracts", async () => {
             const boundary = page.locator('[data-testid="route-error-boundary"]');
             await boundary.waitFor();
             assert(await trigger.isVisible());
+            await boundary.locator('[data-illustration="load-error"] > *').first()
+                .waitFor({ state: "attached" });
+            // A Playwright click can scroll overflow:hidden programmatically.
+            // Require wheel input to reveal both actions before clicking.
+            await boundary.hover();
+            await page.mouse.wheel(0, 800);
+            await page.waitForFunction(() => {
+                const shell = document.querySelector('[data-testid="route-error-boundary"]');
+                if (!shell || !shell.scrollTop) return false;
+                const bounds = shell.getBoundingClientRect();
+                const actions = shell.querySelectorAll("button");
+                return actions.length === 2 && Array.from(actions).every((button) => {
+                    const rect = button.getBoundingClientRect();
+                    return rect.top >= bounds.top && rect.bottom <= bounds.bottom &&
+                        button.contains(document.elementFromPoint(
+                            rect.left + rect.width / 2,
+                            rect.top + rect.height / 2,
+                        ));
+                });
+            });
             await Promise.all([
                 page.waitForEvent("load"),
                 boundary.locator('[data-testid="route-retry-button"]').click(),

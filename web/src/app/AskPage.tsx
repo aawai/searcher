@@ -37,7 +37,7 @@ import "../features/ask/ask-workspace.css";
 import { AskNoModelsWorkspace } from "../features/ask/AskNoModelsWorkspace.tsx";
 import { useAiAccess } from "../features/ask/ai-access.tsx";
 import { useAskSession } from "../features/ask/useAskSession.ts";
-import { useConversationHistory } from "../features/ask/useConversationHistory.ts";
+import { type ConversationEdit, conversationEdit, useConversationHistory } from "../features/ask/useConversationHistory.ts";
 import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import {
     readConversation,
@@ -839,7 +839,7 @@ function AskWorkspaceContent({
 
     async function patchConversation(
         id: string,
-        patch: Record<string, unknown>,
+        patch: ConversationEdit,
         options?: { syncHistory?: boolean; checkEpoch?: boolean },
     ): Promise<AiConversationDto | null> {
         const epoch = generationEpochRef.current;
@@ -851,14 +851,11 @@ function AskWorkspaceContent({
             if (options?.checkEpoch && epoch !== generationEpochRef.current) {
                 return null;
             }
-            if (options?.syncHistory) {
-                updateHistory((items) =>
-                    items.map((item) => (item.id === id ? result : item)),
-                );
-            }
+            const merge = conversationEdit(patch, result);
+            if (options?.syncHistory) updateHistory((items) => items.map(merge));
             setConversation((curr) =>
                 curr?.conversation.id === id
-                    ? { ...curr, conversation: result }
+                    ? { ...curr, conversation: merge(curr.conversation) }
                     : curr,
             );
             return result;

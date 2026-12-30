@@ -27,12 +27,16 @@ import {
     writeFirstFrameUser,
 } from "./appearance-first-frame.ts";
 import {
-    type Appearance,
     appearanceFromInitialPreferences,
+    extractGuestRegistrationPreferences,
+} from "./registration-appearance.ts";
+import { getCachedDocumentAssets, listDocumentAssets } from "../features/documents/document-attachments-api.ts";
+import { fetchDocumentLockStatus, getCachedDocumentLockStatus } from "../features/documents/document-lock-api.ts";
+import {
+    type Appearance,
     AppState,
     AuthGate,
     type AuthState,
-    extractGuestRegistrationPreferences,
     handleAuthCheckResult,
     normalizeAppearance,
     startAppearancePrefetch,
@@ -43,6 +47,10 @@ import {
     createAppearanceOwnerStore,
     queueAppearanceSync,
 } from "./appearance-sync.ts";
+
+function signIn(state: AuthState, user: UserDto) {
+    return state.login(() => Promise.resolve({ user }));
+}
 
 function makeStore(opts: {
     userId?: string | null;
@@ -895,7 +903,7 @@ test("logout requires consent for captures and a different tab invalidates the o
                     assertEquals(logoutCalls, 1);
                     assertEquals(await getLocal(key), undefined);
                     assertEquals(await getLocal(other), "other");
-                    await actFlush(() => latest.beginLogin()(user));
+                    await actFlush(() => signIn(latest, user));
                     const previous = latest.authSession;
                     await actFlush(() => {
                         window.dispatchEvent(
@@ -1025,10 +1033,9 @@ test("重连按钮和网络恢复并发时共享认证，旧会话重试不刷�
             }
             await ctx.render(createElement(AppState, null, createElement(Probe)));
             const old = state;
-            const oldLogin = state.beginLogin();
             const retry = Promise.all([state.retryConnection(), state.retryConnection()]);
             assertEquals(attempts, 2);
-            await ctx.actFlush(() => state.beginLogin()(user));
+            await ctx.actFlush(() => signIn(state, user));
             const afterLogin = loads;
             await ctx.actFlush(async () => {
                 delayed.resolve(okEnvelopeResponse({ user: null }));
@@ -1037,14 +1044,61 @@ test("重连按钮和网络恢复并发时共享认证，旧会话重试不刷�
             });
             assertEquals(state.user?.displayName, "Alice");
             assertEquals(loads, afterLogin);
+            const late = Promise.withResolvers<{ user: UserDto }>();
+            let login!: Promise<void>;
+            await ctx.actFlush(() => { login = state.login(() => late.promise); });
             await ctx.render(null);
-            oldLogin({ ...user, id: "late-login" });
+            late.resolve({ user: { ...user, id: "late-login" } });
+            await login;
             assertEquals(readFirstFrameOwner(localStorage), user.id);
         }));
     } finally {
         globalThis.indexedDB = original;
     }
 });
+
+for (const succeed of [false, true]) {
+    test("登录表单重挂载不能并发设置会话，首次成功=" + succeed, async () => {
+        const original = globalThis.indexedDB;
+        setupMockIndexedDB();
+        const alice: UserDto = { id: "login-first", username: "alice", displayName: "Alice", role: "user" };
+        const bob = { ...alice, id: "login-second" };
+        const result = Promise.withResolvers<{ user: UserDto }>();
+        const second = vi.fn(async () => ({ user: bob }));
+        try {
+            await withMockFetch(async () => okEnvelopeResponse({ user: null }), () => withMounted(async (ctx) => {
+                let state!: AuthState;
+                function Form() {
+                    state = useAppState();
+                    return null;
+                }
+                const page = (key: string) => createElement(AppState, null, createElement(Form, { key }));
+                await ctx.render(page("login"));
+                let first!: Promise<void>;
+                await ctx.actFlush(() => { first = state.login(() => result.promise); });
+                await ctx.render(page("registration"));
+                assertEquals(state.loginPending, true);
+                await ctx.actFlush(() => state.login(second));
+                assertEquals(second.mock.calls.length, 0);
+                await ctx.actFlush(async () => {
+                    if (succeed) {
+                        result.resolve({ user: alice });
+                        await first;
+                    } else {
+                        result.reject(new Error("登录失败"));
+                        await assertRejects(() => first, Error, "登录失败");
+                    }
+                });
+                assertEquals(state.loginPending, false);
+                if (!succeed) await ctx.actFlush(() => state.login(second));
+                assertEquals(state.user?.id, succeed ? alice.id : bob.id);
+                assertEquals(readFirstFrameUser(localStorage)?.id, state.user?.id);
+            }));
+        } finally {
+            globalThis.indexedDB = original;
+        }
+    });
+}
 
 for (const outcome of ["anonymous", "expired", "other tab"] as const) {
     test("显式登录与缓存身份失效交错：" + outcome, async () => {
@@ -1064,7 +1118,9 @@ for (const outcome of ["anonymous", "expired", "other tab"] as const) {
                     return null;
                 }
                 await ctx.render(createElement(AppState, null, createElement(Probe)));
-                const finishLogin = state.beginLogin();
+                const submitted = Promise.withResolvers<{ user: UserDto }>();
+                let login!: Promise<void>;
+                await ctx.actFlush(() => { login = state.login(() => submitted.promise); });
                 await ctx.actFlush(() => {
                     if (outcome === "other tab") {
                         window.dispatchEvent(Object.assign(new window.Event("storage"), { key: "searcher:auth-change" }));
@@ -1074,7 +1130,10 @@ for (const outcome of ["anonymous", "expired", "other tab"] as const) {
                         : okEnvelopeResponse({ user: null }));
                 });
                 assertEquals(state.user, null);
-                await ctx.actFlush(() => finishLogin(user));
+                await ctx.actFlush(async () => {
+                    submitted.resolve({ user });
+                    await login;
+                });
                 assertEquals(state.user?.id ?? null, outcome === "other tab" ? null : user.id);
                 assertEquals(state.aiHandoff?.owner ?? null, outcome === "other tab" ? null : user.id);
                 assertEquals(state.ready, true);
@@ -1138,7 +1197,7 @@ test("旧账号保存回调不能中断新账号的偏好加载", async () => {
             const alice = await state.loadPreferences();
             if (!alice) throw new Error("未加载 Alice 的偏好");
             switched = true;
-            await ctx.actFlush(() => state.beginLogin()({ ...user, id: "cache-bob" }));
+            await ctx.actFlush(() => signIn(state, { ...user, id: "cache-bob" }));
             const current = state.loadPreferences();
             await ctx.actFlush(async () => {
                 old.updatePreferencesCache(alice);
@@ -1152,11 +1211,48 @@ test("旧账号保存回调不能中断新账号的偏好加载", async () => {
     }
 });
 
-for (const relogin of [false, true]) {
-    test("根组件卸载后退出回执只清除离开账号的快照，重登=" + relogin, async () => {
+test("同账号重登时在新界面读取前同步清空附件和私密授权", async () => {
+    const original = globalThis.indexedDB;
+    setupMockIndexedDB();
+    const user: UserDto = { id: "document-epoch", username: "alice", displayName: "Alice", role: "user" };
+    try {
+        await withMockFetch(async (url) => {
+            if (requestPath(url) === "/api/auth/session") return okEnvelopeResponse({ user });
+            if (requestPath(url) === "/api/documents/lock/status") return okEnvelopeResponse({ unlocked: true });
+            if (requestPath(url) === "/api/documents/private/assets") {
+                return okEnvelopeResponse({ items: [{ documentId: "private", assetId: "receipt" }] });
+            }
+            return okEnvelopeResponse({});
+        }, () => withMounted(async (ctx) => {
+            let state!: AuthState;
+            const observed: boolean[] = [];
+            function Probe() {
+                state = useAppState();
+                useLayoutEffect(() => {
+                    observed.push(!!getCachedDocumentLockStatus() || getCachedDocumentAssets("private").length > 0);
+                }, [state.authSession]);
+                return null;
+            }
+            await ctx.render(createElement(AppState, null, createElement(Probe)));
+            await Promise.all([fetchDocumentLockStatus(), listDocumentAssets("private")]);
+            assertEquals(getCachedDocumentLockStatus()?.unlocked, true);
+            assertEquals(getCachedDocumentAssets("private")[0]?.assetId, "receipt");
+            observed.length = 0;
+            await ctx.actFlush(() => signIn(state, user));
+            assertEquals(observed, [false]);
+        }));
+    } finally {
+        globalThis.indexedDB = original;
+    }
+});
+
+for (const scenario of ["logout", "relogin", "no storage", "remote login"] as const) {
+    test("根组件卸载后退出回执只清除离开账号的快照：" + scenario, async () => {
+        const relogin = scenario === "relogin";
+        const blocked = scenario === "no storage" || scenario === "remote login";
         const original = globalThis.indexedDB;
         setupMockIndexedDB();
-        const user: UserDto = { id: "detached-logout-" + relogin, username: "alice", displayName: "Alice", role: "user" };
+        const user: UserDto = { id: "detached-logout-" + scenario, username: "alice", displayName: "Alice", role: "user" };
         const posted = Promise.withResolvers<void>();
         const response = Promise.withResolvers<Response>();
         const key = OFFLINE_SNAPSHOT_KEYS.HOME_NOTES;
@@ -1174,6 +1270,11 @@ for (const relogin of [false, true]) {
                     state = useAppState();
                     return null;
                 }
+                if (blocked) {
+                    const denied = () => { throw new Error("storage unavailable"); };
+                    vi.spyOn(localStorage, "getItem").mockImplementation(denied);
+                    vi.spyOn(localStorage, "setItem").mockImplementation(denied);
+                }
                 const app = createElement(AppState, null, createElement(Probe));
                 await ctx.render(app);
                 await writeSnapshot(user.id, key, [{ id: "departing" }]);
@@ -1182,15 +1283,33 @@ for (const relogin of [false, true]) {
                 await ctx.render(null);
                 if (relogin) {
                     await ctx.render(app);
-                    await ctx.actFlush(() => state.beginLogin()(user));
+                    await ctx.actFlush(() => signIn(state, user));
                     await writeSnapshot(user.id, key, [{ id: "new-session" }]);
+                }
+                const broadcasts = vi.spyOn(BroadcastChannel.prototype, "postMessage");
+                if (scenario === "remote login") {
+                    const remote = new BroadcastChannel("searcher:auth-change");
+                    const observer = new BroadcastChannel("searcher:auth-change");
+                    try {
+                        const delivered = new Promise<void>((resolve) => { observer.onmessage = () => resolve(); });
+                        remote.postMessage(null);
+                        await delivered;
+                    } finally {
+                        remote.close();
+                        observer.close();
+                    }
+                    await writeSnapshot(user.id, key, [{ id: "new-session" }]);
+                    broadcasts.mockClear();
                 }
                 response.resolve(okEnvelopeResponse({ ok: true }));
                 assertEquals(await logout, false);
                 assertEquals(readFirstFrameUser(localStorage)?.id ?? null, relogin ? user.id : null);
-                assertEquals(await readSnapshot(user.id, key), relogin ? [{ id: "new-session" }] : null);
+                assertEquals(await readSnapshot(user.id, key),
+                    relogin || scenario === "remote login" ? [{ id: "new-session" }] : null);
+                assertEquals(broadcasts.mock.calls.length, scenario === "no storage" ? 1 : 0);
             }));
         } finally {
+            vi.restoreAllMocks();
             globalThis.indexedDB = original;
         }
     });
@@ -1222,7 +1341,7 @@ test("同账号重新登录隔离上一代外观 PATCH、排队写入和缓存",
             await ctx.actFlush(() => { first = state.setAppearance({ theme: "dark" }); });
             await ctx.actFlush(() => { second = state.setAppearance({ accent: "rose" }); });
             assertEquals(writes, 1);
-            await ctx.actFlush(() => state.beginLogin()(user));
+            await ctx.actFlush(() => signIn(state, user));
             await ctx.actFlush(async () => {
                 delayed.resolve(okEnvelopeResponse({ theme: "dark", accent: "rose" }));
                 await Promise.all([first, second]);
@@ -1263,7 +1382,7 @@ test("登录确认同一乐观账号后发送暂存的外观偏好，不让更�
             await ctx.render(createElement(AppState, null, createElement(Probe)));
             await ctx.actFlush(() => state.setAppearance({ theme: "dark" }));
             assertEquals(writes, []);
-            await ctx.actFlush(() => state.beginLogin()(user));
+            await ctx.actFlush(() => signIn(state, user));
             assertEquals(writes, [JSON.stringify({ theme: "dark" })]);
             assertEquals(state.appearance.theme, "dark");
             deferLoad = true;
@@ -1663,7 +1782,7 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
             const clock = scenario === "remote expired"
                 ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000)
                 : undefined;
-            await ctx.actFlush(() => state.beginLogin()(bob));
+            await ctx.actFlush(() => signIn(state, bob));
             const store = new DraftStore(bob.id);
             const disconnect = store.connect(() => {});
             clock?.mockRestore();
@@ -1753,7 +1872,7 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                         latestLogout = another.captureDraftCleanup(alice.id);
                     }
                     await ctx.actFlush(() => { globalThis.dispatchEvent(new window.Event("searcher:auth-expired")); });
-                    await ctx.actFlush(() => state.beginLogin()(alice));
+                    await ctx.actFlush(() => signIn(state, alice));
                     disconnect();
                     const current = state.authSession.draftEpoch;
                     assertEquals(Boolean(current && current !== resumed && current !== last), true);
@@ -1790,7 +1909,7 @@ for (const scenario of ["renewed", "quota", "switched", "remote quota", "remote 
                     blocked.mockRestore();
                     assertEquals(localStorage.getItem(epochKey(alice.id)), resumed);
                     await ctx.actFlush(() => { globalThis.dispatchEvent(new window.Event("searcher:auth-expired")); });
-                    await ctx.actFlush(() => state.beginLogin()(alice));
+                    await ctx.actFlush(() => signIn(state, alice));
                     disconnect();
                     const fresh = new DraftStore(alice.id);
                     const closeFresh = fresh.connect(() => {});
@@ -1976,7 +2095,7 @@ test("M2.1 SWR auth: 503 /api/auth/session keeps sessionConfirmGate held until r
                         );
 
                         await act(async () => {
-                            if (retryOutcome === "login") latest!.beginLogin()(alice);
+                            if (retryOutcome === "login") await signIn(latest!, alice);
                             else await latest!.retryConnection();
                             await rejected;
                             await flushMicrotasks(8);

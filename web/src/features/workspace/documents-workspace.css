@@ -1,5 +1,12 @@
 @import "../../components/searcher/highlighted-code.css";
 /* Documents Workspace: layout, drawer, notebook tree & summary rows */
+/* Keep page spacing inside the scrollport in short editor windows. */
+.documents-editor-pane > .page-shell:has(> .route-error-fallback) {
+    overflow: auto;
+    margin-block: 0;
+    padding-block: var(--space-page-block) calc(var(--space-10) + env(safe-area-inset-bottom, 0px));
+}
+
 .documents-layout {
     &[data-drawer] > .documents-editor-pane {
         background: var(--surface-l3);

@@ -71,8 +71,6 @@ import {
 } from "./app/navigation-guards.tsx";
 import { hasUnsyncedDocumentDrafts } from "./features/documents/local-drafts.ts";
 import { hasAccountDrafts } from "./app/session-drafts.ts";
-import { clearDocumentAssetCache } from "./features/documents/document-attachments-api.ts";
-import { clearCachedDocumentLockStatus } from "./features/documents/document-lock-api.ts";
 import type { AppOutletContext } from "./app/outlet-context.ts";
 import { useAiModelsState } from "./features/omnibox/useAiModels.ts";
 import {
@@ -519,8 +517,6 @@ function Layout() {
     >(null);
     const [logoutBusy, setLogoutBusy] = useState(false);
     useEffect(() => {
-        clearDocumentAssetCache();
-        clearCachedDocumentLockStatus();
         setLogoutSession(null);
         setLogoutBusy(false);
         setError("");

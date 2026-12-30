@@ -4,6 +4,7 @@ import type {
     DocumentAssetListDto,
 } from "@shared/documents.ts";
 import { api } from "../../lib/api.ts";
+import { registerDocumentSessionCache } from "./document-session-caches.ts";
 
 const cacheByDoc = new Map<string, Map<string, DocumentAssetDto>>();
 const listSeqByKey = new Map<string, number>();
@@ -45,6 +46,8 @@ export function clearDocumentAssetCache(): void {
     mutationLogByDoc.clear();
     for (const docId of docIds) notify(docId);
 }
+
+registerDocumentSessionCache("assets", clearDocumentAssetCache);
 
 function notify(documentId: string): void {
     for (const listener of listeners) {

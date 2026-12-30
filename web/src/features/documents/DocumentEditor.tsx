@@ -2236,11 +2236,24 @@ export function DocumentEditor({
     const handleUploadAttachmentFiles = async (files: File[]) => {
         const canWrite = captureDocumentWrite(userId, documentId);
         if (files.length === 0 || !canWrite()) return;
+        if (!documentId) {
+            setUploadError("请先输入文档内容再上传附件");
+            return;
+        }
+        const access = assetAccessEpoch.current;
         const epoch = assetEpoch.current;
+        const canUpload = () => {
+            const latest = session.getSnapshot();
+            return access === assetAccessEpoch.current && canWrite() &&
+                !latest.accessSuspended && latest.document?.id === documentId && !latest.document.locked;
+        };
+        const reportError = (message: string) => {
+            if (canUpload()) setUploadError(message);
+        };
         setUploadError(null);
         for (const file of files) {
-            if (epoch !== assetEpoch.current || !canWrite()) return;
-            if (richMode && editorHandleRef.current) {
+            if (!canUpload()) return;
+            if (epoch === assetEpoch.current && richMode && editorHandleRef.current) {
                 await uploadAndInsertDocumentAttachment(
                     editorHandleRef.current.view,
                     file,
@@ -2248,13 +2261,15 @@ export function DocumentEditor({
                     {
                         documentId,
                         onUploadAttachment: handleUploadAttachment,
-                        onError: handleUploadError,
+                        onError: reportError,
                     },
                 );
             } else {
                 try {
                     const asset = await handleUploadAttachment(file);
-                    if (epoch !== assetEpoch.current || !canWrite()) return;
+                    if (!canUpload()) return;
+                    // The rest of the batch belongs in the panel, not the new body.
+                    if (epoch !== assetEpoch.current) continue;
                     const ta = sourceTextareaRef.current;
                     const start = ta?.selectionStart ??
                         session.getSnapshot().body.length;
@@ -2265,10 +2280,7 @@ export function DocumentEditor({
                         `${buildAttachmentMarkdown(asset.assetId, asset.originalName)}\n`,
                     );
                 } catch (err) {
-                    if (epoch !== assetEpoch.current) return;
-                    setUploadError(
-                        err instanceof Error ? err.message : "附件上传失败",
-                    );
+                    reportError(err instanceof Error ? err.message : "附件上传失败");
                 }
             }
         }

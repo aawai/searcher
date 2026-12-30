@@ -48,6 +48,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
     const onError = vi.fn();
     const sendImmediate = vi.fn(async () => true);
     let session!: AskSession;
+    let sidebar!: ReturnType<typeof useConversationHistory>;
     const models = ["model", "special", "space-model"].map((id, i) => ({
         id, modelId: id, providerId: "p-" + id, enabled: true, visibleToUsers: true,
         supportsStreaming: true, supportsText: true, supportsVision: i > 0,
@@ -66,7 +67,8 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
                 messages: [message, original],
             } as ConversationFullData : null,
         );
-        const { loadHistory } = useConversationHistory(owner);
+        sidebar = useConversationHistory(owner);
+        const { loadHistory } = sidebar;
         session = useAskSession({
             loadHistory, data, setData, routeId, inputRef, epoch, instruction, retryOpen,
             sendImmediate, onError,
@@ -93,8 +95,29 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
     return {
         Editor, submit, read, onError, sendImmediate, retryOpen, epoch,
         get session() { return session; },
+        get history() { return sidebar.history; },
     };
 }
+
+test("a superseded history failure does not leave a banner after the latest refresh succeeds", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        const first = Promise.withResolvers<unknown>();
+        const latest = Promise.withResolvers<unknown>();
+        f.read.mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise);
+        f.session.refreshHistory();
+        f.session.refreshHistory();
+        await actFlush(() => first.reject(new Error("obsolete failure")));
+        const rows = [{ id: "c-2", title: "latest" }];
+        await actFlush(() => latest.resolve(rows));
+        expect(f.history).toEqual(rows);
+        expect(f.onError).not.toHaveBeenCalled();
+        f.read.mockRejectedValueOnce(new Error("offline"));
+        await actFlush(() => f.session.refreshHistory());
+        expect(f.onError).toHaveBeenCalledWith("网络异常，请重试");
+    });
+});
 
 test("background confirmation rechecks chat permission even without references", async () => {
     await withMounted(async ({ render, actFlush }) => {
