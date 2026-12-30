@@ -24,6 +24,7 @@ import {
 import { isDocumentDirty } from "../documents/local-drafts.ts";
 import type { DocumentEventSubscriptions } from "../documents/document-event-subscriptions.ts";
 import type { SharedNote } from "./share-capture.ts";
+import { createRandomId } from "@/lib/random-id.ts";
 
 export type SaveToNoteMode = "create" | "append";
 
@@ -97,7 +98,7 @@ export function newCapture(
 ): Capture {
     return {
         userId,
-        requestId: crypto.randomUUID(),
+        requestId: createRandomId(),
         note,
         source,
         target: target && journalTarget(target),

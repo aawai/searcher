@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useSyncExternalStore } from "react";
 import { DocumentVisit } from "./document-navigation.tsx";
 import type { DocumentSummaryDto } from "@shared/documents.ts";
+import { createRandomId } from "@/lib/random-id.ts";
 
 export interface DocumentLocate {
     query: string;
@@ -122,7 +123,7 @@ export function locateSearchResult(
     restore: () => void,
 ) {
     if (!item.match) return;
-    const nonce = crypto.randomUUID();
+    const nonce = createRandomId();
     requestDocumentLocate(
         userId,
         item.id,

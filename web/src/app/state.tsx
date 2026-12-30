@@ -115,6 +115,7 @@ import {
     createAppearanceOwnerStore,
     queueAppearanceSync,
 } from "./appearance-sync.ts";
+import { createRandomId } from "@/lib/random-id.ts";
 
 export type Appearance = {
     theme: ThemeId;
@@ -722,7 +723,7 @@ function listenForAccountChange(changed: () => void) {
 
 function notifyAccountChange(sender: BroadcastChannel | undefined) {
     try {
-        localStorage.setItem(AUTH_CHANGE, crypto.randomUUID());
+        localStorage.setItem(AUTH_CHANGE, createRandomId());
     } catch {
         // Storage may be disabled while cookies and BroadcastChannel still work.
         // A new sender would echo back to this tab's own listener.

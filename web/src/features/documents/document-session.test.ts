@@ -1,4 +1,4 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import {
     assert,
     assertEquals,
@@ -293,6 +293,23 @@ function createHarness(opts: SessionHarnessOptions = {}) {
         },
     };
 }
+
+test("HTTP LAN: opening and saving an existing document without crypto.randomUUID", async () => {
+    vi.stubGlobal("crypto", {
+        getRandomValues: crypto.getRandomValues.bind(crypto),
+    });
+    try {
+        const { session, getDoc } = createHarness({ doc: { body: "原文" } });
+        await session.load();
+        assertEquals(session.getSnapshot().body, "原文");
+        session.edit({ body: "修改后的正文" });
+        assert(await session.save("manual"));
+        assertEquals(getDoc().body, "修改后的正文");
+        await session.destroy();
+    } finally {
+        vi.unstubAllGlobals();
+    }
+});
 
 test("a relock while opening invalidates the in-flight plaintext before an unlocked editor exists", async () => {
     const events = createMockEvents();
