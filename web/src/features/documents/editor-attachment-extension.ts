@@ -699,13 +699,18 @@ export async function uploadAndInsertDocumentAttachment(
     try {
         asset = await options.onUploadAttachment(file);
     } catch (error) {
-        if (!ownsView()) return false;
-        view.dispatch(
-            view.state.tr.setMeta(attachmentUploadTrackerKey, {
-                type: "remove",
-                id: uploadId,
-            }),
-        );
+        if (ownsView()) {
+            view.dispatch(
+                view.state.tr.setMeta(attachmentUploadTrackerKey, {
+                    type: "remove",
+                    id: uploadId,
+                }),
+            );
+        } else if (options.getAttachmentBinding || options.getDocumentId) {
+            // A pooled paste handler forwards to the current binding. The
+            // panel instead owns its feedback across editor mode changes.
+            return false;
+        }
         options.onError(
             error instanceof Error ? error.message : "附件上传失败",
         );

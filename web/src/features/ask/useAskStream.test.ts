@@ -908,6 +908,20 @@ test("late reopen and rename acknowledgements preserve a concurrent pin and newe
     }));
 });
 
+test("an instruction receipt carries an earlier manual rename without rolling back a later title", () => {
+    const original = makeConversation([], { titleManual: true, revision: 1 }).conversation;
+    const renamed = { ...original, title: "Renamed", updatedAt: 110 };
+    const instructed = { ...renamed, systemInstruction: "New instruction", updatedAt: 120, revision: 2 };
+    const rename = conversationEdit({ title: "Renamed" }, renamed, original);
+    const instruct = conversationEdit({ systemInstruction: "New instruction", expectedRevision: 1 }, instructed, original);
+    assertEquals(rename(instruct(original)), instructed);
+    assertEquals(instruct(rename(original)), instructed);
+    for (const updatedAt of [120, 130]) {
+        const later = { ...original, title: "Later", updatedAt };
+        assertEquals(rename(instruct(later)), { ...instructed, title: "Later", updatedAt });
+    }
+});
+
 test("a pending SSE snapshot keeps a later manual rename and closure over delayed PATCH receipts", async () => {
     const original = makeConversation([], { titleManual: true, closedAt: 101 }).conversation;
     const renamed = { ...original, title: "A", updatedAt: 110, closedAt: null };

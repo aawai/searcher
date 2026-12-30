@@ -10,6 +10,20 @@ export type ConversationEdit =
     | { title: string }
     | { systemInstruction: string | null; expectedRevision: number };
 
+// A revision-changing PATCH also observes prior manual renames. Carry that
+// title forward before its delayed receipt becomes older than this revision.
+// A newer or tied local rename still wins over the snapshot.
+export function conversationRevision(row: AiConversationDto, result: AiConversationDto) {
+    return {
+        revision: result.revision,
+        systemInstruction: result.systemInstruction,
+        updatedAt: Math.max(row.updatedAt, result.updatedAt),
+        ...(result.titleManual && result.updatedAt > row.updatedAt && {
+            title: result.title, titleManual: true,
+        }),
+    };
+}
+
 // PATCH returns a full DTO, but unrelated fields can already be stale by
 // the time the response arrives or is replayed over a pending sidebar read.
 export function conversationEdit(
@@ -25,7 +39,6 @@ export function conversationEdit(
             if (row.closedAt == null || row.closedAt > (original?.closedAt ?? 0)) return row;
             return { ...row, closedAt: result.closedAt };
         }
-        const updatedAt = Math.max(row.updatedAt, result.updatedAt);
         if ("title" in patch) {
             // Renames advance updatedAt but not revision. A newer branch
             // can also advance updatedAt without changing the old title.
@@ -36,10 +49,13 @@ export function conversationEdit(
                     (row.revision ?? 0) > (result.revision ?? 0) ||
                     (changed && row.updatedAt === result.updatedAt))
             ) return row;
-            return { ...row, title: result.title, titleManual: result.titleManual, updatedAt };
+            return {
+                ...row, title: result.title, titleManual: result.titleManual,
+                updatedAt: Math.max(row.updatedAt, result.updatedAt),
+            };
         }
         if ((row.revision ?? 0) > (result.revision ?? 0)) return row;
-        return { ...row, systemInstruction: result.systemInstruction, revision: result.revision, updatedAt };
+        return { ...row, ...conversationRevision(row, result) };
     };
 }
 

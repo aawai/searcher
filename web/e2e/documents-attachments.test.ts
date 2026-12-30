@@ -1,5 +1,6 @@
 import { runE2eStep } from "./helpers/step.ts";
 import { test } from "vitest";
+import type { Page } from "playwright";
 import { Buffer } from "node:buffer";
 import { assert, assertEquals } from "@std/assert";
 import { settlePresentation } from "./helpers/browser.ts";
@@ -10,6 +11,13 @@ import { apiRequest, openE2eHarness } from "./helpers/production-app.ts";
 const PDF_BYTES = Buffer.from(
     "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n",
 );
+
+async function assertAttachmentAlert(page: Page, expected: string) {
+    const alert = page.locator('.document-editor-alert[role="alert"]');
+    await alert.waitFor();
+    const text = await alert.innerText();
+    assert(text.includes(expected), text);
+}
 
 test.each([
     { failFirst: true, paste: false },
@@ -76,8 +84,7 @@ test.each([
     const items = panel.locator("[data-notes-attachment-item]");
     await items.filter({ hasText: paste ? "remote.pdf" : "remaining.pdf" }).waitFor();
     assertEquals(await items.filter({ hasText: "remote.pdf" }).count(), failFirst ? 0 : 1);
-    const message = failFirst ? "首个附件上传失败" : "文档已更新，请从附件面板重新插入";
-    await page.getByText(message, { exact: true }).waitFor();
+    await assertAttachmentAlert(page, failFirst ? "首个附件上传失败" : "从附件面板重新插入");
     assertEquals(paste ? await rich.textContent() : await source.inputValue(), body);
 });
 
@@ -114,9 +121,47 @@ test("Entering read-only reports an in-flight panel failure without sending the 
         release.resolve();
     }
     await page.locator('[data-notes-action="exit-readonly"]').waitFor();
-    await page.getByText("只读前上传失败", { exact: true }).waitFor();
+    await assertAttachmentAlert(page, "只读前上传失败");
     assertEquals(sent, 1);
     assertEquals(await rich.textContent(), "Unchanged");
+});
+
+test.each([false, true])("Panel feedback survives switching to source mode (upload fails: %s)", async (fail) => {
+    await using harness = await openE2eHarness({ domOnly: true });
+    await using session = await openDocumentPage(harness, "switch_upload", ({ note }) =>
+        note({ title: "Switch mode", body: "Keep this body" })
+    );
+    const { page, fixture: { id, body } } = session;
+    await openNoteRows(page);
+    await page.locator('[data-document-id="' + id + '"] h4 button').click();
+    const rich = page.locator(".document-editor-container .ProseMirror");
+    await rich.waitFor();
+    await page.locator('[data-notes-action="toggle-attachments"]').click();
+    const panel = page.locator('[data-notes-attachments-panel="true"]');
+    const release = Promise.withResolvers<void>();
+    const assets = "**/api/documents/" + id + "/assets";
+    const message = "Rejected pending file";
+    await page.route(assets, async (route) => {
+        if (route.request().method() !== "POST") return route.continue();
+        await release.promise;
+        if (fail) await route.fulfill({ status: 422, json: { status: false, message } });
+        else await route.continue();
+    });
+    const upload = page.waitForRequest(assets);
+    try {
+        await panel.locator('input[type="file"]').setInputFiles({
+            name: "pending.pdf", mimeType: "application/pdf", buffer: PDF_BYTES,
+        });
+        await upload;
+        await switchDocumentMode(page, "source");
+        await rich.waitFor({ state: "detached" });
+    } finally {
+        release.resolve();
+    }
+    await assertAttachmentAlert(page, fail ? message : "从附件面板重新插入");
+    const item = panel.locator("[data-notes-attachment-item]").filter({ hasText: "pending.pdf" });
+    assertEquals(await item.count(), fail ? 0 : 1);
+    assertEquals(await page.locator('[data-notes-field="source"]').inputValue(), body);
 });
 
 test.each([false, true])("Favorite during attachment extraction preserves feedback, not insertion (download fails: %s)", async (fail) => {
@@ -147,7 +192,8 @@ test.each([false, true])("Favorite during attachment extraction preserves feedba
     const original = await source.elementHandle();
     assert(original);
     await page.locator('[data-notes-action="toggle-attachments"]').click();
-    await page.getByRole("button", { name: "更多操作 report.pdf" }).click();
+    const report = page.locator("[data-notes-attachment-item]").filter({ hasText: "report.pdf" });
+    await report.locator('button[aria-haspopup="menu"]').click();
     const download = "**/api/documents/" + id + "/assets/*";
     const release = Promise.withResolvers<void>();
     await page.route(download, async (route) => {
@@ -157,14 +203,14 @@ test.each([false, true])("Favorite during attachment extraction preserves feedba
     });
     const request = page.waitForRequest(download);
     try {
-        await page.getByRole("menuitem", { name: "提取正文" }).click();
+        await page.locator('[data-notes-action="extract-attachment"]').click();
         await request;
         await apiRequest(page, "/api/documents/" + id, "PATCH", { version, isFavorite: true });
         await page.waitForFunction((node) => !node.isConnected, original);
     } finally {
         release.resolve();
     }
-    await page.getByText(fail ? "HTTP 503" : "文档已更新，请重新提取正文", { exact: true }).waitFor();
+    await assertAttachmentAlert(page, fail ? "HTTP 503" : "重新提取正文");
     assertEquals(await source.inputValue(), body);
 });
 

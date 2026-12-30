@@ -28,7 +28,7 @@ function model(id: string, enabled = true) {
     };
 }
 
-for (const outcome of ["success", "refresh failure", "patch failure", "default", "expired", "unmounted", "batch leave", "batch expired", "batch success", "batch overlap", "defaults", "withdrawn", "batch reverses"]) {
+for (const outcome of ["success", "refresh failure", "patch failure", "default", "expired", "unmounted", "batch leave", "batch expired", "batch success", "batch removed", "batch overlap", "defaults", "withdrawn", "batch reverses"]) {
     test(`concurrent model changes: ${outcome}`, async () => {
         authSession.isCurrent.mockReturnValue(true);
         changed.mockClear();
@@ -40,7 +40,14 @@ for (const outcome of ["success", "refresh failure", "patch failure", "default",
         const writes: string[] = [];
         let reads = 0;
         await withMockFetch(async (url) => {
-            if (requestPath(url).startsWith("/api/ai/models/")) writes.push(requestPath(url).slice(-1));
+            if (requestPath(url).startsWith("/api/ai/models/")) {
+                writes.push(requestPath(url).slice(-1));
+                if (outcome === "batch removed") {
+                    return new Response(JSON.stringify({ status: false, message: "Model unavailable" }), { status: 404 });
+                }
+            }
+            if (outcome === "batch removed" && writes.length &&
+                ["/api/ai/models", "/api/ai/providers"].includes(requestPath(url))) return okEnvelopeResponse([]);
             switch (requestPath(url)) {
                 case "/api/ai/model-defaults": return okEnvelopeResponse({ models: [], defaults: {} });
                 case "/api/ai/providers": return okEnvelopeResponse([provider]);
@@ -102,6 +109,14 @@ for (const outcome of ["success", "refresh failure", "patch failure", "default",
                     return;
                 }
                 await ctx.actFlush(() => batch.click());
+                if (outcome === "batch removed") {
+                    expect(writes).toEqual(Array.from("ABCDEF"));
+                    expect(toggle("A")).toBeNull();
+                    expect(ctx.host.querySelector('[aria-label="启用服务商 Provider"]')).toBeNull();
+                    expect(ctx.host.textContent).toContain("Model unavailable");
+                    expect(changed).not.toHaveBeenCalled();
+                    return;
+                }
                 if (outcome === "batch success") {
                     await ctx.render(<div />);
                     await ctx.actFlush(() => a.resolve(okEnvelopeResponse(model("A", false))));

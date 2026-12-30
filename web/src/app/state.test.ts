@@ -1,6 +1,6 @@
 import { test, vi } from "vitest";
 import { DraftStore } from "../features/ask/draft-store.ts";
-import { draftKeys, epochKey, ownerPrefix } from "./session-drafts.ts";
+import { captureDraftCleanup, draftKeys, epochKey, ownerPrefix } from "./session-drafts.ts";
 import * as localDrafts from "../features/documents/local-drafts.ts";
 import { assertEquals, assertRejects } from "@std/assert";
 import { act, createElement, StrictMode, useLayoutEffect } from "react";
@@ -1133,6 +1133,7 @@ for (const outcome of ["anonymous", "expired", "other tab"] as const) {
                 });
                 assertEquals(state.user, null);
                 const marker = localStorage.getItem("searcher:auth-change");
+                const finishLogout = outcome === "other tab" ? captureDraftCleanup(user.id) : undefined;
                 await ctx.actFlush(async () => {
                     submitted.resolve({ user });
                     await login;
@@ -1141,6 +1142,23 @@ for (const outcome of ["anonymous", "expired", "other tab"] as const) {
                 assertEquals(state.user?.id ?? null, outcome === "other tab" ? null : user.id);
                 assertEquals(state.aiHandoff?.owner ?? null, outcome === "other tab" ? null : user.id);
                 assertEquals(state.ready, true);
+                if (finishLogout) {
+                    // The next page loads the new cookie. Its draft must outlive
+                    // the previous tab's delayed logout acknowledgement.
+                    const writer = new DraftStore(user.id);
+                    const closeWriter = writer.connect(() => {});
+                    writer.save({ conversationId: "saved", branchId: null, newId: "" }, false, undefined,
+                        { text: "new login", attachments: false, refs: [] });
+                    closeWriter();
+                    finishLogout(true);
+                    const reader = new DraftStore(user.id);
+                    const closeReader = reader.connect(() => {});
+                    try {
+                        assertEquals(reader.list().map((entry) => entry.text), ["new login"]);
+                    } finally {
+                        closeReader();
+                    }
+                }
             }));
         } finally {
             globalThis.indexedDB = original;

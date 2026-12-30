@@ -63,7 +63,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
         const [instruction, setInstruction] = useState<string | null>("private");
         const [data, setData] = useState<ConversationFullData | null>(
             existing ? {
-                conversation: { id: "c-1", activeLeafMessageId: "answer", historyEnabled: true, spaceId },
+                conversation: { id: "c-1", activeLeafMessageId: "answer", historyEnabled: true, spaceId, title: "chat", updatedAt: 1 },
                 messages: [message, original],
             } as ConversationFullData : null,
         );
@@ -131,13 +131,17 @@ test("moving a conversation uses the instruction belonging to the accepted revis
         };
         await actFlush(() => f.session.moved(saved));
         expect(f.session.delivery.build("first").systemInstruction).toBe("old");
-        const moved = { ...saved, revision: 3, updatedAt: 4, spaceId: "space", systemInstruction: null };
+        const moved = {
+            ...saved, revision: 3, updatedAt: 4, spaceId: "space", systemInstruction: null,
+            title: "Renamed before moving", titleManual: true,
+        };
         f.read.mockResolvedValueOnce([moved]);
         await actFlush(() => f.session.moved(moved));
         expect(f.history).toEqual([moved]);
         expect(f.session.delivery.build("next").systemInstruction).toBeUndefined();
         await actFlush(() => f.session.moved(saved));
         expect(f.session.delivery.build("again").systemInstruction).toBeUndefined();
+        expect(f.session.conversation?.title).toBe(moved.title);
     });
 });
 

@@ -1519,14 +1519,14 @@ function AppSessionState({ boot, sessionRef, children }: {
         setLoginPending(true);
         try {
             const { user: nextUser } = await request();
-            // The shared cookie changed even if another tab superseded this
-            // form or its root was removed before we received the response.
+            // Set-Cookie also affects future page loads. Fence off pending
+            // logout cleanups before notifying other tabs, even for a stale UI.
+            renewDraftSession(nextUser.id);
             notifyAccountChange(accountChannel.current);
             const previous = sessionRef.current;
             if (!previous || attempt !== loginAttempt.current) return;
             setAuthConnectionError(false);
             markConfirmed(true);
-            renewDraftSession(nextUser.id);
             writeFirstFrameOwner(firstFrame, nextUser.id);
             writeFirstFrameUser(firstFrame, nextUser);
             updateUser(nextUser, true, false, seedAppearance);

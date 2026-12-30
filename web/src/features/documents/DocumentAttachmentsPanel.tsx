@@ -418,6 +418,7 @@ export function DocumentAttachmentsPanel({
                                                     )}
                                                     {canExtract && (
                                                         <DropdownMenuItem
+                                                            data-notes-action="extract-attachment"
                                                             disabled={disabled || Boolean(
                                                                 extractingId,
                                                             )}

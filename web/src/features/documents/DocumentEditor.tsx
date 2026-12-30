@@ -1493,7 +1493,7 @@ export function DocumentEditor({
         return () => { assetAccessEpoch.current++; };
     }, [session, unavailable]);
     const assetEpoch = useRef(0);
-    useLayoutEffect(() => () => { assetEpoch.current++; }, [session, snapshot.editorEpoch, unavailable]);
+    useLayoutEffect(() => () => { assetEpoch.current++; }, [session, snapshot.editorEpoch, unavailable, richMode]);
     const attachmentsLoadSeqRef = useRef(0);
     const loadAttachments = useCallback(
         async (targetId: string) => {

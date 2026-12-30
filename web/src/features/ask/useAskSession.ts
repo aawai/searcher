@@ -36,6 +36,7 @@ import type { TemporaryLeaseOwner } from "./temporary-lease.ts";
 import type { UseAskStreamResult } from "./useAskStream.ts";
 import { chatProgress, useChatTasks } from "./useChatTasks.ts";
 import { conversationUrl, useConversationView } from "./useConversationView.ts";
+import { conversationRevision } from "./useConversationHistory.ts";
 import { useAskDraft } from "./useAskDraft.ts";
 import { useAskDelivery } from "./useAskDelivery.ts";
 import { useSpaces } from "./SpaceNavigator.tsx";
@@ -50,9 +51,7 @@ function mergeScope(data: ConversationFullData | null, result: AiConversationDto
         ...data,
         conversation: {
             ...row,
-            revision: result.revision,
-            systemInstruction: result.systemInstruction,
-            updatedAt: Math.max(row.updatedAt, result.updatedAt),
+            ...conversationRevision(row, result),
             spaceId: result.spaceId,
             historyEnabled: result.historyEnabled,
             temporaryLease: result.temporaryLease,

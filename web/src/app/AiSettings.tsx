@@ -436,8 +436,9 @@ export function AiSettings({ host }: { host: PageHost }) {
             if (!mounted.current) return;
             if (changed > 0) {
                 setModels((prev) => prev.map((model) => mergeModel(model, changes.get(model.id))));
-                await load();
             }
+            // Even a fully rejected batch can mean the provider was removed elsewhere.
+            await load();
             if (!mounted.current || !authSession.isCurrent()) return;
             if (firstError) {
                 setError(firstError);
