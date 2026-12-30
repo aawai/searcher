@@ -78,7 +78,8 @@ export function useConversationView({
     const id = conv?.id;
     const [view, setView] = useState<Cursor>();
     const [focus, setFocus] = useState<ReadingFocus>();
-    const [notice, setNotice] = useState("");
+    // A draft warning belongs to the pinned reading cursor, not the conversation.
+    const [notice, setNotice] = useState<string | Cursor>("");
     const [full, setFull] = useState(false);
     const current = view?.conversationId === id ? view : undefined;
     const active = conv?.activeLeafMessageId ?? null;
@@ -338,6 +339,7 @@ export function useConversationView({
                 previous && !restore && !options.afterTask && !preferred?.side &&
                 (!preferred || preferred.leaf === previous.conversation.activeLeafMessageId) &&
                 previous.conversation.branchRevision !== next.conversation.branchRevision &&
+                previous.conversation.activeLeafMessageId !== next.conversation.activeLeafMessageId &&
                 hasUnsent()
             ) {
                 preferred = {
@@ -346,7 +348,7 @@ export function useConversationView({
                     intent: "fixed",
                 };
                 setView(preferred);
-                setNotice("其他窗口已更改续写位置。草稿仍在原分支，请选择继续位置。");
+                setNotice(preferred);
             }
             if (restore) restoreSide(restore, next);
             else if (anchor) {
@@ -552,10 +554,12 @@ export function useConversationView({
             ),
         [data?.messages, branch, focus?.messageId, side?.id],
     );
+    const reviewing = !side && !!current && leaf !== active && !isStreaming;
     return {
         viewport,
         focus,
-        notice,
+        notice: typeof notice === "string" ? notice
+            : reviewing && current === notice ? "续写位置已变化，草稿仍在原分支。" : "",
         setNotice,
         current,
         side,
@@ -574,7 +578,7 @@ export function useConversationView({
         accept,
         continueComparison,
         discard,
-        reviewing: !side && !!current && leaf !== active && !isStreaming,
+        reviewing,
         segmented: reading.segmented,
     };
 }
