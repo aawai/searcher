@@ -665,6 +665,7 @@ export async function uploadAndInsertDocumentAttachment(
     options: {
         getDocumentId?: () => string;
         documentId?: string;
+        getAttachmentBinding?: () => object | null;
         onUploadAttachment: (file: File) => Promise<DocumentAssetDto>;
         onError: (message: string) => void;
     },
@@ -672,6 +673,9 @@ export async function uploadAndInsertDocumentAttachment(
     if (isEditorDead(view)) return false;
     const readDocId = () => options.getDocumentId?.() ?? options.documentId ?? "";
     const expectedDocId = readDocId();
+    const binding = options.getAttachmentBinding?.();
+    const ownsView = () => !isEditorDead(view) && readDocId() === expectedDocId &&
+        options.getAttachmentBinding?.() === binding;
     const safePos = Math.max(0, Math.min(view.state.doc.content.size, pos));
     const bookmark = Selection.near(view.state.doc.resolve(safePos))
         .getBookmark();
@@ -695,27 +699,25 @@ export async function uploadAndInsertDocumentAttachment(
     try {
         asset = await options.onUploadAttachment(file);
     } catch (error) {
-        if (!isEditorDead(view)) {
-            view.dispatch(
-                view.state.tr.setMeta(attachmentUploadTrackerKey, {
-                    type: "remove",
-                    id: uploadId,
-                }),
-            );
-        }
+        if (!ownsView()) return false;
+        view.dispatch(
+            view.state.tr.setMeta(attachmentUploadTrackerKey, {
+                type: "remove",
+                id: uploadId,
+            }),
+        );
         options.onError(
             error instanceof Error ? error.message : "附件上传失败",
         );
         return false;
     }
 
-    if (isEditorDead(view)) return false;
+    if (!ownsView()) return false;
     const tracked = (attachmentUploadTrackerKey.getState(view.state) ?? [])
         .find((u) => u.id === uploadId);
     if (
         !tracked ||
         tracked.documentId !== expectedDocId ||
-        readDocId() !== expectedDocId ||
         (expectedDocId && asset.documentId !== expectedDocId)
     ) {
         if (tracked) {

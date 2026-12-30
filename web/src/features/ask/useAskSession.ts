@@ -51,6 +51,7 @@ function mergeScope(data: ConversationFullData | null, result: AiConversationDto
         conversation: {
             ...row,
             revision: result.revision,
+            systemInstruction: result.systemInstruction,
             updatedAt: Math.max(row.updatedAt, result.updatedAt),
             spaceId: result.spaceId,
             historyEnabled: result.historyEnabled,

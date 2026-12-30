@@ -630,7 +630,7 @@ function AskWorkspaceContent({
                 ? (event.stop ?? null)
                 : null;
             if (!event.isStreaming) {
-                void loadHistory().catch(() => {});
+                void loadHistory("silent").catch(() => {});
             }
         });
         return () => {
@@ -814,7 +814,7 @@ function AskWorkspaceContent({
                 void patchConversation(
                     id,
                     { closed: false },
-                    { syncHistory: true, checkEpoch: true },
+                    { original: data.conversation, checkEpoch: true },
                 );
 
             if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
@@ -840,7 +840,7 @@ function AskWorkspaceContent({
     async function patchConversation(
         id: string,
         patch: ConversationEdit,
-        options?: { syncHistory?: boolean; checkEpoch?: boolean },
+        options?: { original: AiConversationDto | undefined; checkEpoch?: boolean },
     ): Promise<AiConversationDto | null> {
         const epoch = generationEpochRef.current;
         try {
@@ -851,8 +851,8 @@ function AskWorkspaceContent({
             if (options?.checkEpoch && epoch !== generationEpochRef.current) {
                 return null;
             }
-            const merge = conversationEdit(patch, result);
-            if (options?.syncHistory) updateHistory((items) => items.map(merge));
+            const merge = conversationEdit(patch, result, options?.original);
+            if (!("systemInstruction" in patch)) updateHistory((items) => items.map(merge));
             setConversation((curr) =>
                 curr?.conversation.id === id
                     ? { ...curr, conversation: merge(curr.conversation) }
@@ -872,7 +872,8 @@ function AskWorkspaceContent({
             id,
             { title: nextTitle },
             {
-                syncHistory: true,
+                original: history.find((item) => item.id === id) ??
+                    (conversation?.conversation.id === id ? conversation.conversation : undefined),
             },
         );
     }

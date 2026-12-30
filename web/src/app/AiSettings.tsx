@@ -38,7 +38,27 @@ import { WebSearchSettingsSection } from "../features/ai-settings/WebSearchSetti
 import "./settings.css";
 import "./ai-settings.css";
 
-type ChangeModelResult = { ok: true } | { ok: false; message: string };
+type ChangeModelResult = { ok: true; model: AiModelDto } | { ok: false; message: string };
+
+// A provider refresh can withdraw a model before an earlier PATCH replies.
+// Only an explicit default selection may promote a previously unselected row.
+function mergeModel(model: AiModelDto, updated: AiModelDto | undefined) {
+    if (!updated || model.updatedAt > updated.updatedAt) return model;
+    return updated.isDefault && !model.isDefault ? { ...updated, isDefault: false } : updated;
+}
+
+function selectDefault(models: AiModelDto[], updated: AiModelDto) {
+    const target = models.find((model) => model.id === updated.id);
+    if (!target || target.updatedAt > updated.updatedAt || models.some((model) =>
+        model.providerId === updated.providerId && model.isDefault && model.updatedAt > updated.updatedAt
+    )) return models;
+    return models.map((model) => {
+        if (model.id === updated.id) return updated;
+        return model.providerId === updated.providerId && model.isDefault
+            ? { ...model, isDefault: false }
+            : model;
+    });
+}
 
 function modelEnablePatch(
     scope: AiProviderDto["scope"],
@@ -68,6 +88,8 @@ export function AiSettings({ host }: { host: PageHost }) {
     const { location, Link } = host;
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
     const [models, setModels] = useState<AiModelDto[]>([]);
+    const [defaultsRevision, setDefaultsRevision] = useState(0);
+    const noticeId = useRef(0);
     const [editing, setEditing] = useState<string | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [configuringModel, setConfiguringModel] = useState<AiModelDto | null>(
@@ -101,8 +123,8 @@ export function AiSettings({ host }: { host: PageHost }) {
         done: Deferred<void>;
     } | null>(null);
     const mounted = useRef(false);
-    const modelWrites = useRef(new Map<string, Promise<void>>());
-    const defaultWrites = useRef(new Map<string, Promise<void>>());
+    const [modelWrites] = useState(() => new Map<string, Promise<void>>());
+    const [defaultWrites] = useState(() => new Map<string, Promise<void>>());
     const refresh = useCallback(async (request: AbortController, expectedUserId: string) => {
         const options = { signal: request.signal, expectedUserId };
         try {
@@ -140,10 +162,13 @@ export function AiSettings({ host }: { host: PageHost }) {
         }
     }, [authSession]);
 
-    const load = useCallback(() => {
+    const load = useCallback((initial = false) => {
         if (!mounted.current || !authSession.userId || !authSession.isCurrent()) {
             return Promise.resolve();
         }
+        // The purpose policy loads itself on mount. Refresh it once per action,
+        // not once per row receipt and again for the replacement snapshot.
+        if (!initial) setDefaultsRevision((revision) => revision + 1);
         // Superseded callers stay pending and share the latest snapshot or error.
         const done = pendingLoad.current?.done ?? createDeferred<void>();
         pendingLoad.current?.request.abort();
@@ -155,7 +180,7 @@ export function AiSettings({ host }: { host: PageHost }) {
 
     useEffect(() => {
         mounted.current = true;
-        void load().catch((e) => setError(errorMessage(e)));
+        void load(true).catch((e) => setError(errorMessage(e)));
         return () => {
             mounted.current = false;
             pendingLoad.current?.request.abort();
@@ -189,6 +214,14 @@ export function AiSettings({ host }: { host: PageHost }) {
         setIsModalOpen(true);
     }
 
+    function beginNotice(clear = true) {
+        const id = ++noticeId.current;
+        if (clear) setStatus("");
+        return (message: string) => {
+            if (id === noticeId.current && mounted.current && authSession.isCurrent()) setStatus(message);
+        };
+    }
+
     async function changeModel(
         id: string,
         patch: Record<string, unknown>,
@@ -205,11 +238,11 @@ export function AiSettings({ host }: { host: PageHost }) {
             // A batch can overlap a row edit. Default selections also write every
             // sibling's default flag, and updatedAt can tie across transactions.
             const providerId = options?.defaultProviderId;
-            const previousModel = modelWrites.current.get(id);
-            const previousDefault = providerId && defaultWrites.current.get(providerId);
+            const previousModel = modelWrites.get(id);
+            const previousDefault = providerId && defaultWrites.get(providerId);
             const done = createDeferred<void>();
-            modelWrites.current.set(id, done.promise);
-            if (providerId) defaultWrites.current.set(providerId, done.promise);
+            modelWrites.set(id, done.promise);
+            if (providerId) defaultWrites.set(providerId, done.promise);
             let updated: AiModelDto;
             try {
                 if (previousModel) await previousModel;
@@ -222,37 +255,25 @@ export function AiSettings({ host }: { host: PageHost }) {
                     { ...json("PATCH", patch), expectedUserId: authSession.userId },
                 );
             } finally {
-                if (modelWrites.current.get(id) === done.promise) modelWrites.current.delete(id);
-                if (providerId && defaultWrites.current.get(providerId) === done.promise) {
-                    defaultWrites.current.delete(providerId);
+                if (modelWrites.get(id) === done.promise) modelWrites.delete(id);
+                if (providerId && defaultWrites.get(providerId) === done.promise) {
+                    defaultWrites.delete(providerId);
                 }
                 done.resolve();
             }
             if (!authSession.isCurrent()) return { ok: false, message: "" };
-            if (reload) notifyAiModelsChanged();
-            if (!mounted.current) return reload ? { ok: false, message: "" } : { ok: true };
-            // A batch defers its replacement GET until the last PATCH.
-            pendingLoad.current?.request.abort();
-            setModels((prev) => prev.map((model) => {
-                if (model.id === updated.id) {
-                    // An ordinary PATCH can clear a default, but cannot promote
-                    // a model from an old snapshot after another selection.
-                    return !providerId && updated.isDefault && !model.isDefault
-                        ? { ...updated, isDefault: false }
-                        : updated;
-                }
-                if (providerId && updated.isDefault && model.providerId === providerId && model.isDefault) {
-                    return { ...model, isDefault: false };
-                }
-                return model;
-            }));
-            if (reload) {
-                await load();
-                if (!mounted.current || !authSession.isCurrent()) {
-                    return { ok: false, message: "" };
-                }
-            }
-            return { ok: true };
+            // A batch owns its receipts until completion. It must not cancel
+            // another provider's GET or force a policy reload on each PATCH.
+            if (!reload) return { ok: true, model: updated };
+            notifyAiModelsChanged();
+            if (!mounted.current) return { ok: false, message: "" };
+            setModels((prev) => providerId && updated.isDefault
+                ? selectDefault(prev, updated)
+                : prev.map((model) => model.id === id ? mergeModel(model, updated) : model)
+            );
+            await load();
+            if (!mounted.current || !authSession.isCurrent()) return { ok: false, message: "" };
+            return { ok: true, model: updated };
         } catch (e) {
             const message = errorMessage(e);
             if (showPageError && mounted.current && authSession.isCurrent()) setError(message);
@@ -272,7 +293,7 @@ export function AiSettings({ host }: { host: PageHost }) {
         declarations?: UpdateModelInput,
     ): Promise<string | null> {
         setWorking(true);
-        setStatus("");
+        const publish = beginNotice();
         try {
             const result = await changeModel(
                 modelId,
@@ -287,7 +308,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             );
             if (!result.ok) return result.message;
             setConfiguringModel(null);
-            setStatus(successMessage);
+            publish(successMessage);
             return null;
         } finally {
             setWorking(false);
@@ -297,7 +318,7 @@ export function AiSettings({ host }: { host: PageHost }) {
     async function saveProvider(
         payload: ProviderSavePayload,
     ): Promise<string | null> {
-        setStatus("");
+        const publish = beginNotice();
         setWorking(true);
         try {
             const url = payload.editingId
@@ -328,7 +349,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             if (authSession.isCurrent()) notifyAiModelsChanged();
             setEditing(null);
             setIsModalOpen(false);
-            setStatus(payload.editingId ? "已保存" : "已添加服务商");
+            publish(payload.editingId ? "已保存" : "已添加服务商");
             return null;
         } catch (e) {
             return errorMessage(e);
@@ -345,12 +366,12 @@ export function AiSettings({ host }: { host: PageHost }) {
         if (working) return;
         setWorking(true);
         setError("");
-        if (clearStatus) setStatus("");
+        const publish = beginNotice(clearStatus);
         try {
             await request();
             await load();
             if (authSession.isCurrent()) notifyAiModelsChanged();
-            setStatus(successMessage);
+            publish(successMessage);
         } catch (e) {
             setError(errorMessage(e));
         } finally {
@@ -363,23 +384,21 @@ export function AiSettings({ host }: { host: PageHost }) {
         model: AiModelDto,
         checked: boolean,
     ) {
+        const publish = !checked && model.isDefault ? beginNotice() : undefined;
         const result = await changeModel(
             model.id,
             modelEnablePatch(provider.scope, checked),
         );
-        if (result.ok && !checked && model.isDefault) {
-            setStatus("已停用并取消默认");
-        }
+        if (result.ok) publish?.("已停用并取消默认");
     }
 
     async function handleToggleModelVisible(
         model: AiModelDto,
         checked: boolean,
     ) {
+        const publish = !checked && model.isDefault ? beginNotice() : undefined;
         const result = await changeModel(model.id, { visibleToUsers: checked });
-        if (result.ok && !checked && model.isDefault) {
-            setStatus("已隐藏并取消默认");
-        }
+        if (result.ok) publish?.("已隐藏并取消默认");
     }
 
     async function batchToggleModels(
@@ -397,8 +416,8 @@ export function AiSettings({ host }: { host: PageHost }) {
 
         setBatchProviderId(provider.id);
         setError("");
-        setStatus("");
-        let changed = 0;
+        const publish = beginNotice();
+        const changes = new Map<string, AiModelDto>();
         let firstError = "";
         try {
             const patch = modelEnablePatch(provider.scope, enable);
@@ -408,18 +427,22 @@ export function AiSettings({ host }: { host: PageHost }) {
                     showPageError: false,
                     reload: false,
                 });
-                if (result.ok) changed++;
+                if (result.ok) changes.set(model.id, result.model);
                 else if (!firstError) firstError = result.message;
             }
             if (!authSession.isCurrent()) return;
+            const changed = changes.size;
             if (changed > 0) notifyAiModelsChanged();
             if (!mounted.current) return;
-            await load();
+            if (changed > 0) {
+                setModels((prev) => prev.map((model) => mergeModel(model, changes.get(model.id))));
+                await load();
+            }
             if (!mounted.current || !authSession.isCurrent()) return;
             if (firstError) {
                 setError(firstError);
             } else if (changed > 0) {
-                setStatus(
+                publish(
                     enable
                         ? `已启用 ${changed} 个模型`
                         : `已停用 ${changed} 个模型`,
@@ -447,6 +470,7 @@ export function AiSettings({ host }: { host: PageHost }) {
 
     async function handleConfirmDelete() {
         if (!deleteTarget || isDeleting) return;
+        const publish = beginNotice();
         setIsDeleting(true);
         setWorking(true);
         setError("");
@@ -458,7 +482,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             setDeleteTarget(null);
             await load();
             if (authSession.isCurrent()) notifyAiModelsChanged();
-            setStatus("服务商已删除");
+            publish("服务商已删除");
             requestAnimationFrame(() => {
                 (addButtonRef.current ?? headerHeadingRef.current)?.focus();
             });
@@ -588,7 +612,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                 />
             ))}
 
-            <PurposeDefaultsSettings models={models} />
+            <PurposeDefaultsSettings revision={defaultsRevision} />
             <BoundedUsageSettings />
             <SettingsGroup title="扩展能力">
                 <WebSearchSettingsSection
@@ -597,7 +621,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                     embedded
                 />
                 <AiIconPromptSettings
-                    onStatus={setStatus}
+                    onStatus={(message) => beginNotice(false)(message)}
                     onError={setError}
                     embedded
                 />

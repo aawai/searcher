@@ -12,12 +12,30 @@ export type ConversationEdit =
 
 // PATCH returns a full DTO, but unrelated fields can already be stale by
 // the time the response arrives or is replayed over a pending sidebar read.
-export function conversationEdit(patch: ConversationEdit, result: AiConversationDto) {
+export function conversationEdit(
+    patch: ConversationEdit,
+    result: AiConversationDto,
+    original: AiConversationDto | undefined,
+) {
     return (row: AiConversationDto): AiConversationDto => {
         if (row.id !== result.id) return row;
-        if ("closed" in patch) return { ...row, closedAt: result.closedAt };
+        // Closing only writes closedAt, not updatedAt or revision. Reopen
+        // the observed closure, never a subsequent one from another window.
+        if ("closed" in patch) {
+            if (row.closedAt == null || row.closedAt > (original?.closedAt ?? 0)) return row;
+            return { ...row, closedAt: result.closedAt };
+        }
         const updatedAt = Math.max(row.updatedAt, result.updatedAt);
         if ("title" in patch) {
+            // Renames advance updatedAt but not revision. A newer branch
+            // can also advance updatedAt without changing the old title.
+            const changed = row.title !== original?.title || !original?.titleManual;
+            if (
+                row.titleManual && row.title !== result.title &&
+                (row.updatedAt > result.updatedAt ||
+                    (row.revision ?? 0) > (result.revision ?? 0) ||
+                    (changed && row.updatedAt === result.updatedAt))
+            ) return row;
             return { ...row, title: result.title, titleManual: result.titleManual, updatedAt };
         }
         if ((row.revision ?? 0) > (result.revision ?? 0)) return row;
@@ -29,23 +47,22 @@ export function conversationEdit(patch: ConversationEdit, result: AiConversation
 export function useConversationHistory(accountId: string | null) {
     const [history, setHistory] = useState<AiConversationDto[]>([]);
     const [pending] = useState(() => new Set<HistoryRead>());
-    const latest = useRef<HistoryRead | null>(null);
+    const latestReportable = useRef<HistoryRead | null>(null);
     useEffect(() => () => pending.clear(), [accountId, pending]);
-    const loadHistory = useCallback(async () => {
+    const loadHistory = useCallback(async (mode: "report" | "silent" = "report") => {
         if (!accountId) return;
         const request: HistoryRead = {};
         pending.add(request);
-        latest.current = request;
+        if (mode === "report") latestReportable.current = request;
         let rows: AiConversationDto[];
         try {
             rows = await api<AiConversationDto[]>("/api/ai/conversations");
         } catch (error) {
-            // Only the latest attempt owns error reporting. Never clear a
-            // shared error on success: it may belong to an unrelated stream.
-            if (pending.delete(request) && latest.current === request) throw error;
+            // Silent reads can supersede visible failures only by succeeding.
+            if (pending.delete(request) && (mode === "silent" || latestReportable.current === request)) throw error;
             return;
         } finally {
-            if (latest.current === request) latest.current = null;
+            if (latestReportable.current === request) latestReportable.current = null;
         }
         if (!pending.has(request)) return;
         // Only a successful snapshot supersedes earlier reads. A pending or

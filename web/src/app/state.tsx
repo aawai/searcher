@@ -716,19 +716,18 @@ function accountChangeMarker() {
 function listenForAccountChange(changed: () => void) {
     if (typeof BroadcastChannel === "undefined") return;
     const channel = new BroadcastChannel(AUTH_CHANGE);
-    channel.addEventListener("message", changed);
-    return () => {
-        channel.removeEventListener("message", changed);
-        channel.close();
-    };
+    channel.onmessage = changed;
+    return channel;
 }
 
-function notifyAccountChange() {
+function notifyAccountChange(sender: BroadcastChannel | undefined) {
     try {
         localStorage.setItem(AUTH_CHANGE, crypto.randomUUID());
     } catch {
         // Storage may be disabled while cookies and BroadcastChannel still work.
-        if (typeof BroadcastChannel !== "undefined") {
+        // A new sender would echo back to this tab's own listener.
+        if (sender) sender.postMessage(null);
+        else if (typeof BroadcastChannel !== "undefined") {
             const channel = new BroadcastChannel(AUTH_CHANGE);
             channel.postMessage(null);
             channel.close();
@@ -927,6 +926,7 @@ function AppSessionState({ boot, sessionRef, children }: {
     const updateWebAppsCache = useCallback((apps: ExtendedWebApp[]) => {
         if (authSession.isCurrent()) webAppsCache.update(apps);
     }, [authSession, webAppsCache]);
+    const accountChannel = useRef<BroadcastChannel | undefined>(undefined);
     const loginAttempt = useRef(0);
     const postingLogin = useRef(false);
     const [loginPending, setLoginPending] = useState(false);
@@ -1263,13 +1263,14 @@ function AppSessionState({ boot, sessionRef, children }: {
         const resume = (event: PageTransitionEvent) => {
             if (event.persisted && (suspended === undefined || suspended !== accountChangeMarker())) changed();
         };
-        const stopChannel = listenForAccountChange(changed);
+        accountChannel.current = listenForAccountChange(changed);
         window.addEventListener("storage", storage);
         window.addEventListener("pagehide", suspend);
         window.addEventListener("pageshow", resume);
         globalThis.addEventListener("searcher:auth-expired", expired);
         return () => {
-            stopChannel?.();
+            accountChannel.current?.close();
+            accountChannel.current = undefined;
             window.removeEventListener("storage", storage);
             window.removeEventListener("pagehide", suspend);
             window.removeEventListener("pageshow", resume);
@@ -1518,12 +1519,14 @@ function AppSessionState({ boot, sessionRef, children }: {
         setLoginPending(true);
         try {
             const { user: nextUser } = await request();
+            // The shared cookie changed even if another tab superseded this
+            // form or its root was removed before we received the response.
+            notifyAccountChange(accountChannel.current);
             const previous = sessionRef.current;
             if (!previous || attempt !== loginAttempt.current) return;
             setAuthConnectionError(false);
             markConfirmed(true);
             renewDraftSession(nextUser.id);
-            notifyAccountChange();
             writeFirstFrameOwner(firstFrame, nextUser.id);
             writeFirstFrameUser(firstFrame, nextUser);
             updateUser(nextUser, true, false, seedAppearance);
@@ -1569,7 +1572,7 @@ function AppSessionState({ boot, sessionRef, children }: {
             clearAuthCache();
             markConfirmed(false);
             updateUser(null);
-            notifyAccountChange();
+            notifyAccountChange(accountChannel.current);
             return true;
         }
         if (!options?.force) {
@@ -1601,7 +1604,7 @@ function AppSessionState({ boot, sessionRef, children }: {
         // The shell's storage/channel listeners can disappear before the reply.
         // Keep the BroadcastChannel fallback alive for this receipt only.
         let superseded = false;
-        const stopListening = listenForAccountChange(() => { superseded = true; });
+        const departureChannel = listenForAccountChange(() => { superseded = true; });
         const cleanup = captureDraftCleanup(session.userId);
         try {
             await api("/api/auth/logout", {
@@ -1612,7 +1615,7 @@ function AppSessionState({ boot, sessionRef, children }: {
             cleanup(false);
             throw error;
         } finally {
-            stopListening?.();
+            departureChannel?.close();
         }
         cleanup(true);
         if (!session.isCurrent()) {
@@ -1624,7 +1627,7 @@ function AppSessionState({ boot, sessionRef, children }: {
                 (owner === null || owner === session.userId)) {
                 writeFirstFrameOwner(firstFrame, null);
                 void clearUserSnapshots(session.userId);
-                notifyAccountChange();
+                notifyAccountChange(accountChannel.current);
             }
             if (plan) await cleanAfterLogout(plan);
             return false;
@@ -1633,7 +1636,7 @@ function AppSessionState({ boot, sessionRef, children }: {
         clearAuthCache();
         markConfirmed(false);
         updateUser(null);
-        notifyAccountChange();
+        notifyAccountChange(accountChannel.current);
         const signedOut = sessionRef.current!;
         if (plan) await cleanAfterLogout(plan);
         return signedOut.isCurrent();

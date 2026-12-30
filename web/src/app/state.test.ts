@@ -1048,8 +1048,10 @@ test("重连按钮和网络恢复并发时共享认证，旧会话重试不刷�
             let login!: Promise<void>;
             await ctx.actFlush(() => { login = state.login(() => late.promise); });
             await ctx.render(null);
+            const marker = localStorage.getItem("searcher:auth-change");
             late.resolve({ user: { ...user, id: "late-login" } });
             await login;
+            assertEquals(localStorage.getItem("searcher:auth-change") !== marker, true);
             assertEquals(readFirstFrameOwner(localStorage), user.id);
         }));
     } finally {
@@ -1130,10 +1132,12 @@ for (const outcome of ["anonymous", "expired", "other tab"] as const) {
                         : okEnvelopeResponse({ user: null }));
                 });
                 assertEquals(state.user, null);
+                const marker = localStorage.getItem("searcher:auth-change");
                 await ctx.actFlush(async () => {
                     submitted.resolve({ user });
                     await login;
                 });
+                assertEquals(localStorage.getItem("searcher:auth-change") !== marker, true);
                 assertEquals(state.user?.id ?? null, outcome === "other tab" ? null : user.id);
                 assertEquals(state.aiHandoff?.owner ?? null, outcome === "other tab" ? null : user.id);
                 assertEquals(state.ready, true);
@@ -1143,6 +1147,35 @@ for (const outcome of ["anonymous", "expired", "other tab"] as const) {
         }
     });
 }
+
+test("存储禁写时登录通知只使其他标签页失效", async () => {
+    const original = globalThis.indexedDB;
+    setupMockIndexedDB();
+    const user: UserDto = { id: "channel-login", username: "alice", displayName: "Alice", role: "user" };
+    const otherTab = new BroadcastChannel("searcher:auth-change");
+    try {
+        await withMockFetch(async () => okEnvelopeResponse({ user: null }), () => withMounted(async (ctx) => {
+            let state!: AuthState;
+            function Probe() {
+                state = useAppState();
+                return null;
+            }
+            vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+            await ctx.render(createElement(AppState, null, createElement(Probe)));
+            const delivered = new Promise<void>((resolve) => { otherTab.onmessage = () => resolve(); });
+            await ctx.actFlush(async () => {
+                await signIn(state, user);
+                await delivered;
+            });
+            assertEquals(state.user?.id, user.id);
+            assertEquals(state.authSession.isCurrent(), true);
+        }));
+    } finally {
+        otherTab.close();
+        vi.restoreAllMocks();
+        globalThis.indexedDB = original;
+    }
+});
 
 test("首次重连成功不复用断网前的预读偏好", async () => {
     const original = globalThis.indexedDB;

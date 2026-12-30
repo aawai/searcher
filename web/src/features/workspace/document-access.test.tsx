@@ -432,7 +432,9 @@ test.each(["unmount", "target", "logout", "revision"])("首次密码设置等待
         expect(locks).toHaveLength(change === "unmount" ? 1 : 0);
         if (change === "unmount") {
             expect(locks[0]?.[0]).toBe(`/api/documents/${item.id}/lock`);
-            expect(JSON.parse(String(locks[0]?.[1]?.body))).toEqual({ version: 1 });
+            const body = locks[0]?.[1]?.body;
+            if (typeof body !== "string") throw new Error("缺少锁定请求的 JSON 正文");
+            expect(JSON.parse(body)).toEqual({ version: 1 });
         }
         expect(onCompleted).not.toHaveBeenCalled();
         expect(onOpenChange).not.toHaveBeenCalled();

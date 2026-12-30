@@ -67,6 +67,7 @@ export interface DocumentExtensionOptions {
     documentId: string;
     onUpload: (file: File) => Promise<string>;
     onUploadAttachment?: (file: File) => Promise<DocumentAssetDto>;
+    getAttachmentBinding?: () => object | null;
     getAssetMeta?: (assetId: string) => DocumentAssetDto | undefined;
     onError: (message: string) => void;
     onToolbarStateChange?: (view: EditorView) => void;
@@ -698,6 +699,7 @@ function handleTransferredFiles(
             }
             void uploadAndInsertDocumentAttachment(view, file, to, {
                 getDocumentId: () => options.documentId,
+                getAttachmentBinding: options.getAttachmentBinding,
                 onUploadAttachment: options.onUploadAttachment,
                 onError: options.onError,
             });

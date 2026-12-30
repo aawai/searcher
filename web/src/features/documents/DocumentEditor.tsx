@@ -1486,7 +1486,12 @@ export function DocumentEditor({
 
     // A remote revision invalidates insertion positions, not the file list.
     const assetAccessEpoch = useRef(0);
-    useLayoutEffect(() => () => { assetAccessEpoch.current++; }, [session, unavailable]);
+    useLayoutEffect(() => {
+        setExtractingAssetId(null);
+        setUploadingAttachments([]);
+        setUploadError(null);
+        return () => { assetAccessEpoch.current++; };
+    }, [session, unavailable]);
     const assetEpoch = useRef(0);
     useLayoutEffect(() => () => { assetEpoch.current++; }, [session, snapshot.editorEpoch, unavailable]);
     const attachmentsLoadSeqRef = useRef(0);
@@ -1532,7 +1537,6 @@ export function DocumentEditor({
         setAttachments([]);
         if (!currentId || snapshot.document?.locked) {
             attachmentsLoadSeqRef.current++;
-            setUploadingAttachments([]);
             setAttachmentsError(null);
             setAttachmentsLoading(false);
             return;
@@ -1559,13 +1563,28 @@ export function DocumentEditor({
         }));
     }, [attachments, visibleAttachments, quiet, snapshot.body]);
 
+    // A metadata refresh invalidates insertion positions, not access to results.
+    // Entering read-only stops new writes even while an earlier request settles.
+    const captureAttachmentScope = useCallback((id: string) => {
+        const access = assetAccessEpoch.current;
+        const epoch = assetEpoch.current;
+        const editorEpoch = session.getSnapshot().editorEpoch;
+        const writable = captureDocumentWrite(userId, id);
+        const canAccess = () => {
+            const current = session.getSnapshot();
+            return access === assetAccessEpoch.current && !current.accessSuspended &&
+                current.document?.id === id && !current.document.locked;
+        };
+        const sameEditor = () => epoch === assetEpoch.current &&
+            editorEpoch === session.getSnapshot().editorEpoch;
+        return { canAccess, sameEditor, canWrite: () => canAccess() && writable() };
+    }, [session, userId]);
+
     const handleUploadAttachment = useCallback(
         async (file: File): Promise<DocumentAssetDto> => {
             const id = session.getSnapshot().document?.id;
             if (!id) throw new Error("请先输入文档内容再上传附件");
-            const access = assetAccessEpoch.current;
-            const epoch = assetEpoch.current;
-            const editorEpoch = session.getSnapshot().editorEpoch;
+            const scope = captureAttachmentScope(id);
             const queueId = `q_${Date.now()}_${
                 Math.random().toString(36).slice(2, 7)
             }`;
@@ -1577,26 +1596,24 @@ export function DocumentEditor({
                 const uploaded = await runDocumentWrite(userId, id, () =>
                     uploadDocumentAsset(id, file, "file")
                 );
-                const latest = session.getSnapshot();
-                if (
-                    access !== assetAccessEpoch.current || latest.accessSuspended ||
-                    latest.document?.id !== id || latest.document.locked
-                ) throw new Error("文档访问已失效");
+                if (!scope.canAccess()) throw new Error("文档访问已失效");
                 setAttachments((prev) => [
                     uploaded,
                     ...prev.filter((a) => a.assetId !== uploaded.assetId),
                 ]);
-                if (epoch !== assetEpoch.current || editorEpoch !== latest.editorEpoch) {
+                if (!scope.sameEditor() || !scope.canWrite()) {
                     throw new Error("文档已更新，请从附件面板重新插入");
                 }
                 return uploaded;
             } finally {
-                setUploadingAttachments((prev) =>
-                    prev.filter((item) => item.id !== queueId)
-                );
+                if (scope.canAccess()) {
+                    setUploadingAttachments((prev) =>
+                        prev.filter((item) => item.id !== queueId)
+                    );
+                }
             }
         },
-        [session, userId],
+        [captureAttachmentScope, session, userId],
     );
 
     const handleUploadError = useCallback((message: string) => {
@@ -1661,6 +1678,7 @@ export function DocumentEditor({
             (localEnginePoolRef.current ??= new MilkdownEnginePool({
                 maxIdle: 0,
             }));
+        const bindingAccess = assetAccessEpoch.current;
         const binding: PooledEngineBinding = {
             getDocumentId: () => pooledBindingRef.current.getDocumentId(),
             beforeChange: (body) =>
@@ -1673,7 +1691,9 @@ export function DocumentEditor({
                 pooledBindingRef.current.onUploadAttachment(file),
             getAssetMeta: (assetId) =>
                 pooledBindingRef.current.getAssetMeta(assetId),
-            onError: (message) => pooledBindingRef.current.onError(message),
+            onError: (message) => {
+                if (bindingAccess === assetAccessEpoch.current) pooledBindingRef.current.onError(message);
+            },
             onToolbarStateChange: (view) =>
                 pooledBindingRef.current.onToolbarStateChange(view),
             onKeyDown: (view, event) =>
@@ -2234,26 +2254,20 @@ export function DocumentEditor({
     };
 
     const handleUploadAttachmentFiles = async (files: File[]) => {
-        const canWrite = captureDocumentWrite(userId, documentId);
-        if (files.length === 0 || !canWrite()) return;
+        if (files.length === 0) return;
         if (!documentId) {
             setUploadError("请先输入文档内容再上传附件");
             return;
         }
-        const access = assetAccessEpoch.current;
-        const epoch = assetEpoch.current;
-        const canUpload = () => {
-            const latest = session.getSnapshot();
-            return access === assetAccessEpoch.current && canWrite() &&
-                !latest.accessSuspended && latest.document?.id === documentId && !latest.document.locked;
-        };
+        const scope = captureAttachmentScope(documentId);
+        if (!scope.canWrite()) return;
         const reportError = (message: string) => {
-            if (canUpload()) setUploadError(message);
+            if (scope.canAccess()) setUploadError(message);
         };
         setUploadError(null);
         for (const file of files) {
-            if (!canUpload()) return;
-            if (epoch === assetEpoch.current && richMode && editorHandleRef.current) {
+            if (!scope.canWrite()) return;
+            if (scope.sameEditor() && richMode && editorHandleRef.current) {
                 await uploadAndInsertDocumentAttachment(
                     editorHandleRef.current.view,
                     file,
@@ -2267,9 +2281,9 @@ export function DocumentEditor({
             } else {
                 try {
                     const asset = await handleUploadAttachment(file);
-                    if (!canUpload()) return;
+                    if (!scope.canWrite()) return;
                     // The rest of the batch belongs in the panel, not the new body.
-                    if (epoch !== assetEpoch.current) continue;
+                    if (!scope.sameEditor()) continue;
                     const ta = sourceTextareaRef.current;
                     const start = ta?.selectionStart ??
                         session.getSnapshot().body.length;
@@ -2329,9 +2343,8 @@ export function DocumentEditor({
         afterCardPos?: number,
     ) => {
         const targetDocId = documentId;
-        const canWrite = captureDocumentWrite(userId, documentId);
-        if (!targetDocId || extractingAssetId || !canWrite()) return;
-        const epoch = assetEpoch.current;
+        const scope = captureAttachmentScope(targetDocId);
+        if (!targetDocId || extractingAssetId || !scope.canWrite()) return;
         setExtractingAssetId(asset.assetId);
         setUploadError(null);
         try {
@@ -2340,17 +2353,23 @@ export function DocumentEditor({
             );
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const bytes = new Uint8Array(await res.arrayBuffer());
+            if (!scope.canAccess()) return;
             const { parseDocumentBytesToMarkdown } = await import(
                 "../../lib/document-parser.ts"
             );
             const extracted = (
                 await parseDocumentBytesToMarkdown(bytes, asset.originalName)
             ).trim();
-            if (epoch !== assetEpoch.current || !canWrite() || session.getSnapshot().document?.id !== targetDocId) return;
+            if (!scope.canAccess()) return;
             if (!extracted) {
                 setUploadError("未能从该附件中提取出有效正文内容");
                 return;
             }
+            if (!scope.sameEditor()) {
+                setUploadError("文档已更新，请重新提取正文");
+                return;
+            }
+            if (!scope.canWrite()) return;
             if (richMode && editorHandleRef.current) {
                 const handle = editorHandleRef.current;
                 if (typeof afterCardPos === "number") {
@@ -2380,12 +2399,12 @@ export function DocumentEditor({
                 });
             }
         } catch (err) {
-            if (epoch !== assetEpoch.current) return;
+            if (!scope.canAccess()) return;
             setUploadError(
                 err instanceof Error ? err.message : "提取正文失败",
             );
         } finally {
-            setExtractingAssetId(null);
+            if (scope.canAccess()) setExtractingAssetId(null);
         }
     };
 

@@ -122,6 +122,7 @@ async function defaultCreateEngine(
             bindingRef.current
                 ? bindingRef.current.onUpload(file)
                 : Promise.reject(new Error("编辑器已卸载")),
+        getAttachmentBinding: () => bindingRef.current,
         onUploadAttachment: (file) =>
             bindingRef.current
                 ? bindingRef.current.onUploadAttachment(file)

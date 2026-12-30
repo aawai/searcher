@@ -73,6 +73,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
             loadHistory, data, setData, routeId, inputRef, epoch, instruction, retryOpen,
             sendImmediate, onError,
             host: { location: { search: "" } },
+            leaseOwner: { forget: vi.fn() },
             ready, aiHandoff: handoff,
             historyEnabled: true,
             accountId: owner,
@@ -96,6 +97,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
         Editor, submit, read, onError, sendImmediate, retryOpen, epoch,
         get session() { return session; },
         get history() { return sidebar.history; },
+        get loadHistory() { return sidebar.loadHistory; },
     };
 }
 
@@ -119,6 +121,47 @@ test("a superseded history failure does not leave a banner after the latest refr
     });
 });
 
+test("moving a conversation uses the instruction belonging to the accepted revision", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        const saved = {
+            id: "c-1", userId: "owner", historyEnabled: true, title: "chat",
+            revision: 1, createdAt: 1, updatedAt: 2, systemInstruction: "old",
+        };
+        await actFlush(() => f.session.moved(saved));
+        expect(f.session.delivery.build("first").systemInstruction).toBe("old");
+        const moved = { ...saved, revision: 3, updatedAt: 4, spaceId: "space", systemInstruction: null };
+        f.read.mockResolvedValueOnce([moved]);
+        await actFlush(() => f.session.moved(moved));
+        expect(f.history).toEqual([moved]);
+        expect(f.session.delivery.build("next").systemInstruction).toBeUndefined();
+        await actFlush(() => f.session.moved(saved));
+        expect(f.session.delivery.build("again").systemInstruction).toBeUndefined();
+    });
+});
+
+test("only a successful silent refresh supersedes a user refresh failure", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        for (const success of [true, false]) {
+            const pin = Promise.withResolvers<unknown>();
+            const stream = Promise.withResolvers<unknown>();
+            f.read.mockReturnValueOnce(pin.promise).mockReturnValueOnce(stream.promise);
+            f.session.refreshHistory();
+            const silent = f.loadHistory("silent").catch(() => {});
+            await actFlush(async () => {
+                if (success) stream.resolve([{ id: "c-1", pinnedAt: 100 }]);
+                else stream.reject(new Error("offline"));
+                await silent;
+                pin.reject(new Error("offline"));
+            });
+            expect(f.onError).toHaveBeenCalledTimes(success ? 0 : 1);
+            expect(f.history).toEqual([{ id: "c-1", pinnedAt: 100 }]);
+        }
+    });
+});
 test("background confirmation rechecks chat permission even without references", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const permission = vi.spyOn(access, "useAiAccess").mockReturnValue(() => true);

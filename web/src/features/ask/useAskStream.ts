@@ -161,7 +161,7 @@ export interface UseAskStreamOptions {
     setConversation: React.Dispatch<
         React.SetStateAction<ConversationFullData | null>
     >;
-    loadHistory?: () => Promise<void>;
+    loadHistory?: (mode: "silent") => Promise<void>;
     setError: (error: string | null) => void;
     setInput?: (text: string) => void;
     newConvHistoryEnabled: boolean;
@@ -953,7 +953,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     }
                     if (acc.meta && currentEpoch === epochRef.current) {
                         // The sidebar refresh must not delay or fail a completed answer.
-                        void opts.loadHistory?.().catch(() => {});
+                        void opts.loadHistory?.("silent").catch(() => {});
                     }
                 } else {
                     // Only update conversation state if epoch matches (prevents hijacking on conversation switch)
@@ -965,7 +965,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                                     encodeURIComponent(convId)
                                 }`,
                             ),
-                            opts.loadHistory?.(),
+                            opts.loadHistory?.("silent"),
                         ]).catch(() => null);
                         // A failed refresh must not replace the stream error or turn a stop into a failure.
                         if (recovered && currentEpoch === epochRef.current) {

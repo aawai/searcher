@@ -892,7 +892,7 @@ test("late reopen and rename acknowledgements preserve a concurrent pin and newe
         await ctx.render(createElement(Harness));
         await ctx.actFlush(async () => {
             const loading = sidebar.loadHistory();
-            const reopen = conversationEdit({ closed: false }, reopened);
+            const reopen = conversationEdit({ closed: false }, reopened, old);
             sidebar.updateHistory((rows) => rows.map(reopen));
             read.resolve(okEnvelopeResponse([newer]));
             await loading;
@@ -901,13 +901,43 @@ test("late reopen and rename acknowledgements preserve a concurrent pin and newe
         await ctx.actFlush(() => {
             const rename = conversationEdit({ title: " Local " }, {
                 ...old, title: "Local", titleManual: true, updatedAt: 110,
-            });
+            }, old);
             sidebar.updateHistory((rows) => rows.map(rename));
         });
         assertEquals(sidebar.history, [{ ...newer, title: "Local", titleManual: true }]);
     }));
 });
 
+test("a pending SSE snapshot keeps a later manual rename and closure over delayed PATCH receipts", async () => {
+    const original = makeConversation([], { titleManual: true, closedAt: 101 }).conversation;
+    const renamed = { ...original, title: "A", updatedAt: 110, closedAt: null };
+    const remote = { ...renamed, title: "B", updatedAt: 120, closedAt: 121, favoriteAt: 122 };
+    const read = Promise.withResolvers<Response>();
+    await withMockFetch(() => read.promise, () => withMounted(async (ctx) => {
+        let sidebar!: ReturnType<typeof useConversationHistory>;
+        function Harness() {
+            sidebar = useConversationHistory("u1");
+            return null;
+        }
+        await ctx.render(createElement(Harness));
+        const reopen = conversationEdit({ closed: false }, { ...original, closedAt: null }, original);
+        const rename = conversationEdit({ title: "A" }, renamed, original);
+        assertEquals(rename(reopen(original)), renamed);
+        assertEquals(rename(reopen(remote)), remote);
+        const reverted = { ...remote, title: original.title };
+        assertEquals(rename(reverted), reverted);
+        const tied = { ...remote, updatedAt: renamed.updatedAt };
+        assertEquals(rename(tied), tied);
+        await ctx.actFlush(async () => {
+            const loading = sidebar.loadHistory();
+            sidebar.updateHistory((rows) => rows.map(reopen));
+            sidebar.updateHistory((rows) => rows.map(rename));
+            read.resolve(okEnvelopeResponse([remote]));
+            await loading;
+        });
+        assertEquals(sidebar.history, [remote]);
+    }));
+});
 test("startup history survives a pending, failed refresh and merges local edits with remote changes", async () => {
     const startup = Promise.withResolvers<Response>();
     const reset = Promise.withResolvers<Response>();
