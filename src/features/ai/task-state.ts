@@ -156,13 +156,14 @@ export function redact(db: DatabaseSync, id: string, now?: number) {
          target_json=case when ? then json_object(
              'providerId',provider_id,'modelId',model_id,
              'authorizationVersion',json_extract(target_json,'$.authorizationVersion'),
-             'recipients',(
+             -- Scalar subqueries do not preserve SQLite's JSON subtype.
+             'recipients',json((
                  select json_group_array(json_object('providerId',a.provider_id,'modelId',a.model_id))
                  from ai_task_attempts a where a.task_id=ai_tasks.id and a.user_id=ai_tasks.user_id
                  and a.status in ('unknown','settled') and a.cost_micros is null
                  and exists(select 1 from json_each(ai_tasks.target_json,'$.recipients') r
                      where r.value->>'providerId'=a.provider_id and r.value->>'modelId'=a.model_id)
-             )
+             ))
          ) end,kind=case when ? then kind else '' end,
          terminal_at=coalesce(terminal_at,?),
          progress_json=null,predecessor_id=null,conversation_id=null,result_id=null,reason=null,

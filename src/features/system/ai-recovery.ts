@@ -123,12 +123,12 @@ function reconcileLedger(copy: DatabaseSync, now: number, blocked: boolean) {
     freezeBackupTasks(copy, now);
     // Only the authorization of unresolved attempts survives for post-snapshot
     // tasks; do not materialize their prompts even in temporary tables.
-    copy.exec(`UPDATE ai_tasks AS t SET target_json=json_set(j.auth,'$.recipients',(
+    copy.exec(`UPDATE ai_tasks AS t SET target_json=json_set(j.auth,'$.recipients',json((
             SELECT json_group_array(DISTINCT json_object('providerId',a.provider_id,'modelId',a.model_id))
             FROM ai_task_attempts a CROSS JOIN json_each(j.auth,'$.recipients') r
             WHERE a.task_id=j.id AND a.user_id=j.user_id AND a.status IN ('unknown','settled')
             AND a.cost_micros IS NULL AND r.value->>'providerId'=a.provider_id AND r.value->>'modelId'=a.model_id
-        )),kind=j.kind FROM jobs j
+        ))),kind=j.kind FROM jobs j
         WHERE j.id=t.id AND t.payload_json IS NULL AND EXISTS(
             SELECT 1 FROM ai_task_attempts a WHERE a.task_id=t.id
             AND a.status IN ('unknown','settled') AND a.cost_micros IS NULL);
