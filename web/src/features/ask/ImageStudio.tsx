@@ -2,7 +2,14 @@ import { Checkbox } from "../../components/ui/checkbox.tsx";
 import type { SourceVersion } from "@shared/ai/sources.ts";
 import { useAiSubmission } from "../../lib/use-ai-submission.ts";
 import { AccountContext } from "../../app/confirmed-account.tsx";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+    useCallback,
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "react";
 import type { AiConversationDto } from "@shared/ai/types.ts";
 import type {
     ImageRequest,
@@ -50,18 +57,25 @@ interface StudioProps {
     sideThread?: boolean;
     command?: { id: string; kind: "generate" | "gallery"; prompt?: string };
     onManageModels?: () => void;
-    onSurfaceChange?: (surface: "inline" | "generate" | "edit" | undefined) => void;
+    onSurfaceChange?: (
+        surface: "inline" | "generate" | "edit" | undefined,
+    ) => void;
     onReturn?: () => void;
 }
 type StudioDraft = ImageDraft & { proposalId?: string };
-type ImageIntent = ImageResultPart | StudioDraft | "gallery" | { type: "dismiss"; proposalId: string };
+type ImageIntent =
+    | ImageResultPart
+    | StudioDraft
+    | "gallery"
+    | { type: "dismiss"; proposalId: string };
 const selectPart = "searcher:image-part";
 function show(part: ImageIntent) {
     window.dispatchEvent(new CustomEvent(selectPart, { detail: part }));
 }
-export function ImageMessage(props:
-    | { part: ImageResultPart; proposalId?: never }
-    | { part: ImageProposalPart; proposalId: string }
+export function ImageMessage(
+    props:
+        | { part: ImageResultPart; proposalId?: never }
+        | { part: ImageProposalPart; proposalId: string },
 ) {
     const can = useAiAccess();
     const [dismissed, setDismissed] = useState(false);
@@ -132,20 +146,40 @@ export function ImageMessage(props:
             </Button>
             <div className="image-studio-tools">
                 {can("images", "send") && (
-                    <Button size="sm" data-ask-action="image-edit"
+                    <Button
+                        size="sm"
+                        data-ask-action="image-edit"
                         aria-label={`修改第 ${part.position} 张图片`}
-                        onClick={() => show({ edit: true, sourceId: part.imageId, sourceLabel: `第 ${part.position} 张`, prompt: "", count: 1 })}>
+                        onClick={() =>
+                            show({
+                                edit: true,
+                                sourceId: part.imageId,
+                                sourceLabel: `第 ${part.position} 张`,
+                                prompt: "",
+                                count: 1,
+                            })
+                        }
+                    >
                         修改这张
                     </Button>
                 )}
                 {can("images", "send") && (
-                    <Button size="sm" variant="ghost"
+                    <Button
+                        size="sm"
+                        variant="ghost"
                         aria-label={`重新生成第 ${part.position} 张图片`}
-                        onClick={() => show(reusable(part))}>
+                        onClick={() => show(reusable(part))}
+                    >
                         重新生成这张
                     </Button>
                 )}
-                <Button size="sm" variant="ghost" onClick={() => show("gallery")}>打开图库</Button>
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => show("gallery")}
+                >
+                    打开图库
+                </Button>
             </div>
         </div>
     );
@@ -160,9 +194,9 @@ const titles = {
 export function ImageStudio(props: StudioProps) {
     const can = useAiAccess();
     const canSend = can("images", "send");
-    const [requestedMode, setMode] = useState<keyof typeof titles | StudioDraft | null>(
-        props.autoOpen && props.sideThread ? "blocked" : null,
-    );
+    const [requestedMode, setMode] = useState<
+        keyof typeof titles | StudioDraft | null
+    >(props.autoOpen && props.sideThread ? "blocked" : null);
     const mode =
         requestedMode === "save" && !can("images", "write")
             ? "detail"
@@ -172,36 +206,46 @@ export function ImageStudio(props: StudioProps) {
     const [generation, setGeneration] = useState(0);
     const promptField = useRef<HTMLTextAreaElement>(null);
     const trigger = useRef<HTMLElement | null>(null);
+    const restoreAfterClose = useRef(false);
     const standalone = useRef<HTMLButtonElement | null>(null);
     const handled = useRef<string | undefined>(undefined);
     const { command, inline, entry, initialPrompt } = props;
-    const [draft, setDraft] = useState<StudioDraft | null>(props.autoOpen && !props.sideThread ? {
-        prompt: initialPrompt ?? "", edit: entry === "edit", count: 1,
-    } : null);
+    const [draft, setDraft] = useState<StudioDraft | null>(
+        props.autoOpen && !props.sideThread
+            ? {
+                  prompt: initialPrompt ?? "",
+                  edit: entry === "edit",
+                  count: 1,
+              }
+            : null,
+    );
     // A catalog refresh may add or remove the last chat model. Keep the
     // mounted image form (including local files) until this card is closed.
     const { onSurfaceChange } = props;
     const editingCard = !!draft;
     useLayoutEffect(() => {
         if (!editingCard || !onSurfaceChange) return;
-        onSurfaceChange(inline ? "inline" : entry ?? "generate");
+        onSurfaceChange(inline ? "inline" : (entry ?? "generate"));
         return () => onSurfaceChange(undefined);
     }, [editingCard, entry, inline, onSurfaceChange]);
     const hasDraft = useRef(false);
-    const compose = useCallback((next: StudioDraft, replace = false) => {
-        if (props.sideThread) {
-            setMode("blocked");
-            return;
-        }
-        if (!canSend) return;
-        if (hasDraft.current && !replace) {
-            setMode(next);
-            return;
-        }
-        setDraft(next);
-        setGeneration((n) => n + 1);
-        setMode(null);
-    }, [canSend, props.sideThread]);
+    const compose = useCallback(
+        (next: StudioDraft, replace = false) => {
+            if (props.sideThread) {
+                setMode("blocked");
+                return;
+            }
+            if (!canSend) return;
+            if (hasDraft.current && !replace) {
+                setMode(next);
+                return;
+            }
+            setDraft(next);
+            setGeneration((n) => n + 1);
+            setMode(null);
+        },
+        [canSend, props.sideThread],
+    );
     const actions: ImageActions = {
         conversationId: props.conversation?.id ?? null,
         compose,
@@ -219,14 +263,24 @@ export function ImageStudio(props: StudioProps) {
         handled.current = command.id;
         if (command.kind === "gallery") setMode("gallery");
         else {
-            if (!draft && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
-            compose({ prompt: command.prompt ?? initialPrompt ?? "", edit: entry === "edit", count: 1 });
+            // A command can run while the tools popover is still closing. Its
+            // transient button is not the place to continue typing afterwards.
+            if (!draft) trigger.current = null;
+            compose({
+                prompt: command.prompt ?? initialPrompt ?? "",
+                edit: entry === "edit",
+                count: 1,
+            });
         }
     }, [command, initialPrompt, entry, compose, draft]);
     useEffect(() => {
         function handle(e: Event) {
             const item = (e as CustomEvent<ImageIntent>).detail;
-            if (item !== "gallery" && "type" in item && item.type === "dismiss") {
+            if (
+                item !== "gallery" &&
+                "type" in item &&
+                item.type === "dismiss"
+            ) {
                 if (draft?.proposalId === item.proposalId) setDraft(null);
                 return;
             }
@@ -235,45 +289,73 @@ export function ImageStudio(props: StudioProps) {
                 setPart(item);
                 setMode("detail");
             } else {
-                if (!draft && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
+                if (!draft && document.activeElement instanceof HTMLElement)
+                    trigger.current = document.activeElement;
                 compose(item);
             }
         }
         window.addEventListener(selectPart, handle);
         return () => window.removeEventListener(selectPart, handle);
     }, [compose, draft]);
-    function closeCard() {
-        setDraft(null);
+    // The text composer is display:none for the lifetime of an inline card.
+    // Restore focus only after React has removed it, never on a timer from an old draft.
+    useLayoutEffect(() => {
+        if (editingCard || !restoreAfterClose.current) return;
+        restoreAfterClose.current = false;
         const previous = trigger.current;
-        window.requestAnimationFrame(() => {
-            if (previous?.isConnected && previous !== document.body) previous.focus();
-            else if (standalone.current) standalone.current.focus();
-            else props.onReturn?.();
-        });
+        trigger.current = null;
+        if (previous?.isConnected && previous !== document.body) {
+            previous.focus();
+            if (document.activeElement === previous) return;
+        }
+        if (standalone.current) standalone.current.focus();
+        else props.onReturn?.();
+    }, [editingCard, props.onReturn]);
+    function closeCard() {
+        restoreAfterClose.current = true;
+        setDraft(null);
     }
     return (
         <>
             {draft ? (
-                <ImageForm key={accountScope + ":" + generation} {...props} draft={draft}
-                    actions={actions} promptField={promptField} hasDraft={hasDraft} covered={!!mode} close={closeCard} />
-            ) : !inline && (
-                <div className="image-studio-tools">
-                    {canSend && (
+                <ImageForm
+                    key={accountScope + ":" + generation}
+                    {...props}
+                    draft={draft}
+                    actions={actions}
+                    promptField={promptField}
+                    hasDraft={hasDraft}
+                    covered={!!mode}
+                    close={closeCard}
+                />
+            ) : (
+                !inline && (
+                    <div className="image-studio-tools">
+                        {canSend && (
+                            <Button
+                                variant={entry ? "default" : "ghost"}
+                                ref={standalone}
+                                data-ask-action="image-create"
+                                onClick={() =>
+                                    actions.compose({
+                                        edit: entry === "edit",
+                                        prompt: initialPrompt ?? "",
+                                        count: 1,
+                                    })
+                                }
+                            >
+                                {entry === "edit" ? "编辑图片" : "生成图片"}
+                            </Button>
+                        )}
                         <Button
-                            variant={entry ? "default" : "ghost"}
-                            ref={standalone}
-                            data-ask-action="image-create"
-                            onClick={() => actions.compose({
-                                edit: entry === "edit", prompt: initialPrompt ?? "", count: 1,
-                            })}
+                            variant="ghost"
+                            data-ask-action="image-gallery"
+                            onClick={() => setMode("gallery")}
                         >
-                            {entry === "edit" ? "编辑图片" : "生成图片"}
+                            图库
                         </Button>
-                    )}
-                    <Button variant="ghost" data-ask-action="image-gallery" onClick={() => setMode("gallery")}>
-                        图库
-                    </Button>
-                </div>
+                    </div>
+                )
             )}
             <Dialog
                 open={!!mode}
@@ -289,16 +371,34 @@ export function ImageStudio(props: StudioProps) {
                 >
                     <DialogHeader className="image-studio-tools">
                         <DialogTitle>
-                            {mode ? typeof mode === "string" ? titles[mode] : "替换图片草稿？" : ""}
+                            {mode
+                                ? typeof mode === "string"
+                                    ? titles[mode]
+                                    : "替换图片草稿？"
+                                : ""}
                         </DialogTitle>
-                        <DialogClose>{mode && typeof mode === "object" ? "保留原稿" : "关闭"}</DialogClose>
+                        <DialogClose>
+                            {mode && typeof mode === "object"
+                                ? "保留原稿"
+                                : "关闭"}
+                        </DialogClose>
                     </DialogHeader>
-                    {mode === "blocked" && <p>单独讨论暂不支持生成或编辑图片，请返回主线后再试。</p>}
+                    {mode === "blocked" && (
+                        <p>
+                            单独讨论暂不支持生成或编辑图片，请返回主线后再试。
+                        </p>
+                    )}
                     {mode && typeof mode === "object" && (
                         <>
-                            <p>当前未提交的描述、参考图和参数将被替换。新内容不会自动发送。</p>
-                            <Button data-agent-confirm="替换未提交的图片草稿"
-                                onClick={() => compose(mode, true)}>替换草稿</Button>
+                            <p>
+                                当前未提交的描述、参考图和参数将被替换。新内容不会自动发送。
+                            </p>
+                            <Button
+                                data-agent-confirm="替换未提交的图片草稿"
+                                onClick={() => compose(mode, true)}
+                            >
+                                替换草稿
+                            </Button>
                         </>
                     )}
                     {mode === "gallery" && <ImageGallery actions={actions} />}
@@ -371,10 +471,22 @@ function ImageForm({
     const [error, setError] = useState("");
     const [sending, setSending] = useState(false);
     const [pending, setPending] = useState<Pending | null>(null);
-    const dirty = !task && !!(prompt.trim() || file || source || model || size || count !== 1 || editing !== draft.edit);
+    const dirty =
+        !task &&
+        !!(
+            prompt.trim() ||
+            file ||
+            source ||
+            model ||
+            size ||
+            count !== 1 ||
+            editing !== draft.edit
+        );
     useLayoutEffect(() => {
         hasDraft.current = dirty;
-        return () => { hasDraft.current = false; };
+        return () => {
+            hasDraft.current = false;
+        };
     }, [dirty, hasDraft]);
     const submitting = useRef(false);
     const review = useRef<HTMLDivElement>(null);
@@ -398,14 +510,23 @@ function ImageForm({
         | undefined
     >(undefined);
     useLayoutEffect(() => {
-        if (conversation || initialConversation.current || task || scope.conversationId ||
-            scope.historyEnabled === historyEnabled) return;
+        if (
+            conversation ||
+            initialConversation.current ||
+            task ||
+            scope.conversationId ||
+            scope.historyEnabled === historyEnabled
+        )
+            return;
         uploaded.current = undefined;
         key.current = { fingerprint: "", key: "" };
         setScope({ ...scope, historyEnabled, spaceId: spaceId ?? null });
     }, [conversation, historyEnabled, scope, spaceId, task]);
     const [refresh, setRefresh] = useState(0);
-    useEffect(() => subscribeAiCapabilitiesChanged(() => setRefresh((n) => n + 1)), []);
+    useEffect(
+        () => subscribeAiCapabilitiesChanged(() => setRefresh((n) => n + 1)),
+        [],
+    );
     useEffect(() => {
         if (!canSend) return;
         const ctl = new AbortController();
@@ -488,12 +609,20 @@ function ImageForm({
             })
                 .then((next) => {
                     if (ctl.signal.aborted) return;
-                    if (next.expiresAt !== undefined && next.expiresAt <= Date.now()) forgetTask();
+                    if (
+                        next.expiresAt !== undefined &&
+                        next.expiresAt <= Date.now()
+                    )
+                        forgetTask();
                     else setTask(next);
                 })
                 .catch((e) => {
                     if (ctl.signal.aborted) return;
-                    if (e instanceof ApiError && [401, 403, 404].includes(e.code)) forgetTask();
+                    if (
+                        e instanceof ApiError &&
+                        [401, 403, 404].includes(e.code)
+                    )
+                        forgetTask();
                     else setError(e.message);
                 });
         }, 800);
@@ -504,18 +633,32 @@ function ImageForm({
     }, [task, refresh]);
     const only = targets?.length === 1 ? targets[0] : undefined;
     const invalidDefault = targets?.some((item) => item.invalidDefault);
-    const target = targets?.find((t) => t.edit === editing && (
-        model ? t.modelPk === model : !invalidDefault && (t.preferred || t === only)
-    ));
-    const blockedSource = editing && source?.startsWith("source:") && !canUseSources;
-    const scopeChanged = conversation?.id !== initialConversation.current ||
-        (conversation ? conversation.spaceId ?? null : spaceId ?? null) !== scope.spaceId ||
-        (conversation?.historyEnabled ?? historyEnabled) !== scope.historyEnabled ||
-        (!!conversation && ((conversation.revision ?? 0) !== scope.expectedRevision ||
-            (conversation.branchRevision ?? 0) !== scope.expectedBranchRevision ||
-            (conversation.activeLeafMessageId ?? null) !== scope.expectedActiveLeafMessageId));
-    const submissionSignal = useAiSubmission(!covered && canSend && !blockedSource && !scopeChanged
-        ? refresh + ":" + target?.configurationId : false);
+    const target = targets?.find(
+        (t) =>
+            t.edit === editing &&
+            (model
+                ? t.modelPk === model
+                : !invalidDefault && (t.preferred || t === only)),
+    );
+    const blockedSource =
+        editing && source?.startsWith("source:") && !canUseSources;
+    const scopeChanged =
+        conversation?.id !== initialConversation.current ||
+        (conversation ? (conversation.spaceId ?? null) : (spaceId ?? null)) !==
+            scope.spaceId ||
+        (conversation?.historyEnabled ?? historyEnabled) !==
+            scope.historyEnabled ||
+        (!!conversation &&
+            ((conversation.revision ?? 0) !== scope.expectedRevision ||
+                (conversation.branchRevision ?? 0) !==
+                    scope.expectedBranchRevision ||
+                (conversation.activeLeafMessageId ?? null) !==
+                    scope.expectedActiveLeafMessageId));
+    const submissionSignal = useAiSubmission(
+        !covered && canSend && !blockedSource && !scopeChanged
+            ? refresh + ":" + target?.configurationId
+            : false,
+    );
     const proof = source ? referenceUrl(source, scope) : preview;
     const [loaded, setLoaded] = useState("");
     const [broken, setBroken] = useState("");
@@ -523,7 +666,16 @@ function ImageForm({
         ? size
         : (target?.sizes[0] ?? "");
     async function submit() {
-        if (covered || !canSend || blockedSource || scopeChanged || !target || submitting.current || task) return;
+        if (
+            covered ||
+            !canSend ||
+            blockedSource ||
+            scopeChanged ||
+            !target ||
+            submitting.current ||
+            task
+        )
+            return;
         submitting.current = true;
         setSending(true);
         setError("");
@@ -563,23 +715,24 @@ function ImageForm({
             const fingerprint = JSON.stringify(payload);
             if (key.current.fingerprint !== fingerprint)
                 key.current = { fingerprint, key: createRandomId() };
-            const result = await api<TaskSnapshot>(
-                "/api/ai/tasks",
-                {
-                    ...json("POST", {
-                        requestKey: key.current.key,
-                        kind: editing ? "image-editing" : "image-generation",
-                        payload,
-                    }),
-                    signal,
-                    presentAiConfirmation: setPending,
-                    verifyAiPermission: async () => {
-                        const next = await refreshPolicy();
-                        return next.state === "ready" && next.policy.images === "send" &&
-                            (!payload.sourceId?.startsWith("source:") || next.policy.knowledge === "send");
-                    },
+            const result = await api<TaskSnapshot>("/api/ai/tasks", {
+                ...json("POST", {
+                    requestKey: key.current.key,
+                    kind: editing ? "image-editing" : "image-generation",
+                    payload,
+                }),
+                signal,
+                presentAiConfirmation: setPending,
+                verifyAiPermission: async () => {
+                    const next = await refreshPolicy();
+                    return (
+                        next.state === "ready" &&
+                        next.policy.images === "send" &&
+                        (!payload.sourceId?.startsWith("source:") ||
+                            next.policy.knowledge === "send")
+                    );
                 },
-            );
+            });
             if (!signal.aborted) setTask(result);
         } catch (e) {
             if (signal.aborted) setError("发送条件已变化，请重新核对。");
@@ -623,28 +776,43 @@ function ImageForm({
     } | null;
     const active = task && isTaskActive(task.status);
     return (
-        <section className="image-studio image-studio-card image-studio-panel" aria-label={editing ? "编辑图片" : "生成图片"}>
+        <section
+            className="image-studio image-studio-card image-studio-panel"
+            aria-label={editing ? "编辑图片" : "生成图片"}
+        >
             <div className="image-studio-tools">
                 <strong>{editing ? "编辑图片" : "生成图片"}</strong>
-                <Button variant="ghost" onClick={close}>关闭</Button>
+                <Button variant="ghost" onClick={close}>
+                    关闭
+                </Button>
             </div>
             {sideThread && !task ? (
-                <p role="status">单独讨论暂不支持生成或编辑图片，请返回主线后再试。</p>
+                <p role="status">
+                    单独讨论暂不支持生成或编辑图片，请返回主线后再试。
+                </p>
             ) : !canSend && !task ? (
-                <p role="status">当前账户不能发送图片请求。你仍可从图库查看已保存的图片。</p>
+                <p role="status">
+                    当前账户不能发送图片请求。你仍可从图库查看已保存的图片。
+                </p>
             ) : pick ? (
                 <>
                     <Button onClick={() => setPick(false)}>返回编辑</Button>
-                    <ImageGallery actions={actions} pick={(item) => {
-                        setFile(undefined);
-                        setSource(item.imageId);
-                        setPick(false);
-                    }} />
+                    <ImageGallery
+                        actions={actions}
+                        pick={(item) => {
+                            setFile(undefined);
+                            setSource(item.imageId);
+                            setPick(false);
+                        }}
+                    />
                 </>
             ) : !task ? (
-                <fieldset className="image-studio-panel" disabled={sending && !pending}
+                <fieldset
+                    className="image-studio-panel"
+                    disabled={sending && !pending}
                     onChangeCapture={() => pending?.decide(false)}
-                    onInputCapture={() => pending?.decide(false)}>
+                    onInputCapture={() => pending?.decide(false)}
+                >
                     <label>
                         图片描述
                         <textarea
@@ -671,10 +839,12 @@ function ImageForm({
                     {editing && (
                         <>
                             <div className="image-studio-tools">
-                                <Button onClick={() => {
-                                    pending?.decide(false);
-                                    setPick(true);
-                                }}>
+                                <Button
+                                    onClick={() => {
+                                        pending?.decide(false);
+                                        setPick(true);
+                                    }}
+                                >
                                     从图库选择
                                 </Button>
                                 <label>
@@ -777,7 +947,9 @@ function ImageForm({
                                 {proof && broken === proof
                                     ? "参考图不可用，请重新选择。"
                                     : ""}
-                                {source === draft.sourceId && draft.sourceLabel && `已选原图：${draft.sourceLabel}。`}
+                                {source === draft.sourceId &&
+                                    draft.sourceLabel &&
+                                    `已选原图：${draft.sourceLabel}。`}
                                 仅发送所选原图。整图编辑也可能改变其他区域。
                                 {file ? "本地文件会作为对话附件保存。" : ""}
                             </p>
@@ -786,7 +958,10 @@ function ImageForm({
                     {targets?.length === 0 ? (
                         <p>
                             没有可用的{editing ? "图片编辑" : "图片生成"}
-                            模型。{editing ? "原图会保留，不会改用文生图。" : "请先在 AI 设置中配置。"}
+                            模型。
+                            {editing
+                                ? "原图会保留，不会改用文生图。"
+                                : "请先在 AI 设置中配置。"}
                         </p>
                     ) : targets ? (
                         <div className="image-studio-fields">
@@ -841,54 +1016,98 @@ function ImageForm({
                     ) : (
                         !error && <p>读取模型中…</p>
                     )}
-                    {targets && targets.length > 0 && !target && (model || invalidDefault) && (
-                        <p role="status">{model ? "上次使用的模型" : "指定的默认模型"}已不可用，请重新选择。</p>
-                    )}
+                    {targets &&
+                        targets.length > 0 &&
+                        !target &&
+                        (model || invalidDefault) && (
+                            <p role="status">
+                                {model ? "上次使用的模型" : "指定的默认模型"}
+                                已不可用，请重新选择。
+                            </p>
+                        )}
                     {targets && onManageModels && (
-                        <Button variant="link" data-ask-action="manage-image-models" onClick={() => {
-                            pending?.decide(false);
-                            onManageModels();
-                        }}>管理图片模型</Button>
+                        <Button
+                            variant="link"
+                            data-ask-action="manage-image-models"
+                            onClick={() => {
+                                pending?.decide(false);
+                                onManageModels();
+                            }}
+                        >
+                            管理图片模型
+                        </Button>
                     )}
-                    {scopeChanged && <p role="alert">对话或分支已变化，请返回原对话或重新打开图片编辑区。</p>}
-                    {blockedSource && <p role="alert">当前不能发送空间参考图，请重新选择。</p>}
-                    {target && (
-                        <p>
-                            {!model && (target.preferred ? "按用途默认选择。" : "推荐唯一可用模型，仅本次使用。")}
-                            将向 {target.origin} 发送描述、参数
-                            {editing ? "和所选原图" : ""}
-                            ，不发送对话历史。最多调用 {count}{" "}
-                            次。
+                    {scopeChanged && (
+                        <p role="alert">
+                            对话或分支已变化，请返回原对话或重新打开图片编辑区。
                         </p>
                     )}
-                    {!pending && <Button
-                        variant="default"
-                        data-ask-action="image-submit"
-                        data-agent-confirm={editing && file ? "将本地图片作为附件上传到对话" : undefined}
-                        onClick={submit}
-                        disabled={
-                            blockedSource ||
-                            !!scopeChanged ||
-                            !target ||
-                            !prompt.trim() ||
-                            sending ||
-                            (editing &&
-                                (!proof ||
-                                    loaded !== proof ||
-                                    (!file && !source))) ||
-                            (!!file && editing && file.size > 8 * 1024 * 1024)
-                        }
-                    >
-                        {sending ? "提交中…" : editing ? "核对编辑" : "核对生成"}
-                    </Button>}
+                    {blockedSource && (
+                        <p role="alert">当前不能发送空间参考图，请重新选择。</p>
+                    )}
+                    {target && (
+                        <p>
+                            {!model &&
+                                (target.preferred
+                                    ? "按用途默认选择。"
+                                    : "推荐唯一可用模型，仅本次使用。")}
+                            将向 {target.origin} 发送描述、参数
+                            {editing ? "和所选原图" : ""}
+                            ，不发送对话历史。最多调用 {count} 次。
+                        </p>
+                    )}
+                    {!pending && (
+                        <Button
+                            variant="default"
+                            data-ask-action="image-submit"
+                            data-agent-confirm={
+                                editing && file
+                                    ? "将本地图片作为附件上传到对话"
+                                    : undefined
+                            }
+                            onClick={submit}
+                            disabled={
+                                blockedSource ||
+                                !!scopeChanged ||
+                                !target ||
+                                !prompt.trim() ||
+                                sending ||
+                                (editing &&
+                                    (!proof ||
+                                        loaded !== proof ||
+                                        (!file && !source))) ||
+                                (!!file &&
+                                    editing &&
+                                    file.size > 8 * 1024 * 1024)
+                            }
+                        >
+                            {sending
+                                ? "提交中…"
+                                : editing
+                                  ? "核对编辑"
+                                  : "核对生成"}
+                        </Button>
+                    )}
                     {pending && (
-                        <div ref={review} tabIndex={-1} className="image-studio-review">
+                        <div
+                            ref={review}
+                            tabIndex={-1}
+                            className="image-studio-review"
+                        >
                             <AiCostSummary details={pending.details} />
                             <div className="image-studio-tools">
-                                <Button data-ask-action="decline-cost" onClick={() => pending.decide(false)}>取消</Button>
-                                <Button variant="default" data-ask-action="approve-cost"
+                                <Button
+                                    data-ask-action="decline-cost"
+                                    onClick={() => pending.decide(false)}
+                                >
+                                    取消
+                                </Button>
+                                <Button
+                                    variant="default"
+                                    data-ask-action="approve-cost"
                                     data-agent-confirm="将上述内容发送给所列服务商，可能产生费用"
-                                    onClick={() => pending.decide(true)}>
+                                    onClick={() => pending.decide(true)}
+                                >
                                     确认{editing ? "编辑" : "生成"} {count} 张
                                 </Button>
                             </div>
@@ -910,7 +1129,8 @@ function ImageForm({
                                 : (task.reason ?? "未完成")}{" "}
                         · 已保存 {progress?.saved ?? 0}/{count} 张
                     </p>
-                    {(task.status === "unknown" || task.attempts.some((a) => a.status === "unknown")) && (
+                    {(task.status === "unknown" ||
+                        task.attempts.some((a) => a.status === "unknown")) && (
                         <p>结果未知，可能已执行，请勿重复提交。</p>
                     )}
                     {task.attempts.map((attempt) => (
@@ -957,7 +1177,6 @@ function ImageForm({
                                 重新确认第 {position} 张
                             </Button>
                         ))}
-
                 </>
             )}
             {error && (
