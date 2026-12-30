@@ -1,4 +1,9 @@
 import { useAiAccess } from "./ai-access.tsx";
+import { textFieldAdapter, type TextEditorAdapter } from "@ui-sdk/react/trigger-menu";
+import { useComposerAddAttachment } from "@assistant-ui/core/react";
+import { ComposerCommands } from "./ComposerCommands.tsx";
+import { AskComposerTools, SendMode, SessionContext, SessionToolActions, SessionToolPanel, type SessionTool } from "./AskComposerTools.tsx";
+import type { AskSession } from "./useAskSession.ts";
 import {
     createContext,
     memo,
@@ -43,6 +48,7 @@ import {
 import {
     Popover,
     PopoverContent,
+    PopoverClose,
     PopoverTrigger,
 } from "../../components/ui/popover.tsx";
 import {
@@ -106,7 +112,8 @@ export interface SearcherComposerProps {
     draftKey?: number;
     mentions?: readonly MentionedNoteItem[];
     onMentionsChange?: (items: MentionedNoteItem[]) => void;
-    extras?: React.ReactNode;
+    session?: AskSession;
+    savingDefaults?: boolean;
     sendDisabled?: boolean;
     sendLabel?: string;
 }
@@ -239,7 +246,8 @@ export const SearcherComposer = memo(function SearcherComposer({
     draftKey,
     mentions: mentionedNotes = [],
     onMentionsChange,
-    extras,
+    session,
+    savingDefaults,
     sendDisabled = false,
     sendLabel,
 }: SearcherComposerProps) {
@@ -265,6 +273,8 @@ export const SearcherComposer = memo(function SearcherComposer({
         : [];
 
     const aui = useAui();
+    const fileInput = useRef<HTMLInputElement>(null);
+    const { addAttachment, disabled: attachmentsDisabled } = useComposerAddAttachment();
     const { attachmentError, clearAttachmentError, pendingAttachments } =
         useAttachmentError();
     const [isDraggingFiles, setIsDraggingFiles] = useState(false);
@@ -280,6 +290,15 @@ export const SearcherComposer = memo(function SearcherComposer({
         [],
     );
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const [editor, setEditor] = useState<TextEditorAdapter>();
+    const bindInput = useCallback((field: HTMLTextAreaElement | null) => {
+        textareaRef.current = field;
+        if (field) setEditor(textFieldAdapter(field));
+    }, []);
+    const [toolsOpen, setToolsOpen] = useState(false);
+    const [panel, setPanel] = useState<SessionTool | null>(null);
+    const toolsTrigger = useRef<HTMLButtonElement>(null);
+    const [mentionAt, setMentionAt] = useState<number>();
     // @assistant-ui/react 0.15.45 gates mount autoFocus via
     // canTakeFocusOnRunStart, which skips focusing if WindowFrame landed on
     // its titlebar while the lazy Ask chunk was still suspended.
@@ -306,20 +325,25 @@ export const SearcherComposer = memo(function SearcherComposer({
     const [isMultiline, setIsMultiline] = useState(false);
     const [stickyExpanded, setStickyExpanded] = useState(false);
     const [previewImageId, setPreviewImageId] = useState<string | null>(null);
+    const [readingBatches, setReadingBatches] = useState(0);
     const lastDraftKeyRef = useRef(draftKey);
     useLayoutEffect(() => {
         if (draftKey === lastDraftKeyRef.current) return;
         lastDraftKeyRef.current = draftKey;
+        setReadingBatches(0);
         dragDepthRef.current = 0;
         setIsDraggingFiles(false);
         setStickyExpanded(false);
         setIsMultiline(false);
         setPreviewImageId(null);
+        setToolsOpen(false);
+        setPanel(null);
+        setMentionAt(undefined);
     }, [draftKey]);
 
     const composerText = useAuiState((s) => s.composer.text);
     const composerAttachments = useAuiState((s) => s.composer.attachments);
-    const hasPendingAttachments = pendingAttachments.length > 0;
+    const hasPendingAttachments = readingBatches > 0 || pendingAttachments.length > 0;
     const composerAttachmentCount =
         composerAttachments.length + pendingAttachments.length;
     const isComposerEmpty =
@@ -388,7 +412,7 @@ export const SearcherComposer = memo(function SearcherComposer({
         }
     };
 
-    const handleDrop = async (e: React.DragEvent) => {
+    const handleDrop = (e: React.DragEvent) => {
         dragDepthRef.current = 0;
         setIsDraggingFiles(false);
         const files = e.dataTransfer?.files
@@ -397,15 +421,28 @@ export const SearcherComposer = memo(function SearcherComposer({
         if (files.length === 0) return;
         e.preventDefault();
         preloadDocumentParser();
-        for (const file of files) {
-            if (lastDraftKeyRef.current !== draftKey) break;
-            try {
-                await aui.composer.addAttachment(file);
-            } catch {
-                // Handled via adapter onError
-            }
-        }
+        void attachFiles(files);
     };
+
+    async function attachFiles(files: File[]) {
+        if (attachmentsDisabled || !files.length) return;
+        // A batch can outlive this editor, or overlap a second picker/drop.
+        // Hold send between files as well as during each asynchronous read.
+        const isCurrent = () => containerRef.current && lastDraftKeyRef.current === draftKey;
+        setReadingBatches((n) => n + 1);
+        try {
+            for (const file of files) {
+                if (!isCurrent()) break;
+                try {
+                    await addAttachment(file);
+                } catch {
+                    // Handled via adapter onError
+                }
+            }
+        } finally {
+            if (isCurrent()) setReadingBatches((n) => n - 1);
+        }
+    }
 
     useEffect(() => {
         if (!isDraggingFiles) return;
@@ -571,7 +608,7 @@ export const SearcherComposer = memo(function SearcherComposer({
     });
     const isCompact = layoutMode === "adaptive" && !isExpanded;
     const sendTooltip = hasPendingAttachments
-        ? "文档解析中…"
+        ? "附件处理中…"
         : (sendLabel ?? "发送（Enter）");
     const sendTrigger = (
         <TooltipTrigger
@@ -590,6 +627,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                     }
                     className="ask-composer__send-btn"
                     data-ask-action="send"
+                    data-send-mode={session?.delivery.inQueue ? "queue" : session?.delivery.background ? "background" : "immediate"}
                     data-empty={isComposerEmpty ? "true" : undefined}
                     aria-label={sendTooltip}
                 />
@@ -755,7 +793,14 @@ export const SearcherComposer = memo(function SearcherComposer({
 
                 {/* Assistant-UI Auto-Growing Accessible Input */}
                 <ComposerPrimitive.Input
-                    ref={textareaRef}
+                    ref={bindInput}
+                    onInput={(event) => {
+                        const field = event.currentTarget;
+                        const native = event.nativeEvent as InputEvent;
+                        if (native.isComposing || native.data !== "@" || !onMentionsChange) return;
+                        const start = field.selectionStart - 1;
+                        if (!start || /\s/u.test(field.value[start - 1])) setMentionAt(start);
+                    }}
                     placeholder={isCompact ? "继续提问…" : "输入问题…"}
                     className="ask-composer__textarea m-0 block max-h-[200px] min-h-12 w-full resize-none overflow-y-auto border-0 bg-transparent px-1.5 pt-1 pb-2 font-[inherit] text-[0.9375rem] leading-[1.55] text-[var(--foreground)] caret-[var(--accent)] outline-none placeholder:text-[var(--muted)]"
                     rows={1}
@@ -778,51 +823,47 @@ export const SearcherComposer = memo(function SearcherComposer({
                 {/* Bottom Controls Bar */}
                 <div className="ask-composer__toolbar flex items-center justify-between gap-2 pt-0.5">
                     <div className="ask-composer__tools-left flex shrink-0 items-center gap-1">
-                        {/* Assistant-UI Add Attachment Button */}
-                        <Tooltip>
-                            <ComposerPrimitive.AddAttachment asChild>
-                                <TooltipTrigger
-                                    render={
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            className="ask-composer__icon-btn"
-                                            onClick={() =>
-                                                preloadDocumentParser()
-                                            }
-                                            aria-label={
-                                                supportsVision
-                                                    ? "添加图片或文件"
-                                                    : "添加文件"
-                                            }
-                                        />
-                                    }
-                                >
-                                    <ChromeIcon
-                                        name="paperclip"
-                                        fallback={Paperclip}
-                                        size="1em"
-                                        className="icon-md"
-                                        aria-hidden="true"
-                                    />
-                                </TooltipTrigger>
-                            </ComposerPrimitive.AddAttachment>
-                            <TooltipContent>
-                                {supportsVision ? "添加图片或文件" : "添加文件"}
-                            </TooltipContent>
-                        </Tooltip>
-
-                        {/* Explicit @Note Mention Picker */}
+                        {/* The menu closes before a native file chooser returns. Only a draft switch invalidates it. */}
+                        <input
+                            type="file" multiple hidden key={draftKey} ref={fileInput}
+                            disabled={attachmentsDisabled}
+                            onChange={(event) => {
+                                const files = Array.from(event.currentTarget.files ?? []);
+                                event.currentTarget.value = "";
+                                void attachFiles(files);
+                            }}
+                        />
                         <NoteMentionPicker
                             selectedNotes={mentionedNotes}
                             onToggleNote={handleToggleMentionedNote}
-
                             popoverAnchor={composerAnchorEl}
+                            mentionAt={mentionAt}
+                            onFinishMention={(selected) => {
+                                if (mentionAt === undefined) return;
+                                setMentionAt(undefined);
+                                if (selected && composerText[mentionAt] === "@") {
+                                    aui.composer.setText(composerText.slice(0, mentionAt) + composerText.slice(mentionAt + 1));
+                                    const field = textareaRef.current;
+                                    requestAnimationFrame(() => {
+                                        if (!field?.isConnected) return;
+                                        field.focus();
+                                        field.setSelectionRange(mentionAt, mentionAt);
+                                    });
+                                }
+                            }}
+                            attachment={
+                                <PopoverClose render={<Button type="button" variant="ghost" className="justify-start"
+                                    data-ask-action="attach" disabled={attachmentsDisabled} onClick={() => {
+                                        preloadDocumentParser();
+                                        fileInput.current?.click();
+                                    }} />}>
+                                    <Paperclip aria-hidden="true" />
+                                    {supportsVision ? "添加图片或文件" : "添加文件"}
+                                </PopoverClose>
+                            }
                         />
-
-                        {/* Low-frequency controls in one shared settings panel */}
-                        <Popover>
+                        {session && <SessionContext session={session} />}
+                        <Popover open={toolsOpen} onOpenChange={setToolsOpen}>
                             <Tooltip>
                                 <TooltipTrigger
                                     render={
@@ -833,6 +874,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                     variant="ghost"
                                                     size="icon"
                                                     className="ask-composer__icon-btn"
+                                                    ref={toolsTrigger}
                                                     data-ask-action="settings"
                                                     data-tools-active={
                                                         activeTools.length > 0
@@ -841,7 +883,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                     }
                                                     aria-label={
                                                         activeTools.length > 0
-                                                            ? `更多设置（已启用：${activeTools
+                                                            ? `工具（已启用：${activeTools
                                                                   .map(
                                                                       (t) =>
                                                                           t.label,
@@ -849,7 +891,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                                   .join(
                                                                       "、",
                                                                   )}）`
-                                                            : "更多设置（推理、搜索与生成）"
+                                                            : "工具（搜索、图片与生成设置）"
                                                     }
                                                 />
                                             }
@@ -872,10 +914,10 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 </TooltipTrigger>
                                 <TooltipContent>
                                     {activeTools.length > 0
-                                        ? `更多设置 · 已启用：${activeTools
+                                        ? `工具 · 已启用：${activeTools
                                               .map((t) => t.label)
                                               .join("、")}`
-                                        : "更多设置"}
+                                        : "工具"}
                                 </TooltipContent>
                             </Tooltip>
                             <PopoverContent
@@ -888,12 +930,17 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 data-compact-composer={
                                     isCompact ? "true" : undefined
                                 }
-                                aria-label="问答设置"
+                                aria-label="对话工具"
                             >
+                                {session && <SessionToolActions session={session} select={(tool) => {
+                                    setToolsOpen(false);
+                                    setPanel(tool);
+                                }} text={composerText} />}
                                 <section className="ask-composer__tools-panel">
                                     <h3 className="m-0 mb-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-semibold">
-                                        扩展检索
+                                        允许本对话使用
                                     </h3>
+                                    {session?.toolsBlocked && <p role="status">{session.toolsBlocked}</p>}
                                     {!supportsTools && !hasNativeWebSearch && (
                                         <p
                                             className="ask-composer__tools-unavailable m-0 mb-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
@@ -962,7 +1009,8 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                         aria-label={opt.label}
                                                         size="sm"
                                                         disabled={
-                                                            optionDisabled && !toolsConfig[opt.key]
+                                                            !!session?.choice.saving || !!session?.toolsBlocked ||
+                                                            (optionDisabled && !toolsConfig[opt.key])
                                                         }
                                                         checked={
                                                             Boolean(
@@ -987,6 +1035,20 @@ export const SearcherComposer = memo(function SearcherComposer({
                                             );
                                         })}
                                     </div>
+                                    {session && !session.toolsBlocked && (
+                                        <div className="ask-tool-scope">
+                                            <span>{!session.historyEnabled ? "仅临时对话有效" : !session.can("chat", "write") ? "仅在当前窗口有效" : session.choice.value.tools ? "本对话已单独设置" : "跟随个人检索默认值"}</span>
+                                            {session.choice.value.tools && <Button type="button" variant="link" size="sm"
+                                                data-ask-action="inherit-tools" disabled={session.choice.saving} onClick={session.choice.inherit}>跟随默认</Button>}
+                                            {session.historyEnabled && session.can("chat", "write") && <details>
+                                                <summary>个人检索默认值</summary>
+                                                <p>将文档、应用和联网开关用于首页及跟随默认的对话，不包括生图建议。</p>
+                                                <Button type="button" variant="outline" size="sm" disabled={session.choice.saving || savingDefaults}
+                                                    data-ask-action="save-tool-defaults" data-agent-confirm="更改首页及跟随默认的对话使用的检索设置"
+                                                    onClick={() => void session.saveDefaults()}>设为个人默认</Button>
+                                            </details>}
+                                        </div>
+                                    )}
                                     {showGeminiConflictHint && (
                                         <p
                                             className="ask-composer__tools-unavailable m-0 mb-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
@@ -1037,6 +1099,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                         key={tool.key}
                                         type="button"
                                         className="ask-composer__tool-chip inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-[var(--radius-pill)] border-0 bg-[var(--accent-soft)] pr-[7px] pl-[9px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium whitespace-nowrap text-[var(--accent)]"
+                                        disabled={session?.choice.saving}
                                         aria-label={`关闭${tool.label}`}
                                         onClick={() =>
                                             onChangeToolsConfig({
@@ -1081,7 +1144,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                       .reasoningEffort
                                               ] ??
                                               generationConfig.reasoningEffort)
-                                            : "默认"}
+                                            : "模型默认"}
                                     </span>
                                     <ChromeIcon
                                         name="chevron-down"
@@ -1118,7 +1181,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                             value="default"
                                             closeOnClick
                                         >
-                                            默认
+                                            模型默认
                                         </DropdownMenuRadioItem>
                                         {availableReasoningLevels.map(
                                             (level) => (
@@ -1143,6 +1206,11 @@ export const SearcherComposer = memo(function SearcherComposer({
                             models={modelOptions}
                             selected={selectedModelId}
                             onChange={onSelectModel}
+                            source={session?.source}
+                            automatic={session?.automatic}
+                            disabled={session?.choice.saving}
+                            onAutomatic={session && (() => void session.choice.change({ ...session.choice.value, modelPk: null }))}
+                            onManage={session?.manageModels}
                             align="end"
                         />
                         <span
@@ -1150,6 +1218,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                             aria-hidden="true"
                         />
                         <ThreadPrimitive.If running={false}>
+                            {session && <SendMode session={session} />}
                             <Tooltip>
                                 {sendDisabled || hasPendingAttachments ? (
                                     sendTrigger
@@ -1190,7 +1259,14 @@ export const SearcherComposer = memo(function SearcherComposer({
                     </div>
                 </div>
             </ComposerPrimitive.Root>
-            {extras}
+            {session && <SessionToolPanel key={session.conversation?.id ?? "new"} session={session}
+                active={panel} text={composerText} close={() => {
+                    setPanel(null);
+                    toolsTrigger.current?.focus();
+                }} />}
+            {editor && session && <ComposerCommands editor={editor}
+                onImage={!session.view.side && can("images", "send") ? (prompt) => session.openImage("generate", prompt) : undefined} />}
+            {session && <AskComposerTools session={session} onReturn={() => textareaRef.current?.focus()} />}
             {previewableImages.length > 0 && (
                 <ImagePreviewDialog
                     open={previewInitialIndex >= 0}

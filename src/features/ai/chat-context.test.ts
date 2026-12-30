@@ -10,6 +10,7 @@ import {
     SECOND_USER,
     withAiService,
     collectChatStream,
+    withDeadline,
     sseResponse,
     sseContent,
     sseChunk,
@@ -144,6 +145,183 @@ test("限定 A 时排除 B 的历史、背景、工具和联网；只有逐字�
             expect(sent).toHaveLength(4);
         },
     );
+});
+
+test.each([false, true])("回答选段不从历史或摘要重发未选正文，排版回退=%s", async (rendered) => {
+    const sent: string[] = [];
+    const original = rendered ? "未选 H10-907 **选中**内容" : "未选 H10-907 选中内容";
+    await withAiService({ mock: {
+        models: ["gpt-4o"],
+        onChat: ({ body }) => {
+            sent.push(JSON.stringify(body));
+            return answer(sent.length === 1 ? original : "完成");
+        },
+    } }, async ({ store, service }) => {
+        const initial = (await collectChatStream(service.streamChat(user, { message: "普通问题" }))).meta!;
+        const { conversationId, messageId } = initial;
+        await store.nativeTransaction((db) => saveBackground(db, user, conversationId, {
+            expectedRevision: 0,
+            expectedBranchRevision: 1,
+            references: [],
+            summary: { throughId: messageId, text: "未选 H10-907" },
+        }, Date.now()));
+        const start = original.indexOf("选中内容");
+        const req: ChatStreamRequest = {
+            conversationId,
+            message: "解释一下",
+            context: rendered
+                ? { excerptBackground: "选中内容", excerptMessageIds: [messageId] }
+                : { references: [{ type: "message", id: messageId, start, end: start + 4, policy: "once" }] },
+        };
+        const preview = await service.chat.preview(user, req);
+        expect(preview.summary).toBe(false);
+        expect(preview.inheritedAnswerIds ?? []).not.toContain(messageId);
+        expect(JSON.stringify(preview)).not.toContain("H10-907");
+        await collectChatStream(service.streamChat(user, { ...req, previewId: preview.previewId }));
+        expect(sent[1]).toContain("选中内容");
+        expect(sent[1]).toContain("普通问题");
+        expect(sent[1]).not.toContain("H10-907");
+        await collectChatStream(service.streamChat(user, { conversationId, message: "普通续问" }));
+        expect(sent[2]).toContain("H10-907");
+    });
+});
+test("固定消息选段移出本轮后，历史和来源记忆均不可补入未选原文", async () => {
+    const sent: string[] = [];
+    await withAiService({ mock: {
+        models: ["gpt-4o"],
+        onChat: ({ body }) => {
+            sent.push(JSON.stringify(body));
+            return answer("选中内容 邻文 PIN-8841");
+        },
+    } }, async ({ store, service }) => {
+        const { conversationId, messageId } = (await collectChatStream(
+            service.streamChat(user, { message: "普通问题" }),
+        )).meta!;
+        await new AiSpaceService(store).remember(user, {
+            scope: "global", topic: "原回答", sourceMessageId: messageId, content: "邻文 PIN-8841",
+        });
+        await store.nativeTransaction((db) => saveBackground(db, user, conversationId, {
+            expectedRevision: 0, expectedBranchRevision: 1,
+            references: [{ type: "message", id: messageId, start: 0, end: 4, policy: "snapshot" }],
+        }, Date.now()));
+        await collectChatStream(service.streamChat(user, { conversationId, message: "解释一下" }));
+        expect(sent[1]).toContain("选中内容");
+        expect(sent[1]).not.toContain("PIN-8841");
+        const view = await service.getConversation(user, conversationId, { limit: 1 });
+        expect(view.conversation.pinnedReferences).toEqual([{ type: "message", id: messageId, start: 0 }]);
+        const branch = await service.updateConversation(user, conversationId, {
+            activeLeafMessageId: messageId, expectedBranchRevision: view.conversation.branchRevision,
+        });
+        expect(branch.pinnedReferences).toEqual(view.conversation.pinnedReferences);
+        expect(branch.summaryThroughId).toBeUndefined();
+        const preview = await service.chat.preview(user, {
+            conversationId, message: "不用选段", context: { omittedIds: [messageId] },
+        });
+        expect(preview.omittedIds).toEqual([messageId]);
+        expect(preview.inheritedAnswerIds ?? []).not.toContain(messageId);
+        expect(preview.references).toEqual([]);
+    });
+});
+
+test("跨排版选段在编辑和重答中保持原范围，缺失或撤权不回退全文", async () => {
+    const sent: string[] = [];
+    await withAiService({ mock: {
+        models: ["gpt-4o"],
+        onChat: ({ body }) => {
+            sent.push(JSON.stringify(body));
+            return answer(sent.length === 1 ? "**选中**内容 PRIVATE-5829" : "完成");
+        },
+    } }, async ({ store, service }) => {
+        const { conversationId, messageId } = (await collectChatStream(
+            service.streamChat(user, { message: "原问题" }),
+        )).meta!;
+        const context = { excerptBackground: "选中内容", excerptMessageIds: [messageId] };
+        const follow = { conversationId, message: "解释一下", context };
+        const second = (await collectChatStream(service.streamChat(user, follow))).meta!;
+        const { messages } = await service.getConversation(user, conversationId);
+        for (const options of [{ regenerateMessageId: second.messageId }, { editMessageId: second.userMessageId }]) {
+            const id = options.regenerateMessageId ?? options.editMessageId;
+            const saved = messages.find((m) => m.id === id)!.context!;
+            expect(saved.excerptMessageIds).toEqual([messageId]);
+            expect(saved.excerptBackground).toBe("选中内容");
+            const request = { conversationId, message: "再解释", ...options };
+            await expect(service.chat.preview(user, request)).rejects.toThrow(/重新选择/);
+            await collectChatStream(service.streamChat(user, { ...request, context: {
+                excerptBackground: saved.excerptBackground, excerptMessageIds: saved.excerptMessageIds,
+            } }));
+            expect(sent.at(-1)).toContain("选中内容");
+            expect(sent.at(-1)).not.toContain("PRIVATE-5829");
+        }
+        const plan = await prepareChat({ store, providers: service.providers, webSearch: service.webSearch, now: Date.now }, user, follow);
+        await store.nativeTransaction((db) => {
+            plan.guard(db, true);
+            db.prepare("UPDATE ai_messages SET excluded=1 WHERE id=?").run(messageId);
+        });
+        await expect(store.nativeTransaction((db) => plan.guard(db, false))).rejects.toMatchObject({ statusCode: 409 });
+        await expect(service.chat.preview(user, follow)).rejects.toMatchObject({ statusCode: 409 });
+        await expect(service.chat.preview(user, { message: "派生引用", context: {
+            references: [{ type: "message", id: second.messageId }],
+        } })).rejects.toMatchObject({ statusCode: 409 });
+        expect(sent).toHaveLength(4);
+    });
+});
+
+test("另开对话使用排版选段时，空间历史不得重新命中源回答，出队前撤权阻断请求", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const sent: string[] = [];
+    await withAiService({ mock: {
+        models: ["gpt-4o"],
+        onChat: async ({ body }) => {
+            sent.push(JSON.stringify(body));
+            if (sent.length === 4) {
+                started.resolve();
+                await release.promise;
+            }
+            return answer(sent.length === 1 ? "**uniqueexcerpt** 内容 HIDDEN-4521" : "完成");
+        },
+    } }, async ({ store, service }) => {
+        const spaces = new AiSpaceService(store);
+        const space = await spaces.create(user, { name: "项目" });
+        await spaces.update(user, space.id, 1, { historySearch: true });
+        const source = (await collectChatStream(service.streamChat(user, {
+            spaceId: space.id, message: "初始问题", context: { expectedSpaceRevision: 2 },
+        }))).meta!;
+        const context = { excerptBackground: "uniqueexcerpt 内容", excerptMessageIds: [source.messageId], expectedSpaceRevision: 2 };
+        await collectChatStream(service.streamChat(user, {
+            spaceId: space.id, message: "uniqueexcerpt", context,
+        }));
+        expect(sent[1]).toContain("uniqueexcerpt 内容");
+        expect(sent[1]).not.toContain("HIDDEN-4521");
+        const next = (await collectChatStream(service.streamChat(user, { message: "独立对话" }))).meta!;
+        const payload = { conversationId: next.conversationId, expectedRevision: 0,
+            expectedBranchRevision: 1, expectedActiveLeafMessageId: next.messageId, message: "等待" };
+        const running = await service.tasks.submit(user, {
+            kind: "chat", requestKey: "running", payload, confirmUnknownCost: true,
+        });
+        try {
+            await withDeadline(started.promise, "前驱未进入派发");
+            const queued = await service.tasks.submit(user, {
+                kind: "chat", requestKey: "excerpt", predecessorId: running.taskId,
+                payload: { ...payload, message: "继续解释", context: { ...context, expectedSpaceRevision: undefined } }, confirmUnknownCost: true,
+            });
+            await store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_messages SET excluded=1 WHERE id=?").run(source.messageId);
+            });
+            await expect(service.tasks.get(user, queued.taskId)).rejects.toMatchObject({ statusCode: 404 });
+            release.resolve();
+            expect((await service.tasks.wait(user, running.taskId)).status).toBe("succeeded");
+            await expect.poll(() => store.nativeTransaction((db) => ({
+                task: db.prepare("SELECT status FROM ai_tasks WHERE id=?").get(queued.taskId),
+                attempts: db.prepare(
+                    "SELECT status FROM ai_task_attempts WHERE task_id=? AND status!='released'",
+                ).all(queued.taskId),
+            })), { interval: 5 }).toEqual({ task: { status: "failed" }, attempts: [] });
+            expect((await service.tasks.get(user, queued.taskId)).status).toBe("failed");
+            expect(await service.tasks.originalQuestion(user, queued.taskId)).toEqual({ message: "继续解释" });
+            expect(sent).toHaveLength(4);
+        } finally { release.resolve(); }
+    });
 });
 
 test("文档选区只发送该版本选中内容，缺边界、空区间和过期版本均不外发", async () => {

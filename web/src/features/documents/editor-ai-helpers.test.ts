@@ -55,6 +55,8 @@ test("editor-ai-helpers: model preference storage and fallback resolution", () =
     assertEquals(resolveEditorAiModel([m1, m2], "m2")?.id, "m2");
     assertEquals(resolveEditorAiModel([m1], ""), null);
     assertEquals(resolveEditorAiModel([m1], undefined), m1);
+    assertEquals(resolveEditorAiModel([m2], undefined, true), null);
+    assertEquals(resolveEditorAiModel([m2], "m2", true), m2);
     // A removed target must not silently redirect the document.
     assertEquals(resolveEditorAiModel([m1], "m2"), null);
     assertEquals(resolveEditorAiModel([], "m2"), null);

@@ -229,7 +229,9 @@ test("OpenAI protocol uses /images/edits with FormData when reference provided, 
         expect(await generate(service, request)).toEqual(result);
         await expect(generate(service, { ...request, count: 2 })).rejects.toMatchObject({ statusCode: 409 });
         expect(calls).toBe(3);
-        expect((await service.tasks.recent(user))[0].attempts.map((a) => [a.status, a.images])).toEqual([
+        const [recent] = await service.tasks.recent(user);
+        if ("redacted" in recent) throw new Error("应返回图片任务的用量");
+        expect(recent.attempts.map((a) => [a.status, a.images])).toEqual([
             ["settled", 1], ["settled", 1], ["settled", 1],
         ]);
     assertEquals(calledUrl, "https://api.example.com/v1/images/edits");

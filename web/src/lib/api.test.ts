@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import { assertEquals, assertRejects } from "@std/assert";
-import { api, ApiError, json, sessionConfirmGate } from "./api.ts";
+import { api, ApiError, bindApiAccount, json, sessionConfirmGate } from "./api.ts";
 import { okEnvelopeResponse, withMockFetch } from "../testing/helpers.ts";
 
 test("SessionConfirmGate: resolves immediately by default and gates non-GET /api/* mutations while held", async () => {
@@ -81,4 +81,25 @@ test("SessionConfirmGate: resolve(false) rejects queued mutations with 401 witho
         await aborted;
         assertEquals(calls.length, 0);
     });
+});
+
+test("本地参考图上传绑定发起账户，禁止重定向并丢弃切号后返回的资源", async () => {
+    const uploaded = Promise.withResolvers<Response>();
+    const observed: RequestInit[] = [];
+    bindApiAccount("owner");
+    try {
+        await withMockFetch((_url, init) => {
+            observed.push(init!);
+            return uploaded.promise;
+        }, async () => {
+            const result = api("/api/ai/images/references", { method: "POST", body: new FormData() });
+            assertEquals(new Headers(observed[0].headers).get("X-Expected-User-Id"), "owner");
+            assertEquals(observed[0].redirect, "error");
+            bindApiAccount("other");
+            uploaded.resolve(okEnvelopeResponse({ sourceId: "private" }));
+            assertEquals((await assertRejects(() => result, ApiError)).code, 401);
+        });
+    } finally {
+        bindApiAccount(null);
+    }
 });

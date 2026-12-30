@@ -33,6 +33,7 @@ export type DraftLimits = {
     mode?: AnswerMode;
     reading?: ReadingMode;
     omittedIds?: string[];
+    excerptMessageIds?: string[];
     excludeMemoryIds?: string[];
     skipSummary?: boolean;
     excludeHistoricalImages?: boolean;
@@ -80,14 +81,16 @@ function safeLimits(value?: DraftLimits): DraftLimits | undefined {
         value.reading === "relevant"
     )
         limits.reading = value.reading;
-    for (const field of ["omittedIds", "excludeMemoryIds"] as const) {
+    for (const field of ["omittedIds", "excludeMemoryIds", "excerptMessageIds"] as const) {
         const ids = value[field];
         if (Array.isArray(ids) && ids.length) limits[field] = ids.filter(idOk);
     }
     if (value.skipSummary === true) limits.skipSummary = true;
     if (value.excludeHistoricalImages === true)
         limits.excludeHistoricalImages = true;
-    if (value.hadBackground === true) limits.hadBackground = true;
+    // Rendered text is never persisted. A restored origin alone is not the selection.
+    if (value.hadBackground === true || limits.excerptMessageIds?.length)
+        limits.hadBackground = value.hadBackground !== false;
     return Object.keys(limits).length ? limits : undefined;
 }
 

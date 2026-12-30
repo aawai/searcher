@@ -192,7 +192,6 @@ test("AI Provider update and refresh leave database available during model disco
                 name: "First",
                 apiKey: "key-first",
             });
-            discovered = [{ id: "first" }, { id: "second" }];
             blockDiscovery = true;
 
             const runWhileBlocked = async <T>(
@@ -239,8 +238,13 @@ test("AI Provider update and refresh leave database available during model disco
                     await service.listProviders("user-1");
                 },
             );
+            assertEquals(refreshed.map(m => m.modelId), ["first"]);
+            blockDiscovery = false;
+            discovered = [{ id: "first" }, { id: "second" }];
+            const preview = await service.providers.previewExisting("user-1", provider.id, (await service.listProviders("user-1"))[0].updatedAt);
+            await service.providers.applyExisting("user-1", provider.id, { previewId: preview.previewId, selected: ["second"] });
             assertEquals(
-                refreshed.map((m) => m.modelId).sort(),
+                (await service.listModels("user-1", provider.id)).map((m) => m.modelId).sort(),
                 ["first", "second"],
             );
         },
@@ -1211,6 +1215,7 @@ test("AI Service: updateProvider toggles enabled and blocks enabling imported pr
                     expected,
                 );
             }
+            assertEquals(await service.listModels("admin-1", importedId), []);
         },
     );
 });

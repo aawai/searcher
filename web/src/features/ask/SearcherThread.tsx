@@ -342,7 +342,8 @@ export function SearcherThread({
                                 <Button
                                     variant="default"
                                     className="ask-empty-hero__cta mt-1"
-                                    render={<Link to={routes.settings("ai")} />}
+                                    onClick={composerProps.session?.manageModels}
+                                    render={composerProps.session?.manageModels ? undefined : <Link to={routes.settings("ai")} />}
                                 >
                                     前往 AI 设置
                                 </Button>
@@ -350,7 +351,7 @@ export function SearcherThread({
                         </div>
 
                         {imageOnlyActions}
-                        {hasModels && (
+                        {!imageOnlyActions && (hasModels || modelsLoaded) && (
                             <div className="ask-empty-composer-wrap w-full">
                                 {isAwaitingMeta && (
                                     <ConnectingIndicator empty />

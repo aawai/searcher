@@ -186,7 +186,15 @@ async function sample(run: number) {
         const page = await context.newPage();
         page.setDefaultTimeout(5000);
         page.on("pageerror", (error) => fail(error, "pageerror"));
+        let challenges = 0;
+        let confirmedAt: number | undefined;
+        page.on("request", (request) => {
+            if (new URL(request.url()).pathname !== "/api/ai/chat/stream" || !request.headers()["x-ai-confirmation"]) return;
+            if (confirmedAt !== undefined) fail("重复派发", "http");
+            confirmedAt = performance.now();
+        });
         page.on("response", (res) => {
+            if (res.status() === 428 && new URL(res.url()).pathname === "/api/ai/chat/stream" && ++challenges === 1) return;
             if (res.status() >= 400)
                 fail(`${res.status()} ${new URL(res.url()).pathname}`, "http");
         });
@@ -291,11 +299,15 @@ async function sample(run: number) {
             stage = "stream";
             await composer.fill("请继续整理观察记录");
             await composer.press("Enter");
+            await page.locator('[data-ask-action="approve-cost"]').click();
+            if (challenges !== 1) throw Error("首发未经过唯一的费用确认");
             const output = page
                 .locator("[data-message-id]")
                 .filter({ hasText: "采样片段1" })
                 .last();
             await output.waitFor();
+            if (confirmedAt === undefined) throw Error("未观察到确认后的实际请求");
+            record("firstChunkMs", performance.now() - confirmedAt);
             stage = "selection";
             try {
                 const text = output.locator("p").first();
@@ -423,6 +435,7 @@ console.log(
                     "navigation to final answer mounted and verified key + two RAF",
                 jumpReturn:
                     "map item click to highlighted target center hit-test, turn 2 then last",
+                firstChunk: "confirmed stream request to first visible fragment; excludes user confirmation time",
                 input: "Playwright key to two RAF and verified value during SSE",
                 memory: `Linux Chromium CDP process RSS sum (shared pages counted repeatedly), page V8 heap, ${memoryIntervalMs}ms polling; exit = home visible + 1s, no forced GC`,
             },

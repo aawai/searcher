@@ -118,8 +118,9 @@ test("图片权限单独控制两项验证，确认时再次检查，待确认�
             </ConfirmedAccountProvider></EscapeLayerProvider>,
         );
         const verify = (name: string) => ctx.document.querySelector<HTMLElement>(`[aria-label="验证${name}"]`);
+        const start = () => ctx.actFlush(() => Array.from(ctx.document.querySelectorAll("button"))
+            .find((button) => button.textContent?.includes("逐项验证（"))!.click());
         await render(false);
-        await ctx.actFlush(() => ctx.document.querySelector("summary")!.click());
         expect(verify("对话")).not.toBeNull();
         expect(verify("生成图片")).toBeNull();
         expect(verify("编辑图片")).toBeNull();
@@ -127,6 +128,8 @@ test("图片权限单独控制两项验证，确认时再次检查，待确认�
         await ctx.actFlush(focus);
         expect(verify("编辑图片")).not.toBeNull();
         await ctx.actFlush(() => verify("生成图片")!.click());
+        expect(calls).toEqual([]);
+        await start();
         policy = { ...aiStage("send"), images: "write" };
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="approve-cost"]').click());
         expect(calls).toEqual([]);
@@ -136,8 +139,17 @@ test("图片权限单独控制两项验证，确认时再次检查，待确认�
         expect(ctx.document.body.textContent).toContain("管理员确认共享用量后才能验证");
         await render(false);
         await ctx.actFlush(() => verify("对话")!.click());
+        await start();
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="approve-cost"]').click());
         expect(calls).toEqual(["/api/ai/capability-checks"]);
+        await ctx.actFlush(() => verify("对话")!.click());
+        await ctx.actFlush(() => verify("工具调用")!.click());
+        await start();
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="approve-cost"]').click());
+        expect(calls).toHaveLength(2);
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="decline-cost"]').click());
+        expect(calls).toHaveLength(2);
+        expect(ctx.query('[data-ask-action="approve-cost"]')).toBeNull();
     })).finally(() => bindApiAccount(null));
 });
 

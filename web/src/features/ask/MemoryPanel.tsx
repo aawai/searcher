@@ -19,9 +19,14 @@ import { spaceUrl, useSpaceResource } from "./space-resource.ts";
 import "./spaces.css";
 
 const labels = {
-    global: "全局偏好",
-    space: "空间记忆",
-    conversation: "对话决定",
+    global: "所有对话",
+    space: "本空间",
+    conversation: "本对话",
+};
+const scopeHelp = {
+    global: "全局记忆可用于所有普通对话，包括其他空间。临时对话不使用。",
+    space: "空间记忆仅供本空间内的对话使用，移出后不再继承。",
+    conversation: "对话决定只用于本对话，不共享给同空间的其他对话。",
 };
 const status = {
     expired: "已到期",
@@ -47,6 +52,8 @@ interface MemoryProps {
     conversationId?: string | null;
     sourceMessageId?: string | null;
     initialContent?: string;
+    background?: string;
+    onBackgroundChange?: (background: string) => void;
     epoch: number;
     excludedIds?: string[];
     onExcludedChange?: (ids: string[]) => void;
@@ -69,6 +76,8 @@ function ScopedMemoryPanel({
     conversationId,
     sourceMessageId,
     initialContent = "",
+    background = "",
+    onBackgroundChange,
     epoch,
     excludedIds = [],
     onExcludedChange,
@@ -76,9 +85,10 @@ function ScopedMemoryPanel({
 }: MemoryProps) {
     const can = useAiAccess();
     const canWrite = can("spaces", "write");
-    const [scope, setScope] = useState<MemoryScope>(
-        conversationId ? "conversation" : spaceId ? "space" : "global",
-    );
+    const defaultScope = conversationId ? "conversation" : spaceId ? "space" : "global";
+    const [scope, setScope] = useState<MemoryScope>(defaultScope);
+    const [once, setOnce] = useState(!!onBackgroundChange);
+    const temporary = !!onBackgroundChange && (once || !canWrite);
     const [topic, setTopic] = useState("");
     const [content, setContent] = useState(initialContent);
     const [expires, setExpires] = useState("");
@@ -181,6 +191,8 @@ function ScopedMemoryPanel({
         }
     }
     function reset() {
+        setScope(defaultScope);
+        setOnce(!!onBackgroundChange);
         setEditing(null);
         setReviewed(undefined);
         setContent("");
@@ -234,16 +246,23 @@ function ScopedMemoryPanel({
     }
     return (
         <section className="ask-spaces ask-space-stack" aria-label="记忆与决定">
-            {canWrite && (!editing || (liveEdit && liveEdit.status !== "unavailable")) && (
-                <form
-                    className="ask-space-stack"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        void review();
-                    }}
-                >
-                    <div className="ask-space-actions">
-                        {(["global", "space", "conversation"] as const)
+            {(canWrite || onBackgroundChange) && (
+                <div className="ask-space-actions" role="group" aria-label="使用范围">
+                    {onBackgroundChange && (
+                        <Button
+                            type="button"
+                            disabled={busy || !!editing}
+                            variant={temporary ? "default" : "ghost"}
+                            aria-pressed={temporary}
+                            onClick={() => {
+                                setOnce(true);
+                                setReviewed(undefined);
+                            }}
+                        >
+                            仅本次
+                        </Button>
+                    )}
+                    {canWrite && (["conversation", "space", "global"] as const)
                             .filter(
                                 (key) =>
                                     key === "global" ||
@@ -254,9 +273,10 @@ function ScopedMemoryPanel({
                                     type="button"
                                     key={key}
                                     disabled={busy || !!editing}
-                                    variant={key === scope ? "default" : "ghost"}
-                                    aria-pressed={key === scope}
+                                    variant={!temporary && key === scope ? "default" : "ghost"}
+                                    aria-pressed={!temporary && key === scope}
                                     onClick={() => {
+                                        setOnce(false);
                                         setScope(key);
                                         setReviewed(undefined);
                                     }}
@@ -264,7 +284,29 @@ function ScopedMemoryPanel({
                                     {labels[key]}
                                 </Button>
                             ))}
-                    </div>
+                </div>
+            )}
+            {temporary && (
+                <label>
+                    临时背景
+                    <Textarea
+                        value={background}
+                        maxLength={20000}
+                        rows={3}
+                        onValueChange={onBackgroundChange}
+                    />
+                    <small>仅随本次提问使用，不保存为记忆。发送前可清空。</small>
+                </label>
+            )}
+            {canWrite && !temporary && (!editing || (liveEdit && liveEdit.status !== "unavailable")) && (
+                <form
+                    className="ask-space-stack"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        void review();
+                    }}
+                >
+                    <small>{scopeHelp[scope]}</small>
                     <label>
                         主题
                         <Input
@@ -318,9 +360,9 @@ function ScopedMemoryPanel({
                                 {editing
                                     ? "用户纠正，保留原来源"
                                     : sourceMessageId
-                                      ? "来源消息：" + sourceMessageId
+                                      ? "来源：当前回答"
                                       : "手动添加"}
-                                {scope === "global" ? " · 适用于所有普通对话" : ""}
+                                {editing && liveEdit && !liveEdit.enabled && " · 纠正后仍停用"}
                             </small>
                             {reviewed?.hidden && (
                                 <p role="alert">
@@ -338,7 +380,7 @@ function ScopedMemoryPanel({
                                     <p>{match.content}</p>
                                     <small>
                                         {date(match.confirmedAt)} ·{" "}
-                                        {match.sourceMessageId ?? "手动添加"}
+                                        {match.sourceMessageId ? "来自对话消息" : "手动添加"}
                                     </small>
                                 </div>
                             ))}
@@ -391,11 +433,18 @@ function ScopedMemoryPanel({
                 <Button onClick={refresh}>{list.error}，重试</Button>
             )}
             {!canWrite && data?.length === 0 && <small>暂无记忆</small>}
+            {!!data?.length && (
+                <small>
+                    {onExcludedChange && "本次不用只影响这次提问，可恢复。"}
+                    停用后不再用于后续回答，不会删除历史或撤回已发送的内容。
+                </small>
+            )}
             {data?.map((item) => (
                 <article className="ask-space-item" key={item.id}>
                     <strong>{item.topic}</strong>
                     <small>
-                        {labels[item.scope]} · {status[item.status]} ·{" "}
+                        {labels[item.scope]} · {status[item.status]}
+                        {excludedIds.includes(item.id) && " · 本次已排除"} ·{" "}
                         {item.expiresAt
                             ? date(item.expiresAt) + " 到期"
                             : "长期有效"}
@@ -426,7 +475,7 @@ function ScopedMemoryPanel({
                             {item.status === "unavailable"
                                 ? "请重新核对来源"
                                 : item.sourceMessageId
-                                  ? "来源消息：" + item.sourceMessageId
+                                  ? "来自对话消息"
                                   : "手动添加"}
                         </small>
                     )}
@@ -452,6 +501,8 @@ function ScopedMemoryPanel({
                             <Button
                                 disabled={busy}
                                 onClick={() => {
+                                    setOnce(false);
+
                                     setScope(item.scope);
                                     setEditing({
                                         id: item.id,

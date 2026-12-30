@@ -151,6 +151,16 @@ test("另开临时对话只携带明确选择的版本，不隐式复制固定�
     });
 });
 
+test("携带排版选段另开对话时同时携带原回答排除标识", async () => {
+    const carry = vi.fn();
+    await withMounted(async (ctx) => {
+        await ctx.render(<CarryChoices items={[]} background="仅本次" excerptBackground="选中内容" excerptMessageIds={["answer"]} onCarry={carry} />);
+        await ctx.actFlush(() => ctx.mustQuery('[role="checkbox"]').click());
+        await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>(".ask-context-row button:last-child").click());
+        expect(carry).toHaveBeenCalledWith({ references: [], mode: "normal", excerptBackground: "选中内容", excerptMessageIds: ["answer"] }, true);
+    });
+});
+
 test("关闭不请求，草稿变化废弃过时预览，未授权时不擅自打开联网", async () => {
     const calls: string[] = [];
     const first = Promise.withResolvers<Response>();
@@ -184,6 +194,7 @@ test("关闭不请求，草稿变化废弃过时预览，未授权时不擅自�
                 );
                 await ctx.render(view("old"));
                 expect(calls).toEqual([]);
+                expect(ctx.mustQuery('[data-ask-action="context"]').getAttribute("aria-label")).toBe("发送范围");
                 await ctx.actFlush(() =>
                     ctx.mustQuery('[data-ask-action="context"]').click(),
                 );
@@ -205,6 +216,10 @@ test("关闭不请求，草稿变化废弃过时预览，未授权时不擅自�
                 expect(ctx.document.body.textContent).toContain("Provider");
                 expect(ctx.document.body.textContent).toContain(preview.price);
                 expect(ctx.document.body.textContent).not.toContain("历史报价");
+                expect(ctx.document.body.textContent).toContain("当前配置不允许联网搜索");
+                await ctx.render(view("edited"));
+                await ctx.actFlush(() => {}, 210);
+                expect(ctx.document.body.textContent).toContain("问题已变化");
             }),
     );
 });
@@ -292,7 +307,11 @@ test("同名文档、消息与原始证据按独立 ID、版本定位，未打�
     await withMockFetch(
         async (url) => {
             paths.push(requestPath(url));
-            return okEnvelopeResponse(null);
+            return okEnvelopeResponse({
+                version: { sourceId: "source/1", versionId: "wrong", title: "另一版本" },
+                history: [],
+                chunks: [{ chunkId: "chunk", text: "错版原文" }],
+            });
         },
         () =>
             withMounted(async (ctx) => {
@@ -307,6 +326,7 @@ test("同名文档、消息与原始证据按独立 ID、版本定位，未打�
                 await ctx.render(
                     <EscapeLayerProvider>
                         <MessageEvidence
+                            parts={[{ type: "tool-result", toolName: "webSearch", callId: "1", result: null, error: "timeout" }]}
                             context={{
                                 ...context,
                                 citations: [
@@ -339,6 +359,8 @@ test("同名文档、消息与原始证据按独立 ID、版本定位，未打�
                 await ctx.actFlush(() =>
                     ctx.mustQuery('[data-ask-reference="old-q"]').click(),
                 );
+                expect(ctx.host.textContent).toContain("联网搜索 · 失败");
+                expect(ctx.host.textContent).toContain("最终引用 · 1");
                 expect(doc).toHaveBeenCalledWith("doc");
                 expect(open).toHaveBeenCalledWith("old", "old-q");
                 expect(paths).toEqual([]);
@@ -348,6 +370,8 @@ test("同名文档、消息与原始证据按独立 ID、版本定位，未打�
                 expect(paths).toEqual([
                     "/api/ai/sources/source%2F1/version%2F2",
                 ]);
+                expect(ctx.document.body.textContent).toContain("资料或版本不匹配");
+                expect(ctx.document.body.textContent).not.toContain("错版原文");
             }),
     );
 });
@@ -491,4 +515,56 @@ test("全文分析展示获准的调用总上限，普通预览保留估算语�
         expect(host.textContent).toContain("最多 5 次调用");
         expect(host.textContent).toContain("综合");
         expect(host.textContent).not.toContain("预计 5 次");
+        await show({ ...preview, mode: "strict", expectedCalls: 0, estimatedTokens: 0 });
+        expect(host.textContent).toContain("仅本地核对，不调用模型");
+        expect(host.textContent).not.toContain("将发送给");
+        expect(host.textContent).not.toContain("直接发送");
     }));
+
+
+test("结合联网需主动授权，拒绝保留严格模式和已选版本", () =>
+    withMockFetch(async () => okEnvelopeResponse(preview), () => withMounted(async (ctx) => {
+        const enable = vi.fn();
+        const change = vi.fn();
+        const sources = [{ sourceId: "s", versionId: "v1", revision: 2 }];
+        await ctx.render(
+            <EscapeLayerProvider>
+                <ContextInspector
+                    conversation={null}
+                    messages={[]}
+                    request={{ message: "问题", context: { mode: "strict", sources } }}
+                    epoch={0}
+                    onPreview={vi.fn()}
+                    onChange={change}
+                    onRefresh={vi.fn()}
+                    onOpenMessage={vi.fn()}
+                    onOpenDocument={vi.fn()}
+                    onCarry={vi.fn()}
+                    onEnableWebSearch={enable}
+                />
+            </EscapeLayerProvider>,
+        );
+        const trigger = ctx.mustQuery('[data-ask-action="context"]');
+        expect(trigger.textContent).toBe("1");
+        expect(trigger.getAttribute("aria-label")).toContain("已添加资料 1");
+        await ctx.actFlush(() => trigger.click());
+        expect(ctx.query('[aria-label="搜索历史"]')).toBeNull();
+        const choose = async () => {
+            await ctx.actFlush(() => ctx.mustQuery('[aria-label="回答范围"]').click());
+            const combined = [...ctx.document.querySelectorAll<HTMLElement>('[role="option"]')]
+                .find((item) => item.textContent?.includes("资料结合联网"));
+            await ctx.actFlush(() => combined!.click());
+        };
+        const press = (text: string) => ctx.actFlush(() => {
+            [...ctx.document.querySelectorAll("button")].find((b) => b.textContent === text)!.click();
+        });
+        await choose();
+        await press("保留原范围");
+        expect(enable).not.toHaveBeenCalled();
+        expect(change).not.toHaveBeenCalled();
+        await choose();
+        await press("允许联网并结合资料");
+        expect(enable).toHaveBeenCalledTimes(1);
+        expect(change).toHaveBeenCalledWith({ mode: "combined", sources });
+    })),
+);

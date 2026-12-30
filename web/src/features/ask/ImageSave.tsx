@@ -64,6 +64,10 @@ export function ImageSave({
     );
     const [error, setError] = useState("");
     const [saving, setSaving] = useState(false);
+    const [reload, setReload] = useState(0);
+    const previewKey = part.imageId + ":" + kind + ":" + reload;
+    const [loaded, setLoaded] = useState("");
+    const [broken, setBroken] = useState("");
     const active = useRef(true);
     useEffect(() => {
         active.current = true;
@@ -201,6 +205,7 @@ export function ImageSave({
                 <select
                     value={kind}
                     onChange={(e) => {
+                        if (kind !== e.target.value) setReload((value) => value + 1);
                         setKind(e.target.value as keyof typeof choices);
                         setId("");
                         setOptions([]);
@@ -217,10 +222,22 @@ export function ImageSave({
                 </select>
             </label>
             <img
+                key={previewKey}
                 className="image-studio-proof"
+                onLoad={() => setLoaded(previewKey)}
+                onError={() => {
+                    setLoaded("");
+                    setBroken(previewKey);
+                }}
                 src={imageUrl(part.imageId, kind === "icon" ? "icon" : "thumb")}
                 alt={kind === "icon" ? "应用图标裁剪预览" : "另存预览"}
             />
+            {broken === previewKey && <p role="alert">
+                预览不可用，请检查原图是否仍保留。
+                <Button variant="link" onClick={() => {
+                    setReload((value) => value + 1);
+                }}>重新加载</Button>
+            </p>}
             {kind !== "wallpaper" && (
                 <label>
                     保存到
@@ -262,7 +279,7 @@ export function ImageSave({
                 variant="default"
                 data-agent-confirm={choices[kind]}
                 disabled={
-                    saving ||
+                    loaded !== previewKey || saving ||
                     tooLarge ||
                     (kind !== "wallpaper" && !id) ||
                     (kind === "source" && !name.trim())

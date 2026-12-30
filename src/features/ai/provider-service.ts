@@ -1,4 +1,6 @@
 import { geminiModelId, providerApiRoot, resolveProviderProtocol, type AuthMode, type ProviderProtocol } from "@shared/ai/provider-protocol.ts";
+import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import type { ApplyProviderPreview, ModelChoice, ProviderSelection } from "@shared/ai/provider-preview.ts";
 import type { ManualPrice } from "@shared/ai/pricing.ts";
 import { aiModelRates } from "../../db/ai-cost-schema.ts";
@@ -67,6 +69,44 @@ import { AiServiceError } from "./errors.ts";
 
 type ProviderDb = Pick<SearchDatabase, "select" | "insert" | "update">;
 
+// Check the routing policy inside the same native transaction that authorizes dispatch.
+// Explicit purpose defaults outrank catalog stars, including pending star reselection.
+export function chatRoute(db: DatabaseSync, user: string, space: string | null | undefined, preferred: ModelPurpose[]): string {
+    const local: PurposeDefaults = {}, personal: PurposeDefaults = {};
+    for (const row of db.prepare(
+        "SELECT space_id,purpose,model_pk FROM ai_purpose_defaults WHERE user_id=? AND space_id IN ('',?)",
+    ).iterate(user, space ?? "")) {
+        (row.space_id ? local : personal)[row.purpose as ModelPurpose] = String(row.model_pk);
+    }
+    const configured = preferredChatModel(preferred, local, personal);
+    if (configured !== undefined) return "configured:" + configured;
+    // Mirror #select's ranking and eligibility, not catalog edit timestamps. A failed
+    // chat check stops excluding its model when its configuration binding expires.
+    const row = db.prepare(`SELECT json_group_array(json_array(
+            m.id, m.is_default, p.owner_user_id IS ?, p.scope='system',
+            CASE WHEN json_valid(m.metadata_json) THEN
+                json_extract(m.metadata_json,'$.withdrawn.isDefault')=1 OR
+                json_extract(m.metadata_json,'$.pendingChatReselection')=1 END,
+            CASE WHEN m.is_default=0 AND json_valid(m.metadata_json) THEN
+                json_extract(m.metadata_json,'$.deprecated') IS 1 OR (
+                    json_extract(m.metadata_json,'$.capabilities.overrides.chat') IS NOT 1 AND
+                    json_type(m.metadata_json,'$.fields') IS 'object' AND
+                    coalesce(json_extract(m.metadata_json,'$.fields.chat.source'),'') NOT IN ('provider','home','preset'))
+                ELSE 0 END,
+            CASE WHEN c.reason IS NOT NULL AND c.reason<>'' THEN
+                json_array(c.configuration_id,p.id,p.base_url,p.encrypted_api_key,p.protocol,p.auth_mode,m.model_id) END)
+            ORDER BY m.rowid) AS candidates
+        FROM ai_models m JOIN ai_providers p ON p.id=m.provider_id
+        LEFT JOIN ai_capability_checks c ON c.model_pk=m.id AND c.purpose='chat'
+        WHERE p.enabled=1 AND (p.scope='system' OR p.owner_user_id=?) AND (
+            (m.enabled=1 AND m.visible_to_users=1 AND m.supports_text=1 AND m.supports_streaming=1)
+            OR CASE WHEN json_valid(m.metadata_json) THEN
+                json_extract(m.metadata_json,'$.withdrawn.isDefault')=1 OR
+                json_extract(m.metadata_json,'$.pendingChatReselection')=1 END)
+        `).get(user, user)!;
+    return digest(row.candidates);
+}
+
 function parseRawMetadata(
     metadataJson: string | null | undefined,
 ): Record<string, unknown> | null {
@@ -95,6 +135,16 @@ function sanitizePublicMetadataObject(
         sanitized.discoveryMode = parsed.discoveryMode;
     }
     return JSON.stringify(sanitized);
+}
+
+function imageDefaultsRevision(userId: string, defaults: PurposeDefaults) {
+    return digest([userId, defaults.imageGeneration, defaults.imageEditing]);
+}
+
+function requireReviewedImageDefaults(userId: string, input: ProviderSelection, defaults: PurposeDefaults) {
+    if ((input.generationDefault || input.editingDefault) && (input.replaceDefaults || input.expectedImageDefaults !== undefined) &&
+        input.expectedImageDefaults !== imageDefaultsRevision(userId, defaults))
+        throw new AiServiceError("图片默认模型已更改，请刷新偏好后重新核对", 409);
 }
 
 export interface AiProviderServiceDeps {
@@ -388,7 +438,16 @@ export class AiProviderService {
     ) {
         const providerId = provider.id;
         const rows = options?.rows ?? (options ? [] : await db.select().from(aiModels).where(eq(aiModels.providerId, providerId)).all());
+        // Imported connections can have no models or usable key yet. Allow the
+        // key to be configured, but do not activate an unreviewed first catalog.
+        if (!options && !rows.length) return false;
         const manual = !!options?.input.manualModels;
+        // Connection edits and legacy refreshes share the transaction with model writes
+        // and check expiry. Reject the entire operation on any unreviewed dispatch change.
+        const unreviewed = !options || (options.rows && !manual && !options.selected);
+        const requirePreview = () => {
+            throw new AiServiceError(`模型目录变化需确认，请先检查模型更新并应用；如需更换连接，请另行添加服务商（POST /api/ai/providers/${providerId}/preview）`, 409);
+        };
         const known = new Map(rows.map(row => [manual && provider.protocol === "gemini"
             ? geminiModelId(row.modelId) ?? row.modelId : row.modelId, row]));
         const checks = rows.length ? await this.#modelChecks(db, rows.map(row => row.id)) : undefined;
@@ -410,6 +469,15 @@ export class AiProviderService {
                 }
             }
             const patch = planModel(provider.protocol, model, catalog, now, existing, changes?.get(model.id), manual, model === defaultModel);
+            if (unreviewed && patch) {
+                // Changing only how the directory was obtained does not change its contents.
+                const previous = parseModelMetadata(existing?.metadataJson);
+                const next = parseModelMetadata(patch.metadataJson);
+                previous.discoveryMode = next.discoveryMode;
+                if (!existing || !isDeepStrictEqual(previous, next) ||
+                    Object.entries(patch).some(([key, value]) => key !== "metadataJson" && existing[key as keyof ModelRow] !== value))
+                    requirePreview();
+            }
             const id = existing?.id ?? crypto.randomUUID();
             const row = { ...existing, ...patch, id, providerId, modelId: model.id, updatedAt: now } as ModelRow;
             const previousChecks = checks?.get(id) ?? [];
@@ -447,6 +515,7 @@ export class AiProviderService {
             if (options?.selected && !options.selected.has(row.modelId)) continue;
             const patch = withdrawModel(row);
             if (!patch) continue;
+            if (unreviewed) requirePreview();
             await db.update(aiModels).set({ ...patch, updatedAt: now }).where(eq(aiModels.id, row.id)).run();
             changed = true;
         }
@@ -459,10 +528,17 @@ export class AiProviderService {
         return { rows, rates, revision: digest([provider, rows, rates]) };
     }
 
-    async previewExisting(userId: string, providerId: string, isAdmin = false) {
+    async #reviewedProvider(db: ProviderDb, userId: string, providerId: string, expectedUpdatedAt: number, isAdmin: boolean) {
+        const provider = await this.#requireEditableProvider(db, providerId, userId, isAdmin, "无权操作系统级服务商");
+        if (provider.updatedAt !== expectedUpdatedAt)
+            throw new AiServiceError("服务商已更改，请刷新后重新核对连接和使用范围", 409);
+        return provider;
+    }
+
+    async previewExisting(userId: string, providerId: string, expectedUpdatedAt: number, isAdmin = false) {
         requireStage(userId, "models", "write");
         const { previous, before, defaults } = await this.#store.read(async db => {
-            const previous = await this.#requireEditableProvider(db, providerId, userId, isAdmin, "无权操作系统级服务商");
+            const previous = await this.#reviewedProvider(db, userId, providerId, expectedUpdatedAt, isAdmin);
             const { revision } = await this.#providerState(db, previous);
             return { previous, before: revision, defaults: await this.#defaults(db, userId) };
         });
@@ -475,6 +551,7 @@ export class AiProviderService {
             if (before !== revision) throw new AiServiceError("模型配置已更改，请重新识别", 409);
             const now = this.#now();
             const preview = this.#setups.preview(userId, provider, catalog, defaults, revision, now);
+            preview.imageDefaults = imageDefaultsRevision(userId, defaults);
             const native = DatabaseStore.activeConnection(db);
             const prices = new Map<string, ManualPrice>();
             if (rates.length) {
@@ -500,6 +577,9 @@ export class AiProviderService {
             const state = await this.#providerState(db, current);
             if (!snapshot || snapshot.revision !== state.revision) throw new AiServiceError("模型配置已更改，请重新识别", 409);
             const selected = selectedModels(input, state.rows, snapshot.catalog);
+            requireReviewedImageDefaults(userId, input, snapshot.defaults);
+            if (!isDeepStrictEqual(snapshot.defaults, await this.#readDefaults(db, userId)))
+                throw new AiServiceError("默认模型已更改，请重新检查模型更新", 409);
             const changed = await this.#syncDiscoveredModels(db, current, snapshot.catalog, this.#now(), {
                 userId, input, rows: state.rows, selected, defaults: snapshot.defaults,
             });
@@ -508,9 +588,9 @@ export class AiProviderService {
         }));
     }
 
-    async addManualModels(userId: string, providerId: string, input: { manualModels: ModelChoice[]; requestKey?: string }, isAdmin = false) {
+    async addManualModels(userId: string, providerId: string, input: { manualModels: ModelChoice[]; requestKey?: string; expectedUpdatedAt: number }, isAdmin = false) {
         requireStage(userId, "models", "write");
-        const provider = await this.#store.read(db => this.#requireEditableProvider(db, providerId, userId, isAdmin, "无权操作系统级服务商"));
+        const provider = await this.#store.read(db => this.#reviewedProvider(db, userId, providerId, input.expectedUpdatedAt, isAdmin));
         input = normalizeManualSelection(input, provider.protocol);
         const catalog = manualCatalog(input.manualModels);
         return this.#setups.apply(userId, provider, { ...input, requestKey: input.requestKey ?? crypto.randomUUID() }, this.#now(), () =>
@@ -584,7 +664,9 @@ export class AiProviderService {
             revision: await this.#connectionRevision(db, userId, connection.scope, connection.baseUrl),
         }));
         const catalog = await this.#discoverModels(connection.baseUrl, connection.apiKey, connection.discoveryMode, connection);
-        return this.#setups.preview(userId, connection, catalog, defaults, revision, this.#now());
+        const preview = this.#setups.preview(userId, connection, catalog, defaults, revision, this.#now());
+        preview.imageDefaults = imageDefaultsRevision(userId, defaults);
+        return preview;
     }
 
     async createProvider(
@@ -612,6 +694,11 @@ export class AiProviderService {
                 if (customized) requireStage(userId, "models", "write");
                 if (snapshot && snapshot.revision !== await this.#connectionRevision(db, userId, row.scope as ProviderScope, row.baseUrl))
                     throw new AiServiceError("服务商列表已更改，请重新获取模型后确认", 409);
+                if (input.generationDefault || input.editingDefault) {
+                    const current = await this.#readDefaults(db, userId);
+                    requireReviewedImageDefaults(userId, input, current);
+                    if (snapshot) requireReviewedImageDefaults(userId, input, snapshot.defaults);
+                }
                 await db.insert(aiProviders).values(row).run();
                 await this.#syncDiscoveredModels(db, row, catalog, now, { userId, input, defaults: snapshot?.defaults });
                 await this.#audit(db, userId, "ai.provider.create", row.id);
@@ -861,7 +948,13 @@ export class AiProviderService {
                         ? eq(aiModels.providerId, providerId)
                         : inArray(aiModels.providerId, providerIds),
                 )
+                .orderBy(sql`rowid ASC`)
                 .all();
+            // The automatic picker consumes this order within each star tier.
+            // Match #select's personal-before-system priority and stable insertion order.
+            if (!providerId && !isAdmin && providers.some(p => p.scope === "system") && providers.some(p => p.scope === "user"))
+                rows.sort((a, b) => Number(providerMap.get(a.providerId)?.scope === "system") -
+                    Number(providerMap.get(b.providerId)?.scope === "system"));
             const checks = await this.#modelChecks(db, rows.map((row) => row.id));
             return this.#filterModels(
                 rows,
@@ -943,7 +1036,8 @@ export class AiProviderService {
         input: UpdateModelInput,
         isAdmin = false,
     ): Promise<AiModelDto> {
-        const editsCapabilities = input.resetCapabilities || input.reset || input.convertToManual || input.alias !== undefined || input.isDefault !== undefined || input.supportsText !== undefined ||
+        const editsCapabilities = input.resetCapabilities || input.reset || input.convertToManual ||
+            input.alias !== undefined || input.displayName !== undefined || input.isDefault !== undefined || input.supportsText !== undefined ||
             input.supportsTools !== undefined || input.supportsVision !== undefined ||
             input.supportsImageGeneration !== undefined || input.supportsImageEditing !== undefined ||
             input.imageProtocol !== undefined || input.reasoningOverride !== undefined ||
@@ -989,173 +1083,206 @@ export class AiProviderService {
                 "普通用户无权修改系统模型的配置",
             );
 
-            const now = this.#now();
             if (editsCapabilities) requireStage(userId, "models", "write");
-            if (reset && digest([provider, model]) !== reset.configuration)
-                throw new AiServiceError("模型配置已变更，请重新确认", 409);
-            let updatedMetadata = reset?.metadataJson ?? model.metadataJson;
-            const initial = parseModelMetadata(updatedMetadata);
-            const withdrawn = initial.withdrawn;
-            if (input.nativeWebSearchMode && input.nativeWebSearchMode !== "disabled" && provider.protocol !== "openai-compatible" &&
-                !(provider.protocol === "gemini" && input.nativeWebSearchMode === "gemini_native"))
-                throw new AiServiceError("当前连接协议不支持所选联网方式", 400);
-            if (input.reasoningOverride?.enabled && provider.protocol !== "openai-compatible")
-                throw new AiServiceError("当前连接协议不支持手动推理档位", 400);
-            if (withdrawn && !input.convertToManual && (input.enabled || input.visibleToUsers || input.isDefault))
-                throw new AiServiceError("模型已不在目录中，请先转为手动模型", 400);
-            validateChoice(provider.protocol, {
-                imageGeneration: input.supportsImageGeneration, imageEditing: input.supportsImageEditing, imageProtocol: input.imageProtocol,
-            });
-            const found = reset ? initial.capabilities?.discovered : undefined;
-            const retained = initial.capabilities?.overrides;
-            const supportsText = input.supportsText ?? retained?.chat ?? found?.chat ?? model.supportsText;
-            const supportsTools = input.supportsTools ?? retained?.tools ?? found?.tools ?? model.supportsTools;
-            const supportsVision = input.supportsVision ?? retained?.vision ?? found?.vision ?? model.supportsVision;
-            const nextEnabled = input.enabled ?? (input.convertToManual && withdrawn ? withdrawn.enabled : model.enabled);
-            const nextVisibleToUsers =
-                input.visibleToUsers !== undefined
-                    ? input.visibleToUsers
-                    : provider.scope === "user" && input.enabled !== undefined
-                      ? nextEnabled
-                      : input.convertToManual && withdrawn ? withdrawn.visibleToUsers : model.visibleToUsers;
-            const supportsStreaming = reset?.supportsStreaming ?? model.supportsStreaming;
-            const isUsable =
-                nextEnabled &&
-                nextVisibleToUsers &&
-                supportsText && supportsStreaming;
+            return this.#writeModel(db, userId, provider, model, input, reset);
+        });
+    }
 
-            if (input.isDefault === true && !isUsable) {
-                throw new AiServiceError(
-                    provider.scope === "system"
-                        ? "只能将已启用且对用户可见的模型设为默认"
-                        : "只能将已启用的模型设为默认",
-                    400,
-                );
-            }
+    async toggleModels(userId: string, providerId: string, input: { expectedUpdatedAt: number; ids: string[]; enabled: boolean }, isAdmin = false) {
+        return this.#writeConfiguration(async db => {
+            const provider = await this.#reviewedProvider(db, userId, providerId, input.expectedUpdatedAt, isAdmin);
+            const models = await db.select().from(aiModels).where(and(
+                eq(aiModels.providerId, providerId), inArray(aiModels.id, input.ids),
+            )).all();
+            if (models.length !== input.ids.length)
+                throw new AiServiceError("模型列表已更改，请刷新后重新选择", 409);
+            const updated: AiModelDto[] = [];
+            const patch = { enabled: input.enabled };
+            for (const model of models) updated.push(await this.#writeModel(db, userId, provider, model, patch));
+            return updated;
+        });
+    }
 
-            const nextIsDefault = isUsable
-                ? (input.isDefault ?? model.isDefault)
-                : false;
+    async #writeModel(db: ProviderDb, userId: string, provider: ProviderRow, model: ModelRow, input: UpdateModelInput,
+        reset?: { metadataJson: string | null; supportsStreaming: boolean; configuration: string }) {
+        const modelPk = model.id;
+        const now = this.#now();
+        if (reset && digest([provider, model]) !== reset.configuration)
+            throw new AiServiceError("模型配置已变更，请重新确认", 409);
+        let updatedMetadata = reset?.metadataJson ?? model.metadataJson;
+        const initial = parseModelMetadata(updatedMetadata);
+        const withdrawn = initial.withdrawn;
+        if (input.nativeWebSearchMode && input.nativeWebSearchMode !== "disabled" && provider.protocol !== "openai-compatible" &&
+            !(provider.protocol === "gemini" && input.nativeWebSearchMode === "gemini_native"))
+            throw new AiServiceError("当前连接协议不支持所选联网方式", 400);
+        if (input.reasoningOverride?.enabled && provider.protocol !== "openai-compatible")
+            throw new AiServiceError("当前连接协议不支持手动推理档位", 400);
+        if (withdrawn && !input.convertToManual && (input.enabled || input.visibleToUsers || input.isDefault))
+            throw new AiServiceError("模型已不在目录中，请先转为手动模型", 400);
+        validateChoice(provider.protocol, {
+            imageGeneration: input.supportsImageGeneration, imageEditing: input.supportsImageEditing, imageProtocol: input.imageProtocol,
+        });
+        const found = reset ? initial.capabilities?.discovered : undefined;
+        const retained = initial.capabilities?.overrides;
+        const supportsText = input.supportsText ?? retained?.chat ?? found?.chat ?? model.supportsText;
+        const supportsTools = input.supportsTools ?? retained?.tools ?? found?.tools ?? model.supportsTools;
+        const supportsVision = input.supportsVision ?? retained?.vision ?? found?.vision ?? model.supportsVision;
+        const nextEnabled = input.enabled ?? (input.convertToManual && withdrawn ? withdrawn.enabled : model.enabled);
+        const nextVisibleToUsers =
+            input.visibleToUsers !== undefined
+                ? input.visibleToUsers
+                : provider.scope === "user" && input.enabled !== undefined
+                  ? nextEnabled
+                  : input.convertToManual && withdrawn ? withdrawn.visibleToUsers : model.visibleToUsers;
+        const supportsStreaming = reset?.supportsStreaming ?? model.supportsStreaming;
+        const isUsable =
+            nextEnabled &&
+            nextVisibleToUsers &&
+            supportsText && supportsStreaming;
 
-            if (nextIsDefault && input.isDefault) {
-                await db
-                    .update(aiModels)
-                    .set({ isDefault: false, updatedAt: now })
-                    .where(eq(aiModels.providerId, model.providerId))
-                    .run();
-            }
+        if (input.isDefault === true && !isUsable) {
+            throw new AiServiceError(
+                provider.scope === "system"
+                    ? "只能将已启用且对用户可见的模型设为默认"
+                    : "只能将已启用的模型设为默认",
+                400,
+            );
+        }
 
-            if (input.reasoningOverride !== undefined) {
-                updatedMetadata = applyManualOverride(
-                    updatedMetadata,
-                    input.reasoningOverride,
-                );
-            } else if (input.metadataJson !== undefined) {
-                updatedMetadata = input.metadataJson;
-            }
-            if (input.nativeWebSearchMode !== undefined) {
-                updatedMetadata = applyNativeWebSearchOverride(
-                    updatedMetadata,
-                    input.nativeWebSearchMode,
-                );
-            }
-            if (input.supportsVision !== undefined) {
-                updatedMetadata = applyVisionOverride(
-                    updatedMetadata,
-                    input.supportsVision,
-                );
-            }
+        const nextIsDefault = isUsable
+            ? (input.isDefault ?? model.isDefault)
+            : false;
 
-            if (
-                input.supportsText !== undefined ||
-                input.supportsTools !== undefined ||
-                input.supportsImageGeneration !== undefined ||
-                input.supportsImageEditing !== undefined ||
-                input.imageProtocol !== undefined
-            ) {
-                const meta = validateModelMetadata(
-                    parseRawMetadata(updatedMetadata),
-                );
-                const overrides = ((meta.capabilities ??= {}).overrides ??= {});
-                if (input.supportsText !== undefined)
-                    overrides.chat = input.supportsText;
-                if (input.supportsTools !== undefined)
-                    overrides.tools = input.supportsTools;
-                if (input.supportsImageGeneration !== undefined)
-                    overrides.imageGeneration = input.supportsImageGeneration;
-                if (input.supportsImageEditing !== undefined)
-                    overrides.imageEditing = input.supportsImageEditing;
-                if (input.imageProtocol !== undefined)
-                    overrides.imageProtocol = input.imageProtocol;
-                updatedMetadata = JSON.stringify(meta);
-            }
-            let displayName = input.displayName ?? model.displayName;
-            if (updatedMetadata !== null || input.convertToManual || input.alias !== undefined || input.displayName !== undefined) {
-                const meta = parseModelMetadata(updatedMetadata);
-                if (input.convertToManual) {
-                    meta.catalogSource = "manual";
-                    delete meta.withdrawn;
-                    delete meta.catalogPrice;
-                }
-                if (input.alias !== undefined || input.displayName !== undefined) {
-                    meta.originalName ??= model.displayName;
-                    meta.alias = input.alias === null ? undefined : input.alias ?? input.displayName;
-                    displayName = meta.alias ?? meta.originalName;
-                }
-                stampOverrides(meta, now);
-                updatedMetadata = JSON.stringify(meta);
-            }
+        if (nextIsDefault && input.isDefault) {
             await db
                 .update(aiModels)
                 .set({
-                    supportsText,
-                    supportsTools,
-                    supportsVision,
-                    supportsStreaming,
-                    displayName,
-                    enabled: nextEnabled,
-                    visibleToUsers: nextVisibleToUsers,
-                    isDefault: nextIsDefault,
-                    metadataJson: updatedMetadata,
-                    updatedAt: now,
+                    isDefault: false, updatedAt: now,
+                    metadataJson: sql`CASE WHEN json_valid(${aiModels.metadataJson}) THEN
+                        json_remove(json_replace(${aiModels.metadataJson}, '$.withdrawn.isDefault', json('false')), '$.pendingChatReselection')
+                        ELSE ${aiModels.metadataJson} END`,
                 })
-                .where(eq(aiModels.id, modelPk))
+                .where(and(eq(aiModels.providerId, model.providerId), or(
+                    eq(aiModels.isDefault, true),
+                    sql`CASE WHEN json_valid(${aiModels.metadataJson}) THEN
+                        json_extract(${aiModels.metadataJson}, '$.withdrawn.isDefault') = 1 OR
+                        json_extract(${aiModels.metadataJson}, '$.pendingChatReselection') = 1 END`,
+                )))
                 .run();
-            await this.#audit(db, userId, "ai.model.update", model.providerId);
+        }
 
-            const [updated] = await db
-                .select()
-                .from(aiModels)
-                .where(
-                    and(
-                        eq(aiModels.id, modelPk),
-                        inArray(
-                            aiModels.providerId,
-                            db
-                                .select({ id: aiProviders.id })
-                                .from(aiProviders)
-                                .where(
-                                    or(
-                                        eq(aiProviders.scope, "system"),
-                                        eq(aiProviders.ownerUserId, userId),
-                                    ),
+        if (input.reasoningOverride !== undefined) {
+            updatedMetadata = applyManualOverride(
+                updatedMetadata,
+                input.reasoningOverride,
+            );
+        } else if (input.metadataJson !== undefined) {
+            updatedMetadata = input.metadataJson;
+        }
+        if (input.nativeWebSearchMode !== undefined) {
+            updatedMetadata = applyNativeWebSearchOverride(
+                updatedMetadata,
+                input.nativeWebSearchMode,
+            );
+        }
+        if (input.supportsVision !== undefined) {
+            updatedMetadata = applyVisionOverride(
+                updatedMetadata,
+                input.supportsVision,
+            );
+        }
+
+        if (
+            input.supportsText !== undefined ||
+            input.supportsTools !== undefined ||
+            input.supportsImageGeneration !== undefined ||
+            input.supportsImageEditing !== undefined ||
+            input.imageProtocol !== undefined
+        ) {
+            const meta = validateModelMetadata(
+                parseRawMetadata(updatedMetadata),
+            );
+            const overrides = ((meta.capabilities ??= {}).overrides ??= {});
+            if (input.supportsText !== undefined)
+                overrides.chat = input.supportsText;
+            if (input.supportsTools !== undefined)
+                overrides.tools = input.supportsTools;
+            if (input.supportsImageGeneration !== undefined)
+                overrides.imageGeneration = input.supportsImageGeneration;
+            if (input.supportsImageEditing !== undefined)
+                overrides.imageEditing = input.supportsImageEditing;
+            if (input.imageProtocol !== undefined)
+                overrides.imageProtocol = input.imageProtocol;
+            updatedMetadata = JSON.stringify(meta);
+        }
+        let displayName = input.displayName ?? model.displayName;
+        if (updatedMetadata !== null || input.convertToManual || input.alias !== undefined || input.displayName !== undefined) {
+            const meta = parseModelMetadata(updatedMetadata);
+            if (input.isDefault) delete meta.pendingChatReselection;
+            else if (input.convertToManual && withdrawn?.isDefault) meta.pendingChatReselection = true;
+            if (input.convertToManual) {
+                meta.catalogSource = "manual";
+                delete meta.withdrawn;
+                delete meta.catalogPrice;
+            }
+            if (input.alias !== undefined || input.displayName !== undefined) {
+                meta.originalName ??= model.displayName;
+                meta.alias = input.alias === null ? undefined : input.alias ?? input.displayName;
+                displayName = meta.alias ?? meta.originalName;
+            }
+            stampOverrides(meta, now);
+            updatedMetadata = JSON.stringify(meta);
+        }
+        await db
+            .update(aiModels)
+            .set({
+                supportsText,
+                supportsTools,
+                supportsVision,
+                supportsStreaming,
+                displayName,
+                enabled: nextEnabled,
+                visibleToUsers: nextVisibleToUsers,
+                isDefault: nextIsDefault,
+                metadataJson: updatedMetadata,
+                updatedAt: now,
+            })
+            .where(eq(aiModels.id, modelPk))
+            .run();
+        await this.#audit(db, userId, "ai.model.update", model.providerId);
+
+        const [updated] = await db
+            .select()
+            .from(aiModels)
+            .where(
+                and(
+                    eq(aiModels.id, modelPk),
+                    inArray(
+                        aiModels.providerId,
+                        db
+                            .select({ id: aiProviders.id })
+                            .from(aiProviders)
+                            .where(
+                                or(
+                                    eq(aiProviders.scope, "system"),
+                                    eq(aiProviders.ownerUserId, userId),
                                 ),
-                        ),
+                            ),
                     ),
-                )
-                .limit(1)
-                .all();
-            const checks = await db
-                .select()
-                .from(aiCapabilityChecks)
-                .where(eq(aiCapabilityChecks.modelPk, modelPk))
-                .all();
-            await this.#expireChecks(db, provider, updated, checks);
-            const dto = this.#toModelDto(updated, provider, checks);
-            if (input.isDefault && !dto.capabilityStates!.chat.effective)
-                throw new AiServiceError("只能将可用于流式对话的模型设为默认", 400);
-            return dto;
-        });
+                ),
+            )
+            .limit(1)
+            .all();
+        const checks = await db
+            .select()
+            .from(aiCapabilityChecks)
+            .where(eq(aiCapabilityChecks.modelPk, modelPk))
+            .all();
+        await this.#expireChecks(db, provider, updated, checks);
+        const dto = this.#toModelDto(updated, provider, checks);
+        if (input.isDefault && !dto.capabilityStates!.chat.effective)
+            throw new AiServiceError("只能将可用于流式对话的模型设为默认", 400);
+        return dto;
     }
 
     async getEditableModelWithProvider(
@@ -1212,6 +1339,10 @@ export class AiProviderService {
         spaceId?: string | null,
     ): Promise<PurposeDefaults> {
         if (spaceId) await requireSpace(db, userId, spaceId);
+        return this.#readDefaults(db, userId, spaceId);
+    }
+
+    async #readDefaults(db: ProviderDb, userId: string, spaceId?: string | null): Promise<PurposeDefaults> {
         const rows = await db
             .select()
             .from(aiPurposeDefaults)
@@ -1225,10 +1356,32 @@ export class AiProviderService {
         return Object.fromEntries(rows.map((r) => [r.purpose, r.modelPk]));
     }
 
+    async defaultPurposeId(userId: string, purpose: ModelPurpose, spaceId?: string | null): Promise<string | undefined> {
+        return this.#store.read(async db => {
+            const space = spaceId ? await this.#defaults(db, userId, spaceId) : undefined;
+            return space?.[purpose] ?? (await this.#defaults(db, userId))[purpose];
+        });
+    }
+
+    async #withdrawnDefault(db: ProviderDb, userId: string, providerId?: string) {
+        const [withdrawn] = await db.select({ id: aiModels.id }).from(aiModels)
+            .innerJoin(aiProviders, eq(aiModels.providerId, aiProviders.id))
+            .where(and(
+                eq(aiProviders.enabled, true),
+                or(eq(aiProviders.ownerUserId, userId), eq(aiProviders.scope, "system")),
+                providerId ? eq(aiProviders.id, providerId) : undefined,
+                sql`CASE WHEN json_valid(${aiModels.metadataJson}) THEN
+                    json_extract(${aiModels.metadataJson}, '$.withdrawn.isDefault') = 1 OR
+                    json_extract(${aiModels.metadataJson}, '$.pendingChatReselection') = 1 END`,
+            )).limit(1).all();
+        return !!withdrawn;
+    }
+
     async capabilities(userId: string, spaceId?: string | null) {
         const defaults = await this.#store.read((db) =>
             this.#defaults(db, userId, spaceId),
         );
+        const imageDefaults = imageDefaultsRevision(userId, defaults);
         const models = (await this.listModels(userId)).filter(
             (m) => m.providerEnabled && m.enabled && m.visibleToUsers,
         );
@@ -1236,7 +1389,8 @@ export class AiProviderService {
             if (defaults[key] && !models.some((m) => m.id === defaults[key]))
                 defaults[key] = "";
         }
-        return { models, defaults };
+        const withdrawnDefault = await this.#store.read(db => this.#withdrawnDefault(db, userId));
+        return { models, defaults, imageDefaults, ...(withdrawnDefault && { withdrawnDefault }) };
     }
 
     async #saveDefault(db: ProviderDb, userId: string, purpose: ModelPurpose, modelPk: string, spaceId = "") {
@@ -1333,6 +1487,7 @@ export class AiProviderService {
                         : undefined,
                 ),
             )
+            .orderBy(sql`${aiModels}.rowid ASC`)
             .all();
         if (
             modelId &&
@@ -1356,6 +1511,10 @@ export class AiProviderService {
                     metadata.fields && !["provider", "home", "preset"].includes(metadata.fields.chat?.source)))) return false;
                 return !checks || this.#toModelDto(model, provider, checks).capabilityStates!.chat.effective;
             });
+        }
+        if (automatic) {
+            if (await this.#withdrawnDefault(db, userId, providerId))
+                throw new AiServiceError("默认对话模型已下架，请重新选择模型", 404);
         }
         const selected =
             candidates.find((c) => c.model.id === modelId) ??
@@ -1467,14 +1626,19 @@ export class AiProviderService {
         required: ModelPurpose[] = [],
         preferred: ModelPurpose[] = required,
     ) {
-        return this.#store.read((db) =>
-            this.#select(db, userId, "chat", {
+        return this.#store.read(async (db) => {
+            const route = !providerId && !modelId
+                ? chatRoute(DatabaseStore.activeConnection(db), userId, spaceId, preferred)
+                : undefined;
+            const target = await this.#select(db, userId, "chat", {
                 providerId,
                 modelId,
                 spaceId,
                 required,
                 preferred,
-            }),
-        );
+            });
+            return { ...target, routingFingerprint: route, routingCurrent: (native: DatabaseSync) =>
+                route !== undefined && chatRoute(native, userId, spaceId, preferred) === route };
+        });
     }
 }

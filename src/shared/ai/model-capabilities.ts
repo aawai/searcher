@@ -129,6 +129,7 @@ export interface ModelMetadata extends CapacityFields {
     originalName?: string;
     deprecated?: boolean;
     withdrawn?: { enabled: boolean; visibleToUsers: boolean; isDefault: boolean };
+    pendingChatReselection?: true;
     catalogPrice?: CatalogPrice;
     catalogSource?: import("./provider-preview.ts").CatalogSource | "manual";
     suggestedImageGeneration?: boolean;
@@ -306,6 +307,7 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
     if (typeof raw.originalName === "string") result.originalName = raw.originalName;
     if (raw.deprecated === true) result.deprecated = true;
     if (isRecord(raw.catalogPrice)) result.catalogPrice = raw.catalogPrice as unknown as CatalogPrice;
+    if (raw.pendingChatReselection === true) result.pendingChatReselection = true;
     const withdrawn = raw.withdrawn;
     if (isRecord(withdrawn) && typeof withdrawn.enabled === "boolean" &&
         typeof withdrawn.visibleToUsers === "boolean" && typeof withdrawn.isDefault === "boolean")

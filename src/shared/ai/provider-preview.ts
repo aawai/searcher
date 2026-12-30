@@ -41,6 +41,7 @@ export interface PreviewModel {
 }
 
 export interface ProviderPreview {
+    imageDefaults?: string;
     protocol?: ProviderProtocol;
     previewId: string;
     complete: boolean;
@@ -58,6 +59,7 @@ export interface ModelChoice {
 }
 
 export interface ProviderSelection {
+    expectedImageDefaults?: string;
     replaceDefaults?: boolean;
     previewId?: string;
     changes?: ModelChoice[];

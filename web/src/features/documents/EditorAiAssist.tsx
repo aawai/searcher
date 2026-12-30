@@ -344,7 +344,7 @@ export function EditorAiAssistPanel({
     const modelsRefreshing = useModelsRefreshing(models);
     const loadingModel = modelsRefreshing || policy.loading;
     const activeModel = loadingModel || policy.error ? null : resolveEditorAiModel(
-        models, preferredModelId ?? policy.data?.defaults?.chat,
+        models, preferredModelId ?? policy.data?.defaults?.chat, policy.data?.withdrawnDefault,
     );
 
     const [customInstruction, setCustomInstruction] = useState("");
@@ -584,6 +584,7 @@ export function EditorAiAssistPanel({
                     historyEnabled: false,
                     requestKey: createRandomId(),
                     entry: "editor",
+                    automaticModel: preferredModelId === null || undefined,
                 };
                 if (params.conversationId) {
                     payload.conversationId = params.conversationId;
@@ -761,7 +762,8 @@ export function EditorAiAssistPanel({
             }
             return statusResult;
         },
-        [activeModel, invalidateRequest, cleanupTempConversation, turnCount, verify, userId, fetchFnRef],
+        [activeModel, preferredModelId, invalidateRequest, cleanupTempConversation, turnCount, verify, userId, fetchFnRef],
+
     );
 
     const runPreset = useCallback(

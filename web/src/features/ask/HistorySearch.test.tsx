@@ -1,28 +1,132 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import * as appState from "../../app/state.tsx";
 import { withMounted } from "../../testing/react.ts";
 import { useHistorySearch } from "./HistorySearch.tsx";
 
-test("收藏对话仅搜标题，屏蔽已有消息筛选并在返回后恢复", async () => {
+test("文档换版、锁定及换账号废弃选择、命中和迟到的候选及结果", async () => {
     const history: never[] = [];
     function Harness() {
         const search = useHistorySearch("", null, undefined, history);
-        return <div data-remote={search.remote}>{search.controls}</div>;
+        return <>{search.controls}{search.remote && search.results(() => {})}</>;
     }
     await withMounted(async (ctx) => {
-        await ctx.render(<Harness />);
-        const select = (el: HTMLSelectElement, value: string) => ctx.actFlush(() => {
-            el.value = value;
-            el.dispatchEvent(new Event("change", { bubbles: true }));
+        let update!: (event: { documentId: string }) => void;
+        let lock!: (event: { documentId?: string }) => void;
+        const session = (userId: string) => ({
+            userId, isCurrent: () => true,
+            documentEvents: {
+                subscribeAll(fn: typeof update) { update = fn; return () => {}; },
+                subscribeLock(fn: typeof lock) { lock = fn; return () => {}; },
+            },
         });
-        await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>("button[aria-expanded]").click());
-        const category = ctx.mustQuery<HTMLSelectElement>('select[aria-label="历史分类"]');
-        await select(ctx.mustQuery<HTMLSelectElement>(".ask-history-filters select"), "assistant");
-        expect(ctx.host.querySelector('[data-remote="true"]')).not.toBeNull();
-        await select(category, "favorite");
-        expect(ctx.host.querySelector('[data-remote="false"]')).not.toBeNull();
-        expect(ctx.host.textContent).not.toMatch(/角色|附件|文档|模型/);
-        expect(ctx.mustQuery<HTMLSelectElement>(".ask-history-filters select").value).toBe("title");
-        await select(category, "recent");
-        expect(ctx.mustQuery<HTMLSelectElement>(".ask-history-filters select").value).toBe("assistant");
+        let authSession = session("first");
+        const state = vi.spyOn(appState, "useOptionalAppState").mockImplementation(() => ({
+            authSession, authConfirmed: true, user: { id: authSession.userId },
+        } as unknown as ReturnType<typeof appState.useOptionalAppState>));
+        const lateFacets = Promise.withResolvers<Response>();
+        const lateHits = Promise.withResolvers<Response>();
+        const facets = (label: string) => Response.json({ status: true, data: {
+            models: [], documents: label ? [{ id: "d", label }] : [],
+        } });
+        const hits = () => Response.json({ status: true, data: {
+            items: [{ conversationId: "c", title: "旧命中", snippet: "旧命中", messageId: null }],
+            total: 1, nextCursor: null,
+        } });
+        let requests = 0;
+        let pages = 0;
+        const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+            if (String(url).includes("/facets")) {
+                requests++;
+                if (requests === 2) return lateFacets.promise;
+                return facets(requests === 1 ? "原文档" : requests === 3 ? "新版文档" : "");
+            }
+            return ++pages === 1 ? hits() : lateHits.promise;
+        });
+        const select = (label: string) => ctx.actFlush(() => {
+            const option = Array.from(ctx.host.querySelectorAll("option")).find((el) => el.textContent === label)!;
+            const input = option.closest("select")!;
+            input.value = option.value;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        try {
+            await ctx.render(<Harness />);
+            await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>("button[aria-expanded]").click());
+            await select("有文档");
+            await select("原文档");
+            await ctx.actFlush(() => {}, 240);
+            expect(ctx.host.textContent).toContain("旧命中");
+            await ctx.actFlush(() => update({ documentId: "d" }));
+            expect(ctx.host.textContent).not.toMatch(/原文档|旧命中/);
+            await ctx.actFlush(() => lock({}));
+            await ctx.actFlush(() => lateFacets.resolve(facets("过期文档")));
+            expect(ctx.host.textContent).not.toContain("过期文档");
+            await select("新版文档");
+            await ctx.actFlush(() => {}, 240);
+            expect(pages).toBe(2);
+            await ctx.actFlush(() => lock({ documentId: "d" }));
+            await ctx.actFlush(() => lateHits.resolve(hits()));
+            expect(ctx.host.textContent).not.toMatch(/新版文档|旧命中/);
+            expect(ctx.host.textContent).toContain("请重新选择文档");
+            authSession = session("second");
+            await ctx.render(<Harness />);
+            expect(ctx.host.textContent).not.toMatch(/请重新选择文档|指定文档/);
+        } finally {
+            state.mockRestore();
+            fetch.mockRestore();
+        }
+    });
+});
+
+test("收藏对话与消息共用入口，按显示名选择并提交稳定来源", async () => {
+    const history: never[] = [];
+    function Harness() {
+        const search = useHistorySearch("", null, undefined, history);
+        return <>{search.controls}{search.remote && search.results(() => {})}</>;
+    }
+    await withMounted(async (ctx) => {
+        const original = globalThis.fetch;
+        const queries: URLSearchParams[] = [];
+        globalThis.fetch = async (url) => {
+            const path = new URL(String(url), "http://localhost");
+            const facets = path.pathname.endsWith("/facets");
+            if (!facets) queries.push(path.searchParams);
+            return Response.json({ status: true, data: facets ? {
+                models: [{ modelId: "model-key", providerId: "provider-key", label: "同名 · 服务二" }],
+                documents: [{ id: "doc-key", label: "同名 · 文件夹二" }],
+            } : {
+                items: [
+                    { conversationId: "c", title: "标题", snippet: "标题", messageId: null },
+                    { conversationId: "c", title: "标题", snippet: "正文", messageId: "a", role: "assistant", createdAt: 1 },
+                ], total: 2, nextCursor: null,
+            } });
+        };
+        try {
+            await ctx.render(<Harness />);
+            const select = (label: string) => ctx.actFlush(() => {
+                const option = Array.from(ctx.host.querySelectorAll("option")).find((el) => el.textContent === label)!;
+                const input = option.closest("select")!;
+                input.value = option.value;
+                input.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+            await select("全部收藏");
+            await ctx.actFlush(() => {}, 240);
+            expect(Object.fromEntries(queries[0])).toEqual({ view: "favorite" });
+            expect(ctx.host.textContent).toContain("收藏对话");
+            expect(ctx.host.textContent).toContain("收藏消息");
+            await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>("button[aria-expanded]").click());
+            await select("同名 · 服务二");
+            await select("有文档");
+            await select("同名 · 文件夹二");
+            await ctx.actFlush(() => {}, 240);
+            expect(Object.fromEntries(queries.at(-1)!)).toEqual({
+                view: "favorite", modelId: "model-key", providerId: "provider-key",
+                hasDocument: "true", documentId: "doc-key",
+            });
+            await select("对话");
+            await ctx.actFlush(() => {}, 240);
+            expect(Object.fromEntries(queries.at(-1)!)).toEqual({ view: "favorite", scope: "title" });
+        } finally {
+            globalThis.fetch = original;
+        }
     });
 });

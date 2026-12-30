@@ -7,6 +7,7 @@ import type { AiService } from "./service.ts";
 import { aiResponse } from "./ai-response.ts";
 import { ChatStreamFields, referenceSchema, revision } from "./chat-request.ts";
 import { requireBranch } from "./branch.ts";
+import { ReplayAccess } from "./replay-access.ts";
 import { freezeSources, missing, sourceLinkKey } from "./source-read.ts";
 import { contextSchema } from "./chat-request.ts";
 import {
@@ -40,6 +41,14 @@ export function registerContextRoutes(
                     const conversation = input.conversationId
                         ? requireBranch(db, userId, input.conversationId)
                         : null;
+                    if (input.context.excerptMessageIds?.length) {
+                        const access = new ReplayAccess(db, userId, conversation?.id, {
+                            excludeMemoryIds: input.context.excludeMemoryIds,
+                            omittedIds: input.context.omittedIds,
+                            now,
+                        });
+                        for (const id of input.context.excerptMessageIds) access.check(id);
+                    }
                     const refs = input.context.references ?? [];
                     const selection = refs.flatMap((r) => {
                         if (r.type !== "source") return [];

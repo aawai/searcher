@@ -343,6 +343,8 @@ export function useConversationDraft(options: Options) {
         revoked: !!e && !e.store.active,
         superseded: !!e?.superseded && versions.length > 1,
         identity: JSON.stringify([accountId, temporary, scopeKey({ conversationId, branchId, newId }), resetId]),
+        // Switching to temporary mode may also remove the space branch.
+        imageDraftIdentity: JSON.stringify([accountId, newId, resetId]),
         newDraft,
         change,
         attachments,

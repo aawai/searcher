@@ -67,8 +67,10 @@ export function SourcePicker({
     spaceId,
     value,
     onChange,
+    uniqueVersions = false,
 }: {
     spaceId: string | null;
+    uniqueVersions?: boolean;
     value: SourceSelection[];
     onChange: (items: SourceSelection[]) => void;
 }) {
@@ -99,15 +101,18 @@ export function SourcePicker({
         const checked = value.some(
             (s) => !otherLink(s) && s.revision === v.revision,
         );
+        const duplicate = uniqueVersions && value.some(
+            (s) => s.versionId === v.versionId && s.sourceId !== v.sourceId,
+        );
         return (
             <label
                 className="source-choice"
-                key={v.versionId}
+                key={`${v.sourceId}:${v.versionId}`}
                 data-ask-source={v.versionId}
             >
                 <Checkbox
                     checked={checked}
-                    disabled={!checked && !canSelect}
+                    disabled={!checked && (duplicate || !canSelect || v.available === false)}
                     onCheckedChange={() =>
                         onChange(
                             checked
@@ -118,6 +123,11 @@ export function SourcePicker({
                 />
                 <span>
                     {v.title} · v{v.version}
+                    {v.available === false && " · 不可用"}
+                    {duplicate && " · 已通过另一处资料选择同一版本"}
+                    {!!v.gaps?.length && (
+                        <small>内容有缺口：{v.gaps.join("；")}</small>
+                    )}
                     <small>
                         {!spaceId &&
                             spaces.data?.find((s) => s.id === v.spaceId)
@@ -154,6 +164,7 @@ export function SourcePicker({
                     {v.version > 1 && (
                         <Button
                             variant="ghost"
+                            aria-label={"历史版本：" + v.title}
                             aria-expanded={expanded === v.sourceId}
                             onClick={() =>
                                 setExpanded(

@@ -14,6 +14,7 @@ import { currentAiConfirmation, subscribeAiConfirmation } from "../../lib/ai-con
 import { notifyAiModelsChanged } from "../omnibox/useAiModels.ts";
 import { okEnvelopeResponse, requestPath, sseResponse, withMockFetch } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
+import { writePreferredEditorAiModelId } from "./editor-ai-helpers.ts";
 import {
     buildEditorAiPrompt,
     EDITOR_AI_PRESETS,
@@ -175,6 +176,7 @@ test("EditorAiAssistPanel: streams temporary chat, never silently overwrites, an
         assertEquals(streamCall !== undefined, true);
         const payload=JSON.parse(streamCall!.body??'{}');
         assertEquals(payload.entry, "editor");
+        assertEquals(payload.automaticModel, true);
         assertEquals("confirmUnknownCost" in payload, false);
         assertEquals(typeof payload.requestKey,'string');
         assertEquals(
@@ -635,6 +637,28 @@ test("文档默认已隐藏时，唯一可用模型也须手动选择", () =>
             assertStringIncludes(host.textContent ?? "", "请先选择接收文档的模型");
             assertEquals(host.querySelector(".editor-ai-assist__custom-input"), null);
         })));
+
+test("编辑器保留用户手选的接收方，不按自动默认重新路由", () =>
+    withMounted(async ({ render, actFlush, host, mustQuery }) => {
+        const requests: Record<string, unknown>[] = [];
+        writePreferredEditorAiModelId(localStorage, "explicit-editor", "manual");
+        await render(<EscapeLayerProvider>
+            <EditorAiAssistPanel open userId="explicit-editor" onClose={() => {}}
+                context={{ selectedText: "原文", noteTitle: "标题", noteBody: "原文" }}
+                modelsOverride={[makeModel(), makeModel({ id: "manual", modelId: "chosen", isDefault: false })]}
+                fetchFn={async (_, init) => {
+                    requests.push(JSON.parse(String(init?.body)));
+                    return sseResponse([{ event: "done", data: {} }]);
+                }}
+                onAppendToEnd={() => {}} onReplaceSelection={() => {}} />
+        </EscapeLayerProvider>);
+        await actFlush(() => Array.from(host.querySelectorAll("button")).find(b => b.textContent === "润色")!.click());
+        await actFlush(() => mustQuery<HTMLButtonElement>("[data-editor-ai-confirm]", host).click());
+        localStorage.removeItem("searcher:editor-ai-model:explicit-editor");
+        assertEquals(requests[0].modelId, "chosen");
+        assertEquals("automaticModel" in requests[0], false);
+    }));
+
 
 test("编辑器刷新模型时保留输入和结果，只自动选择新默认", async () => {
     const next = Promise.withResolvers<Response>();

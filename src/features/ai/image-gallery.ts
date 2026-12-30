@@ -3,8 +3,8 @@ import type { DatabaseStore } from "../../db/database.ts";
 import type {
     GalleryItem,
     GalleryPage,
-    ImageResultPart,
 } from "../../shared/ai/image-studio.ts";
+import type { MessageContentPart } from "./types.ts";
 import { releaseAsset } from "./asset-service.ts";
 import { projectMessage } from "../../shared/ai/projection.ts";
 import { requireImage, missing } from "./image-store.ts";
@@ -151,10 +151,12 @@ export function deleteImage(
         .get(messageId, holder.conversationId);
     if (!message) return missing();
     const parts = (
-        JSON.parse(String(message.parts_json)) as ImageResultPart[]
-    ).filter((p) => p.imageId !== id);
-    const content = parts.length
-        ? "已生成 " + parts.length + " 张图片"
+        JSON.parse(String(message.parts_json)) as MessageContentPart[]
+    ).filter((p) => p.type !== "image-result" || p.imageId !== id);
+    const remaining = parts.reduce((n, p) => n + Number(p.type === "image-result"), 0);
+    if (!remaining) parts.push({ type: "image-deleted" });
+    const content = remaining
+        ? "已生成 " + remaining + " 张图片"
         : "图片已删除";
     db.prepare(
         "UPDATE ai_messages SET parts_json=?,content=?,projection=? WHERE id=?",

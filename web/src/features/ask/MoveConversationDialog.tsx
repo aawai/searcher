@@ -30,12 +30,11 @@ export function MoveConversationDialog({
     const [current, setCurrent] = useState(conversation);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
-    const valid =
-        target === null ||
-        state.spaces.some(
-            (space) =>
-                space.id === target?.id && space.revision === target.revision,
-        );
+    const origin = state.spaces.find((space) => space.id === current.spaceId);
+    const valid = target === null || state.spaces.some((space) =>
+        space.id === target?.id && space.revision === target.revision &&
+        space.sourceCount === target.sourceCount && space.memoryCount === target.memoryCount,
+    );
     async function move() {
         if (target === undefined || saving || !valid) return;
         const url = "/api/ai/conversations/" + encodeURIComponent(current.id);
@@ -90,9 +89,7 @@ export function MoveConversationDialog({
                     <DialogDescription>
                         {current.title} ·{" "}
                         {current.spaceId
-                            ? (state.spaces.find(
-                                  (space) => space.id === current.spaceId,
-                              )?.name ?? "原空间")
+                            ? (origin?.name ?? "原空间")
                             : current.historyEnabled
                               ? "独立对话"
                               : "临时对话"}
@@ -105,6 +102,7 @@ export function MoveConversationDialog({
                     {state.loading && <small>加载中…</small>}
                     {current.spaceId && (
                         <Button
+                            disabled={saving}
                             aria-pressed={target === null}
                             onClick={() => setTarget(null)}
                         >
@@ -121,31 +119,37 @@ export function MoveConversationDialog({
                                         : "outline"
                                 }
                                 key={space.id}
+                                disabled={saving}
                                 aria-pressed={target?.id === space.id}
                                 onClick={() => setTarget(space)}
                             >
-                                {space.name}
+                                <span>{space.name}</span>
                             </Button>
                         ))}
                     {!state.loading && !state.error && !state.spaces.length && (
-                        <p>请先新建空间。</p>
+                        <p>暂无可移入的空间。无需创建空间即可继续对话。</p>
                     )}
                     {target !== undefined && (
                         <>
                             {!current.historyEnabled && (
                                 <p>
-                                    先保存到历史，再移入。移入失败时仍保留独立对话。
+                                    将本对话和已有消息保存到历史，再移入空间。如果移入失败，仍保留为独立对话。
                                 </p>
                             )}
                             {target && valid && (
                                 <>
                                     <strong>下一轮：{target.name}</strong>
-                                    <p>{target.instruction || "无空间说明"}</p>
+                                    {target.instruction ? (
+                                        <details>
+                                            <summary>空间说明 · 共同要求</summary>
+                                            <p>{target.instruction}</p>
+                                        </details>
+                                    ) : <small>无空间说明</small>}
                                     <small>
                                         {target.memoryCount} 条空间记忆 ·{" "}
                                         {target.sourceCount} 份可选资料 ·{" "}
                                         {target.historySearch
-                                            ? "允许检索同空间历史"
+                                            ? "允许同空间对话互相检索历史"
                                             : "不检索其他对话"}{" "}
                                         ·{" "}
                                         {target.toolPreference === "off"
@@ -157,13 +161,18 @@ export function MoveConversationDialog({
                             {!valid && !state.loading && (
                                 <p role="alert">目标空间已变更，请重新选择。</p>
                             )}
-                            <p>
-                                原消息和草稿保留。
-                                {current.spaceId
-                                    ? "不再继承原空间说明、资料和记忆。"
-                                    : ""}
-                                旧的排队授权会失效。
-                            </p>
+                            {current.spaceId && (
+                                <p>
+                                    移出后不再继承「{origin?.name ?? "原空间"}」的说明、资料、记忆和历史检索授权。以本对话为来源的原空间记忆将失效。
+                                </p>
+                            )}
+                            <small>
+                                {target === null
+                                    ? "恢复独立后，自动选模按个人偏好。"
+                                    : "自动选模将重新检查目标空间和个人偏好。"}
+                                保留原消息和草稿，旧的排队授权失效。
+                            </small>
+
                         </>
                     )}
                     {error && <p role="alert">{error}</p>}

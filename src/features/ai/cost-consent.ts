@@ -84,6 +84,8 @@ export class CostConsents {
         const http = currentRequest.getStore();
         const { receivers, hash } = conditions(db, target, now);
         target.costRisk = hash;
+        // A local refusal neither needs consent nor grants it for a future model call.
+        if (request.kind === "chat" && target.localOnly && !http?.token) return false;
         if (!http) return request.confirmUnknownCost === true;
 
         const scope = dataScope(request.kind, target, request.payload);

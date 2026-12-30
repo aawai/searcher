@@ -22,10 +22,13 @@
     border-top: 1px solid var(--border);
 }
 .chat-task-tray summary {
+    min-height: 44px;
     cursor: pointer;
     padding-block: var(--space-2);
 }
 .chat-task-tray textarea {
+    box-sizing: border-box;
+    resize: vertical;
     width: 100%;
     background: var(--surface-soft);
     color: inherit;
@@ -47,6 +50,11 @@
 }
 .chat-task-actions {
     justify-content: flex-end;
+}
+.chat-task-actions button {
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
 }
 .chat-task-line strong {
     min-width: 0;

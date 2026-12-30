@@ -237,8 +237,10 @@ export class AiChatStreamOrchestrator {
                 event.event !== "meta"
             ) {
                 await this.#store.nativeTransaction((db) =>
-                    plan.guard(db, false),
+                    plan.guardProgress(db),
                 );
+                if (plan.resultRejected && !options?.task)
+                    throw new AiServiceError("模型选择已变化，请重新确认接收方。", 409);
             }
             yield event;
         }
@@ -379,8 +381,10 @@ export class AiChatStreamOrchestrator {
             let finalStatus: "complete" | "interrupted" | "failed" = "complete";
             let completedNormally = false;
             let donePayloadToEmit: AiStreamDonePayload | null = null;
-            let totalInputTokens = 0;
-            let totalOutputTokens = 0;
+            const usage: Pick<TerminalData, "inputTokens" | "outputTokens"> = {
+                inputTokens: null,
+                outputTokens: null,
+            };
             const assistantParts: MessageContentPart[] = [];
             const MAX_TOOL_ROUNDS = plan.toolRounds;
             const collectedEvidence: CollectedToolEvidence[] = [];
@@ -396,10 +400,10 @@ export class AiChatStreamOrchestrator {
                 outputTokens?: number;
             }) => {
                 if (typeof chunk.inputTokens === "number") {
-                    totalInputTokens += chunk.inputTokens;
+                    usage.inputTokens = (usage.inputTokens ?? 0) + chunk.inputTokens;
                 }
                 if (typeof chunk.outputTokens === "number") {
-                    totalOutputTokens += chunk.outputTokens;
+                    usage.outputTokens = (usage.outputTokens ?? 0) + chunk.outputTokens;
                 }
             };
 
@@ -425,10 +429,7 @@ export class AiChatStreamOrchestrator {
                 if (background.length)
                     llmMessages.splice(Math.max(0, llmMessages.length - 1), 0, ...background);
                 const baseMessages = llmMessages.slice();
-                if (
-                    plan.manifest.mode === "strict" &&
-                    !plan.evidence.chunks.some((c) => !c.generated)
-                ) {
+                if (!plan.synthesize) {
                     fullContent =
                         "所选资料中没有找到足以核验的原文，暂时无法下结论。";
                 } else {
@@ -982,8 +983,7 @@ export class AiChatStreamOrchestrator {
                     status: finalStatus,
                     content: fullContent,
                     parts: assistantParts,
-                    inputTokens: totalInputTokens,
-                    outputTokens: totalOutputTokens,
+                    ...usage,
                     now: finishedNow,
                 };
                 if (task && options?.finish) {
@@ -1028,10 +1028,6 @@ export class AiChatStreamOrchestrator {
                         finalStatus === "complete" &&
                         !signal?.aborted
                     ) {
-                        const usage = {
-                            inputTokens: totalInputTokens || null,
-                            outputTokens: totalOutputTokens || null,
-                        };
                         donePayloadToEmit = {
                             conversationId: opened.id,
                             assistantMessageId: assistantMsgId,

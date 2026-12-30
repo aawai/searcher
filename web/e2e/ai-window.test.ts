@@ -285,6 +285,46 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
     );
 
     await runE2eStep(
+        "a local image survives background Escape and cancelled close or replacement",
+        async () => {
+            await withAiPage({ viaDock: true }, async (page) => {
+                const frame = aiWindow(page);
+                await frame.locator('[data-ask-action="settings"]').click();
+                await page.locator('[data-ask-action="image-create"]').click();
+                const card = frame.locator(".image-studio-card");
+                const prompt = card.locator("textarea");
+                await prompt.fill("sunrise over the lake");
+                await card.getByRole("checkbox").click();
+                const local = card.locator('input[type="file"]');
+                await local.setInputFiles({
+                    name: "local.png", mimeType: "image/png",
+                    buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 16, height: 16 } }),
+                });
+                await card.locator(".image-studio-proof").waitFor();
+                await minimizeAiBtn(page).click();
+                await frame.waitFor({ state: "hidden" });
+                await page.keyboard.press("Escape");
+                await dockItem(page, "ai").click();
+                await prompt.waitFor();
+                await closeAiBtn(page).click();
+                await dismissDialog(page, "取消", "图片草稿");
+                await frame.locator('[data-ask-action="new"]:visible').click();
+                await dismissDialog(page, "取消", "图片草稿");
+                const other = frame.locator('[data-ask-conversation="' + user.conversationId + '"]');
+                await other.click();
+                await dismissDialog(page, "取消", "图片草稿");
+                assertEquals(await prompt.inputValue(), "sunrise over the lake");
+                assertEquals(await local.evaluate((el: HTMLInputElement) => el.files?.[0]?.name), "local.png");
+                await other.click();
+                await dismissDialog(page, "切换", "图片草稿");
+                await page.waitForURL(origin + "/ask/" + user.conversationId);
+                await composer(page).waitFor();
+                assertEquals(await card.count(), 0);
+            });
+        },
+    );
+
+    await runE2eStep(
         "a temporary conversation survives minimizing and is deleted only when closing is confirmed",
         async () => {
             await withAiPage({}, async (page, _context, releases) => {
@@ -686,7 +726,7 @@ test("AI 输入框聚焦环上缘不被消息区渐隐遮挡", async () => {
 test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async () => {
     await using harness = await openE2eHarness();
     const user = await seedAiSessionUser(harness.app, "ai_window", { plainAppearance: true });
-    // The second turn adds a map button beside New and More.
+    // Four turns expose the map beside New and More.
     const name = "多轮对话的完整标题".repeat(8);
     await harness.app.store.run(async (db) => {
         const next = {
@@ -696,27 +736,28 @@ test("AI 标题栏触控槽位独立，边缘进入全屏保留会话", async ()
             status: "complete" as const,
             createdAt: Date.now(),
         };
-        await db.insert(aiMessages).values([
+        await db.insert(aiMessages).values([2, 3, 4].flatMap((turn) => [
             {
                 ...next,
-                id: "second-question",
-                parentMessageId: user.assistantMessageId,
-                role: "user",
-                content: "第二个问题",
+                id: "question-" + turn,
+                createdAt: next.createdAt + turn * 2,
+                parentMessageId: turn === 2 ? user.assistantMessageId : "answer-" + (turn - 1),
+                role: "user" as const,
+                content: "问题 " + turn,
             },
             {
                 ...next,
-                id: "second-answer",
-                createdAt: next.createdAt + 1,
-                parentMessageId: "second-question",
-                role: "assistant",
-                content: "第二个回答",
+                id: "answer-" + turn,
+                createdAt: next.createdAt + turn * 2 + 1,
+                parentMessageId: "question-" + turn,
+                role: "assistant" as const,
+                content: "回答 " + turn,
             },
-        ]);
+        ]));
         await db
             .update(aiConversations)
             .set({
-                activeLeafMessageId: "second-answer",
+                activeLeafMessageId: "answer-4",
                 title: name,
             })
             .where(eq(aiConversations.id, user.conversationId));
@@ -959,7 +1000,7 @@ test("窄屏生成参数弹层可滚动，操作不会被视口裁切", async ()
             // e2e-copy-ok: legacy UI control pending dedicated hook
             await page.getByRole("button", { name: "生成参数" }).click();
             // e2e-copy-ok: legacy UI control pending dedicated hook
-            const popup = page.getByRole("dialog", { name: "问答设置" });
+            const popup = page.getByRole("dialog", { name: "对话工具" });
             await popup.waitFor({ state: "visible" });
             // e2e-copy-ok: explicit a11y/label contract assertion
             const region = popup.getByRole("region", { name: "生成参数设置" });

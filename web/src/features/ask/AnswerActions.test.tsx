@@ -4,8 +4,18 @@ import { expect, test } from "vitest";
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { withMockFetch } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
-import { AnswerActions } from "./AnswerActions.tsx";
+import { AnswerActions, useAnswerActions } from "./AnswerActions.tsx";
 import type { AskSession } from "./useAskSession.ts";
+
+function SaveTrigger({ session }: { session: AskSession }) {
+    const actions = useAnswerActions();
+    return (
+        <>
+            <button onClick={() => actions?.select("save", session.messages[0])}>保存整条回答</button>
+            <button onClick={() => actions?.select("save", session.messages[1])}>保存另一条回答</button>
+        </>
+    );
+}
 
 test("从同一回答选区返回后保留编辑和请求键，提交携带工具来源", async () => {
     const writes: { requestId: string; body: string }[] = [];
@@ -38,7 +48,7 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
                 id: "collision", conversationId: "thread", status: "complete", content: "**X** abc a**b**c",
             }],
         } as unknown as AskSession;
-        await ctx.render(
+        const render = () => ctx.render(
             <PageHostProvider host={{
                 location: { pathname: "/", hash: "", search: "", state: null, key: "test" },
                 navigate: () => { throw new Error("取消不应导航"); },
@@ -47,6 +57,7 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
                 <EscapeLayerProvider>
                 <section>
                     <AnswerActions session={session}>
+                        <SaveTrigger session={session} />
                         <p data-answer-id="reply">原始回答</p>
                         <p data-answer-id="repeat"><strong>a</strong>testtest</p>
                         <p data-answer-id="split"><strong>ab</strong>cd abcd</p>
@@ -56,10 +67,11 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
                 </EscapeLayerProvider>
             </PageHostProvider>,
         );
+        await render();
         const click = (label: string) => ctx.actFlush(() =>
             Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent === label)!.click(),
         );
-        const open = async (start: number, action = "存文档") => {
+        const open = async (start: number, action = "存为文档") => {
             await ctx.actFlush(() => {
                 const text = ctx.mustQuery("[data-answer-id]").firstChild!;
                 const range = ctx.document.createRange();
@@ -70,10 +82,27 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
                 selection.addRange(range);
                 ctx.document.dispatchEvent(new window.Event("selectionchange"));
             });
+            if (action !== "追问" && action !== "复制") {
+                await click("更多");
+                await click("保存到");
+            }
             await click(action);
         };
-        await open(2);
         const field = () => ctx.mustQuery<HTMLTextAreaElement>("textarea");
+        await click("保存整条回答");
+        await click("存为文档");
+        expect(field().value).toBe("原始回答");
+        await click("返回对话");
+        const copied: string[] = [];
+        Object.defineProperty(ctx.env.win.navigator, "clipboard", {
+            configurable: true,
+            value: { writeText: async (text: string) => { copied.push(text); } },
+        });
+        await open(2, "复制");
+        expect(copied).toEqual(["回答"]);
+        expect(context).toBeUndefined();
+        expect(writes).toEqual([]);
+        await open(2);
         expect(field().value).toBe("回答");
         await ctx.actFlush(() => {
             Object.getOwnPropertyDescriptor(ctx.env.win.HTMLTextAreaElement.prototype, "value")!
@@ -82,8 +111,27 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
         });
         await click("创建");
         await click("返回对话");
+        const latest = session.messages[0];
+        session.messages[0] = { ...latest, unloaded: true, content: "" };
+        await render();
+        await click("保存另一条回答");
+        await click("存为文档");
+        expect(field().value).toBe("**a**testtest");
+        await ctx.actFlush(() => {
+            Object.getOwnPropertyDescriptor(ctx.env.win.HTMLTextAreaElement.prototype, "value")!
+                .set!.call(field(), "另一份草稿");
+            field().dispatchEvent(new window.Event("input", { bubbles: true }));
+        });
+        await click("返回对话");
+        session.messages[0] = latest;
+        await render();
         await open(2, "提取待办");
+        expect(field().value).toBe("回答");
         await click("取消");
+        await open(2, "存为片段");
+        expect(field().value).toBe("回答");
+        await click("取消");
+        expect(writes).toHaveLength(1);
         await open(2);
         expect(field().value).toBe("编辑过的回答");
         await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('button[type="submit"]').click());
@@ -92,6 +140,10 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
         expect(writes[1]).toEqual(writes[0]);
         expect(writes[0].body).toContain("https://example.org/source");
         expect(writes[0].body).toContain("doc · v4 · 字符 3–6");
+        await click("返回对话");
+        await click("保存另一条回答");
+        await click("存为文档");
+        expect(field().value).toBe("另一份草稿");
         await click("返回对话");
         await open(0);
         expect(field().value).toBe("原始");
@@ -107,7 +159,8 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
             ctx.document.dispatchEvent(new window.Event("selectionchange"));
         });
         await click("追问");
-        expect(context).toEqual({ background: "test" });
+        expect(context).toEqual({ excerptBackground: "test", excerptMessageIds: ["repeat"] });
+        session.editor.selection.background = "仅本次 PRIVATE-484";
         await ctx.actFlush(() => {
             const p = ctx.mustQuery('[data-answer-id="split"]');
             const range = ctx.document.createRange();
@@ -117,7 +170,8 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
             ctx.document.dispatchEvent(new window.Event("selectionchange"));
         });
         await click("追问");
-        expect(context).toEqual({ background: "abcd" });
+        expect(context).toEqual({ background: "仅本次 PRIVATE-484", excerptBackground: "abcd", excerptMessageIds: ["split"] });
+        delete session.editor.selection.background;
         await ctx.actFlush(() => {
             const p = ctx.mustQuery('[data-answer-id="collision"]');
             const range = ctx.document.createRange();
@@ -127,7 +181,7 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
             ctx.document.dispatchEvent(new window.Event("selectionchange"));
         });
         await click("追问");
-        expect(context).toEqual({ background: "abc" });
+        expect(context).toEqual({ excerptBackground: "abc", excerptMessageIds: ["collision"] });
         await open(2, "追问");
         expect(context).toEqual({ references: [
             { type: "message", id: "reply", policy: "once", start: 2, end: 4 },

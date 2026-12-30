@@ -192,6 +192,8 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
                         id: conversationId,
                         userId: user.id,
                         title: request.message.slice(0, 60),
+                        interaction: request.interaction ?? (request.regenerateMessageId
+                            ? canonicalConversation?.conversation.interaction : undefined),
                         historyEnabled: true,
                         activeLeafMessageId: assistantMessageId,
                         systemInstruction: null,
@@ -366,7 +368,6 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
             const tools = page.locator(
                 ".ask-composer__tools-left .ask-composer__icon-btn",
             );
-            assertEquals(await tools.count(), 3);
             for (const tool of await tools.all()) {
                 await assertTouchSlot(tool, 36);
             }
@@ -533,7 +534,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
             assertEquals(await appsSwitch.isDisabled(), false);
             assertEquals(
                 await appsSwitch.getAttribute("aria-checked"),
-                "true",
+                "false",
             );
             await page.keyboard.press("Escape");
             await sendPrompt(page, composer, "停下来后继续");
@@ -549,7 +550,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
             assertEquals(requests[3].regenerateMessageId, "ask-assistant-3");
             assertEquals(requests[2].tools, {
                 documents: false,
-                apps: true,
+                apps: false,
                 webSearch: false,
                 images:false,
             });

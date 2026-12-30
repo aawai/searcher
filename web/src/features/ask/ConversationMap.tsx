@@ -25,17 +25,55 @@ function formatTurnNumber(index: number): string {
     return String(index).padStart(2, "0");
 }
 
+function useTurnJump(
+    turns: readonly ConversationMapTurn[],
+    active: string | null,
+    select: (id: string) => void,
+) {
+    const [origin, setOrigin] = useState<string | null>(null);
+    const previous = origin && origin !== active
+        ? turns.find((turn) => turn.userMessageId === origin)
+        : undefined;
+    return {
+        jump: (id: string) => {
+            if (id !== active) setOrigin(active);
+            select(id);
+        },
+        back: previous && (
+            <Button
+                variant="ghost"
+                onClick={() => {
+                    setOrigin(null);
+                    select(previous.userMessageId);
+                }}
+            >
+                返回第 {previous.index} 轮
+            </Button>
+        ),
+    };
+}
+
+function navigateTurns(event: React.KeyboardEvent<HTMLDivElement>) {
+    const { key, currentTarget } = event;
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
+    const items = currentTarget.querySelectorAll<HTMLButtonElement>(".ask-map-item");
+    if (!items.length) return;
+    event.preventDefault();
+    const index = Array.prototype.indexOf.call(items, document.activeElement);
+    const next = key === "Home" ? 0 : key === "End" ? items.length - 1
+        : (index + (key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    items[next].focus();
+}
+
 function ConversationMapList({
     turns,
     activeTurnId,
     onSelectTurn,
-    onKeyDown,
     listRef,
 }: {
     turns: readonly ConversationMapTurn[];
     activeTurnId: string | null;
     onSelectTurn: (userMessageId: string) => void;
-    onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
     listRef?: React.RefObject<HTMLDivElement | null>;
 }) {
     return (
@@ -44,7 +82,7 @@ function ConversationMapList({
             className="ask-map-list flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain"
             role="listbox"
             aria-label="对话轮次列表"
-            onKeyDown={onKeyDown}
+            onKeyDown={navigateTurns}
         >
             {turns.map((turn) => {
                 const isActive = turn.userMessageId === activeTurnId;
@@ -56,6 +94,7 @@ function ConversationMapList({
                         type="button"
                         role="option"
                         aria-selected={isActive}
+                        tabIndex={isActive || (!activeTurnId && turn === turns[0]) ? 0 : -1}
                         data-turn-id={turn.userMessageId}
                         className={`ask-map-item flex w-full cursor-pointer items-center gap-2 rounded-[var(--control-radius)] border-0 bg-transparent px-2 py-1.5 text-left font-[inherit] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--foreground)]${
                             isActive ? " is-active" : ""
@@ -90,7 +129,7 @@ function ConversationMapList({
                         {turn.branchCount > 1 && (
                             <span
                                 className="ask-map-item__badge shrink-0 rounded-[var(--radius-pill)] bg-[var(--surface-chip)] px-[5px] text-[0.6875rem] text-[var(--muted)] tabular-nums"
-                                aria-label={`第 ${turn.branchIndex} 个分支，共 ${turn.branchCount} 个`}
+                                aria-label={`第 ${turn.branchIndex} 个版本，共 ${turn.branchCount} 个`}
                             >
                                 {turn.branchIndex}/{turn.branchCount}
                             </span>
@@ -117,6 +156,7 @@ export function ConversationMapRail({
     activeTurnId: string | null;
     onSelectTurn: (userMessageId: string) => void;
 }) {
+    const { jump, back } = useTurnJump(turns, activeTurnId, onSelectTurn);
     const [hoverOpen, setHoverOpen] = useState(false);
     const [focusOpen, setFocusOpen] = useState(false);
     const [pinned, setPinned] = useState(false);
@@ -256,35 +296,11 @@ export function ConversationMapRail({
             if (userMessageId === activeTurnId) {
                 setPinned(true);
             } else {
-                onSelectTurn(userMessageId);
+                jump(userMessageId);
             }
             return;
         }
-        onSelectTurn(userMessageId);
-    };
-
-    const handleListSelect = (userMessageId: string) => {
-        onSelectTurn(userMessageId);
-    };
-
-    const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-        const container = listRef.current;
-        if (!container) return;
-        const items = Array.from(
-            container.querySelectorAll<HTMLButtonElement>(".ask-map-item"),
-        );
-        if (items.length === 0) return;
-        e.preventDefault();
-        const currentIndex = items.indexOf(
-            document.activeElement as HTMLButtonElement,
-        );
-        const delta = e.key === "ArrowDown" ? 1 : -1;
-        const nextIndex =
-            currentIndex < 0
-                ? 0
-                : (currentIndex + delta + items.length) % items.length;
-        items[nextIndex]?.focus();
+        jump(userMessageId);
     };
 
     return (
@@ -353,11 +369,11 @@ export function ConversationMapRail({
                             {turns.length} 轮
                         </span>
                     </div>
+                    {back}
                     <ConversationMapList
                         turns={turns}
                         activeTurnId={activeTurnId}
-                        onSelectTurn={handleListSelect}
-                        onKeyDown={handleListKeyDown}
+                        onSelectTurn={jump}
                         listRef={listRef}
                     />
                 </div>
@@ -381,6 +397,10 @@ export function ConversationMapHeaderButton({
     className?: string;
 }) {
     const [open, setOpen] = useState(false);
+    const { jump, back } = useTurnJump(turns, activeTurnId, (id) => {
+        onSelectTurn(id);
+        setOpen(false);
+    });
 
     if (turns.length < CONVERSATION_MAP_MIN_TURNS) return null;
 
@@ -420,13 +440,11 @@ export function ConversationMapHeaderButton({
                         {turns.length} 轮
                     </span>
                 </div>
+                {back}
                 <ConversationMapList
                     turns={turns}
                     activeTurnId={activeTurnId}
-                    onSelectTurn={(id) => {
-                        onSelectTurn(id);
-                        setOpen(false);
-                    }}
+                    onSelectTurn={jump}
                 />
             </PopoverContent>
         </Popover>

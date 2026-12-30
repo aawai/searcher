@@ -14,10 +14,11 @@ import type {
     MessageContentPart,
     ToolsConfig,
 } from "./types.ts";
-import type {
-    ContextPreview,
-    ContextReference,
-    MessageContext,
+import {
+    selectContextReferences,
+    type ContextPreview,
+    type ContextReference,
+    type MessageContext,
 } from "@shared/ai/context.ts";
 import type { SourceSelection } from "@shared/ai/sources.ts";
 import type { SpaceContext } from "@shared/ai/spaces.ts";
@@ -27,6 +28,7 @@ import { attachmentText, validateAttachments } from "./attachments.ts";
 import type { OpenAIChatMessage } from "./client.ts";
 import { stripRawToolMarkup } from "./tool-synthesis.ts";
 import { AiServiceError } from "./errors.ts";
+import { requireStage } from "./rollout.ts";
 import { describePrice, snapshotPrice } from "./pricing.ts";
 import {
     checkExpectedBranch,
@@ -93,11 +95,14 @@ export interface ChatTarget {
     model: typeof aiModels.$inferSelect;
     dto: AiModelDto;
     configurationId: string;
+    routingFingerprint?: string;
+    routingCurrent?: (db: DatabaseSync) => boolean;
 }
 export interface PreparedChat {
     request: ChatStreamRequest;
     target: ChatTarget;
     required: ModelPurpose[];
+    preferred: ModelPurpose[];
     toolDefinitions: ToolDefinition[];
     toolTokens: number;
     branch: BranchState | null;
@@ -108,6 +113,8 @@ export interface PreparedChat {
         spaceId: string | null;
         conversationId?: string;
         omitConversationId?: string;
+        omittedIds?: readonly string[];
+        excerpts: ReadonlySet<string>;
         query: string;
         expectedSpaceRevision?: number;
         excludeMemoryIds?: string[];
@@ -117,6 +124,7 @@ export interface PreparedChat {
     manifest: MessageContext;
     preview: ContextPreview;
     evidence: EvidenceSelection;
+    synthesize: boolean;
     evidenceText: string;
     synthesisBaseTokens: number;
     contextText: string[];
@@ -132,6 +140,8 @@ export interface PreparedChat {
     generationParams: Record<string, unknown>;
     authorizationVersion: string;
     guard: (db: DatabaseSync, beforeDispatch: boolean) => void;
+    guardProgress: (db: DatabaseSync) => void;
+    resultRejected: boolean;
 }
 type MessageRow = typeof aiMessages.$inferSelect;
 const scopeConflict = () =>
@@ -171,12 +181,12 @@ function prepareMessages(
     chain: MessageRow[],
     provider: ChatTarget["provider"],
     hasImages: boolean,
+    forwarded: string[],
     question?: ChatStreamRequest,
 ) {
     const messages: OpenAIChatMessage[] = [];
     // Resolve historical assets only after authorization, once per distinct blob.
     const historyImages = new Map<string, { url: string }>();
-    const forwarded: string[] = [];
     const historicalAttachments: [string, string][] = [];
     let historyTextAttachments = 0;
     if (instruction) messages.push({ role: "system", content: instruction });
@@ -233,7 +243,7 @@ function prepareMessages(
             messages.push({ role: "user", content: text.join("\n") });
         }
     }
-    return { messages, historyImages, historyTextAttachments, historicalAttachments, forwarded };
+    return { messages, historyImages, historyTextAttachments, historicalAttachments };
 }
 
 export function batchHeading(index: number) {
@@ -290,9 +300,29 @@ async function generationPath(
                 )
                 .limit(1)
                 .all();
+            if ((request.editMessageId || request.regenerateMessageId) && target?.contextJson) {
+                const previous = JSON.parse(target.contextJson) as MessageContext;
+                const selection = request.context;
+                if (
+                    (previous.excerptMessageIds?.length &&
+                        (selection?.excerptBackground !== previous.excerptBackground ||
+                            previous.excerptMessageIds.some((id) => !selection?.excerptMessageIds?.includes(id)))) ||
+                    previous.references?.some((ref) =>
+                        ref.type === "message" && ref.start !== undefined &&
+                        !selection?.references?.some((r) =>
+                            r.type === "message" && r.id === ref.id &&
+                            r.start === ref.start && r.end === ref.end && r.version === ref.version))
+                )
+                    throw new AiServiceError("原选段无法恢复，请重新选择后提问。", 409);
+            }
             if (request.regenerateMessageId) {
                 if (target?.role !== "assistant")
                     throw new AiServiceError("原回答不存在，无法重新生成", 404);
+                if (target.partsJson) {
+                    const parts: MessageContentPart[] = JSON.parse(target.partsJson);
+                    if (parts.some((part) => part.type === "image-result" || part.type === "image-deleted"))
+                        throw new AiServiceError("请在图片详情中重新生成图片。", 409);
+                }
                 variantGroupId = target.variantGroupId ?? target.id;
                 parent = target.parentMessageId;
                 const original: MessageContext | undefined = target.contextJson
@@ -404,6 +434,29 @@ async function generationPath(
     });
 }
 
+function selectMaterials(
+    db: DatabaseSync,
+    userId: string,
+    branch: BranchState | null,
+    request: ChatStreamRequest,
+    now: number,
+) {
+    const selection = request.context ?? {};
+    const strict = selection.mode === "strict";
+    const background =
+        branch && !strict ? readBackground(db, userId, branch.id, now) : null;
+    const { saved, references, excerpts, skip } = selectContextReferences(selection, background?.references);
+    if (selection.excerptBackground !== undefined &&
+        (!selection.excerptMessageIds?.length || !selection.excerptBackground.trim()))
+        throw new AiServiceError("请重新选择回答中的文字。", 400);
+    for (const ref of references) {
+        if (ref.type !== "message" || (ref.start === undefined && ref.end === undefined)) continue;
+        if (ref.start === undefined || ref.end === undefined || ref.start >= ref.end)
+            throw new AiServiceError("消息选段不完整，请重新选择。", 409);
+    }
+    return { saved, references, excerpts, background, skip };
+}
+
 function resolveMaterials(
     db: DatabaseSync,
     userId: string,
@@ -414,17 +467,16 @@ function resolveMaterials(
     policy: ReplayPolicy = {
         excludeMemoryIds: request.context?.excludeMemoryIds,
     },
+    materials = selectMaterials(db, userId, branch, request, now),
 ) {
     const selection = request.context ?? {};
     const strict = selection.mode === "strict";
-    const background =
-        branch && !strict ? readBackground(db, userId, branch.id, now) : null;
-    const skip = new Set(selection.omittedIds);
-    const saved = background?.references.filter((r) => !skip.has(r.id)) ?? [];
-    const references: ContextReference[] = [
-        ...saved,
-        ...(selection.references ?? []),
-    ];
+    const { saved, references, excerpts, background, skip } = materials;
+    // Authorize rendered selections without resolving any unselected Markdown.
+    if (selection.excerptMessageIds?.length) {
+        const access = new ReplayAccess(db, userId, branch?.id, policy);
+        for (const id of selection.excerptMessageIds) access.check(id);
+    }
     const sources: SourceSelection[] = [...(selection.sources ?? [])];
     const sourceRefs: ContextReference[] = sources.map((s) => ({
         type: "source",
@@ -450,7 +502,7 @@ function resolveMaterials(
         strict &&
         (references.some((r) => r.type !== "source") ||
             request.attachments?.length ||
-            selection.background)
+            selection.background || selection.excerptBackground)
     )
         throw new AiServiceError(
             "仅依据所选资料时不能携带其他引用、背景或附件，请先移除。",
@@ -479,6 +531,10 @@ function resolveMaterials(
                 selection.references?.includes(ref)
             )
                 resolved.entry.origin = "selection";
+            if (ref.type === "message" && ref.start !== undefined)
+                resolved.entry.title = "消息选段";
+            if (ref.type === "conversation" && resolved.messageIds?.some((id) => excerpts.has(id)))
+                throw new AiServiceError("对话引用包含选段原文，请移除重叠的对话引用。", 409);
             return resolved;
         });
     const scope = freezeSources(db, userId, spaceId, sources);
@@ -502,7 +558,9 @@ function resolveMaterials(
         scope,
         sourceEntries,
         resolved,
+        excerpts,
         summary:
+            excerpts.size ||
             selection.skipSummary ||
             skip.size ||
             selection.excludeMemoryIds?.length
@@ -516,13 +574,14 @@ function visibleHistory(
     space: SpaceContext,
     spaceId: string | null,
     skipImages: boolean,
-
+    excerpts: ReadonlySet<string>,
     excluded: string[],
 ) {
     let historicalImage: string | undefined;
     const visible: MessageRow[] = [];
     for (const m of chain) {
         if (
+            excerpts.has(m.id) ||
             m.excluded ||
             m.status === "streaming" ||
             m.status === "failed" ||
@@ -637,6 +696,21 @@ async function searchPlan(
     }
     return { channel: "none" };
 }
+function guardChatChoices(db: DatabaseSync, userId: string, request: ChatStreamRequest) {
+    if (request.interaction) requireStage(userId, "chat", "write");
+    if (!request.inheritedTools?.length) return;
+    const defaults = db.prepare(`
+        SELECT json_type(ai_generation_defaults, '$.tools.documents') AS documents,
+               json_type(ai_generation_defaults, '$.tools.apps') AS apps,
+               json_type(ai_generation_defaults, '$.tools.webSearch') AS webSearch
+        FROM preferences WHERE user_id=? AND json_valid(ai_generation_defaults)
+    `).get(userId);
+    for (const tool of request.inheritedTools) {
+        if (request.tools?.[tool] !== true || defaults?.[tool] !== "true")
+            throw new AiServiceError("个人检索默认值已变化，请刷新并重新确认工具。", 409);
+    }
+}
+
 export interface ChatPlanningDeps {
     webSearch: AiWebSearchService;
     store: DatabaseStore;
@@ -655,6 +729,8 @@ export async function prepareChat(
     },
 ): Promise<PreparedChat> {
     const { store, providers, now } = deps;
+    if (raw.interaction && (raw.conversationId || raw.historyEnabled === false))
+        throw new AiServiceError("仅新建普通对话时可以随消息保存偏好。", 409);
     if (!opts?.validated && raw.attachments?.length)
         validateAttachments(raw.attachments);
     const nativeNotes = parseReferencedNotesMessage(raw.message);
@@ -695,8 +771,13 @@ export async function prepareChat(
                           | undefined,
               )
             : undefined;
+    const materials = await store.nativeTransaction((db) =>
+        selectMaterials(db, userId, branch, request, now()),
+    );
     const spaceOptions = {
         omitConversationId,
+        omittedIds: ctx.omittedIds,
+        excerpts: materials.excerpts,
         spaceId,
         conversationId: branch?.id,
         query: request.message,
@@ -714,9 +795,10 @@ export async function prepareChat(
         omittedIds: ctx.omittedIds,
         now,
     };
-    const { scope, resolved, summary, sourceEntries } =
-        await store.nativeTransaction((db) =>
-            resolveMaterials(
+    const { scope, resolved, summary, sourceEntries, excerpts } =
+        await store.nativeTransaction((db) => {
+            guardChatChoices(db, userId, request);
+            return resolveMaterials(
                 db,
                 userId,
                 branch,
@@ -724,8 +806,9 @@ export async function prepareChat(
                 spaceId,
                 now(),
                 replayPolicy,
-            ),
-        );
+                materials,
+            );
+        });
     const problems: string[] = [],
         excluded: string[] = [],
         permitted: string[] = [];
@@ -734,6 +817,7 @@ export async function prepareChat(
             ? {}
             : { ...request.tools };
     if (scope.versions.length || resolved.length) tools.documents = false;
+    const historyHits = space.history;
     const summaryIndex = summary?.valid
         ? path.chain.findIndex((m) => m.id === summary.throughId)
         : -1;
@@ -753,6 +837,7 @@ export async function prepareChat(
         space,
         spaceId,
         Boolean(ctx.excludeHistoricalImages),
+        excerpts,
         excluded,
     );
     const replayQuestion = Boolean(request.regenerateMessageId && !strict);
@@ -768,22 +853,31 @@ export async function prepareChat(
         tools,
         reasoningEffort: request.reasoningEffort,
     });
-    const target =
-        opts?.target ??
-        (await providers.resolveTargetModel(
+    const automaticModel = request.automaticModel || request.entry === "inline" ||
+        request.interaction?.modelPk === null || (!request.providerId && !request.modelId);
+    // An automatic ID constrains the recipient; it must not override current defaults.
+    const target = !automaticModel && opts?.target ? opts.target :
+        await providers.resolveTargetModel(
             userId,
-            request.providerId,
-            request.modelId,
+            automaticModel ? undefined : request.providerId,
+            automaticModel ? undefined : request.modelId,
             spaceId,
             [],
             preferred,
-        ));
+        );
+    if (automaticModel && (
+        (request.providerId && request.providerId !== target.provider.id) ||
+        (request.modelId && request.modelId !== target.model.modelId && request.modelId !== target.model.id) ||
+        (opts?.target && opts.target.configurationId !== target.configurationId)
+    )) throw scopeConflict();
     if (
         request.configurationId &&
         request.configurationId !== target.configurationId
     )
         throw scopeConflict();
     const model = target.model;
+    if (request.interaction?.modelPk && request.interaction.modelPk !== model.id)
+        throw new AiServiceError("固定模型与本次接收方不一致，请重新选择。", 409);
     const userDefaults = await providers.loadUserAiDefaults(userId);
 
     const metadata = parseModelMetadata(model.metadataJson);
@@ -828,6 +922,9 @@ export async function prepareChat(
         transport,
         { isReasoningStrict, modelId: model.modelId },
     );
+    if (tools.webSearch && automaticModel && !effectiveCapability(target.dto, "nativeWebSearch") &&
+        await providers.defaultPurposeId(userId, "nativeWebSearch", spaceId) === model.id)
+        throw new AiServiceError("默认模型的原生联网不可用，请重新选择模型或关闭联网搜索。", 409);
     const search = await searchPlan(deps.webSearch, target, tools);
     if (tools.webSearch && search.channel === "none")
         problems.push(
@@ -864,10 +961,12 @@ export async function prepareChat(
     if (space.space?.toolPreference === "off") excluded.push("空间已停用工具");
     if (tools.documents) permitted.push("本人未锁定文档");
     if (tools.apps) permitted.push("应用");
-    if (search.recipient) permitted.push("联网搜索 · " + search.recipient);
+    if (search.recipient)
+        permitted.push((search.channel === "external" ? "外部联网搜索 · " : "原生联网搜索 · ") + search.recipient);
     if (search.channel === "external") permitted.push("公开网页 · 所访问站点");
     if (tools.images) permitted.push("提出生图建议（确认后才会执行）");
     const inherited = new Set<string>();
+    const forwarded: string[] = [];
     function inherit(msg: MessageRow) {
         if (msg.role !== "assistant" || !msg.contextJson) return;
         const previous = JSON.parse(msg.contextJson) as MessageContext;
@@ -878,7 +977,10 @@ export async function prepareChat(
     if (includeSummary) {
         for (let i = 0; i <= summaryIndex; i++) {
             const msg = path.chain[i];
-            if (!msg.excluded) inherit(msg);
+            if (!msg.excluded) {
+                inherit(msg);
+                if (msg.providerId !== target.provider.id) forwarded.push(msg.id);
+            }
         }
     }
     if (visible.length)
@@ -925,10 +1027,12 @@ export async function prepareChat(
         contextText.push("经用户审核的阶段摘要：" + summary.text);
     if (ctx.background && !strict)
         contextText.push("临时背景：" + ctx.background);
-    if (space.history.length)
+    if (ctx.excerptBackground && !strict)
+        contextText.push("回答选段：" + ctx.excerptBackground);
+    if (historyHits.length)
         contextText.push(
             "获准检索到的讨论，仅作参考：" +
-                JSON.stringify(space.history.map((h) => h.text)),
+                JSON.stringify(historyHits.map((h) => h.text)),
         );
     if (resolved.length)
         contextText.push(
@@ -965,17 +1069,33 @@ export async function prepareChat(
     const toolTokens = toolDefinitions.length
         ? estimateTokens(JSON.stringify(toolDefinitions))
         : 0;
-    const { messages, historyImages, historyTextAttachments, historicalAttachments, forwarded } = prepareMessages(
+    const { messages, historyImages, historyTextAttachments, historicalAttachments } = prepareMessages(
         instructions.join("\n\n"),
         visible,
         target.provider,
         Boolean(currentImage),
+        forwarded,
         replayQuestion ? undefined : request,
     );
     const synthesisBaseTokens = roundTokens(messages) + toolTokens;
     const used = synthesisBaseTokens + roundTokens(backgroundMessage(contextText, ""));
-    const evidence = await store.nativeTransaction((db) => {
-        const contextIds = space.history.map((hit) => hit.messageId);
+    const { evidence, synthesize } = await store.nativeTransaction((db) => {
+        const evidence = selectEvidence(
+            db,
+            scope,
+            request.message,
+            ctx.reading ?? "auto",
+            Math.max(0, (capacityTokens ?? 32000) - used - reserved - 200),
+        );
+        const synthesize = !strict || evidence.chunks.some((chunk) => !chunk.generated);
+        if (!synthesize && !evidence.batches.length) return { evidence, synthesize };
+        const contextIds = historyHits.map((hit) => hit.messageId);
+        // Strict replay restores the original question but skips the history chain.
+        if (strict && request.regenerateMessageId && path.parent) contextIds.push(path.parent);
+        if (ctx.excerptBackground)
+            for (const id of ctx.excerptMessageIds ?? []) contextIds.push(id);
+        for (const memory of space.memories)
+            if (memory.sourceMessageId) contextIds.push(memory.sourceMessageId);
         for (const ref of resolved) {
             if (ref.messageIds) for (const id of ref.messageIds) contextIds.push(id);
         }
@@ -986,15 +1106,20 @@ export async function prepareChat(
                 .all(JSON.stringify(contextIds), target.provider.id);
             for (const row of rows) forwarded.push(String(row.id));
         }
-        return selectEvidence(
-            db,
-            scope,
-            request.message,
-            ctx.reading ?? "auto",
-            Math.max(0, (capacityTokens ?? 32000) - used - reserved - 200),
-        );
+        return { evidence, synthesize };
     });
-    const evidenceText = evidence.batches.length
+    // Only selected chunks leave the server, including those sent in analysis batches.
+    // Multiple source links can share a single immutable version.
+    if ((synthesize || evidence.batches.length) && evidence.chunks.some((chunk) => chunk.generated)) {
+        const sent = new Set<string>();
+        for (const chunk of evidence.chunks)
+            if (chunk.generated) sent.add(chunk.versionId);
+        for (const { versionId, generated } of scope.versions) {
+            if (generated && sent.delete(versionId) && generated.providerId !== target.provider.id)
+                forwarded.push(JSON.stringify(["source", versionId, generated.providerId]));
+        }
+    }
+    const evidenceText = !synthesize || evidence.batches.length
         ? ""
         : formatEvidence(evidence.chunks);
     const batchCount = evidence.batches.length;
@@ -1016,7 +1141,7 @@ export async function prepareChat(
         batchCount * batchOutput;
     if (
         largestBatch + batchOutput > capacityLimit ||
-        synthesisTokens + reserved > capacityLimit
+        (synthesize && synthesisTokens + reserved > capacityLimit)
     )
         problems.push(
             "本次上下文和回答预留超出容量，请减少资料、换模型或审阅阶段摘要。",
@@ -1028,11 +1153,11 @@ export async function prepareChat(
     const toolRounds = search.channel !== "none" && !toolDefinitions.length ? 1 : 5;
     const externalCalls = search.channel === "external" ? 6 : 0;
     const withTools = batchCount > 0 && (toolDefinitions.length > 0 || search.channel !== "none");
-    const modelCalls = withTools ? toolRounds + 1 : 1;
+    const modelCalls = !synthesize ? 0 : withTools ? toolRounds + 1 : 1;
     // Follow-ups resend history and can include arbitrary tool results. The
     // dispatch guard caps each input independently, including forced synthesis.
-    const estimatedTokens = batchInputTokens + synthesisTokens +
-        (modelCalls - 1) * Math.max(0, capacityLimit - reserved);
+    const estimatedTokens = batchInputTokens + (synthesize ? synthesisTokens +
+        (modelCalls - 1) * Math.max(0, capacityLimit - reserved) : 0);
     const expectedCalls = batchCount + modelCalls + (withTools ? externalCalls : 0);
     const references = [...resolved.map((r) => r.entry), ...sourceEntries];
     const manifest: MessageContext = {
@@ -1046,15 +1171,20 @@ export async function prepareChat(
         coverage: evidence.coverage,
         verification: strict ? "pending" : undefined,
         summary: includeSummary,
+        omittedIds: ctx.omittedIds,
+        excludeMemoryIds: ctx.excludeMemoryIds,
+        excludeHistoricalImages: ctx.excludeHistoricalImages || undefined,
+        excerptMessageIds: ctx.excerptMessageIds,
+        excerptBackground: ctx.excerptBackground,
         memories: space.memories.map(({ id, scope, topic, revision }) => ({
             id,
             scope,
             topic,
             revision,
         })),
-        historyIds: space.history.map((h) => h.messageId),
+        historyIds: historyHits.map((h) => h.messageId),
         inheritedAnswerIds: inherited.size ? [...inherited] : undefined,
-        historyAnchors: space.history.map(
+        historyAnchors: historyHits.map(
             ({ conversationId, messageId, digest }) => ({
                 conversationId,
                 messageId,
@@ -1074,10 +1204,15 @@ export async function prepareChat(
         // A queued same-provider text turn may extend the branch, but not
         // introduce another provider's messages or additional attachments.
         forwarded,
+        ...(!synthesize && { synthesize }),
         historicalAttachments,
         generationParams,
         configurationId: target.configurationId,
         scope: space.fingerprint,
+        excerptMessageIds: ctx.excerptMessageIds,
+        excerptBackground: manifest.excerptBackground,
+        summary: includeSummary ? summary : undefined,
+        memorySources: space.memories.map((m) => m.sourceMessageId),
         spaceId,
         revision: branch?.revision,
         references,
@@ -1106,7 +1241,7 @@ export async function prepareChat(
     });
     const preview: ContextPreview = {
         ...manifest,
-        price: opts?.preview ? await store.nativeTransaction((db) => describePrice(
+        price: opts?.preview && expectedCalls ? await store.nativeTransaction((db) => describePrice(
             snapshotPrice(db, target.provider.id, target.model.modelId, now()),
             { inputTokens: estimatedTokens },
         )) : undefined,
@@ -1134,7 +1269,8 @@ export async function prepareChat(
                 409,
             );
     }
-    function guard(db: DatabaseSync, beforeDispatch: boolean) {
+    function guardAccess(db: DatabaseSync, beforeDispatch: boolean) {
+        guardChatChoices(db, userId, request);
         if (search.current && !search.current(db)) throw scopeConflict();
         if (branch) {
             const live = requireBranch(db, userId, branch.id);
@@ -1194,7 +1330,7 @@ export async function prepareChat(
         )
             throw scopeConflict();
         checkHistoryAnchors(db, userId, spaceId, manifest);
-        if (inherited.size) {
+        if (inherited.size || ctx.excerptMessageIds?.length) {
             const access = new ReplayAccess(
                 db,
                 userId,
@@ -1202,6 +1338,7 @@ export async function prepareChat(
                 replayPolicy,
             );
             for (const id of inherited) access.check(id);
+            for (const id of ctx.excerptMessageIds ?? []) access.check(id);
         }
         for (const ref of manifest.references) {
             if (ref.type !== "document" || ref.origin !== "tool") continue;
@@ -1218,13 +1355,15 @@ export async function prepareChat(
         for (const r of resolved) r.check(db);
         const model = db
             .prepare(
-                `SELECT 1 FROM ai_models m JOIN ai_providers p ON m.provider_id=p.id WHERE p.id=? AND m.id=? AND p.enabled=1 AND m.enabled=1 AND m.visible_to_users=1 AND (p.scope='system' OR p.owner_user_id=?) AND m.updated_at=? AND p.updated_at=? AND p.protocol=? AND p.auth_mode=? AND p.base_url=? AND p.encrypted_api_key=? AND m.model_id=?`,
+                `SELECT m.updated_at AS updatedAt FROM ai_models m JOIN ai_providers p ON m.provider_id=p.id
+                 WHERE p.id=? AND m.id=? AND p.enabled=1 AND m.enabled=1 AND m.visible_to_users=1
+                    AND m.supports_text=1 AND m.supports_streaming=1 AND (p.scope='system' OR p.owner_user_id=?)
+                    AND p.updated_at=? AND p.protocol=? AND p.auth_mode=? AND p.base_url=? AND p.encrypted_api_key=? AND m.model_id=?`,
             )
             .get(
                 target.provider.id,
                 target.model.id,
                 userId,
-                target.model.updatedAt,
                 target.provider.updatedAt,
                 target.provider.protocol,
                 target.provider.authMode,
@@ -1246,12 +1385,16 @@ export async function prepareChat(
             )
                 throw scopeConflict();
         }
+        // Losing access throws above. A model revision (including a star change)
+        // invalidates publication, but does not revoke an in-flight usage receipt.
+        return model.updatedAt === target.model.updatedAt;
     }
     return {
-        request: { ...request, tools },
+        request: { ...request, tools, ...(automaticModel && { automaticModel: true }) },
         generationParams,
         target,
         required,
+        preferred,
         toolDefinitions,
         toolTokens,
         branch,
@@ -1263,6 +1406,7 @@ export async function prepareChat(
         manifest,
         preview,
         evidence,
+        synthesize,
         evidenceText,
         synthesisBaseTokens,
         contextText,
@@ -1276,7 +1420,17 @@ export async function prepareChat(
         parent: path.parent,
         variantGroupId: path.variantGroupId,
         authorizationVersion,
-        guard,
+        resultRejected: false,
+        guard(this: PreparedChat, db, beforeDispatch) {
+            if (!guardAccess(db, beforeDispatch) || this.resultRejected || (automaticModel && !target.routingCurrent?.(db)))
+                throw scopeConflict();
+        },
+        guardProgress(this: PreparedChat, db) {
+            // Revoked access stops consumption immediately. A changed default only
+            // suppresses publication: drain the dispatched call for its usage receipt.
+            if (!guardAccess(db, false) || (!this.resultRejected && automaticModel && !target.routingCurrent?.(db)))
+                this.resultRejected = true;
+        },
     };
 }
 
@@ -1287,10 +1441,11 @@ export async function reauthorizeChat(
 ) {
     const target = await deps.providers.resolveTargetModel(
         userId,
-        plan.target.provider.id,
-        plan.target.model.modelId,
+        plan.request.automaticModel ? undefined : plan.target.provider.id,
+        plan.request.automaticModel ? undefined : plan.target.model.modelId,
         plan.spaceId,
         plan.required,
+        plan.preferred,
     );
     if (plan.target.configurationId !== target.configurationId)
         throw scopeConflict();
@@ -1335,6 +1490,7 @@ export function checkChatReferences(
     if (
         request.context?.references?.length ||
         request.context?.sources?.length ||
+        request.context?.excerptMessageIds?.length ||
         (branch && loadBackground(db, branch).references.length)
     ) {
         resolveMaterials(

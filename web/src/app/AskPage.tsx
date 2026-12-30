@@ -3,6 +3,8 @@ import type {
     PreferencesDto,
 } from "@shared/contracts.ts";
 import {
+    lazy,
+    Suspense,
     useCallback,
     useEffect,
     useLayoutEffect,
@@ -38,6 +40,9 @@ import "../features/ask/ask-workspace.css";
 import { AskNoModelsWorkspace } from "../features/ask/AskNoModelsWorkspace.tsx";
 import { useAiAccess } from "../features/ask/ai-access.tsx";
 import { useAskSession } from "../features/ask/useAskSession.ts";
+import { useConversationInteraction } from "../features/ask/useConversationInteraction.ts";
+import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog.tsx";
+import { TaskTray } from "../features/ask/TaskTray.tsx";
 import { type ConversationEdit, conversationEdit, useConversationHistory } from "../features/ask/useConversationHistory.ts";
 import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import {
@@ -50,7 +55,6 @@ import { MoveConversationDialog } from "../features/ask/MoveConversationDialog.t
 import { ArtifactList } from "../features/ask/ArtifactList.tsx";
 import { AnswerActions } from "../features/ask/AnswerActions.tsx";
 import {
-    AskComposerTools,
     SessionNavigation,
     SessionImages,
 } from "../features/ask/AskComposerTools.tsx";
@@ -102,17 +106,13 @@ import {
 } from "../features/ask/leave-loss.ts";
 import { useWindowManager } from "../features/windowing/window-context.tsx";
 
-const NO_TOOLS: ToolsConfig = {
-    documents: false,
-    apps: false,
-    webSearch: false,
-};
-
 import {
     type ConversationModelResolution,
     latestChatReply,
     resolveConversationModelFallback,
 } from "./ask-model-fallback.ts";
+
+const ModelSettings = lazy(() => import("./AiSettings.tsx").then(({ AiSettings }) => ({ default: AiSettings })));
 
 export type { ConversationModelResolution };
 export { resolveConversationModelFallback };
@@ -213,8 +213,10 @@ function AskWorkspaceContent({
     const [selectedModelId, setSelectedModelId] = useState<string | null>(
         initialSelectedModelId,
     );
-    const [modelPinned, setModelPinned] = useState(false);
-    const explicitModel = useRef(false);
+    // A legacy thread is pinned until its active branch is known to have no chat reply.
+    const [emptyBranch, setEmptyBranch] = useState<{ id: string; leaf?: string | null }>();
+    const [managingModels, setManagingModels] = useState(false);
+    const workspaceRef = useRef<HTMLDivElement>(null);
     const { history, loadHistory, updateHistory } = useConversationHistory(accountId);
     const [conversation, setConversation] =
         useState<ConversationFullData | null>(handedOver);
@@ -253,8 +255,9 @@ function AskWorkspaceContent({
     const [userDefaults, setUserDefaults] = useState<AiGenerationDefaultsDto>(
         {},
     );
-    const [toolsConfig, setToolsConfig] = useState<ToolsConfig>(NO_TOOLS);
+    const [savingDefaults, setSavingDefaults] = useState(false);
     const [draftKey, setDraftKey] = useState(0);
+    const [keepingTemporary, setKeepingTemporary] = useState(false);
     const [temporaryTarget, setTemporaryTarget] =
         useState<AiConversationDto | null>(null);
 
@@ -292,13 +295,17 @@ function AskWorkspaceContent({
 
     // Generation epoch counter to prevent old stream callbacks from hijacking switched conversation
     const generationEpochRef = useRef(0);
-    const toolsSaveSeqRef = useRef(0);
     const convRef = useCommittedRef(conversation);
 
     const selectedModel = models.find((m) => m.id === selectedModelId) ?? null;
     const can = useAiAccess();
+    const choice = useConversationInteraction(
+        conversation?.conversation, setConversation, userDefaults.tools, can("chat", "write"), accountId,
+    );
+    const { tools: toolsConfig } = choice;
+    const fixed = choice.value.modelPk;
     const imageModels = !models.length && can("images", "send") ? capabilities?.models : undefined;
-    const imageEntry = imageModels?.some((model) => effectiveCapability(model, "imageGeneration"))
+    const availableImageEntry = imageModels?.some((model) => effectiveCapability(model, "imageGeneration"))
         ? "generate" : imageModels?.some((model) => effectiveCapability(model, "imageEditing")) ? "edit" : undefined;
     const effectiveToolsConfig: ToolsConfig = {
         documents: Boolean(
@@ -368,20 +375,26 @@ function AskWorkspaceContent({
         historyEnabled: newConvHistoryEnabled,
         setHistoryEnabled: setNewConvHistoryEnabled,
         instruction: newConvSystemInstruction,
+        requestDraftSwitch,
         onDraftSwitch: () => {
-            explicitModel.current = false;
-            setModelPinned(false);
+            choice.reset();
+            setEmptyBranch(undefined);
             generationEpochRef.current++;
             resetStream();
             setNewConvSystemInstruction(null);
         },
         retryOpen: openConversation,
         tools: effectiveToolsConfig,
-        setTools: setToolsConfig,
+        choice,
+        saveDefaults: saveToolDefaults,
+        manageModels: can("models", "read") ? () => setManagingModels(true) : undefined,
         generation: generationConfig,
         models,
         model: selectedModel,
-        modelPinned,
+        modelPinned: fixed === undefined
+            ? !emptyBranch || emptyBranch.id !== conversation?.conversation.id ||
+                emptyBranch.leaf !== conversation?.conversation.activeLeafMessageId
+            : fixed !== null,
         runtime,
         clearReasoning: () => setGenerationConfig(({ reasoningEffort: _reasoningEffort, ...rest }) => rest),
         onDefault: (id) => {
@@ -394,6 +407,11 @@ function AskWorkspaceContent({
         },
     });
     const { draft } = session.editor;
+    // Catalog updates must not switch the surface that owns an unsent draft or file.
+    const noTextEditor = session.imageSurface
+        ? session.imageSurface !== "inline"
+        : !models.length && !draft.current;
+    const imageEntry = session.imageSurface === "inline" ? undefined : session.imageSurface ?? availableImageEntry;
     const sessionRef = useCommittedRef(session);
     const reportAttachments = useCallback(
         (count: number) => {
@@ -407,7 +425,7 @@ function AskWorkspaceContent({
         setDraftKey((k) => k + 1);
     }, [accountId, draft.identity]);
     const windowManager = useWindowManager();
-    const [closeRequested, setCloseRequested] = useState(false);
+    const [localLeave, setLocalLeave] = useState<"close" | { proceed: () => void } | null>(null);
     const leaveSettled = useRef(false);
     function currentLoss(): AskLoss {
         const current = convRef.current;
@@ -422,8 +440,14 @@ function AskWorkspaceContent({
                     live.editor.draft.current
                 ),
             attachments: attachmentsRef.current > 0,
+            imageDraft: live.imageDraft.current,
             draft: live.editor.draft.hasMemoryDrafts,
         };
+    }
+    // Starting another draft at /ask does not navigate, but discards the same local files.
+    function requestDraftSwitch(proceed: () => void) {
+        if (needsConfirmation(currentLoss(), "switch")) setLocalLeave({ proceed });
+        else proceed();
     }
     // Only replacing the shown conversation or signing out destroys this
     // content: the window may be minimized, hidden, or left for other windows.
@@ -448,7 +472,7 @@ function AskWorkspaceContent({
         () =>
             registerCloseGuard?.("ai", () => {
                 if (!needsConfirmation(currentLoss(), "close")) return false;
-                setCloseRequested(true);
+                setLocalLeave("close");
                 return true;
             }),
         [registerCloseGuard],
@@ -457,27 +481,23 @@ function AskWorkspaceContent({
         ? blocked.location.key === DESTRUCTIVE_ACTION_KEY
             ? "logout"
             : "switch"
-        : closeRequested
-          ? "close"
-          : null;
+        : localLeave === "close" ? "close" : localLeave ? "switch" : null;
     useEffect(() => {
         if (leave) leaveSettled.current = false;
     }, [leave]);
     function cancelLeave() {
         if (leaveSettled.current) return;
         leaveSettled.current = true;
-        setCloseRequested(false);
+        setLocalLeave(null);
         blocked?.reset();
     }
     function confirmLeave() {
         if (leaveSettled.current) return;
         leaveSettled.current = true;
-        if (blocked) {
-            blocked.proceed();
-            return;
-        }
-        setCloseRequested(false);
-        windowManager?.close("ai", { confirmed: true });
+        setLocalLeave(null);
+        if (blocked) blocked.proceed();
+        else if (localLeave === "close") windowManager?.close("ai", { confirmed: true });
+        else localLeave?.proceed();
     }
 
     // Helper: purge temporary conversation on switch or teardown
@@ -525,12 +545,8 @@ function AskWorkspaceContent({
 
     // Initial data load (reuses shared aiModels and AppState preferences when available)
     useEffect(() => {
-        if (!accountId) {
-            setToolsConfig(NO_TOOLS);
-            return;
-        }
+        if (!accountId) return;
         let alive = true;
-        setToolsConfig(NO_TOOLS);
 
         Promise.all([
             api<AiProviderDto[]>("/api/ai/providers"),
@@ -542,11 +558,6 @@ function AskWorkspaceContent({
                 setProviders(p);
                 const defaults = preferences?.aiGenerationDefaults ?? {};
                 setUserDefaults(defaults);
-                setToolsConfig({
-                    documents: Boolean(defaults.tools?.documents),
-                    apps: Boolean(defaults.tools?.apps),
-                    webSearch: Boolean(defaults.tools?.webSearch),
-                });
                 setBaseLoaded(true);
             })
             .catch((e) => {
@@ -557,6 +568,25 @@ function AskWorkspaceContent({
             alive = false;
         };
     }, [accountId, loadPreferences, loadHistory]);
+
+    // Another tab can change inherited permissions. The server independently
+    // rechecks them on submission, confirmation and every outbound step.
+    useEffect(() => {
+        if (!accountId || !baseLoaded) return;
+        let current = true;
+        const reload = () => {
+            void loadPreferences({ force: true }).then((prefs) => {
+                if (current && prefs) setUserDefaults(prefs.aiGenerationDefaults ?? {});
+            }, () => {
+                if (current) setModelNotice("无法刷新检索默认值，发送时将重新核对授权。");
+            });
+        };
+        window.addEventListener("focus", reload);
+        return () => {
+            current = false;
+            window.removeEventListener("focus", reload);
+        };
+    }, [accountId, baseLoaded, loadPreferences]);
 
     // Revocation never implicitly authorizes a new recipient.
     useEffect(() => {
@@ -608,6 +638,7 @@ function AskWorkspaceContent({
                 ? (event.stop ?? null)
                 : null;
             if (!event.isStreaming) {
+                void sessionRef.current.view.refresh({ conversationId: routeId, afterTask: true });
                 void loadHistory("silent").catch(() => {});
             }
         });
@@ -654,7 +685,6 @@ function AskWorkspaceContent({
         options?: { automatic?: boolean },
     ) {
         setSelectedModelId(newModelId);
-        setModelPinned(!options?.automatic);
         setModelNotice(null);
         const newModel = models.find((m) => m.id === newModelId);
         if (!newModel) return;
@@ -670,36 +700,25 @@ function AskWorkspaceContent({
         });
     }
 
-    async function handleChangeToolsConfig(next: ToolsConfig) {
-        const normalized: ToolsConfig = {
-            documents: Boolean(capabilities?.tools.documents === false
-                ? toolsConfig.documents : next.documents),
-            apps: Boolean(capabilities?.tools.apps === false
-                ? toolsConfig.apps : next.apps),
-            webSearch: Boolean(next.webSearch),
-        };
-        setToolsConfig({
-            ...normalized,
-            images: Boolean(can("images", "send") ? next.images : toolsConfig.images),
-        });
-        if (!user) return;
-        const seq = ++toolsSaveSeqRef.current;
+    async function saveToolDefaults() {
+        if (!accountId || savingDefaults) return;
+        setSavingDefaults(true);
         try {
-            const preferences = await api<PreferencesDto>(
-                "/api/preferences",
-                json("PATCH", {
-                    aiGenerationDefaults: {
-                        tools: normalized,
-                    },
-                }),
-            );
-            if (seq !== toolsSaveSeqRef.current) return;
+            const preferences = await api<PreferencesDto>("/api/preferences", {
+                ...json("PATCH", { aiGenerationDefaults: { tools: {
+                    documents: Boolean(toolsConfig.documents),
+                    apps: Boolean(toolsConfig.apps),
+                    webSearch: Boolean(toolsConfig.webSearch),
+                } } }),
+                expectedUserId: accountId,
+            });
             updatePreferencesCache(preferences);
             setUserDefaults(preferences.aiGenerationDefaults ?? {});
-        } catch (err) {
-            if (seq === toolsSaveSeqRef.current) {
-                setError(errorMessage(err));
-            }
+            setModelNotice("已保存个人检索默认值。跟随默认的对话和首页提问将使用这些设置。");
+        } catch (error) {
+            setError(errorMessage(error));
+        } finally {
+            setSavingDefaults(false);
         }
     }
 
@@ -735,6 +754,7 @@ function AskWorkspaceContent({
     function resetView() {
         session.reset();
         setTemporaryTarget(null);
+        setKeepingTemporary(false);
         setDraftKey((key) => key + 1);
     }
 
@@ -743,26 +763,36 @@ function AskWorkspaceContent({
     const activeLeaf = conversation?.conversation.activeLeafMessageId;
     const receiving = isStreaming || handedOverStreaming;
     useLayoutEffect(() => {
-        if (!loaded || !conversation || !shownConversationId || receiving ||
-            explicitModel.current || (routeId && routeId !== shownConversationId)) return;
+        if (!loaded || receiving || (routeId && routeId !== shownConversationId)) return;
+        setEmptyBranch(undefined);
+        if (fixed !== undefined) {
+            if (fixed !== null) {
+                if (models.some((item) => item.id === fixed)) handleSelectModel(fixed);
+                else {
+                    setSelectedModelId(null);
+                    setModelNotice("固定的模型不可用，请重新选择或恢复自动。");
+                }
+            }
+            return;
+        }
+        if (!conversation || !shownConversationId) return;
         let current = true;
-        setModelPinned(true);
         setSelectedModelId(null);
         void latestChatReply(
             conversation.messages,
             activeLeaf,
             async (anchor) => (await readConversation(shownConversationId, anchor)).messages,
         ).then((activeMessage) => {
-            if (!current || explicitModel.current) return;
+            if (!current) return;
             const resolution = resolveConversationModelFallback({ models, activeMessage });
             if (resolution.modelId) handleSelectModel(resolution.modelId);
-            else setModelPinned(!!activeMessage);
+            else if (!activeMessage) setEmptyBranch({ id: shownConversationId, leaf: activeLeaf });
             setModelNotice(resolution.fallbackNotice);
         }, (error) => {
-            if (current && !explicitModel.current) setError(errorMessage(error));
+            if (current) setError(errorMessage(error));
         });
         return () => { current = false; };
-    }, [loaded, shownConversationId, activeLeaf, receiving, routeId]);
+    }, [loaded, shownConversationId, activeLeaf, receiving, routeId, fixed, models]);
 
     // Open existing conversation
     async function openConversation(id: string) {
@@ -773,7 +803,7 @@ function AskWorkspaceContent({
             purgeTemporaryIfNeeded(conversation);
         }
         resetView();
-        explicitModel.current = false;
+
 
         try {
             const live = aiHandoff?.getLive(id);
@@ -886,7 +916,7 @@ function AskWorkspaceContent({
                 api<ConversationFullData>(conversationPath(id)),
                 loadHistory(),
             ]);
-            explicitModel.current = false;
+
             setConversation(restoredConv);
         } catch (e) {
             setError(errorMessage(e));
@@ -896,6 +926,7 @@ function AskWorkspaceContent({
     async function toggleHistoryMode(historyEnabled: boolean) {
         if (!conversation) {
             if (!historyEnabled) session.setNewSpace(null);
+            else choice.reset();
             setNewConvHistoryEnabled(historyEnabled);
             return;
         }
@@ -903,7 +934,7 @@ function AskWorkspaceContent({
             setTemporaryTarget(conversation.conversation);
             return;
         }
-        await session.applyHistoryMode(conversation.conversation, true);
+        setKeepingTemporary(true);
     }
 
     async function saveSystemInstruction(instruction: string | null) {
@@ -922,14 +953,21 @@ function AskWorkspaceContent({
             models.map((model) => ({
                 id: model.id,
                 label: model.displayName,
+                unavailable: session.incompatibility(model),
+                capabilities: [
+                    effectiveCapability(model, "vision") && "看图",
+                    effectiveCapability(model, "tools") && "工具",
+                    effectiveCapability(model, "reasoning") && "推理",
+                    effectiveCapability(model, "nativeWebSearch") && "原生联网",
+                ].filter(Boolean).join(" · ") || "文本对话",
                 provider:
-                    providers.find((p) => p.id === model.providerId)?.name ??
+                    model.providerName ?? providers.find((p) => p.id === model.providerId)?.name ??
                     "服务商",
             })),
-        [models, providers],
+        [models, providers, session.incompatibility],
     );
     const routeIdRef = useCommittedRef(routeId);
-    const startNewConversationRef = useCommittedRef(startNewConversation);
+    const startNewConversationRef = useCommittedRef(() => requestDraftSwitch(startNewConversation));
     const renameConversationRef = useCommittedRef(renameConversation);
     const deleteConversationRef = useCommittedRef(deleteConversation);
     const handleCollapseSidebar = useCallback(() => {
@@ -1058,6 +1096,7 @@ function AskWorkspaceContent({
                     windowLeading,
                 )}
             <div
+                ref={workspaceRef}
                 className="ask-workspace-layout"
                 data-space-home={session.home ? true : undefined}
             >
@@ -1065,6 +1104,20 @@ function AskWorkspaceContent({
                     onLocateMessage={session.open}
                     onHistoryChange={session.refreshHistory}
                     spacesSlot={
+                        <>
+                        <div className="ask-library">
+                            <TaskTray state={session.tasks} onOpen={session.open}
+                                owner={accountId} conversation={session.conversation} viewedLeaf={session.view.leaf}
+                                spaceId={session.spaceId} historyEnabled={session.historyEnabled}
+                                imageResults={session.view.side || session.home ? undefined : session.messages} />
+                            {!!models.length && can("images", "read") && (
+                                <Button variant="ghost" data-ask-action="image-gallery" onClick={() => {
+                                    session.setHome(null);
+                                    setDrawerOpen(false);
+                                    session.openImage("gallery");
+                                }}>图库</Button>
+                            )}
+                        </div>
                         <SpaceNavigator
                             state={session.spaces}
                             onOpenSpace={(id) => {
@@ -1073,6 +1126,7 @@ function AskWorkspaceContent({
                             }}
                             onOpenConversation={session.open}
                         />
+                        </>
                     }
                     onMoveConversation={
                         session.can("spaces", "write")
@@ -1138,7 +1192,7 @@ function AskWorkspaceContent({
                     />
                 )}
                 <AnswerActions session={session}>
-                    {modelsLoaded && models.length === 0 && !conversation ? (
+                    {modelsLoaded && noTextEditor && !conversation && !routeId ? (
                         <AskNoModelsWorkspace
                             imageOnly={!!imageEntry}
                             isAdmin={user.role === "admin"}
@@ -1157,6 +1211,12 @@ function AskWorkspaceContent({
                         </AskNoModelsWorkspace>
                     ) : (
                         <ConversationWorkspace
+                            opening={routeId && routeId !== shownConversationId ? (
+                                <div role="status" data-ask-state="opening" className="m-auto">
+                                    {error ? <Button variant="ghost" onClick={() => void openConversation(routeId)}>重试打开对话</Button>
+                                        : "正在打开对话…"}
+                                </div>
+                            ) : null}
                             conversation={conversation?.conversation ?? null}
                             handoffConversationId={
                                 conversation?.conversation.id ?? null
@@ -1169,12 +1229,13 @@ function AskWorkspaceContent({
                             navigation={<SessionNavigation session={session} />}
                             mentions={session.editor.mentions}
                             onMentionsChange={session.editor.changeMentions}
-                            imageOnlyActions={modelsLoaded && imageEntry ? (
+                            imageOnlyActions={modelsLoaded && imageEntry && noTextEditor ? (
                                 <div className="flex items-center justify-center gap-2 py-3">
                                     <SessionImages session={session} entry={imageEntry} />
                                 </div>
                             ) : undefined}
-                            extras={<AskComposerTools session={session} />}
+                            session={session}
+                            savingDefaults={savingDefaults}
                             sendLabel={session.delivery.label}
                             sendDisabled={session.delivery.disabled}
                             onDraftChange={session.editor.onDraftChange}
@@ -1186,10 +1247,7 @@ function AskWorkspaceContent({
                             supportsTools={session.supportsTools}
                             supportsNativeSearch={session.supportsNativeSearch}
                             reasoningModel={session.reasoningModel}
-                            onSelectModel={(id) => {
-                                explicitModel.current = true;
-                                handleSelectModel(id);
-                            }}
+                            onSelectModel={(id) => void choice.change({ ...choice.value, modelPk: id })}
                             generationConfig={generationConfig}
                             onChangeGenerationConfig={(cfg) => {
                                 userEditedConfigRef.current = true;
@@ -1208,10 +1266,8 @@ function AskWorkspaceContent({
                                         userDefaults.models?.[m.modelId],
                                 ),
                             )}
-                            toolsConfig={effectiveToolsConfig}
-                            onChangeToolsConfig={(cfg) =>
-                                void handleChangeToolsConfig(cfg)
-                            }
+                            toolsConfig={session.tools}
+                            onChangeToolsConfig={(cfg) => choice.changeTools(cfg, session.tools)}
                             capabilities={capabilities}
                             onSend={session.delivery.send}
                             onStop={() => {
@@ -1248,10 +1304,7 @@ function AskWorkspaceContent({
                             hideDrawerToggle={useLeadingToggle}
                             fullScreen={Boolean(fullScreen)}
                             onExpandSidebar={() => setSidebarCollapsed(false)}
-                            onNewConversation={() => {
-                                if (routeId) void navigate(routes.ask);
-                                else startNewConversation();
-                            }}
+                            onNewConversation={handleNewSidebarConversation}
                             onRenameConversation={(newTitle) =>
                                 conversation
                                     ? renameConversation(
@@ -1283,6 +1336,42 @@ function AskWorkspaceContent({
                 </AnswerActions>
             </div>
 
+            <Dialog open={managingModels} onOpenChange={(open) => {
+                setManagingModels(open);
+                if (!open) runtime.retry();
+            }}>
+                <DialogContent size="wide" scrollable className="ask-model-settings"
+                    finalFocus={() =>
+                        workspaceRef.current?.querySelector<HTMLTextAreaElement>(".image-studio-card textarea") ??
+                        workspaceRef.current?.querySelector<HTMLTextAreaElement>(".ask-composer__textarea")
+                    }>
+                    <DialogHeader className="flex items-center justify-between gap-2">
+                        <DialogTitle>管理模型</DialogTitle>
+                        <DialogClose>返回对话</DialogClose>
+                    </DialogHeader>
+                    {managingModels && <Suspense fallback={<p role="status">正在读取模型设置…</p>}>
+                        <ModelSettings host={host} />
+                    </Suspense>}
+                </DialogContent>
+            </Dialog>
+            <AlertDialog open={keepingTemporary} onOpenChange={setKeepingTemporary}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>将临时对话保存到历史？</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            将保留本对话的消息、附件和图片，图片会进入图库。临时的选模和工具开关不写入长期偏好。
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>取消</AlertDialogCancel>
+                        <AlertDialogAction data-ask-action="keep-temporary" data-agent-confirm="将临时消息、附件和图片长期保存到历史"
+                            onClick={() => {
+                                if (conversation && !conversation.conversation.historyEnabled)
+                                    void session.applyHistoryMode(conversation.conversation, true);
+                            }}>保存对话</AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
             <AlertDialog
                 open={!!temporaryTarget}
                 onOpenChange={(value) => {
@@ -1293,7 +1382,7 @@ function AskWorkspaceContent({
                     <AlertDialogHeader>
                         <AlertDialogTitle>转为临时对话？</AlertDialogTitle>
                         <AlertDialogDescription>
-                            将移出历史和空间，清除置顶、收藏、相关记忆与本机草稿。图库不再收录这些图片。关闭后将删除对话及未另存的附件和图片；已另存的成果不受影响。
+                            将移出历史和空间，清除置顶、收藏、相关记忆与本机草稿。图库不再收录这些图片。关闭、切换或到期后将删除对话及未另存的附件和图片；已另存的成果不受影响。
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

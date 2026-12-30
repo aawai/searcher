@@ -167,6 +167,7 @@ export function selectBatchToggleCandidates(
     enable: boolean,
 ): AiModelDto[] {
     return targetModels.filter((m) => {
+        if (enable && m.missing) return false;
         if (scope === "user") {
             const currentlyOn = m.enabled && m.visibleToUsers;
             return enable ? !currentlyOn : currentlyOn;

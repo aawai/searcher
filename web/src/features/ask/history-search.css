@@ -63,6 +63,7 @@
     width: 0.875rem;
 }
 @media (pointer: coarse) {
+    .ask-map-header-popover .ask-map-item,
     .ask-history-tools :is(select, button),
     .ask-history-filters :is(input, select, button) {
         min-height: 44px;

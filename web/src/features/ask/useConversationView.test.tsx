@@ -130,6 +130,20 @@ test.each([false, true])("旁支返回恢复早期阅读段和滚动位置，需
         } finally { fetcher.mockRestore(); }
     }));
 
+test("修订号更新但续写位置没变时不提示草稿换枝", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const { Reader, current } = reader({ conversation: base, messages: rows }, true);
+        const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response({
+            conversation: { ...base, branchRevision: 2 }, messages: rows,
+        }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().refresh());
+            expect(current().leaf).toBe("a");
+            expect(current().notice).toBe("");
+        } finally { fetcher.mockRestore(); }
+    }));
+
 test("加载公共祖先时对端更改活动叶，保护本地原分支草稿", () =>
     withMounted(async ({ render, actFlush, host }) => {
         const { Reader, current } = reader({ conversation: base, messages: unloaded("root") }, true);
@@ -143,6 +157,12 @@ test("加载公共祖先时对端更改活动叶，保护本地原分支草稿",
             expect(current().leaf).toBe("a");
             expect(current().notice).toContain("草稿");
             expect(host.textContent).toBe("end");
+            await actFlush(() => current().locate("end"));
+            expect(current().reviewing).toBe(false);
+            expect(current().notice).toBe("");
+            await actFlush(() => current().readLeaf("a"));
+            expect(current().reviewing).toBe(true);
+            expect(current().notice).toBe("");
         } finally { fetcher.mockRestore(); }
     }));
 
@@ -250,4 +270,19 @@ test.each(["已加载", "返回时补载", "续写失败"])("从回看返回当�
             expect(current().leaf).toBe("new-a");
             expect(current().reviewing).toBe(false);
         } finally { fetcher.mockRestore(); }
+    }));
+
+test("比较选定有后代的兄弟答案后立即沿选定回答续问，不等事件也不跳至后代", () =>
+    withMounted(async ({ render, actFlush, host }) => {
+        const { Reader, current } = reader({ conversation: base, messages: rows });
+        await render(<Reader />);
+        await actFlush(() => current().locate("end"));
+        expect(current().reviewing).toBe(true);
+        await actFlush(() => current().continueComparison({ ...base, activeLeafMessageId: "b", branchRevision: 2 }));
+        expect(host.textContent).toBe("b");
+        expect(current().leaf).toBe("b");
+        expect(current().branch.map((m) => m.id)).toEqual(["root", "b"]);
+        expect(current().reviewing).toBe(false);
+        await actFlush(() => current().continueComparison(base));
+        expect(current().leaf).toBe("b");
     }));

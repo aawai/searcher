@@ -181,6 +181,7 @@ test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without leaking
             });
             const chatRes = await reqJson(app, "POST", "/api/ai/chat/stream", {
                 message: "Hello from SSE test",
+                interaction: { modelPk: null, tools: { apps: false } },
             });
             assertEquals(chatRes.status, 200);
             assertEquals(
@@ -243,6 +244,7 @@ test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without leaking
             assertEquals(text.includes("sk-user-secret-99999"), false);
 
             const conv = await expectOk<{
+                conversation: { interaction?: unknown };
                 messages: Array<{
                     id: string;
                     status: string;
@@ -253,6 +255,18 @@ test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without leaking
                     `/api/ai/conversations/${meta.conversationId}`,
                 ),
             );
+            assertEquals(conv.conversation.interaction, { modelPk: null, tools: { apps: false } });
+            const path = `/api/ai/conversations/${meta.conversationId}`;
+            const patch = (interaction: unknown, expectedRevision?: number) =>
+                reqJson(app, "PATCH", path, { interaction, expectedRevision });
+            assertEquals((await patch({ tools: { credential: true } }, 0)).status, 400);
+            assertEquals((await patch({ modelPk: null })).status, 409);
+            const replacement = { tools: { webSearch: true } };
+            const saved = await expectOk<{ revision: number; branchRevision: number; interaction: unknown }>(
+                await patch(replacement, 0),
+            );
+            assertEquals([saved.revision, saved.branchRevision, saved.interaction], [1, 1, replacement]);
+            assertEquals((await patch({ modelPk: null }, 0)).status, 409);
             const asst = conv.messages.find((m) => m.id === meta.messageId);
             assertEquals(
                 [asst?.status, asst?.content],
@@ -2279,7 +2293,7 @@ test("兼容同名模型只采纳已确认的对话建议：预览、创建、�
         expect(off.chatSuggestion).toBeUndefined();
         expect(off.defaultReasoningEffort).toBeNull();
         const path = providerPath + "/" + provider.id;
-        const review = await expectOk<ProviderPreview>(await reqJson(app, "POST", path + "/preview", {}));
+        const review = await expectOk<ProviderPreview>(await reqJson(app, "POST", path + "/preview", { expectedUpdatedAt: provider.updatedAt }));
         expect(review.models[0].chatSuggestion).toBeUndefined();
         expect(review.models[1].changed).toBe(false);
         const apply = (selected: string[]) => reqJson(app, "POST", path + "/apply", { previewId: review.previewId, selected, changes: [accept(sol)] });
@@ -2365,6 +2379,14 @@ test("手动批量添加不访问目录，重复与撤权不落库，图片默�
             expect(provider).toMatchObject({ scope: "user", ownerUserId: ADMIN_USER.id, manualOnly: true });
             expect((await expectOk<AiProviderDto>(await add())).id).toBe(provider.id);
             expect((await add({ name: "Conflicting" })).status).toBe(409);
+            const original = await service.listModels(ADMIN_USER.id, provider.id);
+            vi.stubEnv("AI_ROLLOUT", "models=read");
+            for (const field of ["alias", "displayName"]) {
+                const response = await reqJson(app, "PATCH", "/api/ai/models/" + original[0].id, { [field]: "Changed", enabled: false });
+                expect(response.status).toBe(403);
+                expect(await service.listModels(ADMIN_USER.id, provider.id)).toEqual(original);
+            }
+            vi.stubEnv("AI_ROLLOUT", "models=write");
             await service.updateProvider(ADMIN_USER.id, provider.id, { name: "Local", apiKey: "replacement" }, true);
             await service.refreshProviderModels(ADMIN_USER.id, provider.id, true);
             expect((await service.providers.resolvePurposeModel(ADMIN_USER.id, "imageGeneration")).model.modelId).toBe("paint");
@@ -2450,7 +2472,9 @@ test("重新识别只应用选中的快照差异，跨账号和并发旧版本�
     await withRouteApp(TEST_USER, fetchFn, async ({ app, service }) => {
         const original = await service.createProvider(TEST_USER.id, previewConnection);
         const path = providerPath + "/" + original.id;
-        const preview = () => reqJson(app, "POST", path + "/preview", {}).then(expectOk<ProviderPreview>);
+        expect((await reqJson(app, "POST", path + "/preview", {})).status).toBe(400);
+        expect((await reqJson(app, "POST", path + "/preview", { expectedUpdatedAt: original.updatedAt - 1 })).status).toBe(409);
+        const preview = () => reqJson(app, "POST", path + "/preview", { expectedUpdatedAt: original.updatedAt }).then(expectOk<ProviderPreview>);
         const rows = () => service.listModels(TEST_USER.id, original.id);
         const initial = await rows();
         changed = true;
@@ -2462,6 +2486,7 @@ test("重新识别只应用选中的快照差异，跨账号和并发旧版本�
         await expect(service.providers.applyExisting(SECOND_USER.id, original.id, body)).rejects.toMatchObject({ statusCode: 404 });
         expect((await apply({ changes: [{ id: "second", chat: false }] })).status).toBe(400);
         expect((await apply({ editingDefault: "new" })).status).toBe(400);
+        expect((await apply({ generationDefault: "new", replaceDefaults: true, expectedImageDefaults: "stale" })).status).toBe(409);
         expect(await rows()).toEqual(initial);
         const results = await Promise.all([apply(), apply()]);
         expect(results.map(result => result.status)).toEqual([200, 200]);
@@ -2493,9 +2518,12 @@ test("免密仅限显式本机 Ollama，手动模型别名不覆盖原始调用 
         expect(stored.encryptedApiKey).toBe("");
         const path = providerPath + "/" + provider.id;
         expect((await reqJson(app, "PUT", path, { baseUrl: "https://example.test" })).status).toBe(400);
-        expect((await reqJson(app, "POST", path + "/manual", { manualModels: body.manualModels })).status).toBe(409);
-        expect((await reqJson(app, "POST", path + "/manual", { manualModels: [{ id: "b", alias: "工作", chat: true }] })).status).toBe(200);
+        expect((await reqJson(app, "POST", path + "/manual", { manualModels: body.manualModels })).status).toBe(400);
+        expect((await reqJson(app, "POST", path + "/manual", { expectedUpdatedAt: provider.updatedAt, manualModels: body.manualModels })).status).toBe(409);
+        expect((await reqJson(app, "POST", path + "/manual", { expectedUpdatedAt: provider.updatedAt, manualModels: [{ id: "b", alias: "工作", chat: true }] })).status).toBe(200);
         expect((await service.listModels(TEST_USER.id)).map(m => m.modelId)).toEqual(["tenant/a:1", "b"]);
+        const toggle = { expectedUpdatedAt: provider.updatedAt, ids: [model.id], enabled: false };
+        expect(await expectOk<AiModelDto[]>(await reqJson(app, "POST", path + "/toggle-models", toggle))).toMatchObject([{ id: model.id, enabled: false }]);
         expect(fetchFn).not.toHaveBeenCalled();
     });
 });

@@ -23,6 +23,7 @@ export interface CapabilityState {
 }
 export type CapabilityMatrix = Record<ModelPurpose, CapabilityState>;
 export interface PurposePolicy {
+    withdrawnDefault?: boolean;
     models: AiModelDto[];
     defaults: PurposeDefaults;
 }
@@ -65,8 +66,14 @@ export function preferredChatModel(
 type ChatCandidate = Pick<AiModelDto, "id" | "fields" | "deprecated"> & { isDefault?: boolean };
 
 /** Only called on usable chat models. Unclassified models remain manually selectable. */
-export function pickDefaultAiModel<T extends ChatCandidate>(models: readonly T[]): T | null {
-    return models.find((model) => model.isDefault) ?? models.find(({ deprecated, fields }) => {
+export function pickDefaultAiModel<T extends ChatCandidate>(
+    models: readonly T[],
+    withdrawnDefault = false,
+): T | null {
+    if (withdrawnDefault) return null;
+    const starred = models.find((model) => model.isDefault);
+    if (starred) return starred;
+    return models.find(({ deprecated, fields }) => {
         if (deprecated) return false;
         const chat = fields?.chat;
         // Older configurations predate per-field provenance.

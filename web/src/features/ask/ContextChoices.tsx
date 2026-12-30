@@ -209,15 +209,20 @@ export function CarryChoices({
     items,
     preview,
     background,
+    excerptBackground,
+    excerptMessageIds,
     onCarry,
 }: {
     items: ContextReference[];
     preview?: ContextPreview;
     background?: string;
+    excerptBackground?: string;
+    excerptMessageIds?: string[];
     onCarry: (value: ContextSelection, temporary: boolean) => void;
 }) {
     const [checked, setChecked] = useState<string[]>([]);
     const [include, setInclude] = useState(false);
+    const [includeExcerpt, setIncludeExcerpt] = useState(false);
     const choices = Array.from(
         new Map(items.map((item) => [JSON.stringify(item), item])),
     );
@@ -231,7 +236,7 @@ export function CarryChoices({
     const allowed =
         selected.length <= 40 &&
         (!preview || selected.every((r) => matchEntry(r, preview))) &&
-        (selected.length > 0 || (include && !!background?.trim()));
+        (selected.length > 0 || (include && !!background?.trim()) || (includeExcerpt && !!excerptBackground));
     function carry(temporary: boolean) {
         const references = selected.map((r) => {
             const entry = matchEntry(r, preview);
@@ -247,6 +252,8 @@ export function CarryChoices({
             {
                 references,
                 background: include ? background : undefined,
+                excerptBackground: includeExcerpt ? excerptBackground : undefined,
+                excerptMessageIds: includeExcerpt && excerptBackground ? excerptMessageIds : undefined,
                 mode: "normal",
             },
             temporary,
@@ -274,6 +281,12 @@ export function CarryChoices({
                     {staleSnapshot(r) && " · 无法跨对话携带旧快照，请重新选择当前文档"}
                 </label>
             ))}
+            {excerptBackground && (
+                <label>
+                    <Checkbox checked={includeExcerpt} onCheckedChange={(v) => setIncludeExcerpt(!!v)} />
+                    回答选段
+                </label>
+            )}
             {background?.trim() && (
                 <label>
                     <Checkbox
@@ -283,7 +296,7 @@ export function CarryChoices({
                     本次补充背景
                 </label>
             )}
-            {!items.length && !background?.trim() && (
+            {!items.length && !background?.trim() && !excerptBackground && (
                 <small>请先添加引用、资料或补充背景。</small>
             )}
             {selected.length > 40 && <small>最多携带 40 项</small>}

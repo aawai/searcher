@@ -1,13 +1,13 @@
 import { createDeferred } from "./deferred.ts";
 import type { AiCostConfirmation } from "@shared/ai/confirmation.ts";
 
-interface Pending {
-    details: AiCostConfirmation;
+export interface Pending {
+    details: Omit<AiCostConfirmation, "token">;
     decide: (approved: boolean) => void;
 }
 
 // One protected interaction at a time. Never queue an old send behind a new one.
-let pending: Pending | null = null;
+let pending: (Pending & { inline: boolean }) | null = null;
 let notify: (() => void) | undefined;
 
 export function subscribeAiConfirmation(listener: () => void) {
@@ -19,7 +19,7 @@ export function subscribeAiConfirmation(listener: () => void) {
 }
 
 export function currentAiConfirmation() {
-    return pending;
+    return pending?.inline ? null : pending;
 }
 
 export function cancelAiConfirmation() {
@@ -44,23 +44,34 @@ export async function askAiConfirmation(
     response: { status: boolean; data?: AiCostConfirmation },
     key: unknown,
     signal?: AbortSignal | null,
+    present?: (value: Pending | null) => void,
 ): Promise<string | null> {
     const details = response?.data;
-    if (!notify || response?.status !== false || !validDetails(details, key))
+    if ((!notify && !present) || response?.status !== false || !validDetails(details, key))
         throw new Error("无法核对本次调用，请刷新后重试。");
     if (pending) throw new Error("请先完成当前 AI 调用确认。");
     signal?.throwIfAborted();
     const { promise, resolve } = createDeferred<string | null>();
     const abort = () => decide(false);
+    // Match the server's maximum challenge lifetime; it checks the exact deadline.
+    const lifetime = 5 * 60_000;
+    const deadline = Date.now() + lifetime;
+    const timer = setTimeout(abort, lifetime);
     const decide = (approved: boolean) => {
         if (pending?.decide !== decide) return;
         signal?.removeEventListener("abort", abort);
+        clearTimeout(timer);
+        globalThis.window?.removeEventListener("offline", abort);
         pending = null;
-        notify?.();
-        resolve(approved ? details.token : null);
+        if (present) present(null);
+        else notify?.();
+        resolve(approved && Date.now() < deadline ? details.token : null);
     };
-    pending = { details, decide };
+    const { token: _token, ...summary } = details;
+    pending = { details: summary, decide, inline: !!present };
     signal?.addEventListener("abort", abort, { once: true });
-    notify();
+    globalThis.window?.addEventListener("offline", abort, { once: true });
+    if (present) present(pending);
+    else notify?.();
     return promise;
 }

@@ -97,14 +97,18 @@ export function SourceViewer({
         compare ? path + encodeURIComponent(compare) : null,
         epoch,
     );
-    const detail = source.data;
+    const matches = (value: SourceDetail | null | undefined, id: string) =>
+        value?.version.sourceId === sourceId && value.version.versionId === id;
+    const detail = matches(source.data, selected) ? source.data : undefined;
+    const comparison = matches(other.data, compare) ? other.data : undefined;
+    const anchor = selected === versionId ? chunkId : undefined;
     const version = detail?.version;
     const latest = detail?.history.find((v) => v.current && v.available);
     const target = useRef<HTMLElement>(null);
     useEffect(() => {
-        if (detail && chunkId)
+        if (detail && anchor)
             target.current?.scrollIntoView?.({ block: "center" });
-    }, [detail, chunkId]);
+    }, [detail, anchor]);
     async function remove(v: SourceVersion, token?: string) {
         const base = spaceUrl(v.spaceId) + "/sources";
         setError("");
@@ -154,12 +158,21 @@ export function SourceViewer({
                     </DialogDescription>
                 </DialogHeader>
                 <div className="ask-sources source-scroll">
+                    {source.data && !detail && <p role="alert">返回的资料或版本不匹配，无法展示原文。</p>}
                     {source.error && (
                         <Button onClick={source.refresh}>重试</Button>
                     )}
                     {error && <p role="alert">{error}</p>}
                     {detail && version && (
                         <>
+                            {chunkId && selected !== versionId && (
+                                <p>当前查看的不是引用版本。{" "}
+                                    <Button variant="ghost" onClick={() => {
+                                        setSelected(versionId);
+                                        setCompare("");
+                                    }}>返回引用片段</Button>
+                                </p>
+                            )}
                             {!version.current && (
                                 <p>
                                     资料已有新版本。
@@ -280,26 +293,27 @@ export function SourceViewer({
                             {other.error && (
                                 <p role="alert">无法读取对比版本</p>
                             )}
-                            {other.data && (
+                            {other.data && !comparison && <p role="alert">对比版本不匹配。</p>}
+                            {comparison && (
                                 <Comparison
                                     before={detail}
-                                    after={other.data}
+                                    after={comparison}
                                 />
                             )}
                             {chunkId &&
                                 selected === versionId &&
                                 !detail.chunks.some(
-                                    (c) => c.chunkId === chunkId,
+                                    (c) => c.chunkId === anchor,
                                 ) && <p role="alert">引用片段不可用</p>}
                             {detail.chunks.map((c) => (
                                 <section
                                     key={c.chunkId}
                                     ref={
-                                        c.chunkId === chunkId
+                                        c.chunkId === anchor
                                             ? target
                                             : undefined
                                     }
-                                    data-highlight={c.chunkId === chunkId}
+                                    data-highlight={c.chunkId === anchor}
                                 >
                                     <small>{c.location}</small>
                                     <pre>{c.text}</pre>

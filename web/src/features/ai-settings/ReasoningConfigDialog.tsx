@@ -211,12 +211,13 @@ function ModelEditor({
         >
             <DialogContent
                 aria-label="模型能力设置"
-                className="max-h-[85dvh] overflow-y-auto"
+                className="ai-provider-dialog max-h-[85dvh] overflow-y-auto"
             >
                 <DialogHeader>
                     <DialogTitle>模型能力设置</DialogTitle>
                     <DialogDescription>
                         <span className="break-all">
+                            {model.providerName && `${model.providerName} · `}
                             {model.displayName !== model.modelId && `${model.displayName} · `}
                             {model.modelId} · {protocols[protocol]}
                         </span>
@@ -267,7 +268,7 @@ function ModelEditor({
                             {writable && "请按实际支持的用途勾选；纯图片模型可取消「对话」。"}
                         </p>
                     )}
-                    <div className="grid grid-cols-2 gap-x-3">
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-x-3">
                         {(
                             [
                                 ["supportsText", "对话"],
@@ -528,6 +529,8 @@ function ModelEditor({
                                     ))}</SelectContent>
                                 </Select>
                             </FormField>
+                            {model.fields && <CatalogEvidence fields={Object.fromEntries(Object.entries(model.fields)
+                                .filter(([key, item]) => item.source === "manual" && (reset === "all" || key === reset)))} />}
                             <p>清除所选手动覆盖，使用最近识别结果。能力变化可能使相关验证过期、默认模型不可用，不会自动改投。</p>
                             {!!affected.length && <p>请核对：{affected.join("、")}</p>}
                             {dirty && <p>继续将丢弃未保存的更改。</p>}

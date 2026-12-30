@@ -1,4 +1,6 @@
 import { expect, test, vi } from "vitest";
+import { useState } from "react";
+import { MemoryPanel } from "./MemoryPanel.tsx";
 import {
     flushMicrotasks,
     okEnvelopeResponse,
@@ -77,6 +79,45 @@ test.each([["行程", "行程"], ["École", "école"]])("memory replacement %s i
     );
 });
 
+test("仅本次背景与三种持久范围分开，切换范围须重新核对", async () => {
+    const writes: unknown[] = [];
+    await withMockFetch(async (input, init) => {
+        if (typeof init?.body === "string")
+            writes.push({ path: requestPath(input), ...JSON.parse(init.body) });
+        return okEnvelopeResponse([]);
+    }, () => withMounted(async (ctx) => {
+        function Harness() {
+            const [background, update] = useState("");
+            return <MemoryPanel spaceId="s" conversationId="c" epoch={1}
+                background={background} onBackgroundChange={update} />;
+        }
+        await ctx.render(<Harness />);
+        const choose = (name: string) => ctx.actFlush(() =>
+            [...ctx.host.querySelectorAll("button")].find((b) => b.textContent === name)!.click(),
+        );
+        const content = () => ctx.mustQuery<HTMLTextAreaElement>("textarea");
+        await ctx.actFlush(() => setInputValue(content(), "一次性资料", ctx.env.win));
+        expect(ctx.host.querySelector("form")).toBeNull();
+        await choose("本对话");
+        expect(content().value).toBe("");
+        await ctx.actFlush(() => {
+            setInputValue(content(), "周五出发", ctx.env.win);
+            setInputValue(ctx.mustQuery<HTMLInputElement>("input"), "日期", ctx.env.win);
+        });
+        await choose("记住这条");
+        await choose("所有对话");
+        expect(ctx.host.querySelector('[data-ask-action="confirm-memory"]')).toBeNull();
+        await choose("本空间");
+        await choose("记住这条");
+        expect(writes).toEqual([]);
+        await choose("确认保存");
+        expect(writes).toEqual([{
+            path: "/api/ai/spaces/s/memories", scope: "space", conversationId: null,
+            topic: "日期", content: "周五出发", expiresAt: null,
+        }]);
+        expect(content().value).toBe("一次性资料");
+    }));
+});
 test("失效记忆仅按主题核对，确认后绑定原修订号并锁定提交中的表单", () => {
     const pending = Promise.withResolvers<Response>();
     const writes: unknown[] = [];

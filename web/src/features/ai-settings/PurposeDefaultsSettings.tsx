@@ -2,6 +2,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { useAiPolicy, useAiScope } from "../ask/ai-access.tsx";
 import { useEffect, useState } from "react";
 import {
+    pickDefaultAiModel,
     purposes,
     requiresChat,
     type ModelPurpose,
@@ -63,10 +64,11 @@ export function ModelAccessNotice({ space = false }: { space?: boolean }) {
     return <StatusBanner>{reasons[reason ?? "deployment"]}</StatusBanner>;
 }
 
+type ReviewedPolicy = PurposePolicy & { imageDefaults?: string };
 interface PurposeSettingsProps {
     spaceId?: string;
     revision?: number;
-    onDefaults?: (value?: PurposePolicy["defaults"]) => void;
+    onDefaults?: (value?: PurposePolicy["defaults"] & { imageDefaults?: string }) => void;
 }
 export function PurposeDefaultsSettings(props: PurposeSettingsProps) {
     const scope = useAiScope();
@@ -84,14 +86,14 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
         setPolicy(undefined);
         onDefaults?.();
         setError("");
-        void api<PurposePolicy>(
+        void api<ReviewedPolicy>(
             "/api/ai/model-defaults" +
                 (spaceId ? "?spaceId=" + encodeURIComponent(spaceId) : ""),
         ).then(
             (data) => {
                 if (active) {
                     setPolicy(data);
-                    onDefaults?.(data.defaults);
+                    onDefaults?.({ ...data.defaults, imageDefaults: data.imageDefaults });
                 }
             },
             (err) => {
@@ -108,7 +110,7 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
         setError("");
         try {
             if (!(await authorize("write", spaceId ? "spaces" : undefined))) return;
-            const result = await api<PurposePolicy>(
+            const result = await api<ReviewedPolicy>(
                 "/api/ai/model-defaults",
                 json("PATCH", {
                     purpose,
@@ -117,7 +119,7 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
                 }),
             );
             setPolicy(result);
-            onDefaults?.(result.defaults);
+            onDefaults?.({ ...result.defaults, imageDefaults: result.imageDefaults });
             notifyAiModelsChanged();
         } catch (err) {
             setError(errorMessage(err));
@@ -125,13 +127,16 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
             setSaving(false);
         }
     }
+    const fallback = !spaceId && policy && policy.defaults.chat === undefined
+        ? pickDefaultAiModel(policy.models.filter((model) => model.capabilityStates?.chat.effective), policy.withdrawnDefault)
+        : null;
     return (
         <SettingsGroup
             title={spaceId ? "空间默认模型" : "按用途选择模型"}
             footer={
                 spaceId
-                    ? "本次选择优先。空间偏好不会开启工具或联网。"
-                    : "未设置的普通对话沿用原默认模型。专项用途未设置时需手动选择。"
+                    ? "手动指定优先。自动选择先看空间专项、个人专项，再看空间对话、个人对话。设置偏好不会开启工具或联网。"
+                    : "自动对话先看空间专项、个人专项，再看空间对话、个人对话，最后从合格模型中优先选星标。星标仅表示本服务商默认对话。已失效的选择需重选。"
             }
         >
             <ModelAccessNotice space={!!spaceId} />
@@ -148,7 +153,7 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
                         return (
                             <SettingsRow key={purpose} title={purposeNames[purpose]}>
                                 {current !== undefined ? selected && available(selected)
-                                    ? selected.displayName : "已失效" : fallback}
+                                    ? [selected.displayName, selected.providerName].filter(Boolean).join(" · ") : "已失效" : fallback}
                             </SettingsRow>
                         );
                     }
@@ -161,12 +166,14 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
                                 " · " +
                                 (m.providerName ?? m.modelId),
                         }));
+                    const empty = !options.length;
                     const stale =
                         current !== undefined &&
                         !options.some((o) => o.value === current);
                     options.unshift({
                         value: "inherit",
-                        label: spaceId ? "沿用个人设置" : "未设置",
+                        label: spaceId ? "沿用个人设置" : purpose === "chat" && fallback
+                            ? "自动：" + [fallback.displayName, fallback.providerName].filter(Boolean).join(" · ") : "未设置",
                     });
                     if (stale)
                         options.unshift({
@@ -177,11 +184,14 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
                         <SettingsRow
                             key={purpose}
                             title={purposeNames[purpose]}
+                            description={empty && purpose === "imageEditing"
+                                ? "没有可用的编辑模型。请在服务商的模型能力设置中核对「编辑图片」、图片协议和验证结果。仅支持生成的模型不能编辑。"
+                                : undefined}
                         >
                             <Select
                                 items={options}
                                 value={stale ? "stale" : (current ?? "inherit")}
-                                disabled={saving}
+                                disabled={saving || (empty && !stale)}
                                 onValueChange={(value) => {
                                     if (value && value !== "stale")
                                         void save(purpose, value);
