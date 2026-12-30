@@ -3,6 +3,7 @@ import { setImmediate } from "node:timers/promises";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { projectMessage, projectTitle } from "@shared/ai/projection.ts";
 import type {
+    HistoryFacets,
     HistoryHit,
     HistoryPage,
     HistoryQuery,
@@ -97,6 +98,46 @@ function readCursor(owner: string, query: HistoryQuery) {
     };
 }
 
+const parts = "json_each(CASE WHEN json_valid(m.parts_json) THEN m.parts_json ELSE '[]' END)";
+const references = "json_each(CASE WHEN json_valid(m.context_json) THEN m.context_json ELSE '{}' END,'$.references')";
+const readableDocument = "d.user_id=:owner AND d.deleted_at IS NULL AND d.is_locked=0";
+
+export function historyFacets(store: DatabaseStore, owner: string, spaceId?: string) {
+    return store.nativeTransaction((db): HistoryFacets => {
+        const messages = (join = "") => `FROM ai_conversations c JOIN ai_messages m ON m.conversation_id=c.id ${join}
+            WHERE c.user_id=:owner AND c.history_enabled=1 AND c.deleted_at IS NULL
+            AND m.role IN ('user','assistant')
+            AND (:space IS NULL OR c.space_id IN (SELECT id FROM ai_spaces WHERE id=:space AND user_id=:owner AND deleted_at IS NULL))`;
+        const args = { owner, space: spaceId ?? null };
+        // Messages store the upstream name, not the current catalog primary key.
+        const models = db.prepare(`WITH used AS (
+            SELECT DISTINCT m.provider_id,m.model_id,o.provider_id origin_id,o.label origin_label
+            ${messages("LEFT JOIN ai_history_origins o ON o.message_id=m.id AND m.provider_id IS NULL")} AND m.model_id<>''
+        ) SELECT u.model_id modelId,coalesce(u.provider_id,u.origin_id) providerId,
+            coalesce(u.origin_label, coalesce(nullif(a.display_name,''),u.model_id) || ' · ' ||
+                coalesce(p.name,'历史来源未知')) label
+            FROM used u LEFT JOIN ai_providers p ON p.id=u.provider_id
+                AND (p.scope='system' OR p.owner_user_id=:owner)
+            LEFT JOIN ai_models a ON a.provider_id=p.id AND a.model_id=u.model_id
+            WHERE p.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM ai_providers WHERE id=u.provider_id)
+            ORDER BY label,modelId,providerId`).all(args) as unknown as HistoryFacets["models"];
+        const documents = db.prepare(`WITH history AS (
+            SELECT m.context_json,m.parts_json ${messages()}
+            AND (m.context_json IS NOT NULL OR m.parts_json IS NOT NULL)
+        ), used AS (
+            SELECT r.value->>'id' id FROM history m, ${references} r WHERE r.value->>'type'='document'
+            UNION
+            SELECT r.value->>'documentId' FROM history m, ${parts} p, json_each(p.value,'$.sources') r
+            WHERE p.value->>'type'='sources' AND r.value->>'type'='document'
+        ) SELECT d.id,coalesce(nullif(d.display_title,''),nullif(d.title,''),'无标题') ||
+            ' · ' || coalesce(n.name,'未分组') label
+            FROM used JOIN documents d ON d.id=used.id
+            LEFT JOIN document_notebooks n ON n.id=d.notebook_id AND n.user_id=d.user_id
+            WHERE ${readableDocument} ORDER BY label,d.updated_at DESC,d.id`).all(args) as unknown as HistoryFacets["documents"];
+        return { models, documents };
+    });
+}
+
 function page(db: DatabaseSync, owner: string, q: HistoryQuery): HistoryPage {
     const { snapshot, time, last, fingerprint } = readCursor(owner, q);
     const ceiling =
@@ -144,6 +185,12 @@ function page(db: DatabaseSync, owner: string, q: HistoryQuery): HistoryPage {
     if (q.modelId) {
         where.push("m.model_id=:model");
         args.model = q.modelId;
+        if (q.providerId !== undefined) {
+            where.push(`coalesce(m.provider_id,(SELECT o.provider_id FROM ai_history_origins o
+                WHERE o.message_id=m.id)) IS :provider AND (m.provider_id IS NULL OR EXISTS (
+                SELECT 1 FROM ai_providers p WHERE p.id=m.provider_id AND (p.scope='system' OR p.owner_user_id=:owner)))`);
+            args.provider = q.providerId;
+        }
     }
     const date = "coalesce(m.created_at,c.created_at)";
     if (q.from !== undefined) {
@@ -154,17 +201,19 @@ function page(db: DatabaseSync, owner: string, q: HistoryQuery): HistoryPage {
         where.push(`${date}<:until`);
         args.until = q.to;
     }
-    const parts =
-        "json_each(CASE WHEN json_valid(m.parts_json) THEN m.parts_json ELSE '[]' END)";
+
     if (q.hasAttachment !== undefined)
         where.push(
             `m.id IS NOT NULL AND ${q.hasAttachment ? "" : "NOT"} EXISTS(SELECT 1 FROM ${parts} p WHERE p.value->>'type'='attachment')`,
         );
     if (q.hasDocument !== undefined || q.documentId) {
         const match = q.documentId ? " AND d.value->>'id'=:document" : "";
-        if (q.documentId) args.document = q.documentId;
+        if (q.documentId) {
+            args.document = q.documentId;
+            where.push(`EXISTS(SELECT 1 FROM documents d WHERE d.id=:document AND ${readableDocument})`);
+        }
         where.push(
-            `m.id IS NOT NULL AND ${q.hasDocument === false ? "NOT" : ""} (EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(m.context_json) THEN m.context_json ELSE '{}' END,'$.references') d WHERE d.value->>'type'='document'${match}) OR EXISTS(SELECT 1 FROM ${parts} p, json_each(p.value,'$.sources') d WHERE p.value->>'type'='sources' AND d.value->>'type'='document'${q.documentId ? " AND d.value->>'documentId'=:document" : ""}))`,
+            `m.id IS NOT NULL AND ${q.hasDocument === false ? "NOT" : ""} (EXISTS(SELECT 1 FROM ${references} d WHERE d.value->>'type'='document'${match}) OR EXISTS(SELECT 1 FROM ${parts} p, json_each(p.value,'$.sources') d WHERE p.value->>'type'='sources' AND d.value->>'type'='document'${q.documentId ? " AND d.value->>'documentId'=:document" : ""}))`,
         );
     }
     // Stream trigram matches into rowid lookups instead of building an IN

@@ -41,6 +41,7 @@ interface ConversationWorkspaceProps extends SearcherComposerProps {
     handoffConversationId?: string | null;
     allMessages: AiMessageDto[];
     view?: ConversationView;
+    opening?: React.ReactNode;
     navigation?: React.ReactNode;
     imageOnlyActions?: React.ReactNode;
     isStreaming: boolean;
@@ -78,6 +79,7 @@ export function ConversationWorkspace({
     handoffConversationId = conversation?.id ?? null,
     allMessages,
     view,
+    opening,
     navigation,
     isStreaming,
     modelsLoaded = true,
@@ -114,6 +116,7 @@ export function ConversationWorkspace({
     const [searchFocusKey, setSearchFocusKey] = useState(0);
     const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
     const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+    const highlighted = useRef<HTMLElement | null>(null);
 
     const viewRef = useCommittedRef(view);
     const activeLeafMessageId = view
@@ -131,6 +134,8 @@ export function ConversationWorkspace({
             globalThis.clearTimeout(timer);
         }
         scrollTimersRef.current = [];
+        highlighted.current?.classList.remove("is-search-target");
+        highlighted.current = null;
     }, []);
     useEffect(() => clearScrollTimers, [clearScrollTimers]);
 
@@ -187,12 +192,12 @@ export function ConversationWorkspace({
                         behavior: reducedMotion ? "auto" : "smooth",
                         block: options.block,
                     });
-                    el.classList.remove("is-search-target");
-                    void el.offsetWidth;
+                    highlighted.current = el;
                     el.classList.add("is-search-target");
                     scrollTimersRef.current.push(
                         globalThis.setTimeout(() => {
                             el.classList.remove("is-search-target");
+                            highlighted.current = null;
                         }, 1800),
                     );
                     return;
@@ -303,7 +308,11 @@ export function ConversationWorkspace({
                     onOpenDrawer={onOpenDrawer}
                     onRename={onRenameConversation}
                     onDelete={onDeleteConversation}
-                    onToggleHistory={onToggleHistory}
+                    onToggleHistory={!conversation && composerProps.session?.choice.saving ? undefined : onToggleHistory}
+                    onMove={conversation && composerProps.session?.can("spaces", "write") && !isStreaming
+                        ? () => composerProps.session?.move(conversation) : undefined}
+                    onOpenSpace={composerProps.session?.space
+                        ? () => composerProps.session?.setHome(composerProps.session.space!.id) : undefined}
                     onSaveSystemInstruction={onSaveSystemInstruction}
                     onOpenSearch={openSearch}
                     searchOpen={searchOpen}
@@ -331,34 +340,38 @@ export function ConversationWorkspace({
                     }
                 />
 
-                {navigation}
-                <SearcherThread
-                    viewport={view?.viewport}
-                    onJumpToLatest={view && latest ? () => view.locate(latest, "end") : undefined}
-                    {...composerProps}
-                    draftKey={draftKey}
-                    conversationId={conversation?.id ?? null}
-                    handoffConversationId={handoffConversationId}
-                    mapTurns={mapTurns}
-                    activeTurnId={activeTurnId}
-                    onActiveTurnChange={setActiveTurnId}
-                    onSelectTurn={handleSelectMapTurn}
-                    isStreaming={isStreaming}
-                    isAwaitingMeta={
-                        isStreaming &&
-                        latestAssistantMessage?.status !== "streaming"
-                    }
-                    streamingTextLength={
-                        isStreaming &&
-                        latestAssistantMessage?.status === "streaming"
-                            ? latestAssistantMessage.content.length
-                            : 0
-                    }
-                    terminalMessageStatus={
-                        latestAssistantMessage?.status ?? null
-                    }
-                    modelsLoaded={modelsLoaded}
-                />
+                {opening ?? (
+                    <>
+                        {navigation}
+                        <SearcherThread
+                            viewport={view?.viewport}
+                            onJumpToLatest={view && latest ? () => view.locate(latest, "end") : undefined}
+                            {...composerProps}
+                            draftKey={draftKey}
+                            conversationId={conversation?.id ?? null}
+                            handoffConversationId={handoffConversationId}
+                            mapTurns={mapTurns}
+                            activeTurnId={activeTurnId}
+                            onActiveTurnChange={setActiveTurnId}
+                            onSelectTurn={handleSelectMapTurn}
+                            isStreaming={isStreaming}
+                            isAwaitingMeta={
+                                isStreaming &&
+                                latestAssistantMessage?.status !== "streaming"
+                            }
+                            streamingTextLength={
+                                isStreaming &&
+                                latestAssistantMessage?.status === "streaming"
+                                    ? latestAssistantMessage.content.length
+                                    : 0
+                            }
+                            terminalMessageStatus={
+                                latestAssistantMessage?.status ?? null
+                            }
+                            modelsLoaded={modelsLoaded}
+                        />
+                    </>
+                )}
             </section>
         </SearcherAssistantRuntimeProvider>
     );

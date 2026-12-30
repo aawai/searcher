@@ -103,12 +103,12 @@ export function useAskDraft(scope: Scope) {
         pending.current = null;
         current.current = value;
         setSelection(value);
-        setChecking(Boolean(value.references?.length || value.sources?.length));
+        setChecking(Boolean(value.references?.length || value.sources?.length || value.excerptMessageIds?.length));
         setReferenceError("");
     }, []);
     const draft = useConversationDraft({
         ...scope,
-        hasLocalBackground: () => !!current.current.background?.trim(),
+        hasLocalBackground: () => !!current.current.background?.trim() || !!current.current.excerptBackground,
         branchId:
             !conversationId && spaceId ? "space:" + spaceId : scope.branchId,
         validateReference: (ref) =>
@@ -129,17 +129,18 @@ export function useAskDraft(scope: Scope) {
             const missing =
                 missingBackground.current &&
                 !dismissBackground &&
-                !value.background?.trim();
+                !value.background?.trim() && !value.excerptBackground;
             missingBackground.current = missing;
             setReferences(value);
             change(inputRef.current, identifiers(value), undefined, {
                 mode: value.mode,
                 reading: value.reading,
                 omittedIds: value.omittedIds,
+                excerptMessageIds: value.excerptMessageIds,
                 excludeMemoryIds: value.excludeMemoryIds,
                 skipSummary: value.skipSummary,
                 excludeHistoricalImages: value.excludeHistoricalImages,
-                hadBackground: missing || !!value.background?.trim(),
+                hadBackground: missing || !!value.background?.trim() || !!value.excerptBackground,
             });
         },
         [change, inputRef, setReferences],
@@ -148,7 +149,7 @@ export function useAskDraft(scope: Scope) {
     useEffect(() => {
         if (
             !accountId ||
-            (!selection.references?.length && !selection.sources?.length)
+            (!selection.references?.length && !selection.sources?.length && !selection.excerptMessageIds?.length)
         )
             return;
         const documents = selection.references?.filter((r) => r.type === "document");
@@ -185,6 +186,8 @@ export function useAskDraft(scope: Scope) {
                 context: {
                     references: selection.references,
                     sources: selection.sources,
+                    excerptMessageIds: selection.excerptMessageIds,
+                    omittedIds: selection.omittedIds,
                     excludeMemoryIds: selection.excludeMemoryIds,
                 },
             }),

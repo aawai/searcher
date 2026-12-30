@@ -160,6 +160,34 @@ test("an attachment still being decoded cannot complete in another draft", async
     });
 });
 
+test("a picker batch cannot follow the shared runtime into a replacement composer", () =>
+    withMounted(async (ctx) => {
+        const pending = makePngFile("pending.png");
+        let finishRead!: () => void;
+        const reader = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader, file) {
+            const complete = () => {
+                Object.defineProperty(this, "result", { value: "data:image/png;base64,iVBORw0KGgo=" });
+                this.onload?.(new ProgressEvent("load") as ProgressEvent<FileReader>);
+            };
+            if (file === pending) finishRead = complete;
+            else complete();
+        });
+        try {
+            await ctx.render(renderComposer({ draftKey: 1 }));
+            const input = ctx.mustQuery<HTMLInputElement>('input[type="file"]');
+            Object.defineProperty(input, "files", { value: [pending, makePngFile("private.png")], configurable: true });
+            await ctx.actFlush(() => { input.dispatchEvent(new window.Event("change", { bubbles: true })); });
+            let add!: (file: File) => Promise<void>;
+            await ctx.render(renderComposer({ draftKey: 2, onReady: c => { add = c.addAttachment; } }));
+            await ctx.actFlush(() => finishRead());
+            await ctx.actFlush(() => add(makePngFile("next.png")));
+            expect(Array.from(ctx.host.querySelectorAll(".ask-composer__attachment-name"), node => node.textContent))
+                .toEqual(["next.png"]);
+        } finally {
+            reader.mockRestore();
+        }
+    }));
+
 test("application search follows server availability even for a tool-capable model", async () => {
     await withMounted(async (ctx) => {
         await ctx.render(renderComposer({ appsAvailable: false }));

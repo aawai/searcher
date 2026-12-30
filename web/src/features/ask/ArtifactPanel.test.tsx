@@ -10,7 +10,7 @@ import {
 } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
 import { ConfirmedAccountProvider } from "../../app/confirmed-account.tsx";
-import { ArtifactPanel, DocumentArtifacts } from "./ArtifactPanel.tsx";
+import { ArtifactList, ArtifactPanel, DocumentArtifacts } from "./ArtifactPanel.tsx";
 import ArtifactPreview from "./ArtifactPreview.tsx";
 import { buildNoteMarkdown } from "./save-to-note.ts";
 
@@ -153,6 +153,37 @@ test("成果：返回对话后保留选区草稿；拒绝后不写入任何文�
                 expect(calls).toEqual([]);
             }),
     );
+});
+
+test("从回答标记关联文档为决策只提交当前版本，不另存正文", async () => {
+    const writes: unknown[] = [];
+    await withMockFetch(async (url, init) => {
+        if (init?.method === "POST") {
+            writes.push({ url, data: JSON.parse(String(init.body)) });
+            return okEnvelopeResponse({});
+        }
+        return okEnvelopeResponse([{
+            id: "link", kind: "answer", documentId: "report", title: "报告",
+            version: 2, currentVersion: 7, messageId: "reply", conversationId: "thread",
+        }]);
+    }, () => withMounted(async (ctx) => {
+        await ctx.render(
+            <EscapeLayerProvider>
+                <ArtifactList messageId="reply" />
+            </EscapeLayerProvider>,
+        );
+        const click = (label: string) => ctx.actFlush(() =>
+            Array.from(ctx.document.querySelectorAll("button"))
+                .find((button) => button.textContent === label)!.click(),
+        );
+        await click("管理成果与决策");
+        expect(writes).toEqual([]);
+        await click("标记为决策");
+        expect(writes).toEqual([{
+            url: expect.stringContaining("/api/ai/artifacts/mark"),
+            data: { kind: "decision", documentId: "report", expectedVersion: 7, spaceId: null },
+        }]);
+    }));
 });
 
 test("文档跳回原回答以消息 ID 定位，不把标题或正文写入 URL", () =>

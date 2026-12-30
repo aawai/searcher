@@ -121,6 +121,7 @@ export const aiConversations = sqliteTable(
         favoriteAt: integer("favorite_at"),
         closedAt: integer("closed_at"),
         systemInstruction: text("system_instruction"),
+        interactionJson: text("interaction_json"),
         deletedAt: integer("deleted_at"),
         createdAt: integer("created_at").notNull(),
         updatedAt: integer("updated_at").notNull(),
@@ -221,6 +222,14 @@ export const aiMessages = sqliteTable(
         ),
     ],
 );
+
+// Kept outside message DTOs. Populated before provider deletion clears the FK.
+export const aiHistoryOrigins = sqliteTable("ai_history_origins", {
+    messageId: text("message_id").primaryKey()
+        .references(() => aiMessages.id, { onDelete: "cascade" }),
+    providerId: text("provider_id").notNull(),
+    label: text("label").notNull(),
+});
 
 export const aiBlobs = sqliteTable(
     "ai_blobs",

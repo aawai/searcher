@@ -66,6 +66,16 @@
 .research-panel details[open] {
     padding-bottom: var(--space-2);
 }
+.research-panel .research-usage {
+    border-block: 1px solid var(--border-subtle);
+    padding-block: var(--space-2);
+    font-variant-numeric: tabular-nums;
+}
+.research-panel .research-stack button:not([role="checkbox"]) {
+    white-space: normal;
+    max-width: 100%;
+    height: auto;
+}
 .research-fields {
     display: grid;
     gap: var(--space-3);

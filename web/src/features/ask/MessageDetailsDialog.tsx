@@ -33,13 +33,15 @@ export function MessageDetailsDialog({
 }: MessageDetailsDialogProps) {
     if (!message) return null;
 
-    const hasUsage = message.inputTokens !== null ||
-        message.outputTokens !== null;
-    const metrics: readonly [string, number][] = [
-        ["输入", message.inputTokens ?? 0],
-        ["输出", message.outputTokens ?? 0],
-        ["总计", (message.inputTokens ?? 0) + (message.outputTokens ?? 0)],
+    const { inputTokens, outputTokens } = message;
+    const metrics: [string, number | null][] = [
+        ["输入", inputTokens],
+        ["输出", outputTokens],
     ];
+    if (inputTokens !== null && outputTokens !== null)
+        metrics.push(["总计", inputTokens + outputTokens]);
+    else if (inputTokens !== null || outputTokens !== null)
+        metrics.push(["已报告小计", inputTokens ?? outputTokens]);
     const timing = extractMessageMetrics(message.parts);
     const tokensPerSec = computeTokensPerSecond(message.outputTokens, timing);
     const timingMetrics: readonly [string, string][] = timing
@@ -128,28 +130,26 @@ export function MessageDetailsDialog({
                 </div>
             )}
 
-            {hasUsage && (
-                <div className="ask-message-details__usage mt-3">
-                    <div className="ask-message-details__usage-title mb-1.5 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
-                        Token
-                    </div>
-                    <dl className="ask-message-details__metrics m-0 grid gap-2">
-                        {metrics.map(([label, value]) => (
-                            <div
-                                key={label}
-                                className="ask-message-details__metric flex flex-col gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--surface)] p-2.5"
-                            >
-                                <dt className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
-                                    {label}
-                                </dt>
-                                <dd className="m-0 text-[length:var(--font-title-size)] leading-[var(--font-title-line-height)] font-semibold tabular-nums">
-                                    {value}
-                                </dd>
-                            </div>
-                        ))}
-                    </dl>
+            <div className="ask-message-details__usage mt-3">
+                <div className="ask-message-details__usage-title mb-1.5 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">
+                    Token
                 </div>
-            )}
+                <dl className="ask-message-details__metrics m-0 grid gap-2" data-columns={metrics.length}>
+                    {metrics.map(([label, value]) => (
+                        <div
+                            key={label}
+                            className="ask-message-details__metric flex flex-col gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--surface)] p-2.5"
+                        >
+                            <dt className="text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">
+                                {label}
+                            </dt>
+                            <dd className="m-0 text-[length:var(--font-title-size)] leading-[var(--font-title-line-height)] font-semibold tabular-nums">
+                                {value ?? "未报告"}
+                            </dd>
+                        </div>
+                    ))}
+                </dl>
+            </div>
         </WindowPopover>
     );
 }

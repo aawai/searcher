@@ -5,6 +5,7 @@ import { createRandomId } from "../src/lib/random-id.ts";
 import { AiSpaceService } from "../../src/features/ai/space-service.ts";
 import { aiModels, aiProviders } from "../../src/db/ai-schema.ts";
 import { join } from "node:path";
+import { startHttpServer } from "../../src/internal/fs/runtime.ts";
 import type { Page } from "playwright";
 import { expect, test } from "vitest";
 import { encryptApiKey } from "../../src/features/ai/crypto.ts";
@@ -18,6 +19,7 @@ import {
     FIXTURE_MARKDOWN_CONTENT,
     openE2eHarness,
     seedAiSessionUser,
+    seedSessionUser,
     type E2eHarness,
 } from "./helpers/production-app.ts";
 import { runE2eStep } from "./helpers/step.ts";
@@ -28,7 +30,7 @@ const action = (page: Page, name: string) =>
     page.locator('[data-ask-action="' + name + '"]');
 const input = (page: Page) => page.locator(".ask-composer__textarea");
 const dialog = (page: Page) => page.getByRole("dialog");
-const viewport = { width: 1400, height: 944 };
+const viewport = { width: 1440, height: 900 };
 const reply = "receipt-728";
 const fixture = {
     modelId: "mock-model-standard",
@@ -204,6 +206,7 @@ test("空间导入、按版本预览、明确重核对与旁支返回，不改�
                 side: expect.any(String),
             });
             await page.reload();
+            await input(page).waitFor();
             await expect
                 .poll(() => input(page).inputValue())
                 .toBe("unsent on main");
@@ -251,19 +254,18 @@ test("跨端 A→B→A：离线重连保留草稿，已提交的排队续问停�
         await runE2eStep(
             "dispatch one background turn and queue its successor",
             async () => {
-                await action(page, "advanced").click();
+                await action(page, "send-mode").click();
                 await action(page, "background").click();
                 await send(page, "held-question");
                 await action(page, "approve-cost").click();
-                await action(page, "queue").waitFor();
+                await page.locator('[data-ask-action="send"][data-send-mode="queue"]').waitFor();
                 await expect
                     .poll(() => fake.chatBodies.filter((b) => b.stream).length)
                     .toBe(1);
-                await action(page, "queue").click();
                 await send(page, "queued-question");
                 await expect.poll(taskStates).toEqual(["running", "queued"]);
                 await page.reload();
-                await action(page, "queue").waitFor();
+                await page.locator('[data-ask-action="send"][data-send-mode="queue"]').waitFor();
                 await input(page).fill("draft before offline");
                 await page.context().setOffline(true);
                 await page.waitForFunction(() => !navigator.onLine);
@@ -293,7 +295,7 @@ test("跨端 A→B→A：离线重连保留草稿，已提交的排队续问停�
                     expect((await state())?.leaf).toBe(leaf);
                 }
                 await page.context().setOffline(false);
-                await action(page, "queue").waitFor();
+                await page.locator('[data-ask-action="send"][data-send-mode="queue"]').waitFor();
                 expect(await input(page).inputValue()).toBe(
                     "draft before offline",
                 );
@@ -358,6 +360,289 @@ test("跨端 A→B→A：离线重连保留草稿，已提交的排队续问停�
     );
 });
 
+test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未确认项与联网偏好不变", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    const calls: { path: string; method: string; keySent: boolean }[] = [];
+    const chat = "gpt-6.3-astra", draw = "gpt-image-2", unknown = "gpt-image-2.6-flare";
+    const server = await startHttpServer((request) => {
+        const path = new URL(request.url).pathname;
+        calls.push({ path, method: request.method, keySent: request.headers.has("Authorization") });
+        return path === "/tenant/v1/models"
+            ? Response.json({ object: "list", data: [chat, draw, unknown].map((id) => ({ id })) })
+            : new Response(null, { status: 404 });
+    }, { hostname: "127.0.0.1", port: 0 });
+    try {
+        await using harness = await openE2eHarness();
+        const owner = await seedSessionUser(harness.app, { username: "provider_review", plainAppearance: true });
+        const { page } = await harness.newPage({ storageState: await harness.sessionOf(owner),
+            viewport: { width: 320, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
+        const base = "http://127.0.0.1:" + server.port + "/tenant/v1";
+        const providerAction = (name: string) => page.locator('[data-ai-action="' + name + '"]');
+        const choice = (id: string, field: string) => page.locator(
+            'section[aria-label="' + id + '"] [data-model-choice="' + field + '"]',
+        );
+        const row = (id: string) => page.locator(".ai-model-row").filter({
+            has: page.getByText(id, { exact: true }),
+        });
+        const preferences = () => apiRequest<{ aiGenerationDefaults?: { tools?: unknown } }>(page, "/api/preferences");
+        await page.goto(harness.origin + "/settings/ai");
+        const defaults = (await preferences()).aiGenerationDefaults?.tools;
+        await providerAction("add-provider").click();
+        await page.locator("#ai-provider-name").fill("Test gateway");
+        const address = page.locator("#ai-provider-base-url");
+        const key = page.locator("#ai-api-key");
+        await address.fill(base + "/old");
+        await key.fill("sk-synthetic-previous");
+        await address.fill(base);
+        expect(await key.inputValue()).toBe("");
+        await key.fill("sk-synthetic-fixture");
+        expect(await page.locator("#ai-api-key-hint").textContent()).toContain(base);
+        await page.locator(".ai-provider-form details > summary").click();
+        const discovery = page.locator("#ai-discovery-mode");
+        for (const size of [{ width: 640, height: 375 }, { width: 320, height: 844 }]) {
+            await page.setViewportSize(size);
+            await discovery.scrollIntoViewIfNeeded();
+            for (const control of [discovery, page.locator('.ai-provider-form button[type="submit"]')]) {
+                expect(await control.evaluate((el) => {
+                    const box = el.getBoundingClientRect();
+                    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+                })).toBe(true);
+            }
+            await shot(page, "provider-advanced-" + size.width);
+        }
+        expect(calls).toEqual([]);
+        await page.locator('.ai-provider-form button[type="submit"]').click();
+        await choice(chat, "suggestions").waitFor();
+        const directory = { path: "/tenant/v1/models", method: "GET", keySent: true };
+        expect(calls).toEqual([directory]);
+        expect(await choice(chat, "suggestions").getAttribute("aria-checked")).toBe("false");
+        expect(await choice(draw, "imageGeneration").getAttribute("aria-checked")).toBe("false");
+        expect(await choice(draw, "imageEditing").getAttribute("aria-checked")).toBe("false");
+        await shot(page, "provider-review-320");
+        await choice(chat, "suggestions").click();
+        await choice(draw, "imageGeneration").click();
+        expect(await choice(unknown, "imageGeneration").getAttribute("aria-checked")).toBe("false");
+        await providerAction("apply-models").click();
+        await row(chat).waitFor();
+        await page.reload();
+        await page.setViewportSize({ width: 640, height: 375 });
+        const config = async (id: string, expected: Record<string, boolean>) => {
+            await row(id).locator(".ai-model-config-btn").click();
+            for (const [name, enabled] of Object.entries(expected)) {
+                expect(await page.locator("#manual-" + name).getAttribute("aria-checked")).toBe(String(enabled));
+            }
+            if (id === chat) {
+                expect(await page.locator("#ai-native-web-search-mode").textContent()).toContain("Responses");
+                await shot(page, "provider-astra-short");
+            }
+            await page.keyboard.press("Escape");
+            await page.locator("#ai-model-alias").waitFor({ state: "hidden" });
+        };
+        await config(chat, { supportsVision: true, supportsTools: true, "reasoning-toggle": true });
+        await config(draw, { supportsText: false, supportsImageGeneration: true, supportsImageEditing: false });
+        await config(unknown, { supportsImageGeneration: false });
+        expect((await preferences()).aiGenerationDefaults?.tools).toEqual(defaults);
+        expect(calls).toEqual([directory]);
+        const applications: string[] = [];
+        page.on("request", (req) => {
+            const path = new URL(req.url()).pathname;
+            if (req.method() === "POST" && path.endsWith("/apply")) applications.push(path);
+        });
+        await page.locator(".ai-provider-menu-btn").click();
+        await providerAction("check-models").click();
+        await providerAction("fetch-models").click();
+        await choice(draw, "imageGeneration").waitFor();
+        await page.keyboard.press("Escape");
+        await page.locator(".ai-provider-dialog").waitFor({ state: "hidden" });
+        expect(calls).toEqual([directory, directory]);
+        expect(applications).toEqual([]);
+        await config(draw, { supportsImageGeneration: true, supportsImageEditing: false });
+    } finally {
+        await server.shutdown();
+    }
+});
+
+test("原位命令、引用、设置与工具隔离不派发请求，旧对话可恢复自动", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_command_scope");
+    const { page } = await harness.newPage({ ...options, viewport: { width: 320, height: 844 } });
+    const path = "/api/ai/conversations/" + user.conversationId;
+    const patches: string[] = [];
+    page.on("request", (request) => {
+        if (request.method() === "PATCH") patches.push(new URL(request.url()).pathname);
+    });
+    const read = async () => (await apiRequest<{ conversation: { interaction?: { modelPk?: string | null; tools?: { apps?: boolean } } } }>(page, path)).conversation.interaction;
+    const release = Promise.withResolvers<void>();
+    await page.route((url) => url.pathname === path, async (route) => {
+        await release.promise;
+        await route.continue();
+    }, { times: 1 });
+    const field = input(page);
+    try {
+        await page.goto(harness.origin + "/ask/" + user.conversationId);
+        await page.locator('[data-ask-state="opening"]').waitFor();
+        expect(await field.isVisible()).toBe(false);
+    } finally {
+        release.resolve();
+    }
+    await runE2eStep("commands only replace the match and preserve the draft", async () => {
+        await field.fill("prefix /总结 route-771");
+        const commands = page.locator(".ask-command-menu");
+        await commands.waitFor();
+        await field.press("Enter");
+        await expect.poll(() => field.inputValue()).toMatch(/^prefix 请总结.*\nroute-771$/u);
+        await field.fill("/生图 station-427");
+        await commands.waitFor();
+        await field.press("Enter");
+        const prompt = page.locator(".image-studio-card textarea");
+        expect(await prompt.inputValue()).toBe("station-427");
+        await page.keyboard.press("Escape");
+        await field.waitFor();
+        expect(await field.inputValue()).toBe("/生图 station-427");
+        await field.fill("keep draft ");
+        const note = await apiRequest<DocumentDto>(page, "/api/documents", "POST", {
+            title: "Scoped note 803", body: "content 033",
+        });
+        await field.pressSequentially("@");
+        await page.locator(".note-mention-popover__item").filter({ hasText: note.displayTitle }).click();
+        await expect.poll(() => field.inputValue()).toBe("keep draft ");
+        await page.locator(".ask-composer__context-tray").filter({ hasText: note.displayTitle }).waitFor();
+        await shot(page, "320-mention");
+    });
+    await runE2eStep("manage models returns to the same draft and focused input", async () => {
+        await action(page, "model").click();
+        await action(page, "manage-models").click();
+        await page.locator(".ask-model-settings .ai-settings-root").waitFor();
+        const modelFits = () => page.locator(".ask-model-settings .ai-model-row").first().evaluate((row) => {
+            const bounds = row.getBoundingClientRect();
+            const identity = row.querySelector(".ai-model-identity")!.getBoundingClientRect();
+            return identity.width > 100 && Array.from(row.querySelectorAll("button")).every((button) => {
+                const control = button.getBoundingClientRect();
+                return control.left >= bounds.left - 1 && control.right <= bounds.right + 1;
+            });
+        });
+        await expect.poll(modelFits).toBe(true);
+        await shot(page, "320-manage");
+        await page.setViewportSize({ width: 640, height: 375 });
+        await page.locator(".ask-model-settings .ai-settings-root").waitFor();
+        await expect.poll(modelFits).toBe(true);
+        await shot(page, "short-manage");
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.activeElement?.matches(".ask-composer__textarea"));
+        expect(await field.inputValue()).toBe("keep draft ");
+        await page.setViewportSize({ width: 320, height: 844 });
+        await action(page, "model").click();
+        await action(page, "auto-model").click();
+        await expect.poll(read).toMatchObject({ modelPk: null });
+        await action(page, "model").click();
+        await page.getByRole("menuitemradio").first().click();
+        await expect.poll(read).toMatchObject({ modelPk: user.modelId });
+    });
+    await runE2eStep("only an explicit default writes account retrieval preferences", async () => {
+        const apps = page.locator('[data-ask-tool="apps"]');
+        await action(page, "settings").click();
+        await apps.click();
+        await expect.poll(read).toMatchObject({ modelPk: user.modelId, tools: { apps: true } });
+        expect(patches.filter((p) => p === "/api/preferences")).toEqual([]);
+        await page.reload();
+        await action(page, "settings").click();
+        await expect.poll(() => apps.getAttribute("aria-checked")).toBe("true");
+        await page.locator(".ask-tool-scope summary").click();
+        const saved = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/preferences" && r.request().method() === "PATCH");
+        await action(page, "save-tool-defaults").click();
+        expect((await saved).ok()).toBe(true);
+        await page.goto(harness.origin + "/ask");
+        await action(page, "settings").click();
+        await expect.poll(() => apps.getAttribute("aria-checked")).toBe("true");
+        await apps.click();
+        await expect.poll(() => apps.getAttribute("aria-checked")).toBe("false");
+        expect(patches.filter((p) => p === "/api/preferences")).toEqual(["/api/preferences"]);
+        expect(fake.chatBodies).toHaveLength(0);
+    });
+    await runE2eStep("temporary overrides do not persist when switching back before the first send", async () => {
+        await page.keyboard.press("Escape");
+        const toggle = async () => {
+            await action(page, "menu").click();
+            await action(page, "toggle-history").click();
+        };
+        await toggle();
+        await action(page, "model").click();
+        await page.getByRole("menuitemradio").first().click();
+        await action(page, "settings").click();
+        const apps = page.locator('[data-ask-tool="apps"]');
+        await expect.poll(() => apps.getAttribute("aria-checked")).toBe("false");
+        await page.keyboard.press("Escape");
+        await toggle();
+        await action(page, "settings").click();
+        await expect.poll(() => apps.getAttribute("aria-checked")).toBe("true");
+        await page.keyboard.press("Escape");
+        expect(patches.filter((p) => p === "/api/preferences")).toEqual(["/api/preferences"]);
+        expect(fake.chatBodies).toHaveLength(0);
+    });
+    await runE2eStep("disabling the last model in settings keeps the new text and file draft live", async () => {
+        await page.setViewportSize(viewport);
+        await field.fill("draft for the restored model");
+        await action(page, "add").click();
+        const chooser = page.waitForEvent("filechooser");
+        await action(page, "attach").click();
+        await action(page, "attach").waitFor({ state: "detached" });
+        await (await chooser).setFiles({ name: "note-803.txt", mimeType: "text/plain", buffer: Buffer.from("local-803") });
+        const chip = page.locator(".ask-composer__attachment-chip");
+        expect(await chip.textContent()).toContain("note-803.txt");
+        await action(page, "model").click();
+        await action(page, "manage-models").click();
+        const enabled = page.locator(".ask-model-settings .ai-model-row").getByRole("switch");
+        for (const state of [false, true]) {
+            const updated = page.waitForResponse((response) =>
+                new URL(response.url()).pathname === "/api/ai/capabilities" && response.ok(),
+            );
+            await enabled.click();
+            await updated;
+            await expect.poll(() => enabled.getAttribute("aria-checked")).toBe(String(state));
+            expect(await field.inputValue()).toBe("draft for the restored model");
+            expect(await chip.textContent()).toContain("note-803.txt");
+        }
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.activeElement?.matches(".ask-composer__textarea"));
+        expect(await field.inputValue()).toBe("draft for the restored model");
+        expect(await chip.textContent()).toContain("note-803.txt");
+        expect(fake.chatBodies).toHaveLength(0);
+    });
+});
+
+test("普通图片附件在准备与费用确认期间保持视觉接收方，确认一次只派发一次", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_vision_submission");
+    const { page, context } = await harness.newPage(options);
+    const changed = await context.request.patch(harness.origin + "/api/ai/models/" + user.modelId, {
+        headers: { Origin: harness.origin }, data: { supportsVision: true },
+    });
+    if (!changed.ok()) throw Error(await changed.text());
+    const graphic = await sharp({
+        create: { width: 96, height: 64, channels: 3, background: "#287e96" },
+    }).png().toBuffer();
+    await page.goto(harness.origin + "/ask");
+    await action(page, "add").click();
+    const chooser = page.waitForEvent("filechooser");
+    await action(page, "attach").click();
+    await action(page, "attach").waitFor({ state: "detached" });
+    await (await chooser).setFiles({ name: "proof.png", mimeType: "image/png", buffer: graphic });
+    await page.locator(".ask-composer__attachment-chip").waitFor();
+    await send(page, "Name this color");
+    await action(page, "approve-cost").waitFor();
+    expect(fake.chatBodies).toHaveLength(0);
+    fake.release();
+    await action(page, "approve-cost").click();
+    await page.locator("[data-answer-id]").filter({ hasText: reply }).first().waitFor();
+    const sent = fake.chatBodies.filter(body => body.stream);
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent[0].messages)).toContain("data:image/");
+});
+
 test("四种风格的浅深色、触控窄窗、减少动效与 Escape 焦点回收", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
         keepExisting: true,
@@ -417,11 +702,11 @@ test("四种风格的浅深色、触控窄窗、减少动效与 Escape 焦点回
                                 '"]',
                         )
                         .waitFor();
-                    await action(page, "image-create").waitFor();
+                    await action(page, "settings").waitFor();
                     await page.evaluate(async () => {
                         await document.fonts.ready;
                     });
-                    const rail = page.locator(".ask-composer-rail");
+                    const rail = page.locator(".ask-composer__toolbar");
                     expect(
                         await rail.evaluate(
                             (el) => el.scrollWidth <= el.clientWidth + 1,
@@ -431,9 +716,9 @@ test("四种风格的浅深色、触控窄窗、减少动效与 Escape 焦点回
                     if (narrow) {
                         for (const name of [
                             "context",
-                            "image-create",
-                            "image-gallery",
-                            "advanced",
+                            "add",
+                            "settings",
+                            "send-mode",
                         ])
                             await assertTouchSlot(action(page, name));
                         await inspect.tap();
@@ -459,14 +744,17 @@ test("四种风格的浅深色、触控窄窗、减少动效与 Escape 焦点回
                     await shot(page, label + "-context");
                     await closed(page, "context");
                     await shot(page, label);
+                    await action(page, "settings").click();
                     await action(page, "image-create").click();
-                    await dialog(page)
-                        .locator("textarea")
+                    await page.locator(".image-studio-card textarea")
                         .fill("valley watercolor");
                     expect(
                         await action(page, "image-submit").isDisabled(),
                     ).toBe(true);
-                    await closed(page, "image-create");
+                    await shot(page, label + "-image");
+                    await page.keyboard.press("Escape");
+                    await page.locator(".image-studio-card").waitFor({ state: "hidden" });
+                    await page.waitForFunction(() => document.activeElement?.matches(".ask-composer__textarea"));
                 });
             }
         }
@@ -536,9 +824,9 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
     );
     if (!changed.ok()) throw Error(await changed.text());
     const path = harness.origin + "/ask/" + user.conversationId;
-    const description = dialog(page).locator("textarea");
+    const description = page.locator(".image-studio-card textarea");
     const chooseModel = () =>
-        dialog(page).locator("select").first().selectOption(target);
+        page.locator(".image-studio-card select").first().selectOption(target);
     const images = page.locator(".image-studio-message img");
     const generate = async (prompt: string, index: number) => {
         await description.fill(prompt);
@@ -573,7 +861,10 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
                     '"][aria-current="page"]',
             )
             .waitFor();
+        await input(page).fill(direct);
+        await action(page, "settings").click();
         await action(page, "image-create").click();
+        expect(await description.inputValue()).toBe(direct);
         await generate(direct, 0);
         expect(fake.chatBodies).toHaveLength(0);
     });
@@ -597,7 +888,7 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
             expect(await description.inputValue()).toBe(proposal);
             await shot(page, "review-proposal");
             await page.keyboard.press("Escape");
-            await dialog(page).waitFor({ state: "hidden" });
+            await description.waitFor({ state: "hidden" });
             expect(requests).toHaveLength(1);
             await action(page, "image-review").click();
             await generate(approved, 1);
@@ -628,6 +919,49 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
             expect(requests).toHaveLength(2);
         },
     );
+    await runE2eStep("deleted images never expose chat regeneration", async () => {
+        await page.reload();
+        const messageId = await images.first().evaluate((el) =>
+            el.closest("[data-message-id]")?.getAttribute("data-message-id"),
+        );
+        expect(messageId).toBeTruthy();
+        await images.first().click();
+        await action(page, "image-remove").click();
+        const removed = page.waitForResponse((response) =>
+            response.url().endsWith("/remove") && response.request().method() === "POST",
+        );
+        await action(page, "image-remove-confirm").click();
+        expect((await removed).ok()).toBe(true);
+        await page.reload();
+        const removedReply = page.locator('[data-message-id="' + messageId + '"]');
+        expect(await removedReply.textContent()).toContain("图片已删除");
+        expect(await removedReply.locator('[data-ask-action="regenerate"]').count()).toBe(0);
+        await action(page, "regenerate").first().waitFor({ state: "attached" });
+        expect(requests).toHaveLength(2);
+    });
+    await runE2eStep("image-only workspace preserves local editing draft across model settings", async () => {
+        const disabled = await context.request.patch(harness.origin + "/api/ai/models/" + user.modelId, {
+            headers: { Origin: harness.origin }, data: { enabled: false },
+        });
+        if (!disabled.ok()) throw Error(await disabled.text());
+        await page.goto(harness.origin + "/ask");
+        await action(page, "image-create").click();
+        await description.fill("keep the station sign");
+        const card = page.locator(".image-studio-card");
+        await card.getByRole("checkbox").first().click();
+        const file = card.locator('input[type="file"]');
+        await file.setInputFiles({ name: "station.png", mimeType: "image/png", buffer: graphic });
+        const proof = card.locator(".image-studio-proof");
+        await proof.evaluate((img: HTMLImageElement) => img.decode());
+        await action(page, "manage-image-models").click();
+        await page.locator(".ask-model-settings .ai-settings-root").waitFor();
+        await page.keyboard.press("Escape");
+        await page.locator(".ask-model-settings").waitFor({ state: "hidden" });
+        expect(await description.inputValue()).toBe("keep the station sign");
+        expect(await file.evaluate((input: HTMLInputElement) => input.files?.[0]?.name)).toBe("station.png");
+        await proof.evaluate((img: HTMLImageElement) => img.decode());
+        expect(requests).toHaveLength(2);
+    });
 });
 
 test("首页普通检索不请求 AI，显式选择图片模板只转交画面草稿", async () => {
@@ -763,6 +1097,7 @@ test("撤销新建与另一个窗口的可编辑访问互斥", async () => {
     await page.goto(harness.origin + "/ask/" + user.conversationId);
     await page.locator('[data-answer-id="' + user.assistantMessageId + '"]').hover();
     await action(page, "save-answer").click();
+    await action(page, "save-document").click();
     const saved = page.waitForResponse((res) => res.request().method() === "POST" &&
         new URL(res.url()).pathname === "/api/ai/artifacts");
     await dialog(page).locator('button[type="submit"]').click();
@@ -867,6 +1202,7 @@ test("工作台只发送 CRLF 原文选区，回答可写回同一来源并撤�
         const edited = "Edited response 139";
         await page.locator("[data-answer-id]").filter({ hasText: reply }).first().hover();
         await action(page, "save-answer").click();
+        await action(page, "save-document").click();
         await dialog(page).locator("textarea.artifact-body").fill(edited);
         await action(page, "preview-document").click();
         await dialog(page).locator(".artifact-preview").filter({ hasText: edited }).waitFor();
@@ -919,6 +1255,7 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
             .locator('[data-answer-id="' + user.assistantMessageId + '"]')
             .hover();
         await action(tab, "save-answer").click();
+        await action(tab, "save-document").click();
         await dialog(tab).locator("textarea.artifact-body").fill(draft);
         await action(tab, "preview-document").click();
         await dialog(tab)
@@ -1066,8 +1403,9 @@ test("跨服务商并行回答，拒绝综合不外发且只沿所选候选续�
         "two local endpoints each receive just the question",
         async () => {
             await page.goto(harness.origin + "/ask/" + user.conversationId);
-            await action(page, "advanced").click();
+            await action(page, "settings").click();
             await action(page, "compare").click();
+            await action(page, "comparison-advanced").click();
             await mode("parallel").click();
             await target(user.modelId).click();
             await target(otherModel).click();
@@ -1116,6 +1454,7 @@ test("跨服务商并行回答，拒绝综合不外发且只沿所选候选续�
     await runE2eStep(
         "decline forwarding and choose only one branch",
         async () => {
+            await action(page, "comparison-advanced").click();
             await mode("synthesis").click();
             await answers
                 .filter({ hasText: "signal-552" })
@@ -1215,7 +1554,7 @@ test("仅用选定版本做本地资料研究：改计划须重新同意，回�
     await runE2eStep(
         "a changed plan clears consent and unrelated evidence stays out",
         async () => {
-            await action(page, "advanced").click();
+            await action(page, "settings").click();
             await action(page, "research").click();
             await plan.fill("Train");
             await page
@@ -1239,6 +1578,9 @@ test("仅用选定版本做本地资料研究：改计划须重新同意，回�
             const sent = JSON.stringify(fake.chatBodies[0].messages);
             expect(sent).toContain(material);
             expect(sent).not.toContain("PRIVATE-X42");
+            const usage = await page.locator(".research-usage").innerText();
+            expect(usage).toContain("Mock Stable Provider");
+            expect(usage).not.toContain(user.providerId);
             await shot(page, "research-receipt");
         },
     );

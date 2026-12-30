@@ -360,6 +360,8 @@
 }
 .ask-composer__inline-tools {
     display: inline-flex;
+    flex-wrap: wrap;
+    max-inline-size: 34cqi;
     margin-inline-start: 2px;
 }
 .ask-composer__attachment-chip {
@@ -816,29 +818,6 @@
     &:focus-visible {
         outline: 2px solid var(--ring);
         outline-offset: 2px;
-    }
-}
-.ask-duration-meta {
-    display: inline-flex;
-    align-items: center;
-    margin-inline-start: var(--space-1-5);
-    padding: 0 var(--space-1-5);
-    height: var(--control-compact-height);
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--muted);
-    font-family: inherit;
-    font-size: var(--font-metadata-size);
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-    opacity: 0.78;
-    transition: color var(--motion-fast) var(--ease-standard),
-        opacity var(--motion-fast) var(--ease-standard);
-    &:is(:hover, :focus-visible) {
-        color: var(--foreground);
-        opacity: 1;
     }
 }
 .ask-assistant-msg-container {
@@ -1552,6 +1531,7 @@
     :is(
         :is([data-slot="button"], [data-slot="popover-trigger"]).ask-composer__icon-btn,
         [data-slot="button"].ask-composer__send-btn,
+        .ask-composer-surface .ask-send-mode,
         :is([data-slot="button"], [data-slot="menu-trigger"]).ask-header__icon-btn,
         [data-slot="button"].ask-inline-search__mobile-nav-btn
     ) {
@@ -1568,8 +1548,11 @@
             inset: calc((100% - var(--touch-target-size)) / 2);
         }
     }
-    .ask-composer__tools-left .button.ask-composer__icon-btn::after {
-        inset-inline: calc((100% - var(--control-height)) / 2);
+    .ask-composer-surface :is(.ask-composer__tools-left, .ask-composer__tools-right) {
+        column-gap: calc(var(--touch-hit-size) - var(--control-height));
+    }
+    .ask-composer-surface .model-trigger::after {
+        inset-inline: 0;
     }
     :is(
         [data-slot="button"].ask-composer__attachment-remove,

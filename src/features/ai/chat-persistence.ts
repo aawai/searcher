@@ -19,6 +19,7 @@ import {
 import { TEMP_LEASE_TTL_MS } from "./temporary-lease-service.ts";
 import { assertVisible } from "./task-state.ts";
 import { AiServiceError } from "./errors.ts";
+import { encodeInteraction } from "./chat-request.ts";
 import { withStagedAttachments } from "./attachments.ts";
 import { insertAsset } from "./asset-service.ts";
 import { recordDocumentReferences } from "./artifact-service.ts";
@@ -55,13 +56,16 @@ export function createConversation(
             plan.space.space?.revision,
         );
     db.prepare(
-        `INSERT INTO ai_conversations(id,user_id,title,history_enabled,system_instruction,space_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`,
+        `INSERT INTO ai_conversations(id,user_id,title,history_enabled,system_instruction,interaction_json,space_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
     ).run(
         id,
         userId,
         title,
         Number(plan.history),
         plan.request.systemInstruction ?? null,
+        plan.history && plan.request.interaction
+            ? encodeInteraction(plan.request.interaction)
+            : null,
         plan.spaceId,
         now,
         now,
@@ -272,8 +276,8 @@ export interface TerminalData {
     content: string;
     parts: MessageContentPart[];
     plan: PreparedChat;
-    inputTokens: number;
-    outputTokens: number;
+    inputTokens: number | null;
+    outputTokens: number | null;
     now: number;
 }
 /** The assistant manifest includes dependencies learned after the original request. */
@@ -333,8 +337,8 @@ export function commitTurn(
             JSON.stringify(parts),
             JSON.stringify(plan.manifest),
             status,
-            data.inputTokens || null,
-            data.outputTokens || null,
+            data.inputTokens,
+            data.outputTokens,
             id,
             before.id,
         );

@@ -187,9 +187,10 @@ export function writePreferredEditorAiModelId(
 export function resolveEditorAiModel(
     models: readonly AiModelDto[],
     preferredId: string | undefined,
+    withdrawnDefault?: boolean,
 ): AiModelDto | null {
     if (preferredId !== undefined) return models.find((m) => m.id === preferredId) ?? null;
-    return pickDefaultAiModel(models);
+    return pickDefaultAiModel(models, withdrawnDefault);
 }
 
 /**

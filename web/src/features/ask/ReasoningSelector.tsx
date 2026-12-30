@@ -44,7 +44,7 @@ export function ReasoningSelector({
                         availableLevels.find((level) => level === next),
                     )}
             >
-                <RadioGroupItem value={PROVIDER_DEFAULT}>默认</RadioGroupItem>
+                <RadioGroupItem value={PROVIDER_DEFAULT}>模型默认</RadioGroupItem>
                 {availableLevels.map((level) => (
                     <RadioGroupItem key={level} value={level}>
                         {REASONING_EFFORT_LABELS[level] ?? level}

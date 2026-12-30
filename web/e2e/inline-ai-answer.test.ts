@@ -660,7 +660,8 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
             const next = await harness.app.seedAskFixtureUser({ username: "handoff_reader" });
             await withHomePage(owner, { script: NO_VIEW_TRANSITIONS }, async (page) => {
                 const question = "私有问题 8765 路线图";
-                const privateText = [question, FIRST_TOKENS, LAST_TOKENS, NOTE_TITLE];
+                const followUp = "接下来怎么发布 8765";
+                const privateText = [question, followUp, FIRST_TOKENS, LAST_TOKENS, NOTE_TITLE];
                 const release = fake.hold();
                 const body = page.locator(".ask-assistant-body").first();
                 try {
@@ -675,6 +676,32 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                 }
                 await body.filter({ hasText: LAST_TOKENS }).waitFor();
                 const oldUrl = page.url();
+                await page.locator(".ask-composer__textarea").fill(followUp);
+                const followUpResponse = () => page.waitForResponse((response) => {
+                    const request = response.request();
+                    return request.method() === "POST" && new URL(response.url()).pathname === "/api/ai/chat/stream" &&
+                        request.postDataJSON()?.message === followUp;
+                });
+                const before = fake.chatBodies.length;
+                const submitted = followUpResponse();
+                await page.locator('[data-ask-action="send"]').click();
+                const challenge = await submitted;
+                assertEquals(challenge.status(), 428);
+                assertEquals(fake.chatBodies.length, before);
+                const requestBody = challenge.request().postDataJSON();
+                assertEquals(requestBody.conversationId, new URL(oldUrl).pathname.split("/").pop());
+                assert(Number.isInteger(requestBody.expectedRevision));
+                assert(Number.isInteger(requestBody.expectedBranchRevision));
+                assertEquals(requestBody.tools.webSearch, true);
+                assertEquals(requestBody.tools.documents, true);
+                const approved = followUpResponse();
+                await page.locator('[data-ask-action="approve-cost"]').click();
+                const stream = await approved;
+                assertEquals(stream.status(), 200);
+                assertEquals(stream.request().postDataJSON(), requestBody);
+                await page.locator("[data-answer-id]").filter({ hasText: LAST_TOKENS }).nth(1).waitFor();
+                await page.locator('[data-ask-action="stop"]').waitFor({ state: "hidden" });
+                assertEquals(page.url(), oldUrl);
                 const path = "/api/ai/conversations/" + new URL(oldUrl).pathname.split("/").pop();
                 const entry = await page.evaluate(() => ({
                     index: history.state.idx as number,

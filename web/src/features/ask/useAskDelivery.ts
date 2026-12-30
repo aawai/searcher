@@ -7,6 +7,7 @@ import type {
     AiModelDto,
     AttachmentInput,
     ChatStreamRequest,
+    ConversationInteraction,
     GenerationConfig,
     ToolsConfig,
 } from "@shared/ai/types.ts";
@@ -34,12 +35,22 @@ interface Options {
     historyEnabled: boolean;
     systemInstruction: string | null;
     tools: ToolsConfig;
+    interaction?: ConversationInteraction;
+    automaticModel?: boolean;
+    draftVision?: boolean;
+    routeHistory?: (original: AiMessageDto, selection: ContextSelection, attachments?: AttachmentInput[]) => {
+        model: AiModelDto | null;
+        tools: ToolsConfig;
+    };
+    onAdopt?: (id: string) => void;
+    inheritedTools?: ChatStreamRequest["inheritedTools"];
+    holdVision?: (hold: boolean) => void;
     generation: GenerationConfig;
     context: ContextSelection;
     isCurrent?: () => boolean;
     guard: string | null;
     historyGuard: string | null;
-    view: ConversationView;
+    view: Pick<ConversationView, "side" | "leaf" | "reviewing" | "refresh" | "follow">;
     tasks: ChatTaskState;
     signalEpoch: React.MutableRefObject<number>;
     onError: (value: string | null) => void;
@@ -52,10 +63,42 @@ interface Options {
 }
 interface Review {
     preview: ContextPreview;
+    reason?: string;
     resolve: (confirmed: boolean) => void;
 }
+function replayContext(previous: AiMessageDto["context"]): ContextSelection {
+    if (!previous) return {};
+    const sources = previous.references.flatMap((r) =>
+        r.type === "source" && r.versionId && r.revision !== undefined
+            ? [
+                  {
+                      sourceId: r.id,
+                      versionId: r.versionId,
+                      revision: r.revision,
+                  },
+              ]
+            : [],
+    );
+    return {
+        mode: previous.mode,
+        reading: previous.reading,
+        omittedIds: previous.omittedIds,
+        excludeMemoryIds: previous.excludeMemoryIds,
+        excludeHistoricalImages: previous.excludeHistoricalImages,
+        excerptMessageIds: previous.excerptMessageIds,
+        excerptBackground: previous.excerptBackground,
+        sources,
+        references: previous.references
+            .filter((r) => r.type !== "source" && r.origin !== "tool")
+            .map(({ type, id, version, start, end, policy }) => ({
+                type, id, version, start, end, policy,
+            })),
+    };
+}
+
 export function useAskDelivery(opts: Options) {
-    const can = useCommittedRef(useAiAccess());
+    const access = useAiAccess();
+    const can = useCommittedRef(access);
     const {
         conversation,
         model,
@@ -76,44 +119,64 @@ export function useAskDelivery(opts: Options) {
     const preview = useRef<{ id: string; message: string } | null>(null);
     const requestId = useRef(0);
     const inQueue = tasks.active !== null;
-    const canQueue = !!conversation && !view.side && !view.reviewing;
+    const canQueue = !!conversation && !tasks.recovering && !view.side && !view.reviewing &&
+        access("chat", "send") && tasks.active?.status !== "cancel_requested" &&
+        tasks.running?.status !== "cancel_requested";
+    const asTask = background || inQueue;
+    const scope = useRef(0);
+    const settings = JSON.stringify([tools, opts.generation, opts.interaction, opts.inheritedTools, opts.automaticModel]);
+    function resolveRoute(current: Options, attachments?: AttachmentInput[], options?: SendChatRequestOptions) {
+        const id = options?.regenerateMessageId ?? options?.editMessageId;
+        const original = id ? current.messages.find(m => m.id === id) : undefined;
+        const selection = id ? replayContext(original?.context) : current.context;
+        const route = original && current.routeHistory ? current.routeHistory(original, selection, attachments) : current;
+        return { original, model: route.model, tools: route.tools, selection };
+    }
     const build = (
         text: string,
         attachments?: AttachmentInput[],
         options?: SendChatRequestOptions,
-    ): ChatStreamRequest => ({
-        ...opts.generation,
-        conversationId: conversation?.id,
-        providerId: model?.providerId,
-        modelId: model?.modelId,
-        configurationId: model?.configurationId,
-        message: text.trim(),
-        attachments: attachments?.length ? attachments : undefined,
-        parentMessageId:
-            options?.editMessageId || options?.regenerateMessageId
-                ? undefined
-                : ((view.side
-                      ? view.leaf
-                      : conversation?.activeLeafMessageId) ?? undefined),
-        editMessageId: options?.editMessageId,
-        regenerateMessageId: options?.regenerateMessageId,
-        expectedActiveLeafMessageId: conversation
-            ? (conversation.activeLeafMessageId ?? null)
-            : undefined,
-        expectedRevision: conversation?.revision,
-        expectedBranchRevision: conversation?.branchRevision,
-        historyEnabled: opts.historyEnabled,
-        systemInstruction: opts.systemInstruction ?? undefined,
-        tools,
-        spaceId,
-        sideThreadId: view.side?.id,
-        context: {
-            ...(options?.editMessageId || options?.regenerateMessageId
-                ? undefined
-                : context),
-            expectedSpaceRevision: space?.revision,
-        },
-    });
+        route = resolveRoute(opts, attachments, options),
+    ): ChatStreamRequest => {
+        const { model, tools } = route;
+        const inherited = opts.inheritedTools?.filter(key => tools[key]);
+        const request: ChatStreamRequest = {
+            ...opts.generation,
+            ...(!conversation && !options?.editMessageId && !options?.regenerateMessageId &&
+                opts.interaction && access("chat", "write") ? { interaction: opts.interaction } : {}),
+            ...(inherited?.length ? { inheritedTools: inherited } : {}),
+            ...(opts.automaticModel ? { automaticModel: true } : {}),
+            conversationId: conversation?.id,
+            providerId: model?.providerId,
+            modelId: model?.modelId,
+            configurationId: model?.configurationId,
+            message: text.trim(),
+            attachments: attachments?.length ? attachments : undefined,
+            parentMessageId:
+                options?.editMessageId || options?.regenerateMessageId
+                    ? undefined
+                    : ((view.side
+                          ? view.leaf
+                          : conversation?.activeLeafMessageId) ?? undefined),
+            editMessageId: options?.editMessageId,
+            regenerateMessageId: options?.regenerateMessageId,
+            expectedActiveLeafMessageId: conversation
+                ? (conversation.activeLeafMessageId ?? null)
+                : undefined,
+            expectedRevision: conversation?.revision,
+            expectedBranchRevision: conversation?.branchRevision,
+            historyEnabled: opts.historyEnabled,
+            systemInstruction: opts.systemInstruction ?? undefined,
+            tools,
+            spaceId,
+            sideThreadId: view.side?.id,
+            context: {
+                ...route.selection,
+                expectedSpaceRevision: space?.revision,
+            },
+        };
+        return request;
+    };
     function decide(approved: boolean) {
         const pending = pendingReview.current;
         pendingReview.current = undefined;
@@ -131,16 +194,17 @@ export function useAskDelivery(opts: Options) {
     useLayoutEffect(() => {
         preview.current = null;
         decide(false);
-    }, [opts.draftIdentity, opts.isCurrent]);
+        scope.current++;
+    }, [
+        opts.draftIdentity, opts.isCurrent, opts.accountId, opts.historyEnabled,
+        opts.systemInstruction, settings, spaceId, space?.revision, conversation?.id,
+        conversation?.revision, conversation?.branchRevision, conversation?.activeLeafMessageId,
+        view.side?.id, view.leaf, model?.id, model?.configurationId, model?.providerId,
+        model?.modelId, tasks.active?.taskId, canQueue,
+    ]);
     useEffect(() => {
         setBackground(false);
-        preview.current = null;
-        decide(false);
     }, [conversation?.id, view.side?.id, spaceId]);
-    useEffect(() => {
-        preview.current = null;
-        decide(false);
-    }, [model?.id, model?.configurationId, model?.providerId, model?.modelId]);
     async function send(
         text: string,
         attachments?: AttachmentInput[],
@@ -148,10 +212,12 @@ export function useAskDelivery(opts: Options) {
     ): Promise<boolean> {
         if (sending.current || session.current.draftIdentity !== opts.draftIdentity)
             return false;
-        const backgroundDenied = () => background && !can.current("chat", "send")
-            ? "后台生成已暂停，请改为即时生成。"
+        const backgroundDenied = () => asTask && !can.current("chat", "send")
+            ? "后台生成已暂停，请等待当前任务结束或改为即时生成。"
             : null;
-        const denied = backgroundDenied();
+        const denied = tasks.recovering
+            ? "正在核实上轮进度，请稍后再发送。"
+            : backgroundDenied();
         if (denied) {
             onError(denied);
             return false;
@@ -159,23 +225,25 @@ export function useAskDelivery(opts: Options) {
         const editing = !!(
             options?.regenerateMessageId || options?.editMessageId
         );
-        const guard = editing ? opts.historyGuard : opts.guard ||
+        const route = resolveRoute(opts, attachments, options);
+        const { original, model: recipient } = route;
+        const guard = editing ? opts.historyGuard ||
+            (opts.routeHistory && (!original || original.unloaded) ? "请先加载原消息后再试。" : null) : opts.guard ||
+            (opts.draftVision !== undefined && opts.draftVision !== !!attachments?.some(a => a.type === "image")
+                ? "图片输入已变化，请核对本次接收方后重试。" : null) ||
             (opts.expectsAttachments() && !attachments?.length
                 ? "请重选或移除未恢复的附件。"
                 : null);
         if (
             guard ||
-            !model ||
-            (view.reviewing && !editing) ||
-            (!background && inQueue)
+            !recipient ||
+            (view.reviewing && !editing)
         ) {
             onError(
                 guard ??
-                    (!model
+                    (!recipient
                         ? "请选择可用的对话模型。"
-                        : view.reviewing
-                          ? "请先决定从哪里继续。"
-                          : "上轮仍在生成，请明确选择排队续问。"),
+                        : "请先决定从哪里继续。"),
             );
             return false;
         }
@@ -189,59 +257,35 @@ export function useAskDelivery(opts: Options) {
             return false;
         }
         sending.current = true;
+        opts.holdVision?.(true);
         setBusy(true);
         onError(null);
         const intent = ++requestId.current;
         const startEpoch = opts.signalEpoch.current;
+        const startScope = scope.current;
         const confirmDraft = editing ? undefined : opts.capture();
-        const original = editing
-            ? opts.messages.find(
-                  (m) =>
-                      m.id ===
-                      (options?.regenerateMessageId ?? options?.editMessageId),
-              )
-            : undefined;
-        const request = build(text, attachments, options);
-        if (original?.context) {
-            const previous = original.context;
-            const sources = previous.references.flatMap((r) =>
-                r.type === "source" && r.versionId && r.revision !== undefined
-                    ? [
-                          {
-                              sourceId: r.id,
-                              versionId: r.versionId,
-                              revision: r.revision,
-                          },
-                      ]
-                    : [],
-            );
-            request.context = {
-                ...request.context,
-                mode: previous.mode,
-                reading: previous.reading,
-                sources,
-                references: previous.references
-                    .filter((r) => r.type !== "source" && r.origin !== "tool")
-                    .map(({ type, id, version, start, end, policy }) => ({
-                        type, id, version, start, end, policy,
-                    })),
-            };
-        }
+        const request = build(text, attachments, options, route);
         const inspected = editing ? null : preview.current;
         const questionChanged =
             inspected && inspected.message !== request.message;
         const reviewRequired =
+            (editing && (recipient.id !== model?.id ||
+                Object.entries(route.tools).some(([key, enabled]) => enabled && !tools[key as keyof ToolsConfig]))) ||
             questionChanged ||
             request.context?.reading === "analyze" ||
-            !!original?.context?.references.length;
+            !!original?.context?.references.length ||
+            !!original?.context?.excerptMessageIds?.length;
         const authorized = () => {
             const latest = session.current;
+            const next = resolveRoute(latest, attachments, options);
             if (
+                intent !== requestId.current ||
+                scope.current !== startScope ||
                 !opts.isCurrent?.() ||
-                latest.model?.id !== model.id ||
-                latest.model.configurationId !== model.configurationId ||
-                latest.model.providerId !== model.providerId ||
-                latest.model.modelId !== model.modelId ||
+                next.model?.id !== recipient.id ||
+                next.model.configurationId !== recipient.configurationId ||
+                next.model.providerId !== recipient.providerId ||
+                next.model.modelId !== recipient.modelId ||
                 latest.draftIdentity !== opts.draftIdentity ||
                 latest.accountId !== opts.accountId ||
                 (!editing && latest.context !== context)
@@ -281,11 +325,17 @@ export function useAskDelivery(opts: Options) {
                     !questionChanged &&
                     inspected.id !== proposed.previewId
                 ) {
-                    onError("发送范围已变化，请重新核对本次使用。");
+                    onError("发送范围已变化，请重新核对。");
                     return false;
                 }
                 const { promise, resolve } = createDeferred<boolean>();
-                const next = { preview: proposed, resolve };
+                const next = {
+                    preview: proposed,
+                    reason: questionChanged
+                        ? "问题已修改，可能会用到不同的资料。请重新核对发送范围。"
+                        : undefined,
+                    resolve,
+                };
                 pendingReview.current = next;
                 setReview(next);
                 const approved = await promise;
@@ -299,13 +349,13 @@ export function useAskDelivery(opts: Options) {
                 request.previewId = proposed.previewId;
             } else if (inspected) request.previewId = inspected.id;
             const key = createRandomId();
-            if (background) {
+            if (asTask) {
                 const next = await tasks.submit({
                     kind: "chat",
                     requestKey: key,
                     payload: request,
                     predecessorId: tasks.active?.taskId,
-                });
+                }, async () => startEpoch === opts.signalEpoch.current && authorized());
                 confirmDraft?.();
                 if (
                     intent === requestId.current &&
@@ -325,12 +375,15 @@ export function useAskDelivery(opts: Options) {
                 ...options,
                 request,
                 parentMessageId: request.parentMessageId,
+                verifyAiPermission: async () =>
+                    opts.signalEpoch.current === startEpoch + 1 && authorized(),
                 onComplete() {
                     completed = true;
                 },
                 onMeta(meta) {
                     if (intent !== requestId.current) return;
                     accepted = meta;
+                    if (!conversation) opts.onAdopt?.(meta.conversationId);
                     confirmDraft?.();
                     preview.current = null;
                     if (meta.assistantMessageId)
@@ -361,6 +414,7 @@ export function useAskDelivery(opts: Options) {
             confirmDraft?.(false);
             if (intent === requestId.current) {
                 sending.current = false;
+                opts.holdVision?.(false);
                 setBusy(false);
             }
         }
@@ -371,6 +425,7 @@ export function useAskDelivery(opts: Options) {
         detach() {
             requestId.current++;
             sending.current = false;
+            opts.holdVision?.(false);
             setBusy(false);
             setBackground(false);
             preview.current = null;
@@ -379,6 +434,7 @@ export function useAskDelivery(opts: Options) {
         background,
         setBackground,
         review: review?.preview,
+        reviewReason: review?.reason,
         decide,
         busy,
         canQueue,
@@ -391,9 +447,12 @@ export function useAskDelivery(opts: Options) {
         disabled:
             busy ||
             !!opts.guard ||
+            tasks.recovering ||
             view.reviewing ||
-            !!(inQueue && (!background || !canQueue)),
-        label: inQueue ? "排队续问" : background ? "后台生成" : "发送（Enter）",
+            !model ||
+            (background && !access("chat", "send")) ||
+            (inQueue && !canQueue),
+        label: tasks.recovering ? "核实任务中" : inQueue ? "加入队列" : background ? "后台生成" : "发送（Enter）",
     };
 }
 export type AskDelivery = ReturnType<typeof useAskDelivery>;

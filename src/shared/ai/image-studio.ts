@@ -35,6 +35,7 @@ export interface ImageTarget {
     sizes: string[];
     edit: boolean;
     preferred: boolean;
+    invalidDefault?: boolean;
 }
 export interface ImageRequest {
     conversationId: string | null;
@@ -51,6 +52,11 @@ export interface ImageRequest {
     sourceId: string | null;
     edit: boolean;
 }
+export type ImageRecoveryScope = Pick<ImageRequest,
+    "conversationId" | "spaceId" | "historyEnabled" | "expectedRevision" |
+    "expectedBranchRevision" | "expectedActiveLeafMessageId">;
+export type RecoveredImageDraft = Pick<ImageRequest,
+    "prompt" | "edit" | "sourceId" | "modelPk" | "size"> & { count: 1 };
 export interface GalleryPage {
     items: GalleryItem[];
     total: number;

@@ -251,3 +251,18 @@ test.each(["已加载", "返回时补载", "续写失败"])("从回看返回当�
             expect(current().reviewing).toBe(false);
         } finally { fetcher.mockRestore(); }
     }));
+
+test("比较选定有后代的兄弟答案后立即沿选定回答续问，不等事件也不跳至后代", () =>
+    withMounted(async ({ render, actFlush, host }) => {
+        const { Reader, current } = reader({ conversation: base, messages: rows });
+        await render(<Reader />);
+        await actFlush(() => current().locate("end"));
+        expect(current().reviewing).toBe(true);
+        await actFlush(() => current().continueComparison({ ...base, activeLeafMessageId: "b", branchRevision: 2 }));
+        expect(host.textContent).toBe("b");
+        expect(current().leaf).toBe("b");
+        expect(current().branch.map((m) => m.id)).toEqual(["root", "b"]);
+        expect(current().reviewing).toBe(false);
+        await actFlush(() => current().continueComparison(base));
+        expect(current().leaf).toBe("b");
+    }));

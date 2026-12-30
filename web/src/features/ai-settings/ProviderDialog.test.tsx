@@ -12,18 +12,18 @@ vi.mock("../ask/ai-access.tsx", () => ({ useAiPolicy: () => ({ can: writable, au
 
 const baseUrl = "https://example.test/tenant/v1";
 const preview = {
-    previewId: "preview-1", complete: true, models: [{
+    previewId: "preview-1", imageDefaults: "reviewed", complete: true, models: [{
         id: "raw-id", displayName: "Other name", chat: true, streaming: true, imageProtocol: "openai",
         imageGeneration: false, imageEditing: false, suggestedImageGeneration: true, source: "suggestion",
     }],
 };
 
-async function mount(ctx: MountedDomContext, editing: AiProviderDto | null = null, prefill = true, options?: { action?: "manual" | "review"; defaults?: { imageGeneration: string } }) {
+async function mount(ctx: MountedDomContext, editing: AiProviderDto | null = null, prefill = true, options?: { action?: "manual" | "review"; defaults?: { imageGeneration: string; imageDefaults?: string } }) {
     // UI primitives need the DOM installed by withMounted before module evaluation.
     const { ProviderDialog } = await import("./ProviderDialog.tsx");
     const save = vi.fn(async (_payload: ProviderSavePayload) => "请重试");
     const render = () => ctx.render(<EscapeLayerProvider><ProviderDialog open editingProvider={editing} isAdmin working={false}
-        {...options} onSave={save} onClose={() => {}} /></EscapeLayerProvider>);
+        defaults={{ imageDefaults: "reviewed" }} {...options} onSave={save} onClose={() => {}} /></EscapeLayerProvider>);
     await render();
     const fill = (id: string, value: string) => ctx.actFlush(() => {
         const field = ctx.mustQuery<HTMLInputElement | HTMLTextAreaElement>(`#${id}`);
@@ -61,6 +61,7 @@ test("预览不采纳建议或默认；仅提交用户修改，撤权时保留�
             await click("添加并应用");
             expect(save.mock.calls[1][0]).toMatchObject({
                 changes: [{ id: "raw-id", imageGeneration: true, chat: false }], generationDefault: "raw-id",
+                expectedImageDefaults: "reviewed",
             });
             writable.mockReturnValue(false);
             await render();
@@ -77,11 +78,19 @@ test("预览不采纳建议或默认；仅提交用户修改，撤权时保留�
     }
 });
 
+test("目录快照与页面偏好不一致时不能确认替换旧默认", () =>
+    withMockFetch(async () => okEnvelopeResponse(preview), () => withMounted(async (ctx) => {
+        const { click } = await mount(ctx, null, true, { defaults: { imageGeneration: "X", imageDefaults: "stale" } });
+        await click("获取模型");
+        await click("raw-id 图片生成");
+        expect(ctx.document.body.textContent).toContain("默认偏好已变化");
+        expect(ctx.query('[aria-label="raw-id 设为我的生成默认"]')).toBeNull();
+    })));
 test("手动添加去重、独立指定用途，重试不重复创建或访问目录", async () => {
     const fetch = vi.fn(async () => okEnvelopeResponse(preview));
     await withMockFetch(fetch, () => withMounted(async (ctx) => {
         const { click, fill, save } = await mount(ctx);
-        await click("手动添加");
+        await click("按 ID 添加");
         await fill("ai-manual-ids", "a\na,b");
         await click("a 对话");
         await click("b 图片编辑");
@@ -122,7 +131,7 @@ test("Gemini 粘贴目录地址后按实际 ID 去重，非法路径不可提交
     const { click, fill, save } = await mount(ctx);
     await fill("ai-provider-base-url", "https://GENERATIVELANGUAGE.GOOGLEAPIS.COM:443/v1beta/models/");
     await fill("ai-api-key", "test-key");
-    await click("手动添加");
+    await click("按 ID 添加");
     await fill("ai-manual-ids", "models/");
     expect(ctx.document.body.textContent).toContain("请输入有效的 Gemini 模型 ID");
     await fill("ai-manual-ids", "models/models/foo");
@@ -268,6 +277,30 @@ test("添加时对话能力须单独确认，关闭对话清除确认但保留�
     }));
 });
 
+test("完整目录下架影响在筛选后保留，取消选择撤销确认", () => {
+    const removed = { ...preview.models[0], id: "old", changed: true, missing: true, defaults: ["chat"] };
+    return withMockFetch(async () => okEnvelopeResponse({ ...preview, models: [removed] }), () => withMounted(async (ctx) => {
+        const { click, save } = await mount(ctx, {
+            id: "p", ownerUserId: "owner", scope: "user", baseUrl, name: "Proxy", apiKeyMasked: "***",
+            discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0,
+        }, false, { action: "review" });
+        await click("获取模型");
+        await click("old 应用差异");
+        expect(ctx.document.body.textContent).not.toContain("应用选中项");
+        await click("确认更新影响");
+        await click("old 应用差异");
+        expect(save).not.toHaveBeenCalled();
+        await click("old 应用差异");
+        await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLInputElement>('[aria-label="搜索模型名称或 ID"]'), "other", ctx.env.win));
+        expect(ctx.document.body.textContent).toContain("old：停止派发");
+        expect(ctx.document.body.textContent).toContain("影响默认用途：对话");
+        expect(ctx.document.body.textContent).not.toContain("应用选中项");
+        await click("确认更新影响");
+        await click("应用选中项");
+        expect(save.mock.calls[0][0]).toMatchObject({ selected: ["old"], previewId: preview.previewId });
+    }));
+});
+
 test("无目录差异时仅批量确认可见且已开对话的建议，取消行后不再提交确认", async () => {
     const result = { ...preview, models: ["chat-a", "chat-b", "other", "chat-off", "chat-manual", "chat-locked", "chat-missing"].map(id => ({
         ...preview.models[0], id, displayName: id, suggestedImageGeneration: false, chatSuggestion: { tools: true },
@@ -329,7 +362,7 @@ test("Ollama 本机免认证须主动选择，切换协议清除密钥；非图�
     await fill("ai-api-key", "temporary");
     await click("本机免认证");
     expect(ctx.query("#ai-api-key")).toBeNull();
-    await click("手动添加");
+    await click("按 ID 添加");
     expect(ctx.document.activeElement?.id).toBe("ai-manual-ids");
     await fill("ai-manual-ids", "local:latest");
     await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLInputElement>('[aria-label="local:latest 别名"]'), "本地对话", ctx.env.win));
@@ -341,7 +374,7 @@ test("Ollama 本机免认证须主动选择，切换协议清除密钥；非图�
     });
     expect(save.mock.calls[0][0].manualModels?.[0].imageProtocol).toBeUndefined();
     await click("返回连接设置");
-    expect(ctx.document.activeElement?.textContent).toBe("手动添加");
+    expect(ctx.document.activeElement?.textContent).toBe("按 ID 添加");
     await click("本机免认证");
     await fill("ai-api-key", "temporary");
     await ctx.actFlush(() => ctx.mustQuery("summary").click());
@@ -361,7 +394,7 @@ test("窄窗核对原值与建议；筛选后只提交选中项，取消选择�
         const { click, save } = await mount(ctx, {
             id: "p", ownerUserId: "owner", scope: "user", baseUrl, name: "Proxy", apiKeyMasked: "***",
             discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0,
-        }, false, { action: "review", defaults: { imageGeneration: "old-pk" } });
+        }, false, { action: "review", defaults: { imageGeneration: "old-pk", imageDefaults: "reviewed" } });
         await click("获取模型");
         const search = ctx.mustQuery<HTMLInputElement>('[aria-label="搜索模型名称或 ID"]');
         expect(ctx.document.activeElement).toBe(search);
@@ -376,9 +409,11 @@ test("窄窗核对原值与建议；筛选后只提交选中项，取消选择�
         await click(id + " 设为我的生成默认");
         expect(ctx.document.body.textContent).not.toContain("应用选中项");
         await click("确认替换默认模型");
+        await click("确认更新影响");
         await click("应用选中项");
         expect(save.mock.calls[0][0]).toMatchObject({
             selected: [id], changes: [{ id, imageGeneration: true }], generationDefault: id, replaceDefaults: true,
+            expectedImageDefaults: "reviewed",
         });
     }));
 });
@@ -406,8 +441,8 @@ test("重新识别时保护手动模型和不完整主目录的存量模型，�
 });
 
 test("手动列表修正错误保留行编辑，替换不可见默认仍需确认", () => withMounted(async (ctx) => {
-    const { click, fill, save } = await mount(ctx, null, true, { defaults: { imageGeneration: "" } });
-    await click("手动添加");
+    const { click, fill, save } = await mount(ctx, null, true, { defaults: { imageGeneration: "", imageDefaults: "reviewed" } });
+    await click("按 ID 添加");
     await fill("ai-manual-ids", "art");
     await click("art 图片生成");
     await click("art 设为我的生成默认");
@@ -419,13 +454,13 @@ test("手动列表修正错误保留行编辑，替换不可见默认仍需确�
     await click("确认替换默认模型");
     await click("添加并应用");
     expect(save.mock.calls[0][0]).toMatchObject({
-        generationDefault: "art", replaceDefaults: true, manualModels: [{ id: "art", imageGeneration: true }],
+        generationDefault: "art", replaceDefaults: true, expectedImageDefaults: "reviewed", manualModels: [{ id: "art", imageGeneration: true }],
     });
 }));
 
 test("表格粘贴不把别名当作 ID，同一 ID 的冲突须解决后再提交", () => withMounted(async (ctx) => {
     const { click, fill, save } = await mount(ctx);
-    await click("手动添加");
+    await click("按 ID 添加");
     const batch = "a\tAlias A\t对话\nb\t别名\t生成、编辑";
     await fill("ai-manual-ids", batch + "\nb\t另一名称\t生成");
     expect(ctx.document.body.textContent).toContain("同一 ID 的别名或用途不一致");

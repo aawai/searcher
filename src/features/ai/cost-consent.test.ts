@@ -4,8 +4,12 @@ import type { ContextPreview } from "../../shared/ai/context.ts";
 import type { TaskSnapshot } from "../../shared/ai/tasks.ts";
 import { createTestStore, expectOk, withTestApp } from "../../testing/helpers.ts";
 import { managePrice } from "./pricing.ts";
+import { stageSource } from "./source-service.ts";
+import { indexKind } from "./source-index.ts";
+import type { SourceImport } from "../../shared/ai/sources.ts";
 import { AiService } from "./service.ts";
 import { AiSpaceService } from "./space-service.ts";
+import { saveBackground } from "./context-references.ts";
 import { createOpenAIMockFetch, createTestProvider, PNG_1X1_DATA_URL, SSE_DONE, sseContent, sseResponse, TEST_KEY, withDeadline } from "./test-helpers.ts";
 
 async function challenge(response: Response): Promise<AiCostConfirmation> {
@@ -20,6 +24,36 @@ async function challenge(response: Response): Promise<AiCostConfirmation> {
 const sse = "/api/ai/chat/stream";
 const queue = "/api/ai/tasks";
 const costHeader = (approval?: AiCostConfirmation) => approval ? { "X-AI-Confirmation": approval.token } : undefined;
+
+test("继承工具在费用确认期间关闭，原确认不能重新授权", async () => {
+    const store = await createTestStore();
+    let calls = 0;
+    const ai = new AiService({ store, encryptionKey: TEST_KEY,
+        fetchFn: createOpenAIMockFetch({
+            models: [{ id: "tool-model", supports_text: true, supports_streaming: true, supports_tools: true }],
+            onChat() { calls++; return sseResponse([sseContent("回答"), SSE_DONE]); },
+        }),
+    });
+    await withTestApp(async ({ seedUser, request }) => {
+        try {
+            const { user, token } = await seedUser("inherited_owner");
+            await createTestProvider(ai, user.id);
+            const setDefault = async (apps: boolean) => expectOk(await request("/api/preferences", {
+                method: "PATCH", token, body: { aiGenerationDefaults: { tools: { apps } } },
+            }));
+            const send = (approval?: AiCostConfirmation) => request(sse, {
+                method: "POST", token, headers: costHeader(approval),
+                body: { requestKey: "inherited", message: "提问", tools: { apps: true }, inheritedTools: ["apps"] },
+            });
+            await setDefault(true);
+            const approval = await challenge(await send());
+            await setDefault(false);
+            expect((await send(approval)).status).toBe(409);
+            expect(await ai.tasks.recent(user.id)).toEqual([]);
+            expect(calls).toBe(0);
+        } finally { await ai.tasks.shutdown(); }
+    }, { store, ai });
+});
 
 test("旧 SSE、首页、编辑器和队列绑定真实接收方与范围；仅普通同风险可复用，缺键与伪确认不派发", async () => {
     const store = await createTestStore();
@@ -78,6 +112,88 @@ test("旧 SSE、首页、编辑器和队列绑定真实接收方与范围；仅�
             const preview = await expectOk<ContextPreview>(await send(body, undefined, owner.token, "/api/ai/context/preview"));
             expect(preview.price).toBe(price.recipients[0].price);
             expect(calls).toBe(3);
+        } finally { await ai.tasks.shutdown(); }
+    }, { store, ai });
+});
+
+test("严格重答及另存的回答跨商需逐次确认；未命中的生成版本不计入转发", async () => {
+    const store = await createTestStore();
+    const sent: string[] = [];
+    const ai = new AiService({ store, encryptionKey: TEST_KEY,
+        fetchFn: createOpenAIMockFetch({ models: ["one"], onChat({ body }) {
+            sent.push(JSON.stringify(body));
+            return sseResponse([sseContent(sent.length === 1 ? "privategenerated" : "结论 [E1]「publicterm」"), SSE_DONE]);
+        } }),
+    });
+    await withTestApp(async ({ seedUser, request }) => {
+        try {
+            const { user, token } = await seedUser("cost_saved_answer");
+            const a = await createTestProvider(ai, user.id);
+            const b = await createTestProvider(ai, user.id, { baseUrl: "https://second.example.com/v1" });
+            const space = await new AiSpaceService(store).create(user.id, { name: "材料" });
+            const index = async (input: SourceImport) => {
+                const payload = await store.nativeTransaction((db) => stageSource(db, user.id, space.id, input, Date.now()));
+                const task = await ai.tasks.submit(user.id, { kind: indexKind, requestKey: crypto.randomUUID(), payload });
+                expect((await ai.tasks.wait(user.id, task.taskId)).status).toBe("succeeded");
+                return { sourceId: payload.sourceId, versionId: payload.versionId, revision: payload.revision + 1 };
+            };
+            const submit = (requestKey: string, payload: object, approval?: AiCostConfirmation) => request(queue, {
+                token, method: "POST", headers: costHeader(approval), body: { kind: "chat", requestKey, payload },
+            });
+            const run = async (key: string, payload: object, approval?: AiCostConfirmation) => {
+                const task = await expectOk<TaskSnapshot>(await submit(key, payload, approval));
+                const result = await ai.tasks.wait(user.id, task.taskId);
+                expect(result.status).toBe("succeeded");
+                return result;
+            };
+            const personal = { providerId: a.id, modelId: "one", message: "另存的回答" };
+            const original = await run("personal", personal, await challenge(await submit("personal", personal)));
+            const text = await index({ kind: "text", title: "原始资料", text: "publicterm" });
+            const context = { mode: "strict", reading: "full", sources: [text], expectedSpaceRevision: 1 };
+            const strict = { ...personal, spaceId: space.id, context, message: "originalquestion" };
+            const first = await run("first", strict, await challenge(await submit("first", strict)));
+            const ordinary = { ...strict, providerId: b.id, message: "publicterm" };
+            const grant = await challenge(await submit("ordinary", ordinary));
+            expect(grant.eachTime).toBe(false);
+            await run("ordinary", ordinary, grant);
+            const replay = { ...ordinary, conversationId: first.conversationId, regenerateMessageId: first.resultId,
+                expectedRevision: 0, expectedBranchRevision: 1, expectedActiveLeafMessageId: first.resultId };
+            const reask = await challenge(await submit("reask", replay));
+            expect(reask.eachTime).toBe(true);
+            expect(reask.scope).toContain("跨服务商转发历史消息");
+            await run("reask", replay, reask);
+            expect(sent.at(-1)).toContain("originalquestion");
+
+            await ai.deleteProvider(user.id, a.id);
+            const saved = await index({ kind: "answer", title: "回答", messageId: original.resultId!, confirmed: true });
+            const versions = await expectOk<{ versionId: string; generated?: { providerId: string } }[]>(
+                await request("/api/ai/sources", { token }));
+            expect(versions.find((v) => v.versionId === saved.versionId)?.generated?.providerId).toBe(a.id);
+            const skipped = { ...ordinary, context: { ...context, excerptMessageIds: [original.resultId] } };
+            await run("excluded", skipped);
+            expect(sent.at(-1)).not.toContain("privategenerated");
+            const beforeRefusal = sent.length;
+            const generatedOnly = { ...ordinary, context: { ...context, sources: [saved] } };
+            const refused = await run("local", generatedOnly);
+            expect(refused.attempts).toEqual([]);
+            expect(sent).toHaveLength(beforeRefusal);
+            const analyze = { ...generatedOnly, context: { ...generatedOnly.context, reading: "analyze" } };
+            const preview = await expectOk<ContextPreview>(await request("/api/ai/context/preview", {
+                token, method: "POST", body: analyze,
+            }));
+            const consent = await challenge(await submit("batch", { ...analyze, previewId: preview.previewId }));
+            expect(consent.eachTime).toBe(true);
+            expect(consent.scope).toContain("跨服务商转发历史消息");
+            expect(sent).toHaveLength(beforeRefusal);
+            const mixed = { ...ordinary, context: { ...context, sources: [text, saved] } };
+            await run("miss", { ...mixed, context: { ...mixed.context, reading: "relevant" } });
+            expect(sent.at(-1)).not.toContain("privategenerated");
+            const cross = await challenge(await submit("full", mixed));
+            expect(cross.eachTime).toBe(true);
+            expect(cross.scope).toContain("跨服务商转发历史消息");
+            await run("full", mixed, cross);
+            expect(sent.at(-1)).toContain("privategenerated");
+            expect((await challenge(await submit("again", mixed))).eachTime).toBe(true);
         } finally { await ai.tasks.shutdown(); }
     }, { store, ai });
 });
@@ -150,6 +266,40 @@ test("同名服务商切换后逐次确认真实历史及文本附件，拒绝�
             expect(history.scope).toContain("跨服务商转发历史消息");
             expect(history.eachTime).toBe(true);
             expect(calls).toBe(5);
+
+            // Same-class consent already exists for ordinary references, summaries and memories.
+            const rendered = { ...plain, context: { excerptBackground: "res", excerptMessageIds: [first.resultId] } };
+            const excerpt = await challenge(await submit("rendered", rendered));
+            expect(excerpt.eachTime).toBe(true);
+            expect(excerpt.scope).toContain("跨服务商转发历史消息");
+            const summarize = async (origin: TaskSnapshot) => {
+                await store.nativeTransaction((db) => saveBackground(db, user.id, origin.conversationId!, {
+                    expectedRevision: 0, expectedBranchRevision: 1,
+                    summary: { throughId: origin.resultId!, text: "摘要 SUMMARY-7281" },
+                }, Date.now()));
+                return { ...plain, conversationId: origin.conversationId, expectedRevision: 1,
+                    expectedBranchRevision: 1, expectedActiveLeafMessageId: origin.resultId };
+            };
+            await run("same-summary", await summarize(ordinary));
+            const summary = await challenge(await submit("other-summary", await summarize(first)));
+            expect(summary.scope).toContain("阶段摘要");
+            expect(summary.scope).toContain("跨服务商转发历史消息");
+            expect(summary.eachTime).toBe(true);
+            expect(summary.scope).not.toContain("SUMMARY-7281");
+            await spaces.remember(user.id, { scope: "global", topic: "偏好", content: "简短", sourceMessageId: ordinary.resultId });
+            await run("same-memory", plain);
+            await spaces.remember(user.id, { scope: "global", topic: "补充", content: "MEMORY-6214", sourceMessageId: first.resultId });
+            const memory = await challenge(await submit("other-memory", plain));
+            expect(memory.scope).toContain("记忆");
+            expect(memory.scope).toContain("跨服务商转发历史消息");
+            expect(memory.scope).not.toContain("MEMORY-6214");
+            expect(memory.eachTime).toBe(true);
+            const fresh = await challenge(await submit("revoke-rendered", rendered));
+            await store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_messages SET excluded=1 WHERE id=?").run(first.resultId!);
+            });
+            expect((await submit("revoke-rendered", rendered, fresh)).status).toBe(409);
+            expect(calls).toBe(7);
         } finally { await ai.tasks.shutdown(); }
     }, { store, ai });
 });

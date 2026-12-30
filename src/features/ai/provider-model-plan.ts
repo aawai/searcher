@@ -65,6 +65,8 @@ export function catalogMetadata(model: Discovery, previous: ModelMetadata, exten
         imageEditing: manual ? undefined : model.supportsImageEditing,
     });
     metadata.homeChat = model.homeChat;
+    // Returning to the catalog does not confirm a new automatic chat target.
+    if (previous.withdrawn?.isDefault) metadata.pendingChatReselection = true;
     delete metadata.withdrawn;
     delete metadata.catalogPrice;
     if (model.catalogPrice) {

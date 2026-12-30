@@ -218,6 +218,13 @@ function createVersion(
         holdAsset(db, userId, data.assetId, holder, data.from);
     assertStorageCapacity(db, userId, textBytes);
     const doc = input.kind === "document";
+    // Provider deletion clears the message FK. Preserve the retained attribution
+    // before the source becomes independent of the original conversation.
+    if (data.origin?.messageId && !data.origin.providerId) {
+        const retained = db.prepare("SELECT provider_id FROM ai_history_origins WHERE message_id=?")
+            .get(data.origin.messageId);
+        if (retained) data.origin.providerId = String(retained.provider_id);
+    }
     db.prepare(
         `INSERT INTO ai_source_versions(id,user_id,title,kind,document_id,document_version,asset_id,generated,digest,size,characters,gaps,extractor,staging,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(

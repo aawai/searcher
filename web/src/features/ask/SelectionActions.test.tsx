@@ -20,5 +20,10 @@ test("跨段及代码块的选区与偏移只计正文，忽略工具栏", async
         });
         range.selectNodeContents(host.querySelector("button")!);
         expect(selectedAnswer(host, range)).toBeNull();
+        const marker = document.createComment("boundary");
+        last.append(marker, "SECRET-8741");
+        range.setStart(last.firstChild!, 0);
+        range.setEnd(marker, 0);
+        expect(selectedAnswer(host, range)).toBeNull();
     });
 });

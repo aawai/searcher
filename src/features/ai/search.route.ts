@@ -3,7 +3,7 @@ import * as v from "valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { aiResponse } from "./ai-response.ts";
 import { AiServiceError } from "./errors.ts";
-import { searchHistory } from "./search-service.ts";
+import { historyFacets, searchHistory } from "./search-service.ts";
 import type { AiService } from "./service.ts";
 
 const id = v.optional(
@@ -29,6 +29,7 @@ const historySchema = v.strictObject({
     role: v.optional(v.picklist(["assistant", "user"])),
     spaceId: id,
     modelId: id,
+    providerId: v.optional(v.pipe(v.string(), v.maxLength(512), v.transform((value) => value || null))),
     documentId: id,
     cursor: id,
     hasDocument: flag,
@@ -55,6 +56,13 @@ export function registerAiSearchRoutes(
     deps: AppDeps,
     _service: AiService,
 ) {
+    routes.get("/api/ai/search/facets", (c) =>
+        aiResponse(c, () => {
+            const result = v.safeParse(v.strictObject({ spaceId: id }), c.req.query());
+            if (!result.success) throw new AiServiceError("筛选范围无效", 400);
+            return historyFacets(deps.store, c.get("user").id, result.output.spaceId);
+        }),
+    );
     routes.get("/api/ai/search", (c) =>
         aiResponse(c, () => {
             const result = v.safeParse(historySchema, c.req.query());
@@ -64,6 +72,7 @@ export function registerAiSearchRoutes(
                 (q.from !== undefined &&
                     q.to !== undefined &&
                     q.from >= q.to) ||
+                (q.providerId !== undefined && !q.modelId) ||
                 (q.documentId && q.hasDocument === false)
             )
                 throw new AiServiceError("搜索条件冲突", 400);

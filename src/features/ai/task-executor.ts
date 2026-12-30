@@ -3,6 +3,8 @@ import type { TaskBudget } from "../../shared/ai/tasks.ts";
 export interface TaskTarget {
     costRisk?: string;
     disclosure?: { scope: string; spaceId?: string | null; estimatedInput?: number; eachTime?: boolean };
+    /** Strict evidence refusal without a model call, computed only by the executor. */
+    localOnly?: true;
     /** Server-owned mode, never read from caller payloads. */
     interactiveChat?: true;
     recipients?: { providerId: string; modelId: string }[];

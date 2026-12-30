@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { EscapeLayerProvider } from "../components/ui/escape-layer-stack.tsx";
 import { api, bindApiAccount, chatStream, json, sessionConfirmGate } from "../lib/api.ts";
-import { okEnvelopeResponse, withMockFetch } from "../testing/helpers.ts";
+import { createFakeTimers, flushMicrotasks, okEnvelopeResponse, withMockFetch } from "../testing/helpers.ts";
 import { withMounted, type MountedDomContext } from "../testing/react.ts";
 
 // Import dialog primitives only after withMounted installs the SDK's DOM globals.
@@ -137,5 +137,47 @@ test("a queued stream cannot cross account boundaries or approve a mismatched ke
         await expect(chatStream(submit)).rejects.toThrow("无法核对");
         expect(ctx.query(approve)).toBeNull();
         expect(calls).toBe(1);
+    })).finally(() => bindApiAccount(null));
+});
+
+test.each(["expiry", "offline", "reauth", "permission", "mismatch"])("inline %s prevents stale dispatch and keeps the global coordinator exclusive", async (reason) => {
+    bindApiAccount("owner");
+    let calls = 0;
+    await withMockFetch(async () => {
+        calls++;
+        return challenge();
+    }, () => withMounted(async (ctx) => {
+        await mountConsent(ctx);
+        const timers = createFakeTimers();
+        timers.install();
+        try {
+            let decide: ((ok: boolean) => void) | undefined;
+            const result = api("/api/ai/tasks", {
+                ...json("POST", { requestKey: "request-1", kind: "image-generation", payload: { count: reason === "mismatch" ? 1 : 2 } }),
+                presentAiConfirmation: (next) => { decide = next?.decide; },
+                verifyAiPermission: async () => reason !== "permission",
+            }).catch(e => e);
+            await flushMicrotasks(12);
+            expect(ctx.query(approve)).toBeNull();
+            if (reason === "mismatch") {
+                expect(decide).toBeUndefined();
+                expect(await result).toMatchObject({ code: 409 });
+                expect(calls).toBe(1);
+                return;
+            }
+            expect(decide).toBeTypeOf("function");
+            const oldDecision = decide!;
+            await expect(api("/api/ai/tasks", submit)).rejects.toThrow("请先完成");
+            if (reason === "expiry") await timers.tick(300_000);
+            if (reason === "offline") window.dispatchEvent(new Event("offline"));
+            if (reason === "reauth") sessionConfirmGate.hold();
+            oldDecision(true);
+            expect(decide).toBeUndefined();
+            expect(await result).toMatchObject({ code: reason === "reauth" ? 401 : reason === "permission" ? 403 : 428 });
+            expect(calls).toBe(2);
+        } finally {
+            timers.restore();
+            sessionConfirmGate.resolve(false);
+        }
     })).finally(() => bindApiAccount(null));
 });

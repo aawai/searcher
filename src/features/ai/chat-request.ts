@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { CANONICAL_REASONING_EFFORTS } from "./model-capabilities.ts";
-import type { ChatStreamRequest } from "./types.ts";
+import type { ChatStreamRequest, ConversationInteraction } from "./types.ts";
 import { AiServiceError } from "./errors.ts";
 
 const optBool = v.optional(v.boolean());
@@ -37,12 +37,43 @@ export const contextSchema = v.object({
     reading: v.optional(v.picklist(["auto", "relevant", "full", "analyze"])),
     excludeMemoryIds: v.optional(ids),
     omittedIds: v.optional(ids),
+    excerptMessageIds: v.optional(ids),
+    excerptBackground: v.optional(v.pipe(v.string(), v.maxLength(20000), v.regex(/\S/))),
     background: v.optional(v.pipe(v.string(), v.maxLength(20000))),
     skipSummary: optBool,
     excludeHistoricalImages: optBool,
     expectedSpaceRevision: v.optional(revision),
 });
+const toolFields = {
+    documents: optBool,
+    apps: optBool,
+    webSearch: optBool,
+    images: optBool,
+};
+export const interactionSchema = v.strictObject({
+    modelPk: v.optional(v.nullable(id)),
+    tools: v.optional(v.strictObject(toolFields)),
+});
+
+export function encodeInteraction(value: ConversationInteraction): string {
+    const parsed = v.safeParse(interactionSchema, value);
+    if (!parsed.success) throw new AiServiceError("对话偏好格式有误");
+    return JSON.stringify({ version: 1, ...parsed.output });
+}
+
+export function decodeInteraction(json: string): ConversationInteraction {
+    const { version, ...interaction } = JSON.parse(json);
+    if (version !== 1) throw new AiServiceError("对话偏好版本已变更，请升级后重试。", 409);
+    return v.parse(interactionSchema, interaction);
+}
+
 export const ChatStreamFields = {
+    automaticModel: v.optional(v.boolean()),
+    interaction: v.optional(interactionSchema),
+    inheritedTools: v.optional(v.pipe(
+        v.array(v.picklist(["documents", "apps", "webSearch"])),
+        v.maxLength(3),
+    )),
     conversationId: v.optional(id),
     providerId: v.optional(id),
     modelId: v.optional(id),
@@ -56,14 +87,7 @@ export const ChatStreamFields = {
     historyEnabled: optBool,
     systemInstruction: v.optional(v.pipe(v.string(), v.maxLength(64000))),
     attachments: v.optional(v.array(attachment)),
-    tools: v.optional(
-        v.object({
-            documents: optBool,
-            apps: optBool,
-            webSearch: optBool,
-            images: optBool,
-        }),
-    ),
+    tools: v.optional(v.object(toolFields)),
     reasoningEffort: v.optional(v.picklist(CANONICAL_REASONING_EFFORTS)),
     temperature: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(2))),
     topP: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),

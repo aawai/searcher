@@ -835,6 +835,8 @@ async function searchHistory(
     query: string,
     selected: AiMemory[],
     now: number,
+    omittedIds?: readonly string[],
+    excerpts?: ReadonlySet<string>,
 ): Promise<SpaceHistoryHit[]> {
     const words = new Set<string>();
     for (const token of segmenter.segment(query.slice(0, 2048).toLowerCase())) {
@@ -872,10 +874,17 @@ async function searchHistory(
         undefined,
         {
             memories: selected,
+            omittedIds,
             now: () => now,
             sameSpace: true,
         },
     );
+    const allowedConversation = omittedIds?.length
+        ? sql`${conversations.id} NOT IN (SELECT value FROM json_each(${JSON.stringify(omittedIds)}))`
+        : undefined;
+    const allowedMessage = excerpts?.size
+        ? sql`${messages.id} NOT IN (SELECT value FROM json_each(${JSON.stringify([...excerpts])}))`
+        : undefined;
     const page = (offset: number) =>
         db
             .select({
@@ -903,6 +912,8 @@ async function searchHistory(
                     conversationId
                         ? ne(conversations.id, conversationId)
                         : undefined,
+                    allowedConversation,
+                    allowedMessage,
                     validProjection(),
                     reusable,
                     sql`${score}>0`,
@@ -930,6 +941,8 @@ export async function resolveSpaceContext(
         spaceId?: string | null;
         conversationId?: string | null;
         omitConversationId?: string;
+        omittedIds?: readonly string[];
+        excerpts?: ReadonlySet<string>;
         expectedSpaceRevision?: number;
         query?: string;
         excludeMemoryIds?: string[];
@@ -959,7 +972,10 @@ export async function resolveSpaceContext(
                   true,
                   options.excludeMemoryIds,
               )
-          ).filter((m) => !excluded.has(m.id));
+          ).filter((m) =>
+              !excluded.has(m.id) &&
+              (!m.sourceMessageId || !options.excerpts?.has(m.sourceMessageId)),
+          );
     const history =
         !strict && space?.historySearch && query
             ? await searchHistory(
@@ -970,6 +986,8 @@ export async function resolveSpaceContext(
                   query,
                   selected,
                   options.now ?? Date.now(),
+                  options.omittedIds,
+                  options.excerpts,
               )
             : [];
     const fingerprint = digest(

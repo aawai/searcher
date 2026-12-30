@@ -2,7 +2,6 @@ import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { useEffect, useState } from "react";
 import { useAiAccess } from "./ai-access.tsx";
 import { sourceAiRange } from "../documents/editor-ai-range.ts";
-import { Slash } from "lucide-react";
 import type { MessageContext } from "@shared/ai/context.ts";
 import type { AiSpace, SpaceSummary } from "@shared/ai/spaces.ts";
 import {
@@ -46,48 +45,15 @@ import {
 } from "../omnibox/workbench.ts";
 export type { WorkbenchDraft };
 
-interface MenuProps {
+interface WorkbenchProps {
+    onClose: () => void;
     draft: string;
     spaceId?: string | null;
     notes?: readonly MentionedNoteItem[];
     lockedSpace?: boolean;
+    toolsLocked?: boolean;
     onApply: (value: WorkbenchDraft) => void;
 }
-export function WorkbenchMenu(props: MenuProps) {
-    const [open, setOpen] = useState(false);
-    const can = useAiAccess();
-    const slash =
-        (props.draft !== "/生图" || can("images", "send")) &&
-        /^\/(?:总结|翻译|对比资料|提取待办|生图)?$/u.test(props.draft);
-    useEffect(() => {
-        if (slash) setOpen(true);
-    }, [slash]);
-    return (
-        <>
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="快捷操作与片段"
-                title="快捷操作与片段（/）"
-                onClick={() => setOpen(true)}
-            >
-                <Slash size="1em" />
-            </Button>
-            {open && (
-                <WorkbenchDialog
-                    {...props}
-                    onClose={() => setOpen(false)}
-                    onApply={(value) => {
-                        props.onApply(value);
-                        setOpen(false);
-                    }}
-                />
-            )}
-        </>
-    );
-}
-
 type Panel = "templates" | "documents" | "snippets" | "current" | "spaces";
 interface Template {
     name: string;
@@ -291,7 +257,6 @@ function TemplateEditor({
     );
 }
 
-type WorkbenchProps = MenuProps & { onClose: () => void };
 
 export default function WorkbenchDialog(props: WorkbenchProps) {
     const session = useArtifactSession();
@@ -304,6 +269,7 @@ function Workbench({
     spaceId,
     notes = [],
     lockedSpace,
+    toolsLocked,
     onClose,
     onApply,
     events,
@@ -703,6 +669,7 @@ function Workbench({
                                 <Button
                                     key={id}
                                     variant={tool === id ? "default" : "ghost"}
+                                    disabled={toolsLocked}
                                     aria-pressed={tool === id}
                                     onClick={() =>
                                         setTool(tool === id ? undefined : id)
@@ -717,7 +684,8 @@ function Workbench({
                     )}
                     <p className={muted}>
                         只填入草稿，不会立即发送。
-                        {tool ? "提交时需确认检索权限。" : "模板不会开启工具。"}
+                        {toolsLocked ? "正在保存对话设置，暂不能更改检索工具。" :
+                            tool ? "提交时需确认检索权限。" : "模板不会开启工具。"}
                     </p>
                 </div>
                 <DialogFooter>
@@ -728,6 +696,7 @@ function Workbench({
                         data-ask-action="apply-workbench"
                         disabled={
                             !!template ||
+                            !!(tool && toolsLocked) ||
                             refs.some((ref) => ref.withdrawn) ||
                             Boolean(space && !activeSpace) ||
                             (image && (!canImage || refs.length > 0))

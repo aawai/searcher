@@ -452,6 +452,30 @@ export function useConversationView({
                 void refresh({ anchor: path.leaf, locate: path, block: "end" });
         }
     }
+    function applyBranch(row: ConversationFullData["conversation"]) {
+        const latest = live.current?.conversation;
+        if (!latest || latest.id !== row.id || olderThan(row, latest)) return false;
+        setData((old) =>
+            old?.conversation.id === row.id && !olderThan(row, old.conversation)
+                ? { ...old, conversation: row }
+                : old,
+        );
+        return true;
+    }
+    function continueComparison(row: ConversationFullData["conversation"]) {
+        const messageId = row.activeLeafMessageId;
+        if (!messageId || !applyBranch(row)) return;
+        cancelNavigation();
+        followed.current = null;
+        setNotice("");
+        setView(undefined);
+        if (live.current?.messages.some((m) => m.id === messageId && !m.unloaded)) {
+            setFocus({ messageId, block: "end" });
+        } else {
+            pending.current.accepted = row;
+            void refresh({ anchor: messageId, selectLeaf: true, afterTask: true });
+        }
+    }
     async function accept() {
         if (!conv || !leaf || side || isStreaming) return;
         const write = Symbol();
@@ -465,13 +489,7 @@ export function useConversationView({
                     expectedBranchRevision: conv.branchRevision ?? 0,
                 }),
             );
-            const latest = live.current?.conversation;
-            if (!accepts.current?.has(write) || !latest || latest.id !== conv.id || olderThan(row, latest)) return;
-            setData((old) =>
-                old?.conversation.id === row.id && !olderThan(row, old.conversation)
-                    ? { ...old, conversation: row }
-                    : old,
-            );
+            if (!accepts.current?.has(write) || !applyBranch(row)) return;
             if (intent !== navigation.current) {
                 // A confirmed switch turns the temporary return into a reading
                 // selection, including any window still being fetched for it.
@@ -554,6 +572,7 @@ export function useConversationView({
         startSide,
         back,
         accept,
+        continueComparison,
         discard,
         reviewing: !side && !!current && leaf !== active && !isStreaming,
         segmented: reading.segmented,

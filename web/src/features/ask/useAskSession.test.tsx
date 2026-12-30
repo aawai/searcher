@@ -19,6 +19,7 @@ import type { ContextPreview } from "@shared/ai/context.ts";
 
 const task = {
     taskId: "pending",
+    kind: "chat" as const,
     conversationId: "old",
     progress: { meta: { conversationId: "old", assistantMessageId: "answer" } },
 };
@@ -34,7 +35,8 @@ const answer = makeAiMessage({
     } as unknown as ContextPreview,
 });
 afterEach(() => vi.restoreAllMocks());
-function fixture(existing = false, routeId?: string, queued = false, spaceId?: string, original = answer) {
+function fixture(existing = false, routeId?: string, queued = false, spaceId?: string, original = answer,
+    messages = [message, original], pinnedReferences?: ConversationFullData["conversation"]["pinnedReferences"]) {
     const submit = vi.fn(async () => task);
     const read = vi.spyOn(network, "api").mockResolvedValue([]);
     vi.spyOn(spaces, "useSpaces").mockReturnValue({
@@ -47,6 +49,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
     const inputRef = { current: "" };
     const epoch = { current: 0 };
     const retryOpen = vi.fn();
+    const adopt = vi.fn();
     const onError = vi.fn();
     const sendImmediate = vi.fn(async () => true);
     const isCurrent = () => true;
@@ -68,8 +71,8 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
         const [instruction, setInstruction] = useState<string | null>("private");
         const [data, setData] = useState<ConversationFullData | null>(
             existing ? {
-                conversation: { id: "c-1", activeLeafMessageId: "answer", historyEnabled: true, spaceId, title: "chat", updatedAt: 1 },
-                messages: [message, original],
+                conversation: { id: "c-1", activeLeafMessageId: "answer", historyEnabled: true, spaceId, pinnedReferences, title: "chat", updatedAt: 1 },
+                messages,
             } as ConversationFullData : null,
         );
         sidebar = useConversationHistory(owner);
@@ -83,6 +86,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
             historyEnabled: true,
             accountId: owner,
             model: models.find(m => m.id === selected), modelPinned: pinned,
+            choice: { value: { modelPk: pinned ? selected : null }, tools, adopt },
             tools, generation: { reasoningEffort: cleared ? undefined : effort }, models,
             clearReasoning: () => setCleared(true),
             runtime: runtime ?? { status: "ready", isCurrent, data: { defaults: { chat: "model", vision: "special", tools: "special",
@@ -100,7 +104,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
         return null;
     }
     return {
-        Editor, models, submit, read, onError, sendImmediate, retryOpen, epoch,
+        Editor, models, submit, read, onError, sendImmediate, retryOpen, epoch, adopt,
         get session() { return session; },
         get history() { return sidebar.history; },
         get loadHistory() { return sidebar.loadHistory; },
@@ -151,6 +155,18 @@ test("moving a conversation uses the instruction belonging to the accepted revis
     });
 });
 
+test("移出空间后立即恢复文档检索，不沿用已清除的固定材料", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true, undefined, false, "space", answer, [message, answer], [{ type: "document", id: "old" }]);
+        await render(<f.Editor tools={{ documents: true }} />);
+        expect(f.session.delivery.build("移动前")).toMatchObject({ modelId: "model", tools: { documents: false } });
+        await actFlush(() => f.session.moved({
+            id: "c-1", userId: "owner", historyEnabled: true, title: "chat", spaceId: null,
+            revision: 2, createdAt: 1, updatedAt: 2,
+        }));
+        expect(f.session.delivery.build("移动后")).toMatchObject({ modelId: "special", tools: { documents: true } });
+    }));
+
 test("only a successful silent refresh supersedes a user refresh failure", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const f = fixture();
@@ -194,6 +210,26 @@ test("background confirmation rechecks chat permission even without references",
     });
 });
 
+test("首发未绑定期间不允许更改接收方或授权，发送失败后可重新选择", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        const pending = Promise.withResolvers<boolean>();
+        f.sendImmediate.mockReturnValueOnce(pending.promise);
+        await render(<f.Editor />);
+        expect(f.session.enableWebSearch).toBeDefined();
+        let sent!: Promise<boolean>;
+        await actFlush(() => { sent = f.session.delivery.send("初次发送"); });
+        expect(f.session.choice.saving).toBe(true);
+        expect(f.session.enableWebSearch).toBeUndefined();
+        await actFlush(() => {
+            expect(f.session.apply({ draft: "保留在工作台", notes: [], tool: "webSearch" })).toBe(false);
+        });
+        await actFlush(async () => { pending.resolve(false); expect(await sent).toBe(false); });
+        expect(f.session.choice.saving).toBeFalsy();
+        expect(f.session.enableWebSearch).toBeDefined();
+    });
+});
+
 test("late acceptance after unmount removes only the submitted revision", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const f = fixture();
@@ -213,6 +249,31 @@ test("late acceptance after unmount removes only the submitted revision", async 
         expect(await sent).toBe(true);
         await render(<f.Editor />);
         expect(f.session.editor.draft.alternatives.map((r) => r.text)).toEqual(["next"]);
+    });
+});
+
+test("restoring a rendered excerpt rechecks only its origin and never restores the unselected answer", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.replace("explain", {
+            excerptBackground: "selected-457", excerptMessageIds: ["answer"],
+        }));
+        await render(null);
+        f.read.mockClear();
+        await render(<f.Editor />);
+        expect(f.session.editor.missingBackground).toBe(true);
+        expect(f.session.delivery.disabled).toBe(true);
+        expect(f.session.editor.selection.background).toBeUndefined();
+        expect(f.session.editor.selection.excerptBackground).toBeUndefined();
+        const check = f.read.mock.calls.find(([path]) => path === "/api/ai/context/references");
+        expect(JSON.parse(String(check?.[1]?.body)).context).toEqual({ references: [], excerptMessageIds: ["answer"] });
+        await actFlush(f.session.editor.dismissBackground);
+        expect(f.session.delivery.build("explain").context?.excerptMessageIds).toEqual(["answer"]);
+        await render(null);
+        await render(<f.Editor />);
+        expect(f.session.editor.missingBackground).toBe(false);
+        expect(f.session.editor.selection.excerptMessageIds).toEqual(["answer"]);
     });
 });
 
@@ -365,6 +426,7 @@ test("failed submission keeps the sent revision and edits; restoring requires th
         await actFlush(() => {
             f.session.editor.onDraftChange("A");
             f.session.editor.draft.attachments(1);
+            f.session.setVision(true);
             f.session.delivery.setBackground(true);
         });
         const pending = Promise.withResolvers<typeof task>();
@@ -503,6 +565,25 @@ test("revocation during confirmation cancels the preview and forbids a stale sub
     });
 });
 
+test("regeneration reviews the saved rendered excerpt without borrowing draft background", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const original = makeAiMessage({ ...answer, context: {
+            ...answer.context!, mode: "normal", references: [], excerptMessageIds: ["source"], excerptBackground: "selected",
+        } });
+        const f = fixture(true, undefined, false, undefined, original);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.update({ background: "PRIVATE-2945" }));
+        f.read.mockResolvedValueOnce({ problems: ["来源已失效"] });
+        await actFlush(async () => {
+            await f.session.delivery.send("again", undefined, { regenerateMessageId: "answer" });
+        });
+        const proposal = JSON.parse(String(f.read.mock.calls.at(-1)?.[1]?.body));
+        expect(proposal.context).toMatchObject({ excerptMessageIds: ["source"], excerptBackground: "selected" });
+        expect(proposal.context.background).toBeUndefined();
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+    });
+});
+
 test("editing ignores unsent context, regeneration reviews only the original references", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const f = fixture(true);
@@ -543,7 +624,7 @@ test("review identifies a changed scope separately from a network failure", asyn
         await actFlush(async () => {
             await f.session.delivery.send("question");
         });
-        expect(f.onError).toHaveBeenLastCalledWith("发送范围已变化，请重新核对本次使用。");
+        expect(f.onError).toHaveBeenLastCalledWith("发送范围已变化，请重新核对。");
         f.read.mockRejectedValueOnce(new Error("internal network detail"));
         await actFlush(async () => {
             await f.session.delivery.send("question");
@@ -562,7 +643,7 @@ test("space handoff honors an empty document list and resets instruction and dra
         }));
         const before = f.session.editor.draft.identity;
         f.read.mockResolvedValue({ defaults: {} });
-        await actFlush(() => f.session.apply({ draft: "next", notes: [], spaceId: "space" }));
+        await actFlush(() => { expect(f.session.apply({ draft: "next", notes: [], spaceId: "space" })).toBe(true); });
         expect(f.session.editor.selection.references).toEqual([]);
         expect(f.session.delivery.build("next").systemInstruction).toBeUndefined();
         expect(f.session.editor.draft.identity).not.toBe(before);
@@ -583,7 +664,11 @@ for (const stage of ["submit", "read"]) {
             let sent!: Promise<boolean>;
             await actFlush(() => { sent = f.session.delivery.send("old"); });
             expect(f.submit).toHaveBeenCalledOnce();
-            if (stage === "read") expect(f.read).toHaveBeenCalledOnce();
+            expect(f.session.choice.saving).toBe(true);
+            if (stage === "read") {
+                expect(f.read).toHaveBeenCalledOnce();
+                expect(f.adopt).toHaveBeenCalledWith("old");
+            } else expect(f.adopt).not.toHaveBeenCalled();
             const before = f.session.editor.draft.identity;
             await actFlush(() => f.session.create({ draft: "next", notes: [] }));
             await actFlush(async () => {
@@ -717,8 +802,9 @@ test("automatic recipients use specialist defaults and invalidate the former pre
         f.session.delivery.preview({ previewId: "old" } as ContextPreview, "image");
         await actFlush(() => f.session.setVision(true));
         expect(f.session.model?.id).toBe("special");
-        await actFlush(async () => { await f.session.delivery.send("image"); });
-        expect(f.sendImmediate).toHaveBeenCalledWith("image", undefined, expect.objectContaining({
+        const inputs = [{ id: "img", name: "sample.png", type: "image" as const, mimeType: "image/png", data: "data:image/png;base64,YQ==" }];
+        await actFlush(async () => { await f.session.delivery.send("image", inputs); });
+        expect(f.sendImmediate).toHaveBeenCalledWith("image", inputs, expect.objectContaining({
             request: expect.objectContaining({ providerId: "p-special", modelId: "special" }),
         }));
         expect(f.sendImmediate.mock.calls[0]).not.toEqual(expect.arrayContaining([
@@ -737,6 +823,136 @@ test("automatic recipients use specialist defaults and invalidate the former pre
         expect(f.session.model?.id).toBe("space-model");
     });
 });
+
+test("原生联网专项失效时阻止自动外置，允许手选同一工具模型或未配置专项", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        const tools = { webSearch: true };
+        const runtime = (nativeWebSearch?: string) => ({ status: "ready", isCurrent: () => true,
+            data: { defaults: { chat: "special", nativeWebSearch }, tools: { webSearch: true } },
+        }) as unknown as ReturnType<typeof useAskCapabilities>;
+        const configured = runtime("special");
+        f.models[1]!.nativeWebSearchMode = "disabled";
+        await render(<f.Editor tools={tools} runtime={configured} />);
+        expect(f.session.guard).toContain("原生联网");
+        await actFlush(async () => { expect(await f.session.delivery.send("search")).toBe(false); });
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        await render(<f.Editor pinned tools={tools} runtime={configured} />);
+        expect(f.session.delivery.disabled).toBe(false);
+        expect(f.session.delivery.build("manual").automaticModel).toBeUndefined();
+        await render(<f.Editor tools={tools} runtime={runtime()} />);
+        expect(f.session.delivery.disabled).toBe(false);
+        expect(f.session.delivery.build("automatic")).toMatchObject({ automaticModel: true, modelId: "special" });
+        Object.assign(f.models[1]!, { nativeWebSearchMode: "gemini_native",
+            capabilityStates: { nativeWebSearch: { status: "failed", effective: false } } });
+        await render(<f.Editor tools={tools} runtime={configured} />);
+        expect(f.session.guard).toContain("重新选择");
+    }));
+
+test.each([false, true])("历史图片按实际分支和范围选模（窗口外 %s）", unloaded =>
+    withMounted(async ({ render, actFlush }) => {
+        const picture = makeAiMessage({ ...message, ...(unloaded ? { unloaded, hasImageInput: true, parts: undefined } : {
+            parts: [{ type: "attachment" as const, id: "pic", name: "x.png", mimeType: "image/png" }],
+        }) });
+        const f = fixture(true, undefined, false, undefined, answer, [picture, answer]);
+        await render(<f.Editor />);
+        expect(f.session.model?.id).toBe("special");
+        await actFlush(async () => { expect(await f.session.delivery.send("再解释一次")).toBe(true); });
+        expect(f.sendImmediate).toHaveBeenCalledWith("再解释一次", undefined, expect.objectContaining({
+            request: expect.objectContaining({ automaticModel: true, providerId: "p-special", modelId: "special" }),
+        }));
+        await actFlush(() => f.session.editor.update({ excludeHistoricalImages: true }));
+        expect(f.session.model?.id).toBe("model");
+        expect(f.session.delivery.build("文字")).toMatchObject({ modelId: "model", automaticModel: true });
+        await actFlush(() => f.session.editor.update({ mode: "strict", excludeHistoricalImages: false }));
+        expect(f.session.model?.id).toBe("model");
+        expect(f.session.delivery.build("编辑", undefined, { editMessageId: "user" }).modelId).toBe("model");
+    }));
+
+test.each([undefined, 0])("固定消息仅取选段或本轮排除后，不重放整张图片（起点 %s）", start =>
+    withMounted(async ({ render, actFlush }) => {
+        const picture = makeAiMessage({ ...message, hasImageInput: true });
+        const previous = makeAiMessage({ ...answer, context: {
+            ...answer.context!, mode: "normal", references: [], omittedIds: ["user"], excludeMemoryIds: ["memory"],
+        } });
+        const f = fixture(true, undefined, false, undefined, previous, [picture, previous],
+            [{ type: "message", id: "user", start }]);
+        await render(<f.Editor />);
+        expect(f.session.model?.id).toBe(start === undefined ? "special" : "model");
+        const replay = f.session.delivery.build("重答", undefined, { regenerateMessageId: "answer" });
+        expect(replay).toMatchObject({ modelId: "model", context: { omittedIds: ["user"], excludeMemoryIds: ["memory"] } });
+        await actFlush(() => f.session.editor.update({ omittedIds: ["user"] }));
+        expect(f.session.delivery.build("仅发文字")).toMatchObject({ automaticModel: true, modelId: "model" });
+    }));
+
+test("明确材料暂停广泛检索，重答使用原材料而非工具返回或当前草稿", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const picture = makeAiMessage({ ...message, hasImageInput: true });
+        const ref = { type: "document" as const, id: "selected", version: 1, title: "Doc" };
+        const previous = makeAiMessage({ ...answer, context: { ...answer.context!, mode: "normal", references: [ref] } });
+        const f = fixture(true, undefined, false, "space", previous, [picture, previous]);
+        f.read.mockImplementation(async url => String(url).includes("model-defaults") ? { defaults: { tools: "space-model" } } : []);
+        await render(<f.Editor tools={{ documents: true }} />);
+        expect(f.session.model?.id).toBe("space-model");
+        const replay = f.session.delivery.build("重答", undefined, { regenerateMessageId: "answer" });
+        expect(replay).toMatchObject({ modelId: "special", tools: { documents: false }, context: { references: [{ id: "selected" }] } });
+        expect(replay.inheritedTools).toBeUndefined();
+        await actFlush(() => f.session.editor.update({ references: [ref] }));
+        expect(f.session.delivery.build("追问")).toMatchObject({ modelId: "special", tools: { documents: false } });
+        expect(f.session.tools.documents).toBe(true);
+        await actFlush(() => f.session.editor.update({ references: [] }));
+        expect(f.session.delivery.build("恢复检索")).toMatchObject({ modelId: "space-model", tools: { documents: true } });
+    }));
+
+test("仅有工具返回的文档不会冒充显式选材", () =>
+    withMounted(async ({ render }) => {
+        const previous = makeAiMessage({ ...answer, context: {
+            ...answer.context!, mode: "normal", references: [{ type: "document", id: "tool-doc", title: "Doc", origin: "tool" }],
+        } });
+        const f = fixture(true, undefined, false, undefined, previous);
+        await render(<f.Editor tools={{ documents: true }} />);
+        const replay = f.session.delivery.build("重答", undefined, { regenerateMessageId: "answer" });
+        expect(replay).toMatchObject({ modelId: "special", tools: { documents: true }, context: { references: [] } });
+    }));
+
+test("重答从原问题重放图片，不继承草稿的排除条件；编辑原问题不重放该问题附件", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const picture = makeAiMessage({ ...message, parts: [
+            { type: "attachment", id: "pic", name: "x.png", mimeType: "image/png" },
+        ] });
+        const normal = makeAiMessage({ ...answer, context: undefined });
+        const f = fixture(true, undefined, false, undefined, normal, [picture, normal]);
+        await render(<f.Editor />);
+        expect(f.session.delivery.build("编辑", undefined, { editMessageId: "user" }).modelId).toBe("model");
+        await actFlush(() => f.session.editor.update({ excludeHistoricalImages: true }));
+        expect(f.session.model?.id).toBe("model");
+        const replay = f.session.delivery.build("重答", undefined, { regenerateMessageId: "answer" });
+        expect(replay).toMatchObject({ providerId: "p-special", modelId: "special", automaticModel: true });
+        expect(replay.context?.excludeHistoricalImages).toBeUndefined();
+    }));
+
+test("其他分支及未发送草稿中的图片不会改变文字重答接收方；不同于输入框时先确认", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const other = makeAiMessage({ ...message, id: "other", parts: [
+            { type: "attachment", id: "pic", name: "x.png", mimeType: "image/png" },
+        ] });
+        const plain = makeAiMessage({ ...answer, context: undefined });
+        const f = fixture(true, undefined, false, undefined, plain, [message, plain, other]);
+        await render(<f.Editor />);
+        expect(f.session.model?.id).toBe("model");
+        await actFlush(() => f.session.setVision(true));
+        expect(f.session.model?.id).toBe("special");
+        f.read.mockResolvedValueOnce({ problems: [], previewId: "plain", model: "model" });
+        let sent!: Promise<boolean>;
+        await actFlush(() => { sent = f.session.delivery.send("文字", undefined, { regenerateMessageId: "answer" }); });
+        expect(f.session.delivery.review?.model).toBe("model");
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        await actFlush(async () => { f.session.delivery.decide(true); expect(await sent).toBe(true); });
+        expect(f.sendImmediate).toHaveBeenCalledWith("文字", undefined, expect.objectContaining({
+            request: expect.objectContaining({ automaticModel: true, modelId: "model", providerId: "p-model", previewId: "plain" }),
+        }));
+        expect(f.session.model?.id).toBe("special");
+    }));
 
 test("editing text ignores an incompatible image in the unsent draft", async () => {
     await withMounted(async ({ render, actFlush }) => {
@@ -880,3 +1096,36 @@ test("a late temporary PATCH forgets the original conversation without touching 
         expect(f.session.editor.draft.current).toBeUndefined();
     });
 });
+
+test("只读即时首发不写对话覆盖，检索只标记实际启用的继承项", () =>
+    withMounted(async ({ render }) => {
+        vi.spyOn(access, "useAiAccess").mockReturnValue((name, stage) => name !== "chat" || stage === "read");
+        const f = fixture();
+        await render(<f.Editor tools={{ documents: true, webSearch: false, apps: false }} />);
+        const request = f.session.delivery.build("query");
+        expect(request.interaction).toBeUndefined();
+        expect(request.inheritedTools).toEqual(["documents"]);
+        expect(request.tools?.documents).toBe(true);
+    }));
+
+test("视觉请求确认期间输入框清空不改投，提交结束才重新按下一份草稿选模", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        const accepted = Promise.withResolvers<boolean>();
+        f.sendImmediate.mockImplementationOnce(() => {
+            f.epoch.current++;
+            return accepted.promise;
+        });
+        await render(<f.Editor />);
+        await actFlush(() => f.session.setVision(true));
+        let sent!: Promise<boolean>;
+        await actFlush(() => { sent = f.session.delivery.send("看图", [{ id: "img", name: "sample.png", type: "image", mimeType: "image/png", data: "data:image/png;base64,YQ==" }]); });
+        await actFlush(() => f.session.setVision(false));
+        const [,, submission] = f.sendImmediate.mock.calls[0] as unknown as [string, unknown, {
+            request: { modelId: string }; verifyAiPermission: () => Promise<boolean>;
+        }];
+        expect(submission.request.modelId).toBe("special");
+        expect(await submission.verifyAiPermission()).toBe(true);
+        await actFlush(async () => { accepted.resolve(true); await sent; });
+        expect(f.session.model?.id).toBe("model");
+    }));

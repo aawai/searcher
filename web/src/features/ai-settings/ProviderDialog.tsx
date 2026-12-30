@@ -39,12 +39,12 @@ interface ProviderDialogProps {
     editingProvider: AiProviderDto | null;
     expectedUserId?: string;
     models?: AiModelDto[];
-    defaults?: PurposePolicy["defaults"] | null;
+    defaults?: (PurposePolicy["defaults"] & { imageDefaults?: string }) | null;
     action?: "manual" | "review";
     isAdmin: boolean;
     working: boolean;
     onClose: () => void;
-    onSave: (payload: ProviderSavePayload) => Promise<string | null>;
+    onSave: (payload: ProviderSavePayload) => Promise<string | null | { conflict: string }>;
 }
 
 const protocolItems = protocolChoices.map((value) => ({ value, label: protocols[value] }));
@@ -63,12 +63,12 @@ const presets = [
 ];
 
 export function ProviderDialog(props: ProviderDialogProps) {
-    const title = props.action === "manual" ? "手动添加模型" : props.action === "review" ? "重新识别" : props.editingProvider ? "编辑服务商" : "添加服务商";
+    const title = props.action === "manual" ? "按 ID 添加" : props.action === "review" ? "检查模型更新" : props.editingProvider ? "编辑服务商" : "添加服务商";
     return (
         <Dialog open={props.open} onOpenChange={(open) => {
             if (!open && !props.working) props.onClose();
         }}>
-            <DialogContent aria-label={title} className="max-h-[85dvh] overflow-y-auto">
+            <DialogContent aria-label={title} scrollable className="ai-provider-dialog max-h-[85dvh]">
                 <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
                 {props.open && <ProviderForm key={JSON.stringify([props.expectedUserId, props.editingProvider?.id, props.action])} {...props} />}
             </DialogContent>
@@ -82,7 +82,6 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
     const [preset, setPreset] = useState("custom");
     const [protocol, setProtocol] = useState<ProtocolChoice>(editing?.protocol ?? "auto");
     const [authMode, setAuthMode] = useState<AuthMode>(editing?.authMode ?? "key");
-    const [manual, setManual] = useState(false);
     const [name, setName] = useState(editing?.name ?? "");
     const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? "");
     const touched = useRef({ name: false, url: false, protocol: false });
@@ -93,13 +92,20 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
     const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>(editing?.discoveryMode ?? "auto");
     const [review, setReview] = useState<ProviderPreview | "manual" | null>(action === "manual" ? "manual" : null);
     const [error, setError] = useState("");
+    const [previousSelection, setPreviousSelection] = useState<string[]>([]);
+    const [conflicted, setConflicted] = useState(false);
     const [loading, setLoading] = useState(false);
     const request = useRef<AbortController | null>(null);
     const saving = useRef(false);
+    const active = useRef(false);
     const [authorizing, setAuthorizing] = useState(false);
     const previousStep = useRef(review);
     const fetchButton = useRef<HTMLButtonElement>(null);
     const manualButton = useRef<HTMLButtonElement>(null);
+    const errorNotice = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (error) errorNotice.current?.scrollIntoView?.({ block: "nearest" });
+    }, [error]);
     useEffect(() => {
         if (previousStep.current && !review) {
             const button = previousStep.current === "manual" ? manualButton.current : null;
@@ -107,7 +113,13 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
         }
         previousStep.current = review;
     }, [review]);
-    useEffect(() => () => request.current?.abort(), []);
+    useEffect(() => {
+        active.current = true;
+        return () => {
+            active.current = false;
+            request.current?.abort();
+        };
+    }, []);
 
     const resolved = resolveProviderProtocol(baseUrl.trim(), protocol);
     const local = isLocalOllama(baseUrl.trim());
@@ -121,12 +133,15 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
     const savedRoot = editing && address === editing.baseUrl;
     const sameAddress = savedRoot && (editing.authMode ?? "key") === authMode &&
         (editing.protocol ?? "openai-compatible") === resolved;
-    const valid = connection.name && connection.baseUrl && (keyless || sameAddress || connection.apiKey);
+    const url = URL.parse(connection.baseUrl);
+    const valid = connection.name && url && /^https?:$/.test(url.protocol) && !url.username && !url.password && !url.search && !url.hash && (keyless || sameAddress || connection.apiKey);
     const busy = working || loading || authorizing;
     const shared = scope === "system";
     const pending = isAdmin && shared && editing?.sharedUsagePending;
     const destination = savedRoot ? editing.baseUrl : providerApiRoot(connection.baseUrl, resolved);
-    const recipient = keyless ? "本机免认证，不发送密钥：" + destination : destination
+    const recipient = connection.baseUrl && (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash)
+        ? "请填写 HTTP 或 HTTPS 地址，不含登录凭据、查询参数或片段。"
+        : keyless ? "本机免认证，不发送密钥：" + destination : destination
         ? `密钥接收地址：${destination}${/^http:\/\//i.test(destination) ? "（HTTP 明文）" : ""}` : "请先填写接收密钥的地址";
     const reviewProtocol = review && review !== "manual" ? review.protocol ?? resolved : resolved;
     const scopeNote = shared
@@ -135,6 +150,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
 
     function changeUrl(value: string) {
         if (normalizedAddress(value) !== address) {
+            setError("");
             setApiKey("");
             setAuthMode("key");
             setDiscoveryMode("auto");
@@ -158,11 +174,11 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
         try {
             const path = action && editing ? "/api/ai/providers/" + encodeURIComponent(editing.id) + "/preview" : "/api/ai/providers/preview";
             const result = await api<ProviderPreview>(path, {
-                ...json("POST", action ? {} : connection), signal: controller.signal, expectedUserId,
+                ...json("POST", action ? { expectedUpdatedAt: editing?.updatedAt } : connection), signal: controller.signal, expectedUserId,
             });
             if (controller.signal.aborted) return;
             if (result.models.length) setReview(result);
-            else setError("目录中没有模型，请检查地址或手动添加模型 ID。");
+            else setError("目录中没有模型，请检查地址或按 ID 添加。");
         } catch (e) {
             if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "获取失败，请重试");
         } finally {
@@ -170,8 +186,8 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
         }
     }
 
-    async function save(selection: ProviderSelection) {
-        if (!valid || busy || saving.current || (!writable && (action || review === "manual"))) return;
+    async function save(selection: ProviderSelection & { selected?: string[] }) {
+        if (!valid || busy || conflicted || saving.current || (!writable && (action || review === "manual"))) return;
         saving.current = true;
         setAuthorizing(true);
         setError("");
@@ -181,13 +197,18 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                 setError("当前不能保存能力更改，请核对配置权限后重试。");
                 return;
             }
+            if (!active.current) return;
             const message = await onSave({
                 ...connection, editingId: editing?.id ?? null,
                 enabled: enabled ?? (editing?.enabled !== false || Boolean(connection.apiKey)),
                 ...(pending && approve ? { approveSharedUsage: true } : {}),
                 ...selection,
             });
-            if (message) setError(message);
+            if (message && typeof message !== "string") {
+                if (selection.selected) setPreviousSelection(selection.selected);
+                setConflicted(true);
+                setError(message.conflict);
+            } else if (message) setError(message);
         } finally {
             saving.current = false;
             setAuthorizing(false);
@@ -195,7 +216,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
     }
 
     const notice = <>
-        {error && <StatusBanner tone="error">{error}</StatusBanner>}
+        {error && <StatusBanner ref={errorNotice} tone="error">{error}</StatusBanner>}
         {state === "failed" && <StatusBanner tone="error">
             模型权限获取失败，暂时只能查看。
             <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>重试获取权限</Button>
@@ -203,39 +224,42 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
     </>;
     if (review) return (
         <ProviderModelReview
-            existing={!!action} protocol={reviewProtocol} modelsInUse={models} providerId={editing?.id} defaults={defaults}
+            existing={!!action} protocol={reviewProtocol} modelsInUse={models} providerId={editing?.id}
+            defaults={defaults?.imageDefaults && (review === "manual" || review.imageDefaults === defaults.imageDefaults) ? defaults : null}
             preview={review === "manual" ? null : review}
-            writable={writable} working={busy} onSave={save}
-            onBack={() => { setReview(null); setError(""); }}
+            writable={writable} working={busy} onSave={save} shared={shared} conflicted={conflicted} previousSelection={previousSelection}
+            onBack={() => { setReview(null); setError(""); setConflicted(false); }}
             onClose={onClose} error={notice}
         >
             <p className="break-all">{connection.name} · {scopeNote}</p>
-            <p className="break-all">{recipient} · {protocols[reviewProtocol]}</p>
+            <p className="break-all">{recipient}</p>
+            <p>{protocols[reviewProtocol]} · {keyless ? "本机免认证" : "API Key 认证"}</p>
         </ProviderModelReview>
     );
 
     if (action && editing) return (
-        <div className="grid min-w-0 gap-3">
-            <p className="break-all">{connection.name} · {protocols[resolved]} · {scopeNote}</p>
-            <p className="break-all">{recipient}</p>
-            <p>只读取目录和模型资料，不验证能力。核对后仅应用勾选项，保留手动设置。</p>
-            {!writable && <p>当前仅可查看，无法应用识别结果。</p>}
-            {notice}
+        <>
+            <div className="ai-provider-fields grid gap-3">
+                <p className="break-all">{connection.name} · {protocols[resolved]} · {scopeNote}</p>
+                <p className="break-all">{recipient}</p>
+                <p>只读取目录，不调用模型。核对后仅应用勾选项，保留手动设置。</p>
+                {!writable && <p>当前仅可查看，无法应用识别结果。</p>}
+                {notice}
+            </div>
             <DialogFooter>
                 <Button type="button" variant="outline" onClick={loading ? stopPreview : onClose}>{loading ? "取消获取" : "取消"}</Button>
-                <Button ref={fetchButton} type="button" disabled={busy || !writable} onClick={() => void fetchPreview()}>{loading ? "获取中…" : "获取模型"}</Button>
+                <Button ref={fetchButton} data-ai-action="fetch-models" type="button" disabled={busy || !writable} onClick={() => void fetchPreview()}>{loading ? "获取中…" : "获取模型"}</Button>
             </DialogFooter>
-        </div>
+        </>
     );
 
     return (
-        <form className="ai-provider-form grid min-w-0 gap-4" onSubmit={(event) => {
+        <form className="ai-provider-form" onSubmit={(event) => {
             event.preventDefault();
             if (editing) void save({});
-            else if (manual && writable && valid && !busy) setReview("manual");
-            else if (!manual) void fetchPreview();
+            else void fetchPreview();
         }}>
-            <FormFields>
+            <FormFields className="ai-provider-fields">
                 {!editing && (
                     <FormField label="服务商预设" labelFor="ai-provider-preset">
                         <Select items={presets} value={preset} disabled={busy} onValueChange={(value) => {
@@ -282,7 +306,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                 )}
                 {keyless ? <p className="break-all">{recipient}</p> : <FormField label="API Key" labelFor="ai-api-key" messageId="ai-api-key-hint"
                     hint={<span className="break-all">{recipient}{editing && !sameAddress && "。地址或认证方式已变更，请重新填写 Key"}{editing && !editing.enabled && enabled === undefined && "。填写新 Key 后将自动启用"}</span>}>
-                    <SecretInput key={address} id="ai-api-key" required={!sameAddress}
+                    <SecretInput key={JSON.stringify([address, protocol])} id="ai-api-key" required={!sameAddress}
                         disabled={busy || !connection.baseUrl} autoComplete="off" aria-describedby="ai-api-key-hint"
                         value={apiKey} onInput={(e) => setApiKey(e.currentTarget.value)}
                         placeholder={sameAddress ? "留空则不修改" : "sk-..."}
@@ -299,7 +323,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                 )}
                 <details>
                     <summary className="cursor-pointer">高级设置</summary>
-                    <div className="grid gap-3 pt-3">
+                    <div className="grid min-w-0 gap-3 pt-3">
                         {isAdmin && (
                             <FormField label="范围">
                                 <RadioGroup variant="segmented" aria-label="范围" value={scope} disabled={busy}
@@ -330,14 +354,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                                 ))}</SelectContent>
                             </Select>
                         </FormField>
-                        {!editing && writable && <FormField label="获取模型">
-                            <RadioGroup variant="segmented" aria-label="获取方式" value={manual ? "manual" : "auto"} disabled={busy}
-                                onValueChange={(next) => setManual(next === "manual")}>
-                                <RadioGroupItem value="auto">自动获取</RadioGroupItem>
-                                <RadioGroupItem value="manual">按 ID 添加</RadioGroupItem>
-                            </RadioGroup>
-                        </FormField>}
-                        {!manual && resolved === "openai-compatible" && <FormField label="扩展目录" labelFor="ai-discovery-mode">
+                        {resolved === "openai-compatible" && <FormField label="扩展目录" labelFor="ai-discovery-mode">
                             <Select items={DISCOVERY_MODE_ITEMS} value={discoveryMode} disabled={busy}
                                 onValueChange={(next) => { if (next) setDiscoveryMode(next as DiscoveryMode); }}>
                                 <SelectTrigger id="ai-discovery-mode" aria-label="扩展目录"><SelectValue /></SelectTrigger>
@@ -348,7 +365,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                         </FormField>}
                     </div>
                 </details>
-                {!manual && connection.discoveryMode === "cliproxyapi" && <p>Home 扩展仅补充已有模型的资料，访问同源 /user/models 时保留代理前缀，不发送密钥。</p>}
+                {connection.discoveryMode === "cliproxyapi" && <p>Home 扩展仅补充已有模型的资料，访问同源 /user/models 时保留代理前缀，不发送密钥。</p>}
                 {isAdmin && <p>{scopeNote}</p>}
                 {pending && (
                     <label className="flex items-start gap-2">
@@ -357,19 +374,22 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                         {!writable && "。当前部署未开放模型配置权限"}
                     </label>
                 )}
+                {notice}
             </FormFields>
-            {notice}
             <DialogFooter>
                 <Button type="button" variant="outline" disabled={working} onClick={loading ? stopPreview : onClose}>
                     {loading ? "取消获取" : "取消"}
                 </Button>
-                {!editing && writable && !manual && (
+                {!editing && writable && (
                     <Button ref={manualButton} type="button" variant="outline" disabled={busy || !valid} onClick={(event) => {
-                        if (event.currentTarget.closest("form")?.reportValidity()) setReview("manual");
-                    }}>手动添加</Button>
+                        if (event.currentTarget.closest("form")?.reportValidity()) {
+                            setError("");
+                            setReview("manual");
+                        }
+                    }}>按 ID 添加</Button>
                 )}
-                <Button ref={fetchButton} type="submit" disabled={busy || !valid || (manual && !writable)}>
-                    {loading ? "获取中…" : working ? "保存中…" : editing ? "保存" : manual ? "手动添加" : "获取模型"}
+                <Button ref={fetchButton} type="submit" disabled={busy || !valid}>
+                    {loading ? "获取中…" : working ? "保存中…" : editing ? "保存" : "获取模型"}
                 </Button>
             </DialogFooter>
         </form>

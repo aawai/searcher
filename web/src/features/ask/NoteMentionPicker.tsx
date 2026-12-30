@@ -4,7 +4,7 @@ import {
     ListboxItem,
     ListboxItemIndicator,
 } from "@ui-sdk/react/listbox";
-import { AtSign, Check, FileText, Search } from "lucide-react";
+import { AtSign, Check, FileText, Plus, Search } from "lucide-react";
 import type { DocumentPageDto, DocumentSummaryDto } from "@shared/documents.ts";
 import { useOptionalAppState } from "../../app/state.tsx";
 import { api } from "../../lib/api.ts";
@@ -48,6 +48,9 @@ export interface NoteMentionPickerProps {
     disabled?: boolean;
     maxNotes?: number;
     defaultOpen?: boolean;
+    attachment?: React.ReactNode;
+    mentionAt?: number;
+    onFinishMention?: (selected: boolean) => void;
     popoverAnchor?: HTMLElement | null;
     fetcher?: NoteMentionFetcher;
 }
@@ -58,6 +61,9 @@ export function NoteMentionPicker({
     disabled = false,
     maxNotes = MAX_MENTIONED_NOTES,
     defaultOpen = false,
+    attachment,
+    mentionAt,
+    onFinishMention,
     popoverAnchor = null,
     fetcher = defaultFetcher,
 }: NoteMentionPickerProps) {
@@ -69,6 +75,9 @@ export function NoteMentionPicker({
     const [error, setError] = useState<string | null>(null);
     const searchInputId = useId();
     const requestSeqRef = useRef(0);
+    useEffect(() => {
+        if (mentionAt !== undefined && !disabled) setOpen(true);
+    }, [mentionAt, disabled]);
 
     const selectedIds = new Set(selectedNotes.map((n) => n.id));
     const atLimit = selectedNotes.length >= maxNotes;
@@ -81,6 +90,7 @@ export function NoteMentionPicker({
             setItems([]);
             setQuery("");
             setOpen(false);
+            onFinishMention?.(false);
         };
         const updated = session?.documentEvents.subscribeAll(clear);
         const locked = session?.documentEvents.subscribeLock(clear);
@@ -128,6 +138,7 @@ export function NoteMentionPicker({
     const handleOpenChange = (nextOpen: boolean) => {
         setOpen(nextOpen);
         if (!nextOpen) {
+            onFinishMention?.(false);
             setItems([]);
             setQuery("");
             setError(null);
@@ -147,21 +158,22 @@ export function NoteMentionPicker({
                                     size="icon"
                                     disabled={disabled}
                                     className="ask-composer__icon-btn"
-                                    aria-label="引用文档"
+                                    data-ask-action={attachment ? "add" : undefined}
+                                    aria-label={attachment ? "添加附件或引用文档" : "引用文档"}
                                 />
                             }
                         />
                     }
                 >
                     <ChromeIcon
-                        name="at-sign"
-                        fallback={AtSign}
+                        name={attachment ? "plus" : "at-sign"}
+                        fallback={attachment ? Plus : AtSign}
                         size="1em"
                         className="icon-md"
                         aria-hidden="true"
                     />
                 </TooltipTrigger>
-                <TooltipContent>引用文档</TooltipContent>
+                <TooltipContent>{attachment ? "添加附件或引用文档（@）" : "引用文档"}</TooltipContent>
             </Tooltip>
 
             <PopoverContent
@@ -173,7 +185,9 @@ export function NoteMentionPicker({
                 className="note-mention-popover flex flex-col gap-2 p-2"
                 aria-label="选择要引用的文档"
             >
+                {attachment}
                 <div className="note-mention-popover__header flex items-center justify-between gap-2 px-1">
+                    <span>引用文档</span>
                     <span className="note-mention-popover__count text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)] tabular-nums">
                         {selectedNotes.length}/{maxNotes}
                     </span>
@@ -234,6 +248,12 @@ export function NoteMentionPicker({
                             .map((doc) => doc.id)}
                         onValueChange={(nextIds) => {
                             if (session && !session.isCurrent()) return;
+                            if (mentionAt !== undefined) {
+                                onFinishMention?.(true);
+                                setOpen(false);
+                                setQuery("");
+                                setItems([]);
+                            }
                             const nextSet = new Set(nextIds);
                             const byId = new Map(
                                 items.map((doc) => [doc.id, doc]),
@@ -296,6 +316,10 @@ export function NoteMentionPicker({
                                     <span className="note-mention-popover__item-body flex min-w-0 flex-1 flex-col gap-0.5">
                                         <span className="note-mention-popover__item-title truncate text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-medium">
                                             {doc.displayTitle || "无标题文档"}
+                                        </span>
+                                        <span className="text-[length:var(--font-metadata-size)] text-[var(--muted)]">
+                                            {doc.notebookName || (doc.notebookId ? "文档本" : "未分类")}
+                                            {doc.version !== undefined && " · 版本 " + doc.version}
                                         </span>
                                         {doc.snippet && (
                                             <span className="note-mention-popover__item-snippet truncate text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]">

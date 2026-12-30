@@ -40,6 +40,16 @@ export interface TaskSnapshot {
     budget: TaskBudget;
     attempts: TaskAttempt[];
 }
+export interface TaskControl {
+    taskId: string;
+    status: "queued" | "running";
+    redacted: true;
+}
+export type TaskCancellation = TaskSnapshot | {
+    taskId: string;
+    status: "cancelled" | "cancel_requested";
+    redacted: true;
+};
 export interface TaskAttempt {
     attemptId: string;
     providerId: string;

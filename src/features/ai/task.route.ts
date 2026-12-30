@@ -116,9 +116,27 @@ export function registerTaskRoutes(
         c.header("Cache-Control", "no-store");
         return aiResponse(c, () => tasks.get(c.get("user").id, data.id));
     });
+    routes.get("/api/ai/tasks/:id/control", byId, (c, data) => {
+        c.header("Cache-Control", "no-store");
+        return aiResponse(c, () => tasks.control(c.get("user").id, data.id));
+    });
     routes.get("/api/ai/tasks/:id/question", byId, (c, data) => {
         c.header("Cache-Control", "no-store");
         return aiResponse(c, () => tasks.originalQuestion(c.get("user").id, data.id));
+    });
+    routes.post("/api/ai/tasks/:id/image-draft", validator({
+        id: param(id),
+        ...jsonFields({
+            conversationId: v.nullable(id),
+            spaceId: v.nullable(id),
+            historyEnabled: v.boolean(),
+            expectedRevision: count,
+            expectedBranchRevision: count,
+            expectedActiveLeafMessageId: v.nullable(id),
+        }),
+    }), (c, data) => {
+        c.header("Cache-Control", "no-store");
+        return aiResponse(c, () => tasks.originalImage(c.get("user").id, data.id, data));
     });
     routes.post("/api/ai/tasks/:id/cancel", byId, (c, data) =>
         aiResponse(c, () => tasks.cancel(c.get("user").id, data.id)),

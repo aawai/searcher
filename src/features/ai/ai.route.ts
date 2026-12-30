@@ -1,6 +1,6 @@
 import { protocolChoices } from "@shared/ai/provider-protocol.ts";
 import { rollout, requireStage } from "./rollout.ts";
-import { ChatStreamFields, revision } from "./chat-request.ts";
+import { ChatStreamFields, interactionSchema, revision } from "./chat-request.ts";
 import { readAiAssetMeta } from "./asset-service.ts";
 import { STATUS_CODE } from "@std/http/status";
 import { aiResponse } from "./ai-response.ts";
@@ -71,6 +71,7 @@ const ProviderConnectionFields = {
 
 const CreateProviderFields = {
     replaceDefaults: BooleanSchema,
+    expectedImageDefaults: v.optional(ModelId),
     ...ProviderConnectionFields,
     previewId: v.optional(ModelId),
     requestKey: v.optional(ModelId),
@@ -196,9 +197,12 @@ export function registerAiRoutes(
         },
     );
 
-    routes.post("/api/ai/providers/:id/preview", idParam, (c, { id }) => {
+    const expectedUpdatedAt = v.pipe(v.number(), v.integer());
+    routes.post("/api/ai/providers/:id/preview", validator({
+        id: param(IdParamSchema), ...jsonFields({ expectedUpdatedAt }),
+    }), (c, { id, expectedUpdatedAt }) => {
         const user = c.get("user");
-        return aiResponse(c, () => service.providers.previewExisting(user.id, id, user.role === "admin"));
+        return aiResponse(c, () => service.providers.previewExisting(user.id, id, expectedUpdatedAt, user.role === "admin"));
     });
     routes.post("/api/ai/providers/:id/apply", validator({
         id: param(IdParamSchema),
@@ -208,6 +212,7 @@ export function registerAiRoutes(
             changes: CreateProviderFields.changes,
             generationDefault: CreateProviderFields.generationDefault,
             editingDefault: CreateProviderFields.editingDefault,
+            expectedImageDefaults: CreateProviderFields.expectedImageDefaults,
             replaceDefaults: BooleanSchema,
         }),
     }), (c, { id, ...input }) => {
@@ -217,12 +222,25 @@ export function registerAiRoutes(
     routes.post("/api/ai/providers/:id/manual", validator({
         id: param(IdParamSchema),
         ...jsonFields({
+            expectedUpdatedAt,
             manualModels: v.pipe(v.array(ModelChoice), v.minLength(1), v.maxLength(100)),
             requestKey: v.optional(ModelId),
         }),
     }), (c, { id, ...input }) => {
         const user = c.get("user");
         return aiResponse(c, () => service.providers.addManualModels(user.id, id, input, user.role === "admin"));
+    });
+
+    routes.post("/api/ai/providers/:id/toggle-models", validator({
+        id: param(IdParamSchema),
+        ...jsonFields({
+            expectedUpdatedAt,
+            enabled: v.boolean(),
+            ids: v.pipe(v.array(ModelId), v.minLength(1), v.maxLength(8192)),
+        }),
+    }), (c, { id, ...input }) => {
+        const user = c.get("user");
+        return aiResponse(c, () => service.providers.toggleModels(user.id, id, input, user.role === "admin"));
     });
 
     // 2. POST /api/ai/providers - 创建 Provider (系统/用户)
@@ -351,6 +369,7 @@ export function registerAiRoutes(
             id: param(IdParamSchema),
             ...jsonFields({
                 title: v.optional(ConversationTitleSchema),
+                interaction: v.optional(interactionSchema),
                 historyEnabled: BooleanSchema,
                 confirmTemporary: BooleanSchema,
                 pinned: BooleanSchema,
@@ -374,6 +393,7 @@ export function registerAiRoutes(
                 if (
                     [
                         body.pinned,
+                        body.interaction,
                         body.archived,
                         body.favorite,
                         body.closed,
