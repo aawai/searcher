@@ -8,6 +8,8 @@ export interface AskLoss {
     draft: boolean;
     /** Attachments chosen but not yet sent. */
     attachments: boolean;
+    /** Local image editing state is never part of the saved text draft. */
+    imageDraft: boolean;
 }
 
 /**
@@ -19,15 +21,13 @@ export interface AskLoss {
 export type AskLeave = "switch" | "close" | "logout";
 
 export function needsConfirmation(loss: AskLoss, leave: AskLeave): boolean {
-    if (leave === "switch") {
-        return loss.streaming || loss.temporary || loss.attachments;
-    }
-    return loss.streaming || loss.temporary || loss.draft || loss.attachments;
+    return loss.streaming || loss.temporary || loss.attachments ||
+        loss.imageDraft || (leave !== "switch" && loss.draft);
 }
 
 /** Leaving the page loses the stream and unsent input; temporary leases expire on their own. */
 export function warnsOnUnload(loss: AskLoss): boolean {
-    return loss.streaming || loss.draft || loss.attachments;
+    return loss.streaming || loss.draft || loss.attachments || loss.imageDraft;
 }
 
 export const LEAVE_TITLES: Record<AskLeave, string> = {
@@ -56,6 +56,7 @@ export function lossDescriptions(loss: AskLoss, leave: AskLeave): string[] {
         items.push("临时对话离开后将清空且无法恢复。");
         return items;
     }
+    if (loss.imageDraft) items.push("未提交的图片草稿和参考图选择将被丢弃。");
     const losesDraft = loss.draft && leave !== "switch";
     if (loss.attachments && losesDraft) {
         items.push("未发送的内容和附件将被丢弃。");

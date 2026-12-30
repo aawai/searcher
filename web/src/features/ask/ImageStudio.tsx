@@ -35,6 +35,7 @@ import { useAiAccess, useAiPolicy, useAiScope } from "./ai-access.tsx";
 import { AiCostSummary } from "../../app/AiCostDialog.tsx";
 import type { Pending } from "../../lib/ai-confirmation.ts";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
+import { useWindowSurface } from "../../components/ui/window-surface.tsx";
 import { subscribeAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
 import {
     imageUrl,
@@ -61,6 +62,7 @@ interface StudioProps {
         surface: "inline" | "generate" | "edit" | undefined,
     ) => void;
     onReturn?: () => void;
+    imageDraft?: React.RefObject<boolean>;
 }
 type StudioDraft = ImageDraft & { proposalId?: string };
 type ImageIntent =
@@ -228,7 +230,12 @@ export function ImageStudio(props: StudioProps) {
         onSurfaceChange(inline ? "inline" : (entry ?? "generate"));
         return () => onSurfaceChange(undefined);
     }, [editingCard, entry, inline, onSurfaceChange]);
-    const hasDraft = useRef(false);
+    const localDraft = useRef(false);
+    const hasDraft = props.imageDraft ?? localDraft;
+    const closeCard = useCallback(() => {
+        restoreAfterClose.current = true;
+        setDraft(null);
+    }, []);
     const compose = useCallback(
         (next: StudioDraft, replace = false) => {
             if (props.sideThread) {
@@ -281,7 +288,7 @@ export function ImageStudio(props: StudioProps) {
                 "type" in item &&
                 item.type === "dismiss"
             ) {
-                if (draft?.proposalId === item.proposalId) setDraft(null);
+                if (draft?.proposalId === item.proposalId) closeCard();
                 return;
             }
             if (item === "gallery") setMode("gallery");
@@ -296,7 +303,7 @@ export function ImageStudio(props: StudioProps) {
         }
         window.addEventListener(selectPart, handle);
         return () => window.removeEventListener(selectPart, handle);
-    }, [compose, draft]);
+    }, [compose, draft, closeCard]);
     // The text composer is display:none for the lifetime of an inline card.
     // Restore focus only after React has removed it, never on a timer from an old draft.
     useLayoutEffect(() => {
@@ -311,10 +318,6 @@ export function ImageStudio(props: StudioProps) {
         if (standalone.current) standalone.current.focus();
         else props.onReturn?.();
     }, [editingCard, props.onReturn]);
-    function closeCard() {
-        restoreAfterClose.current = true;
-        setDraft(null);
-    }
     return (
         <>
             {draft ? (
@@ -490,12 +493,13 @@ function ImageForm({
     }, [dirty, hasDraft]);
     const submitting = useRef(false);
     const review = useRef<HTMLDivElement>(null);
+    const foreground = useWindowSurface()?.active ?? true;
     useLayoutEffect(() => {
-        if (covered) return;
+        if (covered || !foreground) return;
         if (pending) review.current?.focus();
         else if (!pick && !task && !sending) promptField.current?.focus();
-    }, [covered, pick, pending, task, sending]);
-    useEscapeLayer(!covered, () => {
+    }, [covered, foreground, pick, pending, task, sending, promptField]);
+    useEscapeLayer(foreground && !covered, () => {
         if (pending) pending.decide(false);
         else if (pick) setPick(false);
         else close();

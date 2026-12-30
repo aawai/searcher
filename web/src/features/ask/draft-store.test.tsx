@@ -352,7 +352,7 @@ test("independent new windows recover explicitly, and storage denial leaves a co
         await actFlush(() => d.change("password=secret"));
         await actFlush(d.newDraft);
         expect(d.current).toBeUndefined();
-        expect(needsConfirmation({ streaming: false, temporary: false, attachments: false, draft: d.hasMemoryDrafts }, "close")).toBe(true);
+        expect(needsConfirmation({ streaming: false, temporary: false, attachments: false, imageDraft: false, draft: d.hasMemoryDrafts }, "close")).toBe(true);
         await actFlush(() => d.choose(d.alternatives[0]));
         await actFlush(() => d.change("first"));
         expect(d.hasMemoryDrafts).toBe(false);

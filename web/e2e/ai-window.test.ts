@@ -285,6 +285,46 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
     );
 
     await runE2eStep(
+        "a local image survives background Escape and cancelled close or replacement",
+        async () => {
+            await withAiPage({ viaDock: true }, async (page) => {
+                const frame = aiWindow(page);
+                await frame.locator('[data-ask-action="settings"]').click();
+                await page.locator('[data-ask-action="image-create"]').click();
+                const card = frame.locator(".image-studio-card");
+                const prompt = card.locator("textarea");
+                await prompt.fill("sunrise over the lake");
+                await card.getByRole("checkbox").click();
+                const local = card.locator('input[type="file"]');
+                await local.setInputFiles({
+                    name: "local.png", mimeType: "image/png",
+                    buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 16, height: 16 } }),
+                });
+                await card.locator(".image-studio-proof").waitFor();
+                await minimizeAiBtn(page).click();
+                await frame.waitFor({ state: "hidden" });
+                await page.keyboard.press("Escape");
+                await dockItem(page, "ai").click();
+                await prompt.waitFor();
+                await closeAiBtn(page).click();
+                await dismissDialog(page, "取消", "图片草稿");
+                await frame.locator('[data-ask-action="new"]:visible').click();
+                await dismissDialog(page, "取消", "图片草稿");
+                const other = frame.locator('[data-ask-conversation="' + user.conversationId + '"]');
+                await other.click();
+                await dismissDialog(page, "取消", "图片草稿");
+                assertEquals(await prompt.inputValue(), "sunrise over the lake");
+                assertEquals(await local.evaluate((el: HTMLInputElement) => el.files?.[0]?.name), "local.png");
+                await other.click();
+                await dismissDialog(page, "切换", "图片草稿");
+                await page.waitForURL(origin + "/ask/" + user.conversationId);
+                await composer(page).waitFor();
+                assertEquals(await card.count(), 0);
+            });
+        },
+    );
+
+    await runE2eStep(
         "a temporary conversation survives minimizing and is deleted only when closing is confirmed",
         async () => {
             await withAiPage({}, async (page, _context, releases) => {

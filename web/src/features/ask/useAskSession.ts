@@ -88,6 +88,7 @@ interface Options {
     historyEnabled: boolean;
     setHistoryEnabled: (v: boolean) => void;
     instruction: string | null;
+    requestDraftSwitch: (proceed: () => void) => void;
     onDraftSwitch: () => void;
     retryOpen: (id: string) => Promise<void>;
     tools: ToolsConfig;
@@ -167,6 +168,7 @@ export function useAskSession(options: Options) {
         conversation?.historyEnabled ?? options.historyEnabled;
     const [home, setHome] = useState<string | null>(null);
     const [moving, setMoving] = useState<AiConversationDto>();
+    const imageDraft = useRef(false);
     const [imageSurface, setImageSurface] = useState<"inline" | "generate" | "edit">();
     const [image, setImage] = useState<{
         id: string; kind: "generate" | "gallery"; prompt?: string;
@@ -200,6 +202,7 @@ export function useAskSession(options: Options) {
             !!(
                 inputRef.current.trim() ||
                 attachments.current ||
+                imageDraft.current ||
                 editor.draft.current?.refs.length ||
                 editor.draft.current?.limits
             ),
@@ -546,16 +549,18 @@ export function useAskSession(options: Options) {
         setVision(false);
     }
     function prepare(value: NewDraft, replaceNotes = false) {
-        draft.newDraft();
-        setHome(null);
-        options.closeDrawer();
-        setNewSpace(value.temporary ? null : (value.spaceId ?? null));
-        options.setHistoryEnabled(!value.temporary);
-        // A carried selection owns its references. Workbench edits, including
-        // removing the final document, explicitly replace that list.
-        setPending({
-            ...value,
-            notes: replaceNotes || value.notes.length ? value.notes : undefined,
+        options.requestDraftSwitch(() => {
+            draft.newDraft();
+            setHome(null);
+            options.closeDrawer();
+            setNewSpace(value.temporary ? null : (value.spaceId ?? null));
+            options.setHistoryEnabled(!value.temporary);
+            // A carried selection owns its references. Workbench edits, including
+            // removing the final document, explicitly replace that list.
+            setPending({
+                ...value,
+                notes: replaceNotes || value.notes.length ? value.notes : undefined,
+            });
         });
     }
     function create(value: NewDraft) {
@@ -687,6 +692,7 @@ export function useAskSession(options: Options) {
         applyHistoryMode,
         image,
         imageSurface,
+        imageDraft,
         setImageSurface,
         openImage,
         clearImage: useCallback(() => setImage(undefined), []),
@@ -714,8 +720,10 @@ export function useAskSession(options: Options) {
         create,
         setNewSpace,
         makeIndependent() {
-            draft.makeIndependent();
-            setNewSpace(null);
+            options.requestDraftSwitch(() => {
+                draft.makeIndependent();
+                setNewSpace(null);
+            });
         },
         setBring,
         setSideDraft,

@@ -498,6 +498,11 @@ test("原位命令、引用、设置与工具隔离不派发请求，旧对话�
         await field.press("Enter");
         const prompt = page.locator(".image-studio-card textarea");
         expect(await prompt.inputValue()).toBe("station-427");
+        await action(page, "manage-image-models").click();
+        await page.locator(".ask-model-settings .ai-settings-root").waitFor();
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.activeElement?.matches(".image-studio-card textarea"));
+        expect(await prompt.inputValue()).toBe("station-427");
         await page.keyboard.press("Escape");
         await field.waitFor();
         expect(await field.inputValue()).toBe("/生图 station-427");
@@ -889,10 +894,14 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
             await shot(page, "review-proposal");
             await page.keyboard.press("Escape");
             await description.waitFor({ state: "hidden" });
+            await page.waitForFunction(() => document.activeElement?.matches('[data-ask-action="image-review"]'));
             expect(requests).toHaveLength(1);
             await action(page, "image-review").click();
             await generate(approved, 1);
-            await action(page, "image-dismiss").click();
+            await action(page, "image-review").click();
+            await description.waitFor();
+            await action(page, "image-dismiss").press("Enter");
+            await page.waitForFunction(() => document.activeElement?.matches(".ask-composer__textarea"));
             await action(page, "image-review").waitFor({ state: "hidden" });
             expect(requests).toHaveLength(2);
         },

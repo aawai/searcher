@@ -45,6 +45,7 @@ export function SessionImages({ session: s, entry, onReturn }: Props & { entry?:
             sideThread={!!s.view.side}
             onManageModels={s.manageModels}
             onSurfaceChange={s.setImageSurface}
+            imageDraft={s.imageDraft}
             conversation={s.conversation}
             historyEnabled={s.historyEnabled}
             spaceId={s.spaceId}

@@ -375,6 +375,7 @@ function AskWorkspaceContent({
         historyEnabled: newConvHistoryEnabled,
         setHistoryEnabled: setNewConvHistoryEnabled,
         instruction: newConvSystemInstruction,
+        requestDraftSwitch,
         onDraftSwitch: () => {
             choice.reset();
             setEmptyBranch(undefined);
@@ -424,7 +425,7 @@ function AskWorkspaceContent({
         setDraftKey((k) => k + 1);
     }, [accountId, draft.identity]);
     const windowManager = useWindowManager();
-    const [closeRequested, setCloseRequested] = useState(false);
+    const [localLeave, setLocalLeave] = useState<"close" | { proceed: () => void } | null>(null);
     const leaveSettled = useRef(false);
     function currentLoss(): AskLoss {
         const current = convRef.current;
@@ -439,8 +440,14 @@ function AskWorkspaceContent({
                     live.editor.draft.current
                 ),
             attachments: attachmentsRef.current > 0,
+            imageDraft: live.imageDraft.current,
             draft: live.editor.draft.hasMemoryDrafts,
         };
+    }
+    // Starting another draft at /ask does not navigate, but discards the same local files.
+    function requestDraftSwitch(proceed: () => void) {
+        if (needsConfirmation(currentLoss(), "switch")) setLocalLeave({ proceed });
+        else proceed();
     }
     // Only replacing the shown conversation or signing out destroys this
     // content: the window may be minimized, hidden, or left for other windows.
@@ -465,7 +472,7 @@ function AskWorkspaceContent({
         () =>
             registerCloseGuard?.("ai", () => {
                 if (!needsConfirmation(currentLoss(), "close")) return false;
-                setCloseRequested(true);
+                setLocalLeave("close");
                 return true;
             }),
         [registerCloseGuard],
@@ -474,27 +481,23 @@ function AskWorkspaceContent({
         ? blocked.location.key === DESTRUCTIVE_ACTION_KEY
             ? "logout"
             : "switch"
-        : closeRequested
-          ? "close"
-          : null;
+        : localLeave === "close" ? "close" : localLeave ? "switch" : null;
     useEffect(() => {
         if (leave) leaveSettled.current = false;
     }, [leave]);
     function cancelLeave() {
         if (leaveSettled.current) return;
         leaveSettled.current = true;
-        setCloseRequested(false);
+        setLocalLeave(null);
         blocked?.reset();
     }
     function confirmLeave() {
         if (leaveSettled.current) return;
         leaveSettled.current = true;
-        if (blocked) {
-            blocked.proceed();
-            return;
-        }
-        setCloseRequested(false);
-        windowManager?.close("ai", { confirmed: true });
+        setLocalLeave(null);
+        if (blocked) blocked.proceed();
+        else if (localLeave === "close") windowManager?.close("ai", { confirmed: true });
+        else localLeave?.proceed();
     }
 
     // Helper: purge temporary conversation on switch or teardown
@@ -964,7 +967,7 @@ function AskWorkspaceContent({
         [models, providers, session.incompatibility],
     );
     const routeIdRef = useCommittedRef(routeId);
-    const startNewConversationRef = useCommittedRef(startNewConversation);
+    const startNewConversationRef = useCommittedRef(() => requestDraftSwitch(startNewConversation));
     const renameConversationRef = useCommittedRef(renameConversation);
     const deleteConversationRef = useCommittedRef(deleteConversation);
     const handleCollapseSidebar = useCallback(() => {
@@ -1301,10 +1304,7 @@ function AskWorkspaceContent({
                             hideDrawerToggle={useLeadingToggle}
                             fullScreen={Boolean(fullScreen)}
                             onExpandSidebar={() => setSidebarCollapsed(false)}
-                            onNewConversation={() => {
-                                if (routeId) void navigate(routes.ask);
-                                else startNewConversation();
-                            }}
+                            onNewConversation={handleNewSidebarConversation}
                             onRenameConversation={(newTitle) =>
                                 conversation
                                     ? renameConversation(
@@ -1341,7 +1341,10 @@ function AskWorkspaceContent({
                 if (!open) runtime.retry();
             }}>
                 <DialogContent size="wide" scrollable className="ask-model-settings"
-                    finalFocus={() => workspaceRef.current?.querySelector<HTMLTextAreaElement>(".ask-composer__textarea")}>
+                    finalFocus={() =>
+                        workspaceRef.current?.querySelector<HTMLTextAreaElement>(".image-studio-card textarea") ??
+                        workspaceRef.current?.querySelector<HTMLTextAreaElement>(".ask-composer__textarea")
+                    }>
                     <DialogHeader className="flex items-center justify-between gap-2">
                         <DialogTitle>管理模型</DialogTitle>
                         <DialogClose>返回对话</DialogClose>

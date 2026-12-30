@@ -92,6 +92,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
             runtime: runtime ?? { status: "ready", isCurrent, data: { defaults: { chat: "model", vision: "special", tools: "special",
                 reasoning: "special", nativeWebSearch: "special" }, tools: {} } },
             attachments: { current: 0 },
+            requestDraftSwitch: (proceed: () => void) => proceed(),
             onDraftSwitch: () => {
                 setInstruction(null);
                 epoch.current++;

@@ -325,10 +325,12 @@ export const SearcherComposer = memo(function SearcherComposer({
     const [isMultiline, setIsMultiline] = useState(false);
     const [stickyExpanded, setStickyExpanded] = useState(false);
     const [previewImageId, setPreviewImageId] = useState<string | null>(null);
+    const [readingBatches, setReadingBatches] = useState(0);
     const lastDraftKeyRef = useRef(draftKey);
     useLayoutEffect(() => {
         if (draftKey === lastDraftKeyRef.current) return;
         lastDraftKeyRef.current = draftKey;
+        setReadingBatches(0);
         dragDepthRef.current = 0;
         setIsDraggingFiles(false);
         setStickyExpanded(false);
@@ -341,7 +343,7 @@ export const SearcherComposer = memo(function SearcherComposer({
 
     const composerText = useAuiState((s) => s.composer.text);
     const composerAttachments = useAuiState((s) => s.composer.attachments);
-    const hasPendingAttachments = pendingAttachments.length > 0;
+    const hasPendingAttachments = readingBatches > 0 || pendingAttachments.length > 0;
     const composerAttachmentCount =
         composerAttachments.length + pendingAttachments.length;
     const isComposerEmpty =
@@ -423,15 +425,22 @@ export const SearcherComposer = memo(function SearcherComposer({
     };
 
     async function attachFiles(files: File[]) {
-        if (attachmentsDisabled) return;
-        for (const file of files) {
-            // Opening another conversation can unmount the editor while retaining its runtime.
-            if (!containerRef.current || lastDraftKeyRef.current !== draftKey) break;
-            try {
-                await addAttachment(file);
-            } catch {
-                // Handled via adapter onError
+        if (attachmentsDisabled || !files.length) return;
+        // A batch can outlive this editor, or overlap a second picker/drop.
+        // Hold send between files as well as during each asynchronous read.
+        const isCurrent = () => containerRef.current && lastDraftKeyRef.current === draftKey;
+        setReadingBatches((n) => n + 1);
+        try {
+            for (const file of files) {
+                if (!isCurrent()) break;
+                try {
+                    await addAttachment(file);
+                } catch {
+                    // Handled via adapter onError
+                }
             }
+        } finally {
+            if (isCurrent()) setReadingBatches((n) => n - 1);
         }
     }
 
@@ -599,7 +608,7 @@ export const SearcherComposer = memo(function SearcherComposer({
     });
     const isCompact = layoutMode === "adaptive" && !isExpanded;
     const sendTooltip = hasPendingAttachments
-        ? "文档解析中…"
+        ? "附件处理中…"
         : (sendLabel ?? "发送（Enter）");
     const sendTrigger = (
         <TooltipTrigger
