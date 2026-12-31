@@ -48,7 +48,13 @@ function chatDisclosure(plan: PreparedChat) {
     if (plan.historyImages.size) scopes.push(`历史图片附件 ${plan.historyImages.size} 张`);
     if (request.tools?.documents) scopes.push("文档检索");
     if (request.tools?.apps) scopes.push("应用检索");
-    if (search.channel !== "none") scopes.push(search.channel === "external" ? "外部联网搜索" : "原生联网搜索");
+    if (search.channel !== "none") {
+        scopes.push(
+            search.channel === "external" || search.channel === "external_presearch"
+                ? "外部联网搜索"
+                : "原生联网搜索",
+        );
+    }
     if (plan.evidence.batches.length) scopes.push("分批全文分析");
     return {
         scope: scopes.join("、"),
@@ -165,7 +171,11 @@ export class ChatTaskExecutor implements TaskExecutor {
         }
         const search = chatSearchRecipient(plan.search);
         return {
-            recipients: search ? [search, publicWebRecipient] : undefined,
+            recipients: search
+                ? plan.search.channel === "external"
+                    ? [search, publicWebRecipient]
+                    : [search]
+                : undefined,
             disclosure: chatDisclosure(plan),
             localOnly: plan.preview.expectedCalls === 0 ? true : undefined,
             providerId: plan.target.provider.id,

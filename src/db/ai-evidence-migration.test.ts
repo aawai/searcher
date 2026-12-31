@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "vitest";
 import { migrateDatabase } from "./migrate-runner.ts";
+import { withTestStore } from "../testing/helpers.ts";
 import { seedRawUsers, withMigrationStore, withNative } from "./migration-test-helpers.ts";
 
 const seed = `
@@ -150,5 +151,42 @@ test("0076 rejects malformed or contradictory evidence before switching the prov
                 expect(() => store.migrate(target.statements)).toThrow(/model u/);
                 expect(db.prepare("SELECT metadata_json FROM ai_models WHERE id='u'").get()?.metadata_json).toBe(raw);
             }
+        });
+    }));
+
+test("migrateDatabase idempotently repairs legacy same-connection chat checks without reviving rotated keys", () =>
+    withTestStore(async (store) => {
+        await seedRawUsers(store, ["owner"]);
+        const chatId = (key: string, pk: string, modelId: string, binding: unknown) => createHash("sha256").update(JSON.stringify([
+            "p", "owner", "user", "https://api.deepseek.com", key, "openai-compatible", "key",
+            true, pk, modelId, "chat", binding,
+        ])).digest("hex");
+        const legacySameConn = chatId("cipher", "m", "deepseek-flash", [true, true]);
+        const expectedCurrent = chatId("cipher", "m", "deepseek-flash", null);
+        const rotatedOld = chatId("old-cipher", "r", "deepseek-flash-rotated", [true, true]);
+        await withNative(store, (db) => {
+            db.exec(`
+                INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,discovery_mode,created_at,updated_at)
+                VALUES ('p','owner','user','DeepSeek','https://api.deepseek.com','cipher','auto',1,2);
+                INSERT INTO ai_models(id,provider_id,model_id,display_name,metadata_json,updated_at)
+                VALUES ('m','p','deepseek-flash','DeepSeek-V4.1-Flash','{"capabilities":{"overrides":{"vision":true}}}',3),
+                       ('r','p','deepseek-flash-rotated','Rotated','{"capabilities":{"overrides":{"vision":true}}}',4);
+            `);
+            db.prepare("INSERT INTO ai_capability_checks(model_pk,purpose,configuration_id,checked_at,reason) VALUES (?,?,?,?,?)")
+                .run("m", "chat", legacySameConn, 100, null);
+            db.prepare("INSERT INTO ai_capability_checks(model_pk,purpose,configuration_id,checked_at,reason) VALUES (?,?,?,?,?)")
+                .run("r", "chat", rotatedOld, 100, null);
+        });
+        await migrateDatabase(store);
+        await migrateDatabase(store);
+        await withNative(store, (db) => {
+            const rows = db.prepare("SELECT model_pk, configuration_id, reason FROM ai_capability_checks ORDER BY model_pk").all();
+            expect(rows).toEqual([
+                { model_pk: "m", configuration_id: expectedCurrent, reason: null },
+                { model_pk: "r", configuration_id: rotatedOld, reason: null },
+            ]);
+            // Does not alter metadata_json
+            expect(db.prepare("SELECT metadata_json FROM ai_models WHERE id='m'").get()?.metadata_json)
+                .toBe('{"capabilities":{"overrides":{"vision":true}}}');
         });
     }));

@@ -731,7 +731,7 @@ function visibleHistory(
 }
 
 interface SearchPlan {
-    channel: "none" | "external" | "gemini_native" | "openai_responses";
+    channel: "none" | "external" | "external_presearch" | "gemini_native" | "openai_responses";
     recipient?: string;
     configuration?: string;
     current?: (db: DatabaseSync) => boolean;
@@ -749,17 +749,17 @@ async function searchPlan(
         native === "gemini_native" &&
         (tools.documents || tools.apps || tools.images);
     const summary = await service.getCapabilitiesSummary();
-    const external =
-        effectiveCapability(target.dto, "tools") && summary.externalConfigured;
-    if (!mixed && native !== "disabled" && (!external || summary.preferNative))
+    const hasExternal = summary.externalConfigured;
+    const canToolExternal = hasExternal && effectiveCapability(target.dto, "tools");
+    if (!mixed && native !== "disabled" && (!hasExternal || summary.preferNative))
         return { channel: native, recipient: target.provider.name };
-    if (external) {
+    if (hasExternal) {
         const snapshot = await service.externalSnapshot();
         if (snapshot) {
             const { config, current } = snapshot;
             return {
                 current,
-                channel: "external",
+                channel: canToolExternal ? "external" : "external_presearch",
                 recipient: config.baseUrl
                     ? new URL(config.baseUrl).host
                     : config.providerType,
@@ -1072,7 +1072,11 @@ export async function prepareChat(
     if (tools.documents) permitted.push("本人未锁定文档");
     if (tools.apps) permitted.push("应用");
     if (search.recipient)
-        permitted.push((search.channel === "external" ? "外部联网搜索 · " : "原生联网搜索 · ") + search.recipient);
+        permitted.push(
+            (search.channel === "external" || search.channel === "external_presearch"
+                ? "外部联网搜索 · "
+                : "原生联网搜索 · ") + search.recipient,
+        );
     if (search.channel === "external") permitted.push("公开网页 · 所访问站点");
     if (tools.images) permitted.push("提出生图建议（确认后才会执行）");
     const inherited = new Set<string>();
@@ -1184,7 +1188,8 @@ export async function prepareChat(
         search.channel === "gemini_native"
             ? []
             : buildToolDefinitions(
-                  search.channel === "openai_responses"
+                  search.channel === "openai_responses" ||
+                      search.channel === "external_presearch"
                       ? { documents: tools.documents, apps: tools.apps }
                       : tools,
                   supportsTools,
@@ -1206,12 +1211,13 @@ export async function prepareChat(
     const synthesisBaseTokens = roundTokens(messages) + toolTokens;
     const used = synthesisBaseTokens + roundTokens(backgroundMessage(contextText, ""));
     const { evidence, synthesize } = await store.nativeTransaction((db) => {
+        const presearchReserve = search.channel === "external_presearch" ? 1024 : 0;
         const evidence = selectEvidence(
             db,
             scope,
             request.message,
             ctx.reading ?? "auto",
-            Math.max(0, (capacityTokens ?? 32000) - used - reserved - 200),
+            Math.max(0, (capacityTokens ?? 32000) - used - reserved - 200 - presearchReserve),
         );
         const synthesize = !strict || evidence.chunks.some((chunk) => !chunk.generated);
         if (!synthesize && !evidence.batches.length) return { evidence, synthesize };
@@ -1275,21 +1281,31 @@ export async function prepareChat(
     if (batchCount > 100)
         problems.push("全文核对需要超过 100 次调用，请分次选择资料。");
     // Keep batch analysis tightly bounded while letting ordinary multi-step chat gather >=13 calls.
-    const toolRounds = search.channel !== "none" && !toolDefinitions.length
+    const hasToolLoopChannel =
+        search.channel !== "none" && search.channel !== "external_presearch";
+    const toolRounds = hasToolLoopChannel && !toolDefinitions.length
         ? 1
         : batchCount > 0
           ? 5
           : 8;
-    const externalCalls = search.channel === "external"
-        ? batchCount > 0 ? 6 : 16
-        : 0;
-    const withTools = batchCount > 0 && (toolDefinitions.length > 0 || search.channel !== "none");
+    const externalCalls =
+        search.channel === "external"
+            ? batchCount > 0 ? 6 : 16
+            : search.channel === "external_presearch"
+              ? synthesize ? 1 : 0
+              : 0;
+    const withTools = batchCount > 0 && (toolDefinitions.length > 0 || hasToolLoopChannel);
     const modelCalls = !synthesize ? 0 : withTools ? toolRounds + 1 : 1;
     // Follow-ups resend history and can include arbitrary tool results. The
     // dispatch guard caps each input independently, including forced synthesis.
     const estimatedTokens = batchInputTokens + (synthesize ? synthesisTokens +
         (modelCalls - 1) * Math.max(0, capacityLimit - reserved) : 0);
-    const expectedCalls = batchCount + modelCalls + (withTools ? externalCalls : 0);
+    const expectedCalls =
+        batchCount +
+        modelCalls +
+        (search.channel === "external_presearch"
+            ? externalCalls
+            : withTools ? externalCalls : 0);
     const references = [...resolved.map((r) => r.entry), ...sourceEntries];
     const manifest: MessageContext = {
         spaceId,
@@ -1383,7 +1399,9 @@ export async function prepareChat(
         disclosure: [
             ...(withTools
                 ? [`全文核对 ${batchCount} 次，工具轮和后续综合最多 ${modelCalls} 次模型调用，外部工具请求最多 ${externalCalls} 次`]
-                : []),
+                : batchCount > 0 && search.channel === "external_presearch" && synthesize
+                  ? [`全文核对 ${batchCount} 次，前置联网搜索 1 次，综合回答 1 次模型调用`]
+                  : []),
             ...instructions.map((_, i) => `背景 ${i + 1}`),
             ...(request.attachments?.map((a) => a.name) ?? []),
             ...(visible.length ? [`当前分支 ${visible.length} 条消息`] : []),

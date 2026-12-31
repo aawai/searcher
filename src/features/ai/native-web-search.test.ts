@@ -521,3 +521,481 @@ test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back
         expect(calledUrls).toEqual([]);
     });
 });
+
+test("方案 A: 非工具、非原生联网模型启用外置搜索时自动走前置搜索注入，上游 502 时优雅降级", async () => {
+    let searchStatus = 200;
+    const chatRequests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let searchCalls = 0;
+    const fakeFetch: typeof fetch = (input, init) => {
+        const url = String(input);
+        if (url.endsWith("/models")) {
+            return Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        data: [{ id: "plain-model", supports_text: true, supports_streaming: true, supports_tools: false }],
+                    }),
+                    { status: 200 },
+                ),
+            );
+        }
+        if (url.includes("google.serper.dev/search")) {
+            searchCalls++;
+            if (searchStatus !== 200) {
+                return Promise.resolve(new Response("bad gateway", { status: searchStatus }));
+            }
+            return Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        organic: [
+                            { title: "SearXNG Docs", link: "https://docs.searxng.org", snippet: "Self-hosted metasearch engine." },
+                        ],
+                    }),
+                    { status: 200, headers: { "Content-Type": "application/json" } },
+                ),
+            );
+        }
+        if (url.includes("/chat/completions")) {
+            chatRequests.push({
+                url,
+                body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+            });
+            return Promise.resolve(
+                sseResponse([
+                    `data: ${JSON.stringify({
+                        choices: [{ delta: { content: "已结合检索结果回答。" } }],
+                    })}`,
+                    `data: ${JSON.stringify({
+                        choices: [{ delta: {}, finish_reason: "stop" }],
+                        usage: { prompt_tokens: 15, completion_tokens: 8 },
+                    })}`,
+                    "data: [DONE]",
+                ]),
+            );
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+    };
+
+    await withAiTestStore(async (store) => {
+        const service = new AiService({
+            store,
+            encryptionKey: TEST_KEY,
+            fetchFn: fakeFetch,
+        });
+        const user = ADMIN_USER.id;
+        const provider = await service.createProvider(
+            user,
+            {
+                name: "PlainProvider",
+                baseUrl: "https://plain.example/v1",
+                apiKey: "plain-key",
+                scope: "system",
+            },
+            true,
+        );
+        const [model] = await service.listModels(user, provider.id, true);
+        await service.updateModel(user, model.id, { visibleToUsers: true }, true);
+        await service.saveWebSearchConfig(user, {
+            providerType: "serper",
+            enabled: true,
+            apiKey: "serper-key",
+            preferNative: true,
+        });
+
+        const payload = {
+            providerId: provider.id,
+            modelId: model.modelId,
+            message: "什么是 SearXNG",
+            tools: { webSearch: true },
+        };
+        const preview = await service.chat.preview(user, payload);
+        expect(preview.problems).toEqual([]);
+        expect(preview.permitted).toContain("外部联网搜索 · serper");
+        expect(preview.permitted.some((item) => item.includes("公开网页"))).toBe(false);
+        expect(preview.expectedCalls).toBe(2);
+
+        const task1 = await service.tasks.submit(user, {
+            kind: "chat",
+            requestKey: "presearch-ok",
+            confirmUnknownCost: true,
+            payload,
+        });
+        const done1 = await service.tasks.wait(user, task1.taskId);
+        expect(done1.status).toBe("succeeded");
+        expect(searchCalls).toBe(1);
+        expect(chatRequests).toHaveLength(1);
+        expect(chatRequests[0].body.tools).toBeUndefined();
+        const serializedMessages = JSON.stringify(chatRequests[0].body.messages);
+        expect(serializedMessages).toContain("SearXNG Docs");
+        expect(serializedMessages).toContain("https://docs.searxng.org");
+        expect(done1.attempts).toMatchObject([
+            { providerId: "search:serper", modelId: "web-search", status: "settled" },
+            { providerId: provider.id, modelId: model.modelId, status: "settled" },
+        ]);
+
+        // Config change between preview and submit is blocked with 409.
+        const beforeRotate = await service.chat.preview(user, payload);
+        await service.saveWebSearchConfig(user, {
+            providerType: "serper",
+            enabled: true,
+            apiKey: "rotated-serper-key",
+            preferNative: true,
+        });
+        await expect(
+            service.tasks.submit(user, {
+                kind: "chat",
+                requestKey: "presearch-rotated",
+                confirmUnknownCost: true,
+                payload: { ...payload, previewId: beforeRotate.previewId },
+            }),
+        ).rejects.toMatchObject({ statusCode: 409 });
+
+        // Upstream 502 degrades gracefully: records tool-result error and still completes LLM reply.
+        searchStatus = 502;
+        const events: Array<{ event: string; data: unknown }> = [];
+        for await (const ev of service.streamChat(user, payload)) {
+            events.push(ev);
+        }
+        expect(
+            events.some(
+                (e) =>
+                    e.event === "tool-result" &&
+                    typeof (e.data as { error?: unknown })?.error === "string",
+            ),
+        ).toBe(true);
+        expect(events.some((e) => e.event === "token" && e.data === "已结合检索结果回答。")).toBe(true);
+        expect(events.some((e) => e.event === "done")).toBe(true);
+    });
+});
+
+test("方案 A 审核回归: disclosure/recipients、task 429 降级 / 502 unknown、V13 共享配额降级、空提问不泄漏附件、Abort、容量裁剪", async () => {
+    let searchStatus = 200;
+    let searchResultText = "Self-hosted metasearch engine.";
+    const queries: string[] = [];
+    let abortOnSearch: AbortController | undefined;
+    const chatBodies: Array<Record<string, unknown>> = [];
+    const fakeFetch: typeof fetch = (input, init) => {
+        const url = String(input);
+        if (url.endsWith("/models")) {
+            return Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        data: [
+                            {
+                                id: "plain-small",
+                                supports_text: true,
+                                supports_streaming: true,
+                                supports_tools: false,
+                                context_length: 1024,
+                            },
+                        ],
+                    }),
+                    { status: 200 },
+                ),
+            );
+        }
+        if (url.includes("google.serper.dev/search")) {
+            const parsed = JSON.parse(String(init?.body ?? "{}")) as { q?: string };
+            queries.push(parsed.q ?? "");
+            if (abortOnSearch) {
+                abortOnSearch.abort();
+                init?.signal?.throwIfAborted();
+            }
+            if (searchStatus !== 200) {
+                return Promise.resolve(new Response("bad gateway", { status: searchStatus }));
+            }
+            return Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        organic: Array.from({ length: 6 }, (_, i) => ({
+                            title: `Result ${i + 1}`,
+                            link: `https://example.org/${i + 1}`,
+                            snippet: searchResultText,
+                        })),
+                    }),
+                    { status: 200, headers: { "Content-Type": "application/json" } },
+                ),
+            );
+        }
+        if (url.includes("/chat/completions")) {
+            chatBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+            return Promise.resolve(
+                sseResponse([
+                    `data: ${JSON.stringify({ choices: [{ delta: { content: "回答完成。" } }] })}`,
+                    `data: ${JSON.stringify({
+                        choices: [{ delta: {}, finish_reason: "stop" }],
+                        usage: { prompt_tokens: 10, completion_tokens: 4 },
+                    })}`,
+                    "data: [DONE]",
+                ]),
+            );
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+    };
+
+    await withAiTestStore(async (store) => {
+        const service = new AiService({
+            store,
+            encryptionKey: TEST_KEY,
+            fetchFn: fakeFetch,
+        });
+        const admin = ADMIN_USER.id;
+        const provider = await service.createProvider(
+            admin,
+            {
+                name: "PersonalPlain",
+                baseUrl: "https://plain.example/v1",
+                apiKey: "plain-key",
+                scope: "user",
+            },
+            true,
+        );
+        const [model] = await service.listModels(admin, provider.id, true);
+        await service.saveWebSearchConfig(admin, {
+            providerType: "serper",
+            enabled: true,
+            apiKey: "serper-key",
+            preferNative: true,
+        });
+        const basePayload = {
+            providerId: provider.id,
+            modelId: model.modelId,
+            tools: { webSearch: true },
+        };
+
+        // 1. Task disclosure & recipients exclude native search label and publicWebRecipient.
+        const okTask = await service.tasks.submit(admin, {
+            kind: "chat",
+            requestKey: "presearch-disclosure",
+            payload: { ...basePayload, message: "查询最新动态" },
+        });
+        const okDone = await service.tasks.wait(admin, okTask.taskId);
+        expect(okDone.status).toBe("succeeded");
+        const targetRow = await store.nativeTransaction((db) =>
+            db.prepare("SELECT target_json FROM ai_tasks WHERE id=?").get(okTask.taskId),
+        );
+        const target = JSON.parse(String(targetRow?.target_json ?? "{}")) as {
+            disclosure?: { scope?: string };
+            recipients?: Array<{ providerId: string }>;
+        };
+        expect(target.disclosure?.scope).toContain("外部联网搜索");
+        expect(target.disclosure?.scope).not.toContain("原生联网搜索");
+        expect(target.recipients).toEqual([{ providerId: "search:serper", modelId: "web-search" }]);
+
+        // 2. Empty message with private text attachment never leaks attachment text to search.
+        const queryCountBeforeAttach = queries.length;
+        const attachBodiesBefore = chatBodies.length;
+        const attachEvents: Array<{ event: string; data: unknown }> = [];
+        for await (const ev of service.streamChat(admin, {
+            ...basePayload,
+            message: "   ",
+            attachments: [
+                {
+                    id: "att-1",
+                    type: "text",
+                    name: "secret.txt",
+                    mimeType: "text/plain",
+                    data: "TOP_SECRET_ATTACHMENT_CONTENT_12345",
+                },
+            ],
+        })) {
+            attachEvents.push(ev);
+        }
+        expect(queries.length).toBe(queryCountBeforeAttach);
+        expect(chatBodies.length).toBe(attachBodiesBefore + 1);
+        expect(attachEvents.some((e) => e.event === "done")).toBe(true);
+
+        // 3. Low context capacity trims/drops huge presearch results instead of failing.
+        searchResultText = "超长搜索摘要内容。".repeat(80);
+        const trimBodiesBefore = chatBodies.length;
+        const trimEvents: Array<{ event: string; data: unknown }> = [];
+        for await (const ev of service.streamChat(admin, {
+            ...basePayload,
+            message: "摘要测试" + "背".repeat(520),
+            maxTokens: 256,
+        })) {
+            trimEvents.push(ev);
+        }
+        expect(chatBodies.length).toBe(trimBodiesBefore + 1);
+        expect(trimEvents.some((e) => e.event === "error")).toBe(false);
+        expect(trimEvents.some((e) => e.event === "done")).toBe(true);
+
+        // 4. Task-mode definite HTTP 429 degrades gracefully and persists tool-result error.
+        searchStatus = 429;
+        const task429 = await service.tasks.submit(admin, {
+            kind: "chat",
+            requestKey: "presearch-task-429",
+            payload: { ...basePayload, message: "429 测试" },
+        });
+        const done429 = await service.tasks.wait(admin, task429.taskId);
+        expect(done429.status).toBe("succeeded");
+        const conv429 = await service.getConversation(admin, done429.conversationId!);
+        const reply429 = conv429.messages.find((m) => m.role === "assistant");
+        expect(reply429?.content).toContain("回答完成。");
+        expect(reply429?.parts?.some((p) => p.type === "tool-result" && Boolean(p.error))).toBe(true);
+
+        // 4b. Task-mode indeterminate HTTP 502 follows requireFinalResponse ledger invariant -> unknown.
+        searchStatus = 502;
+        const task502 = await service.tasks.submit(admin, {
+            kind: "chat",
+            requestKey: "presearch-task-502",
+            payload: { ...basePayload, message: "502 测试" },
+        });
+        const done502 = await service.tasks.wait(admin, task502.taskId);
+        expect(done502.status).toBe("unknown");
+
+        // 5. Abort mid-presearch marks interrupted and skips LLM dispatch.
+        searchStatus = 200;
+        searchResultText = "ok";
+        abortOnSearch = new AbortController();
+        const llmBeforeAbort = chatBodies.length;
+        const abortEvents: Array<{ event: string; data: unknown }> = [];
+        for await (const ev of service.streamChat(
+            admin,
+            { ...basePayload, message: "中断测试" },
+            abortOnSearch.signal,
+        )) {
+            abortEvents.push(ev);
+        }
+        abortOnSearch = undefined;
+        expect(chatBodies.length).toBe(llmBeforeAbort);
+        expect(abortEvents.some((e) => e.event === "error" && e.data === "请求已中断")).toBe(true);
+
+        // 6. V13: personal-key turn degrades gracefully when shared search quota is exhausted.
+        await service.tasks.setSharedPolicy(
+            "system",
+            { period: "day", timeZone: "UTC", maxCalls: 0 },
+            0,
+            admin,
+        );
+        const quotaTask = await service.tasks.submit(admin, {
+            kind: "chat",
+            requestKey: "presearch-v13-quota",
+            payload: { ...basePayload, message: "配额降级测试" },
+        });
+        const quotaDone = await service.tasks.wait(admin, quotaTask.taskId);
+        expect(quotaDone.status).toBe("succeeded");
+        const quotaConv = await service.getConversation(admin, quotaDone.conversationId!);
+        const quotaReply = quotaConv.messages.find((m) => m.role === "assistant");
+        expect(quotaReply?.content).toContain("回答完成。");
+        expect(quotaReply?.parts?.some((p) => p.type === "tool-result" && Boolean(p.error))).toBe(true);
+
+        await service.tasks.shutdown();
+    });
+});
+
+test("方案 A 审核回归: strict 无匹配原文(!synthesize) expectedCalls=0，分批分析(batchCount>0)不虚报多轮工具调用", async () => {
+    const fakeFetch: typeof fetch = (input) => {
+        const url = String(input);
+        if (url.endsWith("/models")) {
+            return Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        data: [
+                            {
+                                id: "plain-batch",
+                                supports_text: true,
+                                supports_streaming: true,
+                                supports_tools: false,
+                                context_length: 8192,
+                            },
+                        ],
+                    }),
+                    { status: 200 },
+                ),
+            );
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+    };
+
+    await withAiTestStore(async (store) => {
+        const service = new AiService({
+            store,
+            encryptionKey: TEST_KEY,
+            fetchFn: fakeFetch,
+        });
+        const admin = ADMIN_USER.id;
+        const provider = await service.createProvider(
+            admin,
+            {
+                name: "PlainBatch",
+                baseUrl: "https://plain.example/v1",
+                apiKey: "plain-key",
+                scope: "system",
+            },
+            true,
+        );
+        const [model] = await service.listModels(admin, provider.id, true);
+        await service.updateModel(admin, model.id, { visibleToUsers: true }, true);
+        await service.saveWebSearchConfig(admin, {
+            providerType: "serper",
+            enabled: true,
+            apiKey: "serper-key",
+            preferNative: true,
+        });
+
+        await store.nativeTransaction((db) => {
+            db.prepare(
+                "INSERT INTO ai_spaces(id,user_id,name,created_at,updated_at) VALUES('sp-pre',?,'测试空间',1,1)",
+            ).run(admin);
+        });
+        const { sourceIndexer, indexKind } = await import("./source-index.ts");
+        const { stageSource } = await import("./source-service.ts");
+        service.tasks.register(indexKind, sourceIndexer(store, Date.now));
+        const staged = await store.nativeTransaction((db) =>
+            stageSource(
+                db,
+                admin,
+                "sp-pre",
+                {
+                    kind: "text",
+                    title: "说明",
+                    text: "这是一段关于保修条款的文本。" + "补充条款说明。".repeat(800),
+                },
+                1,
+            ),
+        );
+        const idxTask = await service.tasks.submit(admin, {
+            kind: indexKind,
+            requestKey: "presearch-index",
+            payload: staged,
+        });
+        expect((await service.tasks.wait(admin, idxTask.taskId)).status).toBe("succeeded");
+        const sourceRef = {
+            sourceId: staged.sourceId,
+            versionId: staged.versionId,
+            revision: staged.revision + 1,
+        };
+
+        // !synthesize: strict mode with unmatched query skips presearch and LLM -> expectedCalls = 0
+        const strictPreview = await service.chat.preview(admin, {
+            providerId: provider.id,
+            modelId: model.modelId,
+            spaceId: "sp-pre",
+            message: "完全不相关的量子纠缠密码学术语XYZ",
+            tools: { webSearch: true },
+            context: { sources: [sourceRef], mode: "strict", reading: "auto" },
+        });
+        expect(strictPreview.problems).toEqual([]);
+        expect(strictPreview.expectedCalls).toBe(0);
+
+        // batchCount > 0 with external_presearch: 1 synthesis + 1 presearch + batchCount batches
+        const batchPreview = await service.chat.preview(admin, {
+            providerId: provider.id,
+            modelId: model.modelId,
+            spaceId: "sp-pre",
+            message: "核对全部条款",
+            tools: { webSearch: true },
+            context: { sources: [sourceRef], mode: "combined", reading: "analyze" },
+        });
+        expect(batchPreview.problems).toEqual([]);
+        const disclosureText = batchPreview.disclosure.join(" ");
+        expect(disclosureText).toContain("前置联网搜索 1 次，综合回答 1 次模型调用");
+        expect(disclosureText).not.toContain("工具轮和后续综合");
+        const batchMatch = disclosureText.match(/全文核对 (\d+) 次/);
+        const batchCount = Number(batchMatch?.[1] ?? "0");
+        expect(batchCount).toBeGreaterThan(0);
+        expect(batchPreview.expectedCalls).toBe(batchCount + 2);
+
+        await service.tasks.shutdown();
+    });
+});

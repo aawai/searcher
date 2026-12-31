@@ -1,4 +1,5 @@
 import { migrate } from "drizzle-orm/sqlite-proxy/migrator";
+import { repairLegacyCapabilityChecks } from "./ai-evidence-migration.ts";
 import type { DatabaseStore } from "./database.ts";
 
 export async function migrateDatabase(store: DatabaseStore): Promise<void> {
@@ -7,5 +8,8 @@ export async function migrateDatabase(store: DatabaseStore): Promise<void> {
             store.migrate(statements);
             return Promise.resolve();
         }, { migrationsFolder: "./drizzle" });
+    });
+    await store.nativeTransaction((db) => {
+        repairLegacyCapabilityChecks(db);
     });
 }
