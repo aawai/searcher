@@ -551,6 +551,7 @@ export function WorkspaceDock({
     const barHoldStartRef = useRef<{ x: number; y: number } | null>(null);
     const itemHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const itemHoldStartRef = useRef<{ x: number; y: number } | null>(null);
+    const staticPressRef = useRef<number | null>(null);
     const touchActiveRef = useRef(false);
     const multipleTouchRef = useRef(false);
     const touchContextDeadlineRef = useRef(0);
@@ -1426,6 +1427,8 @@ export function WorkspaceDock({
             !loadedDndRef.current ||
             dndActiveRef.current ||
             swapBlockedRef.current ||
+            staticPressRef.current !== null ||
+            pendingDndSwapTimerRef.current !== null ||
             touchActiveRef.current
         )
             return;
@@ -1436,7 +1439,7 @@ export function WorkspaceDock({
         setDndActive(true);
     }, [barPresence.ref, loadedDndRef, dndActiveRef, swapBlockedRef]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (loadedDnd && !dndActive) activateDndIfSafe();
     }, [
         loadedDnd,
@@ -1450,8 +1453,8 @@ export function WorkspaceDock({
         activateDndIfSafe,
     ]);
 
-    const scheduleDndSwapAfterTouch = useCallback(() => {
-        if (!loadedDndRef.current || dndActiveRef.current) return;
+    const scheduleDndSwapAfterPress = useCallback(() => {
+        if (dndActiveRef.current) return;
         if (pendingDndSwapTimerRef.current !== null) {
             clearTimeout(pendingDndSwapTimerRef.current);
         }
@@ -1459,7 +1462,31 @@ export function WorkspaceDock({
             pendingDndSwapTimerRef.current = null;
             activateDndIfSafe();
         }, 0);
-    }, [activateDndIfSafe, loadedDndRef, dndActiveRef]);
+    }, [activateDndIfSafe, dndActiveRef]);
+
+    // Replacing a pressed button cancels its native click. Track releases
+    // outside the bar too, then let the click run before swapping buttons.
+    useLayoutEffect(() => {
+        if (!barPresence.mounted || dndActive) return;
+        const finish = (event: PointerEvent | FocusEvent) => {
+            if (
+                staticPressRef.current === null ||
+                ("pointerId" in event &&
+                    event.pointerId !== staticPressRef.current)
+            ) return;
+            staticPressRef.current = null;
+            scheduleDndSwapAfterPress();
+        };
+        globalThis.addEventListener("pointerup", finish, true);
+        globalThis.addEventListener("pointercancel", finish, true);
+        globalThis.addEventListener("blur", finish);
+        return () => {
+            staticPressRef.current = null;
+            globalThis.removeEventListener("pointerup", finish, true);
+            globalThis.removeEventListener("pointercancel", finish, true);
+            globalThis.removeEventListener("blur", finish);
+        };
+    }, [barPresence.mounted, dndActive, scheduleDndSwapAfterPress]);
 
     useLayoutEffect(() => {
         if (!dndActive || !pendingFocusTargetRef.current) return;
@@ -1726,6 +1753,14 @@ export function WorkspaceDock({
             data-modal-active={modalActive ? "true" : undefined}
             aria-hidden={modalActive ? "true" : undefined}
             inert={barPresence.ending || undefined}
+            onPointerDownCapture={(event) => {
+                if (
+                    !dndActive && event.button === 0 &&
+                    event.pointerType !== "touch"
+                ) {
+                    staticPressRef.current = event.pointerId;
+                }
+            }}
             onPointerEnter={() => {
                 dockHoveredRef.current = true;
                 requestDockDnd();
@@ -1766,14 +1801,14 @@ export function WorkspaceDock({
                 touchContextDeadlineRef.current =
                     Date.now() + COMPAT_MOUSE_WINDOW_MS;
                 if (event.touches.length === 0) {
-                    scheduleDndSwapAfterTouch();
+                    scheduleDndSwapAfterPress();
                 }
             }}
             onTouchCancelCapture={() => {
                 touchActiveRef.current = false;
                 touchContextDeadlineRef.current =
                     Date.now() + COMPAT_MOUSE_WINDOW_MS;
-                scheduleDndSwapAfterTouch();
+                scheduleDndSwapAfterPress();
             }}
         >
             {effectiveAutoHide && (
