@@ -249,7 +249,7 @@ test("only a successful silent refresh supersedes a user refresh failure", async
         }
     });
 });
-test("复核在途改变接收方，恢复附件后必须重新核对，不能直接把重试投给新模型", () =>
+test.each(["改变接收方", "重新定位当前会话", "另写新稿后重新定位"])("复核在途%s，中断仅约束原稿的重试", (scenario) =>
     withMounted(async ({ render, actFlush }) => {
         const f = fixture(true);
         await render(<f.Editor />);
@@ -261,14 +261,144 @@ test("复核在途改变接收方，恢复附件后必须重新核对，不能�
         let sent!: Promise<boolean>;
         await actFlush(() => { sent = f.session.delivery.send("继续", file); });
         expect(f.read.mock.calls.at(-1)?.[0]).toBe("/api/ai/context/preview");
-        f.models[0] = { ...f.models[0]!, providerId: "changed" };
-        await render(<f.Editor />);
+        if (scenario === "改变接收方") {
+            f.models[0] = { ...f.models[0]!, providerId: "changed" };
+            await render(<f.Editor />);
+        } else {
+            if (scenario === "另写新稿后重新定位") await actFlush(() => f.session.editor.onDraftChange("独立新问题"));
+            await actFlush(() => f.session.view.back());
+        }
         await actFlush(() => pending.resolve(plan));
         expect(await sent).toBe(false);
+        if (scenario === "另写新稿后重新定位") {
+            expect(f.session.editor.draft.current?.text).toBe("独立新问题");
+            expect(f.session.delivery.reviewRequired).toBe(false);
+            expect(f.session.feedback.messages.send).toBeFalsy();
+            expect(f.sendImmediate).not.toHaveBeenCalled();
+            return;
+        }
         expect(f.session.delivery.reviewRequired).toBe(true);
         expect(f.session.feedback.messages.send).toContain("重新核对");
         await expect(f.session.delivery.send("继续", [{ ...file[0]!, id: "restored" }])).resolves.toBe(false);
         expect(f.sendImmediate).not.toHaveBeenCalled();
+    }));
+
+test.each([true, false])("附件替换和旧稿复核交错时，仅为旧版本找回本次背景（先读完：%s）", decoded =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        const text = "old question with a separate context";
+        const background = "only-in-memory-1728";
+        const files = [{ id: "old", name: "a.txt", type: "text" as const, data: "north", mimeType: "text/plain" }];
+        await actFlush(() => {
+            f.session.editor.onDraftChange(text);
+            f.session.editor.update({ background });
+            f.session.editor.draft.attachments(1);
+        });
+        const plan = { previewId: "approved", problems: [], historyIds: ["past"] };
+        f.session.delivery.preview(plan as unknown as ContextPreview, f.session.delivery.build(text, files));
+        const check = Promise.withResolvers<typeof plan>();
+        f.read.mockReturnValueOnce(check.promise);
+        let sending!: Promise<boolean>;
+        let own = true;
+        await actFlush(() => { sending = f.session.delivery.send(text, files, { ownsComposer: () => own }); });
+        expect(f.read.mock.calls.at(-1)?.[0]).toBe("/api/ai/context/preview");
+        own = false;
+        const publish = () => {
+            f.session.editor.onDraftChange("");
+            f.session.editor.draft.attachments(1);
+        };
+        if (decoded) {
+            await actFlush(publish);
+            const pending = f.session.editor.draft.versions.find(record => record.text === text)!;
+            await actFlush(() => f.session.editor.draft.choose(pending));
+            expect(f.session.editor.draft.current?.text).toBe("");
+        }
+        await actFlush(() => check.resolve(plan));
+        expect(await sending).toBe(false);
+        if (!decoded) await actFlush(publish);
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        const original = f.session.editor.draft.versions.find(record => record.text === text);
+        expect(original?.limits?.hadBackground).toBe(true);
+        expect(JSON.stringify(window.localStorage)).not.toContain(background);
+        await actFlush(() => f.session.editor.draft.choose(original!));
+        expect(f.session.editor.draft.current?.text).toBe(text);
+        expect(f.session.editor.selection.background).toBe(background);
+        expect(f.session.editor.missingBackground).toBe(false);
+        expect(f.session.editor.draft.missing).toBe(true);
+    }));
+
+test.each(["已读", "重定位", "读取中"])("复核期间另选同数量的纯附件，不要求新稿重新核对：%s", stage =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        const original = [{ id: "a", name: "a.txt", type: "text" as const, data: "north", mimeType: "text/plain" }];
+        await actFlush(() => f.session.editor.draft.attachments(1));
+        const plan = { previewId: "approved", problems: [], historyIds: ["past"] };
+        f.session.delivery.preview(plan as unknown as ContextPreview, f.session.delivery.build("", original));
+        const pending = Promise.withResolvers<typeof plan>();
+        f.read.mockReturnValueOnce(pending.promise);
+        let result!: Promise<boolean>;
+        let reading = false;
+        await actFlush(() => { result = f.session.delivery.send("", original, { ownsComposer: () => !reading }); });
+        expect(f.read.mock.calls.at(-1)?.[0]).toBe("/api/ai/context/preview");
+        if (stage === "读取中") reading = true;
+        else await actFlush(() => f.session.editor.draft.attachments(1));
+        if (stage === "重定位") await actFlush(() => f.session.view.back());
+        await actFlush(() => pending.resolve(plan));
+        expect(await result).toBe(false);
+        if (reading) await actFlush(() => f.session.editor.draft.attachments(1));
+        expect(f.session.delivery.reviewRequired).toBe(false);
+        expect(f.session.editor.draft.missing).toBe(false);
+        expect(f.session.editor.draft.current?.attachments).toBe(true);
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+    }));
+
+test.each(["手选失败结果", "首次旁支失败", "结果未知", "旁支结果未知"])("%s：不允许普通续写，只能明确重试已知失败的原回答", scenario =>
+    withMounted(async ({ render, actFlush }) => {
+        const side = scenario === "首次旁支失败" || scenario === "旁支结果未知";
+        const uncertain = scenario === "结果未知" || scenario === "旁支结果未知";
+        const failed = makeAiMessage({ ...answer, id: "failed", status: "failed", modelId: "model",
+            providerId: "p-model", uncertainOutcome: uncertain });
+        const f = fixture(true, "c-1", false, undefined, answer, [message, answer, failed]);
+        await render(<f.Editor />);
+        if (side) {
+            await actFlush(() => f.session.view.startSide(answer.id));
+            const sideThreadId = f.session.view.side!.id;
+            const question = makeAiMessage({ id: "side-q", role: "user", sideThreadId, parentMessageId: answer.id });
+            f.read.mockResolvedValueOnce({ conversation: f.session.conversation, messages: [message, answer, question,
+                { ...failed, sideThreadId, parentMessageId: question.id }] });
+            await actFlush(() => f.session.view.follow("c-1", "failed"));
+            await actFlush(() => f.session.view.refresh({ afterTask: true }));
+            expect(f.session.view.side?.id).toBe(sideThreadId);
+            expect(f.session.view.notice.includes("重试")).toBe(!uncertain);
+        } else await actFlush(() => f.session.view.readLeaf("failed"));
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(async () => {
+            expect(await f.session.delivery.send("新问题")).toBe(false);
+            expect(await f.session.delivery.send("", undefined, { regenerateMessageId: answer.id })).toBe(false);
+            expect(await f.session.delivery.send("", undefined, { regenerateMessageId: "failed" }))
+                .toBe(!uncertain);
+        });
+        if (uncertain) expect(f.sendImmediate).not.toHaveBeenCalled();
+        else expect(f.sendImmediate).toHaveBeenCalledExactlyOnceWith("", undefined, expect.objectContaining({
+            request: expect.objectContaining({ regenerateMessageId: "failed", sideThreadId: f.session.view.side?.id }),
+        }));
+    }));
+
+test("在其他分支重试历史失败回答不能自动转发给另一服务商，明确指定后可用", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const failed = makeAiMessage({ ...answer, id: "failed", status: "failed", modelId: "special", providerId: "p-special" });
+        const f = fixture(true, "c-1", false, undefined, answer, [message, answer, failed]);
+        await render(<f.Editor />);
+        const retry = () => f.session.delivery.send("", undefined, { regenerateMessageId: failed.id });
+        await actFlush(async () => { expect(await retry()).toBe(false); });
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        await render(<f.Editor pinned />);
+        await actFlush(async () => { expect(await retry()).toBe(true); });
+        expect(f.sendImmediate).toHaveBeenCalledExactlyOnceWith("", undefined, expect.objectContaining({
+            request: expect.objectContaining({ providerId: "p-model", regenerateMessageId: failed.id }),
+        }));
     }));
 
 test("analysis rechecks changed rollout before submitting", async () => {
@@ -1217,7 +1347,10 @@ test.each(["直接发送", "已核对", "预演失败", "并发切换", "已切�
             expect(f.read.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
             expect(f.sendImmediate).not.toHaveBeenCalled();
             if (scenario === "预演失败") expect(f.session.feedback.messages.send).toContain("资料已失效");
-            if (scenario === "改问") expect(f.session.editor.draft.current?.text).toBe("重写的问题");
+            if (scenario === "改问") {
+                expect(f.session.editor.draft.current?.text).toBe("重写的问题");
+                expect(f.session.delivery.reviewRequired).toBe(false);
+            }
             if (scenario === "换账户") expect(f.session.editor.draft.current?.text).toBe("新问题");
             return;
         }
@@ -1783,9 +1916,14 @@ test.each(["prov-personal", null])("history with provider %s never defaults to a
         const epoch = { current: 1 };
         const inputRef = { current: "" };
         const reply = { ...answer, providerId, modelId: "text-a" };
-        const messages = [message, reply];
-        const activeMessage = await latestChatReply(messages, reply.id, async () => []);
-        const resolution = resolveConversationModelFallback({ models: sameProvModels, activeMessage });
+        const failed = { ...reply, id: "failed-retry", status: "failed" as const };
+        const messages = [message, reply, failed];
+        const resolutions = new Map(await Promise.all([reply.id, failed.id, null].map(async leaf => [leaf,
+            resolveConversationModelFallback({
+                models: sameProvModels, activeMessage: await latestChatReply(messages, leaf, async () => []),
+            }),
+        ] as const)));
+        const resolution = resolutions.get(reply.id)!;
         const sendImmediate = vi.fn(async () => true);
         function Harness() {
             const [selected, setSelected] = useState(resolution.modelId);
@@ -1795,14 +1933,14 @@ test.each(["prov-personal", null])("history with provider %s never defaults to a
             } as ConversationFullData);
             const sidebar = useConversationHistory("owner");
             session = useAskSession({
-                loadHistory: sidebar.loadHistory, data, setData, routeId: undefined, inputRef, epoch,
+                loadHistory: sidebar.loadHistory, data, setData, routeId: "c-1", inputRef, epoch,
                 instruction: null, retryOpen: vi.fn(), sendImmediate, feedback: useAskFeedback("owner"),
                 host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
                 ready: true, navigationPending: () => false, aiHandoff: null, historyEnabled: true, accountId: "owner",
-                recipient: () => ({
-                    model: sameProvModels.find((m) => m.id === selected) ?? null,
-                    modelPinned: resolution.modelPinned, lockedProviderId: resolution.lockedProviderId,
-                }),
+                recipient: (leaf: string | null) => {
+                    const { modelPinned, lockedProviderId } = resolutions.get(leaf)!;
+                    return { model: sameProvModels.find((m) => m.id === selected) ?? null, modelPinned, lockedProviderId };
+                },
                 choice: { value: {}, tools: {}, adopt: vi.fn() },
                 tools: {}, generation: {}, models: sameProvModels,
                 clearReasoning: vi.fn(),
@@ -1816,6 +1954,16 @@ test.each(["prov-personal", null])("history with provider %s never defaults to a
         await render(<Harness />);
         expect(onDefault).not.toHaveBeenCalled();
         expect(session.model?.id ?? null).toBe(providerId ? "text-a" : null);
+        await actFlush(() => session.view.readLeaf(failed.id));
+        expect(session.delivery.disabled).toBe(true);
+        await actFlush(async () => {
+            expect(await session.delivery.send("", undefined, { regenerateMessageId: failed.id })).toBe(!!providerId);
+        });
+        if (providerId) expect(sendImmediate).toHaveBeenCalledExactlyOnceWith("", undefined, expect.objectContaining({
+            request: expect.objectContaining({ providerId, modelId: "text-a", regenerateMessageId: failed.id }),
+        }));
+        else expect(sendImmediate).not.toHaveBeenCalled();
+        await actFlush(() => session.view.back());
         await actFlush(() => session.setVision(true));
         if (!providerId) {
             expect(onDefault).not.toHaveBeenCalled();

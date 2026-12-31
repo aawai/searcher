@@ -38,6 +38,7 @@ interface Editor {
     temporary: boolean;
     record?: DraftRecord;
     pending?: DraftRecord;
+    detachedContexts?: WeakMap<DraftRecord, () => void>;
     attachmentCount: number;
     cleared?: { record: DraftRecord; restoreContext?: () => void };
     superseded?: "edit" | "move";
@@ -82,6 +83,10 @@ export function useConversationDraft(options: Options) {
                   })
                 : record;
         callbacks.current.onRestore(record?.text ?? "", refs, record?.limits);
+        if (record && !e.invalid) {
+            e.detachedContexts?.get(record)?.();
+            e.detachedContexts?.delete(record);
+        }
         refresh();
     }, []);
     useLayoutEffect(() => {
@@ -209,7 +214,11 @@ export function useConversationDraft(options: Options) {
                 attachmentCount === undefined
                     ? !!old?.attachments
                     : attachmentCount > 0;
-            const countChanged = attachmentCount !== undefined && attachmentCount !== e.attachmentCount;
+            // A submission detaches its files. Any nonempty publication while
+            // that revision is pending belongs to the next draft, even at equal count.
+            const countChanged = attachmentCount !== undefined && (
+                attachmentCount !== e.attachmentCount || (attachmentCount > 0 && !!old && old === e.pending)
+            );
             if (attachmentCount !== undefined) e.attachmentCount = attachmentCount;
             const reselected = e.missing && attachmentCount !== undefined;
             if (reselected) e.missing = false;
@@ -257,9 +266,11 @@ export function useConversationDraft(options: Options) {
         [change],
     );
     const getVersion = useCallback((): unknown => editor.current?.record, []);
-    const capture = useCallback(() => {
+    const capture = useCallback((ownsComposer?: () => boolean) => {
         const e = editor.current;
         const record = e?.record;
+        const privateContext = record && callbacks.current.hasLocalBackground?.()
+            ? callbacks.current.captureContext?.() : undefined;
         if (e && record) {
             e.pending = record;
             refresh();
@@ -269,13 +280,20 @@ export function useConversationDraft(options: Options) {
             e.pending = undefined;
             if (!e.store.active || (owner.current && owner.current !== e.store)) return;
             if (!accepted) {
-                if (editor.current === e && e.record === record) {
-                    if (record.attachments) {
-                        e.missing = true;
-                        e.attachmentCount = 0;
-                    }
-                    refresh();
+                if (editor.current !== e) return;
+                if (e.record !== record || ownsComposer?.() === false) {
+                    // Keep one-turn data only while this editor can still pick the old version.
+                    if (privateContext) (e.detachedContexts ??= new WeakMap()).set(record, privateContext);
+                    // A replacement file may not have published its own revision yet.
+                    if (e.record === record) restore(e);
+                    else refresh();
+                    return;
                 }
+                if (record.attachments) {
+                    e.missing = true;
+                    e.attachmentCount = 0;
+                }
+                refresh();
                 return;
             }
             e.store.remove(record, e.temporary);
@@ -358,6 +376,8 @@ export function useConversationDraft(options: Options) {
             else proceed();
             return;
         }
+        // Choosing one version deletes the others, including a detached submission.
+        if (e.pending) return;
         const keepingCurrent = record.revision === e.record?.revision;
         if (keepingCurrent && e.superseded && !e.store.persisted(record)) {
             const saved = e.store.save(e.scope, temporary, record, record);
@@ -424,10 +444,10 @@ export function useConversationDraft(options: Options) {
         get current() {
             return e?.record;
         },
-        pending: !!e?.record && e.pending === e.record,
+        pending: !!e?.pending,
         clear: () => {
             if (!e || e !== editor.current || !e.store.active || !e.record ||
-                e.record === e.pending || e.store.hasConflict(e.scope, e.temporary)) return;
+                e.pending || e.store.hasConflict(e.scope, e.temporary)) return;
             const snapshot = { record: e.record, restoreContext: callbacks.current.captureContext?.() };
             e.store.remove(e.record, e.temporary);
             resetComposer();

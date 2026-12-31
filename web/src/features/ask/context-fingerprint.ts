@@ -14,8 +14,11 @@ export function previewFingerprint(request: ChatStreamRequest) {
 // policy and recipient can all change on a different client or during a reload.
 export function matchesDraft(previous: ChatStreamRequest, current: ChatStreamRequest) {
     if (previous.message !== current.message) return false;
-    const inputs = ({ attachments, context }: ChatStreamRequest) => previewFingerprint({
-        message: "", attachments, context: { ...context, expectedSpaceRevision: undefined },
+    // A restored File gets a fresh runtime ID. Only the draft comparison ignores
+    // that handle; dispatch still requires an exact inspection of the request.
+    const inputs = ({ attachments, context }: ChatStreamRequest) => JSON.stringify({
+        attachments: attachments?.map(({ id: _id, data: _data, ...fields }) => fields),
+        context: { ...context, expectedSpaceRevision: undefined },
     });
     return matchesInspection({ fingerprint: inputs(previous), attachments: previous.attachments }, current, inputs(current));
 }

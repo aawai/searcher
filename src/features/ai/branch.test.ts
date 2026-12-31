@@ -153,24 +153,36 @@ test('预演解析接收方期间另一窗口先行切换，不返回旧预演�
         }
     });
 });
-test('切出时不关闭有持久任务的会话，终态后才允许关闭', async () => {
+test('预演后有任务进入会话时不切换、清摘要或关闭，终态才允许操作', async () => {
     await withAiService({mock}, async ({service, store}) => {
         const { conversationId, messageId, userMessageId } = (await collectChatStream(service.streamChat(user,{message:'准备研究'}))).meta!;
+        const saved = await store.nativeTransaction(db => saveBackground(db, user, conversationId, {
+            expectedRevision:0, expectedBranchRevision:1, summary:{text:'已审核的阶段总结', throughId:messageId},
+        }, Date.now()));
         const preview = {
             conversationId, message:'续写', parentMessageId:userMessageId, expectedActiveLeafMessageId:messageId,
-            expectedBranchRevision:1, expectedRevision:0,
+            expectedBranchRevision:1, expectedRevision:saved.revision,
         };
-        for (const [kind, status] of [['research','queued'],['image-generation','running'],['chat','cancel_requested']]) {
+        const patch = { activeLeafMessageId:userMessageId, expectedBranchRevision:1, expectedRevision:saved.revision };
+        for (const [kind, status] of [['research','queued'],['image-generation','running'],['chat','running'],['chat','cancel_requested']]) {
+            await service.chat.preview(user, preview);
+            const taskId = kind + '-' + status;
             await store.nativeTransaction(db => db.prepare(
                 `INSERT INTO ai_tasks(id,user_id,key_hash,kind,payload_json,provider_id,model_id,conversation_id,budget_json,confirmed,status,created_at,updated_at)
                  VALUES(?,?,?,?,'{}','p','m',?,'{}',1,?,1,1)`,
-            ).run(kind, user, kind, kind, conversationId, status));
+            ).run(taskId, user, taskId, kind, conversationId, status));
+            await expect(service.updateConversation(user, conversationId, patch)).rejects.toMatchObject({ statusCode:409 });
+            expect((await service.getConversation(user, conversationId)).conversation)
+                .toMatchObject({ activeLeafMessageId:messageId, branchRevision:1, revision:saved.revision });
+            expect(await store.nativeTransaction(db => readBackground(db, user, conversationId, Date.now()))).toEqual(saved);
             await expect(service.chat.preview(user, preview)).rejects.toMatchObject({ statusCode:409 });
             expect(await service.updateConversation(user, conversationId, {closed:true, favorite:true}))
                 .toMatchObject({closedAt:null, favoriteAt:expect.any(Number)});
-            await store.nativeTransaction(db => db.prepare("UPDATE ai_tasks SET status='cancelled' WHERE id=?").run(kind));
+            await store.nativeTransaction(db => db.prepare("UPDATE ai_tasks SET status='cancelled' WHERE id=?").run(taskId));
         }
         await service.chat.preview(user, preview);
+        await expect(service.updateConversation(user, conversationId, patch))
+            .resolves.toMatchObject({ activeLeafMessageId:userMessageId, branchRevision:2 });
         expect((await service.updateConversation(user, conversationId, {closed:true})).closedAt).not.toBeNull();
     });
 });

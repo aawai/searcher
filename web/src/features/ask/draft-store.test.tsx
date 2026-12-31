@@ -575,6 +575,38 @@ test("selection is trimmed and anchored to one answer, even across inline markup
     });
 });
 
+test.each([true, false])("分离的新稿仍可编辑，但确认发送前不能删除任一冲突版本（受理：%s）", accepted =>
+    withMounted(async ({ render, actFlush, host }) => {
+        let draft!: ReturnType<typeof useConversationDraft>;
+        function Editor() {
+            draft = useConversationDraft({
+                accountId: "owner", conversationId: "chat", branchId: null, temporary: false,
+                onRestore: vi.fn(), validateReference: () => true,
+            });
+            return <EscapeLayerProvider><DraftNotice draft={draft} /></EscapeLayerProvider>;
+        }
+        await render(<Editor />);
+        await actFlush(() => draft.change("审核中的原稿"));
+        const original = draft.current!;
+        let settle!: ReturnType<typeof draft.capture>;
+        await actFlush(() => { settle = draft.capture(); });
+        await actFlush(() => draft.change("新稿"));
+        const buttons = () => Array.from(host.querySelectorAll<HTMLButtonElement>("details button"));
+        expect(buttons().map(b => b.disabled)).toEqual([true, true]);
+        await actFlush(() => draft.choose(original));
+        expect(draft.current?.text).toBe("新稿");
+        await actFlush(() => draft.change("仍可编辑的新稿"));
+        await actFlush(() => settle(accepted));
+        if (accepted) {
+            expect(draft.versions.map(v => v.text)).toEqual(["仍可编辑的新稿"]);
+            expect(buttons()).toHaveLength(0);
+        } else {
+            expect(buttons().map(b => b.disabled)).toEqual([false, false]);
+            await actFlush(() => draft.choose(original));
+            expect(draft.current?.text).toBe("审核中的原稿");
+        }
+    }));
+
 test.each([true, false])("等待发送确认时不允许清除，回执成功：%s", (accepted) =>
     withMounted(async ({ render, actFlush, mustQuery }) => {
         let draft!: ReturnType<typeof useConversationDraft>;

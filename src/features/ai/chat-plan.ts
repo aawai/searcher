@@ -69,7 +69,7 @@ import {
 } from "./evidence.ts";
 import { buildToolDefinitions, type ToolDefinition } from "./tools.ts";
 import { imageProposalTools } from "./image-proposal.ts";
-import { assertVisible, digest } from "./task-state.ts";
+import { assertBranchIdle, assertVisible, digest } from "./task-state.ts";
 import { defaultParamCompatCache } from "./param-compat-cache.ts";
 import { ReplayAccess, type ReplayPolicy } from "./replay-access.ts";
 import {
@@ -890,9 +890,7 @@ export async function prepareChat(
         checkExpectedBranch(requireBranch(db, userId, conversationId), request);
         if (!new ReplayAccess(db, userId, conversationId, { now }).permits(targetId))
             throw new AiServiceError("关联的消息不存在", 404);
-        if (db.prepare(`SELECT 1 FROM ai_tasks WHERE conversation_id=? AND user_id=?
-            AND status IN ('queued','running','cancel_requested') LIMIT 1`).get(conversationId, userId))
-            throw new AiServiceError("当前对话还有任务进行中，请等待结束后再切换分支。", 409);
+        assertBranchIdle(db, userId, conversationId);
     }
     const materials = await store.nativeTransaction((db) => {
         if (branch && switchTarget) checkSwitch(db, branch.id, switchTarget);

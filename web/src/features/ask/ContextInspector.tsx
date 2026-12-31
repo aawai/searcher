@@ -304,6 +304,9 @@ function usePreview(
         error?: string;
     }>();
     const publish = useEffectEvent(onPreview);
+    const current = useEffectEvent((candidate: typeof inspection, candidateKey: string) =>
+        !blocked && !loading && candidate === inspection && candidateKey === key,
+    );
     const record = useEffectEvent((value: ContextPreview) => {
         const next = reviewOf(request, value);
         const changes = differences(reviewed.current, next);
@@ -319,18 +322,19 @@ function usePreview(
             return;
         }
         const timer = setTimeout(() => {
+            if (!current(inspection, key)) return;
             void api<ContextPreview>("/api/ai/context/preview", {
                 method: "POST",
                 body: serialize(),
                 signal,
             }).then(
                 (value) => {
-                    if (signal.aborted) return;
+                    if (signal.aborted || !current(inspection, key)) return;
                     setSnapshot({ key, inspection, value, changes: record(value) });
                     publish(value);
                 },
                 (error) => {
-                    if (signal.aborted) return;
+                    if (signal.aborted || !current(inspection, key)) return;
                     publish(null);
                     setSnapshot({ key, inspection, error: errorText(error), conflict: error instanceof ApiError && error.code === 409 });
                 },
@@ -363,6 +367,7 @@ function Inspector({
     onEnableWebSearch,
     reviewed,
     fingerprint,
+    detached = false,
     onReviewRequired,
     model,
     scopeError,
@@ -395,9 +400,9 @@ function Inspector({
         reviewed,
         fingerprint,
         stale || !!state.error || !!referenceError,
-        state.loading,
+        state.loading || detached,
     );
-    const preview = stale || state.error || state.loading || referenceError ? undefined : result?.value;
+    const preview = detached || stale || state.error || state.loading || referenceError ? undefined : result?.value;
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     const [pending, setPending] = useState<{
@@ -548,10 +553,10 @@ function Inspector({
             <section className="ask-context-overview" data-ask-preview={status} aria-label="本次发送">
                 <div className="ask-context-row">
                     <strong>本次发送</strong>
-                    <span role="status">{{
+                    <span role="status">{detached ? "等待提问准备完成…" : {
                         ready: "已核对", pending: "核对中…", problem: "需调整", stale: "已过期", error: "未核对",
                     }[status]}</span>
-                    <Button size="sm" variant="ghost" data-ask-action="context-recheck" disabled={busy} onClick={refresh}>
+                    <Button size="sm" variant="ghost" data-ask-action="context-recheck" disabled={busy || detached} onClick={refresh}>
                         重新核对
                     </Button>
                 </div>

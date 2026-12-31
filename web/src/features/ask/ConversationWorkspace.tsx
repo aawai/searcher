@@ -12,7 +12,6 @@ import { usePageHost } from "../../app/page-host.tsx";
 import type {
     AiConversationDto,
     AiMessageDto,
-    AttachmentInput,
 } from "./types.ts";
 import { ConversationHeader } from "./ConversationHeader.tsx";
 import { generationAnnouncement, projectGeneration } from "./generation-overlay.ts";
@@ -23,12 +22,11 @@ import type { SearcherComposerProps } from "./SearcherComposer.tsx";
 import { SearcherThread } from "./SearcherThread.tsx";
 import {
     type ComposerDraftCommand,
+    type ComposerSend,
     SearcherAssistantRuntimeProvider,
 } from "./assistant-runtime.tsx";
-import {
-    getActiveBranchMessages,
-    resolveLeafForSibling,
-} from "./tree-utils.ts";
+import { getActiveBranchMessages } from "./tree-utils.ts";
+import { resolveLeafForSibling } from "./reading-window.ts";
 import {
     buildConversationMapTurns,
     CONVERSATION_MAP_MIN_TURNS,
@@ -52,7 +50,7 @@ interface ConversationWorkspaceProps extends SearcherComposerProps {
     draftCommand: ComposerDraftCommand;
     draftKey: number;
     onDraftChange: (text: string) => void;
-    onSend: (text: string, attachments?: AttachmentInput[]) => Promise<boolean>;
+    onSend: ComposerSend;
     onStop: () => void;
     onRegenerate: (messageId: string) => Promise<void>;
     onEditAndResend: (messageId: string, newContent: string) => Promise<void>;

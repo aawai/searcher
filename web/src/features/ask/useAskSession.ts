@@ -381,7 +381,7 @@ export function useAskSession(options: Options) {
         if (!id || !streaming || tasks.activeConversationIds.has(id)) return tasks.activeConversationIds;
         return new Set(tasks.activeConversationIds).add(id);
     }, [streaming, id, tasks.activeConversationIds]);
-    const recipient = options.recipient(view.leaf);
+    const recipient = options.recipient(view.recipientLeaf);
     const model = recipient?.model ?? null;
     const automatic = recipient?.modelPinned === false;
     const lockedProviderId = recipient?.lockedProviderId;
@@ -719,6 +719,9 @@ export function useAskSession(options: Options) {
                 reasoningEffort: effort,
             });
             const recipient = automatic ? automaticTarget(defaultFor(routingRequested), routingRequested) : model;
+            // Retrying from another cursor must not silently reroute the original question.
+            if (automatic && original.status === "failed" && original.modelId &&
+                original.providerId !== recipient?.providerId) return { model: null, tools: rawHistoryTools };
             const historyTools = adaptInheritedTools(
                 recipient,
                 rawHistoryTools,
@@ -846,10 +849,7 @@ export function useAskSession(options: Options) {
             ...submissions.current.get(taskId)!, recoveredTaskId: taskId,
         } });
     }
-    useLayoutEffect(() => {
-        // Do not race the user's leave decision with a second navigation.
-        // Cancellation resumes recovery; a committed switch resets this visit.
-        if (!ready || options.navigationPending()) return;
+    function restoreUnstartedFirstImage() {
         const first = firstImage.current;
         if (!first || first.owner !== accountId || !aiHandoff ||
             (routeId ? first.taskId !== routeId : first.taskId !== (id ?? adoptingImage))) return;
@@ -879,7 +879,15 @@ export function useAskSession(options: Options) {
         options.setHistoryEnabled(payload.historyEnabled);
         options.onImageReturn?.();
         setData(null);
-    }, [accountId, routeId, id, adoptingImage, tasks.tasks, aiHandoff, ready, options.navigationPending]);
+        return true;
+    }
+    useLayoutEffect(() => {
+        // Run one navigation decision per commit. A cancelled leave may resume
+        // recovery while the last successful read still names the discarded row.
+        if (!ready || options.navigationPending() || returningImage) return;
+        if (restoreUnstartedFirstImage()) return;
+        if (id && !routeId) void navigate(routes.askConversation(id), { replace: true });
+    }, [accountId, routeId, id, adoptingImage, tasks.tasks, aiHandoff, ready, options.navigationPending, returningImage]);
     useLayoutEffect(() => {
         if (returningImage && !id && !options.navigationPending())
             void navigate(routes.ask, { replace: true, state: returningImage });

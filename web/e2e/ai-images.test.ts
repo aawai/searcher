@@ -17,7 +17,7 @@ import { runE2eStep } from "./helpers/step.ts";
 
 test.each(["history", "temporary", "switch", "existing", "queued-stop", "existing-stop", "adopting", "retry-missing", "new-missing", "temporary-new-missing",
     "arrived-new-missing", "arrived-cancel-missing", "arrived-close-missing", "exiting-close-missing", "arrived-reopen-close-missing",
-    "terminal-switch", "terminal-cancel"])("首张图片排队时模型失效，仅在原会话恢复草稿且不再次派发（%s）", async (mode) => {
+    "terminal-switch", "terminal-cancel", "adopting-new", "adopting-stay", "adopting-switch", "adopting-cancel", "adopting-reclaimed"])("首张图片排队时模型失效，仅在原会话恢复草稿且不再次派发（%s）", async (mode) => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
     let images = 0;
     await using fake = await startFakeAiProvider({
@@ -44,7 +44,8 @@ test.each(["history", "temporary", "switch", "existing", "queued-stop", "existin
     const missing = mode.endsWith("-missing");
     const closing = mode.endsWith("-close-missing");
     const terminalFirst = mode.startsWith("terminal-");
-    const temporary = terminalFirst || closing || mode === "temporary" || mode === "adopting" || mode === "temporary-new-missing";
+    const adopting = mode.startsWith("adopting");
+    const temporary = terminalFirst || closing || adopting || mode === "temporary" || mode === "temporary-new-missing";
     if (temporary) {
         await action(page, "menu").click();
         await action(page, "toggle-history").click();
@@ -52,7 +53,7 @@ test.each(["history", "temporary", "switch", "existing", "queued-stop", "existin
     let taskId: string;
     const entered = Promise.withResolvers<void>();
     const readRelease = Promise.withResolvers<void>();
-    if (mode === "adopting") await page.route(/\/api\/ai\/conversations\/[^/?]+(?:\?.*)?$/, async route => {
+    if (adopting) await page.route(/\/api\/ai\/conversations\/[^/?]+(?:\?.*)?$/, async route => {
         if (route.request().method() === "GET") {
             entered.resolve();
             await readRelease.promise;
@@ -98,12 +99,70 @@ test.each(["history", "temporary", "switch", "existing", "queued-stop", "existin
         expect(queued.conversationId).toBe(existing ? user.conversationId : queued.taskId);
         taskId = queued.taskId;
         expect(response.request().postDataJSON().payload.historyEnabled).toBe(!temporary);
-        if (mode === "adopting") {
+        if (adopting) {
             await entered.promise;
             await description.waitFor({ state: "hidden" });
+            const warning = page.getByRole("alertdialog");
+            if (mode !== "adopting") {
+                const local = mode === "adopting-new" || mode === "adopting-stay" || mode === "adopting-reclaimed";
+                const confirm = mode === "adopting-new" || mode === "adopting-switch";
+                const other = page.locator('[data-ask-conversation="' + user.conversationId + '"]');
+                await (local ? action(page, "new").filter({ visible: true }).first() : other).click();
+                await warning.waitFor();
+                const loaded = page.waitForResponse(r => new URL(r.url()).pathname === "/api/ai/conversations/" + taskId && r.request().method() === "GET");
+                readRelease.resolve();
+                expect((await loaded).ok()).toBe(true);
+                const batch = page.locator('[data-ask-image-batch="' + taskId + '"]');
+                await batch.waitFor({ state: "attached" });
+                await settlePresentation(page, warning);
+                expect(page.url()).toBe(start);
+                if (mode === "adopting-reclaimed") {
+                    const lateRead = Promise.withResolvers<void>();
+                    await page.route(url => url.pathname === "/api/ai/conversations/" + taskId, async route => {
+                        if (route.request().method() === "GET") await lateRead.promise;
+                        await route.continue();
+                    });
+                    const navigations: string[] = [];
+                    page.on("framenavigated", frame => {
+                        if (frame === page.mainFrame()) navigations.push(new URL(frame.url()).pathname);
+                    });
+                    try {
+                        // A second client stops the queued task while the user is still deciding.
+                        await apiRequest(page, "/api/ai/tasks/" + taskId + "/cancel", "POST");
+                        await action(page, "stop-image-batch").waitFor({ state: "detached" });
+                        await page.keyboard.press("Escape");
+                        await description.waitFor();
+                        expect(await description.inputValue()).toBe(prompt);
+                    } finally {
+                        lateRead.resolve();
+                    }
+                    await settlePresentation(page, description);
+                    expect(navigations).not.toContain("/ask/" + taskId);
+                    expect(page.url()).toBe(start);
+                    expect(await page.locator('[data-ask-state="opening"]').count()).toBe(0);
+                    expect(images).toBe(0);
+                    await interactionRecord("B-" + mode, { taskId, navigations, images });
+                    return;
+                }
+                if (confirm) await warning.locator("[data-agent-confirm]").click();
+                else await page.keyboard.press("Escape");
+                await warning.waitFor({ state: "detached" });
+                const expected = confirm ? (local ? start : start + "/" + user.conversationId) : start + "/" + taskId;
+                await page.waitForURL(expected);
+                if (confirm) await batch.waitFor({ state: "detached" });
+                else await action(page, "stop-image-batch").waitFor();
+                await input(page).fill("After the adoption decision");
+                await settlePresentation(page, input(page));
+                expect(page.url()).toBe(expected);
+                expect(await input(page).inputValue()).toBe("After the adoption decision");
+                expect(await page.locator('[data-ask-state="opening"]').count()).toBe(0);
+                expect(await action(page, "stop-image-batch").count()).toBe(confirm ? 0 : 1);
+                expect(images).toBe(0);
+                await interactionRecord("B-" + mode, { taskId, local, confirm, destination: new URL(page.url()).pathname, images });
+                return;
+            }
             const frame = windowFrame(page, "ai");
             const close = frame.locator('[data-window-action="close"]');
-            const warning = page.getByRole("alertdialog");
             await close.click();
             await warning.waitFor();
             await shot(page, "temporary-image-adopting");

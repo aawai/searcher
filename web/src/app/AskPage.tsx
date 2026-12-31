@@ -375,8 +375,9 @@ function AskWorkspaceContent({
     const [localLeave, setLocalLeave] = useState<"close" | { proceed: () => void } | null>(null);
     const exiting = host.inWindow && windowManager && !windowManager.windows.some(item => item.id === "ai");
     const barrier = useNavigationBarrier();
+    const navigationPending = localLeave || exiting ? () => true : barrier;
     const session = useAskSession({
-        navigationPending: localLeave || exiting ? () => true : barrier,
+        navigationPending,
         accountId,
         aiHandoff,
         host,
@@ -400,6 +401,12 @@ function AskWorkspaceContent({
         instruction: newConvSystemInstruction,
         requestDraftSwitch,
         onDraftSwitch: () => {
+            // A first turn can finish binding while the local draft switch awaits approval.
+            // Release the conversation at the decision, not the one captured on click.
+            if (!routeId) {
+                purgeTemporaryIfNeeded(convRef.current);
+                setConversation(null);
+            }
             choice.reset();
             setBranchModel(undefined);
             generationEpochRef.current++;
@@ -739,15 +746,7 @@ function AskWorkspaceContent({
         if (!alreadyShown) void openConversation(routeId);
     }, [routeId, loaded, accountId, handedOver]);
 
-    // A conversation started on this page gets its own URL once the server names it.
     const shownConversationId = conversation?.conversation.id;
-    useLayoutEffect(() => {
-        if (!exiting && shownConversationId && shownConversationId !== routeId) {
-            void navigate(routes.askConversation(shownConversationId), {
-                replace: true,
-            });
-        }
-    }, [shownConversationId]);
 
     function resetGenerationState() {
         userEditedConfigRef.current = false;
@@ -880,7 +879,7 @@ function AskWorkspaceContent({
 
     // The displayed window may be anchored far from the sending branch.
     // Resolve only on a branch change, never on each streamed text update.
-    const readingLeaf = fixed == null ? session.view.leaf : null;
+    const readingLeaf = fixed == null ? session.view.recipientLeaf : null;
     const receiving = isStreaming || handedOverStreaming;
     useLayoutEffect(() => {
         if (!loaded || receiving || (routeId && routeId !== shownConversationId)) return;
@@ -958,11 +957,8 @@ function AskWorkspaceContent({
     }
 
     function startNewConversation() {
-        purgeTemporaryIfNeeded(conversation);
         resetView();
-        resetGenerationState();
         draft.newDraft();
-        setConversation(null);
         setNewConvHistoryEnabled(true);
         setDrawerOpen(false);
         setModelNotice(null);

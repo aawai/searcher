@@ -80,11 +80,12 @@ export function DraftNotice({
             )}
             {conflict && (
                 <details open>
-                    <summary>有其他草稿，请选择保留的版本</summary>
+                    <summary>{d.pending ? "正在确认发送，稍后再选择草稿版本" : "有其他草稿，请选择保留的版本"}</summary>
                     {d.versions.map((r) => (
                         <Button variant="ghost" size="sm"
                             key={r.revision}
                             type="button"
+                            disabled={d.pending}
                             onClick={() => setConfirm(r)}
                         >
                             {r.revision === d.current?.revision
@@ -140,6 +141,7 @@ export function DraftNotice({
                     <AlertDialogFooter>
                         <AlertDialogCancel>取消</AlertDialogCancel>
                         <AlertDialogAction
+                            disabled={d.pending}
                             onClick={() => {
                                 if (confirm) d.choose(confirm);
                                 setConfirm(null);

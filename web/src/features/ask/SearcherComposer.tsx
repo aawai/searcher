@@ -304,7 +304,7 @@ export const SearcherComposer = memo(function SearcherComposer({
     const composing = useRef(false);
     const [narrow, setNarrow] = useState(false);
     const { addAttachment, disabled: attachmentsDisabled } = useComposerAddAttachment();
-    const { attachmentError, clearAttachmentError, pendingAttachments } =
+    const { attachmentError, clearAttachmentError, pendingAttachments, restoringAttachments } =
         useAttachmentError();
     const [isDraggingFiles, setIsDraggingFiles] = useState(false);
     const dragDepthRef = useRef(0);
@@ -405,7 +405,7 @@ export const SearcherComposer = memo(function SearcherComposer({
 
     const composerText = useAuiState((s) => s.composer.text);
     const composerAttachments = useAuiState((s) => s.composer.attachments);
-    const hasPendingAttachments = readingBatches > 0 || pendingAttachments.length > 0;
+    const hasPendingAttachments = restoringAttachments || readingBatches > 0 || pendingAttachments.length > 0;
     const composerAttachmentCount =
         composerAttachments.length + pendingAttachments.length;
     const isComposerEmpty =
@@ -755,6 +755,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                     aria-label="已添加的附件与引用文档"
                 >
                     {session && <SessionContext session={session} open={panel === "context"}
+                        readingAttachments={hasPendingAttachments}
                         onOpenChange={(open) => setPanel(open ? "context" : null)} fallbackFocus={toolsTrigger} />}
                     <ComposerAttachmentPreviewContext.Provider
                         value={setPreviewImageId}

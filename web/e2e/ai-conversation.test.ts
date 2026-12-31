@@ -1383,8 +1383,55 @@ test.each(["first", "Peer", "review"])("跨服务商并行回答，只转发经�
     );
 });
 
-test.each(["active", "switch", "retry"])("已核对整段对话后另一窗口追加内容，派发前须重新核对（%s）", async scenario => {
+test("非活动分支直接发送在切换后断网，恢复的原稿必须重新核对", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "scope_direct_retry");
+    await seedReading(harness, user);
+    const { page } = await harness.newPage(options);
+    const target = "coast-alternative";
+    const text = "Which earlier readings should we keep?";
+    await page.goto(harness.origin + "/ask/" + user.conversationId);
+    await compareAt(page);
+    await page.locator('[data-comparison-answer="' + target + '"] [data-ask-action="compare-continue"]').click();
+    await page.locator('[data-ask-reading-leaf="' + target + '"]').waitFor();
+    await input(page).fill(text);
+    const checks: Request[] = [];
+    const streams: Request[] = [];
+    let switches = 0;
+    page.on("request", request => {
+        const path = new URL(request.url()).pathname;
+        if (path === "/api/ai/context/preview") checks.push(request);
+        if (path === "/api/ai/chat/stream") streams.push(request);
+        if (path === "/api/ai/conversations/" + user.conversationId && request.method() === "PATCH") switches++;
+    });
+    await page.route("**/api/ai/chat/stream", route => route.abort("connectionreset"), { times: 1 });
+    await action(page, "send").click();
+    await action(page, "recheck-scope").waitFor();
+    await expect.poll(() => input(page).inputValue()).toBe(text);
+    expect(await action(page, "send").isDisabled()).toBe(true);
+    expect(switches).toBe(1);
+    expect(checks).toHaveLength(2);
+    expect(streams).toHaveLength(1);
+    expect(streams[0].postDataJSON()).toMatchObject({ previewId: (await previewResult(checks[1])).previewId, parentMessageId: target });
+    expect(fake.chatBodies.filter(b => b.stream)).toHaveLength(0);
+    await action(page, "recheck-scope").click();
+    await dialog(page).locator('[data-ask-preview="ready"]').waitFor();
+    const verified = await previewResult(checks.at(-1)!);
+    await closeContext(page);
+    await action(page, "send").click();
+    await page.locator("[data-answer-id]").filter({ hasText: reply }).waitFor();
+    expect(switches).toBe(1);
+    expect(streams).toHaveLength(2);
+    expect(streams[1].postDataJSON()).toMatchObject({ previewId: verified.previewId, parentMessageId: target, message: text });
+    expect(fake.chatBodies.filter(b => b.stream)).toHaveLength(1);
+    await interactionRecord("C-direct-retry", { switches, previews: checks.length, attempts: streams.length, upstream: 1 });
+});
+
+test.each(["active", "switch", "retry", "revisit", "restore"])("已核对整段对话后另一窗口追加内容，派发前须重新核对（%s）", async scenario => {
     const switching = scenario === "switch";
+    const interrupted = scenario === "retry" || scenario === "revisit" || scenario === "restore";
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
     await using fake = await startFakeAiProvider(fixture);
     await using harness = await openE2eHarness();
@@ -1415,14 +1462,33 @@ test.each(["active", "switch", "retry"])("已核对整段对话后另一窗口�
     }
     await input(page).fill(text);
     const attachment = page.locator(".ask-composer__attachment-chip").filter({ hasText: "scope-test-611.txt" });
-    if (scenario === "retry") {
+    const files = [{ name: "scope-test-611.txt", data: "approved-reader-772" }];
+    const restoring = Promise.withResolvers<void>();
+    const finishRestore = Promise.withResolvers<void>();
+    if (interrupted) {
+        if (scenario === "restore") files.push({ name: "scope-tail-612.txt", data: "approved-reader-773" });
         await action(page, "add").click();
         const chooser = page.waitForEvent("filechooser");
         await action(page, "attach").click();
-        await (await chooser).setFiles({
-            name: "scope-test-611.txt", mimeType: "text/plain", buffer: Buffer.from("approved-reader-772"),
-        });
+        await (await chooser).setFiles(files.map(({ name, data }) => ({ name, mimeType: "text/plain", buffer: Buffer.from(data) })));
         await attachment.waitFor();
+        if (scenario === "restore") {
+            await page.locator(".ask-composer__attachment-chip").filter({ hasText: files[1].name }).waitFor();
+            // Hold the second real FileReader only on automatic restoration, never on selection.
+            await page.exposeFunction("holdRestoredFile", () => {
+                restoring.resolve();
+                return finishRestore.promise;
+            });
+            await page.evaluate(name => {
+                const read = FileReader.prototype.readAsArrayBuffer;
+                FileReader.prototype.readAsArrayBuffer = function (file) {
+                    if (!(file instanceof File) || file.name !== name) return read.call(this, file);
+                    FileReader.prototype.readAsArrayBuffer = read;
+                    const gate = globalThis as typeof globalThis & { holdRestoredFile(): Promise<void> };
+                    void gate.holdRestoredFile().then(() => read.call(this, file));
+                };
+            }, files[1].name);
+        }
     }
     await openContext(page);
     await action(page, "context-add").click();
@@ -1431,34 +1497,61 @@ test.each(["active", "switch", "retry"])("已核对整段对话后另一窗口�
     await dialog(page).locator('[data-ask-preview="ready"] [data-ask-context-entry="' + linked + '"]').waitFor();
     const reviewed = await previewResult(checks.at(-1)!);
     await closeContext(page);
-    if (scenario === "retry") {
+    if (interrupted) {
         const pending = Promise.withResolvers<void>();
         const release = Promise.withResolvers<void>();
         await page.route("**/api/ai/context/preview", async route => {
             pending.resolve();
             await release.promise;
-            await route.abort("connectionreset");
+            if (scenario === "retry") await route.abort("connectionreset");
+            else await route.continue();
         }, { times: 1 });
         await action(page, "send").click();
         await pending.promise;
-        await settlePresentation(page);
-        release.resolve();
+        try {
+            if (scenario === "revisit" || scenario === "restore") {
+                const refresh = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === "GET");
+                await page.locator('[data-ask-conversation="' + user.conversationId + '"][aria-current="page"]').click();
+                expect((await refresh).ok()).toBe(true);
+            }
+            await settlePresentation(page);
+        } finally {
+            release.resolve();
+        }
         await action(page, "recheck-scope").waitFor();
         await attachment.waitFor();
         expect(await input(page).inputValue()).toBe(text);
         expect(sent).toEqual([]);
     }
-    await peer.page.goto(harness.origin + "/ask/" + linked);
-    await send(peer.page, "unreviewed-update-173");
-    await peer.page.locator("[data-answer-id]").filter({ hasText: reply }).waitFor();
-    await action(peer.page, "stop").waitFor({ state: "hidden" });
-    await page.bringToFront();
-    if (scenario === "retry") {
-        expect(await action(page, "send").isDisabled()).toBe(true);
-        await action(page, "recheck-scope").click();
+    const checkCount = checks.length;
+    try {
+        if (scenario === "restore") {
+            await restoring.promise;
+            await action(page, "recheck-scope").click();
+            await dialog(page).locator('[data-ask-preview] [role="status"]').first().waitFor();
+            expect(await action(page, "context-recheck").isDisabled()).toBe(true);
+        }
+        await peer.page.goto(harness.origin + "/ask/" + linked);
+        await send(peer.page, "unreviewed-update-173");
+        await peer.page.locator("[data-answer-id]").filter({ hasText: reply }).waitFor();
+        await action(peer.page, "stop").waitFor({ state: "hidden" });
+        await page.bringToFront();
+        if (scenario === "restore") {
+            expect(checks).toHaveLength(checkCount);
+            expect(await action(page, "send").isDisabled()).toBe(true);
+            expect(await dialog(page).locator('[data-ask-preview="ready"]').count()).toBe(0);
+        }
+    } finally {
+        finishRestore.resolve();
+    }
+    if (interrupted) {
+        if (scenario !== "restore") {
+            expect(await action(page, "send").isDisabled()).toBe(true);
+            await action(page, "recheck-scope").click();
+        }
         await dialog(page).locator('[data-ask-preview="ready"] [data-ask-context-entry="' + linked + '"]').waitFor();
         expect(checks.at(-1)!.postDataJSON()).toMatchObject({
-            message: text, attachments: [{ name: "scope-test-611.txt", data: "approved-reader-772" }],
+            message: text, attachments: files,
         });
         await closeContext(page);
     } else {
@@ -1468,7 +1561,7 @@ test.each(["active", "switch", "retry"])("已核对整段对话后另一窗口�
     const current = await previewResult(checks.at(-1)!);
     expect(current.previewId).not.toBe(reviewed.previewId);
     expect(await input(page).inputValue()).toBe(text);
-    expect(await action(page, "send").isDisabled()).toBe(scenario !== "retry");
+    expect(await action(page, "send").isDisabled()).toBe(!interrupted);
     expect(sent).toEqual([]);
     expect(fake.chatBodies.filter(b => b.stream)).toHaveLength(1);
     await shot(page, "range-live-" + scenario);

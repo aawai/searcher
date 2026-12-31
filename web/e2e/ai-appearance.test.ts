@@ -161,6 +161,7 @@ test.each(cases)("四种风格的浅深色、触控窄窗、减少动效与 Esca
             await action(page, "save-document").press("Enter");
             await visibleAction(action(page, "submit-document"));
             await shot(page, label + "-save-document");
+            expect((await workspaceInk(page)).selected?.ink, label).toBeGreaterThanOrEqual(4.5);
             await page.keyboard.press("Escape");
             await dialog(page).waitFor({ state: "hidden" });
         }

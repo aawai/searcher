@@ -4,11 +4,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConversationFullData } from "./types.ts";
 import { api, ApiError, json } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
-import {
-    getActiveBranchMessages,
-    readingWindow,
-    resolveLeafForSibling,
-} from "./tree-utils.ts";
+import { mergeCanonicalConversation } from "./useAskStream.ts";
+import { getActiveBranchMessages } from "./tree-utils.ts";
+import { readingWindow, resolveLeafForSibling } from "./reading-window.ts";
 
 export function conversationUrl(id: string) {
     return "/api/ai/conversations/" + encodeURIComponent(id);
@@ -58,7 +56,10 @@ interface Cursor {
     leaf: string | null;
     side?: SideThread;
     // Only a return to the active path may advance with an ordinary append.
-    intent?: "follow" | "fixed";
+    intent?: "follow" | "fixed" | "result";
+    // On failed generation, undefined follows the active leaf, null requires
+    // an explicit retry/return, and an ID keeps a selected branch pinned.
+    continuation?: string | null;
 }
 function olderThan(
     next: ConversationFullData["conversation"],
@@ -89,12 +90,29 @@ export function useConversationView({
     const [full, setFull] = useState(false);
     const current = view?.conversationId === id ? view : undefined;
     const active = conv?.activeLeafMessageId ?? null;
-    const leaf = current ? current.leaf : active;
+    const readingLeaf = current ? current.leaf : active;
     const side = current?.side;
+    // A receipt locates a reply for reading and retry, not permission to
+    // switch branches. Only an automatic cursor may fall back on failure.
+    const target = useMemo(() => readingLeaf && readingLeaf !== active
+        ? data?.messages.findLast((m) => m.id === readingLeaf) : undefined,
+        [readingLeaf, active, data?.messages]);
+    const unpersisted = readingLeaf !== active &&
+        (!target || readingLeaf === "temp-assistant" || readingLeaf === "temp-user");
+    const unavailable = !!readingLeaf && readingLeaf !== active &&
+        (unpersisted || target?.status === "failed" || target?.status === "streaming");
+    const continuation = current?.continuation;
+    const blocked = unavailable && (current?.intent !== "result" || continuation === null ||
+        (continuation !== undefined && continuation !== active && !data?.messages.some(m =>
+            m.id === continuation && !m.unloaded && m.status !== "failed" && m.status !== "streaming" &&
+            (side ? m.sideThreadId === side.id : !m.sideThreadId))));
+    const leaf = !unavailable ? readingLeaf : blocked ? null : continuation ?? active;
     const [loading, setLoading] = useState(false);
     // A failed selection cannot silently authorize sending to the old leaf.
     const [selection, setSelection] = useState<"locating" | "failed">();
-    const locatingLeaf = selection !== undefined;
+    const locatingLeaf = selection !== undefined || blocked;
+    const failedReply = !selection && !unpersisted && target?.role === "assistant" &&
+        target.status === "failed" && !target.unloaded && !target.uncertainOutcome ? target.id : undefined;
     const ticket = useRef(0);
     const navigation = useRef(0);
     const [renderedIntent, setRenderedIntent] = useState(0);
@@ -132,7 +150,9 @@ export function useConversationView({
     }
     const live = useCommittedRef(data);
     const liveRoute = useCommittedRef(routeId);
-    const followed = useRef<{ conversationId: string; answerId: string; image: boolean; positioned?: boolean } | null>(null);
+    const followed = useRef<{
+        conversationId: string; answerId: string; image: boolean; positioned?: boolean; continuation?: string | null;
+    } | null>(null);
     const viewport = useRef<HTMLDivElement | null>(null);
     const at = useRef<VisiblePosition | undefined>(undefined);
     const resumeTop = useRef<number | undefined>(undefined);
@@ -166,7 +186,7 @@ export function useConversationView({
             }
         }
         if (fallback !== undefined) root.scrollTop = fallback;
-    }, [data, leaf, side]);
+    }, [data, readingLeaf, side]);
     function reset() {
         accepts.current = null;
         setComparisonAnswer(undefined);
@@ -299,7 +319,7 @@ export function useConversationView({
         let selected = false;
         try {
             const target = anchor ?? options.anchor ??
-                (options.afterTask || focus?.image ? undefined : (focus?.messageId ?? current?.leaf ?? undefined));
+                (options.afterTask || focus?.image || unpersisted ? undefined : (focus?.messageId ?? current?.leaf ?? undefined));
             let previous: ConversationFullData | null;
             let next: ConversationFullData;
             // A PATCH can finish between the server read and its delivery, even
@@ -372,7 +392,8 @@ export function useConversationView({
             if (ownImage) followed.current = null;
             if (
                 previous && !restore && !options.afterTask && !ownImage && !preferred?.side &&
-                (!preferred || preferred.leaf === previous.conversation.activeLeafMessageId) &&
+                (!preferred || preferred.leaf === previous.conversation.activeLeafMessageId ||
+                    (preferred.intent === "result" && leaf === previous.conversation.activeLeafMessageId && !isStreaming)) &&
                 previous.conversation.branchRevision !== next.conversation.branchRevision &&
                 previous.conversation.activeLeafMessageId !== next.conversation.activeLeafMessageId &&
                 hasUnsent()
@@ -400,21 +421,26 @@ export function useConversationView({
                 }
             } else if (options.afterTask) {
                 if (pendingResult) {
-                    const result = pendingResult.answerId;
-                    if (
-                        !side &&
-                        result !== next.conversation.activeLeafMessageId &&
-                        next.messages.some((m) => m.id === result)
-                    ) {
-                        setView({ conversationId: requested, leaf: result });
-                        setNotice("结果保留在原分支，未切换续写位置。");
-                    } else if (!side) setView(undefined);
+                    const result = next.messages.find((m) => m.id === pendingResult.answerId);
+                    if (!side && result && result.id !== next.conversation.activeLeafMessageId) {
+                        setView({ conversationId: requested, leaf: result.id, intent: "result", continuation: pendingResult.continuation });
+                        if (result.status === "complete") setNotice("结果保留在原分支，未切换续写位置。");
+                    } else if (!side) {
+                        if (!result && pendingResult.continuation === null) setSelection("failed");
+                        selectPath(!result && pendingResult.continuation ? {
+                            conversationId: requested, leaf: pendingResult.continuation,
+                        } : undefined, next.conversation.activeLeafMessageId);
+                    }
                     followed.current = null;
                 }
             } else if (
                 preferred?.leaf && !next.messages.some((m) => m.id === preferred.leaf)
-            ) setView(undefined);
-            setData(next);
+            ) {
+                if (preferred.intent !== "result" || preferred.continuation === null) setSelection("failed");
+                else selectPath(preferred.continuation ? { ...preferred, leaf: preferred.continuation, intent: "fixed" } : undefined,
+                    next.conversation.activeLeafMessageId);
+            }
+            setData(sameScope ? mergeCanonicalConversation({ canonical: next, previous }) : next);
         } catch (error) {
             if (seq !== ticket.current) return;
             if (
@@ -440,7 +466,7 @@ export function useConversationView({
         if (!data) return;
         // The branch includes unloaded ancestors. Unknown anchors and jumps
         // outside it must lock the old target until the new path is known.
-        const ancestor = !locatingLeaf && leaf && branch.at(-1)?.id === leaf
+        const ancestor = !locatingLeaf && readingLeaf && branch.at(-1)?.id === readingLeaf
             ? branch.find((m) => m.id === messageId) : undefined;
         if (ancestor && !ancestor.unloaded) {
             cancelReading();
@@ -467,9 +493,13 @@ export function useConversationView({
     function follow(conversationId: string, answerId: string, image = false) {
         cancelNavigation();
         setFocus(undefined);
-        followed.current = { conversationId, answerId, image };
+        // A failed retry must not silently move an explicit choice to the
+        // active branch. A side thread's main-line origin can only start it once.
+        const continuation = image ? undefined : blocked || (side && leaf === side.parentId)
+            ? null : side || leaf !== active ? leaf : undefined;
+        followed.current = { conversationId, answerId, image, continuation };
         // Staged images are overlaid on the reading path, never a write target.
-        setView(image ? undefined : { conversationId, leaf: answerId, side });
+        setView(image ? undefined : { conversationId, leaf: answerId, side, intent: "result", continuation });
     }
     function startSide(parentId: string) {
         if (!id) return;
@@ -515,7 +545,7 @@ export function useConversationView({
         return true;
     }
     async function accept(onRejected?: (reason: string) => void) {
-        if (!conv || !leaf || side || isStreaming || locatingLeaf ||
+        if (!conv || !leaf || (unavailable && leaf === active) || side || isStreaming || locatingLeaf ||
             renderedIntent !== navigation.current || live.current?.conversation.id !== conv.id ||
             (liveRoute.current && liveRoute.current !== conv.id)) return;
         const write = Symbol();
@@ -601,8 +631,8 @@ export function useConversationView({
         }
     }
     const branch = useMemo(
-        () => getActiveBranchMessages(data?.messages ?? [], leaf),
-        [data?.messages, leaf],
+        () => getActiveBranchMessages(data?.messages ?? [], readingLeaf),
+        [data?.messages, readingLeaf],
     );
     const reading = useMemo(
         () =>
@@ -619,10 +649,16 @@ export function useConversationView({
         viewport,
         focus,
         notice: selection === "failed" ? "未能定位回答，草稿已保留。请重新选择或取消选择。"
+            : blocked && side && !isStreaming ? failedReply
+                ? "本轮无法续写，请重试或返回主线。" : "本轮无法续写，请返回主线。"
+            : blocked && !isStreaming ? "此消息无法续写，请重新选择或取消选择。"
             : typeof notice === "string" ? notice
             : reviewing && current === notice ? "续写位置已变化，草稿仍在原分支。" : "",
         setNotice,
-        current,
+        current: unavailable && !blocked && leaf === active && !side ? undefined : current,
+        retryLeaf: blocked ? failedReply : undefined,
+        // A failed reply can bind the retry recipient without becoming a valid parent.
+        recipientLeaf: leaf ?? failedReply ?? null,
         side,
         leaf,
         branch,

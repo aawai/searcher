@@ -614,11 +614,11 @@ test("目标分支只预演真实修订，关面板保留完整清单，关闭�
         calls.push(await new Response(init?.body).json());
         return okEnvelopeResponse({ ...preview, summary: false });
     }, () => withMounted(async (ctx) => {
-        const render = (open: boolean, data = "一", epoch = 0, spaceRevision?: number, revision = 3, detached = false) => ctx.render(
+        const render = (open: boolean, data = "一", epoch = 0, spaceRevision?: number, revision = 3, detached = false, id = "f") => ctx.render(
             <EscapeLayerProvider>
                 <ContextInspector {...common} conversation={{ ...conversation, revision }} onPreview={publish} open={open} epoch={epoch} detached={detached}
                     request={{ ...request, expectedRevision: revision, context: { expectedSpaceRevision: spaceRevision },
-                        attachments: [{ ...request.attachments[0], data }] }} />
+                        attachments: [{ ...request.attachments[0], id, data }] }} />
             </EscapeLayerProvider>,
         );
         await render(true, "一", 0, 5);
@@ -634,13 +634,42 @@ test("目标分支只预演真实修订，关面板保留完整清单，关闭�
         await render(false, "", 0, 5, 3, true);
         await render(false, "一", 1);
         await render(false, "一", 1, 5);
-        await render(false, "一", 2, 5, 4);
+        await render(false, "一", 2, 5, 4, false, "restored");
         expect(publish.mock.calls).toEqual([[{ ...preview, summary: false }]]);
-        await render(false, "二", 2, 5, 4);
+        await render(false, "二", 2, 5, 4, false, "restored");
         expect(publish).toHaveBeenLastCalledWith(null);
         expect(calls).toEqual([planned]);
     }));
 });
+
+test("附件恢复中打开面板不核对半份草稿，恢复后只发布最终问题、附件和范围", async () => {
+    const publish = vi.fn();
+    const calls: unknown[] = [];
+    const file = { id: "1", type: "text" as const, mimeType: "text/plain", name: "一.txt", data: "一" };
+    const final = {
+        message: "修改后的问题", context: { background: "补充说明" },
+        attachments: [file, { ...file, id: "2", name: "二.txt", data: "二" }],
+    };
+    await withMockFetch(async (_, init) => {
+        calls.push(await new Response(init?.body).json());
+        return okEnvelopeResponse(preview);
+    }, () => withMounted(async (ctx) => {
+        const render = (detached: boolean) => ctx.render(<EscapeLayerProvider>
+            <ContextInspector {...common} open detached={detached} onPreview={publish}
+                request={detached ? { message: "原问题", attachments: [file] } : final} />
+        </EscapeLayerProvider>);
+        await render(true);
+        await ctx.actFlush(() => {}, 210);
+        expect(ctx.mustQuery('[data-ask-action="context-recheck"]').hasAttribute("disabled")).toBe(true);
+        expect(calls).toEqual([]);
+        expect(publish).not.toHaveBeenCalled();
+        await render(false);
+        await ctx.actFlush(() => {}, 210);
+        expect(calls).toEqual([final]);
+        expect(publish).toHaveBeenCalledExactlyOnceWith(preview);
+    }));
+});
+
 
 test.each([403, 404, 409])("预演失败 %i 交回发送守卫，关窗不解除拦截", async (code) => {
     const guard = vi.fn();

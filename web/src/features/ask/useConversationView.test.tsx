@@ -86,6 +86,74 @@ function reader(initial: ConversationFullData, unsent = false, routeId?: string,
     return { Reader, current: () => view };
 }
 
+test("自动跟随的失败回答保留原因和重试原文，新问题沿原活动分支发送", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const question = makeAiMessage({ id: "q2", role: "user", parentMessageId: "a", content: "第二问" });
+        const failure = makeAiMessage({ id: "failed", role: "assistant", parentMessageId: "q2", status: "failed" });
+        const messages = [...rows, question, { ...failure, failureReason: "已超限" }];
+        const { Reader, current } = reader({ conversation: base, messages });
+        const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response({
+            conversation: base, messages: [...rows, question, failure],
+        }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().follow("c-1", "failed"));
+            await actFlush(() => current().refresh());
+            expect(current().reading.head).toBe("failed");
+            expect(current().reading.messages.slice(-2)).toMatchObject([
+                { id: "q2", content: "第二问" }, { id: "failed", status: "failed", failureReason: "已超限" },
+            ]);
+            expect(current().leaf).toBe("a");
+            expect(current().reviewing).toBe(false);
+            expect(current().locatingLeaf).toBe(false);
+            await actFlush(() => current().readLeaf("failed"));
+            expect(current().locatingLeaf).toBe(true);
+            await actFlush(async () => { await current().accept(); });
+            expect(fetcher).toHaveBeenCalledTimes(1);
+            await actFlush(() => current().readComparison("b"));
+            expect(current().reviewing).toBe(true);
+            expect(current().leaf).toBe("b");
+        } finally { fetcher.mockRestore(); }
+    }));
+
+test.each([true, false])("非活动分支的重答失败仍以已选分支续写（失败行保留 %s）", (persisted) =>
+    withMounted(async ({ render, actFlush }) => {
+        const failure = makeAiMessage({ id: "failed", role: "assistant", parentMessageId: "root", status: "failed" });
+        const messages = [...rows, failure];
+        const { Reader, current } = reader({ conversation: base, messages });
+        const fetcher = vi.spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(response({ conversation: base, messages: persisted ? messages : rows }))
+            .mockResolvedValueOnce(response({ ...base, activeLeafMessageId: "b", branchRevision: 2 }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().readComparison("b"));
+            await actFlush(() => current().follow("c-1", "failed"));
+            await actFlush(() => current().refresh({ afterTask: true }));
+            expect(current().leaf).toBe("b");
+            expect(current().reviewing).toBe(true);
+            if (persisted) expect(current().reading.head).toBe("failed");
+            await actFlush(async () => { await current().accept(); });
+            expect(await new Response(fetcher.mock.calls[1]?.[1]?.body).json()).toMatchObject({
+                activeLeafMessageId: "b", expectedBranchRevision: 1, expectedRevision: 1,
+            });
+        } finally { fetcher.mockRestore(); }
+    }));
+
+test.each(["temp-assistant", "unpersisted"])("未提交的自动跟随目标 %s 不可切换为活动分支", (id) =>
+    withMounted(async ({ render, actFlush }) => {
+        const messages = [...rows, makeAiMessage({ id: "temp-assistant", role: "assistant", parentMessageId: "root" })];
+        const { Reader, current } = reader({ conversation: base, messages });
+        const fetcher = vi.spyOn(globalThis, "fetch");
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().follow("c-1", id));
+            expect(current().leaf).toBe("a");
+            expect(current().reviewing).toBe(false);
+            await actFlush(async () => { await current().accept(); });
+            expect(fetcher).not.toHaveBeenCalled();
+        } finally { fetcher.mockRestore(); }
+    }));
+
 test("搜索其他分支的提问保留后续回答，显式选中续写位置才截断路径", () =>
     withMounted(async ({ render, actFlush, host }) => {
         const { Reader, current } = reader({ conversation: base, messages: rows });

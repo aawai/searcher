@@ -278,7 +278,8 @@ test("a slow image blocks partial sends by button, Enter and submit until the wh
             expect(field.value).toBe("Compare these");
             await ctx.actFlush(finishRead, 40);
             await ctx.actFlush(() => send().click(), 40);
-            expect(sent).toHaveBeenCalledExactlyOnceWith("Compare these", files.map(({ name }) => expect.objectContaining({ name })));
+            expect(sent).toHaveBeenCalledExactlyOnceWith("Compare these",
+                files.map(({ name }) => expect.objectContaining({ name })), expect.anything());
         } finally {
             reader.mockRestore();
         }
@@ -428,12 +429,13 @@ for (const action of ["clear", "choose", "remote", "edit", "logout", "localLogou
     });
 });
 
-for (const change of ["edit", "switch", "prepare", "restore", "erase"]) test("pending composer rollback respects " + change, async () => {
+for (const change of ["edit", "switch", "prepare", "restore", "erase", "reading"]) test("pending composer rollback respects " + change, async () => {
     await withMounted(async (ctx) => {
         const result = Promise.withResolvers<boolean>();
         let aui!: ReturnType<typeof useAui>;
         let draft!: ReturnType<typeof useConversationDraft>;
         let submitted = false;
+        let ownsComposer!: () => boolean;
         function Editor() {
             const [key, setKey] = useMentionState(0);
             const [command, setCommand] = useMentionState({ text: "", version: 0 });
@@ -447,9 +449,10 @@ for (const change of ["edit", "switch", "prepare", "restore", "erase"]) test("pe
                 <SearcherAssistantRuntimeProvider
                     isRunning={false} messages={[]} draftKey={key} draftCommand={command}
                     onDraftChange={draft.change} onAttachmentCountChange={draft.attachments}
-                    onNewMessage={async (_, files) => {
+                    onNewMessage={async (_, files, submission) => {
+                        ownsComposer = submission.ownsComposer;
                         submitted = files?.[0]?.name === "original.png";
-                        const settle = draft.capture();
+                        const settle = draft.capture(ownsComposer);
                         const ok = await result.promise;
                         settle(ok);
                         return ok;
@@ -488,6 +491,31 @@ for (const change of ["edit", "switch", "prepare", "restore", "erase"]) test("pe
         }
         await ctx.actFlush(() => { aui.composer.send(); });
         expect(submitted).toBe(true);
+        if (change === "reading") {
+            expect(ownsComposer()).toBe(true);
+            const next = makePngFile("next.png");
+            const { reader, finishRead } = holdImageRead(next);
+            try {
+                let adding!: Promise<void>;
+                await ctx.actFlush(() => { adding = aui.composer.addAttachment(next); });
+                expect(ownsComposer()).toBe(false);
+                await ctx.actFlush(() => result.resolve(false));
+                await ctx.actFlush(async () => { finishRead(); await adding; });
+                expect(aui.composer.getState().attachments.map(item => item.name)).toEqual(["next.png"]);
+                expect(aui.composer.getState().text).toBe("");
+                expect(draft.missing).toBe(false);
+                const original = draft.versions.find(record => record.text === "original");
+                expect(original?.attachments).toBe(true);
+                expect(draft.current?.text).toBe("");
+                await ctx.actFlush(() => draft.choose(original!));
+                expect(aui.composer.getState().text).toBe("original");
+                expect(aui.composer.getState().attachments).toHaveLength(0);
+                expect(draft.missing).toBe(true);
+            } finally {
+                reader.mockRestore();
+            }
+            return;
+        }
         if (change === "erase") {
             await ctx.actFlush(() => aui.composer.setText("next"));
             await ctx.actFlush(() => aui.composer.setText(""));

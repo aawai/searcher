@@ -516,7 +516,10 @@ test("V10/V11/V14/V15: 管理后台 /admin/ai、单用户覆盖、个人设置�
         await userPage.locator('[role="menuitemradio"]').filter({ hasText: "SysHiddenModel" }).click();
         await composerInput(userPage).fill("shared turn 1");
         await composerInput(userPage).press("Enter");
-        await userPage.locator("[data-answer-id]").filter({ hasText: "shared-ok" }).first().waitFor();
+        const firstAnswer = userPage.locator("[data-answer-id]").filter({ hasText: "shared-ok" }).first();
+        await firstAnswer.waitFor();
+        const parent = await firstAnswer.getAttribute("data-answer-id");
+        expect(parent).toBeTruthy();
 
         await composerInput(userPage).fill("shared turn 2");
         await composerInput(userPage).press("Enter");
@@ -527,13 +530,16 @@ test("V10/V11/V14/V15: 管理后台 /admin/ai、单用户覆盖、个人设置�
         await userPage.locator('[data-ask-action="model"]').click();
         // e2e-copy-ok: seeded personal model display name
         await userPage.locator('[role="menuitemradio"]').filter({ hasText: "MyPersonalModel" }).click();
-        // After shared quota failure leaves the failed turn in branch-review mode, return to continuation or retry.
-        // e2e-copy-ok: branch review recovery button after failed turn
-        const returnBtn = userPage.locator(".ask-session-navigation button").filter({ hasText: "返回续写位置" });
-        if ((await returnBtn.count()) > 0) await returnBtn.click();
-
         await composerInput(userPage).fill("personal turn ok");
+        await userPage.locator('[data-ask-action="send"]:enabled:not([data-empty])').waitFor();
+        // Auto-following a failed reply must not require a manual branch reset.
+        expect(await userPage.locator('[data-ask-action="return-branch"]').count()).toBe(0);
+        const dispatch = userPage.waitForRequest("**/api/ai/chat/stream");
         await composerInput(userPage).press("Enter");
+        expect((await dispatch).postDataJSON()).toMatchObject({
+            message: "personal turn ok", providerId: "p_personal",
+            parentMessageId: parent, expectedActiveLeafMessageId: parent,
+        });
         // e2e-copy-ok: fake AI fixture streamed reply token
         await userPage.locator("[data-answer-id]").filter({ hasText: "shared-ok" }).nth(1).waitFor();
     });

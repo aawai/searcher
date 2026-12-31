@@ -50,12 +50,12 @@ interface Options {
     isCurrent?: () => boolean;
     guard: string | null;
     historyGuard: string | null;
-    view: Pick<ConversationView, "side" | "leaf" | "locatingLeaf" | "navigationCurrent" | "accept" | "refresh" | "follow">;
+    view: Pick<ConversationView, "side" | "leaf" | "locatingLeaf" | "retryLeaf" | "navigationCurrent" | "accept" | "refresh" | "follow">;
     tasks: ChatTaskState;
     signalEpoch: React.MutableRefObject<number>;
     onError: (value: string | null) => void;
     sendImmediate: UseAskStreamResult["sendChatRequest"];
-    capture: () => (accepted?: boolean) => void;
+    capture: (ownsComposer?: () => boolean) => (accepted?: boolean) => void;
     expectsAttachments: () => boolean;
     restricted: (selection?: ContextSelection) => string | null;
     draftIdentity: string;
@@ -218,9 +218,13 @@ export function useAskDelivery(opts: Options) {
     async function send(
         text: string,
         attachments?: AttachmentInput[],
-        options?: SendChatRequestOptions,
+        options?: SendChatRequestOptions & { ownsComposer?: () => boolean },
     ): Promise<boolean> {
-        if (sending.current || session.current.view.locatingLeaf || session.current.draftIdentity !== opts.draftIdentity)
+        const blockedSelection = () => {
+            const latest = session.current.view;
+            return latest.locatingLeaf && !(latest.retryLeaf && latest.retryLeaf === options?.regenerateMessageId);
+        };
+        if (sending.current || blockedSelection() || session.current.draftIdentity !== opts.draftIdentity)
             return false;
         if (tasks.active || tasks.recovering) {
             onError(tasks.recovering ? "正在核实上轮进度，请稍后再发送。" : "请先停止生成或等待本轮结束。");
@@ -268,19 +272,21 @@ export function useAskDelivery(opts: Options) {
         const startEpoch = opts.signalEpoch.current;
         const startScope = scope.current;
         const version = opts.getDraftVersion();
-        const confirmDraft = editing ? undefined : opts.capture();
+        const confirmDraft = editing ? undefined : opts.capture(options?.ownsComposer);
         const refreshInspection = inspected && (inspected.resourceEpoch !== opts.resourceEpoch ||
             inspected.preview.references?.some(ref => ref.type === "conversation" || ref.type === "message" || ref.policy === "follow") ||
             !!inspected.preview.historyIds?.length);
         const previewRequired = request.context?.reading === "analyze";
         let switched: AiConversationDto | undefined;
-        const current = () => {
+        const ownsDraft = () => {
             const latest = session.current;
-            return intent === requestId.current && view.navigationCurrent() && startEpoch === opts.signalEpoch.current &&
-                latest.draftIdentity === opts.draftIdentity && latest.accountId === opts.accountId &&
-                latest.conversation?.id === conversation?.id && latest.view.leaf === view.leaf &&
-                !latest.view.locatingLeaf && latest.view.side?.id === view.side?.id;
+            return (editing || (opts.getDraftVersion() === version && options?.ownsComposer?.() !== false)) &&
+                intent === requestId.current && latest.draftIdentity === opts.draftIdentity &&
+                latest.accountId === opts.accountId && latest.conversation?.id === conversation?.id &&
+                latest.view.leaf === view.leaf && latest.view.side?.id === view.side?.id;
         };
+        const current = () => ownsDraft() && view.navigationCurrent() &&
+            startEpoch === opts.signalEpoch.current && !blockedSelection();
         function conflict(reason: string) {
             if (!current()) return;
             requireReview(switched ? "已切换分支，未发送。" + reason : reason);
@@ -302,7 +308,7 @@ export function useAskDelivery(opts: Options) {
                 !opts.isCurrent?.() || (switching && !can.current("chat", "write")) ||
                 next.model?.id !== recipient.id || next.model.configurationId !== recipient.configurationId ||
                 next.model.providerId !== recipient.providerId || next.model.modelId !== recipient.modelId ||
-                (!editing && (latest.context !== context || opts.getDraftVersion() !== version))
+                (!editing && latest.context !== context)
             ) {
                 if (switching || inspected) conflict("问题、接收方或发送范围已变化，请重新核对。");
                 return false;
@@ -314,6 +320,7 @@ export function useAskDelivery(opts: Options) {
             }
             return !reason;
         };
+        let accepted: StreamMeta | undefined;
         let dispatching = false;
         try {
             if (!authorized()) return false;
@@ -356,7 +363,6 @@ export function useAskDelivery(opts: Options) {
                 request.previewId = proposed.previewId;
             } else if (expected) request.previewId = expected.previewId;
             request.requestKey = createRandomId();
-            let accepted: StreamMeta | undefined;
             let completed = false;
             dispatching = true;
             let rejection: string | undefined;
@@ -383,12 +389,11 @@ export function useAskDelivery(opts: Options) {
                         );
                 },
             });
-            if (!accepted && view.navigationCurrent() && intent === requestId.current &&
-                opts.signalEpoch.current === startEpoch + 1 && session.current.draftIdentity === opts.draftIdentity) {
+            if (!accepted && view.navigationCurrent() && ownsDraft() && opts.signalEpoch.current === startEpoch + 1) {
                 if (rejection) {
                     requireReview((switched ? "已切换分支，未发送。" : "") + rejection);
                     void session.current.view.refresh({ replaceWindow: true });
-                } else if (!ok && inspected) {
+                } else if (!ok && request.previewId) {
                     // Restoring a detached file can assign a new attachment ID. Keep the
                     // stream error, but never silently downgrade the retry to an unreviewed send.
                     setReviewRequired(true);
@@ -416,6 +421,11 @@ export function useAskDelivery(opts: Options) {
             } else if (intent === requestId.current) onError(errorMessage(error));
             return false;
         } finally {
+            // Returning to the same leaf aborts the send, not the user's review.
+            // The runtime may restore files one by one with different local IDs.
+            if (!accepted && (inspected || switching) && !view.navigationCurrent() && ownsDraft()) {
+                requireReview("已中断发送，草稿已保留。请重新核对发送范围。");
+            }
             confirmDraft?.(false);
             if (intent === requestId.current) {
                 sending.current = false;

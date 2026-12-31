@@ -17,15 +17,38 @@ export function workspaceInk(page: Page) {
             ctx.fillRect(0, 0, 1, 1);
         };
         const activity = '[role="img"][data-streaming="true"]';
+        // Active tabs are transparent: their track paints a sliding ::before
+        // underneath. Only count that layer when it actually covers the tab.
+        const tabFill = (tab: Element) => {
+            const track = tab.parentElement;
+            if (!tab.matches('[role="tab"][aria-selected="true"]') ||
+                !track?.matches('[data-variant="default"][data-indicator-ready="true"]')) return;
+            const thumb = getComputedStyle(track, "::before");
+            if (thumb.content === "none" || thumb.display === "none" || thumb.opacity !== "1") return;
+            const transform = new DOMMatrix(thumb.transform);
+            const r = tab.getBoundingClientRect();
+            const t = track.getBoundingClientRect();
+            const x = (r.x - t.x) * track.offsetWidth / t.width - track.clientLeft + track.scrollLeft;
+            const y = (r.y - t.y) * track.offsetHeight / t.height - track.clientTop + track.scrollTop;
+            if (Math.abs(x - transform.e) > 2 || Math.abs(y - transform.f) > 2 ||
+                Math.abs(r.width * track.offsetWidth / t.width - parseFloat(thumb.width)) > 2 ||
+                Math.abs(r.height * track.offsetHeight / t.height - parseFloat(thumb.height)) > 2)
+                throw new Error("Sliding indicator is not aligned with the selected tab");
+            return thumb.backgroundColor;
+        };
         const measure = (el: Element) => {
             const style = getComputedStyle(el);
             const layers: string[] = [];
             for (let at: Element | null = el; at; at = at.parentElement)
                 layers.push(getComputedStyle(at).backgroundColor);
-            layers.reverse();
+            const fill = tabFill(el);
             function ratio(color: string, outer = false) {
                 paint("white");
-                for (let i = 0; i < layers.length - Number(outer); i++) paint(layers[i]);
+                for (let i = layers.length - 1; i > 0; i--) paint(layers[i]);
+                if (!outer) {
+                    if (fill) paint(fill);
+                    paint(layers[0]);
+                }
                 const bg = luminance();
                 paint(color);
                 const fg = luminance();
@@ -37,6 +60,7 @@ export function workspaceInk(page: Page) {
             const shape = el.matches("[data-ask-image-state]") && el.querySelector('[aria-hidden="true"]');
             return {
                 font: style.fontSize,
+                ...(fill && { tabFill: fill }),
                 ink: dot ? ratio(style.backgroundColor, true) : ratio(thumb ? getComputedStyle(thumb).backgroundColor : style.color),
                 ...(dot && { indicator: "activity-dot" }),
                 ...(thumb && { indicator: "switch-thumb" }),

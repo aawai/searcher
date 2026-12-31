@@ -133,8 +133,10 @@ test.each([true, false])("工具菜单仅在无创作草稿时带入对话文字
 test("定位窗口外候选时可在进入预览前取消选择", () =>
     withMounted(async ctx => {
         const back = vi.fn();
-        const session = { messages: [], view: { locatingLeaf: true, reading: {}, back } } as unknown as AskSession;
+        const session = { messages: [], view: { locatingLeaf: true, notice: "无法续写", reading: {}, back } } as unknown as AskSession;
         await ctx.render(<SessionNavigation session={session} />);
+        expect(ctx.mustQuery('[role="status"]').textContent).toBe("无法续写");
+        expect(ctx.query('[aria-label="关闭对话提示"]')).toBeNull();
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="cancel-leaf"]').click());
         expect(back).toHaveBeenCalledOnce();
     }));

@@ -147,7 +147,8 @@ export function SessionToolPanel({ session: s, active, close, text, returnFocus 
         </>
     );
 }
-export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }: Props & {
+export function SessionContext({ session: s, open, onOpenChange, fallbackFocus, readingAttachments }: Props & {
+    readingAttachments: boolean;
     open: boolean;
     onOpenChange: (open: boolean) => void;
     fallbackFocus: RefObject<HTMLElement | null>;
@@ -171,7 +172,7 @@ export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }
             open={open} onOpenChange={onOpenChange} hideWhenEmpty fallbackFocus={fallbackFocus}
             conversation={s.conversation}
             messages={s.messages}
-            request={request} detached={detached || d.busy}
+            request={request} detached={detached || d.busy || readingAttachments}
             model={s.model} entries={editor.entries} referenceError={editor.referenceError}
             scopeError={d.reviewRequired ? s.feedback.messages.send : undefined}
             epoch={s.spaces.epoch}
@@ -375,7 +376,7 @@ export function SessionNavigation({ session: s }: Props) {
         return null;
     return (
         <div className="ask-session-navigation">
-            {view.locatingLeaf && <Button size="sm" variant="ghost" data-ask-action="cancel-leaf" onClick={view.back}>取消选择</Button>}
+            {view.locatingLeaf && !side && <Button size="sm" variant="ghost" data-ask-action="cancel-leaf" onClick={view.back}>取消选择</Button>}
             {view.reviewing && <>
                 <span data-ask-reading-leaf={view.leaf} role="status">{s.can("chat", "write")
                     ? "已选此回答，发送时切换分支" + (conversation?.summaryThroughId ? "并清除阶段摘要" : "")
@@ -477,14 +478,16 @@ export function SessionNavigation({ session: s }: Props) {
             {view.notice && (
                 <>
                     <span role="status">{view.notice}</span>
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="关闭对话提示"
-                        onClick={() => view.setNotice("")}
-                    >
-                        <X size="1em" />
-                    </Button>
+                    {!view.locatingLeaf && (
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="关闭对话提示"
+                            onClick={() => view.setNotice("")}
+                        >
+                            <X size="1em" />
+                        </Button>
+                    )}
                 </>
             )}
         </div>
