@@ -1,4 +1,3 @@
-import { askAiConfirmation, cancelAiConfirmation, type Pending } from "./ai-confirmation.ts";
 import type { Envelope } from "@shared/contracts.ts";
 export class ApiError extends Error {
     constructor(
@@ -13,7 +12,6 @@ export class SessionConfirmGate {
     #p: Promise<boolean> | null = null;
     #r: ((ok: boolean) => void) | null = null;
     hold(): void {
-        cancelAiConfirmation();
         this.#p ??= new Promise<boolean>((resolve) => {
             this.#r = resolve;
         });
@@ -34,13 +32,10 @@ export const sessionConfirmGate = new SessionConfirmGate();
 type ApiInit = RequestInit & {
     expectedUserId?: string;
     onStalePasswordRevocation?: () => void;
-    verifyAiPermission?: () => Promise<boolean>;
-    presentAiConfirmation?: (value: Pending | null) => void;
 };
 let account: { id: string | null; confirmation?: Promise<boolean> } | undefined;
 
 export function bindApiAccount(id: string | null) {
-    cancelAiConfirmation();
     account = {
         id,
         confirmation: sessionConfirmGate.isHeld() ? sessionConfirmGate.wait() : undefined,
@@ -64,8 +59,6 @@ async function send(path: string, init: ApiInit, transport: Transport) {
         path.startsWith("/api/ai/artifacts");
     const {
         expectedUserId = documentRequest || paid ? epoch?.id : undefined,
-        verifyAiPermission,
-        presentAiConfirmation,
         onStalePasswordRevocation,
         ...options
     } = init;
@@ -105,31 +98,7 @@ async function send(path: string, init: ApiInit, transport: Transport) {
     }
     const request: RequestInit = { ...options, headers, credentials: "same-origin" };
     if (paid) request.redirect = "error";
-    let response = await transport(path, request);
-    if (paid && response.status === 428 && typeof options.body === "string") {
-        const challenge = await response.json();
-        const ensureCurrent = () => {
-            checkOwner();
-            options.signal?.throwIfAborted();
-            if (!expectedUserId || sessionConfirmGate.isHeld())
-                throw new ApiError(401, "请重新登录后再发送。");
-        };
-        ensureCurrent();
-        const body = JSON.parse(options.body);
-        if (presentAiConfirmation && (path !== "/api/ai/tasks" ||
-            !["image-generation", "image-editing"].includes(body?.kind) ||
-            challenge?.data?.eachTime !== true || challenge.data.images !== body.payload?.count))
-            throw new ApiError(409, "图片调用条件已变化，请重新核对。");
-        const token = await askAiConfirmation(challenge, body?.requestKey, options.signal, presentAiConfirmation);
-        ensureCurrent();
-        if (!token) throw new ApiError(428, "已取消本次 AI 调用，未发送给服务商。");
-        if (verifyAiPermission && !(await verifyAiPermission()))
-            throw new ApiError(403, "发送条件已变化，请重新核对。");
-        ensureCurrent();
-        const confirmed = new Headers(headers);
-        confirmed.set("X-AI-Confirmation", token);
-        response = await transport(path, { ...request, headers: confirmed });
-    }
+    const response = await transport(path, request);
     if (paid) checkOwner();
     const handleExpiry = () => {
         if (response.status === 401 && epoch === account) {

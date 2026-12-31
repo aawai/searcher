@@ -1932,6 +1932,7 @@ test("AI Route: web search config admin-only routes, capabilities sync, and mode
 
             const patch1 = await (
                 await reqJson(adminApp, "PATCH", `/api/ai/models/${modelId}`, {
+                    visibleToUsers: true,
                     reasoningOverride: {
                         enabled: true,
                         levels: ["low", "high"],
@@ -2034,6 +2035,36 @@ test("AI Route: PATCH /api/ai/models/:id persists manual supportsVision override
             assertEquals(disabled.supportsVision, false);
         },
     );
+});
+
+test("AI Route: sharing and reconnecting requires explicit visibility even after catalog restoration", async () => {
+    let ids = ["kept", "lost"];
+    await withRouteApp(ADMIN_USER, async () => Response.json({ data: ids.map(id => ({ id })) }),
+        async ({ app, service }) => {
+            const provider = await expectOk<AiProviderDto>(await reqJson(app, "POST", "/api/ai/providers", {
+                name: "Private", baseUrl: "https://private.example.com/v1", apiKey: "private-key", scope: "user",
+            }));
+            const shared = await expectOk<AiProviderDto>(await reqJson(app, "PUT", `/api/ai/providers/${provider.id}`, {
+                scope: "system", apiKey: "shared-key",
+            }));
+            const publicModels = () => service.listModels(TEST_USER.id, provider.id);
+            expect(await publicModels()).toEqual([]);
+            const apply = async (selected: string[]) => {
+                const preview = await service.providers.previewExisting(ADMIN_USER.id, provider.id, shared.updatedAt, true);
+                await service.providers.applyExisting(ADMIN_USER.id, provider.id, { previewId: preview.previewId, selected }, true);
+            };
+            ids = ["kept", "new"];
+            await apply(["lost", "new"]);
+            ids.push("lost");
+            await apply(["lost"]);
+            const restored = await service.listModels(ADMIN_USER.id, provider.id, true);
+            expect(restored.map(m => m.modelId).sort()).toEqual(["kept", "lost", "new"]);
+            for (const model of restored) expect(model).toMatchObject({ enabled: true, visibleToUsers: false });
+            expect(await publicModels()).toEqual([]);
+            const lost = restored.find(m => m.modelId === "lost")!;
+            await service.updateModel(ADMIN_USER.id, lost.id, { visibleToUsers: true }, true);
+            expect((await publicModels()).map(m => m.id)).toEqual([lost.id]);
+        });
 });
 
 test("AI Route: PUT /api/ai/providers/:id allows admin scope switching and rejects non-admin escalation", async () => {
@@ -2253,7 +2284,7 @@ test("运行模式、显式顺序、非法配置和账号名单均按八项策�
 const providerPath = "/api/ai/providers";
 const previewConnection = { name: "Proxy", baseUrl: "https://example.test/tenant/v1", apiKey: "test-preview-only-key" };
 
-test("兼容同名模型只采纳已确认的对话建议：预览、创建、重识别和手动关闭一致，不触发验证", async () => {
+test("兼容同名模型自动启用模型层能力（不盲开原生联网/图片），且不误命中租户前缀、未知后缀或原型属性", async () => {
     const calls: string[] = [];
     const astra = "gpt-6.3-astra", sol = "gpt-6.2-sol", terra = "gpt-6.1-terra", luna = "gpt-6-luna";
     const levels = ["low", "medium", "high", "xhigh", "max"];
@@ -2263,15 +2294,21 @@ test("兼容同名模型只采纳已确认的对话建议：预览、创建、�
     });
     await withRouteApp(TEST_USER, mock, async ({ app, service }) => {
         const view = await expectOk<ProviderPreview>(await reqJson(app, "POST", providerPath + "/preview", previewConnection));
-        const [a, b, c, d, ...other] = view.models;
-        expect(a).toMatchObject({ id: astra, vision: false, tools: false, reasoning: [], imageGeneration: false, imageEditing: false,
-            chatSuggestion: { vision: true, tools: true, reasoning: { enabled: true, levels }, nativeWebSearch: { mode: "openai_responses" } } });
-        expect(b.chatSuggestion).toEqual(a.chatSuggestion);
+        const [a, b, c, d, tenant, promo, image, proto] = view.models;
+        expect(a).toMatchObject({
+            id: astra, vision: true, tools: true, reasoning: levels, imageGeneration: false, imageEditing: false,
+            chatSuggestion: { nativeWebSearch: { mode: "openai_responses" } },
+        });
+        expect(b).toMatchObject({ id: sol, vision: true, tools: true, reasoning: levels });
         for (const row of [c, d]) {
-            expect(row.chatSuggestion?.reasoning).toEqual({ enabled: true, levels: ["none", ...levels], defaultLevel: "medium" });
-            expect(row.chatSuggestion?.tools).toBeUndefined();
+            expect(row).toMatchObject({ vision: true, tools: false, reasoning: ["none", ...levels] });
         }
-        for (const row of other) expect(row.chatSuggestion).toBeUndefined();
+        for (const row of [tenant, promo, image, proto]) {
+            expect(row.chatSuggestion).toBeUndefined();
+            expect(row.vision).toBe(false);
+            expect(row.tools).toBe(false);
+            expect(row.reasoning).toEqual([]);
+        }
         const accept = (id: string) => ({ id, acceptChatSuggestions: true });
         for (const choice of [accept("tenant/" + astra), { ...accept(astra), chat: false }, { ...accept(astra), reasoning: true }]) {
             const failed = await reqJson(app, "POST", providerPath, { ...previewConnection, previewId: view.previewId, changes: [choice] });
@@ -2281,13 +2318,15 @@ test("兼容同名模型只采纳已确认的对话建议：预览、创建、�
             { ...previewConnection, previewId: view.previewId, changes: [accept(astra)] }));
         const list = () => service.providers.listModels(TEST_USER.id, provider.id);
         const [saved, skipped] = await list();
-        expect(saved).toMatchObject({ modelId: astra, supportsTools: true, supportsVision: true, supportsReasoning: true,
-            reasoningEfforts: levels, defaultReasoningEffort: null, nativeWebSearchMode: "openai_responses", isDefault: false,
-            supportsImageGeneration: false, supportsImageEditing: false, fields: { vision: { source: "manual", automatic: { source: "unknown" } } },
-            capabilityStates: { vision: { status: "unverified" }, reasoning: { status: "unverified" }, nativeWebSearch: { status: "unverified" } } });
+        expect(saved).toMatchObject({
+            modelId: astra, supportsTools: true, supportsVision: true, supportsReasoning: true,
+            reasoningEfforts: levels, defaultReasoningEffort: null, nativeWebSearchMode: "openai_responses",
+            supportsImageGeneration: false, supportsImageEditing: false,
+            capabilityStates: { vision: { status: "unverified" }, reasoning: { status: "unverified" }, nativeWebSearch: { status: "unverified" } },
+        });
         expect(saved.chatSuggestion).toBeUndefined();
-        expect(skipped).toMatchObject({ modelId: sol, supportsTools: false, supportsVision: false, nativeWebSearchMode: "disabled" });
-        expect(skipped.chatSuggestion).toMatchObject({ vision: true, tools: true });
+        expect(skipped).toMatchObject({ modelId: sol, supportsTools: true, supportsVision: true, nativeWebSearchMode: "disabled" });
+        expect(skipped.chatSuggestion).toEqual({ nativeWebSearch: { mode: "openai_responses" } });
         const patch = (changes: Record<string, unknown>) => reqJson(app, "PATCH", "/api/ai/models/" + saved.id, changes).then(expectOk<AiModelDto>);
         const off = await patch({ nativeWebSearchMode: "disabled", supportsVision: false, reasoningOverride: { enabled: true, levels, defaultLevel: null } });
         expect(off.chatSuggestion).toBeUndefined();
@@ -2302,8 +2341,8 @@ test("兼容同名模型只采纳已确认的对话建议：预览、创建、�
         const [unchanged, adopted, untouched] = await list();
         expect(unchanged).toMatchObject({ supportsVision: false, nativeWebSearchMode: "disabled", updatedAt: off.updatedAt });
         expect(adopted).toMatchObject({ supportsVision: true, supportsTools: true, reasoningEfforts: levels, nativeWebSearchMode: "openai_responses" });
-        expect(untouched.supportsVision).toBe(false);
-        expect((await patch({ reset: "vision" })).chatSuggestion).toEqual({ vision: true });
+        expect(untouched.supportsVision).toBe(true);
+        expect((await patch({ reset: "vision" })).supportsVision).toBe(true);
         expect(calls).toEqual(Array(2).fill(previewConnection.baseUrl + "/models"));
     });
 });

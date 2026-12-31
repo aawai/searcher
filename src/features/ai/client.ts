@@ -12,11 +12,18 @@ export type OpenAIChatMessageContent =
           | { type: "image_url"; image_url: { url: string; detail?: string } }
       >;
 
+export type AnthropicContentBlock =
+    | { type: "text"; text: string }
+    | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+    | { type: "thinking"; thinking: string; signature: string }
+    | { type: "redacted_thinking"; data: string };
+
 export interface OpenAIChatMessage {
     role: "system" | "user" | "assistant" | "tool";
     content: OpenAIChatMessageContent;
     name?: string;
     tool_call_id?: string;
+    anthropicContentBlocks?: AnthropicContentBlock[];
     tool_calls?: Array<{
         id: string;
         type: "function";
@@ -34,6 +41,8 @@ export interface OpenAIChatCompletionRequest {
     max_tokens?: number;
     max_completion_tokens?: number;
     reasoning_effort?: string;
+    thinking?: { type: "enabled"; budget_tokens: number };
+    thinkingConfig?: { thinkingBudget: number };
     tools?: unknown[];
     stream_options?: { include_usage?: boolean };
     [key: string]: unknown;
@@ -135,6 +144,8 @@ export interface StreamEvent extends StreamUsage {
         | "error";
     token?: string;
     error?: string;
+    /** Internal sanitized snippet for pre-stream 400/422 optional-parameter detection. */
+    upstreamError?: string;
     httpStatus?: number;
     terminalFailure?: boolean;
     finishReason?: string;
@@ -149,6 +160,7 @@ export interface StreamEvent extends StreamUsage {
         arguments: string;
         thoughtSignature?: string;
     }>;
+    anthropicContentBlocks?: AnthropicContentBlock[];
 }
 
 /** Transport timeouts and gateway errors do not establish that a billable request was refused. */
@@ -381,9 +393,25 @@ export async function* streamOpenAIChat(
                       : error.status === 404
                         ? "模型或服务地址不可用，请检查配置或选择其他模型"
                         : "请检查服务商状态和模型配置";
+            const trimmedKey = apiKey.trim();
+            // The SDK prefixes error.message with the status. Preserve structured
+            // param/code when present so an unrelated field cannot trigger a retry.
+            let rawMessage = "";
+            if (error.status === 400 || error.status === 422) {
+                if (typeof error.error === "string") rawMessage = error.error;
+                else if (error.error != null) rawMessage = JSON.stringify(error.error);
+                else rawMessage = error.message.replace(/^\d{3} /, "");
+            }
+            const sanitizedMessage = rawMessage
+                ? (trimmedKey
+                      ? rawMessage.replaceAll(trimmedKey, "[REDACTED]")
+                      : rawMessage
+                  ).slice(0, 512)
+                : undefined;
             yield {
                 type: "error",
                 httpStatus: error.status,
+                ...(sanitizedMessage ? { upstreamError: sanitizedMessage } : {}),
                 error: `AI 服务商请求失败（HTTP ${error.status}），${guidance}。`,
             };
             return;

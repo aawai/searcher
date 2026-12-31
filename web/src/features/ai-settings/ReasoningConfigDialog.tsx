@@ -61,6 +61,8 @@ interface ReasoningConfigDialogProps {
     model: AiModelDto | null;
     recipient?: string;
     manageable?: boolean;
+    /** Only admin backend passes true to expose shared model pricing controls. */
+    allowPricing?: boolean;
     sharedUsagePending?: boolean;
     working: boolean;
     onClose: () => void;
@@ -89,6 +91,7 @@ export function ReasoningConfigDialog(props: ReasoningConfigDialogProps) {
 function ModelEditor({
     defaults,
     manageable = true,
+    allowPricing = false,
     sharedUsagePending = false,
     open,
     model,
@@ -144,7 +147,10 @@ function ModelEditor({
         setDefaultLevel(next.defaultLevel);
     }
 
-    const editableReasoning = protocol === "openai-compatible";
+    const editableReasoning =
+        protocol === "openai-compatible" ||
+        protocol === "anthropic" ||
+        protocol === "gemini";
     const changedReasoning = initial.enabled !== manualReasoningEnabled ||
         (manualReasoningEnabled && (initial.defaultLevel !== defaultLevel ||
             initial.levels.length !== selectedLevels.length ||
@@ -517,7 +523,7 @@ function ModelEditor({
                         <summary className="cursor-pointer">识别依据与手动覆盖</summary>
                         <CatalogEvidence fields={model.fields} />
                     </details>}
-                    {manageable && <ModelPricing model={model} />}
+                    {manageable && allowPricing && <ModelPricing model={model} />}
                     {writable && reset && (
                         <div className="grid min-w-0 gap-2">
                             <FormField label="恢复范围" labelFor="ai-reset-field">

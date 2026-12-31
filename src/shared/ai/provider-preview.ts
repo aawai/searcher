@@ -62,6 +62,7 @@ export interface ProviderSelection {
     expectedImageDefaults?: string;
     replaceDefaults?: boolean;
     previewId?: string;
+    requestKey?: string;
     changes?: ModelChoice[];
     manualModels?: ModelChoice[];
     generationDefault?: string;

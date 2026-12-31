@@ -297,13 +297,13 @@ test("另开对话使用排版选段时，空间历史不得重新命中源回�
         const payload = { conversationId: next.conversationId, expectedRevision: 0,
             expectedBranchRevision: 1, expectedActiveLeafMessageId: next.messageId, message: "等待" };
         const running = await service.tasks.submit(user, {
-            kind: "chat", requestKey: "running", payload, confirmUnknownCost: true,
+            kind: "chat", requestKey: "running", payload,
         });
         try {
             await withDeadline(started.promise, "前驱未进入派发");
             const queued = await service.tasks.submit(user, {
                 kind: "chat", requestKey: "excerpt", predecessorId: running.taskId,
-                payload: { ...payload, message: "继续解释", context: { ...context, expectedSpaceRevision: undefined } }, confirmUnknownCost: true,
+                payload: { ...payload, message: "继续解释", context: { ...context, expectedSpaceRevision: undefined } },
             });
             await store.nativeTransaction((db) => {
                 db.prepare("UPDATE ai_messages SET excluded=1 WHERE id=?").run(source.messageId);
@@ -902,7 +902,6 @@ test("全文核对末批被截断，早期引文有效也不能宣称完整", as
                 kind: "chat",
                 requestKey: "batches",
                 payload: { ...request, previewId: preview.previewId },
-                confirmUnknownCost: true,
             });
             const done = await service.tasks.wait(user, submitted.taskId);
             expect(sent).toHaveLength(expected);
@@ -1334,7 +1333,7 @@ test("全文分析按实际分批和综合消息计算容量，刚好装下时�
         const overflow = await service.chat.preview(user, { ...request, message: request.message + "测" });
         expect(overflow.problems.join()).toContain("超出容量");
         const task = await service.tasks.submit(user, {
-            kind: "chat", requestKey: "analysis-boundary", confirmUnknownCost: true,
+            kind: "chat", requestKey: "analysis-boundary",
             payload: { ...request, previewId: preview.previewId },
         });
         expect((await service.tasks.wait(user, task.taskId)).status).toBe("succeeded");
@@ -1388,7 +1387,7 @@ test.each(["直接回答", "联网后回答", "后续轮超容量"])(
             expect(preview.estimatedTokens).toBeGreaterThan(32768);
             expect(preview.estimatedTokens).toBeLessThanOrEqual(preview.batchInputTokens! + 6 * (32768 - 1100));
             const task = await service.tasks.submit(user, {
-                kind: "chat", requestKey: "meter-analysis", confirmUnknownCost: true,
+                kind: "chat", requestKey: "meter-analysis",
                 payload: { ...request, previewId: preview.previewId },
             });
             const done = await service.tasks.wait(user, task.taskId);
@@ -1446,7 +1445,7 @@ test.each([1, 15])("全文分析确认包含联网与后续综合，工具请求
         expect(preview.expectedCalls).toBeGreaterThanOrEqual(5);
         expect(preview.disclosure.join()).toContain("后续综合");
         const submission = {
-            kind: "chat", requestKey: "search-analysis", confirmUnknownCost: true,
+            kind: "chat", requestKey: "search-analysis",
             payload: { ...request, previewId: preview.previewId },
         };
         await expect(service.tasks.submit(user, { ...submission, budget: { maxCalls: 3 } }))
@@ -1487,7 +1486,7 @@ test("全文核对综合轮只有 DSML 时不超过用户确认的调用次数",
         expected = preview.expectedCalls;
         expect(expected).toBeGreaterThanOrEqual(3);
         const submitted = await service.tasks.submit(user, {
-            kind: "chat", requestKey: "dsml-budget", confirmUnknownCost: true,
+            kind: "chat", requestKey: "dsml-budget",
             payload: { ...request, previewId: preview.previewId },
         });
         const done = await service.tasks.wait(user, submitted.taskId);
@@ -1540,7 +1539,6 @@ test("有前驱的全文分析不能复用上一轮的次数确认，即使前�
             const first = await service.tasks.submit(user, {
                 kind: "chat",
                 requestKey: "before-full",
-                confirmUnknownCost: true,
                 payload: { spaceId: "p", message: "开始" },
             });
             const done = await service.tasks.wait(user, first.taskId);
@@ -1564,7 +1562,6 @@ test("有前驱的全文分析不能复用上一轮的次数确认，即使前�
                     kind: "chat",
                     requestKey: "queued-full",
                     predecessorId: first.taskId,
-                    confirmUnknownCost: true,
                     payload: { ...request, previewId: preview.previewId },
                 }),
             ).rejects.toThrow("重新核对全文分析");
@@ -1642,7 +1639,6 @@ test.each(["逐项核对", "跨批重放", "无法读取", "否定后带错误",
                     kind: "chat",
                     requestKey: "checked-batches",
                     payload: { ...request, previewId: preview.previewId },
-                    confirmUnknownCost: true,
                 });
                 const done = await service.tasks.wait(user, task.taskId);
                 expect(calls).toBe(expected);

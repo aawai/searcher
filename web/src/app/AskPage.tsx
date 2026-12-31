@@ -70,8 +70,9 @@ import type {
 import { useAskStream } from "../features/ask/useAskStream.ts";
 import { pickDefaultModelId } from "../features/ask/ask-ui-helpers.ts";
 import { TemporaryLeaseOwner } from "../features/ask/temporary-lease.ts";
-import { api, json } from "../lib/api.ts";
-import { usableModels } from "../features/omnibox/useAiModels.ts";
+import { api, ApiError, json } from "../lib/api.ts";
+import { usableModels, notifyAiModelsChanged } from "../features/omnibox/useAiModels.ts";
+import { ProviderDialog, type ProviderSavePayload } from "../features/ai-settings/ProviderDialog.tsx";
 import { useAskCapabilities } from "../features/ask/useAskCapabilities.ts";
 import { askConversationId, authPath, routes } from "./routes.ts";
 import { useAppOutletContext } from "./outlet-context.ts";
@@ -210,17 +211,26 @@ function AskWorkspaceContent({
         ? usableModels(capabilities.models)
         : sharedAiModels ?? [], [capabilities, sharedAiModels]);
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
+    const [quickConnectOpen, setQuickConnectOpen] = useState(false);
+    const [quickConnectWorking, setQuickConnectWorking] = useState(false);
     const [selectedModelId, setSelectedModelId] = useState<string | null>(
         initialSelectedModelId,
     );
-    // A legacy thread is pinned until its active branch is known to have no chat reply.
-    const [emptyBranch, setEmptyBranch] = useState<{ id: string; leaf?: string | null }>();
+    // Automatic matching inside a conversation must stay with the last chat provider.
+    const [branchModel, setBranchModel] = useState<{
+        id: string;
+        leaf?: string | null;
+        resolution: ConversationModelResolution;
+    }>();
     const [managingModels, setManagingModels] = useState(false);
     const workspaceRef = useRef<HTMLDivElement>(null);
     const { history, loadHistory, updateHistory } = useConversationHistory(accountId);
     const [conversation, setConversation] =
         useState<ConversationFullData | null>(handedOver);
     const [baseLoaded, setBaseLoaded] = useState(false);
+    const [baseAttempt, setBaseAttempt] = useState(0);
+    const [baseError, setBaseError] = useState<string | null>(null);
+    const [baseLoading, setBaseLoading] = useState(false);
     const modelsLoaded = !!capabilities;
     const loaded = baseLoaded && modelsLoaded;
     const defaultsAppliedRef = useRef(false);
@@ -304,6 +314,10 @@ function AskWorkspaceContent({
     );
     const { tools: toolsConfig } = choice;
     const fixed = choice.value.modelPk;
+    const historical = fixed == null && branchModel &&
+        branchModel.id === conversation?.conversation.id &&
+        branchModel.leaf === conversation?.conversation.activeLeafMessageId
+        ? branchModel.resolution : undefined;
     const imageModels = !models.length && can("images", "send") ? capabilities?.models : undefined;
     const availableImageEntry = imageModels?.some((model) => effectiveCapability(model, "imageGeneration"))
         ? "generate" : imageModels?.some((model) => effectiveCapability(model, "imageEditing")) ? "edit" : undefined;
@@ -378,7 +392,7 @@ function AskWorkspaceContent({
         requestDraftSwitch,
         onDraftSwitch: () => {
             choice.reset();
-            setEmptyBranch(undefined);
+            setBranchModel(undefined);
             generationEpochRef.current++;
             resetStream();
             setNewConvSystemInstruction(null);
@@ -391,10 +405,8 @@ function AskWorkspaceContent({
         generation: generationConfig,
         models,
         model: selectedModel,
-        modelPinned: fixed === undefined
-            ? !emptyBranch || emptyBranch.id !== conversation?.conversation.id ||
-                emptyBranch.leaf !== conversation?.conversation.activeLeafMessageId
-            : fixed !== null,
+        modelPinned: fixed != null || (!!conversation && (historical?.modelPinned ?? true)),
+        lockedProviderId: historical?.lockedProviderId,
         runtime,
         clearReasoning: () => setGenerationConfig(({ reasoningEffort: _reasoningEffort, ...rest }) => rest),
         onDefault: (id) => {
@@ -547,6 +559,7 @@ function AskWorkspaceContent({
     useEffect(() => {
         if (!accountId) return;
         let alive = true;
+        setBaseLoading(true);
 
         Promise.all([
             api<AiProviderDto[]>("/api/ai/providers"),
@@ -559,15 +572,19 @@ function AskWorkspaceContent({
                 const defaults = preferences?.aiGenerationDefaults ?? {};
                 setUserDefaults(defaults);
                 setBaseLoaded(true);
+                setBaseError(null);
+                setBaseLoading(false);
             })
             .catch((e) => {
-                if (alive) setError(errorMessage(e));
+                if (!alive) return;
+                setBaseError(errorMessage(e));
+                setBaseLoading(false);
             });
 
         return () => {
             alive = false;
         };
-    }, [accountId, loadPreferences, loadHistory]);
+    }, [accountId, loadPreferences, loadHistory, baseAttempt]);
 
     // Another tab can change inherited permissions. The server independently
     // rechecks them on submission, confirmation and every outbound step.
@@ -764,14 +781,12 @@ function AskWorkspaceContent({
     const receiving = isStreaming || handedOverStreaming;
     useLayoutEffect(() => {
         if (!loaded || receiving || (routeId && routeId !== shownConversationId)) return;
-        setEmptyBranch(undefined);
-        if (fixed !== undefined) {
-            if (fixed !== null) {
-                if (models.some((item) => item.id === fixed)) handleSelectModel(fixed);
-                else {
-                    setSelectedModelId(null);
-                    setModelNotice("固定的模型不可用，请重新选择或恢复自动。");
-                }
+        setBranchModel(undefined);
+        if (fixed != null) {
+            if (models.some((item) => item.id === fixed)) handleSelectModel(fixed);
+            else {
+                setSelectedModelId(null);
+                setModelNotice("固定的模型不可用，请重新选择或恢复自动。");
             }
             return;
         }
@@ -785,8 +800,8 @@ function AskWorkspaceContent({
         ).then((activeMessage) => {
             if (!current) return;
             const resolution = resolveConversationModelFallback({ models, activeMessage });
-            if (resolution.modelId) handleSelectModel(resolution.modelId);
-            else if (!activeMessage) setEmptyBranch({ id: shownConversationId, leaf: activeLeaf });
+            setBranchModel({ id: shownConversationId, leaf: activeLeaf, resolution });
+            if (resolution.modelId) handleSelectModel(resolution.modelId, { automatic: true });
             setModelNotice(resolution.fallbackNotice);
         }, (error) => {
             if (current) setError(errorMessage(error));
@@ -1031,6 +1046,31 @@ function AskWorkspaceContent({
         host.inWindow && (host.narrow || fullScreen) && windowToolbar,
     );
 
+    async function handleQuickConnectSave(payload: ProviderSavePayload): Promise<string | null | { conflict: string }> {
+        setQuickConnectWorking(true);
+        try {
+            const { editingId: _editingId, ...body } = payload;
+            const saved = await api<AiProviderDto>("/api/ai/providers", {
+                ...json("POST", { ...body, scope: "user" }),
+                expectedUserId: accountId ?? undefined,
+            });
+            setProviders((current) => [...current.filter((p) => p.id !== saved.id), saved]);
+            notifyAiModelsChanged();
+            runtime.retry();
+            setQuickConnectOpen(false);
+            setModelNotice(null);
+            if (!baseLoaded) setBaseAttempt((attempt) => attempt + 1);
+            return null;
+        } catch (err) {
+            if (payload.previewId && err instanceof ApiError && (err.code === 409 || err.code === 410)) {
+                return { conflict: errorMessage(err) };
+            }
+            return errorMessage(err);
+        } finally {
+            setQuickConnectWorking(false);
+        }
+    }
+
     return (
         <PageShell
             as={host.inWindow ? "section" : "main"}
@@ -1201,6 +1241,7 @@ function AskWorkspaceContent({
                             hideDrawerToggle={useLeadingToggle}
                             onOpenDrawer={() => setDrawerOpen(true)}
                             onExpandSidebar={() => setSidebarCollapsed(false)}
+                            onQuickConnect={() => setQuickConnectOpen(true)}
                             Link={Link}
                             windowToolbar={windowToolbar}
                             mergeIntoTitlebar={mergeIntoTitlebar}
@@ -1444,7 +1485,23 @@ function AskWorkspaceContent({
                 <Button variant="ghost" size="sm" onClick={runtime.retry}>重试</Button>
             </StatusBanner>
             <StatusBanner
-                open={Boolean(modelNotice) && !error && runtime.status !== "failed"}
+                open={Boolean(baseError) && runtime.status !== "failed"}
+                tone="error"
+                className="ask-page-banner flex items-center justify-between gap-2"
+            >
+                <span className="min-w-0 flex-1">无法加载对话设置：{baseError}</span>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    data-ask-action="retry-base"
+                    disabled={baseLoading}
+                    onClick={() => setBaseAttempt((attempt) => attempt + 1)}
+                >
+                    重试
+                </Button>
+            </StatusBanner>
+            <StatusBanner
+                open={Boolean(modelNotice) && !baseError && !error && runtime.status !== "failed"}
                 tone="info"
                 density="compact"
                 className="ask-page-banner flex items-center justify-between gap-2"
@@ -1462,13 +1519,23 @@ function AskWorkspaceContent({
                 </Button>
             </StatusBanner>
             <StatusBanner
-                open={Boolean(error) && runtime.status !== "failed"}
+                open={Boolean(error) && !baseError && runtime.status !== "failed"}
                 tone="error"
                 className="ask-page-banner"
             >
                 {error}
             </StatusBanner>
 
+            <ProviderDialog
+                open={quickConnectOpen}
+                quickConnect
+                editingProvider={null}
+                expectedUserId={accountId ?? undefined}
+                isAdmin={false}
+                working={quickConnectWorking}
+                onClose={() => setQuickConnectOpen(false)}
+                onSave={handleQuickConnectSave}
+            />
             <UndoToast
                 open={undoConversation !== null}
                 message={`已删除“${undoConversation?.title ?? ""}”`}

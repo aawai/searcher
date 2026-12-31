@@ -368,6 +368,9 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
             const tools = page.locator(
                 ".ask-composer__tools-left .ask-composer__icon-btn",
             );
+            for (const name of ["add", "web-search-toggle", "settings"]) {
+                assert(await page.locator('[data-ask-action="' + name + '"]').isVisible());
+            }
             for (const tool of await tools.all()) {
                 await assertTouchSlot(tool, 36);
             }

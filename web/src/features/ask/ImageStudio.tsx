@@ -27,13 +27,18 @@ import {
     DialogTitle,
     DialogClose,
 } from "../../components/ui/dialog.tsx";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "../../components/ui/select.tsx";
 import { api, ApiError, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import { ImageDetail, ImageGallery } from "./ImageGallery.tsx";
 import { ImageSave } from "./ImageSave.tsx";
 import { useAiAccess, useAiPolicy, useAiScope } from "./ai-access.tsx";
-import { AiCostSummary } from "../../app/AiCostDialog.tsx";
-import type { Pending } from "../../lib/ai-confirmation.ts";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
 import { useWindowSurface } from "../../components/ui/window-surface.tsx";
 import { subscribeAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
@@ -71,6 +76,10 @@ type ImageIntent =
     | "gallery"
     | { type: "dismiss"; proposalId: string };
 const selectPart = "searcher:image-part";
+function targetLabel(target: ImageTarget) {
+    const owner = target.scope === "system" ? "共享" : "个人";
+    return `${owner} · ${target.providerName} · ${target.modelId}（${target.origin}）`;
+}
 function show(part: ImageIntent) {
     window.dispatchEvent(new CustomEvent(selectPart, { detail: part }));
 }
@@ -251,7 +260,7 @@ export function ImageStudio(props: StudioProps) {
             setGeneration((n) => n + 1);
             setMode(null);
         },
-        [canSend, props.sideThread],
+        [canSend, props.sideThread, hasDraft],
     );
     const actions: ImageActions = {
         conversationId: props.conversation?.id ?? null,
@@ -473,7 +482,6 @@ function ImageForm({
     const [task, setTask] = useState<TaskSnapshot>();
     const [error, setError] = useState("");
     const [sending, setSending] = useState(false);
-    const [pending, setPending] = useState<Pending | null>(null);
     const dirty =
         !task &&
         !!(
@@ -492,16 +500,13 @@ function ImageForm({
         };
     }, [dirty, hasDraft]);
     const submitting = useRef(false);
-    const review = useRef<HTMLDivElement>(null);
     const foreground = useWindowSurface()?.active ?? true;
     useLayoutEffect(() => {
         if (covered || !foreground) return;
-        if (pending) review.current?.focus();
-        else if (!pick && !task && !sending) promptField.current?.focus();
-    }, [covered, foreground, pick, pending, task, sending, promptField]);
+        if (!pick && !task && !sending) promptField.current?.focus();
+    }, [covered, foreground, pick, task, sending, promptField]);
     useEscapeLayer(foreground && !covered, () => {
-        if (pending) pending.decide(false);
-        else if (pick) setPick(false);
+        if (pick) setPick(false);
         else close();
     });
     const key = useRef({ fingerprint: "", key: "" });
@@ -695,6 +700,15 @@ function ImageForm({
                 configurationId: target.configurationId,
                 sourceId: editing ? (file ? "upload" : source) : null,
             };
+            const next = await refreshPolicy();
+            if (signal.aborted) return;
+            if (
+                next.state !== "ready" ||
+                next.policy.images !== "send" ||
+                (payload.sourceId?.startsWith("source:") &&
+                    next.policy.knowledge !== "send")
+            )
+                throw new Error("当前不能发送此图片请求。");
             if (editing && file) {
                 if (uploaded.current?.file !== file) {
                     const body = new FormData();
@@ -726,22 +740,11 @@ function ImageForm({
                     payload,
                 }),
                 signal,
-                presentAiConfirmation: setPending,
-                verifyAiPermission: async () => {
-                    const next = await refreshPolicy();
-                    return (
-                        next.state === "ready" &&
-                        next.policy.images === "send" &&
-                        (!payload.sourceId?.startsWith("source:") ||
-                            next.policy.knowledge === "send")
-                    );
-                },
             });
             if (!signal.aborted) setTask(result);
         } catch (e) {
             if (signal.aborted) setError("发送条件已变化，请重新核对。");
-            else if (!(e instanceof ApiError && e.code === 428 && !e.data))
-                setError(e instanceof Error ? e.message : "提交失败");
+            else setError(e instanceof Error ? e.message : "提交失败");
         } finally {
             submitting.current = false;
             setSending(false);
@@ -813,9 +816,7 @@ function ImageForm({
             ) : !task ? (
                 <fieldset
                     className="image-studio-panel"
-                    disabled={sending && !pending}
-                    onChangeCapture={() => pending?.decide(false)}
-                    onInputCapture={() => pending?.decide(false)}
+                    disabled={sending}
                 >
                     <label>
                         图片描述
@@ -832,7 +833,6 @@ function ImageForm({
                         <Checkbox
                             checked={editing}
                             onCheckedChange={(next) => {
-                                pending?.decide(false);
                                 setEditing(next);
                                 setModel("");
                                 setTargets(undefined);
@@ -844,10 +844,7 @@ function ImageForm({
                         <>
                             <div className="image-studio-tools">
                                 <Button
-                                    onClick={() => {
-                                        pending?.decide(false);
-                                        setPick(true);
-                                    }}
+                                    onClick={() => setPick(true)}
                                 >
                                     从图库选择
                                 </Button>
@@ -865,37 +862,48 @@ function ImageForm({
                                 </label>
                             </div>
                             {canUseSources && !!sources.length && (
-                                <label>
-                                    空间参考图
-                                    <select
-                                        value={
-                                            source?.startsWith("source:")
-                                                ? source
-                                                : ""
-                                        }
-                                        onChange={(e) => {
-                                            setFile(undefined);
-                                            setSource(e.target.value || null);
-                                        }}
-                                    >
-                                        <option value="">请选择参考图</option>
-                                        {sources.map((item) => (
-                                            <option
-                                                key={item.sourceId}
-                                                value={[
+                                <div className="flex flex-col gap-1">
+                                    <span className="text-sm font-medium">空间参考图</span>
+                                    <Select
+                                        items={[
+                                            { value: "__none__", label: "请选择参考图" },
+                                            ...sources.map((item) => ({
+                                                value: [
                                                     "source",
                                                     item.spaceId,
                                                     item.sourceId,
                                                     item.versionId,
                                                     item.revision,
-                                                ].join(":")}
-                                            >
-                                                {item.title} · 第 {item.version}{" "}
-                                                版
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
+                                                ].join(":"),
+                                                label: `${item.title} · 第 ${item.version} 版`,
+                                            })),
+                                        ]}
+                                        value={source?.startsWith("source:") ? source : "__none__"}
+                                        onValueChange={(value) => {
+                                            setFile(undefined);
+                                            setSource(value && value !== "__none__" ? value : null);
+                                        }}
+                                    >
+                                        <SelectTrigger aria-label="空间参考图"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">请选择参考图</SelectItem>
+                                            {sources.map((item) => {
+                                                const value = [
+                                                    "source",
+                                                    item.spaceId,
+                                                    item.sourceId,
+                                                    item.versionId,
+                                                    item.revision,
+                                                ].join(":");
+                                                return (
+                                                    <SelectItem key={item.sourceId} value={value}>
+                                                        {`${item.title} · 第 ${item.version} 版`}
+                                                    </SelectItem>
+                                                );
+                                            })}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
                             )}
                             {!!references.length && (
                                 <details>
@@ -907,7 +915,6 @@ function ImageForm({
                                                 variant="content"
                                                 onClick={() => {
                                                     setFile(undefined);
-                                                    pending?.decide(false);
                                                     setSource(r.id);
                                                 }}
                                             >
@@ -969,53 +976,58 @@ function ImageForm({
                         </p>
                     ) : targets ? (
                         <div className="image-studio-fields">
-                            <label>
-                                服务商与模型
-                                <select
-                                    value={target?.modelPk ?? ""}
-                                    onChange={(e) => setModel(e.target.value)}
+                            <div className="flex flex-col gap-1">
+                                <span className="text-sm font-medium">模型</span>
+                                <Select
+                                    items={targets.map((t) => ({
+                                        value: t.modelPk,
+                                        label: targetLabel(t),
+                                    }))}
+                                    value={target?.modelPk ?? null}
+                                    onValueChange={(value) => { if (value) setModel(value); }}
                                 >
-                                    <option value="" disabled>
-                                        请选择模型
-                                    </option>
-                                    {targets.map((t) => (
-                                        <option
-                                            value={t.modelPk}
-                                            key={t.modelPk}
-                                        >
-                                            {t.providerName} · {t.modelId}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-                            {target && (
-                                <label>
-                                    尺寸或比例
-                                    <select
-                                        value={actualSize}
-                                        onChange={(e) =>
-                                            setSize(e.target.value)
-                                        }
-                                    >
-                                        {target.sizes.map((s) => (
-                                            <option key={s}>{s}</option>
+                                    <SelectTrigger data-ask-field="image-model" aria-label="服务商与模型"><SelectValue placeholder="请选择模型" /></SelectTrigger>
+                                    <SelectContent>
+                                        {targets.map((t) => (
+                                            <SelectItem value={t.modelPk} key={t.modelPk}>
+                                                {targetLabel(t)}
+                                            </SelectItem>
                                         ))}
-                                    </select>
-                                </label>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            {target && (
+                                <div className="flex flex-col gap-1">
+                                    <span className="text-sm font-medium">尺寸比例</span>
+                                    <Select
+                                        items={target.sizes.map((s) => ({ value: s, label: s }))}
+                                        value={actualSize}
+                                        onValueChange={(value) => { if (value) setSize(value); }}
+                                    >
+                                        <SelectTrigger aria-label="尺寸或比例"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            {target.sizes.map((s) => (
+                                                <SelectItem key={s} value={s}>{s}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
                             )}
-                            <label>
-                                张数
-                                <select
-                                    value={count}
-                                    onChange={(e) =>
-                                        setCount(Number(e.target.value))
-                                    }
+                            <div className="flex flex-col gap-1">
+                                <span className="text-sm font-medium">张数</span>
+                                <Select
+                                    items={[1, 2, 3, 4].map((n) => ({ value: String(n), label: `${n} 张` }))}
+                                    value={String(count)}
+                                    onValueChange={(value) => { if (value) setCount(Number(value)); }}
                                 >
-                                    {[1, 2, 3, 4].map((n) => (
-                                        <option key={n}>{n}</option>
-                                    ))}
-                                </select>
-                            </label>
+                                    <SelectTrigger aria-label="张数"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        {[1, 2, 3, 4].map((n) => (
+                                            <SelectItem key={n} value={String(n)}>{`${n} 张`}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
                         </div>
                     ) : (
                         !error && <p>读取模型中…</p>
@@ -1033,10 +1045,7 @@ function ImageForm({
                         <Button
                             variant="link"
                             data-ask-action="manage-image-models"
-                            onClick={() => {
-                                pending?.decide(false);
-                                onManageModels();
-                            }}
+                            onClick={onManageModels}
                         >
                             管理图片模型
                         </Button>
@@ -1055,68 +1064,37 @@ function ImageForm({
                                 (target.preferred
                                     ? "按用途默认选择。"
                                     : "推荐唯一可用模型，仅本次使用。")}
-                            将向 {target.origin} 发送描述、参数
+                            目标：{targetLabel(target)}。发送描述、参数
                             {editing ? "和所选原图" : ""}
                             ，不发送对话历史。最多调用 {count} 次。
                         </p>
                     )}
-                    {!pending && (
-                        <Button
-                            variant="default"
-                            data-ask-action="image-submit"
-                            data-agent-confirm={
-                                editing && file
-                                    ? "将本地图片作为附件上传到对话"
-                                    : undefined
-                            }
-                            onClick={submit}
-                            disabled={
-                                blockedSource ||
-                                !!scopeChanged ||
-                                !target ||
-                                !prompt.trim() ||
-                                sending ||
-                                (editing &&
-                                    (!proof ||
-                                        loaded !== proof ||
-                                        (!file && !source))) ||
-                                (!!file &&
-                                    editing &&
-                                    file.size > 8 * 1024 * 1024)
-                            }
-                        >
-                            {sending
-                                ? "提交中…"
-                                : editing
-                                  ? "核对编辑"
-                                  : "核对生成"}
-                        </Button>
-                    )}
-                    {pending && (
-                        <div
-                            ref={review}
-                            tabIndex={-1}
-                            className="image-studio-review"
-                        >
-                            <AiCostSummary details={pending.details} />
-                            <div className="image-studio-tools">
-                                <Button
-                                    data-ask-action="decline-cost"
-                                    onClick={() => pending.decide(false)}
-                                >
-                                    取消
-                                </Button>
-                                <Button
-                                    variant="default"
-                                    data-ask-action="approve-cost"
-                                    data-agent-confirm="将上述内容发送给所列服务商，可能产生费用"
-                                    onClick={() => pending.decide(true)}
-                                >
-                                    确认{editing ? "编辑" : "生成"} {count} 张
-                                </Button>
-                            </div>
-                        </div>
-                    )}
+                    <Button
+                        variant="default"
+                        data-ask-action="image-submit"
+                        data-agent-confirm={
+                            editing && file
+                                ? "将本地图片作为附件上传到对话"
+                                : undefined
+                        }
+                        onClick={submit}
+                        disabled={
+                            blockedSource ||
+                            !!scopeChanged ||
+                            !target ||
+                            !prompt.trim() ||
+                            sending ||
+                            (editing &&
+                                (!proof ||
+                                    loaded !== proof ||
+                                    (!file && !source))) ||
+                            (!!file &&
+                                editing &&
+                                file.size > 8 * 1024 * 1024)
+                        }
+                    >
+                        {sending ? "提交中…" : `${editing ? "编辑" : "生成"} ${count} 张`}
+                    </Button>
                     {editing && file && file.size > 8 * 1024 * 1024 && (
                         <p role="alert">图片不能超过 8 MB</p>
                     )}
@@ -1178,7 +1156,7 @@ function ImageForm({
                                     retry().catch((e) => setError(e.message))
                                 }
                             >
-                                重新确认第 {position} 张
+                                重新编辑第 {position} 张
                             </Button>
                         ))}
                 </>

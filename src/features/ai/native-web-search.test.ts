@@ -388,7 +388,7 @@ test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back
         await service.updateModel(
             ADMIN_USER.id,
             model.id,
-            { nativeWebSearchMode: "openai_responses" },
+            { visibleToUsers: true, nativeWebSearchMode: "openai_responses" },
             true,
         );
 
@@ -512,9 +512,9 @@ test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back
         }
         expect((await service.chat.preview(user, resolved)).permitted).toContain("外部联网搜索 · serper");
         await service.providers.setPurposeDefault(user, "nativeWebSearch", null);
-        // The proxy only declared tools. A resolved ID is not consent to use it as the chat default.
-        await expect(service.chat.preview(user, { ...resolved, automaticModel: true }))
-            .rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining("未配置可用模型") });
+        // The known Gemini profile supplies chat even when the proxy only declares tools.
+        expect((await service.chat.preview(user, { ...resolved, automaticModel: true })).permitted)
+            .toContain("外部联网搜索 · serper");
         await service.providers.setPurposeDefault(user, "chat", model.id);
         expect((await service.chat.preview(user, { ...resolved, automaticModel: true })).permitted)
             .toContain("外部联网搜索 · serper");

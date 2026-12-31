@@ -5,6 +5,13 @@ import { api, json, ApiError } from "../../lib/api.ts";
 import { useAppState } from "../../app/state.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "../../components/ui/select.tsx";
+import {
     uploadDocumentAsset,
     deleteDocumentAsset,
 } from "../documents/document-attachments-api.ts";
@@ -200,27 +207,36 @@ export function ImageSave({
     }
     return (
         <fieldset disabled={saving} className="image-studio-panel">
-            <label>
-                另存方式
-                <select
+            <div className="flex flex-col gap-1">
+                <span className="text-sm font-medium">另存方式</span>
+                <Select
+                    items={Object.entries(choices)
+                        .filter(([key]) => key !== "source" || canSaveSource)
+                        .map(([key, label]) => ({ value: key, label }))}
                     value={kind}
-                    onChange={(e) => {
-                        if (kind !== e.target.value) setReload((value) => value + 1);
-                        setKind(e.target.value as keyof typeof choices);
+                    onValueChange={(value) => {
+                        if (!value || value === kind) return;
+                        setReload((current) => current + 1);
+                        setKind(value as keyof typeof choices);
                         setId("");
                         setOptions([]);
                         setError("");
                     }}
                 >
-                    {Object.entries(choices).map(([key, label]) =>
-                        key !== "source" || canSaveSource ? (
-                            <option key={key} value={key}>
-                                {label}
-                            </option>
-                        ) : null,
-                    )}
-                </select>
-            </label>
+                    <SelectTrigger aria-label="另存方式">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {Object.entries(choices).map(([key, label]) =>
+                            key !== "source" || canSaveSource ? (
+                                <SelectItem key={key} value={key}>
+                                    {label}
+                                </SelectItem>
+                            ) : null,
+                        )}
+                    </SelectContent>
+                </Select>
+            </div>
             <img
                 key={previewKey}
                 className="image-studio-proof"
@@ -239,19 +255,36 @@ export function ImageSave({
                 }}>重新加载</Button>
             </p>}
             {kind !== "wallpaper" && (
-                <label>
-                    保存到
-                    <select value={id} onChange={(e) => setId(e.target.value)}>
-                        <option value="">
-                            {options.length ? "请选择" : "暂无可选目标"}
-                        </option>
-                        {options.map((t) => (
-                            <option value={t.id} key={t.id}>
-                                {t.name}
-                            </option>
-                        ))}
-                    </select>
-                </label>
+                <div className="flex flex-col gap-1">
+                    <span className="text-sm font-medium">保存到</span>
+                    <Select
+                        items={[
+                            {
+                                value: "__none__",
+                                label: options.length ? "请选择" : "暂无可选目标",
+                            },
+                            ...options.map((t) => ({ value: t.id, label: t.name })),
+                        ]}
+                        value={id || "__none__"}
+                        onValueChange={(value) =>
+                            setId(value === "__none__" ? "" : (value ?? ""))
+                        }
+                    >
+                        <SelectTrigger aria-label="保存到">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="__none__">
+                                {options.length ? "请选择" : "暂无可选目标"}
+                            </SelectItem>
+                            {options.map((t) => (
+                                <SelectItem value={t.id} key={t.id}>
+                                    {t.name}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
             )}
             {kind === "source" && (
                 <label>

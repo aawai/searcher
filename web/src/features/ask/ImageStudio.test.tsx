@@ -1,12 +1,20 @@
 import type { AskSession } from "./useAskSession.ts";
 import { expect, test, vi } from "vitest";
-import { withMounted } from "../../testing/react.ts";
+import { withMounted, type MountedDomContext } from "../../testing/react.ts";
 import {
     requestPath,
     withMockFetch,
     okEnvelopeResponse,
     flushMicrotasks,
 } from "../../testing/helpers.ts";
+
+async function choose(ctx: MountedDomContext, name: string, label: string) {
+    await ctx.actFlush(() => ctx.mustQuery(`[aria-label="${name}"]`).click());
+    const option = [...ctx.document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((el) => el.textContent?.includes(label));
+    expect(option).toBeDefined();
+    await ctx.actFlush(() => option!.click());
+}
 
 test("closing an inline image command returns to the composer even while its tools trigger is mounted", () =>
     withMockFetch(
@@ -75,6 +83,18 @@ test("image suggestion is review-only until explicit submission, and edits repla
                 {
                     edit: false,
                     preferred: true,
+                    scope: "system",
+                    modelPk: "shared-draw",
+                    providerName: "Art",
+                    origin: "https://draw.example",
+                    modelId: "draw-1",
+                    configurationId: "auth-shared",
+                    sizes: ["1024x1024"],
+                },
+                {
+                    edit: false,
+                    preferred: false,
+                    scope: "user",
                     modelPk: "draw",
                     providerName: "Art",
                     origin: "https://draw.example",
@@ -126,6 +146,12 @@ test("image suggestion is review-only until explicit submission, and edits repla
                         .some((item) => item.label === "查看并修改"),
                 ).toBe(true);
                 await click("查看并修改");
+                const model = ctx.document.querySelector<HTMLElement>('[data-ask-field="image-model"]')!;
+                const label = "Art · draw-1（https://draw.example）";
+                expect(model.textContent).toContain(`共享 · ${label}`);
+                expect(ctx.document.body.textContent).toContain(`目标：共享 · ${label}`);
+                await choose(ctx, "服务商与模型", `个人 · ${label}`);
+                expect(ctx.document.body.textContent).toContain(`目标：个人 · ${label}`);
                 expect(bodies).toEqual([]);
                 const prompt = ctx.document.querySelector("textarea")!;
                 expect(prompt.value).toBe("idea");
@@ -137,7 +163,7 @@ test("image suggestion is review-only until explicit submission, and edits repla
                     prompt.dispatchEvent(new Event("input", { bubbles: true }));
                 });
                 expect(bodies).toEqual([]);
-                await click("核对生成");
+                await click("生成 1 张");
                 expect(bodies).toHaveLength(1);
                 expect(JSON.parse(bodies[0])).toMatchObject({
                     kind: "image-generation",
@@ -302,6 +328,7 @@ test("仅支持编辑的图片工作台直接要求参考图，更新用途后�
 });
 
 const imageTarget = {
+    scope: "user",
     modelPk: "drawing",
     providerName: "Art",
     origin: "https://art.example",
@@ -314,7 +341,7 @@ const imageTarget = {
 
 for (const source of ["upload", "proposal"] as const) {
     test(
-        "image review is scoped to its draft and proposal: " + source,
+        "a failed image submission keeps its draft and proposal scoped: " + source,
         async () => {
             const { bindApiAccount } = await import("../../lib/api.ts");
             const { makeAiMessage, setInputValue } =
@@ -340,28 +367,9 @@ for (const source of ["upload", "proposal"] as const) {
                     }
                     expect(path).toBe("/api/ai/tasks");
                     requests.push(init);
-                    const { requestKey } = JSON.parse(String(init.body));
                     return Response.json(
-                        {
-                            status: false,
-                            data: {
-                                kind: "ai-cost-confirmation",
-                                token: "challenge",
-                                requestKey,
-                                recipients: [
-                                    {
-                                        provider: "Art",
-                                        model: "brush",
-                                        price: "每张 3 元",
-                                    },
-                                ],
-                                scope: "仅提示词和参数",
-                                maximumCalls: 1,
-                                images: 1,
-                                eachTime: true,
-                            },
-                        },
-                        { status: 428 },
+                        { status: false, message: "提交失败" },
+                        { status: 503 },
                     );
                 },
                 () =>
@@ -467,17 +475,13 @@ for (const source of ["upload", "proposal"] as const) {
                                     )
                                     .click(),
                             );
-                            const approve = ctx.mustQuery(
-                                '[data-ask-action="approve-cost"]',
-                            );
+                            const editor = ctx.mustQuery("textarea");
                             await render("a");
                             expect(
                                 ctx.mustQuery<HTMLTextAreaElement>("textarea")
                                     .value,
                             ).toBe("changed");
-                            expect(
-                                ctx.query('[data-ask-action="approve-cost"]'),
-                            ).toBe(approve);
+                            expect(ctx.mustQuery("textarea")).toBe(editor);
                             if (upload) {
                                 const first = JSON.parse(
                                     String(requests[0].body),
@@ -486,11 +490,7 @@ for (const source of ["upload", "proposal"] as const) {
                                     "attachment:saved1",
                                 );
                                 await render("a", false, false);
-                                expect(
-                                    ctx.query(
-                                        '[data-ask-action="approve-cost"]',
-                                    ),
-                                ).toBeNull();
+                                expect(requests[0].signal?.aborted).toBe(true);
                                 expect(
                                     ctx.mustQuery<HTMLTextAreaElement>(
                                         "textarea",
@@ -519,11 +519,6 @@ for (const source of ["upload", "proposal"] as const) {
                                 expect(second.requestKey).not.toBe(
                                     first.requestKey,
                                 );
-                                expect(
-                                    ctx.query(
-                                        '[data-ask-action="approve-cost"]',
-                                    ),
-                                ).not.toBeNull();
                                 await render("b");
                                 expect(requests[1].signal?.aborted).toBe(true);
                             } else {
@@ -536,20 +531,12 @@ for (const source of ["upload", "proposal"] as const) {
                                     await ctx.actFlush(() =>
                                         dismiss[other].click(),
                                     );
-                                    expect(
-                                        ctx.query(
-                                            '[data-ask-action="approve-cost"]',
-                                        ),
-                                    ).toBe(approve);
+                                    expect(ctx.mustQuery("textarea")).toBe(editor);
                                 }
                                 await ctx.actFlush(() => dismiss[0].click());
                             }
                             expect(ctx.query("textarea")).toBeNull();
-                            expect(
-                                ctx.query('[data-ask-action="approve-cost"]'),
-                            ).toBeNull();
                             expect(requests[0].signal?.aborted).toBe(true);
-                            await ctx.actFlush(() => approve.click());
                             expect(requests).toHaveLength(upload ? 2 : 1);
                             if (upload) {
                                 await render("b", true);
@@ -573,7 +560,7 @@ for (const source of ["upload", "proposal"] as const) {
     );
 }
 
-test("inline image consent is exclusive, cancelled on changes and submitted once under the reviewed key", async () => {
+test("inline image submission sends the selected count once even on a double click", async () => {
     const { bindApiAccount } = await import("../../lib/api.ts");
     bindApiAccount("owner");
     const requests: RequestInit[] = [];
@@ -581,52 +568,23 @@ test("inline image consent is exclusive, cancelled on changes and submitted once
         async (input, init) => {
             if (requestPath(input).includes("/targets"))
                 return okEnvelopeResponse([imageTarget]);
-            if (requestPath(input).includes("/images?"))
-                return okEnvelopeResponse({ items: [], total: 0, bytes: 0 });
             expect(requestPath(input)).toBe("/api/ai/tasks");
             requests.push(init!);
-            const { requestKey, payload } = JSON.parse(String(init!.body));
-            if (new Headers(init!.headers).has("X-AI-Confirmation"))
-                return okEnvelopeResponse({
-                    taskId: "task",
-                    status: "succeeded",
-                    attempts: [],
-                    progress: { saved: 2 },
-                });
-            return Response.json(
-                {
-                    status: false,
-                    data: {
-                        kind: "ai-cost-confirmation",
-                        token: "secret-" + requests.length,
-                        requestKey,
-                        recipients: [
-                            {
-                                provider: "Art",
-                                model: "brush",
-                                price: "每张 3 元",
-                            },
-                        ],
-                        scope: "仅提示词和参数",
-                        maximumCalls: payload.count,
-                        images: payload.count,
-                        eachTime: true,
-                    },
-                },
-                { status: 428 },
-            );
+            return okEnvelopeResponse({
+                taskId: "task",
+                status: "succeeded",
+                attempts: [],
+                progress: { saved: 2 },
+            });
         },
         () =>
             withMounted(async (ctx) => {
                 const { ImageStudio } = await import("./ImageStudio.tsx");
-                const { AiCostDialog } =
-                    await import("../../app/AiCostDialog.tsx");
                 const { EscapeLayerProvider } =
                     await import("../../components/ui/escape-layer-stack.tsx");
                 const renderCard = (prompt: string) =>
                     ctx.render(
                         <EscapeLayerProvider>
-                            <AiCostDialog />
                             <form>
                                 <ImageStudio
                                     inline
@@ -653,75 +611,19 @@ test("inline image consent is exclusive, cancelled on changes and submitted once
                     "推荐唯一可用模型",
                 );
                 const submit = '[data-ask-action="image-submit"]';
-                const approve = '[data-ask-action="approve-cost"]';
-                await ctx.actFlush(() => ctx.mustQuery(submit).click());
-                expect(ctx.query('[role="alertdialog"]')).toBeNull();
-                expect(ctx.document.querySelectorAll(approve)).toHaveLength(1);
-                expect(
-                    ctx.mustQuery(".image-studio-review").textContent,
-                ).toContain("每张 3 元");
-                expect(
-                    ctx.mustQuery(approve).hasAttribute("data-agent-confirm"),
-                ).toBe(true);
-                await ctx.actFlush(() => {
-                    ctx.keyDown(ctx.mustQuery(approve), "Escape");
-                });
-                expect(ctx.query(approve)).toBeNull();
-                expect(requests).toHaveLength(1);
-                await ctx.actFlush(() => ctx.mustQuery(submit).click());
-                await ctx.actFlush(() => {
-                    window.dispatchEvent(
-                        new CustomEvent("searcher:image-part", {
-                            detail: "gallery",
-                        }),
-                    );
-                });
-                expect(ctx.query(approve)).toBeNull();
-                await ctx.actFlush(() =>
-                    [
-                        ...ctx.document.querySelectorAll<HTMLButtonElement>(
-                            ".image-studio:not(.image-studio-card) button",
-                        ),
-                    ]
-                        .find((el) => el.textContent === "关闭")!
-                        .click(),
-                );
-                expect(
-                    ctx.document.activeElement === ctx.mustQuery("textarea"),
-                ).toBe(true);
-                await ctx.actFlush(() => ctx.mustQuery(submit).click());
-                const oldButton = ctx.mustQuery(approve);
-                await ctx.actFlush(() => {
-                    const count = [
-                        ...ctx.document.querySelectorAll("select"),
-                    ].find((el) =>
-                        el.closest("label")?.textContent?.includes("张数"),
-                    )!;
-                    count.value = "2";
-                    count.dispatchEvent(new Event("change", { bubbles: true }));
-                    oldButton.click();
-                });
-                expect(requests).toHaveLength(3);
-                expect(ctx.query(approve)).toBeNull();
-                await renderCard("changed parent draft");
-                expect(
-                    ctx.mustQuery<HTMLTextAreaElement>("textarea").value,
-                ).toBe("evening");
-                await ctx.actFlush(() => ctx.mustQuery(submit).click());
-                expect(ctx.mustQuery(approve).textContent).toContain(
-                    "确认生成 2 张",
-                );
+                await choose(ctx, "张数", "2 张");
+                expect(ctx.mustQuery(submit).textContent).toContain("生成 2 张");
                 await ctx.actFlush(async () => {
-                    const button = ctx.mustQuery(approve);
+                    const button = ctx.mustQuery(submit);
                     button.click();
                     button.click();
                     await flushMicrotasks(16);
                 });
-                expect(requests).toHaveLength(5);
-                expect(requests[3].body).toBe(requests[4].body);
-                expect(
-                    new Headers(requests[4].headers).get("X-AI-Confirmation"),
-                ).toBe("secret-4");
+                expect(requests).toHaveLength(1);
+                expect(JSON.parse(String(requests[0].body))).toMatchObject({
+                    requestKey: expect.any(String),
+                    payload: { count: 2, prompt: "evening", modelPk: "drawing" },
+                });
                 expect(ctx.document.body.textContent).toContain("生成完成");
                 await ctx.actFlush(() => {
                     window.dispatchEvent(
@@ -830,13 +732,7 @@ test("editing the second result uses its exact original, never a stale default o
                 expect(ctx.mustQuery<HTMLButtonElement>(submit).disabled).toBe(
                     true,
                 );
-                await ctx.actFlush(() => {
-                    const model = ctx.mustQuery<HTMLSelectElement>(
-                        ".image-studio-fields select",
-                    );
-                    model.value = "drawing";
-                    model.dispatchEvent(new Event("change", { bubbles: true }));
-                });
+                await choose(ctx, "服务商与模型", "brush");
                 await ctx.actFlush(() => ctx.mustQuery(submit).click());
                 expect(requests).toHaveLength(1);
                 expect(JSON.parse(requests[0])).toMatchObject({
@@ -1075,9 +971,8 @@ test("declining an open proposal closes its editor; empty and multiple targets r
                 expect(
                     ctx.mustQuery<HTMLTextAreaElement>("textarea").value,
                 ).toBe("sun");
-                expect(ctx.mustQuery<HTMLSelectElement>("select").value).toBe(
-                    "",
-                );
+                expect(ctx.mustQuery('[data-ask-field="image-model"]').textContent)
+                    .toContain("请选择模型");
                 expect(
                     ctx.mustQuery<HTMLButtonElement>(
                         '[data-ask-action="image-submit"]',
@@ -1157,14 +1052,8 @@ test("临时模式沿用图片草稿，取消恢复保留本地参考图，真�
                         input.dispatchEvent(
                             new Event("change", { bubbles: true }),
                         );
-                        const count = ctx.mustQuery<HTMLSelectElement>(
-                            ".image-studio-fields label:last-child select",
-                        );
-                        count.value = "3";
-                        count.dispatchEvent(
-                            new Event("change", { bubbles: true }),
-                        );
                     });
+                    await choose(ctx, "张数", "3 张");
                     await ctx.render(<Editor temporary />);
                     const recover = () =>
                         ctx.actFlush(() => {
@@ -1190,11 +1079,7 @@ test("临时模式沿用图片草稿，取消恢复保留本地参考图，真�
                             .mustQuery(".image-studio-proof")
                             .getAttribute("src"),
                     ).toBe("blob:local");
-                    expect(
-                        ctx.mustQuery<HTMLSelectElement>(
-                            ".image-studio-fields label:last-child select",
-                        ).value,
-                    ).toBe("3");
+                    expect(ctx.mustQuery('[aria-label="张数"]').textContent).toContain("3 张");
                     expect(
                         ctx.mustQuery<HTMLTextAreaElement>("textarea").value,
                     ).toBe("");

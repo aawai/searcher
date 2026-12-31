@@ -43,8 +43,7 @@ export function chatPurposes({
     if (tools?.documents || tools?.apps || tools?.images)
         requested.push("tools");
     if (tools?.webSearch) requested.push("nativeWebSearch");
-    if (reasoningEffort && reasoningEffort !== "none")
-        requested.push("reasoning");
+    if (reasoningEffort) requested.push("reasoning");
     return requested;
 }
 
@@ -65,20 +64,21 @@ export function preferredChatModel(
 
 type ChatCandidate = Pick<AiModelDto, "id" | "fields" | "deprecated"> & { isDefault?: boolean };
 
+function automaticChatCandidate({ isDefault, deprecated, fields }: ChatCandidate) {
+    if (isDefault) return true;
+    if (deprecated) return false;
+    const chat = fields?.chat;
+    // Older configurations predate per-field provenance.
+    return !chat || (chat.value === true && ["provider", "preset", "home", "manual"].includes(chat.source));
+}
+
 /** Only called on usable chat models. Unclassified models remain manually selectable. */
 export function pickDefaultAiModel<T extends ChatCandidate>(
     models: readonly T[],
     withdrawnDefault = false,
 ): T | null {
     if (withdrawnDefault) return null;
-    const starred = models.find((model) => model.isDefault);
-    if (starred) return starred;
-    return models.find(({ deprecated, fields }) => {
-        if (deprecated) return false;
-        const chat = fields?.chat;
-        // Older configurations predate per-field provenance.
-        return !chat || (chat.value === true && ["provider", "preset", "home", "manual"].includes(chat.source));
-    }) ?? null;
+    return models.find((model) => model.isDefault) ?? models.find(automaticChatCandidate) ?? null;
 }
 
 export function effectiveCapability(
@@ -112,4 +112,99 @@ export function effectiveCapability(
         case "imageEditing":
             return !!model.supportsImageEditing;
     }
+}
+
+export interface ModelMatchResult<T extends AiModelDto = AiModelDto> {
+    compatible: boolean;
+    missing: ModelPurpose[];
+    sameProviderCandidate: T | null;
+    anyCandidate: T | null;
+}
+
+/**
+ * Pure capability matching helper shared by frontend and backend.
+ * Evaluates all required purposes against the active model; when incompatible,
+ * prefers a compatible default/stable model inside the SAME provider before
+ * suggesting a cross-provider candidate (never silently crossing billing scopes).
+ */
+export function matchModelsForRequirements<T extends AiModelDto>(params: {
+    models: readonly T[];
+    currentModel: T | null;
+    required: readonly ModelPurpose[];
+    externalWebSearch?: boolean;
+    reasoningEffort?: string;
+    hasTools?: boolean;
+    /** Suggestions require an explicit user action before changing recipients. */
+    manualSuggestion?: boolean;
+}): ModelMatchResult<T> {
+    const {
+        models,
+        currentModel,
+        required,
+        externalWebSearch = false,
+        reasoningEffort,
+        hasTools = required.includes("tools"),
+    } = params;
+    const satisfies = (model: T, purpose: ModelPurpose) => {
+        if (purpose === "reasoning") {
+            if (!effectiveCapability(model, "reasoning")) return false;
+            if (
+                reasoningEffort &&
+                !model.reasoningEfforts.includes(
+                    reasoningEffort as (typeof model.reasoningEfforts)[number],
+                )
+            ) {
+                return false;
+            }
+            return true;
+        }
+        // Gemini native search and custom function tools require separate channels.
+        if (purpose === "nativeWebSearch") {
+            if (externalWebSearch && effectiveCapability(model, "tools")) {
+                return true;
+            }
+            if (!effectiveCapability(model, "nativeWebSearch")) return false;
+            if (hasTools && model.nativeWebSearchMode === "gemini_native") return false;
+            return true;
+        }
+        return effectiveCapability(model, purpose);
+    };
+    const allPurposes: readonly ModelPurpose[] = required.includes("chat")
+        ? required
+        : ["chat", ...required];
+    const missing = currentModel
+        ? allPurposes.filter((purpose) => !satisfies(currentModel, purpose))
+        : [...allPurposes];
+    if (currentModel && missing.length === 0) {
+        return {
+            compatible: true,
+            missing: [],
+            sameProviderCandidate: null,
+            anyCandidate: null,
+        };
+    }
+    const eligible = models.filter(
+        (m) =>
+            m.enabled &&
+            m.visibleToUsers &&
+            m.providerEnabled !== false &&
+            (params.manualSuggestion ? !m.deprecated : automaticChatCandidate(m)) &&
+            allPurposes.every((purpose) => satisfies(m, purpose)),
+    );
+    const pickBest = (list: readonly T[]): T | null =>
+        [...list].sort((a, b) => {
+            const defDiff = Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault));
+            if (defDiff !== 0) return defDiff;
+            return a.modelId.localeCompare(b.modelId);
+        })[0] ?? null;
+    const sameProviderCandidate = currentModel
+        ? pickBest(eligible.filter((m) => m.providerId === currentModel.providerId))
+        : null;
+    const anyCandidate = sameProviderCandidate ?? pickBest(eligible);
+    return {
+        compatible: false,
+        missing,
+        sameProviderCandidate,
+        anyCandidate,
+    };
 }

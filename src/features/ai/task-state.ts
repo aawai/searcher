@@ -102,7 +102,7 @@ export function snapshot(
     }
     const attempts = db
         .prepare(
-            `select id as attemptId,model_id as modelId,provider_id as providerId,status,upper_micros as upperMicros,cost_micros as costMicros,estimated_picos as estimatedPicos,estimate_partial as estimatePartial,
+            `select id as attemptId,model_id as modelId,provider_id as providerId,billing_scope as billingScope,status,upper_micros as upperMicros,cost_micros as costMicros,estimated_picos as estimatedPicos,estimate_partial as estimatePartial,
                     json_extract(price_snapshot_json,'$.currency') as estimateCurrency,
                     receipt_conflict as receiptConflict,currency,price_version as priceVersion,duration_ms as durationMs,input_tokens as inputTokens,output_tokens as outputTokens,images,reported_images as reportedImages,requested_images as requestedImages,upstream_id as upstreamId,over_limit as overLimit from ai_task_attempts where task_id=? order by ordinal`,
         )

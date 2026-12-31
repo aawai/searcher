@@ -1,5 +1,5 @@
 import { guardTaskStage, requireStage } from "./rollout.ts";
-import { checkCostConditions, CostConsents } from "./cost-consent.ts";
+import { checkConnectionConditions } from "./cost-consent.ts";
 import type { TaskBudget } from "@shared/ai/tasks.ts";
 import type { TaskTarget } from "./task-executor.ts";
 import type { Routes } from "@internal/hono/routes.ts";
@@ -11,7 +11,7 @@ import { publishAiChange } from "./ai-events.ts";
 import { aiResponse } from "./ai-response.ts";
 import { digest, retentionMs, taskRow } from "./task-state.ts";
 import { AiServiceError } from "./errors.ts";
-import { channel, researchExecutor, researchRecipients } from "./research-executor.ts";
+import { channel, researchExecutor } from "./research-executor.ts";
 import {
     readRecord,
     scopeFields,
@@ -34,7 +34,6 @@ export function controlResearch(
     paused: boolean,
     scope?: ResearchScope,
     now = Date.now(),
-    approval?: { requestKey?: string; consents: CostConsents; publication: number },
 ) {
     const { state, revision: current } = readRecord(db, userId, taskId, now);
     scopeOf(db, userId, state.request);
@@ -58,19 +57,13 @@ export function controlResearch(
             `SELECT count(*) AS calls, count(*) FILTER (WHERE provider_id=? AND model_id=?) AS syntheses
              FROM ai_task_attempts WHERE task_id=? AND user_id=? AND dispatched_at IS NOT NULL`,
         ).get(target.providerId, target.modelId, taskId, userId)!;
-        // Removing sources is ordinarily free. Once synthesis has gone out, even
-        // a narrower scope can cause a second call and needs a new decision.
+        // Validate authorization, connection fingerprint and remaining task call bound without cost popups.
         if (next.plan !== previous.plan || (sent.syntheses && digest(previous) !== digest(next))) {
-            if (!approval?.requestKey) throw new AiServiceError("请重新确认研究计划和可能产生的费用", 409);
             guardTaskStage(db, userId, "research", next, target);
-            checkCostConditions(db, target, "research", now);
+            checkConnectionConditions(db, target, "research");
             const budget: TaskBudget = JSON.parse(task.budget_json);
-            budget.maxCalls -= Number(sent.calls);
-            if (budget.maxCalls <= 0) throw new AiServiceError("调用预算耗尽，无法修改研究计划", 409);
-            const change = { kind: "research", requestKey: approval.requestKey, payload: next };
-            const accepted = approval.consents.admit(db, userId, change, digest([taskId, current, paused, change]),
-                { ...target, recipients: researchRecipients(next) }, budget, now, approval.publication);
-            if (!accepted) throw new AiServiceError("研究修改未确认", 409);
+            if (budget.maxCalls - Number(sent.calls) <= 0)
+                throw new AiServiceError("任务调用已达上限，无法继续修改研究计划", 409);
         }
     }
     state.paused = paused;
@@ -86,7 +79,6 @@ export function registerResearchRoutes(
     const now = deps.now ?? Date.now;
     service.tasks.register("research", researchExecutor(store, service, now));
     const base = "/api/ai/research";
-    const consents = new CostConsents();
     const taskId = param(id);
     routes.get(`${base}/channel`, (c) =>
         aiResponse(c, async () => ({
@@ -164,7 +156,6 @@ export function registerResearchRoutes(
                         d.paused,
                         d.scope,
                         now(),
-                        { requestKey: d.requestKey, consents, publication: store.publication },
                     );
                 }),
             ),

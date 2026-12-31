@@ -41,7 +41,7 @@ test("会话通过认证后、解析参数前退出，不允许旧请求入队",
         const pending = app.request("/api/ai/tasks", {
             method: "POST",
             headers: { "Content-Type": "application/json", Cookie: SESSION_COOKIE_NAME + "=" + token },
-            body: JSON.stringify({ kind: "race", requestKey: "logout", payload: {}, confirmUnknownCost: true }),
+            body: JSON.stringify({ kind: "race", requestKey: "logout", payload: {} }),
         });
         await authenticated.promise;
         await auth.revokeSession(token);
@@ -127,15 +127,12 @@ test("观察关闭不取消任务，重连只返回权威快照，管理员不�
                 await next();
             },
         ]);
-        const submit = (token?: string) => app.request("/api/ai/tasks", {
+        const submit = () => app.request("/api/ai/tasks", {
             method: "POST",
-            headers: { "Content-Type": "application/json", ...(token && { "X-AI-Confirmation": token }) },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ kind: "observe", payload: {}, requestKey: "reconnect" }),
         });
-        const challenge = await submit();
-        expect(challenge.status).toBe(428);
-        expect(sent).toBe(0);
-        const response = await submit((await challenge.json()).data.token);
+        const response = await submit();
         expect(response.status).toBe(200);
         const { data } = (await response.json()) as { data: TaskSnapshot };
         await started.promise;

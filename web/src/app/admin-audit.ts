@@ -46,6 +46,7 @@ const AUDIT_ACTION_META: Record<AuditAction, AuditActionMeta> = {
     "ai.provider.delete": { label: "删除 AI 服务商", danger: true },
     "ai.provider.refresh": { label: "刷新模型列表" },
     "ai.model.update": { label: "修改模型" },
+    "ai.quota.update": { label: "调整共享额度" },
     "ai.web_search.update": { label: "修改联网搜索" },
     "ai.web_search.delete": { label: "清除联网搜索", danger: true },
 };

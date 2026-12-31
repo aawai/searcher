@@ -6,6 +6,7 @@ import {
 } from "../../internal/storage/binary-asset-store.ts";
 import {
     prepareChat,
+    sharedTokenReservation,
     roundTokens,
     backgroundMessage,
     reauthorizeChat,
@@ -56,6 +57,9 @@ import {
     type CollectedToolEvidence,
     RawToolMarkupStreamGuard,
 } from "./tool-synthesis.ts";
+import { ToolLoopGuard } from "./tool-loop-guard.ts";
+import { defaultParamCompatCache, detectRejectedOptionalParam } from "./param-compat-cache.ts";
+import { digest } from "./task-state.ts";
 import { AiServiceError } from "./errors.ts";
 
 interface ChatStreamOptions {
@@ -240,7 +244,7 @@ export class AiChatStreamOrchestrator {
                     plan.guardProgress(db),
                 );
                 if (plan.resultRejected && !options?.task)
-                    throw new AiServiceError("模型选择已变化，请重新确认接收方。", 409);
+                    throw new AiServiceError("模型选择已变化，请重新选择模型。", 409);
             }
             yield event;
         }
@@ -312,6 +316,10 @@ export class AiChatStreamOrchestrator {
             };
             await this.#loadHistoryImages(userId, plan);
             const llmMessages = plan.messages.slice();
+            // Each completed batch takes one attempt before the first chat round.
+            let remainingCalls = task
+                ? task.budget.maxCalls - plan.evidence.batches.length
+                : Infinity;
             let remainingExternal = plan.externalCalls;
             const searchChannel = plan.search.channel;
             const effectiveToolDefs = plan.toolDefinitions;
@@ -320,6 +328,7 @@ export class AiChatStreamOrchestrator {
             let ledgerFailure: unknown;
             const meteredFetch = (
                 recipient: typeof publicWebRecipient,
+                purpose: "web-search" | "webpage-fetch",
                 onAccepted?: (attempt: string) => void,
             ): typeof fetch => {
                 if (!task)
@@ -331,11 +340,36 @@ export class AiChatStreamOrchestrator {
                     };
                 return async (input, init) => {
                     init?.signal?.throwIfAborted();
-                    if (plan.evidence.batches.length && remainingExternal-- <= 0)
-                        throw new AiServiceError("本次联网调用已达确认上限。", 409);
+                    if (remainingCalls <= 1 || remainingExternal <= 0)
+                        throw new AiServiceError("本次联网调用已达上限。", 409);
                     try {
-                        const attempt = await task.reserve(recipient);
+                        if (purpose === "web-search") loopGuard.recordSearchCall();
+                        else loopGuard.recordWebpageCall();
+                        let attempt: string;
+                        try {
+                            attempt = await task.reserve({
+                                ...recipient,
+                                purpose,
+                                billingScope: "shared",
+                            });
+                        } catch (error) {
+                            // V13: When a personal-key turn invokes shared external search/fetch and
+                            // shared quota is exhausted (409/429) or disabled (403), degrade gracefully
+                            // as a recoverable tool error so pure personal chat still completes.
+                            const isRecoverableSharedQuotaError =
+                                provider.scope === "user" &&
+                                error instanceof AiServiceError &&
+                                (error.statusCode === 409 ||
+                                    error.statusCode === 429 ||
+                                    error.statusCode === 403);
+                            if (!isRecoverableSharedQuotaError) {
+                                ledgerFailure = error;
+                            }
+                            throw error;
+                        }
                         init?.signal?.throwIfAborted();
+                        remainingExternal--;
+                        remainingCalls--;
                         await task.dispatch(attempt);
                         const response = await this.#fetchFn(input, init);
                         await requireFinalResponse(response, task, attempt);
@@ -343,13 +377,24 @@ export class AiChatStreamOrchestrator {
                         else await task.settle(attempt, {});
                         return response;
                     } catch (error) {
-                        ledgerFailure = error;
+                        if (
+                            !(
+                                provider.scope === "user" &&
+                                error instanceof AiServiceError &&
+                                (error.statusCode === 409 ||
+                                    error.statusCode === 429 ||
+                                    error.statusCode === 403)
+                            )
+                        ) {
+                            ledgerFailure = error;
+                        }
                         throw error;
                     }
                 };
             };
+            const loopGuard = new ToolLoopGuard();
             const recipient = chatSearchRecipient(plan.search);
-            const webpageFetch = recipient && meteredFetch(publicWebRecipient);
+            const webpageFetch = recipient && meteredFetch(publicWebRecipient, "webpage-fetch");
             const externalSearchExecutor = recipient
                 ? async (query: string, toolSignal?: AbortSignal) => {
                       let pending: string | undefined;
@@ -358,7 +403,7 @@ export class AiChatStreamOrchestrator {
                               query,
                               toolSignal,
                               plan.search.configuration,
-                              meteredFetch(recipient, (id) => {
+                              meteredFetch(recipient, "web-search", (id) => {
                                   pending = id;
                               }),
                           );
@@ -436,8 +481,9 @@ export class AiChatStreamOrchestrator {
                     // Up to MAX_TOOL_ROUNDS with tools, plus an optional forced final round without tools
                     // if tool calls occurred (or raw tool markup leaked) without producing a post-tool textual answer.
                     for (let round = 1; round <= MAX_TOOL_ROUNDS + 1; round++) {
-                        const isFinalForcedRound = round > MAX_TOOL_ROUNDS;
-                        if (isFinalForcedRound && !needsFinalSynthesis) {
+                        const isFinalForcedRound = round > MAX_TOOL_ROUNDS ||
+                            (remainingCalls === 1 && needsFinalSynthesis);
+                        if (remainingCalls <= 0 || (isFinalForcedRound && !needsFinalSynthesis)) {
                             break;
                         }
                         const roundMessages = isFinalForcedRound
@@ -451,7 +497,7 @@ export class AiChatStreamOrchestrator {
                             messages: roundMessages,
                             ...generationParams,
                             tools:
-                                !isFinalForcedRound &&
+                                !isFinalForcedRound && remainingCalls > 1 &&
                                 effectiveToolDefs.length > 0
                                     ? effectiveToolDefs
                                     : undefined,
@@ -476,30 +522,18 @@ export class AiChatStreamOrchestrator {
                                 userId,
                                 plan.space.memories,
                             );
-                        if (!task) {
-                            await this.reauthorize(userId, plan);
-                            await this.#store.nativeTransaction((db) =>
-                                plan.guard(db, false),
-                            );
-                        }
-                        const attempt = await task?.reserve();
-                        if (attempt && task) await task.dispatch(attempt);
                         plan.manifest.estimatedTokens += roundInput;
-                        const stream = streamProviderChat(
-                            provider,
-                            apiKey,
-                            requestPayload,
-                            this.#fetchFn,
-                            signal,
-                            !isFinalForcedRound && (searchChannel === "gemini_native" || searchChannel === "openai_responses")
-                                ? searchChannel : undefined,
-                        );
 
                         let roundHadToolCalls = false;
+                        let roundHadNewEvidence = false;
                         let roundContent = "";
                         const hadPriorRoundContent =
                             fullContent.trim().length > 0;
                         let roundSeparatorEmitted = false;
+                        let emittedAnyOutput = false;
+                        let retriedOptionalParam = false;
+                        let activePayload = { ...requestPayload };
+                        const credentialHash = digest(provider.encryptedApiKey);
                         const markupGuard = new RawToolMarkupStreamGuard();
                         const appendSafeText = function* (
                             safe: string,
@@ -547,31 +581,101 @@ export class AiChatStreamOrchestrator {
                         ): Generator<ChatStreamEvent, void, unknown> {
                             yield* appendSafeText(markupGuard.push(rawToken));
                         };
-                        for await (const chunk of stream) {
-                            if (task && attempt && chunk.type === "error" && chunk.upstreamId)
-                                await task.accepted(attempt, chunk.upstreamId);
-                            if (
-                                chunk.type === "done" ||
-                                chunk.type === "tool_calls" ||
-                                chunk.terminalFailure ||
-                                isProviderRejection(chunk)
-                            ) {
-                                recordUsage(chunk);
-                                if (task && attempt)
-                                    await task.settle(attempt, streamUsage(chunk, roundMessages));
+                        while (true) {
+                            let retryAfterStrip = false;
+                            // P1-12: reauthorize and reserve/dispatch a distinct attempt for every actual HTTP dispatch.
+                            if (!task) {
+                                await this.reauthorize(userId, plan);
+                                await this.#store.nativeTransaction((db) =>
+                                    plan.guard(db, false),
+                                );
                             }
-                            if (signal?.aborted) {
-                                finalStatus = "interrupted";
-                                yield { event: "error", data: "请求已中断" };
-                                break;
+                            const nativeSearch = !isFinalForcedRound &&
+                                (searchChannel === "gemini_native" || searchChannel === "openai_responses")
+                                ? searchChannel : undefined;
+                            const attempt = await task?.reserve({
+                                billingScope: provider.scope === "user" ? "personal" : "shared",
+                                ...(provider.scope === "system"
+                                    ? { reservedTokens: activePayload.tools || nativeSearch
+                                        ? 0
+                                        : sharedTokenReservation(provider, model.modelId, roundMessages, reservedTokens) }
+                                    : {}),
+                            });
+                            if (attempt && task) {
+                                remainingCalls--;
+                                await task.dispatch(attempt);
                             }
+                            loopGuard.recordModelCall();
+                            const stream = streamProviderChat(
+                                provider,
+                                apiKey,
+                                activePayload,
+                                this.#fetchFn,
+                                signal,
+                                nativeSearch,
+                            );
+                            for await (const chunk of stream) {
+                                if (
+                                    !emittedAnyOutput &&
+                                    !retriedOptionalParam &&
+                                    remainingCalls > 0 &&
+                                    isProviderRejection(chunk)
+                                ) {
+                                    const rejectedParam = detectRejectedOptionalParam(
+                                        chunk.httpStatus,
+                                        chunk.upstreamError,
+                                        plan.autoOptionalParams,
+                                    );
+                                    if (rejectedParam && rejectedParam in activePayload) {
+                                        if (task && attempt) {
+                                            await task.settle(attempt, streamUsage(chunk, roundMessages));
+                                        }
+                                        if (signal?.aborted) {
+                                            finalStatus = "interrupted";
+                                            yield { event: "error", data: "请求已中断" };
+                                            break;
+                                        }
+                                        defaultParamCompatCache.markUnsupported({
+                                            providerId: provider.id,
+                                            credentialHash,
+                                            protocol: provider.protocol,
+                                            modelId: model.modelId,
+                                            param: rejectedParam,
+                                        });
+                                        delete activePayload[rejectedParam];
+                                        if (remainingCalls === 1) activePayload.tools = undefined;
+                                        delete generationParams[rejectedParam];
+                                        retriedOptionalParam = true;
+                                        retryAfterStrip = true;
+                                        break;
+                                    }
+                                }
+                                if (task && attempt && chunk.type === "error" && chunk.upstreamId)
+                                    await task.accepted(attempt, chunk.upstreamId);
+                                if (
+                                    chunk.type === "done" ||
+                                    chunk.type === "tool_calls" ||
+                                    chunk.terminalFailure ||
+                                    isProviderRejection(chunk)
+                                ) {
+                                    recordUsage(chunk);
+                                    if (task && attempt)
+                                        await task.settle(attempt, streamUsage(chunk, roundMessages));
+                                }
+                                if (signal?.aborted) {
+                                    finalStatus = "interrupted";
+                                    yield { event: "error", data: "请求已中断" };
+                                    break;
+                                }
 
-                            if (chunk.type === "token" && chunk.token) {
-                                yield* emitSafeToken(chunk.token);
-                            } else if (
-                                chunk.type === "native_tool_start" &&
-                                chunk.callId
-                            ) {
+                                if (chunk.type === "token" && chunk.token) {
+                                    emittedAnyOutput = true;
+                                    yield* emitSafeToken(chunk.token);
+                                } else if (
+                                    chunk.type === "native_tool_start" &&
+                                    chunk.callId
+                                ) {
+                                    emittedAnyOutput = true;
                                 nativeToolStarts.set(chunk.callId, Date.now());
                                 const args = chunk.args ?? {};
                                 yield {
@@ -630,6 +734,7 @@ export class AiChatStreamOrchestrator {
                                 chunk.sources &&
                                 chunk.sources.length > 0
                             ) {
+                                emittedAnyOutput = true;
                                 yield {
                                     event: "sources",
                                     data: { sources: chunk.sources },
@@ -644,6 +749,7 @@ export class AiChatStreamOrchestrator {
                                 chunk.toolCalls &&
                                 chunk.toolCalls.length > 0
                             ) {
+                                emittedAnyOutput = true;
                                 yield* appendSafeText(markupGuard.flush());
 
                                 const toolCallMessages: NonNullable<OpenAIChatMessage["tool_calls"]> = [];
@@ -706,6 +812,17 @@ export class AiChatStreamOrchestrator {
                                             tool_call_id: tc.id,
                                             content: JSON.stringify({
                                                 error: "本轮不支持该工具调用",
+                                            }),
+                                        });
+                                        continue;
+                                    }
+
+                                    if (loopGuard.shouldSkip(canonicalName, parsedArgs)) {
+                                        llmMessages.push({
+                                            role: "tool",
+                                            tool_call_id: tc.id,
+                                            content: JSON.stringify({
+                                                error: "重复调用已跳过，请参考此前结果",
                                             }),
                                         });
                                         continue;
@@ -834,6 +951,15 @@ export class AiChatStreamOrchestrator {
                                                       error: execResult.error,
                                                   },
                                               );
+                                    const loopDecision = loopGuard.recordToolCall({
+                                        toolName: canonicalName,
+                                        args: parsedArgs,
+                                        result: execResult.result,
+                                        error: execResult.error,
+                                    });
+                                    if (loopDecision.hasNewEvidence) {
+                                        roundHadNewEvidence = true;
+                                    }
                                     collectedEvidence.push({
                                         toolName: tc.name,
                                         args: parsedArgs,
@@ -844,6 +970,7 @@ export class AiChatStreamOrchestrator {
                                         tool_call_id: tc.id,
                                         content: serializedToolOutput,
                                     });
+
                                 }
 
                                 if (!roundHadToolCalls) break;
@@ -854,6 +981,9 @@ export class AiChatStreamOrchestrator {
                                     {
                                         role: "assistant",
                                         content: roundContent,
+                                        ...(chunk.anthropicContentBlocks?.length
+                                            ? { anthropicContentBlocks: chunk.anthropicContentBlocks }
+                                            : {}),
                                         tool_calls: toolCallMessages,
                                     },
                                 );
@@ -877,6 +1007,8 @@ export class AiChatStreamOrchestrator {
                                 break;
                             }
                         }
+                            if (!retryAfterStrip) break;
+                        }
 
                         if (markupGuard.suppressed) {
                             rawMarkupLeaked = true;
@@ -896,6 +1028,11 @@ export class AiChatStreamOrchestrator {
                             isFinalForcedRound
                         ) {
                             break;
+                        }
+                        if (roundHadToolCalls && loopGuard.finishRound(roundHadNewEvidence).stop) {
+                            round = MAX_TOOL_ROUNDS;
+                            needsFinalSynthesis = true;
+                            continue;
                         }
                         if (roundHadToolCalls && remainingExternal <= 0 && plan.externalCalls)
                             round = MAX_TOOL_ROUNDS;

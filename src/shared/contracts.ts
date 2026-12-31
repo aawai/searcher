@@ -236,6 +236,7 @@ export const AUDIT_ACTIONS = [
     "ai.provider.delete",
     "ai.provider.refresh",
     "ai.model.update",
+    "ai.quota.update",
     "ai.web_search.update",
     "ai.web_search.delete",
 ] as const;

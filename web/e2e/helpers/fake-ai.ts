@@ -19,6 +19,10 @@ export interface FakeAiProviderOptions {
     firstWords?: string;
     lastWords?: string;
     modelId?: string;
+    /** Optional list of models served from `/v1/models` (defaults to `[modelId]`). */
+    models?: readonly (string | Record<string, unknown>)[];
+    /** Optional HTTP status for `/v1/models` (e.g., 404 to test manual model ID fallback). */
+    modelsStatus?: number;
     titleReply?: string;
     /** When set, the first turn emits these tool calls before streaming the answer on the follow-up turn. */
     toolCalls?: readonly FakeAiToolCall[];
@@ -137,9 +141,17 @@ export async function startFakeAiProvider(
         async (request) => {
             const url = new URL(request.url);
             if (url.pathname === "/v1/models") {
+                if (options.modelsStatus && options.modelsStatus !== 200) {
+                    return new Response("Not Found", { status: options.modelsStatus });
+                }
+                const list = options.models ?? [modelId];
                 return Response.json({
                     object: "list",
-                    data: [{ id: modelId, object: "model", supports_text: true, supports_streaming: true }],
+                    data: list.map((entry) =>
+                        typeof entry === "string"
+                            ? { id: entry, object: "model", supports_text: true, supports_streaming: true }
+                            : entry,
+                    ),
                 });
             }
             if (url.pathname === "/search" && options.searchResults) {

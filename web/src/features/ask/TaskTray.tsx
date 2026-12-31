@@ -56,13 +56,13 @@ function uncertain(task: TaskSnapshot) {
 }
 function notice(task: TaskSnapshot) {
     if (uncertain(task))
-        return "请求可能已执行并产生费用。请核实原任务，不要重复发送。";
+        return "请求可能已执行，请先核对原任务，不要重复发送。";
     if (task.kind !== "chat" && (task.status === "failed" || task.status === "partial"))
-        return "请核对已保存的图片和用量。重新生成需要再次确认，可能再次收费。";
+        return "请核对已保存的图片和用量，避免重复生成。";
     if (task.status === "partial")
-        return "已保留部分回答。回原分支查看，继续提问会发起新请求，可能再次收费。";
+        return "已保留部分回答。回原分支查看，继续提问会发起新请求。";
     if (task.status === "running" || task.status === "cancel_requested")
-        return "停止后，已生成的内容仍可能计费。";
+        return "停止后，已派发的请求无法撤回。";
     if (task.status === "failed") {
         switch (task.reason) {
             case "上轮未推进分支，已暂停，请确认分支后重新提交":
@@ -70,7 +70,7 @@ function notice(task: TaskSnapshot) {
             case "并发额度为零，已暂停":
                 return "并发额度为零，任务已暂停。";
             default:
-                return "请核对分支、模型授权与预算。重新发送可能再次收费。";
+                return "请核对分支与模型权限后再发送。";
         }
     }
     return null;
@@ -260,7 +260,7 @@ function Row({
                                 if (!controller.signal.aborted) setReading(false);
                             }
                         }}>
-                        重新确认第 {position} 张
+                        恢复第 {position} 张草稿
                     </Button>
                 ))}
                 {uncertain(task) && !active && (

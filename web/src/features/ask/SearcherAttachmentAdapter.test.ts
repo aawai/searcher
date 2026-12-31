@@ -159,18 +159,26 @@ test("SearcherAttachmentAdapter: remove, reset, accept filter, and onError callb
         reportedError = err;
     });
     errAdapter.updateState(false);
+    // V2.1 M2: image attachments are no longer pre-rejected when supportsVision=false.
+    const addedWhenTextOnly = await errAdapter.add({
+        file: new File(["fake image"], "photo.png", {
+            type: "image/png",
+        }),
+    });
+    assertEquals(addedWhenTextOnly.type, "image");
+    assertEquals(reportedError, null);
     await assertRejects(
         () =>
             errAdapter.add({
-                file: new File(["fake image"], "photo.png", {
-                    type: "image/png",
+                file: new File(["GIF89a"], "anim.gif", {
+                    type: "image/gif",
                 }),
             }),
         Error,
-        "当前模型不支持图片，请切换支持图片的模型，或在 AI 设置中开启该模型的视觉能力",
+        "图片仅支持 PNG、JPEG、WebP",
     );
     assertEquals(
-        reportedError,
-        "当前模型不支持图片，请切换支持图片的模型，或在 AI 设置中开启该模型的视觉能力",
+        (reportedError as string | null)?.includes("图片仅支持 PNG、JPEG、WebP"),
+        true,
     );
 });

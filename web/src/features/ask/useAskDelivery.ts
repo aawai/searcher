@@ -13,7 +13,6 @@ import type {
 } from "@shared/ai/types.ts";
 import type { ContextPreview, ContextSelection } from "@shared/ai/context.ts";
 import type { SpaceSummary } from "@shared/ai/spaces.ts";
-import { createDeferred } from "../../lib/deferred.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import { api, json } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
@@ -61,11 +60,7 @@ interface Options {
     restricted: (selection?: ContextSelection) => string | null;
     draftIdentity: string;
 }
-interface Review {
-    preview: ContextPreview;
-    reason?: string;
-    resolve: (confirmed: boolean) => void;
-}
+
 function replayContext(previous: AiMessageDto["context"]): ContextSelection {
     if (!previous) return {};
     const sources = previous.references.flatMap((r) =>
@@ -111,11 +106,9 @@ export function useAskDelivery(opts: Options) {
         onError,
     } = opts;
     const [background, setBackground] = useState(false);
-    const [review, setReview] = useState<Review>();
     const [busy, setBusy] = useState(false);
     const session = useCommittedRef(opts);
     const sending = useRef(false);
-    const pendingReview = useRef<Review | undefined>(undefined);
     const preview = useRef<{ id: string; message: string } | null>(null);
     const requestId = useRef(0);
     const inQueue = tasks.active !== null;
@@ -177,23 +170,14 @@ export function useAskDelivery(opts: Options) {
         };
         return request;
     };
-    function decide(approved: boolean) {
-        const pending = pendingReview.current;
-        pendingReview.current = undefined;
-        setReview(undefined);
-        pending?.resolve(approved);
-    }
     useLayoutEffect(
         () => () => {
             requestId.current++;
-            pendingReview.current?.resolve(false);
-            pendingReview.current = undefined;
         },
         [],
     );
     useLayoutEffect(() => {
         preview.current = null;
-        decide(false);
         scope.current++;
     }, [
         opts.draftIdentity, opts.isCurrent, opts.accountId, opts.historyEnabled,
@@ -268,11 +252,13 @@ export function useAskDelivery(opts: Options) {
         const inspected = editing ? null : preview.current;
         const questionChanged =
             inspected && inspected.message !== request.message;
-        const reviewRequired =
+        const previewRequired =
             (editing && (recipient.id !== model?.id ||
                 Object.entries(route.tools).some(([key, enabled]) => enabled && !tools[key as keyof ToolsConfig]))) ||
             questionChanged ||
             request.context?.reading === "analyze" ||
+            Boolean(request.context?.sources?.length) ||
+            Boolean(request.context?.references?.some((r) => r.type === "document")) ||
             !!original?.context?.references.length ||
             !!original?.context?.excerptMessageIds?.length;
         const authorized = () => {
@@ -298,7 +284,7 @@ export function useAskDelivery(opts: Options) {
         };
         try {
             if (!authorized()) return false;
-            if (reviewRequired) {
+            if (previewRequired) {
                 const proposed = await api<ContextPreview>(
                     "/api/ai/context/preview",
                     {
@@ -328,24 +314,6 @@ export function useAskDelivery(opts: Options) {
                     onError("发送范围已变化，请重新核对。");
                     return false;
                 }
-                const { promise, resolve } = createDeferred<boolean>();
-                const next = {
-                    preview: proposed,
-                    reason: questionChanged
-                        ? "问题已修改，可能会用到不同的资料。请重新核对发送范围。"
-                        : undefined,
-                    resolve,
-                };
-                pendingReview.current = next;
-                setReview(next);
-                const approved = await promise;
-                if (
-                    !approved ||
-                    intent !== requestId.current ||
-                    startEpoch !== opts.signalEpoch.current
-                )
-                    return false;
-                if (!authorized()) return false;
                 request.previewId = proposed.previewId;
             } else if (inspected) request.previewId = inspected.id;
             const key = createRandomId();
@@ -355,7 +323,7 @@ export function useAskDelivery(opts: Options) {
                     requestKey: key,
                     payload: request,
                     predecessorId: tasks.active?.taskId,
-                }, async () => startEpoch === opts.signalEpoch.current && authorized());
+                });
                 confirmDraft?.();
                 if (
                     intent === requestId.current &&
@@ -375,8 +343,6 @@ export function useAskDelivery(opts: Options) {
                 ...options,
                 request,
                 parentMessageId: request.parentMessageId,
-                verifyAiPermission: async () =>
-                    opts.signalEpoch.current === startEpoch + 1 && authorized(),
                 onComplete() {
                     completed = true;
                 },
@@ -429,13 +395,9 @@ export function useAskDelivery(opts: Options) {
             setBusy(false);
             setBackground(false);
             preview.current = null;
-            decide(false);
         },
         background,
         setBackground,
-        review: review?.preview,
-        reviewReason: review?.reason,
-        decide,
         busy,
         canQueue,
         inQueue,

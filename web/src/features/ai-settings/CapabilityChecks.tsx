@@ -91,9 +91,7 @@ export function CapabilityChecks({
                 if (stop.current || signal.aborted || !latest.current(purpose)) break;
                 setRunning(purpose);
                 const extra = requiresChat(purpose) ? undefined : "images";
-                const verifyAiPermission = async () => (await authorize("send", extra)) &&
-                    !stop.current && !signal.aborted && !!latest.current(purpose);
-                if (!(await verifyAiPermission())) break;
+                if (!(await authorize("send", extra)) || stop.current || signal.aborted || !latest.current(purpose)) break;
                 const task = await api<TaskSnapshot>("/api/ai/capability-checks", {
                     ...json("POST", {
                         purpose,
@@ -102,7 +100,6 @@ export function CapabilityChecks({
                         configurationId: model.configurationId,
                     }),
                     signal,
-                    verifyAiPermission,
                 });
                 if (signal.aborted) break;
                 setSelected((prev) => prev.filter((item) => item !== purpose));
@@ -127,7 +124,7 @@ export function CapabilityChecks({
             </summary>
             {canCheck && !unavailable && (
                 <p className="[overflow-wrap:anywhere]">
-                    {recipient ?? model.providerName} · {model.modelId}。每项单独确认，最多调用一次，可能收费。不发送对话内容。
+                    {recipient ?? model.providerName} · {model.modelId}。选中项依次验证，每项最多调用一次，可能收费。不发送对话内容。
                 </p>
             )}
             {canCheck && unavailable && <p>{unavailable}</p>}

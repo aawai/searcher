@@ -18,10 +18,10 @@ const preview = {
     }],
 };
 
-async function mount(ctx: MountedDomContext, editing: AiProviderDto | null = null, prefill = true, options?: { action?: "manual" | "review"; defaults?: { imageGeneration: string; imageDefaults?: string } }) {
+async function mount(ctx: MountedDomContext, editing: AiProviderDto | null = null, prefill = true, options?: { action?: "manual" | "review"; quickConnect?: boolean; defaults?: { imageGeneration: string; imageDefaults?: string } }) {
     // UI primitives need the DOM installed by withMounted before module evaluation.
     const { ProviderDialog } = await import("./ProviderDialog.tsx");
-    const save = vi.fn(async (_payload: ProviderSavePayload) => "请重试");
+    const save = vi.fn<(payload: ProviderSavePayload) => Promise<string | null | { conflict: string }>>(async (_payload: ProviderSavePayload) => "请重试");
     const render = () => ctx.render(<EscapeLayerProvider><ProviderDialog open editingProvider={editing} isAdmin working={false}
         defaults={{ imageDefaults: "reviewed" }} {...options} onSave={save} onClose={() => {}} /></EscapeLayerProvider>);
     await render();
@@ -246,9 +246,10 @@ test("空目录及保存后预览过期可返回重新获取，不提交旧预�
         await click("获取模型");
         expect(ctx.document.body.textContent).toContain("目录中没有模型");
         await click("获取模型");
-        save.mockResolvedValueOnce("预览已过期，请重新获取");
+        save.mockResolvedValueOnce({ conflict: "预览已过期，请重新获取" });
         await click("添加并应用");
         expect(ctx.document.body.textContent).toContain("预览已过期");
+        expect(ctx.query('[data-ai-action="apply-models"]')).toBeNull();
         await click("返回连接设置");
         await click("获取模型");
         await click("添加并应用");
@@ -471,4 +472,43 @@ test("表格粘贴不把别名当作 ID，同一 ID 的冲突须解决后再提�
         { id: "a", alias: "Alias A", chat: true, imageGeneration: false, imageEditing: false },
         { id: "b", alias: "别名", chat: false, imageGeneration: true, imageEditing: true, imageProtocol: "openai" },
     ]);
+}));
+
+test("P1-01/P1-11: 快捷模式切换预设强制同步地址并清 Key；更正错误 Key 后生成新 requestKey", () => withMounted(async (ctx) => {
+    const { fill, click, save } = await mount(ctx, null, false, { quickConnect: true });
+    // Choose custom preset, enter custom URL and key
+    await chooseOption(ctx, "服务商预设", "自定义");
+    await fill("ai-provider-base-url", "https://old-relay.example/v1");
+    await fill("ai-api-key", "sk-old-secret");
+    // Switch back to OpenAI preset (URL field hides); hint MUST reflect api.openai.com and key must be cleared
+    await chooseOption(ctx, "服务商预设", "OpenAI");
+    expect(ctx.document.body.textContent).toContain("api.openai.com");
+    expect(ctx.document.body.textContent).not.toContain("old-relay.example");
+    expect(ctx.mustQuery<HTMLInputElement>("#ai-api-key").value).toBe("");
+
+    await chooseOption(ctx, "服务商预设", "自定义");
+    await fill("ai-provider-base-url", "https://api.openai.com/v1");
+    await fill("ai-api-key", "sk-same");
+    await chooseOption(ctx, "服务商预设", "OpenAI");
+    expect(ctx.mustQuery<HTMLInputElement>("#ai-api-key").value).toBe("");
+    // P1-11: bad key fails, correcting key uses a fresh requestKey (no 409)
+    save.mockResolvedValueOnce("401 密钥无效");
+    await fill("ai-api-key", "sk-wrong");
+    await click("连接并保存");
+    const firstKey = save.mock.calls[0][0].requestKey as string;
+    expect(firstKey).toBeTruthy();
+
+    // Retrying identical input keeps same requestKey (idempotent)
+    await fill("ai-api-key", " sk-wrong ");
+    save.mockResolvedValueOnce("401 密钥无效");
+    await click("连接并保存");
+    expect(save.mock.calls[1][0].requestKey).toBe(firstKey);
+
+    // Changing API key mints a brand-new requestKey
+    save.mockResolvedValueOnce(null);
+    await fill("ai-api-key", "sk-right");
+    await click("连接并保存");
+    const thirdKey = save.mock.calls[2][0].requestKey as string;
+    expect(thirdKey).toBeTruthy();
+    expect(thirdKey).not.toBe(firstKey);
 }));

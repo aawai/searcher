@@ -106,7 +106,6 @@ async function setup(
             requestKey: key,
             kind: input.edit ? "image-editing" : "image-generation",
             payload: input,
-            confirmUnknownCost: true,
         });
         return service.tasks.wait(owner, task.taskId);
     };
@@ -308,6 +307,7 @@ test("G3/G4: explicit Gemini reference saved before temporary cleanup remains re
             });
             expect(sent).toBe("");
             const [target] = await imageTargets(service, owner, null, false);
+            expect(target.scope).toBe("user");
             const task = await run({
                 ...payload,
                 historyEnabled: false,
@@ -418,7 +418,6 @@ test("G3: uncertain dispatch cannot replay, late cancelled image cannot publish"
             const task = await service.tasks.submit(owner, {
                 kind: "image-generation",
                 requestKey: "next",
-                confirmUnknownCost: true,
                 payload,
             });
             await entered.promise;
@@ -436,7 +435,7 @@ test("G3: uncertain dispatch cannot replay, late cancelled image cannot publish"
         }
     }));
 
-test("全失败请求只在本人原范围恢复一张草稿，不派发、不复用确认", () =>
+test("全失败请求只在本人原范围恢复一张草稿，不派发", () =>
     withAiTestStore(async (store) => {
         let now = Date.now();
         const upstream = vi.fn(() => new Response(null, { status: 400 }));
@@ -511,7 +510,6 @@ test("G3: temporary unknown, rejected and queued cancelled prompts expire with t
             const queued = await tasks.submit(owner, {
                 kind: "image-generation",
                 requestKey: "queued",
-                confirmUnknownCost: true,
                 payload: temporary,
             });
             expect((await tasks.cancel(owner, queued.taskId)).status).toBe("cancelled");
@@ -557,7 +555,6 @@ test("G3: disabling the model keeps stop available without advancing a cancelled
             const task = await service.tasks.submit(owner, {
                 kind: "image-generation",
                 requestKey: "stop",
-                confirmUnknownCost: true,
                 payload: {
                     ...payload,
                     count: 3,

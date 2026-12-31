@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { TaskBudget } from "../../shared/ai/tasks.ts";
 export interface TaskTarget {
-    costRisk?: string;
+    connectionFingerprint?: string;
     disclosure?: { scope: string; spaceId?: string | null; estimatedInput?: number; eachTime?: boolean };
     /** Strict evidence refusal without a model call, computed only by the executor. */
     localOnly?: true;
@@ -30,6 +30,8 @@ export interface AttemptQuote {
     durationMs?: number;
     providerId?: string;
     modelId?: string;
+    billingScope?: "personal" | "shared";
+    reservedTokens?: number;
     images?: number;
     upperMicros?: number | null;
     priceVersion?: string;

@@ -296,6 +296,38 @@ export function mapReasoningTransport(
         case "openai_reasoning_effort": {
             return { reasoning_effort: effort };
         }
+        case "anthropic_thinking": {
+            if (effort === "none") return {};
+            const budgets: Record<Exclude<ReasoningEffort, "none">, number> = {
+                minimal: 2048,
+                low: 2048,
+                medium: 8192,
+                auto: 8192,
+                high: 16384,
+                xhigh: 32768,
+                max: 32768,
+            };
+            return {
+                thinking: { type: "enabled", budget_tokens: budgets[effort] },
+            };
+        }
+        case "gemini_thinking": {
+            if (effort === "none") {
+                return { thinkingConfig: { thinkingBudget: 0 } };
+            }
+            const budgets: Record<Exclude<ReasoningEffort, "none">, number> = {
+                minimal: 2048,
+                low: 2048,
+                medium: 8192,
+                auto: -1,
+                high: 16384,
+                xhigh: 24576,
+                max: 24576,
+            };
+            return {
+                thinkingConfig: { thinkingBudget: budgets[effort] },
+            };
+        }
         case "boolean": {
             return { [transport.parameter]: effort !== "none" };
         }

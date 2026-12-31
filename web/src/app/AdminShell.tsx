@@ -9,6 +9,7 @@ import {
     type LucideIcon,
     Shield,
     SlidersHorizontal,
+    Sparkles,
     Users,
 } from "lucide-react";
 import { ActionGroup } from "../components/searcher/semantic.tsx";
@@ -34,6 +35,7 @@ const ADMIN_NAV_ITEMS: readonly {
         icon: LayoutDashboard,
     },
     { id: "users", label: "用户", pixelName: "users", icon: Users },
+    { id: "ai", label: "AI", pixelName: "sparkles", icon: Sparkles },
     {
         id: "settings",
         label: "设置",

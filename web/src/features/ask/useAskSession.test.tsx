@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { latestChatReply, resolveConversationModelFallback } from "../../app/ask-model-fallback.ts";
 import { afterEach, expect, test, vi } from "vitest";
 import { withMounted } from "../../testing/react.ts";
 import * as access from "./ai-access.tsx";
@@ -23,6 +24,7 @@ const task = {
     conversationId: "old",
     progress: { meta: { conversationId: "old", assistantMessageId: "answer" } },
 };
+const imageInputs = [{ id: "img", name: "sample.png", type: "image" as const, mimeType: "image/png", data: "data:image/png;base64,YQ==" }];
 const message = makeAiMessage({ id: "user", role: "user" });
 const answer = makeAiMessage({
     id: "answer",
@@ -67,6 +69,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
         handoff?: { takeDraft: () => unknown };
     }) {
         const [selected, select] = useState("model");
+        const [manual, setManual] = useState(false);
         const [cleared, setCleared] = useState(false);
         const [instruction, setInstruction] = useState<string | null>("private");
         const [data, setData] = useState<ConversationFullData | null>(
@@ -85,8 +88,11 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
             ready, aiHandoff: handoff,
             historyEnabled: true,
             accountId: owner,
-            model: models.find(m => m.id === selected), modelPinned: pinned,
-            choice: { value: { modelPk: pinned ? selected : null }, tools, adopt },
+            model: models.find(m => m.id === selected), modelPinned: pinned || manual,
+            choice: {
+                value: { modelPk: pinned || manual ? selected : null }, tools, adopt,
+                change: ({ modelPk }: { modelPk: string }) => { setManual(true); select(modelPk); },
+            },
             tools, generation: { reasoningEffort: cleared ? undefined : effort }, models,
             clearReasoning: () => setCleared(true),
             runtime: runtime ?? { status: "ready", isCurrent, data: { defaults: { chat: "model", vision: "special", tools: "special",
@@ -189,7 +195,7 @@ test("only a successful silent refresh supersedes a user refresh failure", async
         }
     });
 });
-test("background confirmation rechecks chat permission even without references", async () => {
+test("background preview rechecks chat permission before submitting without blocking modal", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const permission = vi.spyOn(access, "useAiAccess").mockReturnValue(() => true);
         const f = fixture();
@@ -198,13 +204,13 @@ test("background confirmation rechecks chat permission even without references",
             f.session.editor.update({ reading: "analyze" });
             f.session.delivery.setBackground(true);
         });
-        f.read.mockResolvedValueOnce({ problems: [], previewId: "review" });
+        const pending = Promise.withResolvers<{ problems: string[]; previewId: string }>();
+        f.read.mockReturnValueOnce(pending.promise);
         let sent!: Promise<boolean>;
         await actFlush(() => { sent = f.session.delivery.send("question"); });
-        expect(f.session.delivery.review?.previewId).toBe("review");
         permission.mockReturnValue((name) => name !== "chat");
         await render(<f.Editor />);
-        await actFlush(() => f.session.delivery.decide(true));
+        await actFlush(() => { pending.resolve({ problems: [], previewId: "review" }); });
         expect(await sent).toBe(false);
         expect(f.submit).not.toHaveBeenCalled();
         expect(f.sendImmediate).not.toHaveBeenCalled();
@@ -547,20 +553,22 @@ for (const feature of ["spaces", "knowledge", "chat"]) {
     });
 }
 
-test("revocation during confirmation cancels the preview and forbids a stale submission", async () => {
+test("revocation during preview cancels submission without sending stale request", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const f = fixture();
         await render(<f.Editor />);
         await actFlush(() => f.session.editor.update({ reading: "analyze" }));
-        f.read.mockResolvedValueOnce({ problems: [], previewId: "p" });
+        const pending = Promise.withResolvers<{ problems: string[]; previewId: string }>();
+        f.read.mockReturnValueOnce(pending.promise);
         let sent!: Promise<boolean>;
         await actFlush(() => { sent = f.session.delivery.send("question"); });
-        expect(f.session.delivery.review?.previewId).toBe("p");
         await actFlush(() => {
             window.dispatchEvent(Object.assign(new window.Event("storage"), { key: epochKey("owner") }));
         });
+        await actFlush(() => {
+            pending.resolve({ problems: [], previewId: "p" });
+        });
         expect(await sent).toBe(false);
-        expect(f.session.delivery.review).toBeUndefined();
         expect(f.session.delivery.disabled).toBe(true);
         expect(f.sendImmediate).not.toHaveBeenCalled();
     });
@@ -697,7 +705,7 @@ test("reselecting an unloaded current route retries the read", async () => {
     });
 });
 
-test("queued analysis refuses real batches before review, not single-call analysis", async () => {
+test("queued analysis refuses real batches and auto-attaches previewId for single-call analysis", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const f = fixture(true, undefined, true);
         await render(<f.Editor />);
@@ -708,11 +716,10 @@ test("queued analysis refuses real batches before review, not single-call analys
         expect(f.onError).toHaveBeenLastCalledWith(expect.stringContaining("等待上一轮结束后重新预览"));
         expect(f.submit).not.toHaveBeenCalled();
         f.read.mockResolvedValueOnce({ problems: [], previewId: "one", batchInputTokens: 0 });
-        let sent!: Promise<boolean>;
-        await actFlush(() => { sent = f.session.delivery.send("next"); });
-        expect(f.session.delivery.review?.previewId).toBe("one");
-        await actFlush(async () => { f.session.delivery.decide(true); await sent; });
+        await actFlush(async () => { await f.session.delivery.send("next"); });
         expect(f.submit).toHaveBeenCalledOnce();
+        const firstSubmit = f.submit.mock.calls[0] as unknown as [{ payload: { previewId?: string } }] | undefined;
+        expect(firstSubmit?.[0].payload.previewId).toBe("one");
     });
 });
 
@@ -790,6 +797,30 @@ test.each([false, true])("unsupported effort can be cleared without changing pin
         await actFlush(async () => { expect(await f.session.delivery.send("plain")).toBe(true); });
         expect(f.sendImmediate).toHaveBeenCalledWith("plain", undefined, expect.objectContaining({
             request: expect.objectContaining({ modelId: "special", reasoningEffort: undefined }),
+        }));
+    });
+});
+
+test("unclassified vision recipients require an explicit switch even within the same provider", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        Object.assign(f.models[1]!, {
+            providerId: "p-model",
+            fields: { chat: { source: "unknown", value: null } },
+        });
+        const runtime = {
+            status: "ready", isCurrent: () => true, data: { defaults: { chat: "model" }, tools: {} },
+        } as unknown as ReturnType<typeof useAskCapabilities>;
+        await render(<f.Editor runtime={runtime} />);
+        await actFlush(() => f.session.setVision(true));
+        expect(f.session.model?.id).toBe("model");
+        expect(f.session.capabilityGap?.suggestedModel?.id).toBe("special");
+        await actFlush(async () => { await f.session.delivery.send("image", imageInputs); });
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        await actFlush(() => f.session.capabilityGap?.switchToSuggested?.());
+        await actFlush(async () => { await f.session.delivery.send("image", imageInputs); });
+        expect(f.sendImmediate).toHaveBeenCalledWith("image", imageInputs, expect.objectContaining({
+            request: expect.objectContaining({ modelId: "special" }),
         }));
     });
 });
@@ -932,7 +963,7 @@ test("重答从原问题重放图片，不继承草稿的排除条件；编辑�
         expect(replay.context?.excludeHistoricalImages).toBeUndefined();
     }));
 
-test("其他分支及未发送草稿中的图片不会改变文字重答接收方；不同于输入框时先确认", () =>
+test("其他分支及未发送草稿中的图片不会改变文字重答接收方，预览校验后直接发送", () =>
     withMounted(async ({ render, actFlush }) => {
         const other = makeAiMessage({ ...message, id: "other", parts: [
             { type: "attachment", id: "pic", name: "x.png", mimeType: "image/png" },
@@ -944,11 +975,9 @@ test("其他分支及未发送草稿中的图片不会改变文字重答接收�
         await actFlush(() => f.session.setVision(true));
         expect(f.session.model?.id).toBe("special");
         f.read.mockResolvedValueOnce({ problems: [], previewId: "plain", model: "model" });
-        let sent!: Promise<boolean>;
-        await actFlush(() => { sent = f.session.delivery.send("文字", undefined, { regenerateMessageId: "answer" }); });
-        expect(f.session.delivery.review?.model).toBe("model");
-        expect(f.sendImmediate).not.toHaveBeenCalled();
-        await actFlush(async () => { f.session.delivery.decide(true); expect(await sent).toBe(true); });
+        await actFlush(async () => {
+            expect(await f.session.delivery.send("文字", undefined, { regenerateMessageId: "answer" })).toBe(true);
+        });
         expect(f.sendImmediate).toHaveBeenCalledWith("文字", undefined, expect.objectContaining({
             request: expect.objectContaining({ automaticModel: true, modelId: "model", providerId: "p-model", previewId: "plain" }),
         }));
@@ -986,7 +1015,11 @@ test("editor handoff waits for an explicit send and sends only the versioned ran
             displayTitle: "private title", snippet: "outside the selection" };
         const handoff = { takeDraft: vi.fn().mockReturnValueOnce({ draft: "explain", notes: [note] }) };
         const ref = { type: "document", id: "doc", version: 5, start: 0, end: 7100 };
-        f.read.mockResolvedValue([{ ...ref, title: note.displayTitle }]);
+        f.read.mockImplementation(async (path: string) =>
+            path === "/api/ai/context/preview"
+                ? { problems: [], previewId: "handoff-preview" }
+                : [{ ...ref, title: note.displayTitle }],
+        );
         await render(<f.Editor handoff={handoff} />);
         expect(f.sendImmediate).not.toHaveBeenCalled();
         expect(f.session.editor.draft.current?.refs).toEqual([ref]);
@@ -1098,6 +1131,119 @@ test("a late temporary PATCH forgets the original conversation without touching 
     });
 });
 
+test("explicit none excludes vision candidates that cannot disable reasoning", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        f.models[0] = { ...f.models[0]!, supportsReasoning: true, reasoningEfforts: ["none"] };
+        f.models[2] = { ...f.models[2]!, reasoningEfforts: ["none"] };
+        await render(<f.Editor pinned effort="none" />);
+        await actFlush(() => f.session.setVision(true));
+        expect(f.session.capabilityGap?.suggestedModel?.id).toBe("space-model");
+    });
+});
+
+test("Gemini search with tools blocks both draft and history unless external search is configured", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        const tools = { apps: true, webSearch: true };
+        await render(<f.Editor tools={tools} />);
+        await actFlush(() => f.session.setVision(true));
+        expect(f.session.delivery.disabled).toBe(true);
+        expect(f.session.capabilityGap?.reason).toContain("联网搜索");
+        await actFlush(async () => {
+            expect(await f.session.delivery.send("text", undefined, { editMessageId: "user" })).toBe(false);
+        });
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        const runtime = { status: "ready", isCurrent: () => true, data: {
+            defaults: { tools: "special" }, tools: { webSearch: true }, webSearch: { externalConfigured: true },
+        } } as unknown as ReturnType<typeof useAskCapabilities>;
+        await render(<f.Editor pinned tools={tools} runtime={runtime} />);
+        expect(f.session.delivery.disabled).toBe(false);
+        await actFlush(async () => {
+            expect(await f.session.delivery.send("text", undefined, { editMessageId: "user" })).toBe(true);
+        });
+        expect(f.sendImmediate).toHaveBeenCalledOnce();
+    });
+});
+
+test.each(["prov-personal", null])("history with provider %s never defaults to a shared recipient", async (providerId) => {
+    await withMounted(async ({ render, actFlush }) => {
+        let session!: AskSession;
+        const onDefault = vi.fn();
+        const sameProvModels = [
+            {
+                id: "text-a", modelId: "text-a", displayName: "TextA", providerId: "prov-personal",
+                enabled: true, visibleToUsers: true, isDefault: true, supportsStreaming: true,
+                supportsText: true, supportsVision: false, supportsTools: false, supportsReasoning: false,
+                reasoningEfforts: [], nativeWebSearchMode: "disabled",
+            },
+            {
+                id: "vis-b", modelId: "vis-b", displayName: "VisB", providerId: "prov-personal",
+                enabled: true, visibleToUsers: true, isDefault: false, supportsStreaming: true,
+                supportsText: true, supportsVision: true, supportsTools: false, supportsReasoning: false,
+                reasoningEfforts: [], nativeWebSearchMode: "disabled",
+            },
+            {
+                id: "shared-c", modelId: "shared-c", displayName: "SharedC", providerId: "prov-shared",
+                enabled: true, visibleToUsers: true, isDefault: false, supportsStreaming: true,
+                supportsText: true, supportsVision: true, supportsTools: true, supportsReasoning: false,
+                reasoningEfforts: [], nativeWebSearchMode: "disabled",
+            },
+        ];
+        const epoch = { current: 1 };
+        const inputRef = { current: "" };
+        const reply = { ...answer, providerId, modelId: "text-a" };
+        const messages = [message, reply];
+        const activeMessage = await latestChatReply(messages, reply.id, async () => []);
+        const resolution = resolveConversationModelFallback({ models: sameProvModels, activeMessage });
+        const sendImmediate = vi.fn(async () => true);
+        function Harness() {
+            const [selected, setSelected] = useState(resolution.modelId);
+            const [data, setData] = useState<ConversationFullData | null>({
+                conversation: { id: "c-1", activeLeafMessageId: reply.id, historyEnabled: true, title: "chat", updatedAt: 1 },
+                messages,
+            } as ConversationFullData);
+            const sidebar = useConversationHistory("owner");
+            session = useAskSession({
+                loadHistory: sidebar.loadHistory, data, setData, routeId: undefined, inputRef, epoch,
+                instruction: null, retryOpen: vi.fn(), sendImmediate, onError: vi.fn(),
+                host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
+                ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                model: sameProvModels.find((m) => m.id === selected) ?? null,
+                modelPinned: resolution.modelPinned, lockedProviderId: resolution.lockedProviderId,
+                choice: { value: {}, tools: {}, adopt: vi.fn() },
+                tools: {}, generation: {}, models: sameProvModels,
+                clearReasoning: vi.fn(),
+                runtime: { status: "ready", isCurrent: () => true, data: { defaults: { chat: "shared-c", vision: "shared-c" }, tools: {} } },
+                attachments: { current: 0 }, onDraftSwitch: vi.fn(), replaceDraft: vi.fn(),
+                closeDrawer: vi.fn(), setHistoryEnabled: vi.fn(),
+                onDefault: (id: string | null) => { onDefault(id); if (id) setSelected(id); },
+            } as unknown as Parameters<typeof useAskSession>[0]);
+            return null;
+        }
+        await render(<Harness />);
+        expect(onDefault).not.toHaveBeenCalled();
+        expect(session.model?.id ?? null).toBe(providerId ? "text-a" : null);
+        await actFlush(() => session.setVision(true));
+        if (!providerId) {
+            expect(onDefault).not.toHaveBeenCalled();
+            expect(session.delivery.disabled).toBe(true);
+            await actFlush(async () => {
+                expect(await session.delivery.send("text", undefined, { editMessageId: "user" })).toBe(false);
+            });
+            expect(sendImmediate).not.toHaveBeenCalled();
+            return;
+        }
+        expect(onDefault.mock.calls).toEqual([["vis-b"]]);
+        expect(session.model?.id).toBe("vis-b");
+        expect(session.guard).toBeNull();
+        await actFlush(async () => { await session.delivery.send("image", imageInputs); });
+        expect(sendImmediate).toHaveBeenCalledWith("image", imageInputs, expect.objectContaining({
+            request: expect.objectContaining({ providerId, modelId: "vis-b" }),
+        }));
+    });
+});
+
 test("只读即时首发不写对话覆盖，检索只标记实际启用的继承项", () =>
     withMounted(async ({ render }) => {
         vi.spyOn(access, "useAiAccess").mockReturnValue((name, stage) => name !== "chat" || stage === "read");
@@ -1109,7 +1255,7 @@ test("只读即时首发不写对话覆盖，检索只标记实际启用的继�
         expect(request.tools?.documents).toBe(true);
     }));
 
-test("视觉请求确认期间输入框清空不改投，提交结束才重新按下一份草稿选模", () =>
+test("视觉请求提交期间输入框清空不改投，提交结束才重新按下一份草稿选模", () =>
     withMounted(async ({ render, actFlush }) => {
         const f = fixture();
         const accepted = Promise.withResolvers<boolean>();
@@ -1123,10 +1269,10 @@ test("视觉请求确认期间输入框清空不改投，提交结束才重新�
         await actFlush(() => { sent = f.session.delivery.send("看图", [{ id: "img", name: "sample.png", type: "image", mimeType: "image/png", data: "data:image/png;base64,YQ==" }]); });
         await actFlush(() => f.session.setVision(false));
         const [,, submission] = f.sendImmediate.mock.calls[0] as unknown as [string, unknown, {
-            request: { modelId: string }; verifyAiPermission: () => Promise<boolean>;
+            request: { modelId: string };
         }];
         expect(submission.request.modelId).toBe("special");
-        expect(await submission.verifyAiPermission()).toBe(true);
+        expect(f.session.model?.id).toBe("special");
         await actFlush(async () => { accepted.resolve(true); await sent; });
         expect(f.session.model?.id).toBe("model");
     }));

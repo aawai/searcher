@@ -18,6 +18,7 @@ import { selectContextReferences, type ContextSelection } from "@shared/ai/conte
 import {
     chatPurposes,
     effectiveCapability,
+    matchModelsForRequirements,
     preferredChatModel,
     pickDefaultAiModel,
     type ModelPurpose,
@@ -99,10 +100,21 @@ interface Options {
     models: AiModelDto[];
     model: AiModelDto | null;
     modelPinned: boolean;
+    /** P1-03: restricts automatic capability matching strictly to this provider (e.g. historical conversation's billing owner). */
+    lockedProviderId?: string | null;
     runtime: ReturnType<typeof useAskCapabilities>;
     clearReasoning: () => void;
     onDefault: (id: string | null) => void;
 }
+const capabilityLabels: Record<ModelPurpose, string> = {
+    chat: "对话",
+    vision: "识别图片",
+    tools: "调用工具",
+    reasoning: "推理",
+    nativeWebSearch: "联网搜索",
+    imageGeneration: "生成图片",
+    imageEditing: "编辑图片",
+};
 const emptyMessages: ConversationFullData["messages"] = [];
 
 function turnScope(
@@ -320,7 +332,7 @@ export function useAskSession(options: Options) {
         accountId ?? "",
     );
     const [draftVision, setVision] = useState(false);
-    // The composer clears attachments before a 428 confirmation finishes. A new
+    // The composer clears attachments while submission is pending. A new
     // draft must not change the recipient of the already submitted request.
     const [heldVision, setHeldVision] = useState<boolean>();
     const nodes = useMemo(() => new Map(messages.map(m => [m.id, m])), [messages]);
@@ -353,7 +365,9 @@ export function useAskSession(options: Options) {
     const choice = options.choice;
     const spacePurpose = purposes.find((key) => scoped?.[key] !== undefined);
     const userPurpose = purposes.find((key) => defaults?.[key] !== undefined);
-    const source = !automatic
+    const source = options.lockedProviderId
+        ? choice.value.modelPk === undefined ? "沿用上次模型" : "自动 · 原服务商"
+        : !automatic
         ? choice.value.modelPk === undefined ? "沿用上次模型" : "固定在此对话"
         : spacePurpose ? "自动 · 空间专项"
           : userPurpose ? "自动 · 个人专项"
@@ -363,7 +377,7 @@ export function useAskSession(options: Options) {
           : capabilities?.withdrawnDefault ? "默认对话模型已下架"
           : "自动 · 可用对话模型";
     function recipientFor(purpose: ModelPurpose) {
-        if (!automatic) return model;
+        if (!automatic || options.lockedProviderId) return model;
         const id = preferredChatModel([purpose], policy.data?.defaults, defaults);
         return id !== undefined ? options.models.find((m) => m.id === id) : model;
     }
@@ -372,29 +386,58 @@ export function useAskSession(options: Options) {
         return !!recipient && effectiveCapability(recipient, purpose);
     };
     const reasoningModel = recipientFor("reasoning");
-    const invalidEffort = effort && (!model ||
-        !effectiveCapability(model, "reasoning") || !model.reasoningEfforts.includes(effort));
-    const externalSearch = capabilities?.tools.webSearch;
+    const externalWebSearch = Boolean(capabilities?.webSearch?.externalConfigured ?? capabilities?.tools.webSearch);
+    const lockedProviderId = options.lockedProviderId ?? null;
+    function nativeProblem(candidate: AiModelDto, required: ModelPurpose[]) {
+        return automatic && required.includes("nativeWebSearch") &&
+            (scoped?.nativeWebSearch ?? defaults?.nativeWebSearch) === candidate.id &&
+            !effectiveCapability(candidate, "nativeWebSearch")
+            ? "默认模型的原生联网不可用，请重新选择模型或关闭联网搜索。" : null;
+    }
+    const automaticTarget = useCallback((preferred: AiModelDto | null, required: ModelPurpose[]) => {
+        // Historical recipients may adapt only within the original provider.
+        const base = lockedProviderId ? model?.providerId === lockedProviderId ? model : null : preferred;
+        if (!base) return null;
+        const candidate = matchModelsForRequirements({
+            models: options.models, currentModel: base, required, externalWebSearch, reasoningEffort: effort,
+        }).sameProviderCandidate;
+        return candidate ?? base;
+    }, [lockedProviderId, model, options.models, externalWebSearch, effort]);
+    const autoTarget = useMemo(() => automatic ? automaticTarget(target, purposes) : null,
+        [automatic, automaticTarget, target, purposes]);
+    const activeForGap = automatic && autoTarget ? autoTarget : model;
+    const match = useMemo(
+        () =>
+            matchModelsForRequirements({
+                models: options.models,
+                currentModel: activeForGap,
+                manualSuggestion: true,
+                required: purposes,
+                externalWebSearch,
+                reasoningEffort: effort,
+            }),
+        [options.models, activeForGap, purposes, externalWebSearch, effort],
+    );
     const incompatibility = useCallback((candidate: AiModelDto) => {
-        for (const purpose of purposes) {
-            if (purpose === "nativeWebSearch" && externalSearch && effectiveCapability(candidate, "tools")) continue;
-            if (effectiveCapability(candidate, purpose)) continue;
-            if (purpose === "vision") return "不支持本次图片输入";
-            if (purpose === "tools") return "不支持所选工具";
-            if (purpose === "nativeWebSearch") return "无法使用联网搜索";
-            if (purpose === "reasoning") return "不支持推理";
-        }
-        if (effort && (!effectiveCapability(candidate, "reasoning") || !candidate.reasoningEfforts.includes(effort)))
-            return "不支持所选推理档位";
-    }, [purposes, effort, externalSearch]);
-    const modelProblem = () => {
-        if (automatic && webSearch && model &&
-            (scoped?.nativeWebSearch ?? defaults?.nativeWebSearch) === model.id &&
-            !effectiveCapability(model, "nativeWebSearch"))
-            return "默认模型的原生联网不可用，请重新选择模型或关闭联网搜索。";
-        const reason = model && incompatibility(model);
-        return reason ? "当前模型" + reason + "，请更换模型或调整请求。" : null;
-    };
+        const { missing } = matchModelsForRequirements({
+            models: [], currentModel: candidate, required: purposes, externalWebSearch, reasoningEffort: effort,
+        });
+        if (missing.length) return "不支持" + missing.map(p => capabilityLabels[p]).join("、");
+    }, [purposes, externalWebSearch, effort]);
+    const missingForDraft = match.missing;
+    const invalidEffort = effort && missingForDraft.includes("reasoning");
+    const suggestedModel = match.sameProviderCandidate ?? match.anyCandidate;
+    const capabilityGap =
+        !match.compatible && activeForGap && missingForDraft.length > 0
+            ? {
+                  reason: `当前模型不支持${missingForDraft.map((p) => capabilityLabels[p]).join("、")}`,
+                  suggestedModel,
+                  switchToSuggested: suggestedModel
+                      ? () => choice.change({ ...choice.value, modelPk: suggestedModel.id })
+                      : undefined,
+              }
+            : null;
+    const unsupported = "当前模型不支持本次请求，请更换模型或调整附件、工具和推理设置。";
     const scopeError =
         spaceId && !space
             ? spaces.loading
@@ -431,7 +474,7 @@ export function useAskSession(options: Options) {
         : choice.error ? "对话设置未保存，请核对最新设置后重试。"
         : status === "failed"
           ? "请重试读取模型设置。"
-          : status !== "ready" || (automatic && target?.id !== model?.id) || !ready || policy.loading || !!(routeId && routeId !== id)
+          : status !== "ready" || (automatic && autoTarget && autoTarget.id !== model?.id) || !ready || policy.loading || !!(routeId && routeId !== id)
           ? "正在读取对话设置…"
           : scopeError ||
             (view.side && !can("chat", "send")
@@ -444,7 +487,8 @@ export function useAskSession(options: Options) {
     const guard =
         historyGuard ||
         (draft.superseded ? "草稿已在其他窗口更新，请先选择保留的版本。" : null) ||
-        (!model || !effectiveCapability(model, "chat") ? "请选择可用的对话模型。" : modelProblem()) ||
+        (!model || !effectiveCapability(model, "chat") ? "请选择可用的对话模型。"
+            : nativeProblem(model, purposes) ?? (!match.compatible ? unsupported : null)) ||
         restricted(editor.selection) ||
         editor.referenceError ||
         (editor.missingBackground
@@ -480,7 +524,11 @@ export function useAskSession(options: Options) {
                 tools: historyTools,
                 reasoningEffort: effort,
             });
-            return { model: automatic ? defaultFor(requested) : model, tools: historyTools };
+            const recipient = automatic ? automaticTarget(defaultFor(requested), requested) : model;
+            const compatible = recipient && !nativeProblem(recipient, requested) && matchModelsForRequirements({
+                models: [], currentModel: recipient, required: requested, externalWebSearch, reasoningEffort: effort,
+            }).compatible;
+            return { model: compatible ? recipient : null, tools: historyTools };
         },
         onAdopt: choice.adopt,
         inheritedTools: (["documents", "apps", "webSearch"] as const)
@@ -507,9 +555,10 @@ export function useAskSession(options: Options) {
     useLayoutEffect(() => {
         if (status !== "ready" || !automatic || !ready || !accountId || policy.loading || policy.error ||
             (routeId && routeId !== id) || delivery.busy || streaming) return;
-        if (target?.id !== model?.id) options.onDefault(target?.id ?? null);
+        if (lockedProviderId && !autoTarget) return;
+        if (autoTarget?.id !== model?.id) options.onDefault(autoTarget?.id ?? null);
     }, [status, automatic, ready, accountId, policy.loading, policy.error, routeId, id,
-        delivery.busy, streaming, target?.id, model?.id]);
+        delivery.busy, streaming, lockedProviderId, autoTarget?.id, model?.id]);
     const open = (conversationId: string, messageId?: string) => {
         setHome(null);
         options.closeDrawer();
@@ -682,6 +731,7 @@ export function useAskSession(options: Options) {
         editor,
         delivery,
         guard,
+        capabilityGap,
         clearReasoning: invalidEffort && status === "ready" ? options.clearReasoning : undefined,
         home,
         setHome,

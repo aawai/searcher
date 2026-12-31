@@ -20,14 +20,6 @@
     border-radius: var(--radius);
     padding: var(--space-3);
 }
-.image-studio-review {
-    padding-block-start: var(--space-2);
-    border-block-start: 1px solid var(--border);
-}
-.image-studio-review .image-studio-tools {
-    justify-content: end;
-    margin-block-start: var(--space-2);
-}
 .image-studio-result {
     max-width: min(100%, 320px);
 }

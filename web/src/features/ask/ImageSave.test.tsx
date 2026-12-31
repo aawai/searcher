@@ -122,6 +122,9 @@ test("save previews do not mutate targets, confirmation copies the selected orig
             () =>
                 withMounted(async (ctx) => {
                     const { ImageSave } = await import("./ImageSave.tsx");
+                    const { EscapeLayerProvider } = await import(
+                        "../../components/ui/escape-layer-stack.tsx"
+                    );
                     for (const size of [5, 6]) {
                         await ctx.render(
                             <ImageSave part={{ ...part, bytes: size * 1024 * 1024 }} done={vi.fn()} />,
@@ -137,6 +140,15 @@ test("save previews do not mutate targets, confirmation copies the selected orig
                     expect(changes).toEqual([]);
                     expect(reads).toEqual([]);
                     let saved = 0;
+                    const labels: Record<string, string> = {
+                        document: "插入文档末尾",
+                        icon: "设为应用图标",
+                        wallpaper: "设为壁纸",
+                        source: "另存为空间参考图",
+                        doc: "Journal",
+                        app: "site",
+                        space: "Project",
+                    };
                     for (const [kind, id] of [
                         ["document", "doc"],
                         ["icon", "app"],
@@ -145,27 +157,35 @@ test("save previews do not mutate targets, confirmation copies the selected orig
                     ]) {
                         const before = changes.length;
                         await ctx.render(
-                            <ImageSave
-                                key={kind}
-                                part={part}
-                                done={() => {
-                                    saved++;
-                                }}
-                            />,
+                            <EscapeLayerProvider>
+                                <ImageSave
+                                    key={kind}
+                                    part={part}
+                                    done={() => {
+                                        saved++;
+                                    }}
+                                />
+                            </EscapeLayerProvider>,
                         );
-                        const choose = async (index: number, value: string) => {
+                        const choose = async (ariaLabel: string, value: string) => {
+                            const trigger = ctx.mustQuery<HTMLButtonElement>(
+                                `[aria-label="${ariaLabel}"]`,
+                            );
                             await ctx.actFlush(async () => {
-                                const select =
-                                    ctx.host.querySelectorAll("select")[index];
-                                select.value = value;
-                                select.dispatchEvent(
-                                    new Event("change", { bubbles: true }),
-                                );
+                                trigger.click();
+                                await flushMicrotasks(8);
+                            });
+                            const option = Array.from(
+                                ctx.document.querySelectorAll<HTMLElement>('[role="option"]'),
+                            ).find((el) => el.textContent?.includes(labels[value] ?? value));
+                            expect(option).toBeTruthy();
+                            await ctx.actFlush(async () => {
+                                option!.click();
                                 await flushMicrotasks(8);
                             });
                         };
-                        await choose(0, kind);
-                        if (id) await choose(1, id);
+                        await choose("另存方式", kind);
+                        if (id) await choose("保存到", id);
                         await ctx.actFlush(() => { ctx.mustQuery("img").dispatchEvent(new Event("load")); });
                         expect(changes).toHaveLength(before);
                         const apply = ctx.host.querySelector<HTMLButtonElement>(

@@ -30,8 +30,15 @@ import {
     AlertDialogTitle,
 } from "../../components/ui/alert-dialog.tsx";
 import { Button } from "../../components/ui/button.tsx";
-import { Textarea } from "../../components/ui/textarea.tsx";
 import { Input } from "../../components/ui/input.tsx";
+import { Textarea } from "../../components/ui/textarea.tsx";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "../../components/ui/select.tsx";
 import { createRandomId } from "../../lib/random-id.ts";
 import { api, ApiError, json } from "../../lib/api.ts";
 import { SourcePicker, asSelection } from "./SourcePicker.tsx";
@@ -137,24 +144,33 @@ function Workspace(props: Saved) {
                 </p>
             )}
             {!!history.length && (
-                <label>
-                    研究记录
-                    <select
-                        value={current ?? ""}
-                        onChange={(e) => {
-                            setTaskId(e.target.value);
+                <div className="flex flex-col gap-1">
+                    <span className="text-sm font-medium">研究记录</span>
+                    <Select
+                        items={[
+                            ...(canStart ? [{ value: "__new__", label: "新研究" }] : []),
+                            ...history.map((h) => ({
+                                value: h.taskId,
+                                label: `${new Date(h.createdAt).toLocaleString()} · ${h.taskId.slice(0, 6)}`,
+                            })),
+                        ]}
+                        value={current || "__new__"}
+                        onValueChange={(value) => {
+                            setTaskId(value === "__new__" ? "" : (value ?? ""));
                             setSeed(undefined);
                         }}
                     >
-                        {canStart && <option value="">新研究</option>}
-                        {history.map((h) => (
-                            <option key={h.taskId} value={h.taskId}>
-                                {new Date(h.createdAt).toLocaleString()} ·{" "}
-                                {h.taskId.slice(0, 6)}
-                            </option>
-                        ))}
-                    </select>
-                </label>
+                        <SelectTrigger aria-label="研究记录"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                            {canStart && <SelectItem value="__new__">新研究</SelectItem>}
+                            {history.map((h) => (
+                                <SelectItem key={h.taskId} value={h.taskId}>
+                                    {`${new Date(h.createdAt).toLocaleString()} · ${h.taskId.slice(0, 6)}`}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
             )}
             {taskId === undefined ? (
                 !error && "读取中…"
@@ -239,7 +255,6 @@ function Plan({
     const [channel, setChannel] = useState<ResearchChannel | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    const [approved, setApproved] = useState("");
     const key = useRef({ hash: "", id: "" });
     useEffect(() => {
         const ac = new AbortController();
@@ -277,7 +292,7 @@ function Plan({
     const hash = JSON.stringify([payload, budget]);
     const submissionSignal = useAiSubmission(hash);
     async function submit() {
-        if (busy || approved !== hash) return;
+        if (busy || invalid) return;
         setBusy(true);
         setError("");
         if (key.current.hash !== hash)
@@ -389,20 +404,30 @@ function Plan({
                         : "没有可用的外部搜索通道，请关闭全网搜索。"
                     : pages.length ? "仅访问指定站点，不搜索全网。" : "不访问网页或搜索全网。"}
             </p>
-            <label>
-                交叉核验接收方
-                <select value={pk} onChange={(e) => setPk(e.target.value)}>
-                    <option value="">选择模型</option>
-                    {options.map((m) => (
-                        <option key={m.id} value={m.id}>
-                            {m.providerName ?? m.providerId} · {m.displayName}
-                        </option>
-                    ))}
-                </select>
-            </label>
+            <div className="flex flex-col gap-1">
+                <span className="text-sm font-medium">核验模型</span>
+                <Select
+                    items={options.map((m) => ({
+                        value: m.id,
+                        label: `${m.providerName ?? m.providerId} · ${m.displayName}`,
+                    }))}
+                    value={pk}
+                    onValueChange={(value) => { if (value) setPk(value); }}
+                >
+                    <SelectTrigger aria-label="核验模型"><SelectValue placeholder="选择模型" /></SelectTrigger>
+                    <SelectContent>
+                        {options.map((m) => (
+                            <SelectItem key={m.id} value={m.id}>
+                                {`${m.providerName ?? m.providerId} · ${m.displayName}`}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            </div>
             <p>
+                核验模型将收到计划和所选资料、网页的标题与摘录。
                 预计 {estimatedCalls} 次调用（网页 {pages.length}、搜索 {Number(web)}、核验 1），
-                每次重定向另计，可能产生费用。暂停计入时长。
+                每次重定向另计。暂停计入时长。
             </p>
             <details>
                 <summary>调整上限 · 最多 {calls} 次调用，{minutes} 分钟</summary>
@@ -436,22 +461,11 @@ function Plan({
             ) : calls < estimatedCalls && (
                 <p role="status">调用上限低于预计次数，可能只能保留部分证据，无法完成核验。</p>
             )}
-            <label className="research-check">
-                <Checkbox
-                    data-ask-action="research-approve"
-                    checked={approved === hash}
-                    onCheckedChange={(next) => setApproved(next ? hash : "")}
-                />
-                同意按此范围访问网络，并将计划和所选资料、网页的标题与摘录发送给{" "}
-                {model ? `${model.providerName ?? model.providerId} / ${model.modelId}` : "所选服务商"}
-                。
-            </label>
             {error && <p role="alert">{error}</p>}
             <Button
                 variant="default"
                 data-ask-action="research-submit"
-                data-agent-confirm="按计划检索和核验，可能产生费用"
-                disabled={invalid || approved !== hash}
+                disabled={invalid}
                 onClick={submit}
             >
                 {busy ? "提交中…" : "开始研究"}
@@ -769,7 +783,7 @@ function Run({
                     <AlertDialogHeader>
                         <AlertDialogTitle>中止研究？</AlertDialogTitle>
                         <AlertDialogDescription>
-                            保留已完成的证据。已发送的调用可能收费，中止后无法恢复。
+                            保留已完成的证据。已发送的请求无法撤回，中止后无法恢复。
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

@@ -92,6 +92,7 @@ export async function imageTargets(
         targets.push({
             modelPk: m.id,
             modelId: m.modelId,
+            scope: provider.scope,
             providerName: provider.name,
             configurationId: m.configurationId,
             origin: new URL(provider.baseUrl).origin,

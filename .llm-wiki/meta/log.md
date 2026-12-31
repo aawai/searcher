@@ -1067,3 +1067,12 @@
 ## [2026-12-30T03:41:54.762Z] observe
 - slug: "obs-2026-12-30-悉地计划已迁至独立仓库", title: "悉地计划已迁至独立仓库", relevance: "high"
 
+## [2026-12-30T03:54:49.787Z] observe
+- slug: "obs-2026-12-30-悉地默认随包托管原生-postgresql", title: "悉地默认随包托管原生 PostgreSQL", relevance: "high"
+
+## [2026-12-30T05:49:43.415Z] observe
+- slug: "obs-2026-12-30-cliproxyapihome-公开目录不是当前密钥的报价", title: "CLIProxyAPIHome 公开目录不是当前密钥的报价", relevance: "high"
+
+## [2026-12-30T06:00:42.131Z] observe
+- slug: "obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审", title: "AI 服务商接入与用量方案 V2（待评审）", relevance: "medium"
+

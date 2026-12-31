@@ -10,6 +10,7 @@ import { AdminOverview } from "./AdminOverview.tsx";
 import { AdminSystemSettings } from "./AdminSystemSettings.tsx";
 import { AdminBackupRestore } from "./AdminBackupRestore.tsx";
 import { AdminUsersView } from "../features/admin/AdminUsersView.tsx";
+import { AdminAiView } from "../features/admin/AdminAiView.tsx";
 import { AdminAuditView } from "../features/admin/AdminAuditView.tsx";
 import { useAppState } from "./state.tsx";
 import "./admin.css";
@@ -59,6 +60,7 @@ export function AdminPage() {
         <AdminShell activeTab={activeTab}>
             {activeTab === "overview" && <AdminOverview />}
             {activeTab === "users" && <AdminUsersView />}
+            {activeTab === "ai" && <AdminAiView />}
             {activeTab === "settings" && <AdminSystemSettings />}
             {activeTab === "audit" && <AdminAuditView />}
             {activeTab === "backup" && <AdminBackupRestore />}

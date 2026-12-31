@@ -36,7 +36,7 @@ function setInputValue(node: HTMLTextAreaElement | HTMLInputElement, value: stri
     node.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-test("研究范围变更必须重新确认；全网无通道时禁止提交", async () => {
+test("研究范围变更无需重复确认；校验调用上限和全网渠道", async () => {
     const sent: string[] = [];
     await withMockFetch(
         async (input, init) => {
@@ -87,7 +87,7 @@ test("研究范围变更必须重新确认；全网无通道时禁止提交", as
                         "textarea",
                     ),
                 );
-                const [web, approve] = Array.from(
+                const [web] = Array.from(
                     ctx.document.querySelectorAll<HTMLElement>(
                         '[role="checkbox"]',
                     ),
@@ -96,30 +96,21 @@ test("研究范围变更必须重新确认；全网无通道时禁止提交", as
                     setInputValue(plan, "查证新报告");
                     setInputValue(pages, "https://example.com/report");
                 });
-                await click(approve);
-                expect([
-                    plan.value,
-                    pages.value,
-                    approve.getAttribute("aria-checked") === "true",
-                ]).toEqual(["查证新报告", "https://example.com/report", true]);
+                // V2.1 M4: no redundant second approval checkbox; valid plan + source/page enables submit immediately.
                 expect(button("开始研究").disabled).toBe(false);
                 const calls = ctx.mustQuery<HTMLInputElement>('input[type="number"]');
                 const limits = calls.closest("details")!;
                 expect(limits.open).toBe(false);
                 await click(limits.querySelector("summary")!);
-                await ctx.actFlush(() => setInputValue(calls, "1"));
+                await ctx.actFlush(() => setInputValue(calls, "0"));
                 expect(button("开始研究").disabled).toBe(true);
+                await ctx.actFlush(() => setInputValue(calls, "1"));
                 expect(ctx.mustQuery('[role="status"]').textContent).toContain("部分证据");
-                await click(approve);
                 await ctx.actFlush(async () =>
                     setInputValue(pages, "https://other.example.com/report"),
                 );
-                expect(approve.getAttribute("aria-checked") === "true").toBe(
-                    false,
-                );
-                expect(button("开始研究").disabled).toBe(true);
+                expect(button("开始研究").disabled).toBe(false);
                 await click(web);
-                await click(approve);
                 expect(button("开始研究").disabled).toBe(true);
                 expect(sent).toEqual([]);
             }),
@@ -184,32 +175,30 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         await render("s");
         expect(ctx.document.body.textContent).toContain("摘录-A");
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="research-save"]').click());
-        await ctx.actFlush(() => {
-            const select = ctx.mustQuery<HTMLSelectElement>("select");
-            select.value = "B";
-            select.dispatchEvent(new Event("change", { bubbles: true }));
-        });
+        const chooseHistory = async (labelIncludes: string) => {
+            const trigger = ctx.mustQuery<HTMLButtonElement>('[aria-label="研究记录"]');
+            await ctx.actFlush(() => trigger.click());
+            const option = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="option"]'))
+                .find((el) => el.textContent?.includes(labelIncludes));
+            expect(option).toBeTruthy();
+            await ctx.actFlush(() => option!.click());
+        };
+        await chooseHistory("B");
         save.resolve(okEnvelopeResponse({ messageId: "report" }));
         await ctx.actFlush(async () => { await save.promise; });
         expect(opened).toEqual([]);
         expect(ctx.document.body.textContent).toContain("摘录-B");
-        const change = (id: string) => ctx.actFlush(() => {
-            const select = ctx.mustQuery<HTMLSelectElement>("select");
-            select.value = id;
-            select.dispatchEvent(new Event("change", { bubbles: true }));
-        });
-        await change("");
+        await chooseHistory("新研究");
         await ctx.actFlush(() => {
-            const [plan, pages] = ctx.document.querySelectorAll("textarea");
+            const [plan, pages] = ctx.document.querySelectorAll<HTMLTextAreaElement>('textarea[data-slot="textarea"]');
             setInputValue(plan, "核对报告");
             setInputValue(pages, "https://example.com/report");
         });
-        await ctx.actFlush(() => ctx.document.querySelectorAll<HTMLElement>('[role="checkbox"]')[1].click());
         const button = Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent?.includes("开始研究"))!;
         expect(button.disabled).toBe(false);
         await ctx.actFlush(() => button.click());
         expect(submitted).toBe(true);
-        await change("B");
+        await chooseHistory("B");
         start.resolve(okEnvelopeResponse({ taskId: "C" }));
         await ctx.actFlush(async () => { await start.promise; });
         expect(ctx.document.body.textContent).toContain("摘录-B");
@@ -223,20 +212,20 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
             Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent === label)!.click(),
         );
         await clickAction("调整范围");
-        await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLTextAreaElement>("textarea"), "保留我的修改"));
+        await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLTextAreaElement>('textarea[data-slot="textarea"]'), "保留我的修改"));
         await ctx.actFlush(() => ctx.mustQuery('fieldset [role="checkbox"]').click());
         await render("s", true);
-        expect(ctx.mustQuery<HTMLTextAreaElement>("textarea").value).toBe("保留我的修改");
+        expect(ctx.mustQuery<HTMLTextAreaElement>('textarea[data-slot="textarea"]').value).toBe("保留我的修改");
         expect(ctx.mustQuery('fieldset [role="checkbox"]').getAttribute("aria-checked")).toBe("false");
         await clickAction("确认范围并继续");
         expect(ctx.document.body.textContent).not.toContain("摘录-B");
-        expect(ctx.document.querySelector("textarea")).toBeNull();
+        expect(ctx.document.querySelector('textarea[data-slot="textarea"]')).toBeNull();
         reload.resolve(new Response(null, { status: 403 }));
         await ctx.actFlush(async () => { await reload.promise; });
         denied = false;
         running = false;
-        await change("A");
-        await change("B");
+        await chooseHistory("A");
+        await chooseHistory("B");
         expect(ctx.document.body.textContent).toContain("摘录-B");
         authorized = false;
         await render(null);

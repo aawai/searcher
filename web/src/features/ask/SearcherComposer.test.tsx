@@ -50,11 +50,13 @@ function ComposerHarness({
     onReady,
     incompatible = false,
     appsAvailable = true,
+    alternateSearch = false,
     onComposer,
 }: {
     onComposer?: (api: ReturnType<typeof useAui>) => void;
     incompatible?: boolean;
     appsAvailable?: boolean;
+    alternateSearch?: boolean;
     draftKey?: number;
     mentionCommand?: { note: MentionedNoteItem; version: number };
     onReady?: (controls: {
@@ -62,7 +64,7 @@ function ComposerHarness({
     }) => void;
 }) {
     const aui = useAui();
-    const [tools, setTools] = useMentionState({ apps: incompatible });
+    const [tools, setTools] = useMentionState({ apps: incompatible, webSearch: false });
     const [items, setItems] = useMentionState<MentionedNoteItem[]>(
         mentionCommand ? [mentionCommand.note] : [],
     );
@@ -75,7 +77,9 @@ function ComposerHarness({
 
     return (
         <SearcherComposer
-            models={[TEST_MODEL]}
+            models={alternateSearch
+                ? [TEST_MODEL, { ...TEST_MODEL, id: "other", nativeWebSearchMode: "gemini_native" }]
+                : [TEST_MODEL]}
             modelOptions={[
                 {
                     id: TEST_MODEL.id,
@@ -89,7 +93,7 @@ function ComposerHarness({
             onChangeGenerationConfig={() => {}}
             supportsTools={!incompatible}
             toolsConfig={tools}
-            onChangeToolsConfig={(next) => setTools({ apps: !!next.apps })}
+            onChangeToolsConfig={(next) => setTools({ apps: !!next.apps, webSearch: !!next.webSearch })}
             capabilities={{ tools: { apps: appsAvailable } } as AiCapabilitiesDto}
             layoutMode="adaptive"
             draftKey={draftKey}
@@ -107,10 +111,12 @@ function renderComposer({
     onNewMessage = () => Promise.resolve(true),
     incompatible,
     appsAvailable,
+    alternateSearch,
 }: {
     onComposer?: (api: ReturnType<typeof useAui>) => void;
     incompatible?: boolean;
     appsAvailable?: boolean;
+    alternateSearch?: boolean;
     draftKey?: number;
     mentionCommand?: { note: MentionedNoteItem; version: number };
     onReady?: (controls: {
@@ -141,6 +147,7 @@ function renderComposer({
                         draftKey={draftKey}
                         incompatible={incompatible}
                         appsAvailable={appsAvailable}
+                        alternateSearch={alternateSearch}
                         mentionCommand={mentionCommand}
                         onReady={onReady}
                         onComposer={onComposer}
@@ -240,6 +247,24 @@ test("application search follows server availability even for a tool-capable mod
         await ctx.render(renderComposer({ appsAvailable: true }));
         await ctx.actFlush(() => toggle().click());
         expect(toggle().getAttribute("aria-checked")).toBe("true");
+    });
+});
+
+test("联网搜索两个入口均可借用其他模型，失去支持后仍可关闭", async () => {
+    await withMounted(async (ctx) => {
+        await ctx.render(renderComposer({ alternateSearch: true }));
+        const quick = ctx.mustQuery<HTMLButtonElement>('[data-ask-action="web-search-toggle"]');
+        expect(quick.getAttribute("aria-disabled")).not.toBe("true");
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="settings"]').click());
+        const toggle = () => ctx.mustQuery<HTMLButtonElement>('[data-ask-tool="webSearch"]', document.body);
+        expect(toggle().parentElement?.textContent).toContain("联网搜索需切换模型");
+        await ctx.actFlush(() => toggle().click());
+        expect(quick.getAttribute("aria-pressed")).toBe("true");
+        await ctx.render(renderComposer({ alternateSearch: false }));
+        await ctx.actFlush(() => toggle().click());
+        expect(quick.getAttribute("aria-pressed")).toBe("false");
+        expect(quick.getAttribute("aria-disabled")).toBe("true");
+        expect(toggle().disabled).toBe(true);
     });
 });
 

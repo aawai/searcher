@@ -31,7 +31,7 @@ test("只读首发允许普通和临时即时提问，拒绝写入任何对话�
         vi.stubEnv("AI_ROLLOUT", "*=send,chat=read");
         try {
             const send = (params: Partial<ChatStreamRequest>) => service.chat.immediate(owner, {
-                message: "提问", confirmUnknownCost: true, ...params,
+                message: "提问", ...params,
             });
             for (const interaction of [{ modelPk: null }, { tools: { webSearch: true } }])
                 await expect(send({ interaction })).rejects.toMatchObject({ statusCode: 403 });
@@ -51,10 +51,10 @@ test("继承检索默认值需本人已开启，模型支持不是授权，单�
     await withAiService({ mock: { models: [toolModel], chatText: "回答" } }, async ({ service }) => {
         for (const tool of ["documents", "apps", "webSearch"] as const)
             await expect(service.chat.immediate(owner, {
-                message: "提问", tools: { [tool]: true }, inheritedTools: [tool], confirmUnknownCost: true,
+                message: "提问", tools: { [tool]: true }, inheritedTools: [tool],
             })).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("个人检索") });
         const stream = await service.chat.immediate(owner, {
-            message: "提问", tools: { apps: true }, inheritedTools: [], confirmUnknownCost: true,
+            message: "提问", tools: { apps: true }, inheritedTools: [],
         });
         expect(await new Response(stream).text()).toContain("event: done");
     });
@@ -91,7 +91,7 @@ test.each(["claim", "dispatch"])("自动对话在 %s 授权后默认模型变化
             return target;
         });
         const task = await service.tasks.submit(owner, {
-            kind: "chat", requestKey: stage, confirmUnknownCost: true,
+            kind: "chat", requestKey: stage,
             payload: { message: "提问", ...(stage === "dispatch" && {
                 automaticModel: true, providerId: one.providerId, modelId: one.modelId,
             }) },
@@ -115,14 +115,14 @@ test.each(["即时", "后台"].flatMap(mode => ["个人", "星标"].map(scope =>
         };
         await choose(one.id);
         switchDefault = () => choose(two.id);
-        const request = { message: "提问", confirmUnknownCost: true };
+        const request = { message: "提问" };
         if (mode === "即时") {
             const events = await new Response(await service.chat.immediate(owner, request)).text();
             expect(events).toContain("event: error");
             expect(events).not.toContain("STALE-901");
         } else {
             const task = await service.tasks.submit(owner, {
-                kind: "chat", requestKey: "stale-route", payload: request, confirmUnknownCost: true,
+                kind: "chat", requestKey: "stale-route", payload: request,
             });
             await service.tasks.wait(owner, task.taskId);
         }
@@ -159,7 +159,7 @@ test.each(["异步授权", "事务守卫"])("已有检查点在结果%s失效后
             }
         });
         const task = await service.tasks.submit(owner, {
-            kind: "chat", requestKey: "denied-result", payload: { message: "提问" }, confirmUnknownCost: true,
+            kind: "chat", requestKey: "denied-result", payload: { message: "提问" },
         });
         const done = await service.tasks.wait(owner, task.taskId);
         expect(checkpoint).toBe("CHECKPOINT-437");
@@ -188,7 +188,7 @@ test.each(["claim", "dispatch"])("继承工具在 %s 授权后被关闭时，事
             return target;
         });
         const task = await service.tasks.submit(owner, {
-            kind: "chat", requestKey: stage, confirmUnknownCost: true,
+            kind: "chat", requestKey: stage,
             payload: { message: "提问", tools: { documents: true }, inheritedTools: ["documents"] },
         });
         const result = await service.tasks.wait(owner, task.taskId);
@@ -212,7 +212,7 @@ test.each([
         SSE_DONE,
     ]);
     await withAiService({ mock: { models: ["gpt-4o"], onChat } }, async ({ service }) => {
-        const request = { message: "提问", confirmUnknownCost: true };
+        const request = { message: "提问" };
         const direct = await collectChatStream(service.streamChat(owner, request));
         expect(direct.done).toMatchObject({ ...usage, usage });
 
@@ -246,7 +246,6 @@ test("新建持久对话：一次派发、同键重连、终态与活动叶同�
                 kind: "chat",
                 payload: { message: "一次提交", interaction: { modelPk: null, tools: { webSearch: false } } },
                 requestKey: "same",
-                confirmUnknownCost: true,
             };
             const [a, b] = await Promise.all([
                 service.tasks.submit(owner, input),
@@ -292,7 +291,7 @@ test("对话偏好只允许本人可见的模型，更新使旧发送失效，�
             const [other] = await service.listModels(SECOND_USER.id);
             const interaction = { modelPk: mine.id, tools: { apps: false } };
             const submit = (payload: object) => service.tasks.submit(owner, {
-                kind: "chat", requestKey: crypto.randomUUID(), confirmUnknownCost: true,
+                kind: "chat", requestKey: crypto.randomUUID(),
                 payload: { message: "测试", ...payload },
             });
             await expect(submit({ interaction: { modelPk: other.id } })).rejects.toMatchObject({ statusCode: 409 });
@@ -354,7 +353,6 @@ test("旧自动标题在实时与同键重连均隔离引用，重放版本可�
                 conversationId,
                 message: "继续",
                 requestKey: "reuse-title",
-                confirmUnknownCost: true,
                 expectedRevision: 5,
                 expectedBranchRevision: 1,
                 expectedActiveLeafMessageId: first.messageId,
@@ -507,12 +505,10 @@ test("聊天按用途选模型，负向探测同时阻止新请求、历史图�
                 const probe = await tasks.submit(owner, {
                     kind: "capability.probe",
                     requestKey: "deny-" + purpose,
-                    confirmUnknownCost: true,
                     payload: {
                         purpose,
                         modelPk: special.id,
                         configurationId: configured.configurationId,
-                        confirmCall: true,
                     },
                 });
                 expect((await tasks.wait(owner, probe.taskId)).status).toBe(
@@ -580,7 +576,7 @@ test.each([false, true])("记录记忆期间撤权或写入失败均不会留下
             });
             try {
                 const task = await service.tasks.submit(owner, {
-                    kind: "chat", requestKey: "dispatch", confirmUnknownCost: true,
+                    kind: "chat", requestKey: "dispatch",
                     payload: { message: "我的日程", context: { references: [
                         { type: "document", id: doc.id, version: doc.version },
                     ] } },
@@ -699,7 +695,7 @@ test("已绑定临时任务重新打开时不借用其他窗口的租约", async
                 await service.purgeTemporaryConversation(owner, id, opened.temporaryLease!.id);
                 renewed = (await service.renewTemporaryLease(owner, id, other.id)).id === other.id;
             };
-            const task = await service.tasks.submit(owner, { kind: "chat", requestKey: "lease", confirmUnknownCost: true, payload });
+            const task = await service.tasks.submit(owner, { kind: "chat", requestKey: "lease", payload });
             await service.tasks.wait(owner, task.taskId);
             expect(renewed).toBe(true);
         },
@@ -756,7 +752,6 @@ test("工具文档在第二次请求发出后被锁定，实时流不发送迟�
             const stream = await service.chat.immediate(owner, {
                 message: "读说明",
                 tools: { documents: true },
-                confirmUnknownCost: true,
             });
             const events = await new Response(stream).text();
             expect(calls).toBe(2);
@@ -826,7 +821,6 @@ test.each(["有效", "文档锁定", "自动路由变化"])(
                     const { taskId } = await old.submit(owner, {
                         kind: "chat",
                         requestKey: "recover-tool",
-                        confirmUnknownCost: true,
                         payload: {
                             message: "读取说明",
                             tools: { documents: true },
@@ -980,7 +974,6 @@ test.each([
                 const request = {
                     kind: "chat",
                     requestKey: "search-receipt",
-                    confirmUnknownCost: true,
                     payload: { message: "搜索", tools: { webSearch: true } },
                 };
                 const task = await service.tasks.submit(owner, request);
@@ -1032,7 +1025,6 @@ test("空的截断回答不保留结果锚点，也不推进主线", async () =>
             const task = await service.tasks.submit(owner, {
                 kind: "chat",
                 requestKey: "empty-cut",
-                confirmUnknownCost: true,
                 payload: { message: "问题" },
             });
             const result = await service.tasks.wait(owner, task.taskId);
@@ -1126,7 +1118,6 @@ test.each([false, true])("未知工具、空查询与被拦截网页不记尝试
             const task = await service.tasks.submit(owner, {
                 kind: "chat",
                 requestKey: "metered-search",
-                confirmUnknownCost: true,
                 payload: { message: "请搜索", tools: { webSearch: true } },
             });
             const result = await service.tasks.wait(owner, task.taskId);
@@ -1174,7 +1165,7 @@ test("更新会话偏好后，只有本人能停止后台续问且不返回旧�
     } }, async ({ service }) => {
         const root = (await collectChatStream(service.streamChat(owner, { message: "根节点" }))).meta!;
         const { taskId } = await service.tasks.submit(owner, {
-            kind: "chat", requestKey: "stop-stale", confirmUnknownCost: true,
+            kind: "chat", requestKey: "stop-stale",
             payload: { conversationId: root.conversationId, expectedRevision: 0, expectedBranchRevision: 1,
                 expectedActiveLeafMessageId: root.messageId, message: "续问" },
         });
@@ -1250,7 +1241,6 @@ for (const scenario of ["只沿已推进的前驱续写", "遇 A→B→A 停止�
                     kind: "chat",
                     requestKey: "second",
                     payload: { ...payload, attachments },
-                    confirmUnknownCost: true,
                 };
                 const next = await service.tasks.submit(owner, submit);
                 await started.promise;
@@ -1346,7 +1336,6 @@ test.each([400, 408, 502, 504])(
                 const request = {
                     kind: "chat",
                     requestKey: "upstream-status",
-                    confirmUnknownCost: true,
                     payload: { message: "一次请求" },
                 };
                 const first = await service.tasks.submit(owner, request);
@@ -1425,7 +1414,6 @@ test.each([
                     const first = await old.submit(owner, {
                         kind: "chat",
                         requestKey: "once",
-                        confirmUnknownCost: true,
                         payload: {
                             ...(main && {
                                 conversationId: main.conversationId,
@@ -1585,7 +1573,6 @@ test("A→B→A 后既不补齐旧客户端缺失的前置条件，也不接受�
                             ...precondition,
                         },
                         requestKey: crypto.randomUUID(),
-                        confirmUnknownCost: true,
                     }),
                 ).rejects.toMatchObject({ statusCode: 409 });
             }
@@ -1630,7 +1617,6 @@ test("已领取的后台聊天在预占后回退，不能再向上游派发，�
                         kind: "chat",
                         payload: { message: "仅内部" },
                         requestKey: "before-disable",
-                        confirmUnknownCost: true,
                     });
                     const result = await tasks.wait(owner, task.taskId);
                     expect(result.status).toBe("failed");

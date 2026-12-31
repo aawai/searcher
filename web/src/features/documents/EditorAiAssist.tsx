@@ -31,7 +31,7 @@ import {
 import type { AiCapabilitiesDto, AiModelDto } from "@shared/ai/types.ts";
 import { useSpaceResource } from "../ask/space-resource.ts";
 import type { DocumentPageDto } from "@shared/documents.ts";
-import { api, ApiError, chatStream } from "../../lib/api.ts";
+import { api, chatStream } from "../../lib/api.ts";
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -562,7 +562,6 @@ export function EditorAiAssistPanel({
 
             if (abortRef.current) return "error";
             invalidateRequest();
-            const epoch = requestEpoch.current;
             const controller = new AbortController();
             abortRef.current = controller;
             const run: LastRunMeta = {
@@ -607,7 +606,6 @@ export function EditorAiAssistPanel({
                 const response = await chatStream({
                     method: "POST",
                     expectedUserId: userId ?? undefined,
-                    verifyAiPermission: async () => requestEpoch.current === epoch && await verify(),
                     signal: controller.signal,
                     body: JSON.stringify(payload),
                 }, fetchFnRef.current);
@@ -748,7 +746,6 @@ export function EditorAiAssistPanel({
                 }
             } catch (err: unknown) {
                 statusResult = "error";
-                if (err instanceof ApiError && err.code === 428 && params.conversationId) return "error";
                 if (!controller.signal.aborted && !(err instanceof Error && err.name === "AbortError")) {
                     setError(
                         err instanceof Error ? err.message : "AI 生成失败",

@@ -566,6 +566,7 @@ export interface UserDetailDialogProps {
     onResetPassword: (user: AdminUserDto) => void;
     onToggleDisable: (user: AdminUserDto) => void;
     onDelete: (user: AdminUserDto) => void;
+    onEditSharedQuota?: (user: AdminUserDto) => void;
 }
 
 export function UserDetailDialog({
@@ -577,6 +578,7 @@ export function UserDetailDialog({
     onResetPassword,
     onToggleDisable,
     onDelete,
+    onEditSharedQuota,
 }: UserDetailDialogProps) {
     const activeUser = useLastDefined(user);
     const { copied, copyError, copy } = useCopyText(user?.id ?? "");
@@ -724,6 +726,17 @@ export function UserDetailDialog({
                         </div>
                     )}
                     <div className="admin-inspector-close-group flex items-center gap-2 ms-auto">
+                        {activeUser && onEditSharedQuota && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                data-admin-user-action="shared-quota"
+                                onClick={() => onEditSharedQuota(activeUser)}
+                            >
+                                共享 AI 额度
+                            </Button>
+                        )}
                         {isSelf && <AccountSecurityLinkButton size="sm" />}
                         <Button
                             type="button"

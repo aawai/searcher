@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-30T03:41:54.805Z",
+  "last_updated": "2026-12-30T06:00:42.182Z",
   "pages": {
     "concepts/abortcontroller-and-request-cancellation": {
       "type": "concept",
@@ -4574,6 +4574,38 @@
       "created": "2026-12-29",
       "updated": "2026-12-29"
     },
+    "sources/obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审": {
+      "type": "source",
+      "title": "Observation: AI 服务商接入与用量方案 V2（待评审）",
+      "tags": [
+        "searcher",
+        "ai",
+        "providers",
+        "usage"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审",
+      "relevance": "medium",
+      "observed_at": "2026-12-30T06:00:42.129Z",
+      "created": "2026-12-30",
+      "updated": "2026-12-30"
+    },
+    "sources/obs-2026-12-30-cliproxyapihome-公开目录不是当前密钥的报价": {
+      "type": "source",
+      "title": "Observation: CLIProxyAPIHome 公开目录不是当前密钥的报价",
+      "tags": [
+        "searcher",
+        "ai",
+        "models",
+        "pricing"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-30-cliproxyapihome-公开目录不是当前密钥的报价",
+      "relevance": "high",
+      "observed_at": "2026-12-30T05:49:43.411Z",
+      "created": "2026-12-30",
+      "updated": "2026-12-30"
+    },
     "sources/obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托": {
       "type": "source",
       "title": "Observation: 悉地（Siddhi）支持团队从辅助走向委托",
@@ -4615,6 +4647,19 @@
       "slug": "obs-2026-12-30-悉地计划已迁至独立仓库",
       "relevance": "high",
       "observed_at": "2026-12-30T03:41:54.760Z",
+      "created": "2026-12-30",
+      "updated": "2026-12-30"
+    },
+    "sources/obs-2026-12-30-悉地默认随包托管原生-postgresql": {
+      "type": "source",
+      "title": "Observation: 悉地默认随包托管原生 PostgreSQL",
+      "tags": [
+        "Siddhi,PostgreSQL"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-30-悉地默认随包托管原生-postgresql",
+      "relevance": "high",
+      "observed_at": "2026-12-30T03:54:49.786Z",
       "created": "2026-12-30",
       "updated": "2026-12-30"
     },

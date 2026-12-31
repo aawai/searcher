@@ -23,7 +23,6 @@ import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 
 export interface SendChatRequestOptions {
     request?: ChatStreamRequest;
-    verifyAiPermission?: () => Promise<boolean>;
     entry?: "inline";
     inheritedTools?: ChatStreamRequest["inheritedTools"];
     onMeta?: (meta: StreamMeta) => void;
@@ -837,7 +836,6 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 const response = await chatStream({
                     method: "POST",
                     expectedUserId: currentUser.id,
-                    verifyAiPermission: sendOptions?.verifyAiPermission,
                     body: JSON.stringify(
                         sendOptions?.request ? {
                             ...sendOptions.request,

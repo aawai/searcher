@@ -16,7 +16,6 @@ const readOnly = aiStage("read");
 const restricted = (reason: AiRolloutResponse["reason"]) => ({ ...readOnly, reason });
 const outsideScope = restricted("account");
 const invalid = restricted("invalid");
-const production = restricted("production");
 const all = aiStage("send");
 const paused = "此能力暂未开放，已有内容仍可查看。";
 
@@ -34,11 +33,9 @@ export function rollout(userId: string): AiRolloutResponse {
 export function deploymentRollout(): AiRolloutResponse {
     const configured = process.env.AI_ROLLOUT;
     if (configured === undefined) {
-        // Keep production on its approved rollout until the separate release gate.
         const mode = process.env.NODE_ENV;
         return mode === undefined || mode === "test" || mode === "development"
-            ? all
-            : production;
+            ? all : restricted("production");
     }
     let stages = aiStage("read");
     for (const token of configured.split(",")) {

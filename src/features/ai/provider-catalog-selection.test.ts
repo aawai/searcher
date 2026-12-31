@@ -15,6 +15,8 @@ it("invalidates automatic routing when an earlier visible system star becomes pe
             fetchFn: async () => jsonResponse({ data: [{ id: "chat", supports_text: true }] }) });
         const first = await providers.createProvider(user, connection);
         await providers.updateProvider(user, first.id, { scope: "system" }, true);
+        const [star] = await providers.listModels(user, first.id, true);
+        await providers.updateModel(user, star.id, { visibleToUsers: true, isDefault: true }, true);
         const second = await providers.createProvider(user, { ...connection, name: "Second", baseUrl: "https://second.example/v1" });
         const target = await providers.resolveTargetModel(user);
         expect(target.provider.id).toBe(second.id);
@@ -132,6 +134,23 @@ it("rejects stale connection reviews before discovery and manual writes", () =>
         await expect(providers.previewExisting(user, provider.id, shared.updatedAt)).rejects.toMatchObject({ statusCode: 403 });
         expect(calls).toBe(before);
         expect((await providers.listModels(user)).some(m => m.modelId === "private")).toBe(false);
+    }));
+
+it("keeps a hidden shared withdrawal out of personal routing and a chat withdrawal out of image selection", () =>
+    withAiTestStore(async store => {
+        let data = [{ id: "chat", supports_text: true }, { id: "paint", supports_image_generation: true }];
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: Date.now,
+            fetchFn: async () => jsonResponse({ data }) });
+        const shared = await providers.createProvider(user, { ...connection, scope: "system" }, true);
+        const personal = await providers.createProvider(user, { ...connection, name: "Personal" });
+        data = data.slice(1);
+        for (const provider of [shared, personal]) {
+            const preview = await providers.previewExisting(user, provider.id, provider.updatedAt, true);
+            await providers.applyExisting(user, provider.id, { previewId: preview.previewId, selected: ["chat"] }, true);
+            if (provider === shared) expect((await providers.resolveTargetModel(user)).provider.id).toBe(personal.id);
+        }
+        await expect(providers.resolveTargetModel(user)).rejects.toThrow("下架");
+        expect((await providers.resolvePurposeModel(user, "imageGeneration")).model.modelId).toBe("paint");
     }));
 
 it("does not redirect a withdrawn star to another provider, and rolls back mixed batches", () =>

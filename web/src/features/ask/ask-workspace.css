@@ -418,6 +418,10 @@
     &[data-tools-active="true"] {
         color: var(--accent);
     }
+    &[aria-pressed="true"] {
+        background: var(--surface-soft);
+        color: var(--accent);
+    }
     &[aria-expanded="true"] {
         background: var(--surface-soft);
         color: var(--foreground);
@@ -540,6 +544,18 @@
     .ask-composer-surface .model-trigger {
         padding-inline: 6px 4px;
         max-width: min(200px, 52vw);
+    }
+}
+
+@container ask-composer (max-width: 280px) {
+    .ask-composer-surface .ask-composer__toolbar {
+        flex-wrap: wrap;
+    }
+    .ask-composer__tools-left {
+        gap: 2px;
+    }
+    .ask-composer-surface .model-trigger {
+        max-width: min(140px, 42vw);
     }
 }
 

@@ -1,6 +1,8 @@
 export * from "@shared/ai/model-capabilities.ts";
+import type { ProviderProtocol } from "@shared/ai/provider-protocol.ts";
 import {
     BUILTIN_MODEL_PRESETS,
+    resolveReasoningTransportFromMetadata,
     getTransportSupportedLevels,
     inferReasoningCapabilityFromName,
     isStrictReasoningModel,
@@ -12,7 +14,6 @@ import {
     type ReasoningCapabilitySource,
     type ReasoningEffort,
     type ReasoningTransport,
-    validateReasoningTransport,
 } from "@shared/ai/model-capabilities.ts";
 
 function filterValidLevels(raw: unknown): ReasoningEffort[] {
@@ -63,8 +64,10 @@ export function resolveEffectiveCapabilityFromMetadata(
         };
     }
 
-    if (metadata.fields) return { status: "unknown", levels: [], source: "unknown" };
-    const preset = BUILTIN_MODEL_PRESETS[modelId.toLowerCase()];
+    const key = modelId.toLowerCase();
+    const preset = Object.hasOwn(BUILTIN_MODEL_PRESETS, key)
+        ? BUILTIN_MODEL_PRESETS[key]
+        : undefined;
     if (preset) {
         return {
             status: preset.status,
@@ -78,23 +81,23 @@ export function resolveEffectiveCapabilityFromMetadata(
         { status: "unknown", levels: [], source: "unknown" };
 }
 
-export function resolveReasoningTransportFromMetadata(
-    metadata: ModelMetadata,
-): ReasoningTransport {
-    const rawTransport = metadata.capabilities?.overrides?.transport ??
-        metadata.capabilities?.discovered?.transport ??
-        metadata.capabilities?.transport ??
-        metadata.reasoningTransport ??
-        metadata.transport;
-    return validateReasoningTransport(rawTransport) ??
-        { type: "openai_reasoning_effort" };
-}
-
 export function resolveNativeWebSearchModeFromMetadata(
     metadata: ModelMetadata,
+    protocol?: ProviderProtocol,
 ): NativeWebSearchMode {
     const mode = metadata.capabilities?.overrides?.nativeWebSearch?.mode;
-    return isValidNativeWebSearchMode(mode) ? mode : "disabled";
+    if (isValidNativeWebSearchMode(mode)) return mode;
+    const discovered = metadata.fields?.nativeWebSearch;
+    if (
+        discovered?.value === true &&
+        (discovered.source === "provider" ||
+            discovered.source === "home" ||
+            discovered.source === "preset")
+    ) {
+        if (protocol === "gemini") return "gemini_native";
+        if (protocol === "openai-compatible") return "openai_responses";
+    }
+    return "disabled";
 }
 
 export function populateModelDtoCapabilitiesFromMetadata(

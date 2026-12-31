@@ -46,6 +46,7 @@ import {
     ResetPasswordDialog,
     UserDetailDialog,
 } from "./AdminUserDialogs.tsx";
+import { AdminUserSharedQuotaDialog } from "./AdminUserSharedQuotaDialog.tsx";
 import {
     AdminListStateCard,
     AdminPill,
@@ -250,6 +251,7 @@ export function AdminUsersView() {
     const [userFilter, setUserFilter] = useState<UserFilter>("all");
     const [userSuccess, setUserSuccess] = useState("");
     const [createModalOpen, setCreateModalOpen] = useState(false);
+    const [quotaTarget, setQuotaTarget] = useState<AdminUserDto | null>(null);
     const [activeModal, setActiveModal] = useState<
         { kind: UserModalKind; user: AdminUserDto } | null
     >(null);
@@ -640,6 +642,14 @@ export function AdminUsersView() {
                     }
                 }}
                 onDelete={(target) => openModal("delete", target)}
+                onEditSharedQuota={(target) => setQuotaTarget(target)}
+            />
+
+            <AdminUserSharedQuotaDialog
+                userId={quotaTarget?.id ?? null}
+                username={quotaTarget?.username}
+                open={Boolean(quotaTarget)}
+                onClose={() => setQuotaTarget(null)}
             />
 
             <ResetPasswordDialog

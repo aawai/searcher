@@ -55,7 +55,6 @@ function submissionError(e: unknown) {
             404: "对话或模型已不可用。",
             409: "分支、授权或预算已变化，请核对后再发送。",
             423: "内容已锁定。",
-            428: e.message,
             429: "任务过多，请稍后再试。",
         };
         return new ApiError(
@@ -448,14 +447,13 @@ export function createChatObserver(callbacks: Callbacks) {
         emit();
         return true;
     }
-    async function submit(input: TaskRequest, verifyAiPermission?: () => Promise<boolean>) {
+    async function submit(input: TaskRequest) {
         const signal = account.signal,
             observation = reads.signal;
         signal.throwIfAborted();
         if (input.kind !== "chat") throw new Error("仅支持对话任务");
         const init = {
             ...json("POST", input),
-            verifyAiPermission,
             signal,
             expectedUserId: callbacks.expectedUserId,
         };

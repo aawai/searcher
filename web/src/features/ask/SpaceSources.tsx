@@ -14,6 +14,13 @@ import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { Textarea } from "../../components/ui/textarea.tsx";
 import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "../../components/ui/select.tsx";
+import {
     Dialog,
     DialogContent,
     DialogDescription,
@@ -309,18 +316,28 @@ function ImportPanel({
                     {sizeLabel(list.used)} / {sizeLabel(limits.account)}
                 </small>
             )}
-            <select
-                data-ask-field="source-kind"
-                aria-label="资料来源"
+            <Select
+                items={[
+                    { value: "file", label: "本地文件" },
+                    { value: "text", label: "粘贴文字" },
+                    { value: "document", label: "文档与文件夹" },
+                    { value: "attachment", label: "已有附件" },
+                    { value: "reuse", label: "复用其他空间资料" },
+                ]}
                 value={mode}
-                onChange={(e) => setMode(e.target.value)}
+                onValueChange={(value) => { if (value) setMode(value); }}
             >
-                <option value="file">本地文件</option>
-                <option value="text">粘贴文字</option>
-                <option value="document">文档与文件夹</option>
-                <option value="attachment">已有附件</option>
-                <option value="reuse">复用其他空间资料</option>
-            </select>
+                <SelectTrigger data-ask-field="source-kind" aria-label="资料来源">
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    <SelectItem value="file">本地文件</SelectItem>
+                    <SelectItem value="text">粘贴文字</SelectItem>
+                    <SelectItem value="document">文档与文件夹</SelectItem>
+                    <SelectItem value="attachment">已有附件</SelectItem>
+                    <SelectItem value="reuse">复用其他空间资料</SelectItem>
+                </SelectContent>
+            </Select>
             {mode === "file" && (
                 <label className="source-drop">
                     选择、拖入或粘贴文件
@@ -381,18 +398,29 @@ function ImportPanel({
             )}
             {mode === "document" && (
                 <>
-                    <select
-                        aria-label="候选文件夹"
+                    <Select
+                        items={[
+                            { value: "*", label: "全部文件夹" },
+                            ...[...folders].map(([id, name]) => ({
+                                value: id!,
+                                label: name ?? "",
+                            })),
+                        ]}
                         value={folder}
-                        onChange={(e) => setFolder(e.target.value)}
+                        onValueChange={(value) => { if (value) setFolder(value); }}
                     >
-                        <option value="*">全部文件夹</option>
-                        {[...folders].map(([id, name]) => (
-                            <option key={id} value={id!}>
-                                {name}
-                            </option>
-                        ))}
-                    </select>
+                        <SelectTrigger aria-label="候选文件夹">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="*">全部文件夹</SelectItem>
+                            {[...folders].map(([id, name]) => (
+                                <SelectItem key={id} value={id!}>
+                                    {name ?? ""}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                     <small>文件夹只用于筛选。仅保存勾选版本的快照，不跟随原文更新，也不自动加入新文档。</small>
                 </>
             )}
@@ -543,22 +571,32 @@ function ImportPanel({
                             {d.state !== "sending" &&
                                 d.state !== "queued" &&
                                 d.state !== "parsing" && (
-                                    <select
-                                        aria-label={`保存方式：${d.input.title}`}
+                                    <Select
+                                        items={[
+                                            { value: "__add__", label: "新增（同名时询问）" },
+                                            { value: "new", label: "同名另存" },
+                                            ...(d.input.kind !== "reuse"
+                                                ? (list?.items
+                                                      .filter((i) => i.current && !i.pending)
+                                                      .map((i) => ({
+                                                          value: i.id,
+                                                          label: `更新 ${i.title} · v${i.current?.version}`,
+                                                      })) ?? [])
+                                                : []),
+                                        ]}
                                         value={
                                             d.input.replace?.sourceId ??
-                                            (d.input.separate ? "new" : "")
+                                            (d.input.separate ? "new" : "__add__")
                                         }
-                                        onChange={(e) => {
+                                        onValueChange={(raw) => {
+                                            const value = raw === "__add__" ? "" : (raw ?? "");
                                             const current = list?.items.find(
-                                                (i) => i.id === e.target.value,
+                                                (i) => i.id === value,
                                             )?.current;
                                             update(d.id, {
                                                 input: {
                                                     ...d.input,
-                                                    separate:
-                                                        e.target.value ===
-                                                        "new",
+                                                    separate: value === "new",
                                                     replace: current
                                                         ? asSelection(current)
                                                         : undefined,
@@ -566,26 +604,28 @@ function ImportPanel({
                                             });
                                         }}
                                     >
-                                        <option value="">
-                                            新增（同名时询问）
-                                        </option>
-                                        <option value="new">同名另存</option>
-                                        {d.input.kind !== "reuse" &&
-                                            list?.items
-                                                .filter(
-                                                    (i) =>
-                                                        i.current && !i.pending,
-                                                )
-                                                .map((i) => (
-                                                    <option
-                                                        key={i.id}
-                                                        value={i.id}
-                                                    >
-                                                        更新 {i.title} · v
-                                                        {i.current?.version}
-                                                    </option>
-                                                ))}
-                                    </select>
+                                        <SelectTrigger aria-label={`保存方式：${d.input.title}`}>
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__add__">新增（同名时询问）</SelectItem>
+                                            <SelectItem value="new">同名另存</SelectItem>
+                                            {d.input.kind !== "reuse" &&
+                                                list?.items
+                                                    .filter(
+                                                        (i) =>
+                                                            i.current && !i.pending,
+                                                    )
+                                                    .map((i) => (
+                                                        <SelectItem
+                                                            key={i.id}
+                                                            value={i.id}
+                                                        >
+                                                            {`更新 ${i.title} · v${i.current?.version}`}
+                                                        </SelectItem>
+                                                    ))}
+                                        </SelectContent>
+                                    </Select>
                                 )}
                             {d.state === "error" && (
                                 <Button disabled={!list} onClick={() => submit([d])}>
@@ -953,18 +993,31 @@ export function SaveAnswerSource({
                             {spaces.data && !spaces.data.length && (
                                 <p>请先新建空间。</p>
                             )}
-                            <select
-                                aria-label="目标空间"
-                                value={target}
-                                onChange={(e) => setTarget(e.target.value)}
+                            <Select
+                                items={[
+                                    { value: "__none__", label: "选择空间" },
+                                    ...(spaces.data?.map((s) => ({
+                                        value: s.id,
+                                        label: s.name,
+                                    })) ?? []),
+                                ]}
+                                value={target || "__none__"}
+                                onValueChange={(value) =>
+                                    setTarget(value === "__none__" ? "" : (value ?? ""))
+                                }
                             >
-                                <option value="">选择空间</option>
-                                {spaces.data?.map((s) => (
-                                    <option key={s.id} value={s.id}>
-                                        {s.name}
-                                    </option>
-                                ))}
-                            </select>
+                                <SelectTrigger aria-label="目标空间">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="__none__">选择空间</SelectItem>
+                                    {spaces.data?.map((s) => (
+                                        <SelectItem key={s.id} value={s.id}>
+                                            {s.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                             <Input
                                 aria-label="资料名称"
                                 placeholder="资料名称"

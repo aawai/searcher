@@ -105,8 +105,8 @@ async function askWithAltEnter(page: Page, text = QUESTION) {
         .waitFor();
     await search.press("Alt+Enter");
     await card(page).waitFor({ state: "visible" });
-    // This fixture sends each question to the configured external search service.
-    await page.locator('[data-ask-action="approve-cost"]').click();
+    // V2.1 zero-friction: web search sends directly with no blocking cost confirmation modal.
+    assertEquals(await page.locator('[data-ask-action="approve-cost"]').count(), 0);
     await waitSearchFocus(page, true);
     await suggestions(page).waitFor({ state: "hidden" });
 }
@@ -677,29 +677,28 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                 await body.filter({ hasText: LAST_TOKENS }).waitFor();
                 const oldUrl = page.url();
                 await page.locator(".ask-composer__textarea").fill(followUp);
-                const followUpResponse = () => page.waitForResponse((response) => {
+                let submissions = 0;
+                const submitted = page.waitForResponse((response) => {
                     const request = response.request();
                     return request.method() === "POST" && new URL(response.url()).pathname === "/api/ai/chat/stream" &&
                         request.postDataJSON()?.message === followUp;
                 });
-                const before = fake.chatBodies.length;
-                const submitted = followUpResponse();
+                page.on("request", (request) => {
+                    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/ai/chat/stream" &&
+                        request.postDataJSON()?.message === followUp) submissions++;
+                });
                 await page.locator('[data-ask-action="send"]').click();
-                const challenge = await submitted;
-                assertEquals(challenge.status(), 428);
-                assertEquals(fake.chatBodies.length, before);
-                const requestBody = challenge.request().postDataJSON();
+                const stream = await submitted;
+                assertEquals(stream.status(), 200);
+                assertEquals(await page.locator('[data-ask-action="approve-cost"]').count(), 0);
+                const requestBody = stream.request().postDataJSON();
                 assertEquals(requestBody.conversationId, new URL(oldUrl).pathname.split("/").pop());
                 assert(Number.isInteger(requestBody.expectedRevision));
                 assert(Number.isInteger(requestBody.expectedBranchRevision));
                 assertEquals(requestBody.tools.webSearch, true);
                 assertEquals(requestBody.tools.documents, true);
-                const approved = followUpResponse();
-                await page.locator('[data-ask-action="approve-cost"]').click();
-                const stream = await approved;
-                assertEquals(stream.status(), 200);
-                assertEquals(stream.request().postDataJSON(), requestBody);
                 await page.locator("[data-answer-id]").filter({ hasText: LAST_TOKENS }).nth(1).waitFor();
+                assertEquals(submissions, 1);
                 await page.locator('[data-ask-action="stop"]').waitFor({ state: "hidden" });
                 assertEquals(page.url(), oldUrl);
                 const path = "/api/ai/conversations/" + new URL(oldUrl).pathname.split("/").pop();

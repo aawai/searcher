@@ -16,7 +16,6 @@ import {
     SSE_DONE,
 } from "./test-helpers.ts";
 import { comparisonExecutor } from "./comparison-task.ts";
-import { withCostRequest } from "./cost-consent.ts";
 import { comparisonView } from "./comparison-store.ts";
 import type {
     ComparisonRequest,
@@ -266,19 +265,26 @@ test("跨账户、撤销、忙碌与失效资料不产生调用，已占额度�
                     "UPDATE ai_messages SET status='complete' WHERE id='other'",
                 ),
             );
-            const { limits, revision } = await service.tasks.limits(
-                "user:" + owner,
+            await store.nativeTransaction((db) =>
+                db.prepare("UPDATE ai_providers SET scope='system', owner_user_id=NULL").run(),
             );
+            const modelsAfterScope = await service.providers.listModels(owner);
+            const refreshedTargets = p.targets.map((target) => ({
+                ...target,
+                configurationId: modelsAfterScope.find((m) => m.id === target.modelPk)!.configurationId!,
+            }));
+            const scopedPayload = { ...p, targets: refreshedTargets };
+            const { limits, revision } = await service.tasks.limits("system");
             await service.tasks.setLimits(
-                "user:" + owner,
+                "system",
                 { ...limits, maxCalls: 1 },
                 revision,
             );
-            const a = await submit();
+            const a = await submit(scopedPayload);
             expect((await service.tasks.wait(owner, a.taskId)).status).toBe(
                 "partial",
             );
-            const b = await submit();
+            const b = await submit(scopedPayload);
             expect((await service.tasks.wait(owner, b.taskId)).status).toBe(
                 "failed",
             );
@@ -288,7 +294,7 @@ test("跨账户、撤销、忙碌与失效资料不产生调用，已占额度�
                     .prepare("UPDATE ai_models SET enabled=0 WHERE id=?")
                     .run(p.targets[0].modelPk),
             );
-            await expect(submit()).rejects.toMatchObject({ statusCode: 404 });
+            await expect(submit(scopedPayload)).rejects.toMatchObject({ statusCode: 404 });
             expect(calls).toBe(1);
         },
     );
@@ -349,11 +355,6 @@ test("比较仅发送本次勾选资料；双端选叶发生 ABA 后已派发候
                         revision: payload.revision + 1,
                     });
             }
-            await expect(withCostRequest({ path: "/api/ai/tasks" }, () => submit())).rejects.toMatchObject({
-                statusCode: 428,
-                data: { eachTime: true, scope: expect.stringContaining("所选 1 份资料全文") },
-            });
-            expect(sent).toEqual([]);
             const task = await submit();
             await dispatched;
             try {

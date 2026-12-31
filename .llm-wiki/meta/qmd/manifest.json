@@ -3042,6 +3042,22 @@
       "role": "evidence",
       "type": "source"
     },
+    "documents/evidence/sources/obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审",
+      "contentHash": "2fa11efece34464465028a1b88212dfe13e5007d01203861bec4b2ebfaa91fd1",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-30-cliproxyapihome-公开目录不是当前密钥的报价.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-30-cliproxyapihome-公开目录不是当前密钥的报价.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-30-cliproxyapihome-公开目录不是当前密钥的报价",
+      "contentHash": "49ed74b82491801805df77b0df6c492be9a64f65641aebc2f7e823d7bf8b39d5",
+      "role": "evidence",
+      "type": "source"
+    },
     "documents/evidence/sources/obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托.md": {
       "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托.md",
       "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
@@ -3063,6 +3079,14 @@
       "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
       "pageId": "sources/obs-2026-12-30-悉地计划已迁至独立仓库",
       "contentHash": "44ac464824519b167a1b8be034984ca3c5b5a8151e9c03f59077da6b39b8f8e9",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-30-悉地默认随包托管原生-postgresql.md": {
+      "sourcePath": "/home/aawei/searcher/.llm-wiki/wiki/sources/obs-2026-12-30-悉地默认随包托管原生-postgresql.md",
+      "vaultId": "7df972e5-7ec0-457f-8e49-9045e238829f",
+      "pageId": "sources/obs-2026-12-30-悉地默认随包托管原生-postgresql",
+      "contentHash": "f710e3c6230d255d485e279bba0b9ca9aa0d2405519b9fec38e2c63e4bad62cf",
       "role": "evidence",
       "type": "source"
     },

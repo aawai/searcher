@@ -1,6 +1,24 @@
 import type { TaskAttempt } from "@shared/ai/tasks.ts";
 import { formatPicos } from "@shared/ai/pricing.ts";
 
+const purposeLabels: Record<string, string> = {
+    "chat": "对话",
+    "research": "研究",
+    "comparison": "模型对比",
+    "web-search": "联网搜索",
+    "webpage-fetch": "读取网页",
+    "image-generation": "生成图片",
+    "image-editing": "编辑图片",
+    "logo": "生成图标",
+    "capability.probe": "能力验证",
+    "source-index": "资料索引",
+    "unknown": "未知用途",
+};
+
+export function usagePurposeLabel(purpose: string) {
+    return Object.hasOwn(purposeLabels, purpose) ? purposeLabels[purpose] : purpose;
+}
+
 /** Keep the original billing precision even for sub-micro estimates. */
 export function amount(value: number | string, decimals = 6) {
     if (decimals === 12) return formatPicos(String(value));
@@ -10,9 +28,8 @@ export function amount(value: number | string, decimals = 6) {
 }
 
 export function attemptUsage(a: TaskAttempt) {
-    if (a.status === "released") return "未派发，已释放预留";
-    const ceiling = a.upperMicros == null ? "" : ` · 费用上界 ${amount(a.upperMicros)} ${a.currency}`;
-    if (a.status === "prepared") return "尚未派发" + ceiling;
+    if (a.status === "released") return "未派发，已取消";
+    if (a.status === "prepared") return "等待派发";
     const usage = [
         `输入 ${a.inputTokens ?? "未报告"} / 输出 ${a.outputTokens ?? "未报告"} Token`,
         a.requestedImages ? `图片申请 ${a.requestedImages} 张` : "",
@@ -23,14 +40,6 @@ export function attemptUsage(a: TaskAttempt) {
               : "",
         a.durationMs == null ? "耗时未报告" : `${a.durationMs} ms`,
     ];
-    if (a.costMicros != null) {
-        usage.push(`服务商回执 ${amount(a.costMicros)} ${a.currency}`);
-    } else if (a.estimatedPicos != null && a.estimateCurrency) {
-        usage.push(`${a.estimatePartial ? "部分估算" : "估算"} ${amount(a.estimatedPicos, 12)} ${a.estimateCurrency}`);
-    } else {
-        usage.push("费用未报告" + ceiling);
-    }
-    if (a.receiptConflict) usage.push("回执冲突，保留原金额");
-    if (a.overLimit) usage.push("超出上限");
+    if (a.overLimit) usage.push("超出限额");
     return usage.filter(Boolean).join(" · ");
 }

@@ -1,5 +1,6 @@
 import { geminiModelId, providerApiRoot, resolveProviderProtocol, isLocalOllama, type AuthMode, type ProviderProtocol } from "@shared/ai/provider-protocol.ts";
 import { planModel, reviewModel, validateChoice } from "./provider-model-plan.ts";
+import { resolveKnownModelProfile } from "./chat-presets.ts";
 import { RULE_VERSION } from "./provider-catalog-rules.ts";
 import type { PurposeDefaults } from "@shared/ai/capability.ts";
 import type { ModelChoice, ProviderPreview, ProviderSelection } from "@shared/ai/provider-preview.ts";
@@ -75,9 +76,9 @@ export class ProviderSetups {
         if (input.manualModels && (input.previewId || input.changes))
             throw new AiServiceError("不能同时使用手动添加和目录预览", 400);
         if (!input.manualModels && !input.previewId) {
-            if (input.changes || input.editingDefault || input.generationDefault || input.requestKey)
+            if (input.changes || input.editingDefault || input.generationDefault)
                 throw new AiServiceError("请先获取模型后再确认用途", 400);
-            return write();
+            if (!input.requestKey) return write();
         }
         const id = input.previewId ?? input.requestKey;
         if (!id || (input.previewId && input.requestKey && input.requestKey !== id))
@@ -131,12 +132,32 @@ export function manualCatalog(models: ModelChoice[]): ProviderCatalog {
         models: models.map((choice) => {
             if (!choice.chat && !choice.imageGeneration && !choice.imageEditing)
                 throw new AiServiceError("请为每个手动添加的模型选择用途", 400);
+            const profile = choice.chat ? resolveKnownModelProfile(choice.id) : undefined;
+            const reasoningCapability = profile
+                ? profile.reasoning.status === "supported"
+                    ? {
+                          status: "supported" as const,
+                          levels: [...profile.reasoning.levels],
+                          ...(profile.reasoning.defaultLevel
+                              ? { defaultLevel: profile.reasoning.defaultLevel }
+                              : {}),
+                          source: "preset" as const,
+                      }
+                    : { status: "unsupported" as const, levels: [], source: "preset" as const }
+                : { status: "unknown" as const, levels: [], source: "unknown" as const };
             return {
-                id: choice.id, displayName: choice.id, supportsText: !!choice.chat,
-                supportsStreaming: true, supportsTools: false, supportsVision: false,
-                supportsImageGeneration: !!choice.imageGeneration, supportsImageEditing: !!choice.imageEditing,
+                id: choice.id,
+                displayName: choice.id,
+                supportsText: !!choice.chat,
+                supportsStreaming: true,
+                supportsTools: profile?.tools ?? false,
+                supportsVision: profile?.vision ?? false,
+                supportsImageGeneration: !!choice.imageGeneration,
+                supportsImageEditing: !!choice.imageEditing,
                 imageProtocol: choice.imageProtocol,
-                reasoningCapability: { status: "unknown", levels: [], source: "unknown" },
+                reasoningCapability,
+                ...(profile?.contextWindow ? { contextWindow: profile.contextWindow } : {}),
+                ...(profile?.maxOutputTokens ? { maxOutputTokens: profile.maxOutputTokens } : {}),
             };
         }),
     };

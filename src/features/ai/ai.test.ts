@@ -1269,7 +1269,9 @@ test("AI Service: admin can switch provider scope between user and system while 
             assertEquals(promoted.scope, "system");
             assertEquals(promoted.ownerUserId, null);
 
-            // Normal user now sees only enabled m-alpha (disabled m-beta stays hidden)
+            // Promotion does not publish even an enabled personal model.
+            assertEquals(await service.listModels("user-2", undefined, false), []);
+            await service.updateModel("admin-1", alpha.id, { visibleToUsers: true }, true);
             const userModels = await service.listModels(
                 "user-2",
                 undefined,

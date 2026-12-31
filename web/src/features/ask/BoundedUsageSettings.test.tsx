@@ -1,19 +1,17 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { withMounted } from "../../testing/react.ts";
 import type { PageHost } from "../../app/page-host.tsx";
-import type { TaskAttempt, UsageMetrics, UsagePeriod, UsageReport, UsageTotal } from "@shared/ai/tasks.ts";
-import { attemptUsage } from "./usage-display.ts";
+import type { UsageMetrics, UsagePeriod, UsageReport, UsageTotal } from "@shared/ai/tasks.ts";
 
 const usd: UsageTotal = {
     currency: "USD", settledMicros: 23, receipts: 1, receivedAt: 1700000000000,
-    reservedMicros: 45000, legacyMicros: 90, legacyDeclarations: 1,
-    estimatedPicos: "123456789012", estimates: 1, partial: 1,
-    sources: [{ source: "人工费率", version: "v2", tier: "标准", updatedAt: 1700000000000, covered: ["输入"] }],
+    reservedMicros: 0, legacyMicros: 0, legacyDeclarations: 0,
+    estimatedPicos: "0", estimates: 0, partial: 0, sources: [],
 };
 const metrics: UsageMetrics = {
-    calls: 2, possibleCalls: 1, images: 1, requestedImages: 2, pendingImages: 1, missingImages: 1,
-    inputTokens: 14, missingInput: 1, outputTokens: 0, missingOutput: 3,
-    durationMs: 500, missingDuration: 1, unknown: 1, conflicts: 0, free: 0,
+    calls: 2, possibleCalls: 0, images: 1, requestedImages: 1, pendingImages: 0, missingImages: 0,
+    inputTokens: 14, missingInput: 0, outputTokens: 20, missingOutput: 0,
+    durationMs: 500, missingDuration: 0, unknown: 0, conflicts: 0, free: 0,
     local: 0, subscription: 0, totals: [usd],
 };
 const report: UsageReport = {
@@ -24,10 +22,40 @@ const report: UsageReport = {
         maxDurationMs: 90000, maxConcurrent: 2, maxStorageBytes: 1048576,
     },
     period: "month", timeZone: "Asia/Shanghai", since: 1700000000000,
-    groups: [{ ...metrics, providerId: "p1", providerName: "代理", modelId: "m1", purpose: "chat" }],
-    affectedModels: [{ providerId: "p1", modelId: "m1" }], outstanding: 2,
-    holds: [], reservedMs: 500, overLimit: false, storageBytes: 123, reclaimableBytes: 70,
+    groups: [{ ...metrics, providerId: "p1", providerName: "个人代理", modelId: "m1", purpose: "chat" }],
+    affectedModels: [{ providerId: "p1", modelId: "m1" }], outstanding: 0,
+    holds: [], reservedMs: 0, overLimit: false, storageBytes: 123, reclaimableBytes: 70,
+    legacyPersonalCostLimitNotice: true,
+    sharedSummary: {
+        access: "allowed",
+        availableModelsCount: 2,
+        effectivePolicy: {
+            period: "month",
+            timeZone: "UTC",
+            maxCalls: 100,
+            maxImages: 10,
+            maxTokens: 50000,
+            maxCostMicros: null,
+            maxDurationMs: null,
+            currency: "USD",
+            maxConcurrent: 2,
+        },
+        usage: {
+            period: "month",
+            timeZone: "UTC",
+            since: 1700000000000,
+            resetsAt: 1702592000000,
+            calls: 5,
+            images: 1,
+            tokens: 1200,
+            reservedTokens: 0,
+            settledMicros: 0,
+            reservedMicros: 0,
+            currency: "USD",
+        },
+    },
 };
+
 const request = vi.fn();
 const authSession = { isCurrent: () => true };
 let owner: string;
@@ -44,158 +72,183 @@ vi.mock("../../lib/api.ts", () => ({
     api: (...args: unknown[]) => request(...args),
     json: (method: string, body: unknown) => ({ method, body }),
 }));
+
 beforeEach(() => {
-    owner = "owner";
-    request.mockReset().mockImplementation(async (path: string, init) => {
+    owner = "owner-m3";
+    globalThis.localStorage?.clear();
+    request.mockReset().mockImplementation(async (path: string) => {
         const period = new URL(path, "https://example.org").searchParams.get("period") as UsagePeriod;
-        return { ...report, period, limits: init.body?.limits ?? report.limits };
+        return { ...report, period };
     });
 });
 
-// Load the radio primitives inside withMounted, after it installs the browser globals.
-test("用量区分可能派发、缺失用量、回执、预占、估算和旧申报，不提供补录", async () => {
+test("个人设置已移除个人消费限额表单与 PUT /api/ai/usage，展示只读共享摘要与折叠基础用量", async () => {
     await withMounted(async (ctx) => {
         const { BoundedUsageSettings } = await import("./BoundedUsageSettings.tsx");
-        const { createAgent } = await import("@ui-sdk/react/agent");
-        const agent = createAgent();
         await ctx.render(<BoundedUsageSettings Link={Link} revision={0} providers={providers} />);
-        const text = ctx.host.textContent;
-        for (const label of ["已确认派发 2 次 · 可能派发 1 次", "输出 Token 未报告", "图片产出 1 张 · 申请 2 张 · 未决 1 张",
-            "1 次未报告产出", "费用未知 1 次", "服务商回执 0.000023", "本期预占 0.045", "未回执部分估算 0.123456789012", "仅计部分用量",
-            "人工费率 · v2", "已计入：输入", "历史个人申报 0.00009", "可清理 70 B"]) expect(text).toContain(label);
-        expect(text).not.toMatch(/待对账|补录|对账依据|确认个人申报|账单编号/);
-        expect(ctx.host.querySelector('input[name="cost"],input[name="evidence"]')).toBeNull();
-        expect(agent.snapshot().some((c) => c.label === "刷新用量")).toBe(true);
+        expect(ctx.host.querySelector('input[name="maxCalls"]')).toBeNull();
+        expect(ctx.host.querySelector('input[name="maxCostMicros"]')).toBeNull();
+        expect(request.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+
+        // Read-only shared summary visible
+        expect(ctx.host.textContent).toContain("系统共享额度");
+        expect(ctx.host.textContent).toContain("调用 5 / 100 次");
+
+        // Collapsed personal storage & basic usage section
+        const summary = [...ctx.host.querySelectorAll("summary")].find((s) =>
+            s.textContent?.includes("个人存储与基础用量"),
+        );
+        expect(summary).toBeTruthy();
+        expect(summary?.textContent).toContain("123 B");
+        await ctx.actFlush(() => summary!.click());
+        expect(ctx.host.textContent).toContain("可清理 70 B");
+        expect(ctx.host.textContent).toContain("请求 2 次");
+        expect(ctx.host.textContent).toContain("输入 14 / 输出 20 Token");
+        expect(ctx.host.textContent).not.toContain("服务商回执");
+        expect(ctx.host.textContent).not.toContain("本期预占");
+        expect(ctx.host.textContent).not.toContain("历史个人申报");
+        expect(ctx.host.textContent).not.toContain("费率来源");
     });
 });
 
-test("切换统计周期按账户时区重新加载，保留高级限制草稿和独立存储", async () => {
+test("同一模型按对话和研究分组时标题可区分", async () => {
+    const group = report.groups[0]!;
+    request.mockResolvedValue({ ...report, groups: [group, { ...group, purpose: "research" }] });
     await withMounted(async (ctx) => {
+        // Install the DOM before loading UI primitives.
         const { BoundedUsageSettings } = await import("./BoundedUsageSettings.tsx");
         await ctx.render(<BoundedUsageSettings Link={Link} revision={0} providers={providers} />);
-        const input = ctx.mustQuery<HTMLInputElement>('input[name="maxCalls"]');
-        input.value = "9";
-        for (const [label, period] of [["近 30 天", "30d"], ["累计", "total"], ["本月", "month"]]) {
-            const radio = [...ctx.host.querySelectorAll<HTMLElement>('[role="radio"]')].find((el) => el.textContent === label);
-            await ctx.actFlush(() => radio!.click());
-            expect(request).toHaveBeenLastCalledWith(`/api/ai/usage?period=${period}&timeZone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`, expect.objectContaining({ expectedUserId: owner }));
-            expect(ctx.mustQuery<HTMLInputElement>('input[name="maxCalls"]').value).toBe("9");
-            expect(ctx.host.textContent).toContain("附件及资料 123 B");
+        await ctx.actFlush(() => ctx.mustQuery("summary").click());
+        expect(ctx.host.textContent).toContain("个人代理 · m1 · 对话");
+        expect(ctx.host.textContent).toContain("个人代理 · m1 · 研究");
+    });
+});
+
+test("首次加载与刷新失败均可在折叠外重试，不保留过期共享额度", async () => {
+    await withMounted(async (ctx) => {
+        // Install the DOM before loading UI primitives.
+        const { BoundedUsageSettings } = await import("./BoundedUsageSettings.tsx");
+        for (const revision of [0, 1]) {
+            request.mockRejectedValueOnce(new Error("网络异常"));
+            await ctx.render(<BoundedUsageSettings Link={Link} revision={revision} providers={providers} />);
+            expect(ctx.host.textContent).toContain("共享额度与个人用量加载失败");
+            expect(ctx.host.textContent).not.toContain("调用 5 / 100 次");
+            expect(ctx.mustQuery("details").textContent).not.toContain("网络异常");
+            const retry = [...ctx.host.querySelectorAll("button")].find((button) => button.textContent === "重试")!;
+            expect(retry.closest("details")).toBeNull();
+            await ctx.actFlush(() => retry.click());
+            expect(ctx.host.textContent).toContain("调用 5 / 100 次");
+            expect(ctx.host.textContent).not.toContain("网络异常");
         }
     });
 });
 
-test("同名服务商和模型不合并，按用途汇总不损失微小估算或混合币种", async () => {
-    const group = report.groups[0]!;
-    const tiny = { ...usd, estimatedPicos: "0.4" };
-    request.mockResolvedValueOnce({ ...report, groups: [
-        { ...group, totals: [{ ...usd, estimatedPicos: "123456789012.4" }] },
-        { ...group, providerId: "p2", totals: [tiny, { ...tiny, currency: "CNY", estimatedPicos: "1" }] },
-    ] });
+test("旧个人限额账户展示一次性可关闭提示，关闭后再次挂载不再显示", async () => {
     await withMounted(async (ctx) => {
         const { BoundedUsageSettings } = await import("./BoundedUsageSettings.tsx");
         await ctx.render(<BoundedUsageSettings Link={Link} revision={0} providers={providers} />);
-        const summary = [...ctx.host.querySelectorAll("summary")].find((s) => s.textContent === "用量明细")!;
-        await ctx.actFlush(() => summary.click(), 10);
-        const panel = summary.parentElement!;
-        const select = (label: string) => ctx.actFlush(() => {
-            [...panel.querySelectorAll<HTMLElement>('[role="radio"]')].find((el) => el.textContent === label)!.click();
-        });
-        expect(panel.textContent).toContain("p1");
-        expect(panel.textContent).toContain("p2");
-        expect(panel.textContent).toContain("未回执部分估算 <0.000000000001");
-        await select("模型");
-        expect(panel.textContent?.match(/m1 · 已确认 2 次/g)).toHaveLength(2);
-        await select("用途");
-        expect(panel.textContent).toContain("对话 · 已确认 4 次");
-        expect(panel.textContent).toContain("0.123456789013");
-        expect(panel.textContent).toContain("CNY");
-        expect(panel.textContent).toContain("0.000000000001");
+        expect(ctx.host.querySelector('[data-ai-notice="legacy-personal-cost-limit"]')).not.toBeNull();
+        const closeBtn = ctx.mustQuery<HTMLButtonElement>('[aria-label="关闭提示"]');
+        await ctx.actFlush(() => closeBtn.click());
+        expect(ctx.host.querySelector('[data-ai-notice="legacy-personal-cost-limit"]')).toBeNull();
+
+        await ctx.render(<div />);
+        await ctx.render(<BoundedUsageSettings Link={Link} revision={1} providers={providers} />);
+        expect(ctx.host.querySelector('[data-ai-notice="legacy-personal-cost-limit"]')).toBeNull();
     });
 });
 
-test.each([["", null], ["0", 0], ["0.000007", 7]] as const)("费用上限 %s 与未设置区分，保存前展示影响范围", async (value, micros) => {
+test("已删除服务商缺失 providerName 时回退展示 providerId，不渲染 undefined", async () => {
+    request.mockReset().mockImplementation(async (path: string) => {
+        const period = new URL(path, "https://example.org").searchParams.get("period") as UsagePeriod;
+        return {
+            ...report,
+            period,
+            groups: [{ ...metrics, providerId: "deleted-prov", modelId: "m-old", purpose: "chat" }],
+        };
+    });
     await withMounted(async (ctx) => {
         const { BoundedUsageSettings } = await import("./BoundedUsageSettings.tsx");
         await ctx.render(<BoundedUsageSettings Link={Link} revision={0} providers={providers} />);
-        const input = ctx.mustQuery<HTMLInputElement>('input[name="maxCostMicros"]');
-        expect(input.value).toBe("");
-        expect(ctx.host.querySelector(`label[for="${input.id}"]`)?.textContent).toContain("费用上限");
-        expect(ctx.host.textContent).toContain("累计未回执 2 次");
-        expect(ctx.host.textContent).toContain("p1 / m1");
-        expect(ctx.host.textContent).toContain("无法确定费用上界或币种不一致");
-        await ctx.actFlush(() => {
-            input.value = value;
-            ctx.mustQuery<HTMLButtonElement>('button[type="submit"]').click();
-        });
-        expect(request).toHaveBeenLastCalledWith(expect.stringContaining("/api/ai/usage?"), expect.objectContaining({
-            method: "PUT", expectedUserId: owner,
-            body: { revision: 2, limits: { ...report.limits, maxCostMicros: micros } },
-        }));
+        const summary = [...ctx.host.querySelectorAll("summary")].find((s) =>
+            s.textContent?.includes("个人存储与基础用量"),
+        );
+        await ctx.actFlush(() => summary!.click());
+        expect(ctx.host.textContent).toContain("deleted-prov · m-old");
+        expect(ctx.host.textContent).not.toContain("undefined · m-old");
     });
 });
 
-test("切换账户后旧响应、用量和未提交的限额均不会出现在新账户", async () => {
+test("存在 personalUsage 时仅展示个人用量汇总并区分未报告 Token 与 0", async () => {
+    const personalMetrics: UsageMetrics = {
+        ...metrics,
+        calls: 1,
+        images: 0,
+        inputTokens: 0,
+        missingInput: 1,
+        outputTokens: 0,
+        missingOutput: 1,
+    };
+    request.mockReset().mockImplementation(async (path: string) => {
+        const period = new URL(path, "https://example.org").searchParams.get("period") as UsagePeriod;
+        return {
+            ...report,
+            period,
+            calls: 9,
+            inputTokens: 999,
+            outputTokens: 888,
+            groups: [
+                { ...metrics, providerId: "shared", providerName: "共享服务", modelId: "shared-m", purpose: "chat" },
+                { ...personalMetrics, providerId: "p-mine", providerName: "我的 Key", modelId: "m-mine", purpose: "chat" },
+            ],
+            personalUsage: {
+                ...personalMetrics,
+                groups: [{ ...personalMetrics, providerId: "p-mine", providerName: "我的 Key", modelId: "m-mine", purpose: "chat" }],
+            },
+        };
+    });
     await withMounted(async (ctx) => {
         const { BoundedUsageSettings } = await import("./BoundedUsageSettings.tsx");
-        const render = () => ctx.render(<BoundedUsageSettings Link={Link} revision={0} providers={providers} />);
-        await render();
-        ctx.mustQuery<HTMLInputElement>('input[name="maxCalls"]').value = "7";
-        const { resolve: finish, promise } = Promise.withResolvers<UsageReport>();
-        request.mockReturnValueOnce(promise);
-        await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>("button").click());
-        owner = "next";
-        request.mockResolvedValueOnce({ ...report, groups: [], affectedModels: [], storageBytes: 800 });
-        await render();
-        await ctx.actFlush(() => finish(report));
-        expect(ctx.host.textContent).not.toContain("p1");
-        expect(ctx.host.textContent).toContain("800 B");
-        expect(ctx.mustQuery<HTMLInputElement>('input[name="maxCalls"]').value).toBe("10");
+        await ctx.render(<BoundedUsageSettings Link={Link} revision={0} providers={providers} />);
+        const summary = [...ctx.host.querySelectorAll("summary")].find((s) =>
+            s.textContent?.includes("个人存储与基础用量"),
+        );
+        await ctx.actFlush(() => summary!.click());
+        expect(ctx.host.textContent).toContain("请求 1 次 · 图片 0 张 · 输入 未报告 / 输出 未报告 Token");
+        expect(ctx.host.textContent).toContain("我的 Key · m-mine");
+        expect(ctx.host.textContent).not.toContain("请求 9 次");
+        expect(ctx.host.textContent).not.toContain("共享服务 · shared-m");
     });
 });
 
-const attempt: TaskAttempt = {
-    attemptId: "a", providerId: "p", modelId: "m", status: "released", upperMicros: 20,
-    costMicros: null, currency: "USD", priceVersion: null, durationMs: null,
-    inputTokens: null, outputTokens: null, images: 0, upstreamId: null, overLimit: false,
-};
-test("任务详情不把预留图片当成已生成图片，明确报告零产出", () => {
-    const image = { ...attempt, requestedImages: 3, images: 3, reportedImages: null };
-    expect(attemptUsage({ ...image, status: "unknown" })).toContain("图片产出未决");
-    expect(attemptUsage({ ...image, status: "settled" })).toContain("图片产出未报告");
-    expect(attemptUsage({ ...image, status: "settled", reportedImages: 0 })).toContain("产出 0 张");
-});
-
-test("取消未派发不计费；已派发不承诺免费；成功未报告不混同结果未知；回执替代估算", () => {
-    expect(attemptUsage(attempt)).toBe("未派发，已释放预留");
-    expect(attemptUsage({ ...attempt, status: "unknown" })).toContain("费用未报告");
-    const done = { ...attempt, status: "settled" as const };
-    expect(attemptUsage(done)).not.toMatch(/免费|待对账|结果未知|回执/);
-    const estimated = { ...done, estimateCurrency: "USD", estimatedPicos: "1", estimatePartial: true };
-    expect(attemptUsage(estimated)).toContain("部分估算 0.000000000001 USD");
-    const settled = attemptUsage({ ...estimated, costMicros: 0 });
-    expect(settled).toContain("服务商回执 0 USD");
-    expect(settled).not.toContain("估算");
-});
-
-test("共享额度只向管理员按需展示系统和共享范围，不请求个人模型", async () => {
+test("个人汇总与分组保留部分用量，区分待确认和未报告的图片", async () => {
+    const pending = {
+        ...metrics, calls: 0, possibleCalls: 1, images: 0, pendingImages: 1,
+        inputTokens: 0, missingInput: 1, outputTokens: 0, missingOutput: 1,
+    };
+    const missing = { ...pending, calls: 1, possibleCalls: 0, pendingImages: 0, missingImages: 1 };
+    request.mockResolvedValue({
+        ...report,
+        personalUsage: {
+            ...metrics, possibleCalls: 1, requestedImages: 3, pendingImages: 1, missingImages: 1,
+            missingInput: 2, missingOutput: 2,
+            groups: [
+                { ...pending, providerId: "mine", modelId: "pending", purpose: "imageGeneration" },
+                { ...missing, providerId: "mine", modelId: "missing", purpose: "imageGeneration" },
+                { ...metrics, calls: 1, providerId: "mine", modelId: "known", purpose: "imageGeneration" },
+            ],
+        },
+    });
     await withMounted(async (ctx) => {
+        // Install the DOM before loading UI primitives.
         const { BoundedUsageSettings } = await import("./BoundedUsageSettings.tsx");
-        const render = () => ctx.render(<BoundedUsageSettings Link={Link} revision={0} providers={providers} />);
-        await render();
-        expect(ctx.host.textContent).not.toContain("系统与共享服务商限额");
-        owner = "admin";
-        await render();
-        expect(ctx.host.textContent).not.toContain("私用");
-        request.mockResolvedValueOnce({
-            limits: { ...report.limits, maxCostMicros: 0 },
-            exposure: { outstanding: 1, reason: "共享额度不足", affectedModels: [], holds: [{ currency: "USD", reservedMicros: 2 }] },
-        });
-        const summary = [...ctx.host.querySelectorAll("summary")].find((s) => s.textContent === "公用 · shared")!;
-        await ctx.actFlush(() => summary.click(), 10);
-        expect(request).toHaveBeenLastCalledWith("/api/ai/usage/provider:shared", expect.objectContaining({ expectedUserId: "admin" }));
-        expect(ctx.host.textContent).toContain("共享额度不足");
-        expect(ctx.host.textContent).toContain("共享累计预占 0.000002 USD");
-        expect(ctx.host.textContent).toContain("累计费用上限 0 USD");
+        await ctx.render(<BoundedUsageSettings Link={Link} revision={0} providers={providers} />);
+        const summary = [...ctx.host.querySelectorAll("summary")].find((s) =>
+            s.textContent?.includes("个人存储与基础用量"),
+        );
+        await ctx.actFlush(() => summary!.click());
+        expect(ctx.host.textContent).toContain("请求 2 次（另有 1 次待确认） · 图片 1 张，1 张待确认，1 次未报告 · 输入 14（部分未报告） / 输出 20（部分未报告） Token");
+        expect(ctx.host.textContent).toContain("图片 1 张待确认 · 输入 未报告 / 输出 未报告 Token");
+        expect(ctx.host.textContent).toContain("图片 1 次未报告 · 输入 未报告 / 输出 未报告 Token");
     });
 });

@@ -41,6 +41,12 @@ interface ProviderDialogProps {
     models?: AiModelDto[];
     defaults?: (PurposePolicy["defaults"] & { imageDefaults?: string }) | null;
     action?: "manual" | "review";
+    /** Streamlined preset + API key one-step atomic onboarding (e.g. from empty /ask). */
+    quickConnect?: boolean;
+    /** Only admin backend passes true to manage system-shared providers. */
+    allowSystemScope?: boolean;
+    /** Lock provider scope when opened from a dedicated surface. */
+    fixedScope?: "user" | "system";
     isAdmin: boolean;
     working: boolean;
     onClose: () => void;
@@ -51,15 +57,19 @@ const protocolItems = protocolChoices.map((value) => ({ value, label: protocols[
 function normalizedAddress(value: string) {
     return URL.parse(value)?.href.replace(/\/+$/, "") ?? value.trim();
 }
+function hostFallbackName(url: string) {
+    const parsed = URL.parse(url.trim());
+    return parsed?.hostname || "";
+}
 
 const presets = [
-    { value: "custom", label: "自定义", url: "" },
     { value: "openai", label: "OpenAI", url: "https://api.openai.com/v1" },
     { value: "deepseek", label: "DeepSeek", url: "https://api.deepseek.com/v1" },
-    { value: "openrouter", label: "OpenRouter", url: "https://openrouter.ai/api/v1" },
-    { value: "gemini", label: "Gemini", url: "https://generativelanguage.googleapis.com/v1beta" },
     { value: "anthropic", label: "Anthropic", url: "https://api.anthropic.com/v1" },
+    { value: "gemini", label: "Gemini", url: "https://generativelanguage.googleapis.com/v1beta" },
+    { value: "openrouter", label: "OpenRouter", url: "https://openrouter.ai/api/v1" },
     { value: "ollama", label: "Ollama", url: "http://localhost:11434" },
+    { value: "custom", label: "自定义", url: "" },
 ];
 
 export function ProviderDialog(props: ProviderDialogProps) {
@@ -76,17 +86,19 @@ export function ProviderDialog(props: ProviderDialogProps) {
     );
 }
 
-function ProviderForm({ editingProvider: editing, expectedUserId, action, models, defaults, isAdmin, working, onClose, onSave }: ProviderDialogProps) {
+function ProviderForm({ editingProvider: editing, expectedUserId, action, quickConnect = false, allowSystemScope = false, fixedScope, models, defaults, isAdmin, working, onClose, onSave }: ProviderDialogProps) {
+    const isQuick = quickConnect && !editing && !action;
+    const defaultPreset = isQuick ? presets[0] : presets.find((p) => p.value === "custom")!;
     const { can, authorize, state, refresh } = useAiPolicy();
     const writable = can("models", "write");
-    const [preset, setPreset] = useState("custom");
+    const [preset, setPreset] = useState(defaultPreset.value);
     const [protocol, setProtocol] = useState<ProtocolChoice>(editing?.protocol ?? "auto");
     const [authMode, setAuthMode] = useState<AuthMode>(editing?.authMode ?? "key");
-    const [name, setName] = useState(editing?.name ?? "");
-    const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? "");
+    const [name, setName] = useState(editing?.name ?? (isQuick ? defaultPreset.label : ""));
+    const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? (isQuick ? defaultPreset.url : ""));
     const touched = useRef({ name: false, url: false, protocol: false });
     const [apiKey, setApiKey] = useState("");
-    const [scope, setScope] = useState(editing?.scope ?? "user");
+    const [scope, setScope] = useState<"user" | "system">(fixedScope ?? editing?.scope ?? "user");
     const [enabled, setEnabled] = useState<boolean>();
     const [approve, setApprove] = useState(false);
     const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>(editing?.discoveryMode ?? "auto");
@@ -97,6 +109,8 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
     const [loading, setLoading] = useState(false);
     const request = useRef<AbortController | null>(null);
     const saving = useRef(false);
+    const quickKeyRef = useRef<{ fingerprint: string; key: string }>({ fingerprint: "", key: "" });
+    const apiKeyInputRef = useRef<HTMLInputElement>(null);
     const active = useRef(false);
     const [authorizing, setAuthorizing] = useState(false);
     const previousStep = useRef(review);
@@ -104,7 +118,9 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
     const manualButton = useRef<HTMLButtonElement>(null);
     const errorNotice = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        if (error) errorNotice.current?.scrollIntoView?.({ block: "nearest" });
+        if (!error) return;
+        errorNotice.current?.scrollIntoView?.({ block: "nearest" });
+        if (/(?:401|403|密钥|认证|api\s*key)/i.test(error)) apiKeyInputRef.current?.focus();
     }, [error]);
     useEffect(() => {
         if (previousStep.current && !review) {
@@ -124,8 +140,9 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
     const resolved = resolveProviderProtocol(baseUrl.trim(), protocol);
     const local = isLocalOllama(baseUrl.trim());
     const keyless = authMode === "none" && local && protocol === "ollama";
+    const resolvedName = name.trim() || (isQuick ? hostFallbackName(baseUrl) : "");
     const connection = {
-        name: name.trim(), baseUrl: baseUrl.trim(), apiKey: keyless ? "" : apiKey.trim(), scope,
+        name: resolvedName, baseUrl: baseUrl.trim(), apiKey: keyless ? "" : apiKey.trim(), scope,
         discoveryMode: resolved === "openai-compatible" ? discoveryMode : "auto" as const, protocol, authMode,
     };
     // Compare before interpreting /models: it may be part of the saved tenant root.
@@ -186,7 +203,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
         }
     }
 
-    async function save(selection: ProviderSelection & { selected?: string[] }) {
+    async function save(selection: ProviderSelection & { selected?: string[]; requestKey?: string }) {
         if (!valid || busy || conflicted || saving.current || (!writable && (action || review === "manual"))) return;
         saving.current = true;
         setAuthorizing(true);
@@ -204,6 +221,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                 ...(pending && approve ? { approveSharedUsage: true } : {}),
                 ...selection,
             });
+            if (!active.current) return;
             if (message && typeof message !== "string") {
                 if (selection.selected) setPreviousSelection(selection.selected);
                 setConflicted(true);
@@ -215,8 +233,29 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
         }
     }
 
+    function nextQuickRequestKey() {
+        // P1-11: include apiKey in the in-memory fingerprint so correcting a bad key uses a fresh requestKey (no 409)
+        // while double-clicking with identical input remains idempotent.
+        const fingerprint = JSON.stringify([connection.name, connection.baseUrl, connection.apiKey, connection.protocol, connection.authMode, connection.scope, connection.discoveryMode]);
+        if (quickKeyRef.current.fingerprint !== fingerprint || !quickKeyRef.current.key) {
+            quickKeyRef.current = { fingerprint, key: crypto.randomUUID() };
+        }
+        return quickKeyRef.current.key;
+    }
+
+    const suggestManualFallback = isQuick && !review && /(?:模型|目录|未获取|\/models)/i.test(error);
     const notice = <>
-        {error && <StatusBanner ref={errorNotice} tone="error">{error}</StatusBanner>}
+        {error && (
+            <StatusBanner ref={errorNotice} tone="error" className="flex flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 flex-1">{error}</span>
+                {suggestManualFallback && writable && (
+                    <Button type="button" variant="outline" size="sm" onClick={() => {
+                        setError("");
+                        setReview("manual");
+                    }}>填写模型 ID</Button>
+                )}
+            </StatusBanner>
+        )}
         {state === "failed" && <StatusBanner tone="error">
             模型权限获取失败，暂时只能查看。
             <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>重试获取权限</Button>
@@ -257,6 +296,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
         <form className="ai-provider-form" onSubmit={(event) => {
             event.preventDefault();
             if (editing) void save({});
+            else if (isQuick) void save({ requestKey: nextQuickRequestKey() });
             else void fetchPreview();
         }}>
             <FormFields className="ai-provider-fields">
@@ -266,10 +306,22 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                             const item = presets.find((p) => p.value === value);
                             if (!item) return;
                             setPreset(item.value);
-                            if (!touched.current.name) setName(item.url ? item.label : "");
-                            if (!touched.current.url) {
+                            setError("");
+                            quickKeyRef.current = { fingerprint: "", key: "" };
+                            if (isQuick) {
+                                // P1-01: in quick mode the URL field is hidden on non-custom presets;
+                                // always resync URL/name/protocol and clear apiKey so keys never go to a stale endpoint.
+                                touched.current = { name: false, url: false, protocol: false };
+                                setApiKey("");
+                                setName(item.url ? item.label : "");
                                 changeUrl(item.url);
-                                if (!touched.current.protocol) setProtocol(item.value === "ollama" ? "ollama" : "auto");
+                                setProtocol(item.value === "ollama" ? "ollama" : "auto");
+                            } else {
+                                if (!touched.current.name) setName(item.url ? item.label : "");
+                                if (!touched.current.url) {
+                                    changeUrl(item.url);
+                                    if (!touched.current.protocol) setProtocol(item.value === "ollama" ? "ollama" : "auto");
+                                }
                             }
                         }}>
                             <SelectTrigger id="ai-provider-preset" aria-label="服务商预设"><SelectValue /></SelectTrigger>
@@ -279,20 +331,24 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                         </Select>
                     </FormField>
                 )}
-                <FormField label="名称" labelFor="ai-provider-name">
-                    <Input id="ai-provider-name" required maxLength={100} disabled={busy} value={name}
-                        placeholder="如 OpenAI、DeepSeek" onInput={(e) => {
-                            touched.current.name = true;
-                            setName(e.currentTarget.value);
-                        }} />
-                </FormField>
-                <FormField label="Base URL" labelFor="ai-provider-base-url">
-                    <Input id="ai-provider-base-url" required type="url" maxLength={2048} disabled={busy}
-                        placeholder="https://api.openai.com/v1" value={baseUrl} onInput={(e) => {
-                            touched.current.url = true;
-                            changeUrl(e.currentTarget.value);
-                        }} />
-                </FormField>
+                {(!isQuick || preset === "custom") && (
+                    <>
+                        <FormField label="名称" labelFor="ai-provider-name">
+                            <Input id="ai-provider-name" required={!isQuick} maxLength={100} disabled={busy} value={name}
+                                placeholder={isQuick ? "留空默认使用域名" : "如 OpenAI、DeepSeek"} onInput={(e) => {
+                                    touched.current.name = true;
+                                    setName(e.currentTarget.value);
+                                }} />
+                        </FormField>
+                        <FormField label="Base URL" labelFor="ai-provider-base-url">
+                            <Input id="ai-provider-base-url" required type="url" maxLength={2048} disabled={busy}
+                                placeholder="https://api.openai.com/v1" value={baseUrl} onInput={(e) => {
+                                    touched.current.url = true;
+                                    changeUrl(e.currentTarget.value);
+                                }} />
+                        </FormField>
+                    </>
+                )}
                 {local && resolved === "ollama" && (
                     <label className="flex items-start gap-2">
                         <Checkbox aria-label="本机免认证" checked={keyless} disabled={busy} onCheckedChange={(checked) => {
@@ -306,7 +362,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                 )}
                 {keyless ? <p className="break-all">{recipient}</p> : <FormField label="API Key" labelFor="ai-api-key" messageId="ai-api-key-hint"
                     hint={<span className="break-all">{recipient}{editing && !sameAddress && "。地址或认证方式已变更，请重新填写 Key"}{editing && !editing.enabled && enabled === undefined && "。填写新 Key 后将自动启用"}</span>}>
-                    <SecretInput key={JSON.stringify([address, protocol])} id="ai-api-key" required={!sameAddress}
+                    <SecretInput ref={apiKeyInputRef} key={JSON.stringify([address, protocol])} id="ai-api-key" required={!sameAddress}
                         disabled={busy || !connection.baseUrl} autoComplete="off" aria-describedby="ai-api-key-hint"
                         value={apiKey} onInput={(e) => setApiKey(e.currentTarget.value)}
                         placeholder={sameAddress ? "留空则不修改" : "sk-..."}
@@ -324,7 +380,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                 <details>
                     <summary className="cursor-pointer">高级设置</summary>
                     <div className="grid min-w-0 gap-3 pt-3">
-                        {isAdmin && (
+                        {isAdmin && allowSystemScope && !fixedScope && (
                             <FormField label="范围">
                                 <RadioGroup variant="segmented" aria-label="范围" value={scope} disabled={busy}
                                     onValueChange={(next) => {
@@ -363,10 +419,20 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                                 ))}</SelectContent>
                             </Select>
                         </FormField>}
+                        {isQuick && writable && (
+                            <div className="flex flex-wrap gap-2">
+                                <Button type="button" variant="outline" size="sm" disabled={busy || !valid} onClick={() => void fetchPreview()}>
+                                    预览并筛选模型
+                                </Button>
+                                <Button type="button" variant="outline" size="sm" disabled={busy || !valid} onClick={() => setReview("manual")}>
+                                    填写模型 ID
+                                </Button>
+                            </div>
+                        )}
                     </div>
                 </details>
                 {connection.discoveryMode === "cliproxyapi" && <p>Home 扩展仅补充已有模型的资料，访问同源 /user/models 时保留代理前缀，不发送密钥。</p>}
-                {isAdmin && <p>{scopeNote}</p>}
+                {isAdmin && allowSystemScope && <p>{scopeNote}</p>}
                 {pending && (
                     <label className="flex items-start gap-2">
                         <Checkbox checked={approve} disabled={busy || !writable} onCheckedChange={setApprove} />
@@ -380,7 +446,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                 <Button type="button" variant="outline" disabled={working} onClick={loading ? stopPreview : onClose}>
                     {loading ? "取消获取" : "取消"}
                 </Button>
-                {!editing && writable && (
+                {!isQuick && !editing && writable && (
                     <Button ref={manualButton} type="button" variant="outline" disabled={busy || !valid} onClick={(event) => {
                         if (event.currentTarget.closest("form")?.reportValidity()) {
                             setError("");
@@ -389,7 +455,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, models
                     }}>按 ID 添加</Button>
                 )}
                 <Button ref={fetchButton} type="submit" disabled={busy || !valid}>
-                    {loading ? "获取中…" : working ? "保存中…" : editing ? "保存" : "获取模型"}
+                    {loading ? "获取中…" : working ? "保存中…" : editing ? "保存" : isQuick ? "连接并保存" : "获取模型"}
                 </Button>
             </DialogFooter>
         </form>

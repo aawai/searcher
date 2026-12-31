@@ -1,6 +1,5 @@
-import { priceSummary } from "@shared/ai/pricing.ts";
 import { useAiAccess } from "./ai-access.tsx";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import { ScanText } from "lucide-react";
 import type {
     AiConversationDto,
@@ -50,6 +49,8 @@ import { ContextSummary, type SummaryInput } from "./ContextSummary.tsx";
 import "./context-inspector.css";
 
 interface Props {
+    hideTrigger?: boolean;
+    fallbackFocus?: RefObject<HTMLElement | null>;
     conversation: AiConversationDto | null;
     messages: AiMessageDto[];
     request: ChatStreamRequest;
@@ -64,6 +65,7 @@ interface Props {
 }
 export function ContextInspector(props: Props) {
     const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
     const reviewed = useRef<Review | null>(null);
     useEffect(() => {
         reviewed.current = null;
@@ -77,23 +79,35 @@ export function ContextInspector(props: Props) {
         Number(!!context?.excerptBackground);
     return (
         <>
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="ask-composer__icon-btn ask-range-trigger"
-                data-ask-action="context"
-                title="发送范围"
-                aria-label={count ? `发送范围，已添加资料 ${count}` : "发送范围"}
-                aria-haspopup="dialog"
-                aria-expanded={open}
-                onClick={() => setOpen(true)}
-            >
-                <ScanText aria-hidden="true" />
-                {count > 0 && <span aria-hidden="true">{count}</span>}
-            </Button>
-            <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent scrollable className="ask-context-dialog">
+            {!props.hideTrigger && (
+                <Button
+                    ref={trigger}
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="ask-composer__icon-btn ask-range-trigger"
+                    title="发送范围"
+                    aria-label={count ? `发送范围，已添加资料 ${count}` : "发送范围"}
+                    data-ask-action="context"
+                    aria-haspopup="dialog"
+                    aria-expanded={open}
+                    onClick={() => setOpen(true)}
+                >
+                    <ScanText aria-hidden="true" />
+                    {count > 0 && <span aria-hidden="true">{count}</span>}
+                </Button>
+            )}
+            <Dialog open={open} onOpenChange={(next) => {
+                setOpen(next);
+                if (!next && props.hideTrigger) {
+                    queueMicrotask(() => props.fallbackFocus?.current?.focus({ preventScroll: true }));
+                }
+            }}>
+                <DialogContent
+                    scrollable
+                    className="ask-context-dialog"
+                    finalFocus={props.hideTrigger ? false : trigger}
+                >
                     <DialogHeader>
                         <div className="ask-context-row">
                             <DialogTitle>发送范围</DialogTitle>
@@ -261,7 +275,6 @@ function Inspector({
         reviewed,
     );
     const preview = stale || state.error ? undefined : result?.value;
-    const [authorizeWeb, setAuthorizeWeb] = useState(false);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     const [pending, setPending] = useState<{
@@ -394,8 +407,11 @@ function Inspector({
                     value={context.mode ?? "normal"}
                     disabled={webEnabled || onEnableWebSearch ? undefined : "combined"}
                     change={(mode) => {
-                        if (mode === "combined" && !webEnabled) setAuthorizeWeb(true);
-                        else change({ mode });
+                        if (mode === "combined" && !webEnabled) {
+                            if (!onEnableWebSearch) return;
+                            onEnableWebSearch();
+                        }
+                        change({ mode });
                     }}
                 />
                 {!webEnabled && !onEnableWebSearch && (
@@ -413,8 +429,8 @@ function Inspector({
                 )}
                 {needsSource && <p role="status">请先选择资料与版本，不会自动搜索整个空间。</p>}
                 {context.mode === "combined" && !webEnabled && onEnableWebSearch && (
-                    <Button variant="ghost" onClick={() => setAuthorizeWeb(true)}>
-                        授权联网搜索
+                    <Button variant="ghost" onClick={onEnableWebSearch}>
+                        开启联网搜索
                     </Button>
                 )}
                 <details onToggle={(e) => setSourcesOpen(e.currentTarget.open)}>
@@ -440,7 +456,7 @@ function Inspector({
                     <small>自动会根据容量选择完整内容或相关片段。完整内容放不下时，可减少资料、换更大容量的模型或分批分析。</small>
                 </details>
                 {context.reading === "analyze" && (
-                    <small>全文分析将分批核对，可能多次收费。扫描空页可能漏读，请核对下方调用上限和缺口。</small>
+                    <small>全文分析将分批核对并汇总回答。扫描空页可能漏读，请核对下方调用上限和缺口。</small>
                 )}
                 {!strict && <div className="ask-context-row">
                     <strong>添加文档</strong>
@@ -754,10 +770,6 @@ function Inspector({
                         {!!result?.changes?.length && (
                             <p role="status">与上次预览相比，{result.changes.join("、")}已变化，请重新核对。</p>
                         )}
-                        {preview.expectedCalls !== 0 && <>
-                            <strong>预计消耗</strong>
-                            <small>{preview.price || priceSummary(null)}</small>
-                        </>}
                         <ContextManifest
                             context={preview}
                             webRequested={webEnabled && !strict}
@@ -782,30 +794,6 @@ function Inspector({
                     onCarry={onCarry}
                 />
             </details>
-            <AlertDialog open={authorizeWeb} onOpenChange={setAuthorizeWeb}>
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>允许资料结合联网？</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            开启本对话的联网搜索。模型可能根据问题和资料生成查询，发送给搜索服务或访问公开站点，可能额外收费。请在发送预览核对接收方和费用。
-                            {strict && "离开严格范围后，历史、记忆和其他已授权工具也可能参与。"}
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>保留原范围</AlertDialogCancel>
-                        <AlertDialogAction
-                            disabled={!onEnableWebSearch || busy}
-                            onClick={() => {
-                                if (!onEnableWebSearch) return;
-                                onEnableWebSearch();
-                                change({ mode: "combined" });
-                            }}
-                        >
-                            允许联网并结合资料
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
 
             <AlertDialog
                 open={!!pending}

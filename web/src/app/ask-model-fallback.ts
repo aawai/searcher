@@ -29,6 +29,8 @@ export async function latestChatReply(
 }
 export interface ConversationModelResolution {
     modelId: string | null;
+    modelPinned: boolean;
+    lockedProviderId: string | null;
     fallbackNotice: string | null;
 }
 
@@ -48,7 +50,7 @@ export function resolveConversationModelFallback(params: {
 }): ConversationModelResolution {
     const { models, activeMessage } = params;
     if (!activeMessage?.modelId) {
-        return { modelId: null, fallbackNotice: null };
+        return { modelId: null, modelPinned: false, lockedProviderId: null, fallbackNotice: null };
     }
     const previousModel = models.find(
         (model) =>
@@ -56,10 +58,18 @@ export function resolveConversationModelFallback(params: {
             model.modelId === activeMessage.modelId,
     );
     if (previousModel) {
-        return { modelId: previousModel.id, fallbackNotice: null };
+        return {
+            modelId: previousModel.id,
+            modelPinned: false,
+            lockedProviderId: previousModel.providerId,
+            fallbackNotice: null,
+        };
     }
     return {
         modelId: null,
+        // A deleted provider leaves a null foreign key, not a new draft.
+        modelPinned: true,
+        lockedProviderId: null,
         fallbackNotice: models.length
             ? "原模型不可用，请选择本轮使用的模型。"
             : null,

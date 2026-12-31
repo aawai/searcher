@@ -405,17 +405,7 @@ it.each(["收窄资料", "更改计划", "关闭联网"])("搜索在途时%s，�
                     web: change !== "关闭联网",
                 };
                 const response = await amend(app, taskId, 0, scope);
-                if (change === "更改计划") {
-                    expect(response.status).toBe(428);
-                    const { data } = await response.json();
-                    expect(data).toMatchObject({ eachTime: true, maximumCalls: 3 });
-                    expect((await store.nativeTransaction(db => readRecord(db, user, taskId))).state.request.plan).toBe(p.plan);
-                    const headers = { "X-AI-Confirmation": data.token };
-                    expect((await amend(app, taskId, 0, { ...scope, plan: "不同计划" }, headers)).status).toBe(409);
-                    expect(out.filter(url => url.includes("/search?"))).toHaveLength(1);
-                    expect((await amend(app, taskId, 0, scope, headers)).status).toBe(200);
-                    expect((await amend(app, taskId, 0, scope, headers)).status).toBe(409);
-                } else expect(response.status).toBe(200);
+                expect(response.status).toBe(200);
             } finally {
                 release.resolve();
             }

@@ -8,7 +8,8 @@ import { expectOk } from "../../testing/helpers.ts";
 import { AiService } from "./service.ts";
 import { ADMIN_USER, SECOND_USER, TEST_USER, TEST_KEY, createOpenAIMockFetch, createTestProvider, withAiTestStore } from "./test-helpers.ts";
 import { registerPricingRoutes } from "./pricing.route.ts";
-import { catalogPrice, estimatePrice, previewPrice, snapshotPrice } from "./pricing.ts";
+import { catalogPrice, estimatePrice, managePrice, previewPrice, snapshotPrice } from "./pricing.ts";
+import { referencePrices } from "./reference-prices.ts";
 
 const at = Date.parse("2026-12-30T01:00:00Z");
 const router = "https://openrouter.ai/api/v1";
@@ -118,7 +119,41 @@ it("uses OpenRouter's USD per token, strict context thresholds, midnight wraps a
     expect(catalogPrice(router, { prompt: "1", overrides: [{ utc_start: 2361, utc_end: 8, prompt: "2" }] })).toBeUndefined();
 });
 
-it("scopes rate editing, validates evidence, preserves historical snapshots and rejects stale or revoked writes", () =>
+it("binds automatic multipliers to the confirmed source and model, not the current rate", () =>
+    withAiTestStore(async store => {
+        const service = new AiService({ store, encryptionKey: TEST_KEY, fetchFn: createOpenAIMockFetch({ models: ["alias"] }) });
+        const shared = await createTestProvider(service, ADMIN_USER.id, { scope: "system" });
+        const lookup = vi.spyOn(referencePrices, "lookup");
+        try {
+            await store.nativeTransaction(db => {
+                const id = String(db.prepare("SELECT id FROM ai_models WHERE provider_id=?").get(shared.id)!.id);
+                const manual = { kind: "multiplier", base: "automatic", multiplier: "2" } as const;
+                const read = () => managePrice(db, ADMIN_USER, id, at);
+                const confirm = () => managePrice(db, ADMIN_USER, id, at, { revision: read().revision, manual });
+                const quote = { kind: "metered", source: "modelsDev", reference: "openai/alias", currency: "USD", unit: "1M", updatedAt: at, prices: { input: "1" } } as const;
+                lookup.mockReturnValue(quote);
+                const initial = confirm();
+                expect(initial.confirmedBase).toEqual({ source: quote.source, reference: quote.reference, version: initial.automatic!.version });
+                lookup.mockReturnValue({ ...quote, stale: true, prices: { input: "3" } });
+                const refreshed = snapshotPrice(db, shared.id, "alias", at)!;
+                expect(refreshed.base?.version).not.toBe(initial.confirmedBase!.version);
+                expect(priceSummary(refreshed)).toMatch(/Models.dev 参考价.*输入 3.*基价 × 2.*参考价可能已过期/);
+                lookup.mockReturnValue({ ...quote, source: "liteLLM" });
+                expect(snapshotPrice(db, shared.id, "alias", at)).toBeNull();
+                expect(read().warning).toContain("重新确认");
+                expect(confirm().effective?.base?.source).toBe("liteLLM");
+                lookup.mockReturnValue({ ...quote, source: "liteLLM", reference: "other/alias" });
+                expect(read().effective).toBeNull();
+                expect(confirm().effective?.reference).toBe("other/alias");
+                db.prepare("UPDATE ai_model_rates SET rate_json=json_remove(rate_json,'$.confirmedBase') WHERE provider_id=?").run(shared.id);
+                expect(read()).toMatchObject({ manual, effective: null, warning: expect.stringContaining("重新确认") });
+                expect(confirm().effective?.multiplier).toBe("2");
+            });
+        } finally { lookup.mockRestore(); }
+    }));
+
+
+it("restricts pricing editing to admin + system models, validates evidence, preserves snapshots and rejects stale/revoked writes", () =>
     withAiTestStore(async (store) => {
         const service = new AiService({ store, encryptionKey: TEST_KEY, fetchFn: createOpenAIMockFetch({ models: ["gpt-4o-mini"] }) });
         const personal = await createTestProvider(service);
@@ -134,35 +169,35 @@ it("scopes rate editing, validates evidence, preserves historical snapshots and 
         const patch = (url: string, revision: string, manual: unknown) => app.request(url, {
             method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ manual, revision }),
         });
-        const initial = await expectOk<ModelPrice>(await app.request(userPath));
-        expect(initial.effective).toBeNull();
-        expect((await app.request(sharedPath)).status).toBe(404);
+        // Non-admin users are forbidden from pricing endpoints altogether (M3 V10).
+        expect((await app.request(userPath)).status).toBe(403);
+        expect((await app.request(sharedPath)).status).toBe(403);
         account = SECOND_USER;
-        expect((await app.request(userPath)).status).toBe(404);
+        expect((await app.request(userPath)).status).toBe(403);
+        // Admin cannot edit personal model rates (404), only system shared models.
         account = ADMIN_USER;
-        expect((await patch(userPath, initial.revision, null)).status).toBe(404);
-        const system = await expectOk<ModelPrice>(await app.request(sharedPath));
-        expect((await patch(sharedPath, system.revision, { kind: "free", currency: "USD" })).status).toBe(200);
-        account = TEST_USER;
+        expect((await app.request(userPath)).status).toBe(404);
+        const initial = await expectOk<ModelPrice>(await app.request(sharedPath));
+        expect(initial.effective).toBeNull();
         for (const manual of [
             { kind: "multiplier", base: "automatic", multiplier: "2" },
             { kind: "multiplier", base: "gpt-4o-mini", multiplier: "0" },
             { kind: "free", currency: "USD", source: "official" },
             { kind: "metered", unit: "1K", currency: "CNY", prices: { call: "-1" } },
-        ]) expect((await patch(userPath, initial.revision, manual)).status).toBe(400);
-        const updated = await expectOk<ModelPrice>(await patch(userPath, initial.revision, { kind: "multiplier", base: "gpt-4o-mini", multiplier: "2" }));
-        const old = await store.nativeTransaction((db) => snapshotPrice(db, personal.id, "gpt-4o-mini", at)!);
+        ]) expect((await patch(sharedPath, initial.revision, manual)).status).toBe(400);
+        const updated = await expectOk<ModelPrice>(await patch(sharedPath, initial.revision, { kind: "multiplier", base: "gpt-4o-mini", multiplier: "2" }));
+        const old = await store.nativeTransaction((db) => snapshotPrice(db, shared.id, "gpt-4o-mini", at)!);
         expect(old.source).toBe("manual");
         expect(old.citation).toContain("openai.com");
-        expect((await patch(userPath, initial.revision, null)).status).toBe(409);
+        expect((await patch(sharedPath, initial.revision, null)).status).toBe(409);
         const manual = { kind: "metered", unit: "1M", currency: "CNY", prices: { call: "0.2" } };
-        const next = await expectOk<ModelPrice>(await patch(userPath, updated.revision, manual));
+        const next = await expectOk<ModelPrice>(await patch(sharedPath, updated.revision, manual));
         expect(next.effective?.currency).toBe("CNY");
         expect(next.effective?.version).not.toBe(old.version);
         expect(estimatePrice(old, { inputTokens: 100, cacheReadTokens: 0, outputTokens: 0 })?.picos).toBe("30000000");
         vi.stubEnv("AI_ROLLOUT", "models=read");
-        try { expect((await patch(userPath, next.revision, null)).status).toBe(403); }
+        try { expect((await patch(sharedPath, next.revision, null)).status).toBe(403); }
         finally { vi.unstubAllEnvs(); }
-        const cleared = await expectOk<ModelPrice>(await patch(userPath, next.revision, null));
+        const cleared = await expectOk<ModelPrice>(await patch(sharedPath, next.revision, null));
         expect(cleared.effective).toBeNull();
     }));

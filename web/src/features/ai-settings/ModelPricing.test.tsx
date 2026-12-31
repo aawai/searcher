@@ -15,7 +15,7 @@ test("model rate editor preserves precise decimals and submits the displayed con
     const writes: unknown[] = [];
     await withMockFetch(async (url, options) => {
         expect(requestPath(url)).toBe("/api/ai/models/a/pricing");
-        if (options?.method === "PATCH") writes.push(JSON.parse(String(options.body)));
+        if (options?.method === "PATCH" && typeof options.body === "string") writes.push(JSON.parse(options.body));
         return okEnvelopeResponse({ revision: "rev1", manual, automatic: null, effective: {
             ...manual, source: "manual", version: "ver1", updatedAt: 1,
         } });
@@ -40,5 +40,32 @@ test("model rate editor preserves precise decimals and submits the displayed con
         await ctx.actFlush(() => save.click());
         expect(writes).toEqual([{ revision: "rev1", manual: { ...manual, prices: { ...manual.prices, output: "0.20" } } }]);
         expect(ctx.host.textContent).toContain("历史估算不变");
+    }));
+});
+
+test("a paused automatic multiplier needs explicit confirmation even when the multiplier stays unchanged", async () => {
+    const manual = { kind: "multiplier", base: "automatic", multiplier: "2" };
+    const automatic = { kind: "metered", unit: "1M", currency: "USD", prices: { input: "2", output: "4" },
+        updatedAt: 1, source: "modelsDev", version: "base" };
+    const writes: unknown[] = [];
+    await withMockFetch(async (_, options) => {
+        if (options?.method === "PATCH" && typeof options.body === "string") writes.push(JSON.parse(options.body));
+        return okEnvelopeResponse({ revision: "rev2", manual, automatic, effective: writes.length ? automatic : null,
+            warning: writes.length ? undefined : "基价来源变化，估算已暂停" });
+    }, () => withMounted(async (ctx) => {
+        const { ModelPricing } = await import("./ModelPricing.tsx");
+        await ctx.render(<ModelPricing model={model} />);
+        await ctx.actFlush(() => {
+            const details = ctx.mustQuery<HTMLDetailsElement>("details");
+            details.open = true;
+            details.dispatchEvent(new Event("toggle"));
+        });
+        expect(ctx.host.textContent).toContain("估算已暂停");
+        expect(ctx.host.textContent).toContain("当前自动基价：Models.dev");
+        expect(writes).toEqual([]);
+        const confirm = Array.from(ctx.host.querySelectorAll("button")).find((button) => button.textContent === "确认新基价并保存")!;
+        await ctx.actFlush(() => confirm.click());
+        expect(writes).toEqual([{ revision: "rev2", manual }]);
+        expect(ctx.host.textContent).not.toContain("估算已暂停");
     }));
 });

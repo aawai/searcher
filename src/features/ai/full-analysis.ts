@@ -1,6 +1,6 @@
 import { outputTokenLimit } from "@shared/ai/model-capabilities.ts";
 import type { PreparedChat } from "./chat-plan.ts";
-import { backgroundMessage, batchHeading, roundTokens } from "./chat-plan.ts";
+import { backgroundMessage, batchHeading, roundTokens, sharedTokenReservation } from "./chat-plan.ts";
 import {
     analysisPrefix,
     analysisOutputLimit,
@@ -31,9 +31,15 @@ export async function analyzeBatches(
     for (const [index, batch] of evidence.batches.entries()) {
         if (task.signal.aborted) break;
         await progress(`全文分析 ${index + 1}/${evidence.batches.length}`);
-        const attempt = await task.reserve();
-        await task.dispatch(attempt);
         const input = roundTokens(batch.messages);
+        const outputLimit = analysisOutputLimit(manifest.reservedTokens);
+        const attempt = await task.reserve({
+            billingScope: target.provider.scope === "user" ? "personal" : "shared",
+            ...(target.provider.scope === "system"
+                ? { reservedTokens: sharedTokenReservation(target.provider, target.model.modelId, batch.messages, outputLimit) }
+                : {}),
+        });
+        await task.dispatch(attempt);
         manifest.batchInputTokens += input;
         manifest.estimatedTokens += input;
         let result = "",
@@ -46,7 +52,7 @@ export async function analyzeBatches(
                 messages: batch.messages,
                 ...outputTokenLimit(
                     target.model.modelId,
-                    analysisOutputLimit(manifest.reservedTokens),
+                    outputLimit,
                     target.dto.isReasoningStrict,
                 ),
             },

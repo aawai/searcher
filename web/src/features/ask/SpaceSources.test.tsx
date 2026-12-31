@@ -45,7 +45,7 @@ test("source: folder candidates stay local until confirmation; unselected docume
         }) as typeof fetch,
         () =>
             withMounted(async (ctx) => {
-                await ctx.render(<SpaceSources spaceId="a" />);
+                await ctx.render(<EscapeLayerProvider><SpaceSources spaceId="a" /></EscapeLayerProvider>);
                 const click = async (text: string) =>
                     ctx.actFlush(async () => {
                         [...ctx.host.querySelectorAll("button")]
@@ -55,11 +55,15 @@ test("source: folder candidates stay local until confirmation; unselected docume
                     });
                 await click("添加到空间资料");
                 await ctx.actFlush(async () => {
-                    const select = ctx.host.querySelector("select")!;
-                    select.value = "document";
-                    select.dispatchEvent(
-                        new Event("change", { bubbles: true }),
-                    );
+                    ctx.mustQuery<HTMLButtonElement>('[data-ask-field="source-kind"]').click();
+                    await flushMicrotasks(6);
+                });
+                const docOption = Array.from(
+                    ctx.document.querySelectorAll<HTMLElement>('[role="option"]'),
+                ).find((el) => el.textContent?.includes("文档与文件夹"));
+                expect(docOption).toBeTruthy();
+                await ctx.actFlush(async () => {
+                    docOption!.click();
                     await flushMicrotasks(6);
                 });
                 expect(ctx.host.textContent).toContain("秘密");
@@ -255,13 +259,22 @@ test.each(["document", "attachment"])("切换导入方式后 %s 撤权，旧版�
                 attachments: version === 1 ? [{ messageId: "m", attachmentIndex: 0, title: "私有标题", conversation: "私有对话", preview: "私有正文", size: 10 }] : [] }
             : { items: [], used: 0, name: "工作" },
     ), () => withMounted(async (ctx) => {
-        await ctx.render(<SpaceSources spaceId="a" />);
+        await ctx.render(<EscapeLayerProvider><SpaceSources spaceId="a" /></EscapeLayerProvider>);
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="add-source"]').click());
-        const mode = ctx.mustQuery<HTMLSelectElement>('[data-ask-field="source-kind"]');
-        const choose = (value: string) => ctx.actFlush(() => {
-            mode.value = value;
-            mode.dispatchEvent(new Event("change", { bubbles: true }));
-        });
+        const sourceLabels: Record<string, string> = {
+            file: "本地文件",
+            text: "粘贴文字",
+            document: "文档与文件夹",
+            attachment: "已有附件",
+            reuse: "复用其他空间资料",
+        };
+        const choose = async (value: string) => {
+            await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('[data-ask-field="source-kind"]').click());
+            const option = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="option"]'))
+                .find((el) => el.textContent?.includes(sourceLabels[value] ?? value));
+            expect(option).toBeTruthy();
+            await ctx.actFlush(() => option!.click());
+        };
         await choose(kind);
         await ctx.actFlush(() => ctx.mustQuery('[role="checkbox"]').click());
         await choose("file");
@@ -331,13 +344,13 @@ test.each([true, false])("首项上传期间刷新，第二项等待候选重新
         }
         return okEnvelopeResponse({ items: [], used: 0, name: "工作" });
     }, () => withMounted(async (ctx) => {
-        await ctx.render(<SpaceSources spaceId="a" />);
+        await ctx.render(<EscapeLayerProvider><SpaceSources spaceId="a" /></EscapeLayerProvider>);
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="add-source"]').click());
-        const mode = ctx.mustQuery<HTMLSelectElement>('[data-ask-field="source-kind"]');
-        await ctx.actFlush(() => {
-            mode.value = "document";
-            mode.dispatchEvent(new Event("change", { bubbles: true }));
-        });
+        await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('[data-ask-field="source-kind"]').click());
+        const docOpt = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="option"]'))
+            .find((el) => el.textContent?.includes("文档与文件夹"));
+        expect(docOpt).toBeTruthy();
+        await ctx.actFlush(() => docOpt!.click());
         for (const box of ctx.host.querySelectorAll<HTMLElement>('[role="checkbox"]'))
             await ctx.actFlush(() => box.click());
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="import-source"]').click());
@@ -358,13 +371,13 @@ test("资料列表刷新失败和重试均保留未提交的选择", async () =>
             return okEnvelopeResponse({ documents: [{ documentId: "d", documentVersion: 1, title: "草稿", size: 1, preview: "内容" }], attachments: [] });
         return failed ? errorEnvelopeResponse("暂不可用") : okEnvelopeResponse({ items: [], used: 0, name: "工作" });
     }, () => withMounted(async (ctx) => {
-        await ctx.render(<SpaceSources spaceId="a" />);
+        await ctx.render(<EscapeLayerProvider><SpaceSources spaceId="a" /></EscapeLayerProvider>);
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="add-source"]').click());
-        const mode = ctx.mustQuery<HTMLSelectElement>('[data-ask-field="source-kind"]');
-        await ctx.actFlush(() => {
-            mode.value = "document";
-            mode.dispatchEvent(new Event("change", { bubbles: true }));
-        });
+        await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('[data-ask-field="source-kind"]').click());
+        const docOpt = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="option"]'))
+            .find((el) => el.textContent?.includes("文档与文件夹"));
+        expect(docOpt).toBeTruthy();
+        await ctx.actFlush(() => docOpt!.click());
         await ctx.actFlush(() => ctx.mustQuery('[role="checkbox"]').click());
         failed = true;
         await ctx.actFlush(() => { window.dispatchEvent(new Event("searcher:auth-expired")); });

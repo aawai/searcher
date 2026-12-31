@@ -27,6 +27,7 @@ import {
     ArrowUp,
     ChevronDown,
     FileText,
+    Globe,
     Loader2,
     Paperclip,
     SlidersHorizontal,
@@ -229,7 +230,7 @@ export const SearcherComposer = memo(function SearcherComposer({
     models,
     modelOptions,
     selectedModelId,
-    supportsVision: vision,
+    supportsVision: _vision,
     supportsTools: tools,
     supportsNativeSearch,
     reasoningModel,
@@ -253,13 +254,30 @@ export const SearcherComposer = memo(function SearcherComposer({
 }: SearcherComposerProps) {
     const can = useAiAccess();
     const activeModel = models.find((m) => m.id === selectedModelId);
-    const supportsVision = vision ?? activeModel?.supportsVision ?? false;
     const supportsTools = tools ?? activeModel?.supportsTools ?? false;
     const nativeWebSearchMode = activeModel?.nativeWebSearchMode ?? "disabled";
     const hasNativeWebSearch = supportsNativeSearch ?? nativeWebSearchMode !== "disabled";
     const hasExternalWebSearch = capabilities?.tools.webSearch === true;
     const webSearchAvailable =
         (supportsTools && hasExternalWebSearch) || hasNativeWebSearch;
+    // P2-12: allow toggling web search on a fixed non-search model when any other usable model supports it,
+    // so useAskSession can surface the capability-gap one-click switch prompt.
+    const anyModelSupportsWebSearch = models.some(
+        (m) =>
+            m.enabled &&
+            m.visibleToUsers &&
+            m.providerEnabled !== false &&
+            (m.nativeWebSearchMode !== "disabled" || (hasExternalWebSearch && m.supportsTools)),
+    );
+    const canToggleWebSearch =
+        webSearchAvailable || anyModelSupportsWebSearch || Boolean(toolsConfig.webSearch);
+    const webSearchNote = !canToggleWebSearch
+        ? "暂未配置联网搜索"
+        : webSearchAvailable
+          ? null
+          : anyModelSupportsWebSearch
+            ? "联网搜索需切换模型"
+            : "联网搜索不可用，请关闭";
     const showGeminiConflictHint =
         nativeWebSearchMode === "gemini_native" &&
         !hasExternalWebSearch &&
@@ -823,6 +841,49 @@ export const SearcherComposer = memo(function SearcherComposer({
                 {/* Bottom Controls Bar */}
                 <div className="ask-composer__toolbar flex items-center justify-between gap-2 pt-0.5">
                     <div className="ask-composer__tools-left flex shrink-0 items-center gap-1">
+                        <Tooltip>
+                            <TooltipTrigger
+                                render={
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        className="ask-composer__icon-btn"
+                                        data-ask-action="web-search-toggle"
+                                        data-tools-active={toolsConfig.webSearch ? "true" : undefined}
+                                        aria-pressed={Boolean(toolsConfig.webSearch)}
+                                        disabled={session?.choice.saving || !!session?.toolsBlocked}
+                                        aria-disabled={!canToggleWebSearch || undefined}
+                                        aria-label={
+                                            !canToggleWebSearch
+                                                ? "联网搜索（暂未配置）"
+                                                : toolsConfig.webSearch
+                                                  ? "关闭联网搜索"
+                                                  : "开启联网搜索"
+                                        }
+                                        onClick={() => {
+                                            if (!canToggleWebSearch) return;
+                                            onChangeToolsConfig({
+                                                ...toolsConfig,
+                                                webSearch: !toolsConfig.webSearch,
+                                            });
+                                        }}
+                                    />
+                                }
+                            >
+                                <Globe
+                                    size="1em"
+                                    className="icon-md"
+                                    aria-hidden="true"
+                                />
+                            </TooltipTrigger>
+                            <TooltipContent>
+                                {webSearchNote ?? (toolsConfig.webSearch
+                                    ? "联网搜索已开启"
+                                    : "联网搜索")}
+                            </TooltipContent>
+                        </Tooltip>
+
                         {/* The menu closes before a native file chooser returns. Only a draft switch invalidates it. */}
                         <input
                             type="file" multiple hidden key={draftKey} ref={fileInput}
@@ -858,7 +919,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                         fileInput.current?.click();
                                     }} />}>
                                     <Paperclip aria-hidden="true" />
-                                    {supportsVision ? "添加图片或文件" : "添加文件"}
+                                    添加图片或文件
                                 </PopoverClose>
                             }
                         />
@@ -959,24 +1020,15 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                 return null;
                                             const isWebSearch =
                                                 opt.key === "webSearch";
-                                            const unconfigured = isWebSearch
-                                                ? !webSearchAvailable
-                                                : opt.capability !==
-                                                      undefined &&
-                                                  capabilities?.tools[
-                                                      opt.capability
-                                                  ] === false;
+                                            const unconfigured =
+                                                opt.capability !== undefined &&
+                                                capabilities?.tools[opt.capability] === false;
                                             const optionDisabled = isWebSearch
-                                                ? !webSearchAvailable
-                                                : !supportsTools ||
-                                                  unconfigured;
+                                                ? !canToggleWebSearch
+                                                : (!supportsTools || unconfigured) && !toolsConfig[opt.key];
                                             const toolNote = isWebSearch
-                                                ? !webSearchAvailable
-                                                    ? "未配置"
-                                                    : null
-                                                : unconfigured
-                                                  ? "未配置"
-                                                  : null;
+                                                ? webSearchNote
+                                                : unconfigured ? "未配置" : null;
                                             return (
                                                 <div
                                                     key={opt.key}
@@ -1008,10 +1060,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                         data-ask-tool={opt.key}
                                                         aria-label={opt.label}
                                                         size="sm"
-                                                        disabled={
-                                                            !!session?.choice.saving || !!session?.toolsBlocked ||
-                                                            (optionDisabled && !toolsConfig[opt.key])
-                                                        }
+                                                        disabled={session?.choice.saving || !!session?.toolsBlocked || optionDisabled}
                                                         checked={
                                                             Boolean(
                                                                 toolsConfig[
@@ -1099,7 +1148,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                         key={tool.key}
                                         type="button"
                                         className="ask-composer__tool-chip inline-flex min-h-6 cursor-pointer items-center gap-1 rounded-[var(--radius-pill)] border-0 bg-[var(--accent-soft)] pr-[7px] pl-[9px] text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium whitespace-nowrap text-[var(--accent)]"
-                                        disabled={session?.choice.saving}
+                                        disabled={session?.choice.saving || !!session?.toolsBlocked}
                                         aria-label={`关闭${tool.label}`}
                                         onClick={() =>
                                             onChangeToolsConfig({
@@ -1207,7 +1256,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                             selected={selectedModelId}
                             onChange={onSelectModel}
                             source={session?.source}
-                            automatic={session?.automatic}
+                            automatic={session && session.automatic && session.choice.value.modelPk === null}
                             disabled={session?.choice.saving}
                             onAutomatic={session && (() => void session.choice.change({ ...session.choice.value, modelPk: null }))}
                             onManage={session?.manageModels}

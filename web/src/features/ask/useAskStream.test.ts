@@ -25,7 +25,6 @@ import {
     sanitizeFailureReason,
 } from "./assistant-message-adapter.ts";
 import { makeAiMessage } from "./test-helpers.ts";
-import { currentAiConfirmation, subscribeAiConfirmation } from "../../lib/ai-confirmation.ts";
 import { useAskDelivery, type AskDelivery } from "./useAskDelivery.ts";
 import { useChatTasks } from "./useChatTasks.ts";
 import type { TaskSnapshot } from "@shared/ai/tasks.ts";
@@ -826,7 +825,7 @@ test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancels on 
 });
 
 for (const queue of [false, true]) {
-    test(queue ? "direct queue rejects changed branch after challenge" : "immediate turn rejects changed tools after challenge", async () => {
+    test(queue ? "direct queue rejects changed branch during preview" : "immediate turn rejects changed tools during preview", async () => {
         const requests: string[] = [];
         const predecessor: TaskSnapshot = {
             taskId: "prev", conversationId: "c-1", kind: "chat", status: "running",
@@ -837,68 +836,62 @@ for (const queue of [false, true]) {
                 maxCostMicros: null, currency: "USD",
             },
         };
-        const release = subscribeAiConfirmation(() => {});
-        try {
-            await withMockFetch(async (input, init) => {
-                if (requestPath(input) === "/api/ai/rollout") return okEnvelopeResponse(aiStage(queue ? "send" : "write"));
-                if (init?.method !== "POST") return okEnvelopeResponse([]);
-                requests.push(requestPath(input));
-                const { requestKey } = JSON.parse(String(init.body));
-                return Response.json({ status: false, data: {
-                    kind: "ai-cost-confirmation", requestKey, token: "approved", scope: "chat",
-                    eachTime: false, maximumCalls: 1, images: 0,
-                    recipients: [{ provider: "p1", model: "gpt-test" }],
-                } }, { status: 428 });
-            }, () => withMounted(async (ctx) => {
-                const options = streamOptions();
-                const signalEpoch = { current: 0 };
-                const context = {};
-                const account = { owner: "u1" };
-                const isCurrent = () => true;
-                let delivery!: AskDelivery;
-                let changed = false;
-                function Harness() {
-                    const stream = useAskStream({ ...options, generationEpochRef: signalEpoch });
-                    const tasks = useChatTasks({ accountId: "u1", conversationId: null, epoch: 0,
-                        onSettled: () => {}, onLease: () => {} });
-                    const conversation = queue ? makeConversation([], { branchRevision: changed ? 3 : 1 }).conversation : null;
-                    delivery = useAskDelivery({
-                        accountId: "u1", conversation, messages: [], model: options.models[0]!,
-                        spaceId: null, historyEnabled: true, systemInstruction: null,
-                        tools: { documents: !queue && changed }, generation: {}, context, isCurrent,
-                        interaction: { modelPk: "m1" }, guard: null, historyGuard: null,
-                        view: {
-                            reviewing: false, side: undefined, leaf: null,
-                            refresh: async () => {}, follow: () => {},
-                        },
-                        tasks: { ...tasks, active: queue ? predecessor : null },
-                        signalEpoch, onError: () => {}, onPendingTask: () => {},
-                        sendImmediate: stream.sendChatRequest, capture: () => () => {},
-                        expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft",
-                    });
-                    return null;
-                }
-                const tree = () => createElement(AccountContext.Provider, { value: account }, createElement(Harness));
-                await ctx.render(tree());
-                assertEquals(delivery.build("question").interaction, queue ? undefined : { modelPk: "m1" });
-                assertEquals(delivery.disabled, false);
-                if (queue) assertEquals(delivery.label, "加入队列");
-                let pending!: Promise<boolean>;
-                await ctx.actFlush(() => { pending = delivery.send("question"); });
-                assertEquals(currentAiConfirmation()?.details.scope, "chat");
-                changed = true;
-                await ctx.render(tree());
-                await ctx.actFlush(async () => {
-                    currentAiConfirmation()!.decide(true);
-                    await pending;
+        const preview = Promise.withResolvers<Response>();
+        await withMockFetch(async (input, init) => {
+            if (requestPath(input) === "/api/ai/rollout") return okEnvelopeResponse(aiStage(queue ? "send" : "write"));
+            if (init?.method !== "POST") return okEnvelopeResponse([]);
+            requests.push(requestPath(input));
+            if (requestPath(input) === "/api/ai/context/preview") return preview.promise;
+            throw new Error("A stale request reached submission");
+        }, () => withMounted(async (ctx) => {
+            const options = streamOptions();
+            const signalEpoch = { current: 0 };
+            const context = { reading: "analyze" as const };
+            const account = { owner: "u1" };
+            const isCurrent = () => true;
+            let delivery!: AskDelivery;
+            let changed = false;
+            function Harness() {
+                const stream = useAskStream({ ...options, generationEpochRef: signalEpoch });
+                const tasks = useChatTasks({ accountId: "u1", conversationId: null, epoch: 0,
+                    onSettled: () => {}, onLease: () => {} });
+                const conversation = queue ? makeConversation([], { branchRevision: changed ? 3 : 1 }).conversation : null;
+                delivery = useAskDelivery({
+                    accountId: "u1", conversation, messages: [], model: options.models[0]!,
+                    spaceId: null, historyEnabled: true, systemInstruction: null,
+                    tools: { documents: !queue && changed }, generation: {}, context, isCurrent,
+                    interaction: { modelPk: "m1" }, guard: null, historyGuard: null,
+                    view: {
+                        reviewing: false, side: undefined, leaf: null,
+                        refresh: async () => {}, follow: () => {},
+                    },
+                    tasks: { ...tasks, active: queue ? predecessor : null },
+                    signalEpoch, onError: () => {}, onPendingTask: () => {},
+                    sendImmediate: stream.sendChatRequest, capture: () => () => {},
+                    expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft",
                 });
-                assertEquals(requests, [queue ? "/api/ai/tasks" : "/api/ai/chat/stream"]);
-            }));
-        } finally {
-            release();
-        }
+                return null;
+            }
+            const tree = () => createElement(AccountContext.Provider, { value: account }, createElement(Harness));
+            await ctx.render(tree());
+            assertEquals(delivery.build("question").interaction, queue ? undefined : { modelPk: "m1" });
+            assertEquals(delivery.disabled, false);
+            if (queue) assertEquals(delivery.label, "加入队列");
+            let pending!: Promise<boolean>;
+            await ctx.actFlush(() => { pending = delivery.send("question"); });
+            assertEquals(requests, ["/api/ai/context/preview"]);
+            changed = true;
+            await ctx.render(tree());
+            await ctx.actFlush(async () => {
+                preview.resolve(okEnvelopeResponse({ problems: [], previewId: "previous" }));
+                assertEquals(await pending, false);
+            });
+            assertEquals(requests, ["/api/ai/context/preview"]);
+        }));
     });
-}function streamOptions(): UseAskStreamOptions {
+}
+
+function streamOptions(): UseAskStreamOptions {
     return {
         user: { id: "u1" },
         models: [{

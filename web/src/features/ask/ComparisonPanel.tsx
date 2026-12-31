@@ -727,7 +727,7 @@ function Comparison({
                                 !!active
                             }
                             data-ask-action="comparison-send"
-                            data-agent-confirm="向上述模型发送所选内容，可能产生费用"
+                            data-agent-confirm="向上述模型发送所选内容"
                             onClick={() => void act(send)}
                         >
                             开始{comparisonModes[payload.mode]}

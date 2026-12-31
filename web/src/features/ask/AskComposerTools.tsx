@@ -7,21 +7,17 @@ import {
     Popover, PopoverClose, PopoverContent, PopoverTrigger,
 } from "../../components/ui/popover.tsx";
 import {
-    AlertDialog,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogFooter,
-    AlertDialogCancel,
-    AlertDialogAction,
-} from "../../components/ui/alert-dialog.tsx";
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "../../components/ui/select.tsx";
 import type { AskSession } from "./useAskSession.ts";
 import { DraftNotice } from "./draft-notice.tsx";
 import { toAttachmentInputs } from "./assistant-runtime.tsx";
 import { useSpaceResource } from "./space-resource.ts";
 import { ContextInspector } from "./ContextInspector.tsx";
-import { callSummary } from "./MessageEvidence.tsx";
 import { ImageStudio } from "./ImageStudio.tsx";
 import { ResearchPanel } from "./ResearchPanel.tsx";
 import { ComparisonPanel } from "./ComparisonPanel.tsx";
@@ -151,63 +147,6 @@ export function SessionToolPanel({ session: s, active, close, text }: Props & {
         </>
     );
 }
-function SendReview({ session: { delivery: d } }: Props) {
-    const p = d.review;
-    return (
-        <AlertDialog
-            open={!!p}
-            onOpenChange={(v) => {
-                if (!v) d.decide(false);
-            }}
-        >
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle>核对发送范围</AlertDialogTitle>
-                    <AlertDialogDescription>
-                        {p && (p.expectedCalls === 0 ? callSummary(p) :
-                            `${p.recipient} · ${p.model}，${p.batchInputTokens ? "累计输入" : "输入"}约 ${p.estimatedTokens} Token，${callSummary(p)}。${p.price ?? ""}`)}
-                    </AlertDialogDescription>
-                </AlertDialogHeader>
-                {p && (
-                    <div className="ask-send-review">
-                        {d.reviewReason && <p>{d.reviewReason}</p>}
-                        {p.excerptBackground && <p className="whitespace-pre-wrap break-all">回答选段：{p.excerptBackground}</p>}
-                        {p.references.map((r, i) => (
-                            <p
-                                key={`${r.type}:${r.id}:${r.versionId ?? r.version}:${i}`}
-                            >
-                                {r.title}
-                                {r.version !== undefined &&
-                                    ` · 版本 ${r.version}`}
-                            </p>
-                        ))}
-                        {p.coverage.map((c) => (
-                            <p key={c.versionId}>
-                                {c.title} · {c.expected} 个片段{" "}
-                                {c.gaps.join("、")}
-                            </p>
-                        ))}
-                        {p.disclosure.map((line) => (
-                            <p key={line}>{line}</p>
-                        ))}
-                    </div>
-                )}
-                <AlertDialogFooter>
-                    <AlertDialogCancel onClick={() => d.decide(false)}>
-                        取消
-                    </AlertDialogCancel>
-                    <AlertDialogAction
-                        data-ask-action="confirm-send"
-                        data-agent-confirm="确认将已核对的内容发给所选服务商，可能产生费用"
-                        onClick={() => d.decide(true)}
-                    >
-                        确认发送
-                    </AlertDialogAction>
-                </AlertDialogFooter>
-            </AlertDialogContent>
-        </AlertDialog>
-    );
-}
 export function SessionContext({ session: s }: Props) {
     const text = useAuiState((state) => state.composer.text);
     const attachments = useAuiState((state) => state.composer.attachments);
@@ -250,6 +189,26 @@ export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: (
     return (
         <div className="ask-composer-tools">
             <SessionImages session={s} onReturn={onReturn} />
+            {s.capabilityGap && (
+                <div
+                    role="status"
+                    data-ask-notice="capability-gap"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--control-radius)] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs"
+                >
+                    <span className="min-w-0 flex-1">{s.capabilityGap.reason}</span>
+                    {s.capabilityGap.suggestedModel && s.capabilityGap.switchToSuggested && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-ask-action="switch-capable-model"
+                            onClick={s.capabilityGap.switchToSuggested}
+                        >
+                            切换为 {s.capabilityGap.suggestedModel.displayName}
+                        </Button>
+                    )}
+                </div>
+            )}
             {choice.error && <div role="alert" className="ask-scope-status">
                 {choice.error}
                 {choice.conflicts && <span>另一端也修改了{choice.conflicts}。重试将覆盖这些项，其他改动保留。</span>}
@@ -331,7 +290,6 @@ export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: (
                     )}
                 </div>
             )}
-            <SendReview session={s} />
         </div>
     );
 }
@@ -444,20 +402,24 @@ export function SessionNavigation({ session: s }: Props) {
                 />
             ) : (
                 !!sides.length && (
-                    <select
-                        aria-label="查看旁支"
+                    <Select
+                        items={sides.map((id, i) => ({ value: id, label: `旁支 ${i + 1}` }))}
                         value=""
-                        onChange={(e) => {
-                            if (e.target.value) view.locate(e.target.value);
+                        onValueChange={(value) => {
+                            if (value) view.locate(value);
                         }}
                     >
-                        <option value="">旁支 · {sides.length}</option>
-                        {sides.map((id, i) => (
-                            <option key={id} value={id}>
-                                旁支 {i + 1}
-                            </option>
-                        ))}
-                    </select>
+                        <SelectTrigger aria-label="查看旁支" className="w-auto min-w-24">
+                            <SelectValue placeholder={`旁支 · ${sides.length}`} />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {sides.map((id, i) => (
+                                <SelectItem key={id} value={id}>
+                                    {`旁支 ${i + 1}`}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                 )
             )}
             {view.notice && (
