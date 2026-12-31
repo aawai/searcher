@@ -1,7 +1,9 @@
 import { pickDefaultAiModel } from "@shared/ai/capability.ts";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { referencePrices } from "./reference-prices.ts";
 import { DatabaseStore } from "../../db/database.ts";
 import { jsonResponse } from "../../testing/helpers.ts";
+import { snapshotPrice } from "./pricing.ts";
 import { AiProviderService } from "./provider-service.ts";
 import { AiService } from "./service.ts";
 import { TEST_KEY, TEST_USER, withAiTestStore } from "./test-helpers.ts";
@@ -95,9 +97,9 @@ it("rejects unreviewed catalog writes atomically and preserves manual fields acr
         const initial = data;
         data = [...initial, { id: "new", supports_image_generation: true }];
         await expect(refresh()).rejects.toThrow("/preview");
-        data = [{ ...initial[0], supports_tools: false }, initial[1]];
+        data = [{ ...initial[0], supports_image_generation: true }, initial[1]];
         await expect(refresh()).rejects.toMatchObject({ statusCode: 409 });
-        data = [data[0], { id: "new", supports_image_generation: true }];
+        data = [{ ...initial[0], supports_tools: false }, { id: "new", supports_image_generation: true }];
         await expect(providers.updateProvider(user, provider.id, {
             name: "Changed", apiKey: "new-test-key", enabled: false,
         })).rejects.toMatchObject({ statusCode: 409 });
@@ -278,4 +280,113 @@ it.each([true, false])("V05 skips transcription for automatic chat with preview=
         expect(rows.find(m => m.modelId === "whisper-1")).toMatchObject({ supportsText: false, isDefault: false });
         expect(rows.find(m => m.modelId === "dialog")).toMatchObject({ supportsText: true, isDefault: true });
         expect((await providers.resolveTargetModel(user)).model.modelId).toBe("dialog");
+    }));
+
+it("V12 freezes capability evidence on preview, expires it and rejects a subsequent failed check", () =>
+    withAiTestStore(async store => {
+        let now = Date.now();
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: () => now,
+            fetchFn: async () => jsonResponse({ data: [{ id: "example", supports_text: true }] }) });
+        const evidence = (value: boolean) => ({ expiresAt: now + 1000, fields: {
+            vision: { value, source: "modelsDev", updatedAt: now, version: value ? "first" : "second" },
+        } });
+        const lookup = vi.spyOn(referencePrices, "capabilities").mockReturnValue(evidence(true));
+        try {
+            const preview = await providers.previewProvider(user, connection);
+            expect(preview.models[0].vision).toBe(true);
+            lookup.mockReturnValue(evidence(false));
+            const provider = await providers.createProvider(user, { ...connection, previewId: preview.previewId });
+            const [model] = await providers.listModels(user);
+            expect(model).toMatchObject({ supportsVision: true, capabilityConfidence: "tentative" });
+            const review = () => providers.previewExisting(user, provider.id, provider.updatedAt);
+            const apply = (previewId: string) => providers.applyExisting(user, provider.id, { previewId, selected: ["example"] });
+            const expiring = await review();
+            expect(expiring.models[0].vision).toBe(false);
+            now += 1001;
+            await expect(apply(expiring.previewId)).rejects.toMatchObject({ statusCode: 409 });
+            lookup.mockReturnValue(evidence(false));
+            const interrupted = await review();
+            await store.nativeTransaction(db => db.prepare(
+                "INSERT INTO ai_capability_checks(model_pk,purpose,configuration_id,checked_at,reason) VALUES(?,?,?,?,?)",
+            ).run(model.id, "vision", model.configurationId!, now, "未通过"));
+            await expect(apply(interrupted.previewId)).rejects.toMatchObject({ statusCode: 409 });
+            expect((await providers.listModels(user))[0].supportsVision).toBe(true);
+        } finally { lookup.mockRestore(); }
+    }));
+
+it("V12 applying a preview later does not turn simultaneous conflicting evidence into a newer declaration", () =>
+    withAiTestStore(async store => {
+        let now = 100;
+        const model = { id: "limited", supports_text: true, supports_streaming: false };
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: () => now,
+            fetchFn: async () => jsonResponse({ data: [model] }) });
+        const provider = await providers.createProvider(user, connection);
+        model.supports_streaming = true;
+        const preview = await providers.previewExisting(user, provider.id, provider.updatedAt);
+        expect(preview.models[0]).toMatchObject({ streaming: false, fields: { streaming: { conflictingSupportAt: 100 } } });
+        now += 500;
+        await providers.applyExisting(user, provider.id, { previewId: preview.previewId, selected: [model.id] });
+        const [saved] = await providers.listModels(user);
+        expect(saved).toMatchObject({ supportsStreaming: false, fields: { streaming: { value: false, updatedAt: 100, conflictingSupportAt: 100 } } });
+        await expect(providers.resolveTargetModel(user)).rejects.toMatchObject({ statusCode: 400 });
+        const later = await providers.previewExisting(user, provider.id, provider.updatedAt);
+        expect(later.models[0].streaming).toBe(true);
+        await providers.applyExisting(user, provider.id, { previewId: later.previewId, selected: [model.id] });
+        expect((await providers.resolveTargetModel(user)).model.modelId).toBe(model.id);
+    }));
+
+it("V14 keeps the reviewed OpenRouter price through missing and changed quotes while tightening tools", () =>
+    withAiTestStore(async store => {
+        let now = Date.now();
+        const model = { id: "vendor/chat", supports_text: true, supports_tools: true };
+        let pricing: { prompt: string; completion: string } | undefined = { prompt: "0.000001", completion: "0.000002" };
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: () => now++,
+            fetchFn: async () => jsonResponse({ data: [{ ...model, pricing }] }) });
+        const provider = await providers.createProvider(user, { ...connection, baseUrl: "https://openrouter.ai/api/v1" });
+        const price = () => store.read(db => snapshotPrice(DatabaseStore.activeConnection(db), provider.id, model.id, now));
+        const original = await price();
+        expect(original).toMatchObject({ source: "catalog", prices: { input: "0.000001" } });
+        pricing = undefined;
+        model.supports_tools = false;
+        const [limited] = await providers.refreshProviderModels(user, provider.id);
+        expect(limited.supportsTools).toBe(false);
+        expect(await price()).toEqual(original);
+        pricing = { prompt: "0.000003", completion: "0.000004" };
+        await providers.refreshProviderModels(user, provider.id);
+        expect(await price()).toEqual(original);
+        const preview = await providers.previewExisting(user, provider.id, (await providers.listProviders(user))[0].updatedAt);
+        await providers.applyExisting(user, provider.id, { previewId: preview.previewId, selected: [model.id] });
+        expect(await price()).toMatchObject({ source: "catalog", prices: { input: pricing.prompt } });
+    }));
+
+it.each(["imageGeneration", "imageEditing"] as const)("%s skips deprecated auto candidates but accepts an explicit choice", purpose =>
+    withAiTestStore(async store => {
+        const data = ["a-old", "b-live"].map(id => ({ id, deprecated: id === "a-old", supports_text: false,
+            supports_image_generation: true, supports_image_editing: true }));
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: Date.now,
+            fetchFn: async () => jsonResponse({ data }) });
+        const provider = await providers.createProvider(user, connection);
+        expect((await providers.resolvePurposeModel(user, purpose)).model.modelId).toBe("b-live");
+        const explicit = await providers.resolvePurposeModel(user, purpose, { providerId: provider.id, modelId: "a-old" });
+        expect(explicit.model.modelId).toBe("a-old");
+        const current = (await providers.listModels(user)).find(row => row.modelId === "b-live")!;
+        await providers.updateModel(user, current.id, { enabled: false });
+        await expect(providers.resolvePurposeModel(user, purpose)).rejects.toMatchObject({ statusCode: 400 });
+    }));
+
+it("V14 direct refresh can tighten but cannot silently restore tool access", () =>
+    withAiTestStore(async store => {
+        const model = { id: "chat", supports_text: true, supports_tools: true };
+        const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: Date.now,
+            fetchFn: async () => jsonResponse({ data: [model] }) });
+        const provider = await providers.createProvider(user, connection);
+        model.supports_tools = false;
+        const [limited] = await providers.refreshProviderModels(user, provider.id);
+        expect(limited.capabilityStates?.tools.effective).toBe(false);
+        model.supports_tools = true;
+        await expect(providers.refreshProviderModels(user, provider.id)).rejects.toMatchObject({ statusCode: 409 });
+        expect((await providers.listModels(user))[0].supportsTools).toBe(false);
+        const review = await providers.previewExisting(user, provider.id, (await providers.listProviders(user))[0].updatedAt);
+        await providers.applyExisting(user, provider.id, { previewId: review.previewId, selected: ["chat"] });
+        expect((await providers.listModels(user))[0].supportsTools).toBe(true);
     }));

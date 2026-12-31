@@ -356,3 +356,4 @@
 {"slug":"obs-2026-12-30-悉地默认随包托管原生-postgresql","title":"悉地默认随包托管原生 PostgreSQL","relevance":"high","timestamp":"2026-12-30T03:54:49.787Z","kind":"observe"}
 {"slug":"obs-2026-12-30-cliproxyapihome-公开目录不是当前密钥的报价","title":"CLIProxyAPIHome 公开目录不是当前密钥的报价","relevance":"high","timestamp":"2026-12-30T05:49:43.415Z","kind":"observe"}
 {"slug":"obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审","title":"AI 服务商接入与用量方案 V2（待评审）","relevance":"medium","timestamp":"2026-12-30T06:00:42.131Z","kind":"observe"}
+{"slug":"obs-2026-12-31-ai-通用能力迁移的审查修正与回归结果","title":"AI 通用能力迁移的审查修正与回归结果","relevance":"high","timestamp":"2026-12-31T09:11:47.687Z","kind":"observe"}

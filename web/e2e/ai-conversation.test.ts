@@ -364,7 +364,7 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         const path = new URL(request.url).pathname;
         calls.push({ path, method: request.method, keySent: request.headers.has("Authorization") });
         return path === "/tenant/v1/models"
-            ? Response.json({ object: "list", data: [chat, draw, unknown].map((id) => ({ id })) })
+            ? Response.json({ object: "list", data: [chat, draw, unknown].map((id) => id === chat && calls.length > 1 ? { id, streaming: true } : { id }) })
             : new Response(null, { status: 404 });
     }, { hostname: "127.0.0.1", port: 0 });
     try {
@@ -394,11 +394,12 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         await key.fill("sk-synthetic-fixture");
         expect(await page.locator("#ai-api-key-hint").textContent()).toContain(base);
         await page.locator(".ai-provider-form details > summary").click();
-        const discovery = page.locator("#ai-discovery-mode");
+        expect(await page.locator("#ai-discovery-mode").count()).toBe(0);
+        const protocol = page.locator("#ai-provider-protocol");
         for (const size of [{ width: 640, height: 375 }, { width: 320, height: 844 }]) {
             await page.setViewportSize(size);
-            await discovery.scrollIntoViewIfNeeded();
-            for (const control of [discovery, page.locator('.ai-provider-form button[type="submit"]')]) {
+            await protocol.scrollIntoViewIfNeeded();
+            for (const control of [protocol, page.locator('.ai-provider-form button[type="submit"]')]) {
                 expect(await control.evaluate((el) => {
                     const box = el.getBoundingClientRect();
                     return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
@@ -444,10 +445,22 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
             const path = new URL(req.url()).pathname;
             if (req.method() === "POST" && path.endsWith("/apply")) applications.push(path);
         });
+        await harness.app.store.nativeTransaction(db => db.prepare(
+            "UPDATE ai_models SET supports_streaming=0, metadata_json=json_set(metadata_json, '$.fields.streaming', json(?)) WHERE model_id=?",
+        ).run(JSON.stringify({ value: false, source: "legacy", updatedAt: 0, version: "legacy" }), chat));
         await page.locator(".ai-provider-menu-btn").click();
         await providerAction("check-models").click();
         await providerAction("fetch-models").click();
         await choice(draw, "imageGeneration").waitFor();
+        // e2e-copy-ok: unresolved streaming denial must remain visible without expanding the diff.
+        const conflict = page.getByRole("status").filter({ hasText: "流式声明冲突" });
+        await page.setViewportSize({ width: 360, height: 844 });
+        await conflict.scrollIntoViewIfNeeded();
+        expect(await conflict.evaluate(el => {
+            const box = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        })).toBe(true);
+        await shot(page, "provider-streaming-conflict");
         await page.keyboard.press("Escape");
         await page.locator(".ai-provider-dialog").waitFor({ state: "hidden" });
         expect(calls).toEqual([directory, directory]);
@@ -1380,6 +1393,7 @@ test("跨服务商并行回答，拒绝综合不外发且只沿所选候选续�
                 providerId: otherProvider,
                 modelId: "second-chat",
                 displayName: "Peer",
+                metadataJson: JSON.stringify({ fields: { chat: { value: true, source: "provider", version: "1", updatedAt: now } } }),
                 supportsText: true,
                 supportsStreaming: true,
                 updatedAt: now,

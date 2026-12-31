@@ -601,7 +601,7 @@ test("AI Route: HTTP POST /api/ai/conversations/:id/restore restores deleted con
 
 test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporary conversation, messages and blobs (private, no-cache + ETag/304)", async () => {
     const mockFetch = createOpenAIMockFetch({
-        models: [{ id: "model-vision-temp", supports_vision: true }],
+        models: [{ id: "model-vision-temp", supports_text: true, supports_vision: true }],
         chatText: "temp",
     });
     await withRouteApp(
@@ -760,7 +760,7 @@ test("AI Route: HTTP DELETE /api/ai/conversations/:id/temporary deletes temporar
 test("AI Route: chat/stream strips persisted image data from parts_json while sending image to LLM and serving blob", async () => {
     const capturedBodies: Array<Record<string, unknown>> = [];
     const mockFetch = createOpenAIMockFetch({
-        models: [{ id: "model-vision-strip", supports_vision: true }],
+        models: [{ id: "model-vision-strip", supports_text: true, supports_vision: true }],
         onChat: ({ body }) => {
             capturedBodies.push(body);
             return new Response(`${sseContent("vision ok")}${SSE_DONE}`, {
@@ -920,7 +920,7 @@ test("AI Route: disk-backed blobs stream with zero atob(), skip disk read on 304
         };
         const capturedBodies: Array<Record<string, unknown>> = [];
         const mockFetch = createOpenAIMockFetch({
-            models: [{ id: "model-vision-disk", supports_vision: true }],
+            models: [{ id: "model-vision-disk", supports_text: true, supports_vision: true }],
             onChat: ({ body }) => {
                 capturedBodies.push(body);
                 return new Response(`${sseContent("disk ok")}${SSE_DONE}`, {
@@ -2368,9 +2368,10 @@ test("服务商预览只读取目录：绑定账号、连接、版本，差量�
             changes: [{ id: "gpt-image-2", imageGeneration: true }], generationDefault: "gpt-image-2" };
         const save = (patch: Record<string, unknown> = {}) => reqJson(app, "POST", providerPath, { ...body, ...patch });
         await expect(service.createProvider(SECOND_USER.id, body)).rejects.toMatchObject({ statusCode: 404 });
-        for (const change of [{ apiKey: "another" }, { baseUrl: "https://example.test/other/v1" }, { discoveryMode: "cliproxyapi" }])
+        for (const change of [{ apiKey: "another" }, { baseUrl: "https://example.test/other/v1" }])
             expect((await save(change)).status).toBe(409);
         for (const invalid of [
+            { discoveryMode: "cliproxyapi" },
             { changes: [{ id: "unknown", source: "preset" }] }, { changes: [{ id: "missing", chat: true }] },
             { changes: [...body.changes, ...body.changes] }, { editingDefault: "gpt-image-2" },
         ]) expect((await save(invalid)).status).toBe(400);

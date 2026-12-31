@@ -1,7 +1,6 @@
 import { geminiModelId, providerApiRoot, resolveProviderProtocol, isLocalOllama, type AuthMode, type ProviderProtocol } from "@shared/ai/provider-protocol.ts";
 import { planModel, reviewModel, validateChoice } from "./provider-model-plan.ts";
-import { resolveKnownModelProfile } from "./chat-presets.ts";
-import { RULE_VERSION } from "./provider-catalog-rules.ts";
+import { classifyCatalogModel, RULE_VERSION } from "./provider-catalog-rules.ts";
 import type { PurposeDefaults } from "@shared/ai/capability.ts";
 import type { ModelChoice, ProviderPreview, ProviderSelection } from "@shared/ai/provider-preview.ts";
 import { normalizeBaseUrl } from "./client.ts";
@@ -35,7 +34,7 @@ export function providerConnection(input: CreateProviderInput, isAdmin: boolean)
 }
 
 type Connection = { protocol: ProviderProtocol; baseUrl: string; id?: string };
-type Snapshot = { catalog: ProviderCatalog; defaults: PurposeDefaults; revision: string };
+type Snapshot = { observedAt: number; catalog: ProviderCatalog; defaults: PurposeDefaults; revision: string };
 type Entry = {
     expires: number;
     binding: string;
@@ -61,10 +60,10 @@ export class ProviderSetups {
         }));
         this.#put(digest([userId, previewId]), {
             expires: now + ttl, binding: digest([RULE_VERSION, connection]),
-            snapshot: { catalog: { ...catalog, models }, defaults, revision },
+            snapshot: { observedAt: now, catalog: { ...catalog, models }, defaults, revision },
         });
         return {
-            previewId, complete: catalog.complete && catalog.extendedComplete !== false,
+            previewId, complete: catalog.complete,
             protocol: connection.protocol,
             models: connection.id ? [] : models.map(model => reviewModel(connection.baseUrl, connection.protocol, model.id,
                 planModel(connection.protocol, model, catalog, now)!, now)),
@@ -99,6 +98,8 @@ export class ProviderSetups {
                 throw new AiServiceError("本次添加已提交，请刷新服务商列表", 409);
             return entry.commit.result;
         }
+        if (entry.snapshot?.catalog.models.some(model => model.reference && model.reference.expiresAt <= now))
+            throw new AiServiceError("模型参考资料已过期，请重新获取模型", 409);
         const result = write(entry.snapshot);
         entry.commit = { fingerprint, result };
         try {
@@ -125,39 +126,44 @@ export function normalizeManualSelection<T extends ProviderSelection>(input: T, 
     };
 }
 
-export function manualCatalog(models: ModelChoice[]): ProviderCatalog {
+export function manualCatalog(models: ModelChoice[], connection: Connection): ProviderCatalog {
     if (!models.length || models.length > 100) throw new AiServiceError("请添加 1 至 100 个模型", 400);
+    const pickedKeys = ["tools", "vision", "reasoning", "contextWindow", "maxInputTokens", "maxOutputTokens"] as const;
     return {
         complete: false,
         models: models.map((choice) => {
             if (!choice.chat && !choice.imageGeneration && !choice.imageEditing)
                 throw new AiServiceError("请为每个手动添加的模型选择用途", 400);
-            const profile = choice.chat ? resolveKnownModelProfile(choice.id) : undefined;
-            const reasoningCapability = profile
-                ? profile.reasoning.status === "supported"
-                    ? {
-                          status: "supported" as const,
-                          levels: [...profile.reasoning.levels],
-                          ...(profile.reasoning.defaultLevel
-                              ? { defaultLevel: profile.reasoning.defaultLevel }
-                              : {}),
-                          source: "preset" as const,
-                      }
-                    : { status: "unsupported" as const, levels: [], source: "preset" as const }
-                : { status: "unknown" as const, levels: [], source: "unknown" as const };
+            const declared = choice.chat
+                ? classifyCatalogModel(choice.id, {}, connection.baseUrl + "/models", connection.protocol)
+                : undefined;
+            const evidence = declared?.evidence
+                ? Object.fromEntries(pickedKeys.flatMap((key) =>
+                    declared.evidence?.[key] !== undefined ? [[key, declared.evidence[key]]] : []))
+                : undefined;
+            const refFields = declared?.reference?.fields
+                ? Object.fromEntries(pickedKeys.flatMap((key) =>
+                    declared.reference?.fields[key] !== undefined ? [[key, declared.reference.fields[key]]] : []))
+                : undefined;
+            const reference = declared?.reference && refFields && Object.keys(refFields).length
+                ? { fields: refFields, expiresAt: declared.reference.expiresAt }
+                : undefined;
             return {
                 id: choice.id,
                 displayName: choice.id,
                 supportsText: !!choice.chat,
                 supportsStreaming: true,
-                supportsTools: profile?.tools ?? false,
-                supportsVision: profile?.vision ?? false,
+                supportsTools: declared?.supportsTools ?? false,
+                supportsVision: declared?.supportsVision ?? false,
                 supportsImageGeneration: !!choice.imageGeneration,
                 supportsImageEditing: !!choice.imageEditing,
                 imageProtocol: choice.imageProtocol,
-                reasoningCapability,
-                ...(profile?.contextWindow ? { contextWindow: profile.contextWindow } : {}),
-                ...(profile?.maxOutputTokens ? { maxOutputTokens: profile.maxOutputTokens } : {}),
+                reasoningCapability: declared?.reasoningCapability ?? { status: "unknown", levels: [], source: "unknown" },
+                ...(declared?.contextWindow !== undefined && { contextWindow: declared.contextWindow }),
+                ...(declared?.maxInputTokens !== undefined && { maxInputTokens: declared.maxInputTokens }),
+                ...(declared?.maxOutputTokens !== undefined && { maxOutputTokens: declared.maxOutputTokens }),
+                ...(evidence && Object.keys(evidence).length && { evidence }),
+                ...(reference && { reference }),
             };
         }),
     };

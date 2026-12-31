@@ -124,7 +124,9 @@ export function ProviderModelsSection({
         const reasoning = describeReasoning(capability);
         const modelPending = pendingModelIds.has(model.id) || isBatchBusy;
         const usable = isModelUsable(model);
-        const isDefault = Boolean(model.isDefault && usable);
+        const eligibleDefault = !model.missing && (!model.deprecated || model.isDefault) && usable &&
+            effectiveCapability(model, "chat") && model.capabilityStates?.chat.automatic !== false;
+        const isDefault = model.isDefault && eligibleDefault;
         const effectiveEnabled =
             provider.scope === "user"
                 ? model.enabled && model.visibleToUsers
@@ -218,9 +220,7 @@ export function ProviderModelsSection({
                                         aria-pressed={isDefault}
                                         aria-label={`设为本服务商默认对话 ${model.displayName}`}
                                         disabled={
-                                            !usable ||
-                                            controlsDisabled ||
-                                            !effectiveCapability(model, "chat")
+                                            !eligibleDefault || controlsDisabled
                                         }
                                         onClick={async () => {
                                             if (!isDefault && await authorize("write")) {

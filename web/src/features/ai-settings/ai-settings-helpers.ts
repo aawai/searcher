@@ -1,17 +1,10 @@
 import type { AiModelDto, AiProviderDto } from "@shared/ai/types.ts";
 import {
-    type DiscoveryMode,
     type ReasoningCapability,
     type ReasoningEffort,
     type ReasoningOverride,
     resolveEffectiveCapability,
 } from "@shared/ai/model-capabilities.ts";
-
-export const DISCOVERY_MODE_ITEMS: { value: DiscoveryMode; label: string }[] = [
-    { value: "auto", label: "自动" },
-    { value: "openai-compatible", label: "关闭" },
-    { value: "cliproxyapi", label: "Home 扩展" },
-];
 
 export const MODEL_FILTER_THRESHOLD = 5;
 
@@ -21,6 +14,16 @@ export function getCapabilitySourceLabel(source: string | undefined): string {
             return "手动配置";
         case "provider":
             return "自动发现";
+        case "legacy":
+            return "历史连接声明";
+        case "modelsDev":
+            return "Models.dev";
+        case "liteLLM":
+            return "LiteLLM";
+        case "conflict":
+            return "资料冲突";
+        case "derived":
+            return "间接推断";
         case "preset":
             return "内置预设";
         case "inferred":

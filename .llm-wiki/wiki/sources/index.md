@@ -312,6 +312,7 @@
 - [Observation: 悉地（Siddhi）无需先验证 Multica](obs-2026-12-30-%E6%82%89%E5%9C%B0-siddhi-%E6%97%A0%E9%9C%80%E5%85%88%E9%AA%8C%E8%AF%81-multica.md)
 - [Observation: 悉地计划已迁至独立仓库](obs-2026-12-30-%E6%82%89%E5%9C%B0%E8%AE%A1%E5%88%92%E5%B7%B2%E8%BF%81%E8%87%B3%E7%8B%AC%E7%AB%8B%E4%BB%93%E5%BA%93.md)
 - [Observation: 悉地默认随包托管原生 PostgreSQL](obs-2026-12-30-%E6%82%89%E5%9C%B0%E9%BB%98%E8%AE%A4%E9%9A%8F%E5%8C%85%E6%89%98%E7%AE%A1%E5%8E%9F%E7%94%9F-postgresql.md)
+- [Observation: AI 通用能力迁移的审查修正与回归结果](obs-2026-12-31-ai-%E9%80%9A%E7%94%A8%E8%83%BD%E5%8A%9B%E8%BF%81%E7%A7%BB%E7%9A%84%E5%AE%A1%E6%9F%A5%E4%BF%AE%E6%AD%A3%E4%B8%8E%E5%9B%9E%E5%BD%92%E7%BB%93%E6%9E%9C.md)
 - [Searcher 会话 Token 使用无盐 SHA-256](searcher-session-token-hash-is-not-salted.md)
 - [Service Worker 直通与 HTTP 缓存边界](service-worker-bypass-does-not-bypass-http-cache.md)
 - [悉地项目计划：同一份交付约定贯穿人工与委托](siddhi-delivery-contract-baseline.md)

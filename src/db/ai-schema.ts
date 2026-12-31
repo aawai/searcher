@@ -26,7 +26,7 @@ export const aiProviders = sqliteTable(
         manualOnly: integer("manual_only", { mode: "boolean" }).notNull().default(false),
         sharedUsagePending: integer("shared_usage_pending", { mode: "boolean" }).notNull().default(false),
         discoveryMode: text("discovery_mode", {
-            enum: ["auto", "openai-compatible", "cliproxyapi"],
+            enum: ["auto", "openai-compatible"],
         })
             .notNull()
             .default("auto"),
@@ -45,7 +45,7 @@ export const aiProviders = sqliteTable(
         ),
         check(
             "ai_providers_discovery_mode_check",
-            sql`${t.discoveryMode} in ('auto', 'openai-compatible', 'cliproxyapi')`,
+            sql`${t.discoveryMode} in ('auto', 'openai-compatible')`,
         ),
     ],
 );

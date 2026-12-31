@@ -22,7 +22,7 @@ test("旧库升级保留 Home、原始模型和个人历史，按已有凭据回
             INSERT INTO ai_images(id,user_id,conversation_id,message_id,task_id,position,asset_id,model_pk,model_id,provider_name,size,prompt,bytes,mime_type,created_at)
             VALUES ('i','owner','c','a','t',1,'asset','m','tenant/gpt-image-2','Old','1024x1024','graphic',10,'image/png',9);
         `));
-        await applyMigrations(store, rest);
+        await applyMigrations(store, rest.filter(({ idx }) => idx < 76));
         await withNative(store, (db) => {
             expect(db.prepare(`SELECT discovery_mode,protocol,auth_mode,encrypted_api_key,m.id,model_id,display_name,m.enabled
                 FROM ai_providers p JOIN ai_models m ON p.id=m.provider_id`).get()).toEqual({
@@ -43,6 +43,16 @@ test("旧库升级保留 Home、原始模型和个人历史，按已有凭据回
             expect(state.get()!.lineage).toBe("current");
             db.exec("DELETE FROM ai_task_attempts WHERE id='lost'");
             expect(state.get()!.lineage).not.toBe("current");
+            expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+        });
+        await applyMigrations(store, rest.filter(({ idx }) => idx >= 76));
+        await withNative(store, (db) => {
+            expect(db.prepare(`SELECT p.discovery_mode, m.display_name, m.enabled, i.model_pk, i.message_id
+                FROM ai_images i JOIN ai_models m ON i.model_pk=m.id JOIN ai_providers p ON p.id=m.provider_id`).get()).toEqual({
+                discovery_mode: "openai-compatible", display_name: "旧别名", enabled: 0, model_pk: "m", message_id: "a",
+            });
+            expect(db.prepare("SELECT personal_cost_micros,evidence FROM ai_task_attempts WHERE id='saved'").get())
+                .toEqual({ personal_cost_micros: 40, evidence: "旧依据" });
             expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
         });
     }));

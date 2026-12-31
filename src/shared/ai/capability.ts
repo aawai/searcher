@@ -16,7 +16,10 @@ export function requiresChat(purpose: ModelPurpose) {
 export type PurposeDefaults = Partial<Record<ModelPurpose, string>>;
 export interface CapabilityState {
     declared: boolean;
+    canProbe?: boolean;
     effective: boolean;
+    availability?: "available" | "tentative" | "unavailable";
+    automatic?: boolean;
     status: "unverified" | "passed" | "failed" | "expired";
     checkedAt?: number;
     reason?: string;
@@ -62,14 +65,40 @@ export function preferredChatModel(
     return space?.chat ?? user?.chat;
 }
 
-type ChatCandidate = Pick<AiModelDto, "id" | "fields" | "deprecated"> & { isDefault?: boolean };
+const chatSources = ["provider", "legacy", "preset", "manual", "modelsDev", "liteLLM"];
 
-function automaticChatCandidate({ isDefault, deprecated, fields }: ChatCandidate) {
-    if (isDefault) return true;
-    if (deprecated) return false;
-    const chat = fields?.chat;
-    // Older configurations predate per-field provenance.
-    return !chat || (chat.value === true && ["provider", "preset", "home", "manual"].includes(chat.source));
+/** Explicit defaults can retain deprecated models, never unknowns or hard denials. */
+export function eligibleChat(input: {
+    chat: boolean;
+    streaming: boolean;
+    source?: string;
+    deprecated?: boolean;
+    unverified?: boolean;
+    explicit?: boolean;
+}): boolean {
+    return input.chat && input.streaming && !input.unverified &&
+        (!input.deprecated || !!input.explicit) && chatSources.includes(input.source ?? "");
+}
+
+type ChatCandidate = Pick<AiModelDto, "id"> & Partial<Pick<AiModelDto,
+    "fields" | "deprecated" | "isDefault" | "supportsText" | "supportsStreaming" |
+    "enabled" | "visibleToUsers" | "providerEnabled" | "missing" | "capabilityStates"
+>>;
+
+function automaticChatCandidate(model: ChatCandidate) {
+    const chat = model.fields?.chat;
+    const state = model.capabilityStates?.chat;
+    if (model.enabled === false || model.visibleToUsers === false || model.providerEnabled === false ||
+        model.missing || state?.effective === false || state?.automatic === false ||
+        state?.status === "failed" || chat?.value === false || model.fields?.streaming?.value === false) return false;
+    if (state?.automatic) return model.supportsText !== false && model.supportsStreaming !== false;
+    return eligibleChat({
+        chat: model.supportsText !== false && (state?.effective ?? chat?.value === true),
+        streaming: model.supportsStreaming !== false,
+        source: state?.status === "passed" ? "provider" : chat?.source,
+        deprecated: model.deprecated,
+        explicit: model.isDefault,
+    });
 }
 
 /** Only called on usable chat models. Unclassified models remain manually selectable. */
@@ -78,21 +107,50 @@ export function pickDefaultAiModel<T extends ChatCandidate>(
     withdrawnDefault = false,
 ): T | null {
     if (withdrawnDefault) return null;
-    return models.find((model) => model.isDefault) ?? models.find(automaticChatCandidate) ?? null;
+    let first: T | null = null;
+    for (const model of models) {
+        if (!automaticChatCandidate(model)) continue;
+        if (model.isDefault) return model;
+        first ??= model;
+    }
+    return first;
+}
+
+export function automaticCapability(
+    model: AiModelDto,
+    purpose: ModelPurpose,
+): boolean {
+    if (
+        !effectiveCapability(model, purpose) ||
+        (requiresChat(purpose) && !effectiveCapability(model, "chat"))
+    ) {
+        return false;
+    }
+    const states = model.capabilityStates;
+    if (states) {
+        return (
+            states[purpose]?.automatic !== false &&
+            (!requiresChat(purpose) || states.chat?.automatic !== false)
+        );
+    }
+    if (purpose === "chat") return automaticChatCandidate(model);
+    return true;
 }
 
 export function effectiveCapability(
     model: AiModelDto,
     purpose: ModelPurpose,
 ): boolean {
-    const state = model.capabilityStates?.[purpose];
-    if (state) return state.effective;
     if (
+        model.missing ||
         !model.enabled ||
         !model.visibleToUsers ||
         model.providerEnabled === false
     )
         return false;
+    if (requiresChat(purpose) && (!model.supportsText || !model.supportsStreaming)) return false;
+    const state = model.capabilityStates?.[purpose];
+    if (state) return state.effective && state.status !== "failed";
     switch (purpose) {
         case "chat":
             return model.supportsText && model.supportsStreaming;

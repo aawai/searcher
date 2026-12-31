@@ -1,5 +1,6 @@
 import { resolveReasoningTransportFromMetadata } from "./model-capabilities.ts";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { ReferencePrices, referencePrices } from "./reference-prices.ts";
 import { classifyCatalogModel, pickRecommendedDefaultModel } from "./provider-catalog-rules.ts";
 import { nativeRequest } from "./native-request.ts";
 import { ParamCompatCache, detectRejectedOptionalParam, defaultParamCompatCache } from "./param-compat-cache.ts";
@@ -9,23 +10,63 @@ import type { AiModelDto } from "@shared/ai/types.ts";
 import { collectChatStream, sseResponse, withAiService, TEST_USER } from "./test-helpers.ts";
 
 describe("V02 三层能力证据判定与原生推理编码", () => {
+    test("精确公共目录档位保存重开后可派发，布尔和冲突不产生档位", async () => {
+        const catalog = new ReferencePrices();
+        const dev = { type: "chat", reasoning: true, reasoning_options: [{ type: "effort", values: ["low", "high"] }] };
+        const lite = { litellm_provider: "openai", mode: "chat", supports_reasoning: true };
+        await catalog.refresh(":memory:", async url => Response.json(String(url).includes("models.dev")
+            ? { openai: { models: { exact: dev, conflict: dev } } }
+            : { exact: { ...lite, reasoning_effort_levels: ["medium", "high"] }, flag: lite,
+                conflict: { ...lite, reasoning_effort_levels: ["medium"] }, single: { ...lite, reasoning_effort_levels: ["low"] } }));
+        const lookup = vi.spyOn(referencePrices, "capabilities").mockImplementation(catalog.capabilities.bind(catalog));
+        const bodies: Record<string, unknown>[] = [];
+        try {
+            await withAiService({ withProvider: false, mock: {
+                models: ["exact", "flag", "conflict", "single"],
+                onChat: ({ body }) => {
+                    bodies.push(body);
+                    return sseResponse(['data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n', "data: [DONE]\n\n"]);
+                },
+            } }, async ({ service }) => {
+                const user = TEST_USER.id;
+                const provider = await service.providers.createProvider(user, {
+                    name: "Catalog", baseUrl: "https://relay.example.com/v1", apiKey: "sk-test", scope: "user",
+                });
+                lookup.mockRestore();
+                const models = await service.providers.listModels(user, provider.id);
+                const model = (id: string) => models.find(m => m.modelId === id)!;
+                expect(model("exact")).toMatchObject({ supportsReasoning: true, reasoningEfforts: ["high"],
+                    reasoningCapabilitySource: "modelsDev", defaultReasoningEffort: null });
+                expect(model("single")).toMatchObject({ reasoningCapabilitySource: "liteLLM", reasoningEfforts: ["low"] });
+                expect(model("flag")).toMatchObject({ reasoningEfforts: [], defaultReasoningEffort: null });
+                expect(model("conflict")).toMatchObject({ supportsReasoning: false, reasoningEfforts: [] });
+                await collectChatStream(service.streamChat(user, {
+                    message: "指定档位", providerId: provider.id, modelId: model("exact").id, reasoningEffort: "high",
+                }));
+                expect(bodies).toMatchObject([{ model: "exact", reasoning_effort: "high" }]);
+            });
+        } finally {
+            lookup.mockRestore();
+        }
+    });
+
     test("兼容网关匹配知名模型自动启用基础能力（不猜价），但不盲开原生联网或专用图片路由", () => {
         const gateway = "https://relay.example.com/v1/models";
-        const gpt4o = classifyCatalogModel("openai/gpt-4o", {}, gateway, undefined, "openai-compatible");
+        const gpt4o = classifyCatalogModel("openai/gpt-4o", {}, gateway, "openai-compatible");
         expect(gpt4o.supportsVision).toBe(true);
         expect(gpt4o.supportsTools).toBe(true);
         expect(gpt4o.supportsNativeWebSearch).toBeUndefined();
         expect(gpt4o.supportsImageGeneration).toBeUndefined();
         expect(gpt4o.catalogPrice).toBeUndefined();
 
-        const claude = classifyCatalogModel("claude-sonnet-4-20250514", {}, gateway, undefined, "openai-compatible");
+        const claude = classifyCatalogModel("claude-sonnet-4-20250514", {}, gateway, "openai-compatible");
         expect(claude.supportsVision).toBe(true);
         expect(claude.supportsTools).toBe(true);
         expect(claude.reasoningCapability.status).toBe("supported");
         expect(claude.reasoningCapability.levels).toContain("high");
         expect(claude.supportsNativeWebSearch).toBeUndefined();
 
-        const deepseek = classifyCatalogModel("deepseek-reasoner", {}, gateway, undefined, "openai-compatible");
+        const deepseek = classifyCatalogModel("deepseek-reasoner", {}, gateway, "openai-compatible");
         expect(deepseek.supportsVision).toBe(false);
         expect(deepseek.supportsTools).toBe(true);
         expect(deepseek.reasoningCapability.status).toBe("supported");
@@ -35,7 +76,6 @@ describe("V02 三层能力证据判定与原生推理编码", () => {
             "gpt-4o",
             { supports_vision: false, context_length: 8192 },
             gateway,
-            undefined,
             "openai-compatible",
         );
         expect(restricted.supportsVision).toBe(false);
@@ -47,7 +87,6 @@ describe("V02 三层能力证据判定与原生推理编码", () => {
             "gpt-4o",
             {},
             "https://api.openai.com/v1/models",
-            undefined,
             "openai-compatible",
         );
         expect(officialOpenAi.supportsNativeWebSearch).toBe(true);
@@ -56,7 +95,6 @@ describe("V02 三层能力证据判定与原生推理编码", () => {
             "gemini-2.5-pro",
             {},
             "https://generativelanguage.googleapis.com/v1beta/models",
-            undefined,
             "gemini",
         );
         expect(officialGemini.supportsNativeWebSearch).toBe(true);
@@ -109,9 +147,9 @@ describe("V02 三层能力证据判定与原生推理编码", () => {
 describe("V03 未知模型、空目录、幂等建档与乱序推荐默认", () => {
     test("目录乱序不影响推荐主力稳定默认模型", () => {
         const endpoint = "https://api.openai.com/v1/models";
-        const a = classifyCatalogModel("gpt-4o-mini", {}, endpoint, undefined, "openai-compatible");
-        const b = classifyCatalogModel("gpt-5.4", {}, endpoint, undefined, "openai-compatible");
-        const c = classifyCatalogModel("corp-preview-exp", {}, endpoint, undefined, "openai-compatible");
+        const a = classifyCatalogModel("gpt-4o-mini", {}, endpoint, "openai-compatible");
+        const b = classifyCatalogModel("gpt-5.4", {}, endpoint, "openai-compatible");
+        const c = classifyCatalogModel("corp-preview-exp", {}, endpoint, "openai-compatible");
         expect(pickRecommendedDefaultModel([a, c, b])?.id).toBe("gpt-5.4");
         expect(pickRecommendedDefaultModel([c, a, b])?.id).toBe("gpt-5.4");
         expect(pickRecommendedDefaultModel([b, a, c])?.id).toBe("gpt-5.4");
@@ -189,6 +227,7 @@ describe("V04 图片生成/编辑无默认自动匹配与能力匹配助手", ()
                 isDefault,
                 supportsText: true,
                 supportsStreaming: true,
+                fields: { chat: { value: true, source: "provider" } },
                 supportsVision: vision,
                 supportsTools: false,
                 supportsReasoning: false,
@@ -350,7 +389,7 @@ describe("V09 运行时可选参数单次容错与隔离缓存", () => {
         );
     });
 
-    test("P0-04: 已知模型标记 capabilityConfidence=verified，未知手动私有模型标记 tentative 并支持最小文本对话", async () => {
+    test("P0-04: 已知模型未实测时不标记为 verified，未知手动私有模型标记 tentative 并支持最小文本对话", async () => {
         await withAiService(
             {
                 withProvider: false,
@@ -367,7 +406,8 @@ describe("V09 运行时可选参数单次容错与隔离缓存", () => {
                     scope: "user",
                 });
                 const [knownModel] = await service.providers.listModels(TEST_USER.id, known.id);
-                expect(knownModel.capabilityConfidence).toBe("verified");
+                expect(knownModel.capabilityConfidence).toBe("tentative");
+                expect(knownModel.capabilityStates?.chat).toMatchObject({ effective: true, status: "unverified" });
             },
         );
         await withAiService(
@@ -539,7 +579,7 @@ describe("V09 运行时可选参数单次容错与隔离缓存", () => {
                 });
                 const [m] = await service.providers.listModels(TEST_USER.id, prov.id);
                 await store.nativeTransaction((db) =>
-                    db.prepare("UPDATE ai_models SET metadata_json=? WHERE id=?").run(
+                    db.prepare("UPDATE ai_models SET metadata_json=json_patch(metadata_json, ?) WHERE id=?").run(
                         JSON.stringify({
                             capabilities: {
                                 overrides: {
@@ -589,26 +629,25 @@ describe("V09 运行时可选参数单次容错与隔离缓存", () => {
             thinkingConfig: { thinkingBudget: 0 },
         });
 
-        // P1-13a: rawMetadata stays unpolluted so gateway Home contextWindow=8192 wins over preset 200000
+        // P1-13a: rawMetadata stays unpolluted so gateway contextWindow=8192 wins over preset 200000
         const firstPass = classifyCatalogModel("claude-sonnet-4-20250514", { id: "claude-sonnet-4-20250514" }, "https://relay.example/v1/models");
         expect(firstPass.contextWindow).toBe(200000);
         expect(firstPass.rawMetadata?.contextWindow).toBeUndefined();
         const enriched = classifyCatalogModel(
             "claude-sonnet-4-20250514",
-            firstPass.rawMetadata!,
+            { ...firstPass.rawMetadata, context_window: 8192 },
             "https://relay.example/v1/models",
-            { id: "claude-sonnet-4-20250514", context_window: 8192 },
         );
         expect(enriched.contextWindow).toBe(8192);
 
-        // P1-13b: OpenRouter reasoning=true with empty levels inherits preset levels while keeping provider provenance
+        // A boolean reasoning declaration alone does not advertise effort levels.
         const openRouter = classifyCatalogModel(
             "anthropic/claude-sonnet-4-20250514",
             { id: "anthropic/claude-sonnet-4-20250514", supported_parameters: ["reasoning"] },
             "https://openrouter.ai/api/v1/models",
         );
         expect(openRouter.reasoningCapability.status).toBe("supported");
-        expect(openRouter.reasoningCapability.levels.length).toBeGreaterThan(0);
+        expect(openRouter.reasoningCapability.levels).toEqual([]);
 
         // P2-08: deprecated flag excluded & stable model strictly preferred over preview
         const dep = classifyCatalogModel("gpt-5.4", { id: "gpt-5.4", deprecated: true }, "https://api.openai.com/v1/models");

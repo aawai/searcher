@@ -36,6 +36,29 @@ function capMeta(
     });
 }
 
+test("ModelCapabilities: only exact catalog evidence upgrades legacy guesses, within transport limits", () => {
+    const reasoning = { status: "supported", levels: ["auto", "high"], source: "inferred" };
+    const raw = JSON.parse(capMeta(reasoning));
+    const transport = { type: "boolean", parameter: "thinking" } as const;
+    const resolve = (source: string) => populateModelDtoCapabilitiesFromMetadata(
+        validateModelMetadata({ ...raw, fields: { reasoning: { source, value: reasoning, version: "1", updatedAt: 1 } } }),
+        "private", transport,
+    );
+    assertEquals(resolve("unknown").reasoningCapabilitySource, "inferred");
+    assertEquals(resolve("modelsDev").reasoningCapabilitySource, "modelsDev");
+    assertEquals(resolve("liteLLM").reasoningEfforts, ["high"]);
+    assertEquals(resolve("conflict").supportsReasoning, false);
+});
+
+test("ModelCapabilities: legacy unsupported reasoning field blocks manual override and presets", () => {
+    const metadata = JSON.stringify({
+        fields: { reasoning: { source: "legacy", version: "legacy", updatedAt: 0, value: { status: "unsupported", levels: [], source: "provider" } } },
+        capabilities: { overrides: { reasoning: { enabled: true, levels: ["high"] } } },
+    });
+    assertEquals(resolveEffectiveCapability(metadata, "o3").status, "unsupported");
+    assertEquals(populateModelDtoCapabilities({ id: "m", modelId: "o3", metadataJson: metadata }).supportsReasoning, false);
+});
+
 test("ModelCapabilities: normalizeRawModelCapabilities extracts known fields without inventing levels", () => {
     const cases: Array<[
         raw: Record<string, unknown>,
@@ -449,4 +472,12 @@ test("ModelCapabilities: applyVisionOverride and resolveVisionOverride preserve 
         source: "provider",
     });
     assertEquals(resolveVisionOverride(merged), true);
+});
+
+test("ModelCapabilities: manual reasoning cannot bypass a connection denial", () => {
+    const json = JSON.stringify({ fields: { reasoning: { value: { status: "unsupported" }, source: "legacy", version: "1", updatedAt: 1 } },
+        capabilities: { discovered: { reasoning: { status: "unsupported", levels: [], source: "provider" } } } });
+    const edited = applyManualOverride(json, { enabled: true, levels: ["high"] });
+    assertEquals(resolveEffectiveCapability(edited, "o3").status, "unsupported");
+    assertEquals(JSON.parse(edited).capabilities.overrides.reasoning.enabled, true);
 });

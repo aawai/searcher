@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { drizzle } from "drizzle-orm/sqlite-proxy";
 import { isNotFoundError } from "../internal/fs/runtime.ts";
 import * as schema from "./schema.ts";
+import { migrateAiEvidence } from "./ai-evidence-migration.ts";
 
 export type SearchDatabase = ReturnType<typeof createDrizzle>;
 type SQLiteValue = string | number | bigint | null | Uint8Array;
@@ -488,6 +489,12 @@ export class DatabaseStore {
                 this.native.exec("BEGIN IMMEDIATE");
                 try {
                     for (const statement of statements) {
+                        // 0076 needs the original rows to verify request fingerprints.
+                        // Its SQL fails closed if executed outside this transaction runner.
+                        if (statement.startsWith("-- migrate-ai-evidence-0076")) {
+                            migrateAiEvidence(this.native);
+                            this.native.exec("CREATE TEMP TABLE ai_evidence_converted(done INTEGER)");
+                        }
                         this.native.exec(statement);
                     }
                     const violations = this.native.prepare(

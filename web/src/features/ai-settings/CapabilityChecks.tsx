@@ -65,11 +65,10 @@ export function CapabilityChecks({
     const canCheckImages = can("images", "send");
     function permitted(purpose: ModelPurpose) {
         const state = model.capabilityStates?.[purpose];
-        const hasTransport = requiresChat(purpose)
-            ? purpose === "chat" || model.capabilityStates?.chat.effective
-            : canCheckImages;
-        return canCheck && !unavailable && hasTransport &&
-            state?.declared && (state.effective || state.status === "failed");
+        if (!canCheck || unavailable || !state || (!requiresChat(purpose) && !canCheckImages)) return false;
+        if (state.canProbe !== undefined) return state.canProbe;
+        const hasTransport = !requiresChat(purpose) || purpose === "chat" || model.capabilityStates?.chat.effective;
+        return hasTransport && state.declared && (state.effective || state.status === "failed");
     }
     const latest = useCommittedRef(permitted);
     const submissionSignal = useAiSubmission(canCheck ? model.configurationId : undefined);
@@ -132,7 +131,7 @@ export function CapabilityChecks({
                 <p>当前权限不允许验证生成或编辑图片。</p>
             )}
             {canCheck && !unavailable && !model.capabilityStates?.chat.effective &&
-                purposes.some(p => p !== "chat" && requiresChat(p) && model.capabilityStates?.[p].declared) && (
+                purposes.some(p => p !== "chat" && requiresChat(p) && model.capabilityStates?.[p].declared && !permitted(p)) && (
                     <p>验证视觉、推理、工具或联网前，请先配置可用的流式对话。</p>
                 )}
             {purposes.map((purpose) => {
@@ -148,7 +147,8 @@ export function CapabilityChecks({
                             <span> · {declaration(model, purpose, state.declared)} · {statusNames[state.status]}</span>
                             <div className="text-sm text-[var(--muted)]">
                                 {sourceLabel(model.fields?.[purpose]?.source ?? "unknown")}
-                                {state.declared && !state.effective && " · 当前不可用"}
+                                {state.availability === "tentative" ? " · 可尝试（仅限本次选择）"
+                                    : state.effective ? " · 可用" : " · 当前不可用"}
                                 {permitted(purpose) && " · " + probes[purpose]}
                             </div>
                             {state.checkedAt !== undefined && (

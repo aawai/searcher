@@ -31,6 +31,8 @@ export type ReasoningCapabilityStatus = "supported" | "unsupported" | "unknown";
 export type ReasoningCapabilitySource =
     | "manual"
     | "provider"
+    | "modelsDev"
+    | "liteLLM"
     | "preset"
     | "inferred"
     | "unknown";
@@ -49,7 +51,7 @@ export interface ReasoningOverride {
     defaultLevel?: ReasoningEffort | null;
 }
 
-export type DiscoveryMode = "auto" | "openai-compatible" | "cliproxyapi";
+export type DiscoveryMode = "auto" | "openai-compatible";
 
 export const NATIVE_WEB_SEARCH_MODES = [
     "disabled",
@@ -115,11 +117,9 @@ export function capacityFields(raw?: Record<string, unknown>): CapacityFields {
 
 export function modelCapacity(metadataJson?: string | null): number | null {
     const metadata = parseModelMetadata(metadataJson);
-    for (const key of capacityKeys) {
-        const value = metadata[key];
-        if (value !== undefined) return value;
-    }
-    return null;
+    const context = metadata.contextWindow ?? metadata.context_length ?? metadata.contextLength;
+    const input = metadata.maxInputTokens;
+    return context && input ? Math.min(context, input) : context ?? input ?? null;
 }
 
 export function outputTokenLimit(
@@ -132,7 +132,7 @@ export function outputTokenLimit(
         : { max_tokens: limit };
 }
 
-/** Only normalized booleans are retained when an extension becomes unavailable. */
+/** Preserve direct chat declarations separately from modality-based conclusions. */
 export interface ChatSignals {
     chat?: boolean;
     nonTextInput?: boolean;
@@ -140,7 +140,8 @@ export interface ChatSignals {
 }
 
 export interface ModelMetadata extends CapacityFields {
-    homeChat?: ChatSignals;
+    legacyChat?: ChatSignals;
+    legacyUnverified?: true;
     fields?: ModelFields;
     manualFields?: ModelFields;
     alias?: string;
@@ -317,14 +318,19 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
             if (isRecord(field) && typeof field.source === "string" &&
                 typeof field.version === "string" && typeof field.updatedAt === "number" &&
                 Object.hasOwn(field, "value"))
-                valid[name] = { value: field.value, source: field.source, version: field.version, updatedAt: field.updatedAt };
+                valid[name] = { value: field.value, source: field.source, version: field.version, updatedAt: field.updatedAt,
+                    ...(typeof field.conflictingSupportAt === "number" && { conflictingSupportAt: field.conflictingSupportAt }),
+                    ...(field.stale === true && { stale: true }),
+                    ...(isRecord(field.automatic) && typeof field.automatic.source === "string" && Object.hasOwn(field.automatic, "value") &&
+                        { automatic: { source: field.automatic.source, value: field.automatic.value } }) };
         }
         result[key] = valid;
     }
-    if (isRecord(raw.homeChat)) {
+    if (raw.legacyUnverified === true) result.legacyUnverified = true;
+    if (isRecord(raw.legacyChat)) {
         for (const key of ["chat", "nonTextInput", "textOutput"] as const) {
-            const value = raw.homeChat[key];
-            if (typeof value === "boolean") (result.homeChat ??= {})[key] = value;
+            const value = raw.legacyChat[key];
+            if (typeof value === "boolean") (result.legacyChat ??= {})[key] = value;
         }
     }
     if (typeof raw.alias === "string") result.alias = raw.alias;
@@ -351,8 +357,7 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
     // Validate discoveryMode
     if (
         raw.discoveryMode === "auto" ||
-        raw.discoveryMode === "openai-compatible" ||
-        raw.discoveryMode === "cliproxyapi"
+        raw.discoveryMode === "openai-compatible"
     ) {
         result.discoveryMode = raw.discoveryMode;
     }
@@ -376,6 +381,8 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
                 const source =
                     r.source === "manual" ||
                     r.source === "provider" ||
+                    r.source === "modelsDev" ||
+                    r.source === "liteLLM" ||
                     r.source === "preset" ||
                     r.source === "unknown" ||
                     r.source === "inferred"
@@ -542,7 +549,7 @@ export function normalizeRawModelCapabilities(
         return { status: "unknown", levels: [], source: "unknown" };
     }
 
-    // 1. Check capabilities.reasoning (e.g. from CLIProxyAPIHome or modern providers)
+    // 1. Check capabilities.reasoning
     if (
         isRecord(rawModel.capabilities) &&
         isRecord(rawModel.capabilities.reasoning)
@@ -592,25 +599,48 @@ export function resolveEffectiveCapability(
     metadataJson: string | null | undefined,
     modelId: string,
 ): ReasoningCapability {
-    const metadata = parseModelMetadata(metadataJson);
+    return resolveEffectiveCapabilityFromMetadata(parseModelMetadata(metadataJson), modelId);
+}
 
-    // 1. Manual override (highest priority)
+export function connectionDenies(metadata: ModelMetadata, key: string): boolean {
+    const field = metadata.fields?.[key];
+    if (!field || !["legacy", "provider", "derived"].includes(field.source)) return false;
+    return field.value === false ||
+        (key === "reasoning" && isRecord(field.value) && field.value.status === "unsupported");
+}
+
+export function resolveEffectiveCapabilityFromMetadata(metadata: ModelMetadata, modelId: string): ReasoningCapability {
+    const discovered = metadata.capabilities?.discovered?.reasoning;
+    const field = metadata.fields?.reasoning;
+    const source = field?.source;
+    const declared = source === "provider" || source === "legacy" || source === "derived";
+    if (declared && (discovered?.status === "unsupported" || connectionDenies(metadata, "reasoning"))) {
+        return discovered?.status === "unsupported"
+            ? discovered
+            : { status: "unsupported", levels: [], source: source === "provider" ? "provider" : "unknown" };
+    }
     const override = metadata.capabilities?.overrides?.reasoning;
     if (override && typeof override === "object") {
         if (!override.enabled) {
             return { status: "unsupported", levels: [], source: "manual" };
         }
-        const levels: ReasoningEffort[] = Array.isArray(override.levels)
+        let levels: ReasoningEffort[] = Array.isArray(override.levels)
             ? filterValidLevels(override.levels)
             : ["low", "medium", "high"];
+        const declaredLevels = declared
+            ? (discovered?.levels.length ? discovered.levels : (isRecord(field?.value) ? filterValidLevels(field.value.levels) : []))
+            : [];
+        if (declaredLevels.length) {
+            levels = levels.filter(level => declaredLevels.includes(level));
+            if (!levels.length) return { status: "unsupported", levels, source: "manual" };
+        }
         const defaultLevel = override.defaultLevel === null ? undefined :
             resolveValidDefault(override.defaultLevel, levels) ??
             (levels.includes("medium") ? "medium" : levels[0]);
         return { status: "supported", levels, defaultLevel, source: "manual" };
     }
 
-    // 2. Discovered provider capability
-    const discovered = metadata.capabilities?.discovered?.reasoning;
+    if (source === "conflict") return { status: "unknown", levels: [], source: "unknown" };
     if (
         discovered &&
         typeof discovered === "object" &&
@@ -623,9 +653,13 @@ export function resolveEffectiveCapability(
             defaultLevel: isValidReasoningEffort(discovered.defaultLevel)
                 ? discovered.defaultLevel
                 : undefined,
-            source: discovered.source === "preset" ? "preset" : "provider",
+            // Older snapshots labeled exact catalog matches as name guesses.
+            source: discovered.source === "inferred" && (source === "modelsDev" || source === "liteLLM")
+                ? source : discovered.source,
         };
     }
+
+    if (metadata.legacyUnverified) return { status: "unknown", levels: [], source: "unknown" };
 
     // 3. Searcher built-in model preset
     const key = modelId.toLowerCase();
@@ -915,6 +949,7 @@ export function resolveNativeWebSearchMode(
     metadataJson?: string | null,
 ): NativeWebSearchMode {
     const metadata = parseModelMetadata(metadataJson);
+    if (connectionDenies(metadata, "nativeWebSearch")) return "disabled";
     const mode = metadata.capabilities?.overrides?.nativeWebSearch?.mode;
     return isValidNativeWebSearchMode(mode) ? mode : "disabled";
 }

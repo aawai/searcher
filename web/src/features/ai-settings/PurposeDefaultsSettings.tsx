@@ -146,7 +146,8 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
                     const current = policy.defaults[purpose];
                     const available = (model: AiModelDto) =>
                         model.capabilityStates?.[purpose].effective &&
-                        (!requiresChat(purpose) || model.capabilityStates.chat.effective);
+                        model.capabilityStates[purpose].automatic !== false &&
+                        (!requiresChat(purpose) || (model.capabilityStates.chat.effective && model.capabilityStates.chat.automatic !== false));
                     if (!writable) {
                         const selected = policy.models.find((m) => m.id === current);
                         const fallback = spaceId ? "沿用个人设置" : "未设置";

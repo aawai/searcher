@@ -373,7 +373,7 @@ test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back
                 baseUrl: "http://127.0.0.1:8317/v1",
                 apiKey: "proxy-key",
                 scope: "system",
-                discoveryMode: "cliproxyapi",
+                discoveryMode: "openai-compatible",
             },
             true,
         );

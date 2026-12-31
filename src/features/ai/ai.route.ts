@@ -41,7 +41,7 @@ const ApiKeySchema = v.pipe(
 const ScopeSchema = v.optional(v.picklist(["system", "user"]));
 const BooleanSchema = v.optional(v.boolean());
 const DiscoveryModeSchema = v.optional(
-    v.picklist(["auto", "openai-compatible", "cliproxyapi"]),
+    v.picklist(["auto", "openai-compatible"], "发现方式已更新，请刷新页面后重试"),
 );
 
 const ModelId = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(256));

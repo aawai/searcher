@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-12-31
+
+- **observe**: {"relevance":"high","slug":"obs-2026-12-31-ai-通用能力迁移的审查修正与回归结果","title":"AI 通用能力迁移的审查修正与回归结果"}
+
 ## 2026-12-30
 
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审","title":"AI 服务商接入与用量方案 V2（待评审）"}

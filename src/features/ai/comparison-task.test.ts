@@ -453,7 +453,7 @@ test("比较按实际容量发送预留上限，严格推理只使用 completion
         },
         async ({ store, service }) => {
             await store.nativeTransaction((db) => db.exec(
-                `UPDATE ai_models SET metadata_json='{"context_length":4096,"strictReasoning":true}'`,
+                `UPDATE ai_models SET metadata_json=json_patch(metadata_json, '{"context_length":4096,"strictReasoning":true}')`,
             ));
             const { submit } = await fixture(service, store);
             const task = await submit();

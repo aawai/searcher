@@ -16,7 +16,6 @@ import { SecretInput } from "../../components/searcher/SecretInput.tsx";
 import { FormField, FormFields, StatusBanner } from "../../components/searcher/semantic.tsx";
 import { api, json } from "../../lib/api.ts";
 import { useAiPolicy } from "../ask/ai-access.tsx";
-import { DISCOVERY_MODE_ITEMS } from "./ai-settings-helpers.ts";
 import { ProviderModelReview } from "./ProviderModelReview.tsx";
 
 export interface ProviderSavePayload extends ProviderSelection {
@@ -101,7 +100,6 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
     const [scope, setScope] = useState<"user" | "system">(fixedScope ?? editing?.scope ?? "user");
     const [enabled, setEnabled] = useState<boolean>();
     const [approve, setApprove] = useState(false);
-    const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>(editing?.discoveryMode ?? "auto");
     const [review, setReview] = useState<ProviderPreview | "manual" | null>(action === "manual" ? "manual" : null);
     const [error, setError] = useState("");
     const [previousSelection, setPreviousSelection] = useState<string[]>([]);
@@ -143,7 +141,8 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
     const resolvedName = name.trim() || (isQuick ? hostFallbackName(baseUrl) : "");
     const connection = {
         name: resolvedName, baseUrl: baseUrl.trim(), apiKey: keyless ? "" : apiKey.trim(), scope,
-        discoveryMode: resolved === "openai-compatible" ? discoveryMode : "auto" as const, protocol, authMode,
+        discoveryMode: resolved === "openai-compatible" && editing ? editing.discoveryMode : "auto" as const,
+        protocol, authMode,
     };
     // Compare before interpreting /models: it may be part of the saved tenant root.
     const address = normalizedAddress(connection.baseUrl);
@@ -170,7 +169,6 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
             setError("");
             setApiKey("");
             setAuthMode("key");
-            setDiscoveryMode("auto");
             setApprove(false);
         }
         setBaseUrl(value);
@@ -368,7 +366,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
                         placeholder={sameAddress ? "留空则不修改" : "sk-..."}
                         showLabel="显示 API Key" hideLabel="隐藏 API Key" />
                 </FormField>}
-                {connection.baseUrl && <p className="text-sm">连接协议：{protocols[resolved]}</p>}
+                {connection.baseUrl && <p className="text-sm">接口协议：{protocols[resolved]}</p>}
                 {editing && (
                     <div className="ai-provider-enable-row flex items-center justify-between gap-3 px-3 py-2 rounded-[var(--control-radius)] bg-[var(--surface)]">
                         <label htmlFor="ai-provider-enabled-switch" className="font-medium cursor-pointer">启用服务商</label>
@@ -394,31 +392,21 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
                                 </RadioGroup>
                             </FormField>
                         )}
-                        <FormField label="连接协议" labelFor="ai-provider-protocol">
+                        <FormField label="接口协议" labelFor="ai-provider-protocol">
                             <Select items={protocolItems} value={protocol} disabled={busy} onValueChange={(next) => {
                                 if (!next || next === protocol) return;
                                 setApiKey("");
                                 setAuthMode("key");
-                                setDiscoveryMode("auto");
                                 touched.current.protocol = true;
                                 setProtocol(next as ProtocolChoice);
                                 setApprove(false);
                             }}>
-                                <SelectTrigger id="ai-provider-protocol" aria-label="连接协议"><SelectValue /></SelectTrigger>
+                                <SelectTrigger id="ai-provider-protocol" aria-label="接口协议"><SelectValue /></SelectTrigger>
                                 <SelectContent>{protocolItems.map(({ value, label }) => (
                                     <SelectItem key={value} value={value}>{label}</SelectItem>
                                 ))}</SelectContent>
                             </Select>
                         </FormField>
-                        {resolved === "openai-compatible" && <FormField label="扩展目录" labelFor="ai-discovery-mode">
-                            <Select items={DISCOVERY_MODE_ITEMS} value={discoveryMode} disabled={busy}
-                                onValueChange={(next) => { if (next) setDiscoveryMode(next as DiscoveryMode); }}>
-                                <SelectTrigger id="ai-discovery-mode" aria-label="扩展目录"><SelectValue /></SelectTrigger>
-                                <SelectContent>{DISCOVERY_MODE_ITEMS.map(({ value, label }) => (
-                                    <SelectItem key={value} value={value}>{label}</SelectItem>
-                                ))}</SelectContent>
-                            </Select>
-                        </FormField>}
                         {isQuick && writable && (
                             <div className="flex flex-wrap gap-2">
                                 <Button type="button" variant="outline" size="sm" disabled={busy || !valid} onClick={() => void fetchPreview()}>
@@ -431,7 +419,6 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
                         )}
                     </div>
                 </details>
-                {connection.discoveryMode === "cliproxyapi" && <p>Home 扩展仅补充已有模型的资料，访问同源 /user/models 时保留代理前缀，不发送密钥。</p>}
                 {isAdmin && allowSystemScope && <p>{scopeNote}</p>}
                 {pending && (
                     <label className="flex items-start gap-2">

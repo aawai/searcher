@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-30T06:00:42.182Z",
+  "last_updated": "2026-12-31T09:11:47.767Z",
   "pages": {
     "concepts/abortcontroller-and-request-cancellation": {
       "type": "concept",
@@ -4662,6 +4662,21 @@
       "observed_at": "2026-12-30T03:54:49.786Z",
       "created": "2026-12-30",
       "updated": "2026-12-30"
+    },
+    "sources/obs-2026-12-31-ai-通用能力迁移的审查修正与回归结果": {
+      "type": "source",
+      "title": "Observation: AI 通用能力迁移的审查修正与回归结果",
+      "tags": [
+        "ai",
+        "migration",
+        "review"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-31-ai-通用能力迁移的审查修正与回归结果",
+      "relevance": "high",
+      "observed_at": "2026-12-31T09:11:47.677Z",
+      "created": "2026-12-31",
+      "updated": "2026-12-31"
     },
     "sources/searcher-session-token-hash-is-not-salted": {
       "type": "source",
