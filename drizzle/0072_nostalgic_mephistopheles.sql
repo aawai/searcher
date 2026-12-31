@@ -1,0 +1,1 @@
+ALTER TABLE `ai_task_attempts` ADD `legacy_hold_paid` integer DEFAULT 0 NOT NULL;

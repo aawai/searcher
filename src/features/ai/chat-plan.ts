@@ -67,10 +67,12 @@ import {
 import { buildToolDefinitions, type ToolDefinition } from "./tools.ts";
 import { imageProposalTools } from "./image-proposal.ts";
 import { digest } from "./task-state.ts";
+import { defaultParamCompatCache } from "./param-compat-cache.ts";
 import { ReplayAccess, type ReplayPolicy } from "./replay-access.ts";
 import {
     parseModelMetadata,
     modelCapacity,
+    outputTokenLimit,
     isStrictReasoningModel,
     resolveEffectiveCapabilityFromMetadata,
     resolveReasoningTransportFromMetadata,
@@ -130,6 +132,7 @@ export interface PreparedChat {
     parent: string | null;
     variantGroupId: string | null;
     generationParams: Record<string, unknown>;
+    autoOptionalParams: ReadonlySet<string>;
     authorizationVersion: string;
     guard: (db: DatabaseSync, beforeDispatch: boolean) => void;
 }
@@ -148,6 +151,67 @@ export function estimateTokens(text: string) {
     for (let i = 0; i < text.length; i++)
         bytes += text.charCodeAt(i) < 128 ? 1 : 4;
     return Math.ceil(bytes / 4);
+}
+
+// Only pinned Chat Completions snapshots with documented message framing:
+// https://cookbook.openai.com/examples/how_to_count_tokens_with_tiktoken
+// Byte BPE starts with at most one token per UTF-8 byte; merges only reduce it.
+// Zero means unknown to the ledger, not an output-only reservation.
+const byteBpeChatModels = [
+    "gpt-4-0613",
+    "gpt-3.5-turbo-0125",
+    "gpt-4o-2024-08-06",
+    "gpt-4o-mini-2024-07-18",
+];
+
+export function sharedTokenReservation(
+    provider: Pick<ChatTarget["provider"], "protocol" | "baseUrl">,
+    modelId: string,
+    messages: readonly OpenAIChatMessage[],
+    outputLimit: number,
+): number {
+    if (
+        provider.protocol !== "openai-compatible" ||
+        provider.baseUrl !== "https://api.openai.com/v1" ||
+        !byteBpeChatModels.includes(modelId)
+    ) return 0;
+
+    let total = outputLimit + 3; // assistant reply priming
+    for (const message of messages) {
+        if (
+            typeof message.content !== "string" ||
+            message.role === "tool" ||
+            message.name !== undefined ||
+            message.tool_calls ||
+            message.tool_call_id !== undefined ||
+            message.anthropicContentBlocks
+        ) return 0;
+        total += 3 + Buffer.byteLength(message.role) + Buffer.byteLength(message.content);
+    }
+    return total;
+}
+
+/**
+ * P1-05: Unified output token ceiling shared by planning, reservation, and protocol encoding.
+ * Throws 400 when an explicit Anthropic maxTokens conflicts with the thinking budget.
+ */
+export function resolveEffectiveOutputLimit(params: {
+    protocol: ChatTarget["provider"]["protocol"];
+    requestedMaxTokens?: number;
+    defaultReserved: number;
+    thinkingBudget?: number;
+}): number {
+    const { protocol, requestedMaxTokens, defaultReserved, thinkingBudget = 0 } = params;
+    if (protocol === "anthropic" && thinkingBudget > 0) {
+        if (requestedMaxTokens !== undefined && requestedMaxTokens <= thinkingBudget) {
+            throw new AiServiceError("输出 Token 上限必须大于当前推理思考预算", 400);
+        }
+        return requestedMaxTokens ?? Math.max(defaultReserved, thinkingBudget + 2048);
+    }
+    if (protocol === "anthropic") {
+        return requestedMaxTokens ?? 4096;
+    }
+    return requestedMaxTokens ?? defaultReserved;
 }
 
 export function roundTokens(messages: readonly OpenAIChatMessage[]) {
@@ -791,7 +855,10 @@ export async function prepareChat(
         metadata,
         model.modelId,
     );
-    const transport = resolveReasoningTransportFromMetadata(metadata);
+    const transport = resolveReasoningTransportFromMetadata(
+        metadata,
+        target.provider.protocol,
+    );
     const isReasoningStrict = isStrictReasoningModel(model.modelId, metadata);
 
     // Resolve generation params with strict precedence: request -> per-model user default -> global default -> model default
@@ -828,6 +895,40 @@ export async function prepareChat(
         transport,
         { isReasoningStrict, modelId: model.modelId },
     );
+    // P2-07: snapshot pre-cache generationParams for authorizationVersion so ParamCompatCache
+    // learning on an earlier task never invalidates already-queued tasks of the same intent.
+    const canonicalGenerationParams = { ...generationParams };
+    // Only parameters auto-attached from defaults (never user-explicit options) are eligible for single-shot fallback.
+    const autoOptionalParams = new Set<string>();
+    if (request.temperature === undefined && "temperature" in generationParams) {
+        autoOptionalParams.add("temperature");
+    }
+    if (request.topP === undefined && "top_p" in generationParams) {
+        autoOptionalParams.add("top_p");
+    }
+    if (request.reasoningEffort === undefined) {
+        const reasoningKeys = ["reasoning_effort", "thinking", "thinkingConfig"];
+        if (transport.type === "boolean" || transport.type === "custom") {
+            reasoningKeys.push(transport.parameter);
+        }
+        for (const key of reasoningKeys) {
+            if (key in generationParams) autoOptionalParams.add(key);
+        }
+    }
+    const credentialHash = digest(target.provider.encryptedApiKey);
+    for (const param of autoOptionalParams) {
+        if (
+            defaultParamCompatCache.isUnsupported({
+                providerId: target.provider.id,
+                credentialHash,
+                protocol: target.provider.protocol,
+                modelId: model.modelId,
+                param,
+            })
+        ) {
+            delete generationParams[param];
+        }
+    }
     const search = await searchPlan(deps.webSearch, target, tools);
     if (tools.webSearch && search.channel === "none")
         problems.push(
@@ -945,10 +1046,26 @@ export async function prepareChat(
                     })),
                 ),
         );
-    const capacityTokens = modelCapacity(model.metadataJson),
-        reserved =
-            resolvedConfig.maxTokens ??
-            Math.min(2048, Math.floor((capacityTokens ?? 8192) / 4));
+    const capacityTokens = modelCapacity(model.metadataJson);
+    const defaultReserved = Math.min(2048, Math.floor((capacityTokens ?? 8192) / 4));
+    const thinkingObj = canonicalGenerationParams.thinking as { type?: string; budget_tokens?: number } | undefined;
+    const thinkingBudget =
+        thinkingObj?.type === "enabled" && typeof thinkingObj.budget_tokens === "number"
+            ? thinkingObj.budget_tokens
+            : 0;
+    const reserved = resolveEffectiveOutputLimit({
+        protocol: target.provider.protocol,
+        requestedMaxTokens: resolvedConfig.maxTokens,
+        defaultReserved,
+        thinkingBudget,
+    });
+    // P1-05: enforce the exact reserved output ceiling on shared requests so upstream never exceeds reservation.
+    if (target.provider.scope === "system") {
+        Object.assign(
+            generationParams,
+            outputTokenLimit(model.modelId, reserved, isReasoningStrict),
+        );
+    }
     const supportsTools = required.includes("tools");
     const toolDefinitions =
         search.channel === "gemini_native"
@@ -1023,10 +1140,15 @@ export async function prepareChat(
         );
     if (batchCount > 100)
         problems.push("全文核对需要超过 100 次调用，请分次选择资料。");
-    // Keep a separate allowance for outbound HTTP attempts (including redirects)
-    // so a burst of tool calls cannot spend the final model round.
-    const toolRounds = search.channel !== "none" && !toolDefinitions.length ? 1 : 5;
-    const externalCalls = search.channel === "external" ? 6 : 0;
+    // Keep batch analysis tightly bounded while letting ordinary multi-step chat gather >=13 calls.
+    const toolRounds = search.channel !== "none" && !toolDefinitions.length
+        ? 1
+        : batchCount > 0
+          ? 5
+          : 8;
+    const externalCalls = search.channel === "external"
+        ? batchCount > 0 ? 6 : 16
+        : 0;
     const withTools = batchCount > 0 && (toolDefinitions.length > 0 || search.channel !== "none");
     const modelCalls = withTools ? toolRounds + 1 : 1;
     // Follow-ups resend history and can include arbitrary tool results. The
@@ -1075,7 +1197,7 @@ export async function prepareChat(
         // introduce another provider's messages or additional attachments.
         forwarded,
         historicalAttachments,
-        generationParams,
+        generationParams: canonicalGenerationParams,
         configurationId: target.configurationId,
         scope: space.fingerprint,
         spaceId,
@@ -1275,6 +1397,7 @@ export async function prepareChat(
         chain: visible,
         parent: path.parent,
         variantGroupId: path.variantGroupId,
+        autoOptionalParams,
         authorizationVersion,
         guard,
     };

@@ -165,10 +165,10 @@ it.each([["0.0000000000006", "6", "5.4"], ["0.0000000000004", "4", "3.6"]])(
     (call, sum, remaining) => withAiTestStore(async store => {
         const tasks = new AiTaskService({ store });
         await store.nativeTransaction(db => {
-            db.prepare("insert into ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at) values(?,?,'user','provider','https://example.org','unused',1,1)").run(`provider-${first}`, first);
+            db.prepare("insert into ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at) values(?,NULL,'system','provider','https://example.org','unused',1,1)").run(`provider-${first}`);
             db.prepare("insert into ai_models(id,provider_id,model_id,display_name,updated_at) values('m',?,'local','m',1)").run(`provider-${first}`);
-            const { revision } = managePrice(db, TEST_USER, "m", 1);
-            managePrice(db, TEST_USER, "m", 2, { revision, manual: { kind: "metered", currency: "USD", unit: "token", prices: { call } } });
+            const { revision } = managePrice(db, ADMIN_USER, "m", 1);
+            managePrice(db, ADMIN_USER, "m", 2, { revision, manual: { kind: "metered", currency: "USD", unit: "token", prices: { call } } });
         });
         let settle!: Parameters<TaskExecutor["execute"]>[0]["settle"];
         register(tasks, async ctx => {

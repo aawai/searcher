@@ -107,6 +107,16 @@ test("AI Client: fragmented UTF-8, CRLF, and unexpected JSON chunks are handled 
     ]);
 });
 
+test("AI Client: SDK rejections preserve plain text and conflicting field metadata", async () => {
+    const message = "Unsupported parameter: temperature";
+    const structured = { message, param: "messages", code: "unsupported_parameter" };
+    for (const error of [message, structured]) {
+        const [event] = await collectClientEvents(async () => jsonResponse({ error }, 422));
+        assertEquals(event.httpStatus, 422);
+        assertEquals(event.upstreamError, typeof error === "string" ? message : JSON.stringify(error));
+    }
+});
+
 test("AI Client: models and chat never retry provider HTTP failures", async () => {
     for (const status of [401, 429, 503]) {
         const urls: string[] = [];

@@ -14,6 +14,7 @@ export function AskNoModelsWorkspace({
     hideDrawerToggle = false,
     onOpenDrawer,
     onExpandSidebar,
+    onQuickConnect,
     Link,
     windowToolbar = null,
     mergeIntoTitlebar = false,
@@ -26,16 +27,25 @@ export function AskNoModelsWorkspace({
     hideDrawerToggle?: boolean;
     onOpenDrawer: () => void;
     onExpandSidebar: () => void;
+    onQuickConnect?: () => void;
     Link: PageHost["Link"];
     windowToolbar?: HTMLElement | null;
     mergeIntoTitlebar?: boolean;
 }) {
     const merged = Boolean(mergeIntoTitlebar && windowToolbar);
-    const settings = (
-        <Button variant={imageOnly ? "ghost" : "default"} render={<Link to={routes.settings("ai")} />}>
+    const settingsLink = (
+        <Button variant={imageOnly || onQuickConnect ? "ghost" : "default"} render={<Link to={routes.settings("ai")} />}>
             {imageOnly ? "配置对话模型" : "前往 AI 设置"}
         </Button>
     );
+    const primaryAction = !imageOnly && onQuickConnect ? (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button type="button" data-ask-action="quick-connect-provider" onClick={onQuickConnect}>
+                添加服务商
+            </Button>
+            {settingsLink}
+        </div>
+    ) : settingsLink;
     const header = (
         <header
             className={
@@ -70,9 +80,9 @@ export function AskNoModelsWorkspace({
                             ? "请添加服务商或启用模型。"
                             : "请添加服务商，或联系管理员。"
                     }
-                    action={imageOnly ? children : settings}
+                    action={imageOnly ? children : primaryAction}
                 />
-                {imageOnly ? settings : children}
+                {imageOnly ? settingsLink : children}
             </div>
         </div>
     );

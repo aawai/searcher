@@ -292,15 +292,26 @@ test("批量操作只刷新一次用途策略，不阻塞其他服务商的更�
 });
 
 
-test("共享模型对成员开放能力记录，但不开放管理和验证", async () => {
+test("个人设置仅展示系统共享模型只读摘要，不开放管理和验证入口", async () => {
     await withMockFetch(async (url) => {
         switch (requestPath(url)) {
             case "/api/ai/rollout": return okEnvelopeResponse(aiStage("send"));
             case "/api/ai/model-defaults": return okEnvelopeResponse({ models: [], defaults: {} });
             case "/api/ai/providers": return okEnvelopeResponse([
                 { ...provider, scope: "system", ownerUserId: null, baseUrl: "https://provider.example" },
+                { ...provider, id: "pending", scope: "system", ownerUserId: null, sharedUsagePending: true },
+                { ...provider, id: "disabled", scope: "system", ownerUserId: null, enabled: false },
             ]);
-            case "/api/ai/models": return okEnvelopeResponse([model("shared")]);
+            case "/api/ai/models": return okEnvelopeResponse([
+                model("shared"),
+                { ...model("paint"), supportsText: false, supportsImageGeneration: true },
+                { ...model("edit"), supportsText: false, supportsImageEditing: true },
+                { ...model("legacy-chat"), providerId: "pending" },
+                { ...model("pending-image"), providerId: "pending", supportsText: false, supportsImageGeneration: true },
+                { ...model("disabled-chat"), providerId: "disabled" },
+                { ...model("non-streaming"), supportsStreaming: false },
+                { ...model("failed-chat"), capabilityStates: { chat: { effective: false, status: "failed" } } },
+            ]);
             default: throw new Error(requestPath(url));
         }
     }, () => withMounted(async (ctx) => {
@@ -316,11 +327,12 @@ test("共享模型对成员开放能力记录，但不开放管理和验证", as
                 </ConfirmedAccountProvider>
             </EscapeLayerProvider>,
         );
+        expect(ctx.host.textContent).toContain("系统共享模型");
+        expect(ctx.host.textContent).toContain("可用 4 个共享模型");
+        expect(ctx.host.textContent).toContain("shared、paint、edit、legacy-chat");
         expect(ctx.host.querySelector('[aria-label="启用 shared"]')).toBeNull();
-        await ctx.actFlush(() => ctx.mustQuery('[aria-label="能力设置 shared"]').click());
-        const dialog = ctx.document.querySelector('[aria-label="模型能力设置"]');
-        expect(dialog?.textContent).toContain("共享模型仅管理员可配置和验证");
-        expect(dialog?.textContent).not.toMatch(/恢复自动|保存|逐项验证/);
+        expect(ctx.host.querySelector('[aria-label="能力设置 shared"]')).toBeNull();
+        expect(ctx.host.querySelector('[aria-label="删除 Test Provider"]')).toBeNull();
     }));
 });
 

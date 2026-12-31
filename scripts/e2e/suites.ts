@@ -65,6 +65,7 @@ export const suites = {
         "shortcuts-documents-ask",
         "ask-accessibility-retry",
         "ai-conversation",
+        "ai-zero-config",
         "settings-shortcuts",
         "shortcuts-search",
         "markdown-editor-loading",
@@ -240,6 +241,14 @@ export const affectedMappings: readonly {
     {
         prefix: "web/src/features/ask/",
         suites: ["workspace", "routing", "supplemental", "bundle"],
+    },
+    {
+        prefix: "web/src/features/admin/",
+        suites: ["supplemental"],
+    },
+    {
+        prefix: "web/src/features/ai-settings/",
+        suites: ["supplemental"],
     },
     {
         prefix: "web/src/features/inline-ai/",

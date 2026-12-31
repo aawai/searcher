@@ -110,6 +110,48 @@ test("Messages decodes split tool JSON and merges cumulative token counts includ
     });
 });
 
+test("Messages replays signed and redacted reasoning between text and tool blocks in stream order", async () => {
+    const start = (index: number, content_block: unknown) => ({ type: "content_block_start", index, content_block });
+    const delta = (index: number, delta: unknown) => ({ type: "content_block_delta", index, delta });
+    const stop = (index: number) => ({ type: "content_block_stop", index });
+    const redacted = { type: "redacted_thinking", data: "opaque" };
+    const tool = { type: "tool_use", id: "a1", name: "lookup", input: {} };
+    const first = await fixture("anthropic", sse(
+        start(0, { type: "text", text: "A" }), delta(0, { type: "text_delta", text: "B" }), stop(0),
+        start(1, { type: "thinking", thinking: "one" }),
+        delta(1, { type: "thinking_delta", thinking: " two" }),
+        delta(1, { type: "signature_delta", signature: "sig" }),
+        delta(1, { type: "signature_delta", signature: "ned" }), stop(1),
+        start(2, tool), delta(2, { type: "input_json_delta", partial_json: '{"q":"a"}' }), stop(2),
+        start(3, redacted), stop(3),
+        start(4, { type: "text", text: "C" }), stop(4),
+        { type: "message_delta", delta: { stop_reason: "tool_use" } }, { type: "message_stop" },
+    )).events;
+    expect(first.filter(e => e.type === "token").map(e => e.token)).toEqual(["A", "B", "C"]);
+    const event = first.at(-1)!;
+    const call = event.toolCalls![0];
+    let body;
+    const final = await Array.fromAsync(streamProviderChat(target("anthropic"), "secret", {
+        ...request, messages: [...request.messages,
+            { role: "assistant", content: "ABC", anthropicContentBlocks: event.anthropicContentBlocks,
+                tool_calls: [{ id: call.id, type: "function", function: call }] },
+            { role: "tool", content: "found", tool_call_id: call.id },
+        ],
+    }, async (_, init) => {
+        body = JSON.parse(String(init?.body));
+        return new Response(sse(start(0, { type: "text", text: "answer" }), stop(0),
+            { type: "message_delta", delta: { stop_reason: "end_turn" } }, { type: "message_stop" }));
+    }));
+    expect(body).toMatchObject({ messages: [{ role: "user" },
+        { role: "assistant", content: [
+            { type: "text", text: "AB" },
+            { type: "thinking", thinking: "one two", signature: "signed" },
+            { ...tool, input: { q: "a" } }, redacted, { type: "text", text: "C" },
+        ] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "a1", content: "found" }] },
+    ] });
+    expect(final).toMatchObject([{ type: "token", token: "answer" }, { type: "done", finishReason: "stop" }]);
+});
 test("Ollama keyless local chat respects /api, NDJSON final line, counts and structured tools", async () => {
     let headers, body, url;
     const result = await Array.fromAsync(streamProviderChat({ ...target("ollama"), baseUrl: "http://localhost:11434/api", authMode: "none" }, "", request, async (input, init) => {

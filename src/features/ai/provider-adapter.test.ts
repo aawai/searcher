@@ -126,14 +126,15 @@ test("ProviderAdapter: normalizeRawModels requires explicit tool and vision decl
     assertEquals(
         undeclared.map((m) => [m.id, m.supportsVision]),
         [
-            ["claude-sonnet-4-5", false],
-            ["gpt-4.1-mini", false],
+            ["claude-sonnet-4-5", true],
+            ["gpt-4.1-mini", true],
             ["o3-mini", false],
             ["grok-3", false],
             ["llama-4-scout", false],
             ["deepseek-chat", false],
         ],
     );
+    assertEquals(undeclared.every((m) => m.catalogPrice === undefined && m.supportsNativeWebSearch === undefined), true);
 });
 
 test("ProviderAdapter: hasCLIProxyDiscriminator distinguishes cliproxy from generic capabilities", () => {
@@ -365,6 +366,19 @@ function catalog(baseUrl: string, data: unknown[]) {
     });
 }
 
+test("primary deprecated false overrides Home while an omitted flag accepts Home", async () => {
+    const { models } = await discoverProviderCatalog("https://gateway.example.com/v1", "key", {
+        discoveryMode: "cliproxyapi",
+        fetchFn: makeEndpointFetch({
+            "/v1/models": () => jsonResponse({ data: [{ id: "o3", deprecated: false }, { id: "other" }] }),
+            "/user/models": () => jsonResponse({ data: [{ id: "o3", deprecated: true }, { id: "other", status: "deprecated" }] }),
+        }),
+    });
+    assertEquals(models.map(m => [m.id, m.deprecated, m.evidence?.deprecated]), [
+        ["o3", false, "provider"], ["other", true, "home"],
+    ]);
+});
+
 test("official presets require the exact route and snapshot; explicit denials win", async () => {
     const { models } = await catalog("https://api.openai.com/v1/", [
         { id: "gpt-image-2" },
@@ -390,12 +404,15 @@ test("bare IDs do not grant an Images capability or reliable default chat classi
         const { models, extendedComplete } = await catalog(base, [
             { id: "gpt-image-2" }, { id: "gpt-image-2.6-flare" }, { id: "voice-tts" },
             { id: "text-embedding-3-small" }, { id: "bge-reranker" }, { id: "omni-moderation-latest" },
-            { id: "gpt-6.3-astra" },
+            { id: "gpt-6.3-astra" }, { id: "unknown-bare-model" },
         ]);
         assertEquals(extendedComplete, undefined);
-        assertEquals(models.map(m => m.supportsText), [false, false, false, false, false, false, true]);
-        assertEquals(models[6].source, "unknown");
-        assertEquals(models[6].supportsVision, false);
+        assertEquals(models.map(m => m.supportsText), [false, false, false, false, false, false, true, true]);
+        assertEquals(models[6].source, "preset");
+        assertEquals(models[6].supportsVision, true);
+        assertEquals(models[6].supportsNativeWebSearch, undefined);
+        assertEquals(models[7].source, "unknown");
+        assertEquals(models[7].supportsVision, false);
         assertEquals(models[0].suggestedImageGeneration, true);
         assertEquals(models[0].imageProtocol, "openai");
         assertEquals(models.every(m => !m.supportsImageGeneration && !m.supportsImageEditing && !m.deprecated), true);

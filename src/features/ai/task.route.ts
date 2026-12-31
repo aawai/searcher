@@ -13,10 +13,13 @@ import type { AiService } from "./service.ts";
 import { aiResponse } from "./ai-response.ts";
 import { withAdmin } from "../auth/middleware.ts";
 import { AiServiceError } from "./errors.ts";
-import { usageWindow } from "./usage-ledger.ts";
 
 const id = v.pipe(v.string(), v.nonEmpty(), v.maxLength(256));
 const count = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1e12));
+const nullableCount = v.nullable(count);
+const overrideCount = v.union([v.literal("inherit"), v.null(), count]);
+const periodSchema = v.picklist(["day", "month", "total"]);
+const accessModeSchema = v.picklist(["inherit", "allowed", "disabled"]);
 const budget = v.strictObject({
     maxCalls: count,
     maxImages: count,
@@ -29,11 +32,34 @@ const limits = v.strictObject({
     maxConcurrent: count,
     maxStorageBytes: count,
 });
+const sharedPolicySchema = v.strictObject({
+    period: v.optional(periodSchema),
+    timeZone: v.optional(v.pipe(v.string(), v.nonEmpty(), v.maxLength(100))),
+    maxCalls: v.optional(nullableCount),
+    maxImages: v.optional(nullableCount),
+    maxTokens: v.optional(nullableCount),
+    maxCostMicros: v.optional(nullableCount),
+    maxDurationMs: v.optional(nullableCount),
+    currency: v.optional(v.string()),
+    maxConcurrent: v.optional(count),
+    maxStorageBytes: v.optional(count),
+    sharedAccess: v.optional(v.picklist(["allowed", "disabled"])),
+});
+const sharedUserOverrideSchema = v.strictObject({
+    sharedAccess: v.optional(accessModeSchema),
+    period: v.optional(v.union([v.literal("inherit"), periodSchema])),
+    timeZone: v.optional(v.pipe(v.string(), v.nonEmpty(), v.maxLength(100))),
+    maxCalls: v.optional(overrideCount),
+    maxImages: v.optional(overrideCount),
+    maxTokens: v.optional(overrideCount),
+    maxCostMicros: v.optional(overrideCount),
+    currency: v.optional(v.pipe(v.string(), v.nonEmpty(), v.maxLength(16))),
+    maxConcurrent: v.optional(overrideCount),
+});
 const byId = validator({ id: param(id) });
-const account = validator(jsonFields({ revision: count, limits }));
 const adminScope = v.pipe(
     v.string(),
-    v.regex(/^(system|provider:[^/]{1,256})$/),
+    v.regex(/^(system|shared:default_user|shared:user:[^/]{1,256}|provider:[^/]{1,256})$/),
 );
 
 function eventSince(
@@ -180,14 +206,12 @@ export function registerTaskRoutes(
     routes.get("/api/ai/usage", (c) =>
         aiResponse(c, () => tasks.usage(c.get("user").id, c.req.query("period"), c.req.query("timeZone"))),
     );
-    routes.put("/api/ai/usage", account, (c, data) =>
-        aiResponse(c, async () => {
-            const userId = c.get("user").id;
-            const period = c.req.query("period");
-            const timeZone = c.req.query("timeZone");
-            usageWindow(period, timeZone, Date.now());
-            await tasks.setLimits(`user:${userId}`, data.limits, data.revision, userId);
-            return tasks.usage(userId, period, timeZone);
+    routes.put("/api/ai/usage", (c) =>
+        aiResponse(c, () => {
+            throw new AiServiceError(
+                "个人 API Key 费用由服务商控制台管理，平台不再设置个人消费限额",
+                403,
+            );
         }),
     );
     routes.get(
@@ -200,12 +224,65 @@ export function registerTaskRoutes(
         "/api/ai/usage/:scope",
         validator({
             scope: param(adminScope),
-            ...jsonFields({ revision: count, limits }),
+            ...jsonFields({
+                revision: count,
+                limits: v.optional(v.union([limits, sharedPolicySchema])),
+                policy: v.optional(sharedPolicySchema),
+            }),
+        }),
+        (c, data) =>
+            withAdmin(c, () =>
+                aiResponse(c, () => {
+                    if (data.scope.startsWith("shared:user:")) {
+                        throw new AiServiceError("请使用单用户共享额度覆盖接口 PUT /api/admin/ai/quotas/users/:userId", 400);
+                    }
+                    if (data.policy) {
+                        return tasks.setSharedPolicy(data.scope, data.policy, data.revision, c.get("user").id);
+                    }
+                    if (!data.limits) {
+                        throw new AiServiceError("请提供限额配置", 400);
+                    }
+                    if (data.scope === "shared:default_user" || "period" in data.limits || "maxTokens" in data.limits) {
+                        return tasks.setSharedPolicy(data.scope, data.limits, data.revision, c.get("user").id);
+                    }
+                    return tasks.setLimits(data.scope, data.limits as Parameters<typeof tasks.setLimits>[1], data.revision, c.get("user").id);
+                }),
+            ),
+    );
+    routes.get("/api/admin/ai/quotas", (c) =>
+        withAdmin(c, () =>
+            aiResponse(c, () =>
+                tasks.adminQuotas(c.get("user").id, {
+                    q: c.req.query("q"),
+                    page: Number(c.req.query("page") ?? 1),
+                    pageSize: Number(c.req.query("pageSize") ?? 20),
+                }),
+            ),
+        ),
+    );
+    routes.get(
+        "/api/admin/ai/quotas/users/:userId",
+        validator({ userId: param(id) }),
+        (c, data) =>
+            withAdmin(c, () =>
+                aiResponse(c, () => tasks.adminUserQuota(c.get("user").id, data.userId)),
+            ),
+    );
+    routes.put(
+        "/api/admin/ai/quotas/users/:userId",
+        validator({
+            userId: param(id),
+            ...jsonFields({ revision: count, override: sharedUserOverrideSchema }),
         }),
         (c, data) =>
             withAdmin(c, () =>
                 aiResponse(c, () =>
-                    tasks.setLimits(data.scope, data.limits, data.revision, c.get("user").id),
+                    tasks.setSharedUserOverride(
+                        c.get("user").id,
+                        data.userId,
+                        data.override,
+                        data.revision,
+                    ),
                 ),
             ),
     );

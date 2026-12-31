@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { TaskBudget } from "../../shared/ai/tasks.ts";
 export interface TaskTarget {
     costRisk?: string;
+    connectionFingerprint?: string;
     disclosure?: { scope: string; spaceId?: string | null; estimatedInput?: number; eachTime?: boolean };
     /** Server-owned mode, never read from caller payloads. */
     interactiveChat?: true;
@@ -28,6 +29,8 @@ export interface AttemptQuote {
     durationMs?: number;
     providerId?: string;
     modelId?: string;
+    billingScope?: "personal" | "shared";
+    reservedTokens?: number;
     images?: number;
     upperMicros?: number | null;
     priceVersion?: string;

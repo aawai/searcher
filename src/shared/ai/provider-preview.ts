@@ -60,6 +60,7 @@ export interface ModelChoice {
 export interface ProviderSelection {
     replaceDefaults?: boolean;
     previewId?: string;
+    requestKey?: string;
     changes?: ModelChoice[];
     manualModels?: ModelChoice[];
     generationDefault?: string;

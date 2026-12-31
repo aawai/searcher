@@ -1,3 +1,5 @@
+import type { ProviderScope } from "./types.ts";
+
 export interface ImageProposalPart {
     type: "image-proposal";
     prompt: string;
@@ -27,6 +29,7 @@ export interface GalleryItem extends ImageResultPart {
     title: string;
 }
 export interface ImageTarget {
+    scope: ProviderScope;
     modelPk: string;
     modelId: string;
     providerName: string;

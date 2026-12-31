@@ -203,7 +203,7 @@ test("关闭不请求，草稿变化废弃过时预览，未授权时不擅自�
                     [preview],
                 ]);
                 expect(ctx.document.body.textContent).toContain("Provider");
-                expect(ctx.document.body.textContent).toContain(preview.price);
+                expect(ctx.document.body.textContent).not.toContain(preview.price);
                 expect(ctx.document.body.textContent).not.toContain("历史报价");
             }),
     );
@@ -446,16 +446,19 @@ test("同一文档的快照不替代本次勾选的新版，跟随资料使用�
 test("刷新核对保留手工摘要，分支变化要求重新核对", async () => {
     await withMockFetch(async (input) => okEnvelopeResponse(requestPath(input).endsWith("/context")
         ? { revision: 3, references: [], summary: null } : preview), () => withMounted(async (ctx) => {
-        const render = (branchRevision: number) => ctx.render(
+        const fallback = { current: null as HTMLButtonElement | null };
+        const render = (branchRevision: number, background = "") => ctx.render(
             <EscapeLayerProvider>
+                <button ref={fallback}>更多对话操作</button>
                 <ContextInspector conversation={{ ...conversation, branchRevision }}
                     messages={[makeAiMessage({ id: "a", role: "assistant" })]}
-                    request={{ message: "", conversationId: conversation.id }} epoch={0}
+                    hideTrigger={!background} fallbackFocus={fallback}
+                    request={{ message: "", conversationId: conversation.id, context: { background } }} epoch={0}
                     onPreview={vi.fn()} onChange={vi.fn()} onRefresh={vi.fn()}
                     onOpenMessage={vi.fn()} onOpenDocument={vi.fn()} onCarry={vi.fn()} />
             </EscapeLayerProvider>,
         );
-        await render(5);
+        await render(5, "背景");
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="context"]').click());
         const details = [...ctx.document.querySelectorAll("details")].find((d) => d.textContent?.includes("阶段摘要"))!;
         await ctx.actFlush(() => {
@@ -464,6 +467,9 @@ test("刷新核对保留手工摘要，分支变化要求重新核对", async ()
         });
         const textarea = details.querySelector<HTMLTextAreaElement>('textarea[aria-label="审阅阶段摘要"]')!;
         await ctx.actFlush(() => setInputValue(textarea, "手工摘要", ctx.env.win));
+        await render(5);
+        expect(ctx.host.querySelector('[data-ask-action="context"]')).toBeNull();
+        expect(textarea.isConnected).toBe(true);
         for (const open of [false, true]) {
             await ctx.actFlush(() => {
                 details.open = open;
@@ -476,6 +482,12 @@ test("刷新核对保留手工摘要，分支变化要求重新核对", async ()
         await render(6);
         expect(details.textContent).toContain("请重新核对");
         expect(details.querySelector<HTMLTextAreaElement>('textarea[aria-label="审阅阶段摘要"]')).toBeNull();
+        const done = [...ctx.document.querySelectorAll("button")].find((b) => b.textContent === "完成")!;
+        await ctx.actFlush(() => {
+            done.focus();
+            done.click();
+        });
+        expect(ctx.document.activeElement).toBe(fallback.current);
     }));
 });
 

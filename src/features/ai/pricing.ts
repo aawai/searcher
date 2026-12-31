@@ -2,12 +2,13 @@ import type { DatabaseSync } from "node:sqlite";
 import * as v from "valibot";
 import {
     exactPicos, formatPicos, isTokenPrice, priceLabels, priceSummary, referenceModels, tokenUnits,
-    type CatalogPrice, type ManualPrice, type ModelPrice, type PriceKey,
+    type CatalogPrice, type ManualPrice, type ModelPrice, type PriceBase, type PriceKey,
     type PriceRule, type PriceSnapshot, type UnitPrices,
 } from "../../shared/ai/pricing.ts";
 import { isLocalOllama } from "../../shared/ai/provider-protocol.ts";
 import { digest } from "./task-state.ts";
 import { AiServiceError } from "./errors.ts";
+import { referencePrices } from "./reference-prices.ts";
 
 const decimal = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,18})?$/;
 const amount = v.pipe(v.string(), v.regex(decimal, "请输入非负单价，最多 18 位小数"));
@@ -148,19 +149,36 @@ export function previewPrice(baseUrl: string, protocol: string, modelId: string,
     if (root === router && protocol === "openai-compatible" && catalog) {
         const parsed = v.safeParse(catalogSchema, catalog);
         if (!parsed.success) return null;
-        return timed({ ...parsed.output, kind: "metered", source: "catalog", citation: routerDocs, updatedAt: parsed.output.updatedAt ?? updatedAt }, at);
+        return timed({ ...parsed.output, kind: "metered", source: "catalog", reference: modelId, citation: routerDocs, updatedAt: parsed.output.updatedAt ?? updatedAt }, at);
     }
-    return official(root, protocol, modelId, at);
+    const direct = official(root, protocol, modelId, at);
+    if (direct) return direct;
+    const reference = referencePrices.lookup(root, modelId);
+    return reference ? snapshot(reference) : null;
 }
 export function resolvePrice(manual: ManualPrice | null, automatic: PriceSnapshot | null, updatedAt: number, at: number): PriceSnapshot | null {
     if (!manual) return automatic;
     if (manual.kind === "multiplier") {
         const base = manual.base === "automatic" ? automatic : official(manual.base.startsWith("deepseek-") ? "https://api.deepseek.com" : "https://api.openai.com/v1", "openai-compatible", manual.base, at);
         if (base?.kind !== "metered") return null;
-        const { version: _version, ...terms } = base;
-        return snapshot({ ...terms, source: "manual", updatedAt, multiplier: manual.multiplier, reference: base.reference ?? "服务商目录" });
+        const { version, source, reference, ...terms } = base;
+        if (!reference) return null;
+        return snapshot({ ...terms, source: "manual", updatedAt, multiplier: manual.multiplier, reference, base: { source, reference, version } });
     }
     return timed({ unit: "token", prices: {}, ...manual, source: "manual", updatedAt }, at);
+}
+
+export function resolveStoredPrice(rate: Pick<ModelPrice, "manual" | "confirmedBase"> | undefined, automatic: PriceSnapshot | null, updatedAt: number, at: number) {
+    const manual = rate?.manual ?? null;
+    if (manual?.kind === "multiplier" && manual.base === "automatic") {
+        const saved = rate?.confirmedBase;
+        // A tariff refresh (including a scheduled tier change) is not a change of origin.
+        if (!saved || automatic?.kind !== "metered" || saved.source !== automatic.source || saved.reference !== automatic.reference) {
+            const reason = !saved ? "自动基价未经确认" : !automatic ? "自动基价不可用" : "自动基价来源或模型已更改";
+            return { effective: null, warning: `${reason}，已暂停估算，请重新确认并保存倍率或指定其他基价` };
+        }
+    }
+    return { effective: resolvePrice(manual, automatic, updatedAt, at) };
 }
 
 interface Connection {
@@ -182,22 +200,27 @@ function modelPrice(row: Connection, at: number): ModelPrice {
     const automatic = previewPrice(row.base_url, row.protocol, row.model_id, parse(row.metadata_json)?.catalogPrice, at, row.updated_at);
     const binding = connection(row);
     const manual = stored?.binding === binding ? stored.manual as ManualPrice : null;
-    return { manual, automatic, effective: resolvePrice(manual, automatic, row.changed ?? at, at), revision: digest([binding, row.rate_json, row.changed, automatic?.version]) };
+    const confirmedBase: PriceBase | undefined = manual?.kind === "multiplier" && manual.base === "automatic" ? stored.confirmedBase : undefined;
+    return { manual, automatic, confirmedBase, ...resolveStoredPrice({ manual, confirmedBase }, automatic, row.changed ?? at, at),
+        revision: digest([binding, row.rate_json, row.changed, automatic?.version]) };
 }
 export function snapshotPrice(db: DatabaseSync, providerId: string, modelId: string, at: number): PriceSnapshot | null {
     const row = db.prepare(`${selection} WHERE m.provider_id=? AND m.model_id=?`).get(providerId, modelId) as unknown as Connection | undefined;
     return row ? modelPrice(row, at).effective : null;
 }
 export function managePrice(db: DatabaseSync, user: { id: string; role: string }, id: string, at: number, change?: { revision: string; manual: ManualPrice | null }): ModelPrice {
-    const row = db.prepare(`${selection} WHERE m.id=? AND ((p.scope='user' AND p.owner_user_id=?) OR (p.scope='system' AND ?='admin'))`).get(id, user.id, user.role) as unknown as Connection | undefined;
+    const row = db.prepare(`${selection} WHERE m.id=? AND p.scope='system' AND ?='admin'`).get(id, user.role) as unknown as Connection | undefined;
     if (!row) throw new AiServiceError("模型不存在", 404);
     const current = modelPrice(row, at);
     if (!change) return current;
     if (change.revision !== current.revision) throw new AiServiceError("连接或费率已更改，请重新查看", 409);
-    if (change.manual && !resolvePrice(change.manual, current.automatic, at, at)) throw new AiServiceError("没有适用的基价，请指定来源或填写单价");
-    if (digest(current.manual) === digest(change.manual)) return current;
+    if (!current.warning && digest(current.manual) === digest(change.manual)) return current;
     if (change.manual) {
-        row.rate_json = JSON.stringify({ binding: connection(row), manual: change.manual });
+        const effective = resolvePrice(change.manual, current.automatic, at, at);
+        if (!effective) throw new AiServiceError("没有适用的基价，请指定来源或填写单价");
+        const confirmedBase = change.manual.kind === "multiplier" && change.manual.base === "automatic" ? effective.base : undefined;
+        row.rate_json = JSON.stringify({ binding: connection(row), manual: change.manual, confirmedBase });
+
         row.changed = Math.max(at, (row.changed ?? 0) + 1);
         db.prepare(`INSERT INTO ai_model_rates(provider_id,model_id,rate_json,updated_at) VALUES(?,?,?,?)
             ON CONFLICT(provider_id,model_id) DO UPDATE SET rate_json=excluded.rate_json,updated_at=excluded.updated_at`)
@@ -232,6 +255,8 @@ function scaled(value: string) {
 export function estimatePrice(price: PriceSnapshot, usage: Meter) {
     if (price.kind === "free") return { picos: "0", partial: false, covered: ["免费"], tier: price.tier };
     if (price.kind !== "metered") return null;
+    if (price.maxPricedInput !== undefined && (usage.inputTokens === undefined || !Number.isSafeInteger(usage.inputTokens) ||
+        usage.inputTokens < 0 || usage.inputTokens > price.maxPricedInput)) return null;
     const rates = { ...price.prices };
     const { inputTokens: input, cacheReadTokens: read, cacheWriteTokens: write } = usage;
     const bands: PriceRule[] = [];

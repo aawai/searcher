@@ -1,5 +1,5 @@
 export type SettingsTab = "general" | "appearance" | "ai" | "data" | "shortcuts";
-export type AdminTab = "overview" | "users" | "settings" | "audit" | "backup";
+export type AdminTab = "overview" | "users" | "ai" | "settings" | "audit" | "backup";
 
 export const routes = {
     home: "/",
@@ -55,6 +55,8 @@ export function adminTab(pathname: string): AdminTab | null {
             return "overview";
         case routes.admin("users"):
             return "users";
+        case routes.admin("ai"):
+            return "ai";
         case routes.admin("settings"):
             return "settings";
         case routes.admin("audit"):

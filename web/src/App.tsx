@@ -180,6 +180,7 @@ function routeDocumentTitle(pathname: string): string | null {
         const labels: Record<AdminTab, string> = {
             overview: "管理后台",
             users: "用户管理 · 管理后台",
+            ai: "共享 AI · 管理后台",
             settings: "系统设置 · 管理后台",
             audit: "审计日志 · 管理后台",
             backup: "备份 · 管理后台",

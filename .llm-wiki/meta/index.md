@@ -237,9 +237,12 @@
 - [[sources/obs-2026-12-29-vitest-文件去重-视觉分片与资源报告]] — Observation: Vitest 文件去重、视觉分片与资源报告 *(created: 2026-12-29)*
 - [[sources/obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案]] — Observation: 柔光鹅卵石 4.0 防退化审核版方案 *(created: 2026-12-29)*
 - [[sources/obs-2026-12-29-注册夹具需要同步初始-preferences-行]] — Observation: 注册夹具需要同步初始 preferences 行 *(created: 2026-12-29)*
+- [[sources/obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审]] — Observation: AI 服务商接入与用量方案 V2（待评审） *(created: 2026-12-30)*
+- [[sources/obs-2026-12-30-cliproxyapihome-公开目录不是当前密钥的报价]] — Observation: CLIProxyAPIHome 公开目录不是当前密钥的报价 *(created: 2026-12-30)*
 - [[sources/obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托]] — Observation: 悉地（Siddhi）支持团队从辅助走向委托 *(created: 2026-12-30)*
 - [[sources/obs-2026-12-30-悉地-siddhi-无需先验证-multica]] — Observation: 悉地（Siddhi）无需先验证 Multica *(created: 2026-12-30)*
 - [[sources/obs-2026-12-30-悉地计划已迁至独立仓库]] — Observation: 悉地计划已迁至独立仓库 *(created: 2026-12-30)*
+- [[sources/obs-2026-12-30-悉地默认随包托管原生-postgresql]] — Observation: 悉地默认随包托管原生 PostgreSQL *(created: 2026-12-30)*
 - [[sources/searcher-session-token-hash-is-not-salted]] — Searcher 会话 Token 使用无盐 SHA-256 *(created: 2026-10-29)*
 - [[sources/service-worker-bypass-does-not-bypass-http-cache]] — Service Worker 直通与 HTTP 缓存边界 *(created: 2026-10-28)*
 - [[sources/siddhi-delivery-contract-baseline]] — 悉地项目计划：同一份交付约定贯穿人工与委托 *(created: 2026-12-30)*
@@ -405,4 +408,4 @@
 - [[syntheses/searcher-system-architecture]] — Searcher System Architecture *(created: 2026-09-25)*
 
 ---
-*Last updated: 2026-12-30T03:41:54.805Z* | *Total pages: 390*
+*Last updated: 2026-12-30T06:00:42.182Z* | *Total pages: 393*

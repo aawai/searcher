@@ -46,10 +46,13 @@ it.each([
     { cap: 500, currency: "EUR", upper: 1, permitted: false },
     { cap: 500, currency: "USD", upper: null, permitted: false },
     { cap: null, currency: "EUR", upper: null, permitted: true },
-])("个人硬限制区分零、未启用、无上界与异币种 %j", ({ cap, currency, upper, permitted }) =>
+])("共享硬限制区分零、未启用、无上界与异币种 %j", ({ cap, currency, upper, permitted }) =>
     withAiTestStore(async store => {
         const tasks = new AiTaskService({ store });
-        const scope = "user:" + owner;
+        await store.nativeTransaction(db =>
+            db.prepare("insert into ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at) values('shared',NULL,'system','shared','https://example.org','unused',1,1)").run(),
+        );
+        const scope = "provider:shared";
         const { limits } = await tasks.limits(scope);
         await tasks.setLimits(scope, { ...limits, maxCostMicros: cap }, 0);
         let sent = 0;
@@ -66,12 +69,43 @@ it.each([
         expect(await tasks.usage(owner)).toMatchObject({ calls: Number(permitted), possibleCalls: 0, holds: [] });
     }));
 
+it.each(["queued", "running"])("恢复旧 %s 任务时不把当前连接当作原始授权", (status) =>
+    withAiTestStore(async store => {
+        const tasks = new AiTaskService({ store });
+        const execute = vi.fn(async () => ({ resultId: "unexpected" }));
+        register(tasks, execute);
+        try {
+            await store.nativeTransaction(db => {
+                const now = Date.now();
+                db.prepare(`insert into ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at)
+                    values('shared',NULL,'system','shared','https://new.example.org','rotated',1,1)`).run();
+                db.prepare(`insert into ai_tasks(id,user_id,key_hash,kind,payload_json,target_json,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+                    values('legacy',?,'old-key','test',?,?,'shared','model',?,0,?,?,?)`).run(
+                    owner, JSON.stringify(request.payload), JSON.stringify({ ...target, costRisk: "old" }),
+                    JSON.stringify({ maxDurationMs: 60000, maxCalls: 1, maxImages: 0, maxCostMicros: null, currency: "USD" }),
+                    status, now, now,
+                );
+            });
+            await tasks.recover();
+            const result = await tasks.wait(owner, "legacy");
+            expect(result).toMatchObject({ status: "failed", reason: expect.stringContaining("旧任务缺少连接记录"), attempts: [] });
+            expect(execute).not.toHaveBeenCalled();
+        } finally {
+            await tasks.shutdown();
+        }
+    }));
+
 it("未获受理证据的派发保守占额，迟到受理与回执各只归类一次", () =>
     withAiTestStore(async store => {
         const tasks = new AiTaskService({ store });
-        const scope = "user:" + owner;
+        await store.nativeTransaction(db =>
+            db.prepare("insert into ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at) values('shared',NULL,'system','shared','https://example.org','unused',1,1)").run(),
+        );
+        const scope = "provider:shared";
         const { limits } = await tasks.limits(scope);
         await tasks.setLimits(scope, { ...limits, maxCostMicros: 100 }, 0);
+        const userLimits = await tasks.limits("user:" + owner);
+        await tasks.setLimits("user:" + owner, { ...userLimits.limits, maxCostMicros: 100 }, 0);
         let context!: Parameters<TaskExecutor["execute"]>[0];
         let sent = 0;
         register(tasks, async ctx => {
@@ -99,11 +133,14 @@ it("未获受理证据的派发保守占额，迟到受理与回执各只归类�
         expect(sent).toBe(1);
     }));
 
-it("月界以派发时区为准；缺项、按图及多币种不影响累计上限", () =>
+it("月界以派发时区为准；缺项、按图及多币种不影响共享累计上限", () =>
     withAiTestStore(async store => {
         let now = Date.parse("2026-03-31T15:59:00Z");
         const tasks = new AiTaskService({ store, now: () => now });
-        const scope = "user:" + owner;
+        await store.nativeTransaction(db =>
+            db.prepare("insert into ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at) values('shared',NULL,'system','shared','https://example.org','unused',1,1)").run(),
+        );
+        const scope = "provider:shared";
         const { limits } = await tasks.limits(scope);
         await tasks.setLimits(scope, { ...limits, maxCalls: 2 }, 0);
         register(tasks, async ctx => {
@@ -150,12 +187,12 @@ it("派发时冻结费率；到期后首张可信回执替换估算，重复与�
         const { limits } = await tasks.limits(scope);
         await tasks.setLimits(scope, { ...limits, maxCostMicros: 100 }, 0);
         await store.nativeTransaction(db => {
-            db.prepare("insert into ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at) values('shared',?,'user','provider','https://example.org','unused',1,1)").run(owner);
+            db.prepare("insert into ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at) values('shared',NULL,'system','provider','https://example.org','unused',1,1)").run();
             db.exec("insert into ai_models(id,provider_id,model_id,display_name,updated_at) values('m','shared','model','m',1)");
         });
         const setPrice = (call: string) => store.nativeTransaction(db => {
-            const { revision } = managePrice(db, TEST_USER, "m", now);
-            managePrice(db, TEST_USER, "m", now, { revision, manual: {
+            const { revision } = managePrice(db, ADMIN_USER, "m", now);
+            managePrice(db, ADMIN_USER, "m", now, { revision, manual: {
                 kind: "metered", currency: "USD", unit: "token", prices: { call },
             } });
         });
@@ -643,12 +680,12 @@ describe("持久任务", () => {
             );
         }),
     );
-    it.each(["account", "provider"])("余额只够一个调用：%s", (scope) =>
+    it.each(["system", "provider"])("余额只够一个调用：%s", (scope) =>
         withAiTestStore(async (store) => {
             const tasks = new AiTaskService({ store });
             const settings = (await tasks.usage(owner)).limits;
             await tasks.setLimits(
-                scope === "account" ? `user:${owner}` : "provider:shared",
+                scope === "system" ? "system" : "provider:shared",
                 { ...settings, maxCostMicros: 100 },
                 0,
             );
@@ -714,7 +751,7 @@ describe("持久任务", () => {
             expect([committed, interrupted]).toEqual([false, true]);
             expect(done.attempts[0].costMicros).toBe(88);
         }));
-    it("硬金额、未知费用确认、存储与派发前撤权分别阻断", () =>
+    it("硬金额、存储与派发前撤权分别阻断，不再要求未知费用确认", () =>
         withAiTestStore(async (store) => {
             const tasks = new AiTaskService({ store });
             let sent = 0;
@@ -732,7 +769,6 @@ describe("持久任务", () => {
                 },
             });
             for (const [i, params] of [
-                { confirmUnknownCost: false },
                 { budget: { maxCostMicros: 1 } },
                 { payload: "revoked" },
             ].entries()) {

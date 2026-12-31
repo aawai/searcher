@@ -41,7 +41,7 @@ const dates = new Intl.DateTimeFormat("zh-CN", {
 });
 function notice(task: TaskSnapshot) {
     if (task.status === "unknown")
-        return "请求可能已执行并产生费用，请勿重复提交。";
+        return "请求可能已执行，请先核对结果再决定是否重试。";
     if (task.status === "failed") {
         switch (task.reason) {
             case "上轮未推进分支，已暂停，请确认分支后重新提交":
@@ -49,7 +49,7 @@ function notice(task: TaskSnapshot) {
             case "并发额度为零，已暂停":
                 return "并发额度为零，任务已暂停。";
             default:
-                return "请核对分支、模型授权与预算后再发送。";
+                return "请核对分支与模型权限后再发送。";
         }
     }
     return null;

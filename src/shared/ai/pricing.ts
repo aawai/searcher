@@ -1,4 +1,4 @@
-import { unknownPriceNotice } from "./confirmation.ts";
+export const unknownPriceNotice = "价格未提供，可能收费，金额以服务商账单为准";
 
 export const priceLabels = {
     input: "输入", output: "输出", read: "缓存命中", write: "缓存写入",
@@ -34,14 +34,22 @@ export type ManualPrice =
     | ({ kind: "metered" } & Rate)
     | { kind: "multiplier"; base: "automatic" | typeof referenceModels[number]; multiplier: string }
     | { kind: "free" | "subscription"; currency: string };
+export interface PriceBase {
+    source: keyof typeof priceSources;
+    reference: string;
+    version: string;
+}
 export interface PriceSnapshot extends Rate {
-    source: "manual" | "catalog" | "official" | "local";
+    source: keyof typeof priceSources;
     kind: "metered" | "free" | "subscription" | "local";
     version: string;
     updatedAt: number;
     citation?: string;
     reference?: string;
     multiplier?: string;
+    base?: PriceBase;
+    stale?: boolean;
+    maxPricedInput?: number;
     tier?: string;
     partial?: boolean;
 }
@@ -49,9 +57,12 @@ export interface ModelPrice {
     manual: ManualPrice | null;
     automatic: PriceSnapshot | null;
     effective: PriceSnapshot | null;
+    confirmedBase?: PriceBase;
+    warning?: string;
     revision: string;
 }
-export const priceSources = { manual: "手动费率", catalog: "服务商目录参考价", official: "官方直连参考价", local: "本机" };
+export const priceSources = { manual: "手动费率", catalog: "服务商目录参考价", official: "官方直连参考价", local: "本机",
+    modelsDev: "Models.dev 参考价", liteLLM: "LiteLLM 参考价" };
 export function priceSummary(price: PriceSnapshot | null): string {
     if (!price) return unknownPriceNotice;
     if (price.kind === "local") return "本机运行，价格未提供";
@@ -63,10 +74,12 @@ export function priceSummary(price: PriceSnapshot | null): string {
         if (value !== undefined) (isTokenPrice(key) ? tokens : other).push(`${priceLabels[key]} ${value}`);
     }
     const unit = price.unit === "token" ? "" : price.unit;
-    return [priceSources[price.source], price.reference, price.currency,
+    return [priceSources[price.source], price.base && priceSources[price.base.source], price.reference, price.currency,
         tokens.length ? `${tokens.join("、")} / ${unit} Token` : "", ...other,
         price.multiplier && `基价 × ${price.multiplier}`, price.tier,
         price.rules?.length ? "按条件分档" : "", price.partial && "仅部分可估算",
+        price.maxPricedInput !== undefined && `适用输入 ≤ ${price.maxPricedInput} Token`,
+        price.stale && "参考价可能已过期",
     ].filter(Boolean).join(" · ");
 }
 // 18 rate decimals + 6 per million + 18 multiplier decimals - 12 for picos.

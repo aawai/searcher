@@ -58,6 +58,13 @@ export const aiTaskAttempts = sqliteTable(
         providerId: text("provider_id").notNull(),
         modelId: text("model_id").notNull(),
         status: text("status").$type<TaskAttempt["status"]>().notNull(),
+        billingScope: text("billing_scope", {
+            enum: ["personal", "shared", "legacy_unknown"],
+        })
+            .notNull()
+            .default("legacy_unknown"),
+        reservedTokens: integer("reserved_tokens").notNull().default(0),
+        legacyHoldPaid: integer("legacy_hold_paid").notNull().default(0),
         purpose: text("purpose"),
         priceSnapshotJson: text("price_snapshot_json"),
         estimatedPicos: text("estimated_picos"),
@@ -94,6 +101,20 @@ export const aiTaskAttempts = sqliteTable(
         index("ai_task_attempt_account").on(t.userId, t.status),
         index("ai_task_attempt_dispatched").on(t.userId, t.dispatchedAt),
         index("ai_task_attempt_provider").on(t.providerId, t.status),
+        index("ai_task_attempt_billing_user_dispatched").on(
+            t.billingScope,
+            t.userId,
+            t.dispatchedAt,
+        ),
+        index("ai_task_attempt_billing_provider_dispatched").on(
+            t.billingScope,
+            t.providerId,
+            t.dispatchedAt,
+        ),
+        index("ai_task_attempt_billing_dispatched").on(
+            t.billingScope,
+            t.dispatchedAt,
+        ),
     ],
 );
 export const aiUsageLimits = sqliteTable("ai_usage_limits", {

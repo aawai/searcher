@@ -172,7 +172,7 @@ export function decodeUtf8TextBytes(
 export function validateAttachmentFile(
     file: File,
     currentCount: number,
-    supportsVision: boolean,
+    _supportsVision: boolean,
 ):
     | { valid: true; type: "image" | "text" | "document" }
     | { valid: false; reason: string } {
@@ -194,13 +194,6 @@ export function validateAttachmentFile(
         );
 
     if (isImage) {
-        if (!supportsVision) {
-            return {
-                valid: false,
-                reason:
-                    "当前模型不支持图片，请切换支持图片的模型，或在 AI 设置中开启该模型的视觉能力",
-            };
-        }
         if (file.size > ATTACHMENT_LIMITS.maxImageSize) {
             return {
                 valid: false,

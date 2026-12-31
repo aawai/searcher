@@ -49,7 +49,6 @@ function submissionError(e: unknown) {
             404: "对话或模型已不可用。",
             409: "分支、授权或预算已变化，请核对后再发送。",
             423: "内容已锁定。",
-            428: e.message,
             429: "任务过多，请稍后再试。",
         };
         return new ApiError(

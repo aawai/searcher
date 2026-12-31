@@ -96,9 +96,9 @@ test("空间导入、按版本预览、明确重核对与旁支返回，不改�
         await space.getByRole("heading", { name: "North line" }).waitFor();
         await action(page, "space-sources").click();
         await action(page, "add-source").click();
-        await page
-            .locator('[data-ask-field="source-kind"]')
-            .selectOption("text");
+        await page.locator('[data-ask-field="source-kind"]').click();
+        // e2e-copy-ok: source import mode selection
+        await page.locator('[role="option"]').filter({ hasText: "粘贴文字" }).click();
         await page
             .locator('[data-ask-field="source-title"]')
             .fill("Schedule 2026");
@@ -123,6 +123,7 @@ test("空间导入、按版本预览、明确重核对与旁支返回，不改�
         "a changed question needs a fresh preview, dismissal keeps input",
         async () => {
             await input(page).fill("Q-772?");
+            await action(page, "advanced").click();
             await action(page, "context").click();
             await action(page, "select-sources").click();
             const choice = dialog(page)
@@ -134,16 +135,13 @@ test("空间导入、按版本预览、明确重核对与旁支返回，不改�
                 .getByText(/Schedule 2026/)
                 .first()
                 .waitFor();
-            await closed(page, "context");
-            await send(page, "Q-772 departure?");
-            await action(page, "confirm-send").waitFor();
             await page.keyboard.press("Escape");
-            await action(page, "confirm-send").waitFor({ state: "hidden" });
-            expect(await input(page).inputValue()).toBe("Q-772 departure?");
-            expect(fake.chatBodies).toHaveLength(0);
-            await action(page, "send").click();
-            await action(page, "confirm-send").click();
-            await action(page, "approve-cost").click();
+            await action(page, "context").waitFor({ state: "hidden" }).catch(() => {});
+            await page.keyboard.press("Escape");
+            await dialog(page).waitFor({ state: "hidden" });
+            await send(page, "Q-772 departure?");
+            expect(await action(page, "confirm-send").count()).toBe(0);
+            expect(await action(page, "approve-cost").count()).toBe(0);
             await page.waitForURL(/\/ask\/[^/]+$/);
             await page
                 .locator("[data-answer-id]")
@@ -178,7 +176,7 @@ test("空间导入、按版本预览、明确重核对与旁支返回，不改�
             await action(page, "side").click();
             await action(page, "return-from-side").waitFor();
             await send(page, "only on side");
-            await action(page, "approve-cost").click();
+            expect(await action(page, "approve-cost").count()).toBe(0);
             await page
                 .locator("[data-answer-id]")
                 .filter({ hasText: reply })
@@ -254,7 +252,7 @@ test("跨端 A→B→A：离线重连保留草稿，已提交的排队续问停�
                 await action(page, "advanced").click();
                 await action(page, "background").click();
                 await send(page, "held-question");
-                await action(page, "approve-cost").click();
+                expect(await action(page, "approve-cost").count()).toBe(0);
                 await action(page, "queue").waitFor();
                 await expect
                     .poll(() => fake.chatBodies.filter((b) => b.stream).length)
@@ -321,8 +319,9 @@ test("跨端 A→B→A：离线重连保留草稿，已提交的排队续问停�
                 parent: user.assistantMessageId,
                 result: expect.stringContaining(reply),
             });
+            await action(page, "advanced").click();
             await action(page, "tasks").click();
-            const failed = dialog(page).locator(
+            const failed = dialog(page).last().locator(
                 '[data-ask-task-status="failed"]',
             );
             await failed
@@ -332,7 +331,9 @@ test("跨端 A→B→A：离线重连保留草稿，已提交的排队续问停�
                 .poll(() => failed.locator("textarea").inputValue())
                 .toBe("queued-question");
             await shot(page, "queue");
-            await closed(page, "tasks");
+            await page.keyboard.press("Escape");
+            await page.keyboard.press("Escape");
+            await dialog(page).waitFor({ state: "hidden" });
             expect(await input(page).inputValue()).toBe("draft before offline");
             expect(fake.chatBodies.filter((b) => b.stream)).toHaveLength(1);
             await send(page, "explicit continuation");
@@ -417,23 +418,30 @@ test("四种风格的浅深色、触控窄窗、减少动效与 Escape 焦点回
                                 '"]',
                         )
                         .waitFor();
-                    await action(page, "image-create").waitFor();
+                    await action(page, "advanced").waitFor();
                     await page.evaluate(async () => {
                         await document.fonts.ready;
                     });
-                    const rail = page.locator(".ask-composer-rail");
+                    const toolbar = page.locator(".ask-composer__toolbar");
                     expect(
-                        await rail.evaluate(
+                        await toolbar.evaluate(
                             (el) => el.scrollWidth <= el.clientWidth + 1,
                         ),
                     ).toBe(true);
-                    const inspect = action(page, "context");
+                    if (narrow) {
+                        await assertTouchSlot(action(page, "advanced"));
+                        await action(page, "advanced").tap();
+                    } else {
+                        await action(page, "advanced").focus();
+                        await page.keyboard.press("Enter");
+                    }
+                    const inspect = page.locator('.ask-message-menu [data-ask-action="context"]');
+                    await inspect.waitFor();
                     if (narrow) {
                         for (const name of [
                             "context",
                             "image-create",
                             "image-gallery",
-                            "advanced",
                         ])
                             await assertTouchSlot(action(page, name));
                         await inspect.tap();
@@ -442,10 +450,11 @@ test("四种风格的浅深色、触控窄窗、减少动效与 Escape 焦点回
                         await page.keyboard.press("Enter");
                     }
                     await dialog(page)
+                        .last()
                         .locator('[data-ask-preview="ready"]')
                         .waitFor();
                     expect(
-                        await dialog(page).evaluate((el) => {
+                        await dialog(page).last().evaluate((el) => {
                             const b = el.getBoundingClientRect();
                             return (
                                 b.left >= -1 &&
@@ -457,16 +466,28 @@ test("四种风格的浅深色、触控窄窗、减少动效与 Escape 焦点回
                         }),
                     ).toBe(true);
                     await shot(page, label + "-context");
-                    await closed(page, "context");
+                    await page.keyboard.press("Escape");
+                    await page.locator(".ask-context-dialog").waitFor({ state: "hidden" });
+                    await expect
+                        .poll(() => inspect.evaluate((el) => el === document.activeElement))
+                        .toBe(true);
                     await shot(page, label);
+                    await closed(page, "advanced");
+
+                    await action(page, "advanced").click();
                     await action(page, "image-create").click();
                     await dialog(page)
-                        .locator("textarea")
+                        .last()
+                        .locator('textarea:not([data-slot="select-form-input"])')
                         .fill("valley watercolor");
                     expect(
                         await action(page, "image-submit").isDisabled(),
                     ).toBe(true);
-                    await closed(page, "image-create");
+                    await page.keyboard.press("Escape");
+                    await page.locator(".image-studio").waitFor({ state: "hidden" });
+                    expect(
+                        await page.evaluate(() => document.activeElement !== null && document.activeElement.tagName !== "BODY"),
+                    ).toBe(true);
                 });
             }
         }
@@ -536,24 +557,18 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
     );
     if (!changed.ok()) throw Error(await changed.text());
     const path = harness.origin + "/ask/" + user.conversationId;
-    const description = dialog(page).locator("textarea");
-    const chooseModel = () =>
-        dialog(page).locator("select").first().selectOption(target);
+    const description = dialog(page).locator('textarea:not([data-slot="select-form-input"])');
+    const chooseModel = async () => {
+        await dialog(page).locator('[data-ask-field="image-model"]').click();
+        await page.locator('[role="option"]').filter({ hasText: model }).click();
+    };
     const images = page.locator(".image-studio-message img");
     const generate = async (prompt: string, index: number) => {
         await description.fill(prompt);
         await chooseModel();
         expect(requests).toHaveLength(index);
         await action(page, "image-submit").click();
-        await action(page, "approve-cost").waitFor();
-        expect(requests).toHaveLength(index);
-        if (index === 0) {
-            await action(page, "decline-cost").click();
-            await action(page, "image-submit").click();
-            await action(page, "approve-cost").waitFor();
-            expect(requests).toHaveLength(0);
-        }
-        await action(page, "approve-cost").click();
+        expect(await action(page, "approve-cost").count()).toBe(0);
         await action(page, "image-result").click();
         await images.nth(index).waitFor();
         await images
@@ -573,6 +588,7 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
                     '"][aria-current="page"]',
             )
             .waitFor();
+        await action(page, "advanced").click();
         await action(page, "image-create").click();
         await generate(direct, 0);
         expect(fake.chatBodies).toHaveLength(0);
@@ -585,7 +601,7 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
             await page.locator('[data-ask-tool="images"]').click();
             await page.keyboard.press("Escape");
             await send(page, question);
-            await action(page, "approve-cost").click();
+            expect(await action(page, "approve-cost").count()).toBe(0);
             await action(page, "image-review").waitFor();
             expect(
                 fake.chatBodies
@@ -611,6 +627,7 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
         async () => {
             using _hold = scopedEnv("AI_ROLLOUT", "*=read");
             await page.reload();
+            await action(page, "advanced").click();
             await action(page, "image-gallery").click();
             const gallery = dialog(page).locator(".image-studio-grid button");
             await gallery.nth(1).waitFor();
@@ -843,16 +860,14 @@ test("工作台只发送 CRLF 原文选区，回答可写回同一来源并撤�
         await action(page, "reference-document").click();
         await action(page, "apply-workbench").click();
         await expect.poll(() => input(page).inputValue()).toBe("Explain selection");
-        await action(page, "context").click();
+        await action(page, "context").first().click();
         const preview = dialog(page).locator('[data-ask-preview="ready"]');
         await preview.getByText(/15–21/).first().waitFor();
-        await closed(page, "context");
-        // Changing a reviewed question requires a fresh confirmation.
+        await page.keyboard.press("Escape");
+        // V2.1 zero-friction: changing a reviewed question sends directly with auto-preview (no blocking modal).
         await send(page, "Explain selection precisely");
-        await action(page, "confirm-send").waitFor();
-        expect(fake.chatBodies).toHaveLength(0);
-        await action(page, "confirm-send").click();
-        await action(page, "approve-cost").click();
+        expect(await action(page, "confirm-send").count()).toBe(0);
+        expect(await action(page, "approve-cost").count()).toBe(0);
         await page.locator("[data-answer-id]").filter({ hasText: reply }).first().waitFor();
         const requests = fake.chatBodies.filter((r) => r.stream);
         expect(requests).toHaveLength(1);
@@ -1081,7 +1096,7 @@ test("跨服务商并行回答，拒绝综合不外发且只沿所选候选续�
             second.hold();
             try {
                 await action(page, "comparison-send").click();
-                await action(page, "approve-cost").click();
+                expect(await action(page, "approve-cost").count()).toBe(0);
                 await expect
                     .poll(() => [
                         first.chatBodies.length,
@@ -1133,7 +1148,7 @@ test("跨服务商并行回答，拒绝综合不外发且只沿所选候选续�
             expect(first.chatBodies).toHaveLength(1);
             expect(second.chatBodies).toHaveLength(1);
             await send(page, "follow-candidate-961");
-            await action(page, "approve-cost").click();
+            expect(await action(page, "approve-cost").count()).toBe(0);
             await expect
                 .poll(() => first.chatBodies.filter((r) => r.stream).length)
                 .toBe(2);
@@ -1222,18 +1237,17 @@ test("仅用选定版本做本地资料研究：改计划须重新同意，回�
                 .locator('[data-ask-source="' + version + '"]')
                 .getByRole("checkbox")
                 .click();
-            await action(page, "research-approve").click();
             expect(await action(page, "research-submit").isEnabled()).toBe(
                 true,
             );
-            await plan.fill("Train A77");
+            await plan.fill("");
             expect(await action(page, "research-submit").isEnabled()).toBe(
                 false,
             );
             expect(fake.chatBodies).toHaveLength(0);
-            await action(page, "research-approve").click();
+            await plan.fill("Train A77");
             await action(page, "research-submit").click();
-            await action(page, "approve-cost").click();
+            expect(await action(page, "approve-cost").count()).toBe(0);
             await page.locator('[data-research-status="succeeded"]').waitFor();
             expect(fake.chatBodies).toHaveLength(1);
             const sent = JSON.stringify(fake.chatBodies[0].messages);

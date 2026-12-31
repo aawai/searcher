@@ -10,7 +10,6 @@ import {
     EscapeLayerProvider,
     useEscapeLayerActive,
 } from "../../components/ui/escape-layer-stack.tsx";
-import { currentAiConfirmation, subscribeAiConfirmation } from "../../lib/ai-confirmation.ts";
 import { notifyAiModelsChanged } from "../omnibox/useAiModels.ts";
 import { okEnvelopeResponse, requestPath, sseResponse, withMockFetch } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
@@ -674,27 +673,21 @@ test("编辑器刷新模型时保留输入和结果，只自动选择新默认",
     }));
 });
 
-test.each(["text", "cancel", "reject"])("取消或未受理微调保留首轮结果、草稿和选择：%s", (mode) =>
+test.each(["text", "conflict", "reject"])("微调请求失败或被拒时保留首轮结果、草稿和选择：%s", (mode) =>
     withMockFetch(async () => okEnvelopeResponse({ defaults: { chat: "m1" } }), () =>
         withMounted(async ({ env, host, render, actFlush, mustQuery }) => {
             let requests = 0;
             const applied: string[] = [];
             const copied: string[] = [];
-            const fetchFn: StreamFetchFn = async (path, init) => {
+            const fetchFn: StreamFetchFn = async (path) => {
                 if (String(path) !== "/api/ai/chat/stream") return new Response(null, { status: 204 });
                 if (++requests === 1) return sseResponse([
                     { event: "meta", data: { conversationId: "temp", assistantMessageId: "a1" } },
                     { event: "token", data: mode === "text" ? "第一版" : '{"tags":["前端","后端"],"links":["设计规范","性能优化"]}' },
                     { event: "done", data: {} },
                 ]);
-                if (mode === "reject") return new Response(null, { status: 403 });
-                return Response.json({ status: false, data: {
-                    kind: "ai-cost-confirmation", token: "token", scope: "文档", eachTime: true,
-                    requestKey: JSON.parse(String(init?.body)).requestKey, maximumCalls: 1, images: 0,
-                    recipients: [{ provider: "服务商", model: "模型" }],
-                } }, { status: 428 });
+                return new Response(null, { status: mode === "reject" ? 403 : 409 });
             };
-            const unsubscribe = subscribeAiConfirmation(() => {});
             const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
             Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
                 writeText: async (value: string) => { copied.push(value); },
@@ -725,11 +718,6 @@ test.each(["text", "cancel", "reject"])("取消或未受理微调保留首轮结
                 });
                 await click("微调");
                 await click("确认发送");
-                if (mode !== "reject") {
-                    const pending = currentAiConfirmation();
-                    assert(pending);
-                    await actFlush(() => pending.decide(false));
-                }
                 assertEquals(requests, 2);
                 assertEquals(draft.value, "再精简");
                 if (mode !== "text") {
@@ -742,7 +730,6 @@ test.each(["text", "cancel", "reject"])("取消或未受理微调保留首轮结
                 assertEquals(copied, ["第一版"]);
                 assertEquals(applied, ["第一版"]);
             } finally {
-                unsubscribe();
                 if (original) Object.defineProperty(navigator, "clipboard", original);
                 else Reflect.deleteProperty(navigator, "clipboard");
             }

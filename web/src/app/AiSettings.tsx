@@ -8,7 +8,7 @@ import type {
     AiProviderDto,
     NativeWebSearchMode,
 } from "@shared/ai/types.ts";
-import type { PurposePolicy } from "@shared/ai/capability.ts";
+import { effectiveCapability, type PurposePolicy } from "@shared/ai/capability.ts";
 import type { ReasoningOverride } from "@shared/ai/model-capabilities.ts";
 import type { PageHost } from "./page-host.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -27,7 +27,7 @@ import {
     useLastDefined,
 } from "./shared-ui.tsx";
 import { AiIconPromptSettings } from "./AiIconPromptSettings.tsx";
-import { authPath } from "./routes.ts";
+import { authPath, routes } from "./routes.ts";
 import { selectBatchToggleCandidates } from "../features/ai-settings/ai-settings-helpers.ts";
 import {
     ProviderDialog,
@@ -560,6 +560,19 @@ export function AiSettings({ host }: { host: PageHost }) {
         </Button>
     );
 
+    const personalProviders = providers.filter((p) => p.scope === "user");
+    const sharedProviders = new Map<string, AiProviderDto>();
+    for (const provider of providers) {
+        if (provider.scope === "system" && provider.enabled) sharedProviders.set(provider.id, provider);
+    }
+    const availableSharedModels = models.filter((model) => {
+        const provider = sharedProviders.get(model.providerId);
+        if (!provider || !model.enabled || !model.visibleToUsers || model.providerEnabled === false) return false;
+        // Existing interactive chat remains available pending approval of new paid uses.
+        return effectiveCapability(model, "chat") || (!provider.sharedUsagePending &&
+            (effectiveCapability(model, "imageGeneration") || effectiveCapability(model, "imageEditing")));
+    });
+
     return (
         <div className="ai-settings-root flex flex-col gap-4 min-w-0">
             <header className="ai-settings-header flex items-center justify-between flex-wrap gap-x-3 gap-y-2 px-1 min-w-0">
@@ -569,10 +582,10 @@ export function AiSettings({ host }: { host: PageHost }) {
                         tabIndex={-1}
                         className="ai-settings-heading m-0 font-semibold text-[var(--muted)]"
                     >
-                        服务商与模型
+                        我的服务商
                     </h2>
                 </div>
-                {providers.length > 0 && addProviderButton}
+                {personalProviders.length > 0 && addProviderButton}
             </header>
 
             <StatusBanner
@@ -594,15 +607,15 @@ export function AiSettings({ host }: { host: PageHost }) {
                     </Button>
                 </SettingsRow>
             )}
-            {providers.length === 0 && (
+            {personalProviders.length === 0 && (
                 <SettingsGroup>
-                    <SettingsRow title="暂无服务商">
+                    <SettingsRow title="暂无个人服务商">
                         {addProviderButton}
                     </SettingsRow>
                 </SettingsGroup>
             )}
 
-            {providers.map((provider) => (
+            {personalProviders.map((provider) => (
                 <ProviderModelsSection
                     key={provider.id}
                     provider={provider}
@@ -669,7 +682,45 @@ export function AiSettings({ host }: { host: PageHost }) {
                 />
             ))}
 
-            <PurposeDefaultsSettings revision={defaultsRevision} onDefaults={setDefaults} />
+            {(availableSharedModels.length > 0 || user.role === "admin") && (
+                <SettingsGroup title="系统共享模型">
+                    <SettingsRow
+                        title={
+                            availableSharedModels.length > 0
+                                ? `可用 ${availableSharedModels.length} 个共享模型`
+                                : "暂无已开放的共享模型"
+                        }
+                        description={
+                            availableSharedModels.length > 0
+                                ? availableSharedModels
+                                      .slice(0, 4)
+                                      .map((m) => m.displayName)
+                                      .join("、") +
+                                  (availableSharedModels.length > 4 ? " 等" : "")
+                                : "系统共享服务商、模型开放与共享额度统一在管理后台配置。"
+                        }
+                    >
+                        {user.role === "admin" && (
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                render={<Link to={routes.admin("ai")} />}
+                            >
+                                前往管理后台管理
+                            </Button>
+                        )}
+                    </SettingsRow>
+                </SettingsGroup>
+            )}
+
+            <details className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface)]/40">
+                <summary className="min-h-11 cursor-pointer px-4 py-2 text-sm font-medium text-[var(--muted)]">
+                    高级：按用途固定默认模型
+                </summary>
+                <div className="px-2 pb-2">
+                    <PurposeDefaultsSettings revision={defaultsRevision} onDefaults={setDefaults} />
+                </div>
+            </details>
             <BoundedUsageSettings Link={Link} revision={defaultsRevision} providers={providers} />
             <SettingsGroup title="扩展能力">
                 <WebSearchSettingsSection
@@ -706,6 +757,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                 }
                 onRefresh={load}
                 manageable={!!verificationProvider && canManage(verificationProvider)}
+                allowPricing={false}
                 sharedUsagePending={verificationProvider?.sharedUsagePending}
                 recipient={
                     verificationProvider

@@ -2,6 +2,9 @@
 
 ## 2026-12-30
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审","title":"AI 服务商接入与用量方案 V2（待评审）"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-30-cliproxyapihome-公开目录不是当前密钥的报价","title":"CLIProxyAPIHome 公开目录不是当前密钥的报价"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-30-悉地默认随包托管原生-postgresql","title":"悉地默认随包托管原生 PostgreSQL"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-30-悉地计划已迁至独立仓库","title":"悉地计划已迁至独立仓库"}
 - **retro**: {"category":"product","slug":"siddhi-delivery-contract-baseline","title":"悉地项目计划：同一份交付约定贯穿人工与委托"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托","title":"悉地（Siddhi）支持团队从辅助走向委托"}

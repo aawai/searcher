@@ -388,7 +388,7 @@ test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back
         await service.updateModel(
             ADMIN_USER.id,
             model.id,
-            { nativeWebSearchMode: "openai_responses" },
+            { visibleToUsers: true, nativeWebSearchMode: "openai_responses" },
             true,
         );
 

@@ -110,6 +110,45 @@ test("tool validation requires a single usable call, not just the function name"
         expect((await run("tools", "valid-call")).status).toBe("succeeded");
     }));
 
+test.each(["anthropic", "gemini"] as const)("%s reasoning probe allows a bounded answer above the thinking budget", (protocol) =>
+    withAiTestStore(async (store) => {
+        const user = TEST_USER.id;
+        const bodies: unknown[] = [];
+        const providers = new AiProviderService({
+            store, now: Date.now, encryptionKey: TEST_KEY,
+            fetchFn: async (_, init) => {
+                bodies.push(JSON.parse(String(init?.body)));
+                if (protocol === "gemini") return sseResponse([
+                    'data: {"candidates":[{"content":{"parts":[{"text":"1507"}]},"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":37}}\n\n',
+                ]);
+                return sseResponse([
+                    'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"1507"}}\n\n',
+                    'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":37}}\n\n',
+                    'data: {"type":"message_stop"}\n\n',
+                ]);
+            },
+        });
+        await providers.createProvider(user, {
+            name: "Probe", protocol, baseUrl: "https://example.com/v1", apiKey: "fake-test-only-key",
+            requestKey: "add-anthropic", manualModels: [{ id: "chosen", chat: true }],
+        });
+        const [model] = await providers.listModels(user);
+        const configured = await providers.updateModel(user, model.id, {
+            reasoningOverride: { enabled: true, levels: ["low"], defaultLevel: "low" },
+        });
+        const tasks = new AiTaskService({ store });
+        tasks.register("capability.probe", providers.capabilityExecutor());
+        const task = await tasks.submit(user, {
+            kind: "capability.probe", requestKey: "check-thinking", confirmUnknownCost: true,
+            payload: { purpose: "reasoning", modelPk: model.id, configurationId: configured.configurationId },
+        });
+        const result = await tasks.wait(user, task.taskId);
+        expect(bodies).toMatchObject([protocol === "gemini"
+            ? { generationConfig: { thinkingConfig: { thinkingBudget: 2048 }, maxOutputTokens: 2208 } }
+            : { thinking: { type: "enabled", budget_tokens: 2048 }, max_tokens: 2208 }]);
+        expect(result.status).toBe("succeeded");
+        expect(result.attempts).toMatchObject([{ outputTokens: 37 }]);
+    }));
 test("reasoning probe checks trailing tokens even after long whitespace", () =>
     withAiTestStore(async (store) => {
         let suffix = "0";

@@ -113,6 +113,7 @@ function Editor({ path }: { path: string }) {
     }
     const currency = draft && "currency" in draft ? draft.currency : current?.automatic?.currency || "USD";
     const effective = current?.effective;
+    const reconfirm = !!current?.warning && draft?.kind === "multiplier" && draft.base === "automatic";
     return <details className="min-w-0 text-sm" onToggle={(e) => {
         if (e.currentTarget.open && !current) void request(false);
     }}>
@@ -120,12 +121,14 @@ function Editor({ path }: { path: string }) {
         <div className="grid min-w-0 gap-3 [overflow-wrap:anywhere] tabular-nums">
             {busy && !current && <p>正在读取费率…</p>}
             {current && <>
-                <p>{priceSummary(current.effective)}</p>
+                {current.warning
+                    ? <StatusBanner tone="warning">{current.warning}</StatusBanner>
+                    : <p>{priceSummary(current.effective)}</p>}
                 {effective && effective.kind !== "local" && <p>
                     {effective.citation && <a className="underline" href={effective.citation} target="_blank" rel="noreferrer">定价依据</a>}
                     {` 更新于 ${new Date(effective.updatedAt).toLocaleString()} · 版本 ${effective.version}`}
                 </p>}
-                {current.manual && <p>恢复自动后：{priceSummary(current.automatic)}</p>}
+                {current.manual && <p>{reconfirm ? "当前自动基价" : "恢复自动后"}：{priceSummary(current.automatic)}</p>}
                 <p>仅用于此连接和模型的未来估算，不是消费上限或实际账单。费率单独保存。</p>
                 {can("models", "write") ? <fieldset className="grid min-w-0 gap-3" disabled={busy}>
                     <Choice label="计费方式" value={draft?.kind ?? "automatic"} options={modes} change={(kind) => {
@@ -156,8 +159,8 @@ function Editor({ path }: { path: string }) {
                         <Button type="button" variant="outline" size="sm" disabled={(draft.rules?.length ?? 0) >= 64}
                             onClick={() => edit({ ...draft, rules: [...draft.rules ?? [], { above: 0, prices: {} }] })}>添加计费档</Button>
                     </>}
-                    <Button type="button" disabled={busy || (!draft && !current.manual)} onClick={() => void request(true)}>
-                        {busy ? "正在保存…" : !draft && current.manual ? "恢复自动价格" : "保存费率"}
+                    <Button type="button" disabled={busy || (!draft && !current.manual) || (reconfirm && current.automatic?.kind !== "metered")} onClick={() => void request(true)}>
+                        {busy ? "正在保存…" : reconfirm ? "确认新基价并保存" : !draft && current.manual ? "恢复自动价格" : "保存费率"}
                     </Button>
                 </fieldset> : <p>当前权限仅允许查看费率。</p>}
             </>}

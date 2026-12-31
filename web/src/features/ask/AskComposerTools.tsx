@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAuiState } from "@assistant-ui/react";
 import { Ellipsis, X } from "lucide-react";
 import type { SourceVersion } from "@shared/ai/sources.ts";
@@ -12,22 +12,18 @@ import {
     DialogTrigger,
 } from "../../components/ui/dialog.tsx";
 import {
-    AlertDialog,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogFooter,
-    AlertDialogCancel,
-    AlertDialogAction,
-} from "../../components/ui/alert-dialog.tsx";
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "../../components/ui/select.tsx";
 import type { AskSession } from "./useAskSession.ts";
 import { DraftNotice } from "./draft-notice.tsx";
 import { toAttachmentInputs } from "./assistant-runtime.tsx";
 import { useSpaceResource } from "./space-resource.ts";
 import { ContextInspector } from "./ContextInspector.tsx";
-import { callSummary } from "./MessageEvidence.tsx";
-import { ImageStudio } from "./ImageStudio.tsx";
+import { ImageStudio, openImageStudio } from "./ImageStudio.tsx";
 import { ResearchPanel } from "./ResearchPanel.tsx";
 import { ComparisonPanel } from "./ComparisonPanel.tsx";
 import { TaskTray } from "./TaskTray.tsx";
@@ -38,11 +34,16 @@ import { chatProgress } from "./useChatTasks.ts";
 interface Props {
     session: AskSession;
 }
-export function SessionImages({ session: s, entry }: Props & { entry?: "generate" | "edit" }) {
+export function SessionImages({
+    session: s,
+    entry,
+    triggers = "inline",
+}: Props & { entry?: "generate" | "edit"; triggers?: "inline" | "none" }) {
     return (
         <ImageStudio
             key={s.image?.id ?? s.conversation?.id ?? "new"}
             entry={entry}
+            triggers={triggers}
             initialPrompt={s.image?.prompt}
             autoOpen={!!s.image}
             conversation={s.conversation}
@@ -52,8 +53,17 @@ export function SessionImages({ session: s, entry }: Props & { entry?: "generate
         />
     );
 }
-function Advanced({ session: s, close }: Props & { close: () => void }) {
-    const { delivery: d, conversation, spaceId, view } = s;
+function Advanced({
+    session: s,
+    close,
+    text,
+    inputs,
+}: Props & {
+    close: () => void;
+    text: string;
+    inputs: ReturnType<typeof toAttachmentInputs>;
+}) {
+    const { delivery: d, conversation, spaceId, view, editor, tasks } = s;
     const materials = useSpaceResource<SourceVersion[]>(
         conversation?.historyEnabled ? "/api/ai/sources" : null,
         s.spaces.epoch,
@@ -63,12 +73,63 @@ function Advanced({ session: s, close }: Props & { close: () => void }) {
         materials.data?.filter(
             (source) => !spaceId || source.spaceId === spaceId,
         ) ?? [];
-    const open = (id: string, messageId: string) => {
+    const open = (id: string, messageId?: string) => {
         close();
         s.open(id, messageId);
     };
     return (
         <div className="ask-advanced-tools">
+            <ContextInspector
+                conversation={conversation}
+                messages={s.messages}
+                request={d.build(text, inputs)}
+                epoch={s.spaces.epoch}
+                onPreview={(preview) => d.preview(preview, text)}
+                onChange={editor.update}
+                onRefresh={() => void view.refresh()}
+                onOpenMessage={open}
+                onOpenDocument={(id) => {
+                    close();
+                    s.openDocument(id);
+                }}
+                onCarry={(selection, temporary) => {
+                    close();
+                    s.carry(selection, temporary);
+                }}
+            />
+            {s.can("images", "send") && (
+                <Button
+                    variant="ghost"
+                    data-ask-action="image-create"
+                    onClick={() => {
+                        close();
+                        openImageStudio("compose", { prompt: s.image?.prompt });
+                    }}
+                >
+                    生成图片
+                </Button>
+            )}
+            <Button
+                variant="ghost"
+                data-ask-action="image-gallery"
+                onClick={() => {
+                    close();
+                    openImageStudio("gallery");
+                }}
+            >
+                图库
+            </Button>
+            <WorkbenchMenu
+                draft={text}
+                spaceId={spaceId}
+                lockedSpace={!!conversation}
+                notes={editor.mentions}
+                onApply={(value) => {
+                    s.apply(value);
+                    close();
+                }}
+            />
+            <TaskTray state={tasks} onOpen={open} />
             {s.can("chat", "send") && !d.inQueue && (
                 <Button
                     variant="ghost"
@@ -136,63 +197,12 @@ function Advanced({ session: s, close }: Props & { close: () => void }) {
         </div>
     );
 }
-function SendReview({ session: { delivery: d } }: Props) {
-    const p = d.review;
-    return (
-        <AlertDialog
-            open={!!p}
-            onOpenChange={(v) => {
-                if (!v) d.decide(false);
-            }}
-        >
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle>核对发送范围</AlertDialogTitle>
-                    <AlertDialogDescription>
-                        {p &&
-                            `${p.recipient} · ${p.model}，${p.batchInputTokens ? "累计输入" : "输入"}约 ${p.estimatedTokens} Token，${callSummary(p)}。${p.price ?? ""}`}
-                    </AlertDialogDescription>
-                </AlertDialogHeader>
-                {p && (
-                    <div className="ask-send-review">
-                        {p.references.map((r, i) => (
-                            <p
-                                key={`${r.type}:${r.id}:${r.versionId ?? r.version}:${i}`}
-                            >
-                                {r.title}
-                                {r.version !== undefined &&
-                                    ` · 版本 ${r.version}`}
-                            </p>
-                        ))}
-                        {p.coverage.map((c) => (
-                            <p key={c.versionId}>
-                                {c.title} · {c.expected} 个片段{" "}
-                                {c.gaps.join("、")}
-                            </p>
-                        ))}
-                        {p.disclosure.map((line) => (
-                            <p key={line}>{line}</p>
-                        ))}
-                    </div>
-                )}
-                <AlertDialogFooter>
-                    <AlertDialogCancel onClick={() => d.decide(false)}>
-                        取消
-                    </AlertDialogCancel>
-                    <AlertDialogAction
-                        data-ask-action="confirm-send"
-                        data-agent-confirm="确认将已核对的内容发给所选服务商，可能产生费用"
-                        onClick={() => d.decide(true)}
-                    >
-                        确认发送
-                    </AlertDialogAction>
-                </AlertDialogFooter>
-            </AlertDialogContent>
-        </AlertDialog>
-    );
-}
-export function AskComposerTools({ session: s }: Props) {
+export function AskComposerTools({
+    session: s,
+    hasExternalImageStudio = false,
+}: Props & { hasExternalImageStudio?: boolean }) {
     const [advanced, setAdvanced] = useState(false);
+    const advancedTrigger = useRef<HTMLButtonElement>(null);
     const text = useAuiState((state) => state.composer.text);
     const attachments = useAuiState((state) => state.composer.attachments);
     const inputs = useMemo(
@@ -203,6 +213,10 @@ export function AskComposerTools({ session: s }: Props) {
     useLayoutEffect(() => s.setVision(vision), [s.setVision, vision]);
     const { editor, delivery: d, view, tasks } = s;
     const draft = editor.draft;
+    const contextCount =
+        (editor.selection.references?.length ?? 0) +
+        (editor.selection.sources?.length ?? 0) +
+        Number(Boolean(editor.selection.background?.trim()));
     const showDraft =
         draft.failed ||
         draft.invalid ||
@@ -211,8 +225,33 @@ export function AskComposerTools({ session: s }: Props) {
         draft.alternatives.length > 0;
     return (
         <div className="ask-composer-tools">
-            <div className="ask-composer-rail">
+            {!hasExternalImageStudio && (
+                <SessionImages session={s} triggers="none" />
+            )}
+            {s.capabilityGap && (
+                <div
+                    role="status"
+                    data-ask-notice="capability-gap"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--control-radius)] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs"
+                >
+                    <span className="min-w-0 flex-1">{s.capabilityGap.reason}</span>
+                    {s.capabilityGap.suggestedModel && s.capabilityGap.switchToSuggested && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-ask-action="switch-capable-model"
+                            onClick={s.capabilityGap.switchToSuggested}
+                        >
+                            切换为 {s.capabilityGap.suggestedModel.displayName}
+                        </Button>
+                    )}
+                </div>
+            )}
+            <div className="flex flex-wrap items-center justify-end gap-1">
                 <ContextInspector
+                    hideTrigger={contextCount === 0}
+                    fallbackFocus={advancedTrigger}
                     conversation={s.conversation}
                     messages={s.messages}
                     request={d.build(text, inputs)}
@@ -224,21 +263,14 @@ export function AskComposerTools({ session: s }: Props) {
                     onOpenDocument={s.openDocument}
                     onCarry={s.carry}
                 />
-                <SessionImages session={s} />
-                <WorkbenchMenu
-                    draft={text}
-                    spaceId={s.spaceId}
-                    lockedSpace={!!s.conversation}
-                    notes={editor.mentions}
-                    onApply={s.apply}
-                />
-                <TaskTray state={tasks} onOpen={s.open} />
+                {tasks.running && <TaskTray state={tasks} onOpen={s.open} />}
                 <Dialog open={advanced} onOpenChange={setAdvanced}>
                     <DialogTrigger
                         render={
                             <Button
                                 variant="ghost"
                                 size="icon"
+                                ref={advancedTrigger}
                                 data-ask-action="advanced"
                                 aria-label="更多对话操作"
                             />
@@ -254,17 +286,13 @@ export function AskComposerTools({ session: s }: Props) {
                         {advanced && (
                             <Advanced
                                 session={s}
+                                text={text}
+                                inputs={inputs}
                                 close={() => setAdvanced(false)}
                             />
                         )}
                     </DialogContent>
                 </Dialog>
-                {s.model && (
-                    <span className="ask-recipient">
-                        {s.model.providerName && s.model.providerName + " · "}
-                        {s.model.displayName}
-                    </span>
-                )}
             </div>
             {s.guard && !editor.checking && (
                 <div role="status" className="ask-scope-status">
@@ -351,7 +379,6 @@ export function AskComposerTools({ session: s }: Props) {
                     )}
                 </div>
             )}
-            <SendReview session={s} />
         </div>
     );
 }
@@ -464,20 +491,24 @@ export function SessionNavigation({ session: s }: Props) {
                 />
             ) : (
                 !!sides.length && (
-                    <select
-                        aria-label="查看旁支"
+                    <Select
+                        items={sides.map((id, i) => ({ value: id, label: `旁支 ${i + 1}` }))}
                         value=""
-                        onChange={(e) => {
-                            if (e.target.value) view.locate(e.target.value);
+                        onValueChange={(value) => {
+                            if (value) view.locate(value);
                         }}
                     >
-                        <option value="">旁支 · {sides.length}</option>
-                        {sides.map((id, i) => (
-                            <option key={id} value={id}>
-                                旁支 {i + 1}
-                            </option>
-                        ))}
-                    </select>
+                        <SelectTrigger aria-label="查看旁支" className="w-auto min-w-24">
+                            <SelectValue placeholder={`旁支 · ${sides.length}`} />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {sides.map((id, i) => (
+                                <SelectItem key={id} value={id}>
+                                    {`旁支 ${i + 1}`}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                 )
             )}
             {view.notice && (

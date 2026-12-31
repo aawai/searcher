@@ -8,6 +8,13 @@ import type {
 } from "@shared/ai/sources.ts";
 import { Button } from "../../components/ui/button.tsx";
 import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "../../components/ui/select.tsx";
+import {
     Dialog,
     DialogClose,
     DialogContent,
@@ -179,56 +186,81 @@ export function SourceViewer({
                             )}
                             {detail.history.length > 1 && (
                                 <div className="source-line">
-                                    <label>
-                                        查看版本{" "}
-                                        <select
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-sm font-medium">查看版本</span>
+                                        <Select
+                                            items={detail.history.map((v) => ({
+                                                value: v.versionId,
+                                                label: `v${v.version}${v.current ? " 当前" : ""}${!v.available ? " 不可用" : ""}`,
+                                            }))}
                                             value={selected}
-                                            onChange={(e) => {
-                                                setSelected(e.target.value);
+                                            onValueChange={(value) => {
+                                                if (!value) return;
+                                                setSelected(value);
                                                 setCompare("");
                                             }}
                                         >
-                                            {detail.history.map((v) => (
-                                                <option
-                                                    key={v.versionId}
-                                                    disabled={!v.available}
-                                                    value={v.versionId}
-                                                >
-                                                    v{v.version}{" "}
-                                                    {v.current ? "当前" : ""}
-                                                    {!v.available
-                                                        ? "不可用"
-                                                        : ""}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </label>
-                                    <label>
-                                        比较{" "}
-                                        <select
-                                            value={compare}
-                                            onChange={(e) =>
-                                                setCompare(e.target.value)
-                                            }
-                                        >
-                                            <option value="">不比较</option>
-                                            {detail.history
-                                                .filter(
-                                                    (v) =>
-                                                        v.versionId !==
-                                                            selected &&
-                                                        v.available,
-                                                )
-                                                .map((v) => (
-                                                    <option
+                                            <SelectTrigger aria-label="查看版本">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {detail.history.map((v) => (
+                                                    <SelectItem
                                                         key={v.versionId}
+                                                        disabled={!v.available}
                                                         value={v.versionId}
                                                     >
-                                                        v{v.version}
-                                                    </option>
+                                                        {`v${v.version}${v.current ? " 当前" : ""}${!v.available ? " 不可用" : ""}`}
+                                                    </SelectItem>
                                                 ))}
-                                        </select>
-                                    </label>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-sm font-medium">比较</span>
+                                        <Select
+                                            items={[
+                                                { value: "__none__", label: "不比较" },
+                                                ...detail.history
+                                                    .filter(
+                                                        (v) =>
+                                                            v.versionId !== selected &&
+                                                            v.available,
+                                                    )
+                                                    .map((v) => ({
+                                                        value: v.versionId,
+                                                        label: `v${v.version}`,
+                                                    })),
+                                            ]}
+                                            value={compare || "__none__"}
+                                            onValueChange={(value) =>
+                                                setCompare(
+                                                    value === "__none__" ? "" : (value ?? ""),
+                                                )
+                                            }
+                                        >
+                                            <SelectTrigger aria-label="比较版本">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="__none__">不比较</SelectItem>
+                                                {detail.history
+                                                    .filter(
+                                                        (v) =>
+                                                            v.versionId !== selected &&
+                                                            v.available,
+                                                    )
+                                                    .map((v) => (
+                                                        <SelectItem
+                                                            key={v.versionId}
+                                                            value={v.versionId}
+                                                        >
+                                                            {`v${v.version}`}
+                                                        </SelectItem>
+                                                    ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
                                 </div>
                             )}
                             {version.generated && (

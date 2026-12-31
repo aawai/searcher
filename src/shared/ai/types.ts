@@ -104,6 +104,7 @@ export interface AiModelDto {
     imageProtocol?: ImageProtocol;
     configurationId?: string;
     capabilityStates?: import("./capability.ts").CapabilityMatrix;
+    capabilityConfidence?: "tentative" | "verified";
     id: string;
     providerId: string;
     modelId: string;

@@ -3,21 +3,11 @@ import { assertEquals } from "@std/assert";
 import sharp from "sharp";
 import { buildLogoPrompt, readResponseBytes } from "./images.ts";
 import { AiService } from "./service.ts";
-import { CostConfirmationRequired, withCostRequest } from "./cost-consent.ts";
 import type { GenerateLogoRequest } from "./logo-service.ts";
 
 async function generate(service: AiService, input: GenerateLogoRequest) {
     const request = { requestKey: crypto.randomUUID(), ...input };
-    const send = (token?: string) => withCostRequest({ path: "/api/ai/logo-candidates", token }, () =>
-        service.generateLogo(user, request));
-    try {
-        return await send();
-    } catch (error) {
-        if (!(error instanceof CostConfirmationRequired)) throw error;
-        expect(error.data.eachTime).toBe(true);
-        expect(error.data.images).toBe(request.count ?? 1);
-        return send(error.data.token);
-    }
+    return service.generateLogo(user, request);
 }
 import { WebAppIconService } from "../webapp-icons/service.ts";
 import { withTempDir } from "../../testing/helpers.ts";
@@ -259,27 +249,20 @@ test("logo rejects stale templates and unreviewed variations before dispatch", a
     });
 });
 
-test("logo requires new consent for changed parameters and stops at the image cap", async () => {
+test("logo executes directly without 428 and enforces shared image cap", async () => {
     let calls = 0;
     await withLogos("openai", () => {
         calls++;
         return openaiImageResponse();
     }, async (service, base) => {
-        const scope = "user:" + user;
+        await service.updateProvider(user, base.providerId, { scope: "system" }, true);
+        const shared = await service.listModels(user, base.providerId, true);
+        const image = shared.find((model) => model.modelId === base.modelId)!;
+        await service.updateModel(user, image.id, { visibleToUsers: true }, true);
+        const scope = "provider:" + base.providerId;
         const { limits, revision } = await service.tasks.limits(scope);
         await service.tasks.setLimits(scope, { ...limits, maxImages: 1 }, revision);
-        const path = "/api/ai/logo-candidates";
         const request = { ...base, count: 2, requestKey: "capped" };
-        const approval = await withCostRequest({ path }, () => service.generateLogo(user, request))
-            .catch((error: unknown) => {
-                if (!(error instanceof CostConfirmationRequired)) throw error;
-                return error.data;
-            });
-        if (!("token" in approval)) throw new Error("未要求逐次确认");
-        expect(approval).toMatchObject({ eachTime: true, maximumCalls: 2, images: 2 });
-        await expect(withCostRequest({ path, token: approval.token }, () =>
-            service.generateLogo(user, { ...request, count: 1 }))).rejects.toMatchObject({ statusCode: 409 });
-        expect(calls).toBe(0);
         await expect(generate(service, request)).rejects.toThrow();
         expect(calls).toBe(1);
         expect(await service.tasks.usage(user)).toMatchObject({ calls: 1, images: 1 });

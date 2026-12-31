@@ -5,7 +5,7 @@ import {
     outputTokenLimit,
     parseModelMetadata,
 } from "@shared/ai/model-capabilities.ts";
-import { estimateTokens } from "./chat-plan.ts";
+import { estimateTokens, sharedTokenReservation } from "./chat-plan.ts";
 import type { DatabaseSync } from "node:sqlite";
 import * as v from "valibot";
 import type {
@@ -258,6 +258,10 @@ export function comparisonExecutor(
                         );
                     const attempt = await ctx.reserve({
                         ...recipient(target),
+                        billingScope: provider.scope === "user" ? "personal" : "shared",
+                        ...(provider.scope === "system"
+                            ? { reservedTokens: sharedTokenReservation(provider, model.modelId, messages, reservedTokens) }
+                            : {}),
                         durationMs: Math.floor(
                             ctx.budget.maxDurationMs / recipients.length,
                         ),

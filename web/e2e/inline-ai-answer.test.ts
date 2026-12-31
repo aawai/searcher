@@ -105,8 +105,8 @@ async function askWithAltEnter(page: Page, text = QUESTION) {
         .waitFor();
     await search.press("Alt+Enter");
     await card(page).waitFor({ state: "visible" });
-    // This fixture sends each question to the configured external search service.
-    await page.locator('[data-ask-action="approve-cost"]').click();
+    // V2.1 zero-friction: web search sends directly with no blocking cost confirmation modal.
+    assertEquals(await page.locator('[data-ask-action="approve-cost"]').count(), 0);
     await waitSearchFocus(page, true);
     await suggestions(page).waitFor({ state: "hidden" });
 }

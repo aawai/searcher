@@ -97,7 +97,6 @@ export function createCapabilityExecutor(
             const request: OpenAIChatCompletionRequest = {
                 model: model.modelId,
                 messages: [{ role: "user", content: "Reply with OK." }],
-                ...outputTokenLimit(model.modelId, 160, dto.isReasoningStrict),
             };
             if (purpose === "vision" && sample)
                 request.messages[0].content = [
@@ -148,12 +147,18 @@ export function createCapabilityExecutor(
                             model.metadataJson,
                             model.modelId,
                         ),
-                        resolveReasoningTransport(model.metadataJson),
+                        resolveReasoningTransport(
+                            model.metadataJson,
+                            provider.protocol,
+                        ),
                     ),
                 );
                 request.messages[0].content =
                     "Compute 137 times 11. Return only the number.";
             }
+            const thinkingBudget = request.thinking?.budget_tokens ?? request.thinkingConfig?.thinkingBudget ?? 0;
+            const outputLimit = 160 + Math.max(0, thinkingBudget);
+            Object.assign(request, outputTokenLimit(model.modelId, outputLimit, dto.isReasoningStrict));
             let status = 0;
             let terminal = false;
             let inconclusive = false;

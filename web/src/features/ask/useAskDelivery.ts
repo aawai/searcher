@@ -12,7 +12,6 @@ import type {
 } from "@shared/ai/types.ts";
 import type { ContextPreview, ContextSelection } from "@shared/ai/context.ts";
 import type { SpaceSummary } from "@shared/ai/spaces.ts";
-import { createDeferred } from "../../lib/deferred.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import { api, json } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
@@ -50,10 +49,6 @@ interface Options {
     restricted: (selection?: ContextSelection) => string | null;
     draftIdentity: string;
 }
-interface Review {
-    preview: ContextPreview;
-    resolve: (confirmed: boolean) => void;
-}
 export function useAskDelivery(opts: Options) {
     const can = useCommittedRef(useAiAccess());
     const {
@@ -68,11 +63,9 @@ export function useAskDelivery(opts: Options) {
         onError,
     } = opts;
     const [background, setBackground] = useState(false);
-    const [review, setReview] = useState<Review>();
     const [busy, setBusy] = useState(false);
     const session = useCommittedRef(opts);
     const sending = useRef(false);
-    const pendingReview = useRef<Review | undefined>(undefined);
     const preview = useRef<{ id: string; message: string } | null>(null);
     const requestId = useRef(0);
     const inQueue = tasks.active !== null;
@@ -114,32 +107,21 @@ export function useAskDelivery(opts: Options) {
             expectedSpaceRevision: space?.revision,
         },
     });
-    function decide(approved: boolean) {
-        const pending = pendingReview.current;
-        pendingReview.current = undefined;
-        setReview(undefined);
-        pending?.resolve(approved);
-    }
     useLayoutEffect(
         () => () => {
             requestId.current++;
-            pendingReview.current?.resolve(false);
-            pendingReview.current = undefined;
         },
         [],
     );
     useLayoutEffect(() => {
         preview.current = null;
-        decide(false);
     }, [opts.draftIdentity, opts.isCurrent]);
     useEffect(() => {
         setBackground(false);
         preview.current = null;
-        decide(false);
     }, [conversation?.id, view.side?.id, spaceId]);
     useEffect(() => {
         preview.current = null;
-        decide(false);
     }, [model?.id, model?.configurationId, model?.providerId, model?.modelId]);
     async function send(
         text: string,
@@ -233,6 +215,8 @@ export function useAskDelivery(opts: Options) {
         const reviewRequired =
             questionChanged ||
             request.context?.reading === "analyze" ||
+            Boolean(request.context?.sources?.length) ||
+            Boolean(request.context?.references?.some((r) => r.type === "document")) ||
             !!original?.context?.references.length;
         const authorized = () => {
             const latest = session.current;
@@ -284,18 +268,7 @@ export function useAskDelivery(opts: Options) {
                     onError("发送范围已变化，请重新核对本次使用。");
                     return false;
                 }
-                const { promise, resolve } = createDeferred<boolean>();
-                const next = { preview: proposed, resolve };
-                pendingReview.current = next;
-                setReview(next);
-                const approved = await promise;
-                if (
-                    !approved ||
-                    intent !== requestId.current ||
-                    startEpoch !== opts.signalEpoch.current
-                )
-                    return false;
-                if (!authorized()) return false;
+                // P0-05: auto-attach verified previewId without a blocking cost confirmation modal.
                 request.previewId = proposed.previewId;
             } else if (inspected) request.previewId = inspected.id;
             const key = createRandomId();
@@ -374,12 +347,9 @@ export function useAskDelivery(opts: Options) {
             setBusy(false);
             setBackground(false);
             preview.current = null;
-            decide(false);
         },
         background,
         setBackground,
-        review: review?.preview,
-        decide,
         busy,
         canQueue,
         inQueue,

@@ -366,7 +366,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
             const tools = page.locator(
                 ".ask-composer__tools-left .ask-composer__icon-btn",
             );
-            assertEquals(await tools.count(), 3);
+            assertEquals(await tools.count(), 4);
             for (const tool of await tools.all()) {
                 await assertTouchSlot(tool, 36);
             }

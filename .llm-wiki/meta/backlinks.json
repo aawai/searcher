@@ -1655,6 +1655,8 @@
   "sources/obs-2026-12-29-vitest-文件去重-视觉分片与资源报告": [],
   "sources/obs-2026-12-29-柔光鹅卵石-4-0-防退化审核版方案": [],
   "sources/obs-2026-12-29-注册夹具需要同步初始-preferences-行": [],
+  "sources/obs-2026-12-30-ai-服务商接入与用量方案-v2-待评审": [],
+  "sources/obs-2026-12-30-cliproxyapihome-公开目录不是当前密钥的报价": [],
   "sources/obs-2026-12-30-悉地-siddhi-支持团队从辅助走向委托": [
     "sources/siddhi-delivery-contract-baseline"
   ],
@@ -1662,6 +1664,7 @@
     "sources/siddhi-delivery-contract-baseline"
   ],
   "sources/obs-2026-12-30-悉地计划已迁至独立仓库": [],
+  "sources/obs-2026-12-30-悉地默认随包托管原生-postgresql": [],
   "sources/searcher-session-token-hash-is-not-salted": [
     "concepts/session-security-and-isolation"
   ],

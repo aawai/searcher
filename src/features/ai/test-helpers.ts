@@ -235,14 +235,14 @@ export async function confirmTestCharge(send: (headers: Record<string, string>) 
     return send({ "X-AI-Confirmation": data.token });
 }
 
-export function createTestProvider(
+export async function createTestProvider(
     service: AiService,
     userId = TEST_USER.id,
-    overrides: Partial<CreateProviderInput> & { isAdmin?: boolean } = {},
+    overrides: Partial<CreateProviderInput> & { isAdmin?: boolean; visibleToUsers?: boolean } = {},
 ): Promise<AiProviderDto> {
-    const { isAdmin, ...input } = overrides;
+    const { isAdmin, visibleToUsers, ...input } = overrides;
     const scope = input.scope ?? "user";
-    return service.createProvider(
+    const provider = await service.createProvider(
         userId,
         {
             name: input.name ?? "Test Provider",
@@ -255,6 +255,15 @@ export function createTestProvider(
         },
         isAdmin ?? scope === "system",
     );
+    if (scope === "system" && visibleToUsers !== false) {
+        const models = await service.listModels(userId, provider.id, true);
+        for (const model of models) {
+            if (!model.visibleToUsers) {
+                await service.updateModel(userId, model.id, { visibleToUsers: true }, true);
+            }
+        }
+    }
+    return provider;
 }
 
 export function withAiService<T>(

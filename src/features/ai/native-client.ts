@@ -1,5 +1,6 @@
-import { tokenCount, type StreamEvent, type StreamUsage, type OpenAIChatCompletionRequest } from "./client.ts";
+import { tokenCount, type AnthropicContentBlock, type StreamEvent, type StreamUsage, type OpenAIChatCompletionRequest } from "./client.ts";
 import { acceptedResponseId } from "./accepted-response.ts";
+import { redactSensitiveData } from "./provider-adapter.ts";
 import { providerFetch } from "./provider-fetch.ts";
 import { nativeRequest, type NativeProtocol } from "./native-request.ts";
 import type { SourceCitation } from "./types.ts";
@@ -141,7 +142,8 @@ async function* gemini(events: AsyncIterable<Json>, usage: StreamUsage, search: 
 
 async function* anthropic(events: AsyncIterable<Json>, usage: StreamUsage): AsyncGenerator<StreamEvent> {
     const calls: Call[] = [];
-    const pending = new Map<number, { block: Json; args: string }>();
+    const blocks = new Map<number, AnthropicContentBlock>();
+    const pendingArgs = new Map<number, string>();
     let finishReason: string | undefined;
     const counters: Json = {};
     for await (const event of events) {
@@ -156,39 +158,70 @@ async function* anthropic(events: AsyncIterable<Json>, usage: StreamUsage): Asyn
             if (delta.stop_reason) finishReason = string(delta.stop_reason);
         } else if (event.type === "content_block_start") {
             const block = object(event.content_block);
-            if (block.type === "text" && block.text) yield { type: "token", token: string(block.text) };
-            if (block.type === "tool_use") {
-                const index = tokenCount(event.index);
-                if (index === undefined || pending.has(index)) throw new Error("工具调用序号错误");
-                pending.set(index, { block, args: "" });
+            const index = tokenCount(event.index);
+            if (index === undefined || blocks.has(index)) throw new Error("内容块序号错误");
+            if (block.type === "text") {
+                const text = block.text ? string(block.text) : "";
+                blocks.set(index, { type: "text", text });
+                if (text) yield { type: "token", token: text };
+            } else if (block.type === "thinking") {
+                blocks.set(index, {
+                    type: "thinking",
+                    thinking: typeof block.thinking === "string" ? block.thinking : "",
+                    signature: typeof block.signature === "string" ? block.signature : "",
+                });
+            } else if (block.type === "redacted_thinking") {
+                blocks.set(index, { type: "redacted_thinking", data: string(block.data) });
+            } else if (block.type === "tool_use") {
+                blocks.set(index, {
+                    type: "tool_use", id: string(block.id), name: string(block.name), input: object(block.input ?? {}),
+                });
+                pendingArgs.set(index, "");
             }
         } else if (event.type === "content_block_delta") {
             const delta = object(event.delta);
-            if (delta.type === "text_delta" && delta.text) yield { type: "token", token: string(delta.text) };
-            if (delta.type === "input_json_delta") {
-                const call = pending.get(tokenCount(event.index) ?? -1);
-                if (!call || typeof delta.partial_json !== "string") throw new Error("工具调用不完整");
-                call.args += delta.partial_json;
-                if (call.args.length > maxFrame) throw new Error("工具调用过长");
+            const index = tokenCount(event.index) ?? -1;
+            const block = blocks.get(index);
+            if (delta.type === "text_delta" && delta.text) {
+                const text = string(delta.text);
+                if (block?.type === "text") block.text += text;
+                else if (!block) blocks.set(index, { type: "text", text });
+                yield { type: "token", token: text };
+            } else if (delta.type === "thinking_delta" && block?.type === "thinking") {
+                if (typeof delta.thinking === "string") block.thinking += delta.thinking;
+            } else if (delta.type === "signature_delta" && block?.type === "thinking") {
+                if (typeof delta.signature === "string") block.signature += delta.signature;
+            } else if (delta.type === "input_json_delta") {
+                const args = pendingArgs.get(index);
+                if (args === undefined || typeof delta.partial_json !== "string") throw new Error("工具调用不完整");
+                if (args.length + delta.partial_json.length > maxFrame) throw new Error("工具调用过长");
+                pendingArgs.set(index, args + delta.partial_json);
             }
         } else if (event.type === "content_block_stop") {
             const index = tokenCount(event.index) ?? -1;
-            const call = pending.get(index);
-            if (call) {
-                string(call.block.id);
-                calls.push(toolCall(call.block, call.args || call.block.input));
-                pending.delete(index);
+            const block = blocks.get(index);
+            const args = pendingArgs.get(index);
+            if (block?.type === "tool_use" && args !== undefined) {
+                if (args) block.input = object(JSON.parse(args));
+                calls.push(toolCall(block, block.input));
+                pendingArgs.delete(index);
             }
         } else if (event.type === "message_stop") {
-            if (!finishReason || pending.size) break;
+            if (!finishReason || pendingArgs.size) break;
             const input = tokenCount(counters.input_tokens);
             usage.cacheReadTokens = tokenCount(counters.cache_read_input_tokens);
             usage.cacheWriteTokens = tokenCount(counters.cache_creation_input_tokens);
             // Messages reports uncached input separately; the ledger counts cache inside total input.
             if (input !== undefined) usage.inputTokens = tokenCount(input + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0));
             usage.outputTokens = tokenCount(counters.output_tokens);
-            if (finishReason === "tool_use" && calls.length) yield { type: "tool_calls", toolCalls: calls, ...usage };
-            else yield { type: "done", finishReason: ["end_turn", "stop_sequence"].includes(finishReason) ? "stop" : finishReason, ...usage };
+            if (finishReason === "tool_use" && calls.length) {
+                yield {
+                    type: "tool_calls",
+                    toolCalls: calls,
+                    anthropicContentBlocks: Array.from(blocks.values()),
+                    ...usage,
+                };
+            } else yield { type: "done", finishReason: ["end_turn", "stop_sequence"].includes(finishReason) ? "stop" : finishReason, ...usage };
             return;
         }
     }
@@ -240,10 +273,19 @@ export async function* streamNativeChat(
             return;
         }
         if (status !== 200 || !response.body || signal?.aborted) {
-            await response.body?.cancel();
+            const rawErr = (status === 400 || status === 422) && response.body
+                ? await response.text().catch(() => "")
+                : "";
+            if (!rawErr) await response.body?.cancel();
             signal?.throwIfAborted();
+            const upstreamError = rawErr ? redactSensitiveData(rawErr, apiKey).slice(0, 512) : undefined;
             const hint = status === 401 || status === 403 ? "请检查认证配置" : status === 429 ? "请稍后再试" : "请检查模型和服务地址";
-            yield { type: "error", httpStatus: status, error: `AI 服务商请求失败（HTTP ${status}），${hint}。` };
+            yield {
+                type: "error",
+                httpStatus: status,
+                ...(upstreamError ? { upstreamError } : {}),
+                error: `AI 服务商请求失败（HTTP ${status}），${hint}。`,
+            };
             return;
         }
         streaming = true;

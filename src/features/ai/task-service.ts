@@ -18,18 +18,27 @@ import type {
 } from "./task-executor.ts";
 import { outsideRequestSession, requestSessionValid } from "../auth/service.ts";
 import { guardTaskStage } from "./rollout.ts";
-import { checkCostConditions, CostConsents } from "./cost-consent.ts";
+import { checkConnectionConditions, connectionFingerprint } from "./cost-consent.ts";
 import { assertAiDispatchAllowed } from "../../db/ai-restore.ts";
 import { AiServiceError } from "./errors.ts";
 import {
     checkLedger,
+    SERVER_MAX_CONCURRENT,
     taskBudget,
     readLimits,
     updateLimits,
     usageReport,
     adminUsage,
+    adminQuotasOverview,
+    adminUserQuotaDetail,
+    readSharedPolicy,
+    resolveEffectiveSharedUserPolicy,
+    updateSharedPolicy,
+    updateSharedUserOverride,
     requireSharedScope,
+    resolveAttemptBillingScope,
 } from "./usage-ledger.ts";
+import type { SharedQuotaPolicy, SharedUserQuotaOverride } from "../../shared/ai/tasks.ts";
 import {
     abandon,
     assertVisible,
@@ -160,7 +169,6 @@ export class AiTaskService {
     readonly #workers = new Set<Promise<void>>();
     readonly #creating = new Set<string>();
     readonly #revocations = new Map<string, number>();
-    readonly #consents = new CostConsents();
     #maintenance?: NodeJS.Timeout;
     async revokeUser(userId: string, purged?: readonly Pick<TaskRow, "id" | "status">[]) {
         this.#revocations.set(userId, (this.#revocations.get(userId) ?? 0) + 1);
@@ -304,7 +312,10 @@ export class AiTaskService {
                 guardTaskStage(db, userId, request.kind, input.payload, target);
                 executor.guard?.(db, input, "submit");
                 if (request.kind !== "source-index") assertAiDispatchAllowed(db);
-                const confirmed = this.#consents.admit(db, userId, request, hash, target, budget, now, this.#store.publication);
+                if (request.kind !== "source-index") {
+                    target.connectionFingerprint = connectionFingerprint(db, target);
+                }
+                const confirmed = false;
                 db.prepare(
                     `insert into ai_tasks(id,user_id,key_hash,request_hash,kind,payload_json,target_json,provider_id,model_id,conversation_id,predecessor_id,budget_json,confirmed,status,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?)`,
                 ).run(
@@ -539,7 +550,7 @@ export class AiTaskService {
                 ).run(
                     status,
                     uncertain
-                        ? "服务中断，可能已收费，请核对"
+                        ? "服务中断，结果未知，请核对任务状态"
                         : dispatched
                           ? "服务中断，未重复派发"
                           : null,
@@ -638,8 +649,77 @@ export class AiTaskService {
             if (!requestSessionValid(db, actorId)) throw new AiServiceError("未登录或登录已失效", 401);
             if (!db.prepare("select 1 from users where id=? and role='admin'").get(actorId))
                 throw new AiServiceError("权限不足，仅管理员可访问", 403);
-            return adminUsage(db, scope);
+            return adminUsage(db, scope, this.#now());
         });
+    }
+    adminQuotas(actorId: string, query: { q?: string; page?: number; pageSize?: number } = {}) {
+        return this.#store.nativeTransaction((db) => {
+            if (!requestSessionValid(db, actorId)) throw new AiServiceError("未登录或登录已失效", 401);
+            if (!db.prepare("select 1 from users where id=? and role='admin'").get(actorId))
+                throw new AiServiceError("权限不足，仅管理员可访问", 403);
+            return adminQuotasOverview(db, query, this.#now());
+        });
+    }
+    adminUserQuota(actorId: string, userId: string) {
+        return this.#store.nativeTransaction((db) => {
+            if (!requestSessionValid(db, actorId)) throw new AiServiceError("未登录或登录已失效", 401);
+            if (!db.prepare("select 1 from users where id=? and role='admin'").get(actorId))
+                throw new AiServiceError("权限不足，仅管理员可访问", 403);
+            return adminUserQuotaDetail(db, userId, this.#now());
+        });
+    }
+    async setSharedPolicy(
+        scope: string,
+        policy: Partial<SharedQuotaPolicy>,
+        revision: number,
+        actorId: string,
+    ) {
+        const result = await this.#store.nativeTransaction((db) => {
+            if (!requestSessionValid(db, actorId))
+                throw new AiServiceError("未登录或登录已失效", 401);
+            if (!db.prepare("select 1 from users where id=? and role='admin'").get(actorId))
+                throw new AiServiceError("权限不足，仅管理员可访问", 403);
+            requireSharedScope(db, scope);
+            if (scope.startsWith("shared:user:")) {
+                throw new AiServiceError("请使用单用户共享额度覆盖接口", 400);
+            }
+            const now = this.#now();
+            const updated = updateSharedPolicy(db, scope, policy, revision, now);
+            const targetType = scope === "system" || scope === "shared:default_user" ? "system" : "ai_provider";
+            const targetId = scope.startsWith("provider:") ? scope.slice(9) : scope;
+            db.prepare(
+                "insert into audit_logs(id,actor_user_id,action,target_type,target_id,metadata_json,created_at) values(?,?,'ai.quota.update',?,?,?,?)",
+            ).run(crypto.randomUUID(), actorId, targetType, targetId, JSON.stringify({ scope }), now);
+            return updated;
+        });
+        this.#kick();
+        return result;
+    }
+    async setSharedUserOverride(
+        actorId: string,
+        userId: string,
+        override: Partial<SharedUserQuotaOverride>,
+        revision: number,
+    ) {
+        const result = await this.#store.nativeTransaction((db) => {
+            if (!requestSessionValid(db, actorId))
+                throw new AiServiceError("未登录或登录已失效", 401);
+            if (!db.prepare("select 1 from users where id=? and role='admin'").get(actorId))
+                throw new AiServiceError("权限不足，仅管理员可访问", 403);
+            if (!db.prepare("select 1 from users where id=?").get(userId))
+                throw new AiServiceError("用户不存在", 404);
+            const now = this.#now();
+            updateSharedUserOverride(db, userId, override, revision, now);
+            db.prepare(
+                "insert into audit_logs(id,actor_user_id,action,target_type,target_id,metadata_json,created_at) values(?,?,'ai.quota.update','user',?,?,?)",
+            ).run(crypto.randomUUID(), actorId, userId, JSON.stringify({ scope: `shared:user:${userId}` }), now);
+            return adminUserQuotaDetail(db, userId, now);
+        });
+        this.#kick();
+        return result;
+    }
+    sharedPolicy(scope: string) {
+        return this.#store.nativeTransaction((db) => readSharedPolicy(db, scope));
     }
     async setLimits(scope: string, limits: UsageLimits, revision: number, actorId?: string) {
         const settings = await this.#store.nativeTransaction((db) => {
@@ -654,6 +734,13 @@ export class AiTaskService {
                 if (scope !== `user:${actorId}`) requireSharedScope(db, scope);
             }
             updateLimits(db, scope, limits, revision);
+            if (actorId !== undefined && scope !== `user:${actorId}`) {
+                const targetType = scope === "system" ? "system" : scope.startsWith("provider:") ? "ai_provider" : "user";
+                const targetId = scope.startsWith("provider:") ? scope.slice(9) : scope;
+                db.prepare(
+                    "insert into audit_logs(id,actor_user_id,action,target_type,target_id,metadata_json,created_at) values(?,?,'ai.quota.update',?,?,?,?)",
+                ).run(crypto.randomUUID(), actorId, targetType, targetId, JSON.stringify({ scope }), this.#now());
+            }
             return readLimits(db, scope);
         });
         this.#kick();
@@ -717,23 +804,30 @@ export class AiTaskService {
                             .get(row.conversation_id)
                     )
                         return;
-                    for (const [scope, field, val] of [
-                        ["system", "1", 1],
-                        [`user:${userId}`, "user_id", userId],
-                        [
-                            `provider:${row.provider_id}`,
-                            "provider_id",
-                            row.provider_id,
-                        ],
-                    ] as const) {
-                        const limit = readLimits(db, scope).limits
-                            .maxConcurrent;
+                    const nowKick = this.#now();
+                    const isLocalOrPersonal =
+                        row.provider_id === "local" ||
+                        resolveAttemptBillingScope(db, row.provider_id) === "personal";
+                    const concurrencyScopes: [string, string | number, number, boolean][] = [
+                        ["1", 1, SERVER_MAX_CONCURRENT, false],
+                        ["user_id", userId, Math.max(1, readLimits(db, `user:${userId}`).limits.maxConcurrent), false],
+                    ];
+                    if (!isLocalOrPersonal) {
+                        concurrencyScopes.push(
+                            ["1", 1, readSharedPolicy(db, "system").policy.maxConcurrent, true],
+                            ["user_id", userId, resolveEffectiveSharedUserPolicy(db, userId, nowKick).policy.maxConcurrent, true],
+                            ["provider_id", row.provider_id, readSharedPolicy(db, `provider:${row.provider_id}`).policy.maxConcurrent, true],
+                        );
+                    }
+                    const sharedOnlySql =
+                        " and provider_id!='local' and not exists (select 1 from ai_providers p where p.id=ai_tasks.provider_id and p.scope='user')";
+                    for (const [field, val, limit, sharedOnly] of concurrencyScopes) {
                         if (
                             limit > 0 &&
                             Number(
                                 db
                                     .prepare(
-                                        `select count(*) n from ai_tasks where status in ('running','cancel_requested') and ${field}=?`,
+                                        `select count(*) n from ai_tasks where status in ('running','cancel_requested') and ${field}=?${sharedOnly ? sharedOnlySql : ""}`,
                                     )
                                     .get(val)?.n,
                             ) >= limit
@@ -818,7 +912,7 @@ export class AiTaskService {
                 const now = this.#now();
                 if (phase === "claim" || phase === "dispatch") {
                     if (now >= deadline) throw new AiServiceError("任务已停止或时长耗尽", 409);
-                    checkCostConditions(db, target, row.kind, now);
+                    checkConnectionConditions(db, target, row.kind);
                 }
                 const value = fn(db, current, now);
                 // Checkpoints advance the sequence in the progress write itself.
@@ -868,8 +962,21 @@ export class AiTaskService {
                     await executor.authorize(input, phase, quote),
                 );
             await authorize("claim");
-            await mutate((db) => {
-                checkLedger(db, userId, target.providerId, id, budget);
+            await mutate((db, _row, now) => {
+                const scope =
+                    row.kind === "source-index" || target.providerId === "local"
+                        ? "personal"
+                        : resolveAttemptBillingScope(db, target.providerId);
+                checkLedger(
+                    db,
+                    userId,
+                    target.providerId,
+                    id,
+                    budget,
+                    false,
+                    scope,
+                    now,
+                );
             }, "claim");
             const ctx: TaskContext = {
                 ...input,
@@ -1043,7 +1150,7 @@ export class AiTaskService {
                         ? null
                         : (completion?.resultId ?? null),
                     unresolved
-                        ? "可能已收费，请核对"
+                        ? "结果未知，请核对任务状态"
                         : over
                           ? "实际用量超限，已停止新增调用"
                           : cancelled
@@ -1090,7 +1197,7 @@ export class AiTaskService {
                 ).run(
                     status,
                     unknown
-                        ? "结果未知，可能已收费，请勿重复提交"
+                        ? "结果未知，请勿重复提交"
                         : cancelled
                           ? null
                           : errorReason(error),

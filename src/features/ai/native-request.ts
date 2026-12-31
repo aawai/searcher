@@ -1,5 +1,6 @@
 import type { ProviderProtocol } from "@shared/ai/provider-protocol.ts";
 import { normalizeBaseUrl, type OpenAIChatCompletionRequest, type OpenAIChatMessage } from "./client.ts";
+import { AiServiceError } from "./errors.ts";
 import type { ToolDefinition } from "./tools.ts";
 
 export type NativeProtocol = Exclude<ProviderProtocol, "openai-compatible">;
@@ -47,6 +48,11 @@ function messagesFor(protocol: NativeProtocol, messages: OpenAIChatMessage[]) {
             parts.push(protocol === "gemini"
                 ? { functionResponse: { name, id: id.startsWith("local-") ? undefined : id, response: { result } } }
                 : { type: "tool_result", tool_use_id: id, content: result });
+        } else if (protocol === "anthropic" && role === "assistant" && message.anthropicContentBlocks?.length) {
+            for (const block of message.anthropicContentBlocks) {
+                if (block.type === "tool_use") names.set(block.id, block.name);
+                parts.push(block);
+            }
         } else {
             const blocks = typeof content === "string" ? [{ type: "text" as const, text: content }] : content;
             if (protocol === "ollama") {
@@ -112,9 +118,15 @@ export function nativeRequest(protocol: NativeProtocol, baseUrl: string, apiKey:
     const headers = new Headers({ "Content-Type": "application/json", Accept: "text/event-stream" });
     if (protocol === "gemini") {
         headers.set("x-goog-api-key", apiKey);
+        const thinkingConfig = request.thinkingConfig;
         const body = {
             ...messages,
-            generationConfig: { temperature, topP: top_p, maxOutputTokens: limit },
+            generationConfig: {
+                temperature,
+                topP: top_p,
+                maxOutputTokens: limit,
+                ...(thinkingConfig !== undefined ? { thinkingConfig } : {}),
+            },
             tools: search ? [{ google_search: {} }] : tools && [{
                 functionDeclarations: tools.map(({ function: fn }) => ({
                     name: fn.name, description: fn.description, parametersJsonSchema: fn.parameters,
@@ -127,9 +139,26 @@ export function nativeRequest(protocol: NativeProtocol, baseUrl: string, apiKey:
     if (protocol === "anthropic") {
         headers.set("x-api-key", apiKey);
         headers.set("anthropic-version", "2023-06-01");
+        const thinking = request.thinking;
+        const thinkingEnabled =
+            thinking && typeof thinking === "object" && thinking.type === "enabled";
+        const budgetTokens = thinkingEnabled && typeof thinking.budget_tokens === "number"
+            ? thinking.budget_tokens
+            : 0;
+        if (thinkingEnabled && limit !== undefined && limit <= budgetTokens) {
+            throw new AiServiceError("输出 Token 上限必须大于当前推理思考预算", 400);
+        }
+        const maxTokens = thinkingEnabled
+            ? (limit ?? Math.max(4096, budgetTokens + 2048))
+            : (limit ?? 4096);
         const body = {
-            ...messages, model, stream: true, max_tokens: limit ?? 4096,
-            temperature, top_p: temperature === undefined ? top_p : undefined,
+            ...messages,
+            model,
+            stream: true,
+            max_tokens: maxTokens,
+            ...(thinkingEnabled
+                ? { thinking }
+                : { temperature, top_p: temperature === undefined ? top_p : undefined }),
             tools: tools?.map(({ function: fn }) => ({
                 name: fn.name, description: fn.description, input_schema: fn.parameters,
             })),

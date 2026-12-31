@@ -63,11 +63,9 @@ it("never promotes an inferred name, hidden model, or another account’s privat
             b.supportsImageGeneration,
             c.supportsImageGeneration,
             c.supportsImageEditing,
-        ]).toEqual([false, false, false, true, false]);
+        ]).toEqual([true, true, false, true, false]);
         expect((await providers.resolveTargetModel(user)).model.id).toBe(a.id);
-        await expect(
-            providers.resolvePurposeModel(user, "imageGeneration"),
-        ).rejects.toThrow("选择模型");
+        expect((await providers.resolvePurposeModel(user, "imageGeneration")).model.id).toBe(c.id);
         await expect(
             providers.resolvePurposeModel(user, "imageEditing", {
                 modelPk: c.id,
@@ -480,6 +478,8 @@ it("rejects unauthorized system probes and discards a result once the endpoint c
             },
             true,
         );
+        const [created] = await providers.listModels(ADMIN_USER.id, id, true);
+        await providers.updateModel(ADMIN_USER.id, created.id, { visibleToUsers: true }, true);
         const [shared] = await providers.listModels(user, id);
         const request = {
             kind: "capability.probe",
@@ -581,18 +581,17 @@ it("validates per-purpose API consent, ownership and idempotent results through 
             configurationId: model.configurationId,
             requestKey: "paid-call",
         };
-        expect((await submit(checks, request)).status).toBe(428);
-        expect(sent).toBe(0);
         account = SECOND_USER;
         expect((await submit(defaults, choice)).status).toBe(404);
         expect(
-            (await submit(checks, { ...request, confirmCall: true })).status,
+            (await submit(checks, request)).status,
         ).toBe(404);
+        expect(sent).toBe(0);
         account = TEST_USER;
         for (let i = 0; i < 2; i++)
             expect(
                 await expectOk(
-                    await submit(checks, request, true),
+                    await submit(checks, request),
                 ),
             ).toMatchObject({ status: "succeeded" });
         expect(sent).toBe(1);
@@ -725,6 +724,38 @@ it("明确的聊天声明优先于输出推断，Home 离线重识别也保留�
         }
     }));
 
+it("expires automatic native search verification across catalog withdrawal and restoration", () =>
+    withAiTestStore(async store => {
+        const entry = { id: "web", supports_text: true, supports_web_search: true };
+        const { providers, provider, tasks } = await setup(store, createOpenAIMockFetch({
+            models: [entry],
+            onRequest(url) {
+                if (!url.endsWith("/responses")) return null;
+                return sseResponse([
+                    'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"Example"}\n\n',
+                    'event: response.output_text.annotation.added\ndata: {"type":"response.output_text.annotation.added","annotation":{"type":"url_citation","title":"Example","url":"https://example.com"}}\n\n',
+                    'event: response.completed\ndata: {"type":"response.completed","response":{"output":[]}}\n\n',
+                ]);
+            },
+        }));
+        const [model] = await providers.listModels(user);
+        expect(model.nativeWebSearchMode).toBe("openai_responses");
+        const submitted = await tasks.submit(user, {
+            kind: "capability.probe", requestKey: "auto-web", confirmUnknownCost: true,
+            payload: { purpose: "nativeWebSearch", modelPk: model.id, configurationId: model.configurationId, confirmCall: true },
+        });
+        const result = await tasks.wait(user, submitted.taskId);
+        expect(result.status, result.reason ?? "").toBe("succeeded");
+        expect((await providers.listModels(user))[0].capabilityStates?.nativeWebSearch.status).toBe("passed");
+        entry.supports_web_search = false;
+        const [off] = await providers.refreshProviderModels(user, provider.id);
+        expect(off.configurationId).not.toBe(model.configurationId);
+        expect(off.capabilityStates?.nativeWebSearch).toMatchObject({ status: "expired", effective: false });
+        entry.supports_web_search = true;
+        const [restored] = await providers.refreshProviderModels(user, provider.id);
+        expect(restored.capabilityStates?.nativeWebSearch).toMatchObject({ status: "expired", effective: true });
+    }));
+
 it("Home 离线时用最终对话能力匹配主目录联网声明，恢复后不产生虚假变更", () =>
     withAiTestStore(async store => {
         let down = false, web = true;
@@ -838,20 +869,20 @@ it("重新识别的倍率价格按新旧目录各自计算，自动基价消失�
         let rate: string | undefined = "1";
         const providers = new AiProviderService({ store, encryptionKey: TEST_KEY, now: Date.now, fetchFn: async () =>
             Response.json({ data: [{ id: "model", pricing: rate ? { prompt: rate, completion: "1" } : undefined }] }) });
-        const provider = await providers.createProvider(user, { name: "Router", baseUrl: "https://openrouter.ai/api/v1", apiKey: "fixture" });
-        const [model] = await providers.listModels(user);
-        const owner = { id: user, role: "user" };
+        const provider = await providers.createProvider(ADMIN_USER.id, { name: "Router", baseUrl: "https://openrouter.ai/api/v1", apiKey: "fixture", scope: "system" }, true);
+        const [model] = await providers.listModels(ADMIN_USER.id, provider.id, true);
+        const owner = { id: ADMIN_USER.id, role: "admin" };
         await store.nativeTransaction(db => {
             const now = Date.now();
             const { revision } = managePrice(db, owner, model.id, now);
             managePrice(db, owner, model.id, now, { revision, manual: { kind: "multiplier", base: "automatic", multiplier: "3" } });
         });
         rate = "2";
-        const [review] = (await providers.previewExisting(user, provider.id)).models;
+        const [review] = (await providers.previewExisting(ADMIN_USER.id, provider.id, true)).models;
         expect(review.previous?.price).toMatch(/输入 1.*基价 × 3/);
         expect(review.price).toMatch(/输入 2.*基价 × 3/);
         rate = undefined;
-        expect((await providers.previewExisting(user, provider.id)).models[0].price).toContain("价格未提供");
+        expect((await providers.previewExisting(ADMIN_USER.id, provider.id, true)).models[0].price).toMatch(/重新确认.*价格未提供/);
     }));
 
 it("automatic chat skips non-streaming models without redirecting explicit targets", () =>
@@ -886,6 +917,7 @@ it("automatic chat skips a failed default without redirecting explicit requests"
         });
         expect((await tasks.wait(user, task.taskId)).status).toBe("failed");
         expect((await providers.resolveTargetModel(user)).model.modelId).toBe("good");
+        expect((await providers.listModels(user)).find((m) => m.id === bad.id)?.capabilityConfidence).toBe("tentative");
         await expect(providers.resolveProbe(user, "vision", bad.id, bad.configurationId!)).rejects.toMatchObject({ statusCode: 400 });
         expect((await providers.resolveProbe(user, "chat", bad.id, bad.configurationId!)).model.id).toBe(bad.id);
         await expect(providers.resolveTargetModel(user, provider.id, bad.modelId))
@@ -1038,6 +1070,7 @@ it("rate limiting and credential rejection do not replace a successful capabilit
             if (status !== 200) expect(result.reason).toContain("HTTP " + status);
             expect((await providers.listModels(user))[0].capabilityStates?.chat)
                 .toMatchObject({ status: "passed", effective: true });
+            expect((await providers.listModels(user))[0].capabilityConfidence).toBe("verified");
         }
     }));
 
@@ -1196,12 +1229,13 @@ it("仅补空缺：主目录、扩展和手动否定、非流式及明确缺少 
         const base = { name: "Proxy", baseUrl: "https://example.test/v1", apiKey: "test-key", discoveryMode: "cliproxyapi" as const };
         const preview = await providers.previewProvider(user, base);
         expect(preview.models.map(m => m.chatSuggestion)).toEqual([
-            undefined, { vision: true }, undefined, undefined, { nativeWebSearch: { mode: "openai_responses" } },
+            undefined, undefined, undefined, undefined, { nativeWebSearch: { mode: "openai_responses" } },
         ]);
+        expect(preview.models[1].vision).toBe(true);
         expect(preview.models[0].fields).toMatchObject({ nativeWebSearch: { value: false, source: "provider" }, tools: { value: false, source: "home" } });
-        const provider = await providers.createProvider(user, { ...base, previewId: preview.previewId, changes: [{ id: "gpt-6.2-sol", acceptChatSuggestions: true }] });
+        const provider = await providers.createProvider(user, { ...base, previewId: preview.previewId });
         const [, sol] = await providers.listModels(user, provider.id);
-        expect(sol).toMatchObject({ supportsVision: true, supportsTools: true, supportsReasoning: true, reasoningEfforts: [], nativeWebSearchMode: "disabled" });
+        expect(sol).toMatchObject({ supportsVision: true, supportsTools: true, supportsReasoning: true, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"], nativeWebSearchMode: "disabled" });
         expect(sol.chatSuggestion).toBeUndefined();
         const google = new AiProviderService({ store, encryptionKey: TEST_KEY, now: Date.now, fetchFn: async () => Response.json({ models: [
             { name: "models/gemini-3-pro", supportedGenerationMethods: ["generateContent"] },
@@ -1220,7 +1254,7 @@ it("官方图片预设和代理建议分别落库，普通未知模型不抢默�
         const original = await providers.listModels(user);
         expect(original[0].suggestedImageGeneration).toBe(true);
         expect(original.map((row) => [row.supportsText, row.isDefault, row.supportsImageGeneration])).toEqual([
-            [false, false, false], [false, false, false], [true, false, false], [true, false, false],
+            [false, false, false], [false, false, false], [true, false, false], [true, true, false],
         ]);
         time++;
         const unchanged = await providers.refreshProviderModels(user, provider.id);
@@ -1274,11 +1308,28 @@ it("keeps false and unknown separate, resets only the selected override and neve
         expect((await providers.resolvePurposeModel(user, "imageGeneration")).model.modelId).toBe(target.id);
     }));
 
-it("skips unknown automatic targets without preventing an explicit basic chat choice", () =>
+it("falls back to tentative unknown text models only when no verified candidate exists", () =>
     withAiTestStore(async store => {
         const { providers, provider } = await setup(store, createOpenAIMockFetch({ models: [{ id: "opaque" }] }));
-        await expect(providers.resolveTargetModel(user)).rejects.toMatchObject({ statusCode: 400 });
+        const fallback = await providers.resolveTargetModel(user);
+        expect(fallback.model.modelId).toBe("opaque");
+        expect(fallback.dto.supportsVision).toBe(false);
+        expect(fallback.dto.supportsTools).toBe(false);
         expect((await providers.resolveTargetModel(user, provider.id, "opaque")).model.modelId).toBe("opaque");
+
+        const mixedProviders = new AiProviderService({
+            store,
+            fetchFn: createOpenAIMockFetch({ models: [{ id: "opaque" }, { id: "gpt-4o" }] }),
+            now: Date.now,
+            encryptionKey: TEST_KEY,
+        });
+        const mixed = await mixedProviders.createProvider(user, {
+            name: "Mixed",
+            baseUrl: "https://mixed.example.com/v1",
+            apiKey: "fixture-mixed-key",
+        });
+        const preferred = await mixedProviders.resolveTargetModel(user, mixed.id);
+        expect(preferred.model.modelId).toBe("gpt-4o");
     }));
 
 it("persists native endpoints across refresh, binds preview auth and refuses implicit credential forwarding", () =>
@@ -1336,8 +1387,7 @@ it("never picks an image model from a provider alone; partial primary catalogs l
                 { id: "paint", supports_image_generation: true }, { id: partial ? "new" : "old" },
             ], partial }),
         }));
-        await expect(providers.resolvePurposeModel(user, "imageGeneration", { providerId: provider.id }))
-            .rejects.toMatchObject({ statusCode: 400 });
+        expect((await providers.resolvePurposeModel(user, "imageGeneration", { providerId: provider.id })).model.modelId).toBe("paint");
         partial = true;
         const preview = await providers.previewExisting(user, provider.id);
         expect(preview.models.filter(row => row.locked).map(row => row.id).sort()).toEqual(["old", "paint"]);

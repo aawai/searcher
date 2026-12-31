@@ -10,6 +10,7 @@ import {
 } from "./features/documents/assets.ts";
 import { AuthService } from "./features/auth/service.ts";
 import { AiService } from "./features/ai/service.ts";
+import { referencePrices } from "./features/ai/reference-prices.ts";
 import { deploymentRollout } from "./features/ai/rollout.ts";
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -117,6 +118,7 @@ if (import.meta.main) {
     let server: RunningHttpServer | undefined;
     let ai: AiService | undefined;
     let pasteTimer: NodeJS.Timeout | undefined;
+    let priceTimer: NodeJS.Timeout | undefined;
     let cleanup: Promise<void> | undefined;
     try {
         const documentAssets = DocumentAssetStore.forDatabase(
@@ -182,9 +184,13 @@ if (import.meta.main) {
             avatarAssets,
             aiBlobs,
         });
+        await referencePrices.load(dbPath);
         await ai.tasks.recover();
         server = await startHttpServer(app.fetch, { port });
         logger.info({ port }, "Searcher started");
+        void referencePrices.refresh(dbPath);
+        priceTimer = setInterval(() => void referencePrices.refresh(dbPath), 3_600_000);
+        priceTimer.unref();
         pasteTimer = setInterval(() => {
             cleanup ??= expirePasteAssets(store, documentAssets)
                 .catch(() => logger.warn("Document paste cleanup deferred"))
@@ -204,6 +210,7 @@ if (import.meta.main) {
         stopping ??= (async () => {
             try {
                 clearInterval(pasteTimer);
+                clearInterval(priceTimer);
                 await cleanup;
                 await server?.shutdown();
                 await ai?.stopTemporaryCleanup();

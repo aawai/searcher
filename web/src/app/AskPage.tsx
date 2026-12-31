@@ -67,7 +67,8 @@ import { useAskStream } from "../features/ask/useAskStream.ts";
 import { pickDefaultModelId } from "../features/ask/ask-ui-helpers.ts";
 import { TemporaryLeaseOwner } from "../features/ask/temporary-lease.ts";
 import { api, json } from "../lib/api.ts";
-import { usableModels } from "../features/omnibox/useAiModels.ts";
+import { usableModels, notifyAiModelsChanged } from "../features/omnibox/useAiModels.ts";
+import { ProviderDialog, type ProviderSavePayload } from "../features/ai-settings/ProviderDialog.tsx";
 import { useAskCapabilities } from "../features/ask/useAskCapabilities.ts";
 import { askConversationId, authPath, routes } from "./routes.ts";
 import { useAppOutletContext } from "./outlet-context.ts";
@@ -210,15 +211,21 @@ function AskWorkspaceContent({
         ? usableModels(capabilities.models)
         : sharedAiModels ?? [], [capabilities, sharedAiModels]);
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
+    const [quickConnectOpen, setQuickConnectOpen] = useState(false);
+    const [quickConnectWorking, setQuickConnectWorking] = useState(false);
     const [selectedModelId, setSelectedModelId] = useState<string | null>(
         initialSelectedModelId,
     );
     const [modelPinned, setModelPinned] = useState(false);
+    const [historyProviderId, setHistoryProviderId] = useState<string | null>(null);
     const explicitModel = useRef(false);
     const { history, loadHistory, updateHistory } = useConversationHistory(accountId);
     const [conversation, setConversation] =
         useState<ConversationFullData | null>(handedOver);
     const [baseLoaded, setBaseLoaded] = useState(false);
+    const [baseAttempt, setBaseAttempt] = useState(0);
+    const [baseError, setBaseError] = useState<string | null>(null);
+    const [baseLoading, setBaseLoading] = useState(false);
     const modelsLoaded = !!capabilities;
     const loaded = baseLoaded && modelsLoaded;
     const defaultsAppliedRef = useRef(false);
@@ -371,6 +378,7 @@ function AskWorkspaceContent({
         onDraftSwitch: () => {
             explicitModel.current = false;
             setModelPinned(false);
+            setHistoryProviderId(null);
             generationEpochRef.current++;
             resetStream();
             setNewConvSystemInstruction(null);
@@ -382,6 +390,7 @@ function AskWorkspaceContent({
         models,
         model: selectedModel,
         modelPinned,
+        lockedProviderId: historyProviderId,
         runtime,
         clearReasoning: () => setGenerationConfig(({ reasoningEffort: _reasoningEffort, ...rest }) => rest),
         onDefault: (id) => {
@@ -391,6 +400,13 @@ function AskWorkspaceContent({
                 if (models.length)
                     setModelNotice("默认模型不可用，请重新选择。");
             }
+        },
+        onSelectModel: (id, opts) => {
+            if (!opts?.automatic) {
+                explicitModel.current = true;
+                setHistoryProviderId(null);
+            }
+            handleSelectModel(id, opts);
         },
     });
     const { draft } = session.editor;
@@ -530,6 +546,7 @@ function AskWorkspaceContent({
             return;
         }
         let alive = true;
+        setBaseLoading(true);
         setToolsConfig(NO_TOOLS);
 
         Promise.all([
@@ -548,15 +565,19 @@ function AskWorkspaceContent({
                     webSearch: Boolean(defaults.tools?.webSearch),
                 });
                 setBaseLoaded(true);
+                setBaseError(null);
+                setBaseLoading(false);
             })
             .catch((e) => {
-                if (alive) setError(errorMessage(e));
+                if (!alive) return;
+                setBaseError(errorMessage(e));
+                setBaseLoading(false);
             });
 
         return () => {
             alive = false;
         };
-    }, [accountId, loadPreferences, loadHistory]);
+    }, [accountId, loadPreferences, loadHistory, baseAttempt]);
 
     // Revocation never implicitly authorizes a new recipient.
     useEffect(() => {
@@ -653,6 +674,7 @@ function AskWorkspaceContent({
         newModelId: string,
         options?: { automatic?: boolean },
     ) {
+        if (!options?.automatic) setHistoryProviderId(null);
         setSelectedModelId(newModelId);
         setModelPinned(!options?.automatic);
         setModelNotice(null);
@@ -735,6 +757,7 @@ function AskWorkspaceContent({
     function resetView() {
         session.reset();
         setTemporaryTarget(null);
+        setHistoryProviderId(null);
         setDraftKey((key) => key + 1);
     }
 
@@ -747,6 +770,7 @@ function AskWorkspaceContent({
             explicitModel.current || (routeId && routeId !== shownConversationId)) return;
         let current = true;
         setModelPinned(true);
+        setHistoryProviderId(null);
         setSelectedModelId(null);
         void latestChatReply(
             conversation.messages,
@@ -755,8 +779,12 @@ function AskWorkspaceContent({
         ).then((activeMessage) => {
             if (!current || explicitModel.current) return;
             const resolution = resolveConversationModelFallback({ models, activeMessage });
-            if (resolution.modelId) handleSelectModel(resolution.modelId);
-            else setModelPinned(!!activeMessage);
+            setHistoryProviderId(resolution.lockedProviderId);
+            if (resolution.modelId) {
+                handleSelectModel(resolution.modelId, { automatic: true });
+            } else {
+                setModelPinned(resolution.modelPinned);
+            }
             setModelNotice(resolution.fallbackNotice);
         }, (error) => {
             if (current && !explicitModel.current) setError(errorMessage(error));
@@ -993,6 +1021,28 @@ function AskWorkspaceContent({
         host.inWindow && (host.narrow || fullScreen) && windowToolbar,
     );
 
+    async function handleQuickConnectSave(payload: ProviderSavePayload): Promise<string | null> {
+        setQuickConnectWorking(true);
+        try {
+            const { editingId: _editingId, ...body } = payload;
+            const saved = await api<AiProviderDto>("/api/ai/providers", {
+                ...json("POST", { ...body, scope: "user" }),
+                expectedUserId: accountId ?? undefined,
+            });
+            setProviders((current) => [...current.filter((p) => p.id !== saved.id), saved]);
+            notifyAiModelsChanged();
+            runtime.retry();
+            setQuickConnectOpen(false);
+            setModelNotice(null);
+            if (!baseLoaded) setBaseAttempt((attempt) => attempt + 1);
+            return null;
+        } catch (err) {
+            return errorMessage(err);
+        } finally {
+            setQuickConnectWorking(false);
+        }
+    }
+
     return (
         <PageShell
             as={host.inWindow ? "section" : "main"}
@@ -1147,11 +1197,12 @@ function AskWorkspaceContent({
                             hideDrawerToggle={useLeadingToggle}
                             onOpenDrawer={() => setDrawerOpen(true)}
                             onExpandSidebar={() => setSidebarCollapsed(false)}
+                            onQuickConnect={() => setQuickConnectOpen(true)}
                             Link={Link}
                             windowToolbar={windowToolbar}
                             mergeIntoTitlebar={mergeIntoTitlebar}
                         >
-                            <div className={imageEntry ? "flex items-center justify-center gap-2" : "ask-composer-rail"}>
+                            <div className="flex items-center justify-center gap-2">
                                 <SessionImages session={session} entry={imageEntry} />
                             </div>
                         </AskNoModelsWorkspace>
@@ -1174,7 +1225,12 @@ function AskWorkspaceContent({
                                     <SessionImages session={session} entry={imageEntry} />
                                 </div>
                             ) : undefined}
-                            extras={<AskComposerTools session={session} />}
+                            extras={
+                                <AskComposerTools
+                                    session={session}
+                                    hasExternalImageStudio={Boolean(modelsLoaded && imageEntry)}
+                                />
+                            }
                             sendLabel={session.delivery.label}
                             sendDisabled={session.delivery.disabled}
                             onDraftChange={session.editor.onDraftChange}
@@ -1355,7 +1411,23 @@ function AskWorkspaceContent({
                 <Button variant="ghost" size="sm" onClick={runtime.retry}>重试</Button>
             </StatusBanner>
             <StatusBanner
-                open={Boolean(modelNotice) && !error && runtime.status !== "failed"}
+                open={Boolean(baseError) && runtime.status !== "failed"}
+                tone="error"
+                className="ask-page-banner flex items-center justify-between gap-2"
+            >
+                <span className="min-w-0 flex-1">无法加载对话设置：{baseError}</span>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    data-ask-action="retry-base"
+                    disabled={baseLoading}
+                    onClick={() => setBaseAttempt((attempt) => attempt + 1)}
+                >
+                    重试
+                </Button>
+            </StatusBanner>
+            <StatusBanner
+                open={Boolean(modelNotice) && !baseError && !error && runtime.status !== "failed"}
                 tone="info"
                 density="compact"
                 className="ask-page-banner flex items-center justify-between gap-2"
@@ -1373,13 +1445,23 @@ function AskWorkspaceContent({
                 </Button>
             </StatusBanner>
             <StatusBanner
-                open={Boolean(error) && runtime.status !== "failed"}
+                open={Boolean(error) && !baseError && runtime.status !== "failed"}
                 tone="error"
                 className="ask-page-banner"
             >
                 {error}
             </StatusBanner>
 
+            <ProviderDialog
+                open={quickConnectOpen}
+                quickConnect
+                editingProvider={null}
+                expectedUserId={accountId ?? undefined}
+                isAdmin={false}
+                working={quickConnectWorking}
+                onClose={() => setQuickConnectOpen(false)}
+                onSave={handleQuickConnectSave}
+            />
             <UndoToast
                 open={undoConversation !== null}
                 message={`已删除“${undoConversation?.title ?? ""}”`}

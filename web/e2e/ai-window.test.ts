@@ -51,9 +51,9 @@ async function windowText(page: Page, text: string) {
     );
 }
 
-async function askAndWait(page: Page, text: string, expected = LAST_WORDS, firstUse = false) {
+async function askAndWait(page: Page, text: string, expected = LAST_WORDS, _firstUse = false) {
     await ask(page, text);
-    if (firstUse) await page.locator('[data-ask-action="approve-cost"]').click();
+    assertEquals(await page.locator('[data-ask-action="approve-cost"]').count(), 0);
     await windowText(page, expected);
     await asked(page);
     return conversationId(page);
@@ -1013,7 +1013,7 @@ test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保护与
                 set(next: string) {
                     const prev = desc.get!.call(this);
                     win.__imeSetValueCalls!.push({ prev, next });
-                    return desc.set!.call(this, next);
+                    desc.set!.call(this, next);
                 },
             });
         });

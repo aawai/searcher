@@ -264,6 +264,7 @@ test("G3/G4: explicit Gemini reference saved before temporary cleanup remains re
             });
             expect(sent).toBe("");
             const [target] = await imageTargets(service, owner, null, false);
+            expect(target.scope).toBe("user");
             const task = await run({
                 ...payload,
                 historyEnabled: false,

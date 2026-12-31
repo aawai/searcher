@@ -19,7 +19,8 @@ export interface DiscoveredModelWithCapabilities {
     displayName: string;
     source?: CatalogSource;
     evidence?: Partial<Record<"chat" | "streaming" | "vision" | "tools" | "imageGeneration" | "imageEditing" |
-        "imageProtocol" | "reasoning" | "nativeWebSearch" | "contextWindow" | "maxOutputTokens", CatalogSource | "home">>;
+        "imageProtocol" | "reasoning" | "nativeWebSearch" | "contextWindow" | "maxOutputTokens" | "deprecated", CatalogSource | "home">>;
+    primaryReasoningSupportOnly?: boolean;
     primaryChat?: ChatSignals;
     homeChat?: ChatSignals;
     supportsNativeWebSearch?: boolean;
@@ -33,6 +34,8 @@ export interface DiscoveredModelWithCapabilities {
     supportsStreaming: boolean;
     supportsImageGeneration?: boolean;
     supportsImageEditing?: boolean;
+    contextWindow?: number;
+    maxOutputTokens?: number;
     reasoningCapability: ReasoningCapability;
     rawMetadata?: Record<string, unknown>;
 }

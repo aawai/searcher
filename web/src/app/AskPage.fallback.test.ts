@@ -27,6 +27,8 @@ test("resolveConversationModelFallback keeps saved model when still available", 
     });
     assertEquals(result, {
         modelId: "m-1",
+        modelPinned: false,
+        lockedProviderId: "p-1",
         fallbackNotice: null,
     });
 });
@@ -63,14 +65,14 @@ test("resolveConversationModelFallback returns null without notice when zero mod
             models: [],
             activeMessage: { providerId: "p-old", modelId: "offline-model" },
         }),
-        { modelId: null, fallbackNotice: null },
+        { modelId: null, modelPinned: true, lockedProviderId: null, fallbackNotice: null },
     );
     assertEquals(
         resolveConversationModelFallback({
             models: MODELS,
             activeMessage: { providerId: null, modelId: null },
         }),
-        { modelId: null, fallbackNotice: null },
+        { modelId: null, modelPinned: false, lockedProviderId: null, fallbackNotice: null },
     );
 });
 

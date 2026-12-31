@@ -40,10 +40,12 @@ export interface TaskSnapshot {
     budget: TaskBudget;
     attempts: TaskAttempt[];
 }
+export type BillingScope = "personal" | "shared" | "legacy_unknown";
 export interface TaskAttempt {
     attemptId: string;
     providerId: string;
     modelId: string;
+    billingScope?: BillingScope;
     status: "prepared" | "dispatching" | "settled" | "released" | "unknown";
     upperMicros: number | null;
     costMicros: number | null;
@@ -65,6 +67,61 @@ export interface TaskAttempt {
 export interface UsageLimits extends TaskBudget {
     maxConcurrent: number;
     maxStorageBytes: number;
+}
+export type SharedQuotaPeriod = "day" | "month" | "total";
+export type SharedAccessMode = "inherit" | "allowed" | "disabled";
+export type QuotaOverrideValue = "inherit" | number | null;
+export interface SharedQuotaWindowFloor {
+    since: number | null;
+    until: number | null;
+}
+export interface SharedQuotaPolicy {
+    period: SharedQuotaPeriod;
+    timeZone: string;
+    maxCalls: number | null;
+    maxImages: number | null;
+    maxTokens: number | null;
+    maxCostMicros: number | null;
+    maxDurationMs: number | null;
+    currency: string;
+    maxConcurrent: number;
+    maxStorageBytes?: number;
+    sharedAccess?: "allowed" | "disabled";
+    windowFloor?: SharedQuotaWindowFloor | null;
+}
+export interface SharedUserQuotaOverride {
+    sharedAccess: SharedAccessMode;
+    period?: SharedQuotaPeriod | "inherit";
+    /** `"inherit"` or an IANA timeZone identifier. */
+    timeZone?: string;
+    maxCalls: QuotaOverrideValue;
+    maxImages: QuotaOverrideValue;
+    maxTokens: QuotaOverrideValue;
+    maxCostMicros: QuotaOverrideValue;
+    /** `"inherit"` or a 3-letter ISO currency code. */
+    currency?: string;
+    maxConcurrent?: QuotaOverrideValue;
+    windowFloor?: SharedQuotaWindowFloor | null;
+}
+export interface SharedQuotaUsageSummary {
+    period: SharedQuotaPeriod;
+    timeZone: string;
+    since: number | null;
+    resetsAt: number | null;
+    calls: number;
+    images: number;
+    tokens: number;
+    reservedTokens: number;
+    settledMicros: number;
+    reservedMicros: number;
+    currency: string;
+    currencyTotals?: Array<{
+        currency: string;
+        settledMicros: number;
+        reservedMicros: number;
+    }>;
+    unknownCosts?: number;
+    legacyUnknown?: number;
 }
 export type UsagePeriod = "total" | "month" | "30d";
 export interface UsageTotal {
@@ -119,6 +176,7 @@ export interface UsageReport extends UsageMetrics {
     timeZone: string;
     since: number | null;
     groups: UsageGroup[];
+    personalUsage?: UsageMetrics & { groups: UsageGroup[] };
     affectedModels: UsageModel[];
     outstanding: number;
     holds: { currency: string; reservedMicros: number }[];
@@ -128,6 +186,13 @@ export interface UsageReport extends UsageMetrics {
     reclaimableBytes: number;
     overLimit: boolean;
     revision: number;
+    legacyPersonalCostLimitNotice?: boolean;
+    sharedSummary?: {
+        access: "allowed" | "disabled";
+        effectivePolicy: SharedQuotaPolicy;
+        usage: SharedQuotaUsageSummary;
+        availableModelsCount: number;
+    };
 }
 export function isTaskActive(status: TaskStatus) {
     return (

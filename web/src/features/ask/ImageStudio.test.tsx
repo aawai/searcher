@@ -24,6 +24,18 @@ test("image suggestion is review-only until explicit submission, and edits repla
                 {
                     edit: false,
                     preferred: true,
+                    scope: "system",
+                    modelPk: "shared-draw",
+                    providerName: "Art",
+                    origin: "https://draw.example",
+                    modelId: "draw-1",
+                    configurationId: "auth-shared",
+                    sizes: ["1024x1024"],
+                },
+                {
+                    edit: false,
+                    preferred: false,
+                    scope: "user",
                     modelPk: "draw",
                     providerName: "Art",
                     origin: "https://draw.example",
@@ -74,6 +86,16 @@ test("image suggestion is review-only until explicit submission, and edits repla
                         .some((item) => item.label === "审阅并确认"),
                 ).toBe(true);
                 await click("审阅并确认");
+                const model = ctx.document.querySelector<HTMLElement>('[data-ask-field="image-model"]')!;
+                const label = "Art · draw-1（https://draw.example）";
+                expect(model.textContent).toContain(`共享 · ${label}`);
+                expect(ctx.document.body.textContent).toContain(`目标：共享 · ${label}`);
+                await ctx.actFlush(() => model.click());
+                const personal = [...ctx.document.querySelectorAll<HTMLElement>('[role="option"]')]
+                    .find((option) => option.textContent?.includes(`个人 · ${label}`));
+                expect(personal).toBeDefined();
+                await ctx.actFlush(() => personal!.click());
+                expect(ctx.document.body.textContent).toContain(`目标：个人 · ${label}`);
                 expect(bodies).toEqual([]);
                 const prompt = ctx.document.querySelector("textarea")!;
                 expect(prompt.value).toBe("idea");
@@ -85,7 +107,7 @@ test("image suggestion is review-only until explicit submission, and edits repla
                     prompt.dispatchEvent(new Event("input", { bubbles: true }));
                 });
                 expect(bodies).toEqual([]);
-                await click("确认生成");
+                await click("生成 1 张");
                 expect(bodies).toHaveLength(1);
                 expect(JSON.parse(bodies[0])).toMatchObject({
                     kind: "image-generation",

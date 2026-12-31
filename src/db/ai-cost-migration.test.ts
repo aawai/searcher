@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { applyMigrations, seedRawUsers, withMigrationStore, withNative } from "./migration-test-helpers.ts";
+import { migrateDatabase } from "./migrate-runner.ts";
 
 test("旧库升级保留 Home、原始模型和个人历史，按已有凭据回填首个终态与图片产出", () =>
     withMigrationStore(69, async ({ store, rest }) => {
@@ -45,3 +46,140 @@ test("旧库升级保留 Home、原始模型和个人历史，按已有凭据回
             expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
         });
     }));
+
+test("0071 迁移将全部历史 ai_task_attempts 标为 legacy_unknown，不按当前服务商范围倒推", () =>
+    withMigrationStore(71, async ({ store, rest }) => {
+        await seedRawUsers(store, ["owner"]);
+        await withNative(store, (db) => db.exec(`
+            INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,discovery_mode,created_at,updated_at)
+            VALUES ('p_user','owner','user','Personal','https://p.example/v1','k1','auto',1,1),
+                   ('p_sys',NULL,'system','Shared','https://s.example/v1','k2','auto',1,1);
+            INSERT INTO ai_tasks(id,user_id,key_hash,kind,payload_json,target_json,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+            VALUES ('t1','owner','h1','chat','{}','{}','p_user','m1','{}',0,'succeeded',1,1),
+                   ('t2','owner','h2','chat','{}','{}','p_sys','m2','{}',0,'unknown',1,1),
+                   ('t3','owner','h3','chat','{}','{}','p_deleted','m3','{}',0,'settled',1,1);
+            INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,currency,images,prepared_at,dispatched_at)
+            VALUES ('a_user','t1','owner',0,'p_user','m1','settled','USD',0,1,2),
+                   ('a_sys','t2','owner',0,'p_sys','m2','unknown','USD',0,1,2),
+                   ('a_del','t3','owner',0,'p_deleted','m3','settled','USD',0,1,2);
+        `));
+        await applyMigrations(store, rest);
+        await withNative(store, (db) => {
+            expect(
+                db.prepare("SELECT id,billing_scope,reserved_tokens FROM ai_task_attempts ORDER BY id").all(),
+            ).toEqual([
+                { id: "a_del", billing_scope: "legacy_unknown", reserved_tokens: 0 },
+                { id: "a_sys", billing_scope: "legacy_unknown", reserved_tokens: 0 },
+                { id: "a_user", billing_scope: "legacy_unknown", reserved_tokens: 0 },
+            ]);
+            const indexes = db
+                .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='ai_task_attempts'")
+                .all()
+                .map((row) => String(row.name));
+            expect(indexes).toContain("ai_task_attempt_billing_user_dispatched");
+            expect(indexes).toContain("ai_task_attempt_billing_provider_dispatched");
+            expect(indexes).toContain("ai_task_attempt_billing_dispatched");
+            expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+        });
+    }));
+
+test("V15 升级演练：重复迁移幂等、遗留个人限额提示、legacy shared_usage_pending 保护与 AI_ROLLOUT 回退安全", () =>
+    withMigrationStore(71, async ({ store }) => {
+        await seedRawUsers(store, ["owner", "admin"]);
+        await withNative(store, (db) => db.exec(`
+            UPDATE users SET role='admin' WHERE id='admin';
+            INSERT INTO ai_usage_limits(scope,limits_json,revision)
+            VALUES ('user:owner','{"maxCalls":10,"maxImages":1,"maxDurationMs":1000,"maxCostMicros":500,"currency":"USD","maxConcurrent":2,"maxStorageBytes":1048576}',2);
+            INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,discovery_mode,shared_usage_pending,created_at,updated_at)
+            VALUES ('p_shared_pending',NULL,'system','LegacyShared','https://legacy.example/v1','k-legacy','auto',1,1,1),
+                   ('p_user','owner','user','Personal','https://personal.example/v1','k-user','auto',0,1,1);
+            INSERT INTO ai_models(id,provider_id,model_id,display_name,enabled,visible_to_users,updated_at)
+            VALUES ('m_shared','p_shared_pending','legacy-chat','Legacy Chat',1,1,1);
+            INSERT INTO ai_tasks(id,user_id,key_hash,kind,payload_json,target_json,provider_id,model_id,budget_json,confirmed,status,created_at,updated_at)
+            VALUES ('t_hist','owner','h-hist','chat','{}','{}','p_deleted','m-old','{}',0,'succeeded',1,1);
+            INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,currency,images,prepared_at,dispatched_at)
+            VALUES ('a_hist','t_hist','owner',0,'p_deleted','m-old','settled','USD',0,1,2);
+            INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,currency,upper_micros,cost_micros,images,prepared_at,dispatched_at,settled_at)
+            VALUES ('a_hist_hold','t_hist','owner',1,'p_shared_pending','legacy-chat','settled','USD',80,NULL,0,1,2,3);
+        `));
+        // T04: run the real Drizzle migration runner TWICE consecutively and verify idempotency.
+        await migrateDatabase(store);
+        const ledgerCountFirst = await withNative(store, (db) =>
+            Number(db.prepare("SELECT count(*) AS n FROM __drizzle_migrations").get()?.n ?? 0),
+        );
+        await migrateDatabase(store);
+        await withNative(store, (db) => {
+            expect(Number(db.prepare("SELECT count(*) AS n FROM __drizzle_migrations").get()?.n ?? 0)).toBe(ledgerCountFirst);
+            expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+            const cols = db.prepare("PRAGMA table_info(ai_task_attempts)").all() as Array<{ name: string }>;
+            expect(cols.some((c) => c.name === "billing_scope")).toBe(true);
+            expect(cols.some((c) => c.name === "reserved_tokens")).toBe(true);
+            const holdRow = db.prepare("SELECT billing_scope, upper_micros, cost_micros, legacy_hold_paid FROM ai_task_attempts WHERE id='a_hist_hold'").get();
+            expect(holdRow).toEqual({ billing_scope: "legacy_unknown", upper_micros: 80, cost_micros: null, legacy_hold_paid: 0 });
+            const indexes = db
+                .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='ai_task_attempts'")
+                .all()
+                .map((row) => String(row.name));
+            expect(indexes).toContain("ai_task_attempt_billing_user_dispatched");
+            expect(indexes).toContain("ai_task_attempt_billing_provider_dispatched");
+            expect(indexes).toContain("ai_task_attempt_billing_dispatched");
+        });
+
+        const { AiService } = await import("../features/ai/service.ts");
+        const { deploymentRollout, needsSharedApproval, rollout } = await import("../features/ai/rollout.ts");
+        const service = new AiService({
+            store,
+            encryptionKey: "test-encryption-key-v15-drill-00",
+            fetchFn: async () => new Response("Not Found", { status: 404 }),
+        });
+
+        try {
+            // Historical attempt stays legacy_unknown and is never backfilled
+            await withNative(store, (db) => {
+                expect(
+                    db.prepare("SELECT billing_scope FROM ai_task_attempts WHERE id='a_hist'").get()?.billing_scope,
+                ).toBe("legacy_unknown");
+                expect(
+                    db.prepare("SELECT shared_usage_pending FROM ai_providers WHERE id='p_shared_pending'").get()?.shared_usage_pending,
+                ).toBe(1);
+            });
+
+            // Legacy personal limit triggers dismissible notice
+            const report = await service.tasks.usage("owner") as { legacyPersonalCostLimitNotice?: boolean };
+            expect(report.legacyPersonalCostLimitNotice).toBe(true);
+
+            // Rollback switches fail closed while keeping reads open
+            const prevRollout = process.env.AI_ROLLOUT;
+            const prevUsers = process.env.AI_ROLLOUT_USERS;
+            const prevEnv = process.env.NODE_ENV;
+            try {
+                delete process.env.AI_ROLLOUT;
+                delete process.env.AI_ROLLOUT_USERS;
+                process.env.NODE_ENV = "production";
+                expect(deploymentRollout().chat).toBe("read");
+                expect(needsSharedApproval()).toBe(true);
+
+                process.env.AI_ROLLOUT = "*=read";
+                expect(deploymentRollout().chat).toBe("read");
+                expect(deploymentRollout().reason).toBe("deployment");
+
+                process.env.AI_ROLLOUT = "bogus-invalid";
+                expect(deploymentRollout().chat).toBe("read");
+                expect(deploymentRollout().reason).toBe("invalid");
+
+                process.env.AI_ROLLOUT = "*=send";
+                process.env.AI_ROLLOUT_USERS = "";
+                expect(rollout("owner").chat).toBe("read");
+                expect(rollout("admin").chat).toBe("read");
+            } finally {
+                if (prevRollout === undefined) delete process.env.AI_ROLLOUT;
+                else process.env.AI_ROLLOUT = prevRollout;
+                if (prevUsers === undefined) delete process.env.AI_ROLLOUT_USERS;
+                else process.env.AI_ROLLOUT_USERS = prevUsers;
+                if (prevEnv === undefined) delete process.env.NODE_ENV;
+                else process.env.NODE_ENV = prevEnv;
+            }
+        } finally {
+            await service.tasks.shutdown();
+        }
+    }, { withLedger: true }));

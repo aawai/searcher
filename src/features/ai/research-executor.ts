@@ -1,7 +1,7 @@
 import { requireFinalResponse } from "./accepted-response.ts";
 import { guardDispatchModel } from "./dispatch-model.ts";
 import type { DatabaseSync } from "node:sqlite";
-import { estimateTokens } from "./chat-plan.ts";
+import { estimateTokens, sharedTokenReservation } from "./chat-plan.ts";
 import {
     isStrictReasoningModel,
     modelCapacity,
@@ -21,6 +21,7 @@ import type { AiService } from "./service.ts";
 import type {
     TaskExecutor,
     TaskContext,
+    AttemptQuote,
     AttemptUsage,
 } from "./task-executor.ts";
 import type { ResolvedExternalWebSearchConfig } from "./web-search/types.ts";
@@ -272,7 +273,7 @@ export function researchExecutor(
                 let denialReason: string | undefined;
                 let stale = false;
                 async function call<T>(
-                    recipient: { providerId: string; modelId: string },
+                    recipient: AttemptQuote & { providerId: string; modelId: string },
                     send: (attempt: string) => Promise<T>,
                     usage: AttemptUsage = {},
                     requestSignal?: AbortSignal | null,
@@ -317,12 +318,15 @@ export function researchExecutor(
                     uncertain = false;
                     return result;
                 }
-                const externalFetch = (recipient: ReturnType<typeof pageTarget>) => (
+                const externalFetch = (
+                    recipient: ReturnType<typeof pageTarget>,
+                    purpose: "webpage-fetch" | "web-search",
+                ) => (
                     input: Parameters<typeof fetch>[0],
                     init?: RequestInit,
                     suspendTimer?: SuspendPageTimer,
                 ) =>
-                    call(recipient, async attempt => {
+                    call({ ...recipient, purpose, billingScope: "shared" }, async attempt => {
                         const response = await service.fetchFn(input, init);
                         await requireFinalResponse(response, ctx, attempt);
                         return response;
@@ -338,7 +342,7 @@ export function researchExecutor(
                             signal,
                             allowedOrigins: new Set([origin]),
                             maxChars: 1800,
-                            fetchFn: externalFetch(pageTarget(page)),
+                            fetchFn: externalFetch(pageTarget(page), "webpage-fetch"),
                         });
                         addWeb(s, {
                             url: value.url,
@@ -364,7 +368,7 @@ export function researchExecutor(
                             {
                                 signal,
                                 maxResults: 5,
-                                fetchFn: externalFetch(recipient),
+                                fetchFn: externalFetch(recipient, "web-search"),
                             },
                         );
                         for (const r of results)
@@ -444,7 +448,14 @@ export function researchExecutor(
                         }
                         const usage: AttemptUsage = {};
                         const raw = await call(
-                            { providerId: provider.id, modelId: model.modelId },
+                            {
+                                providerId: provider.id,
+                                modelId: model.modelId,
+                                billingScope: provider.scope === "user" ? "personal" : "shared",
+                                ...(provider.scope === "system"
+                                    ? { reservedTokens: sharedTokenReservation(provider, model.modelId, request.messages, reservedTokens) }
+                                    : {}),
+                            },
                             async (attempt) => {
                                 if (provider.protocol !== "openai-compatible") {
                                     let text = "";

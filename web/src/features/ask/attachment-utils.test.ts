@@ -48,6 +48,8 @@ test("attachment-utils: validates vision capability, size caps, code/text files,
 
     const validCases: Array<[File, number, boolean, "image" | "text" | "document"]> = [
         [img, 0, true, "image"],
+        [img, 0, false, "image"],
+        [emptyMimeImg, 0, false, "image"],
         [jpgLegacy, 0, true, "image"],
         [emptyMimeImg, 0, true, "image"],
         [md, 0, false, "text"],
@@ -69,8 +71,6 @@ test("attachment-utils: validates vision capability, size caps, code/text files,
     assertEquals(inferAttachmentMimeType(dockerfile, "text"), "text/plain");
 
     const invalidCases: Array<[File, number, boolean, string]> = [
-        [img, 0, false, "AI 设置中开启该模型的视觉能力"],
-        [emptyMimeImg, 0, false, "不支持图片"],
         [bigImg, 0, true, "5 MB"],
         [txt, 4, true, "最多只能添加 4 个附件"],
         [emptyFile, 0, true, "内容为空"],

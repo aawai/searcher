@@ -32,6 +32,7 @@ function deltaToolCallLine(
     id: string,
     query: string,
     name = "web_search",
+    index = 0,
 ): string {
     return `data: ${JSON.stringify({
         choices: [
@@ -39,7 +40,7 @@ function deltaToolCallLine(
                 delta: {
                     tool_calls: [
                         {
-                            index: 0,
+                            index,
                             id,
                             function: {
                                 name,
@@ -59,6 +60,7 @@ async function runToolChatScenario(options: {
     apiKey?: string;
     message: string;
     searchSnippet?: string;
+    failSearches?: number;
     onChatCompletion: (
         callCount: number,
         body: Record<string, unknown>,
@@ -66,6 +68,7 @@ async function runToolChatScenario(options: {
 }) {
     const chatRequests: Array<Record<string, unknown>> = [];
     let chatCallCount = 0;
+    let searchCount = 0;
 
     const fakeFetch: typeof fetch = (input, init) => {
         const url = String(input);
@@ -80,15 +83,18 @@ async function runToolChatScenario(options: {
             );
         }
         if (url.includes("google.serper.dev")) {
+            if (++searchCount <= (options.failSearches ?? 0))
+                return Promise.resolve(new Response("unavailable", { status: 503 }));
+            const parsedQuery = new URL(url).searchParams.get("q") ?? String(chatCallCount);
             return Promise.resolve(
                 new Response(
                     JSON.stringify({
                         organic: [
                             {
                                 title: "检索结果",
-                                link: "https://example.com/result",
+                                link: `https://example.com/result/${encodeURIComponent(parsedQuery)}`,
                                 snippet:
-                                    options.searchSnippet ?? "检索到的内容。",
+                                    `${options.searchSnippet ?? "检索到的内容。"} (${parsedQuery})`,
                             },
                         ],
                     }),
@@ -136,6 +142,12 @@ async function runToolChatScenario(options: {
             provider.id,
             true,
         );
+        await service.updateModel(
+            ADMIN_USER.id,
+            model.id,
+            { visibleToUsers: true },
+            true,
+        );
 
         const tokens: string[] = [];
         const errors: unknown[] = [];
@@ -175,6 +187,7 @@ async function runToolChatScenario(options: {
         return {
             chatRequests,
             chatCallCount,
+            searchCount,
             tokens,
             combined: tokens.join(""),
             errors,
@@ -255,6 +268,57 @@ test("tool-synthesis: buildFinalSynthesisMessages omits tool roles and bounds ev
     assertStringIncludes(String(last.content), "[已截断]");
 });
 
+for (const failSearches of [0, 3]) {
+    test(`P2-05: independent search survives ${failSearches ? "repeated errors" : "duplicate calls"} in a batch`, async () => {
+        const queries = failSearches ? ["a", "b", "c", "c", "independent"] : ["a", "a", "a", "independent"];
+        const result = await runToolChatScenario({
+            message: "分别检索并综合",
+            failSearches,
+            onChatCompletion(call) {
+                if (call === 1) return sseResponse([
+                    ...queries.map((query, i) => deltaToolCallLine(`call_${i}`, query, "web_search", i)),
+                    "data: [DONE]",
+                ]);
+                return sseResponse([deltaContentLine("综合结果"), "data: [DONE]"]);
+            },
+        });
+        assertEquals(result.searchCount, failSearches ? 4 : 2);
+        assertEquals(result.chatCallCount, 2);
+        const final = result.chatRequests[1];
+        assertEquals(final.tools, undefined);
+        const messages = final.messages as Array<Record<string, unknown>>;
+        assertEquals(messages.some(m => m.role === "tool" || Boolean(m.tool_calls)), false);
+        assertStringIncludes(String(messages.at(-1)?.content), "independent");
+        assertStringIncludes(String(messages.at(-1)?.content), "检索到的内容");
+        assertEquals(result.saved?.content, "综合结果");
+    });
+}
+
+test("P2-05: independent calls retain paired protocol messages before synthesis", async () => {
+    const result = await runToolChatScenario({
+        message: "分别查询",
+        onChatCompletion(call) {
+            if (call === 1) return sseResponse([
+                deltaToolCallLine("one", "a"),
+                deltaToolCallLine("two", "b", "web_search", 1),
+                "data: [DONE]",
+            ]);
+            if (call === 2) return sseResponse([
+                deltaToolCallLine("repeat", "a"),
+                deltaToolCallLine("three", "c-new", "web_search", 1),
+                "data: [DONE]",
+            ]);
+            return sseResponse([deltaContentLine("完成"), "data: [DONE]"]);
+        },
+    });
+    const messages = result.chatRequests[1].messages as Array<Record<string, unknown>>;
+    const calls = messages.at(-3)?.tool_calls as Array<{ id: string }>;
+    assertEquals(calls.map(c => c.id), ["one", "two"]);
+    assertEquals(messages.slice(-2).map(m => m.tool_call_id), ["one", "two"]);
+    assertEquals(result.searchCount, 3);
+    assertEquals(result.chatRequests[2].tools, undefined);
+    assertStringIncludes(JSON.stringify(result.chatRequests[2].messages), "c-new");
+});
 test("AiChatStreamOrchestrator: forced final round uses plain synthesis messages and recovers from leaked DSML", async () => {
     const result = await runToolChatScenario({
         providerName: "DeepSeekProxy",
@@ -300,7 +364,7 @@ test("AiChatStreamOrchestrator: forced final round uses plain synthesis messages
     );
 });
 
-test("AiChatStreamOrchestrator: tool-round opening text still runs forced synthesis after 5 tool rounds", async () => {
+test("AiChatStreamOrchestrator: tool-round opening text still runs forced synthesis after 8 tool rounds", async () => {
     const openingText = "我会系统调研现有市场产品，从几个维度并行搜索。";
     const conclusionText = "## 调研结论\n已有部分相似产品。";
 
@@ -308,7 +372,7 @@ test("AiChatStreamOrchestrator: tool-round opening text still runs forced synthe
         message: "市面上已有相似产品了吗",
         searchSnippet: "已存在多个相似的 AI 工作流平台。",
         onChatCompletion(callCount) {
-            if (callCount <= 5) {
+            if (callCount <= 8) {
                 const lines: string[] = [];
                 if (callCount === 1) {
                     lines.push(deltaContentLine(openingText));
@@ -326,7 +390,7 @@ test("AiChatStreamOrchestrator: tool-round opening text still runs forced synthe
         },
     });
 
-    assertEquals(result.chatRequests.length, 6);
+    assertEquals(result.chatRequests.length, 9);
 
     const round2Messages = result.chatRequests[1].messages as Array<
         Record<string, unknown>
@@ -336,7 +400,7 @@ test("AiChatStreamOrchestrator: tool-round opening text still runs forced synthe
     );
     assertEquals(round1Assistant?.content, openingText);
 
-    const finalReq = result.chatRequests[5];
+    const finalReq = result.chatRequests[8];
     assertEquals(finalReq.tools, undefined);
     const finalMessages = finalReq.messages as Array<Record<string, unknown>>;
     assertEquals(
@@ -437,7 +501,7 @@ test("AiChatStreamOrchestrator: emits error and marks failed without overwriting
         message: "有相似产品吗",
         searchSnippet: "产品信息。",
         onChatCompletion(callCount) {
-            if (callCount <= 5) {
+            if (callCount <= 8) {
                 const lines: string[] = [];
                 if (callCount === 1) {
                     lines.push(deltaContentLine(openingText));
@@ -452,7 +516,7 @@ test("AiChatStreamOrchestrator: emits error and marks failed without overwriting
         },
     });
 
-    assertEquals(withOpening.chatCallCount, 6);
+    assertEquals(withOpening.chatCallCount, 9);
     assertEquals(withOpening.doneEvent, null);
     assertEquals(withOpening.errors, [
         "工具调用次数过多，未能生成完整回答，请重试",
@@ -464,7 +528,7 @@ test("AiChatStreamOrchestrator: emits error and marks failed without overwriting
         message: "有相似产品吗",
         searchSnippet: "产品信息。",
         onChatCompletion(callCount) {
-            if (callCount <= 5) {
+            if (callCount <= 8) {
                 return sseResponse([
                     deltaToolCallLine(`call_${callCount}`, `q${callCount}`),
                     "data: [DONE]",
@@ -474,7 +538,7 @@ test("AiChatStreamOrchestrator: emits error and marks failed without overwriting
         },
     });
 
-    assertEquals(withoutOpening.chatCallCount, 6);
+    assertEquals(withoutOpening.chatCallCount, 9);
     assertEquals(withoutOpening.doneEvent, null);
     assertEquals(withoutOpening.errors, [
         "工具调用次数过多，未能生成完整回答，请重试",

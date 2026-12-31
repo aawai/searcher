@@ -22,6 +22,7 @@ import {
     ArrowUp,
     ChevronDown,
     FileText,
+    Globe,
     Loader2,
     Paperclip,
     SlidersHorizontal,
@@ -222,7 +223,7 @@ export const SearcherComposer = memo(function SearcherComposer({
     models,
     modelOptions,
     selectedModelId,
-    supportsVision: vision,
+    supportsVision: _vision,
     supportsTools: tools,
     supportsNativeSearch,
     reasoningModel,
@@ -245,13 +246,30 @@ export const SearcherComposer = memo(function SearcherComposer({
 }: SearcherComposerProps) {
     const can = useAiAccess();
     const activeModel = models.find((m) => m.id === selectedModelId);
-    const supportsVision = vision ?? activeModel?.supportsVision ?? false;
     const supportsTools = tools ?? activeModel?.supportsTools ?? false;
     const nativeWebSearchMode = activeModel?.nativeWebSearchMode ?? "disabled";
     const hasNativeWebSearch = supportsNativeSearch ?? nativeWebSearchMode !== "disabled";
     const hasExternalWebSearch = capabilities?.tools.webSearch === true;
     const webSearchAvailable =
         (supportsTools && hasExternalWebSearch) || hasNativeWebSearch;
+    // P2-12: allow toggling web search on a fixed non-search model when any other usable model supports it,
+    // so useAskSession can surface the capability-gap one-click switch prompt.
+    const anyModelSupportsWebSearch = models.some(
+        (m) =>
+            m.enabled &&
+            m.visibleToUsers &&
+            m.providerEnabled !== false &&
+            (m.nativeWebSearchMode !== "disabled" || (hasExternalWebSearch && m.supportsTools)),
+    );
+    const canToggleWebSearch =
+        webSearchAvailable || anyModelSupportsWebSearch || Boolean(toolsConfig.webSearch);
+    const webSearchNote = !canToggleWebSearch
+        ? "暂未配置联网搜索"
+        : webSearchAvailable
+          ? null
+          : anyModelSupportsWebSearch
+            ? "联网搜索需切换模型"
+            : "联网搜索不可用，请关闭";
     const showGeminiConflictHint =
         nativeWebSearchMode === "gemini_native" &&
         !hasExternalWebSearch &&
@@ -272,6 +290,19 @@ export const SearcherComposer = memo(function SearcherComposer({
     const containerRef = useRef<HTMLDivElement | null>(null);
     const [composerAnchorEl, setComposerAnchorEl] =
         useState<HTMLDivElement | null>(null);
+    const [narrowContainer, setNarrowContainer] = useState(false);
+    useEffect(() => {
+        const el = composerAnchorEl;
+        if (!el || typeof ResizeObserver === "undefined") return;
+        const update = () => {
+            const width = el.getBoundingClientRect().width;
+            setNarrowContainer(width > 0 && width <= 280);
+        };
+        update();
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [composerAnchorEl]);
     const setComposerContainerRef = useCallback(
         (node: HTMLDivElement | null) => {
             containerRef.current = node;
@@ -791,11 +822,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                             onClick={() =>
                                                 preloadDocumentParser()
                                             }
-                                            aria-label={
-                                                supportsVision
-                                                    ? "添加图片或文件"
-                                                    : "添加文件"
-                                            }
+                                            aria-label="添加图片或文件"
                                         />
                                     }
                                 >
@@ -808,18 +835,61 @@ export const SearcherComposer = memo(function SearcherComposer({
                                     />
                                 </TooltipTrigger>
                             </ComposerPrimitive.AddAttachment>
+                            <TooltipContent>添加图片或文件</TooltipContent>
+                        </Tooltip>
+
+                        {/* Primary one-click web search toggle (no blocking modal) */}
+                        <Tooltip>
+                            <TooltipTrigger
+                                render={
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        className="ask-composer__icon-btn"
+                                        data-ask-action="web-search-toggle"
+                                        data-tools-active={toolsConfig.webSearch ? "true" : undefined}
+                                        aria-pressed={Boolean(toolsConfig.webSearch)}
+                                        aria-disabled={(!canToggleWebSearch) || undefined}
+                                        aria-label={
+                                            !canToggleWebSearch
+                                                ? "联网搜索（暂未配置）"
+                                                : toolsConfig.webSearch
+                                                  ? "关闭联网搜索"
+                                                  : "开启联网搜索"
+                                        }
+                                        onClick={() => {
+                                            if (!canToggleWebSearch) return;
+                                            onChangeToolsConfig({
+                                                ...toolsConfig,
+                                                webSearch: !toolsConfig.webSearch,
+                                            });
+                                        }}
+                                    />
+                                }
+                            >
+                                <Globe
+                                    size="1em"
+                                    className="icon-md"
+                                    aria-hidden="true"
+                                />
+                            </TooltipTrigger>
                             <TooltipContent>
-                                {supportsVision ? "添加图片或文件" : "添加文件"}
+                                {webSearchNote ?? (toolsConfig.webSearch
+                                    ? "联网搜索已开启"
+                                    : "联网搜索")}
                             </TooltipContent>
                         </Tooltip>
 
-                        {/* Explicit @Note Mention Picker */}
-                        <NoteMentionPicker
-                            selectedNotes={mentionedNotes}
-                            onToggleNote={handleToggleMentionedNote}
+                        {/* Explicit @Note Mention Picker (folds into settings popover on ultra-narrow containers) */}
+                        <span className="ask-composer__mention-inline contents">
+                            <NoteMentionPicker
+                                selectedNotes={mentionedNotes}
+                                onToggleNote={handleToggleMentionedNote}
 
-                            popoverAnchor={composerAnchorEl}
-                        />
+                                popoverAnchor={composerAnchorEl}
+                            />
+                        </span>
 
                         {/* Low-frequency controls in one shared settings panel */}
                         <Popover>
@@ -888,8 +958,21 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 data-compact-composer={
                                     isCompact ? "true" : undefined
                                 }
+                                data-narrow-composer={
+                                    narrowContainer ? "true" : undefined
+                                }
                                 aria-label="问答设置"
                             >
+                                <section className="ask-composer__popover-mentions items-center justify-between gap-2">
+                                    <span className="text-[length:var(--font-body-size)] font-medium">
+                                        引用文档
+                                    </span>
+                                    <NoteMentionPicker
+                                        selectedNotes={mentionedNotes}
+                                        onToggleNote={handleToggleMentionedNote}
+                                        popoverAnchor={composerAnchorEl}
+                                    />
+                                </section>
                                 <section className="ask-composer__tools-panel">
                                     <h3 className="m-0 mb-1 text-[length:var(--font-body-size)] leading-[var(--font-body-line-height)] font-semibold">
                                         扩展检索
@@ -912,24 +995,15 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                 return null;
                                             const isWebSearch =
                                                 opt.key === "webSearch";
-                                            const unconfigured = isWebSearch
-                                                ? !webSearchAvailable
-                                                : opt.capability !==
-                                                      undefined &&
-                                                  capabilities?.tools[
-                                                      opt.capability
-                                                  ] === false;
+                                            const unconfigured =
+                                                opt.capability !== undefined &&
+                                                capabilities?.tools[opt.capability] === false;
                                             const optionDisabled = isWebSearch
-                                                ? !webSearchAvailable
-                                                : !supportsTools ||
-                                                  unconfigured;
+                                                ? !canToggleWebSearch
+                                                : (!supportsTools || unconfigured) && !toolsConfig[opt.key];
                                             const toolNote = isWebSearch
-                                                ? !webSearchAvailable
-                                                    ? "未配置"
-                                                    : null
-                                                : unconfigured
-                                                  ? "未配置"
-                                                  : null;
+                                                ? webSearchNote
+                                                : unconfigured ? "未配置" : null;
                                             return (
                                                 <div
                                                     key={opt.key}
@@ -961,9 +1035,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                                         data-ask-tool={opt.key}
                                                         aria-label={opt.label}
                                                         size="sm"
-                                                        disabled={
-                                                            optionDisabled && !toolsConfig[opt.key]
-                                                        }
+                                                        disabled={optionDisabled}
                                                         checked={
                                                             Boolean(
                                                                 toolsConfig[

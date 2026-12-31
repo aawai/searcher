@@ -416,6 +416,10 @@
     &[data-tools-active="true"] {
         color: var(--accent);
     }
+    &[aria-pressed="true"] {
+        background: var(--surface-soft);
+        color: var(--accent);
+    }
     &[aria-expanded="true"] {
         background: var(--surface-soft);
         color: var(--foreground);
@@ -541,6 +545,21 @@
     }
 }
 
+@container ask-composer (max-width: 280px) {
+    .ask-composer__mention-inline {
+        display: none;
+    }
+    .ask-composer__tools-left {
+        gap: 2px;
+    }
+    .ask-composer-surface .model-trigger {
+        max-width: min(140px, 42vw);
+    }
+}
+.ask-composer__popover-mentions {
+    display: none;
+}
+
 /* Settings popover */
 [data-slot="popover-content"].ask-composer__settings-panel {
     display: flex;
@@ -552,6 +571,9 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     &[data-compact-composer="true"] .ask-composer__section.ask-composer__popover-reasoning {
+        display: flex;
+    }
+    &[data-narrow-composer="true"] .ask-composer__popover-mentions {
         display: flex;
     }
 }

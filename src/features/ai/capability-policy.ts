@@ -7,7 +7,13 @@ import {
     type ModelPurpose,
 } from "@shared/ai/capability.ts";
 import type { AiModelDto } from "./types.ts";
-import { parseModelMetadata, populateModelDtoCapabilitiesFromMetadata, resolveReasoningTransportFromMetadata } from "./model-capabilities.ts";
+import {
+    defaultReasoningTransportForProtocol,
+    parseModelMetadata,
+    populateModelDtoCapabilitiesFromMetadata,
+    resolveNativeWebSearchModeFromMetadata,
+    resolveReasoningTransportFromMetadata,
+} from "./model-capabilities.ts";
 
 export type ModelRow = typeof aiModels.$inferSelect;
 export type ProviderRow = typeof aiProviders.$inferSelect;
@@ -42,12 +48,19 @@ export function configurationId(
 ) {
     const caps = parseModelMetadata(m.metadataJson);
     const protocol = caps.capabilities?.overrides;
+    const webMode = purpose === undefined || purpose === "nativeWebSearch"
+        ? resolveNativeWebSearchModeFromMetadata(caps, p.protocol)
+        : undefined;
     const reasoning = purpose === undefined || purpose === "reasoning"
-        ? populateModelDtoCapabilitiesFromMetadata(caps, m.modelId,
-            p.protocol === "openai-compatible" ? undefined : { type: "unsupported" })
+        ? populateModelDtoCapabilitiesFromMetadata(
+            caps,
+            m.modelId,
+            resolveReasoningTransportFromMetadata(caps, p.protocol) ??
+                defaultReasoningTransportForProtocol(p.protocol),
+        )
         : undefined;
     const reasoningBinding = reasoning && [reasoning.supportsReasoning, reasoning.reasoningEfforts,
-        reasoning.defaultReasoningEffort, reasoning.isReasoningStrict, resolveReasoningTransportFromMetadata(caps)];
+        reasoning.defaultReasoningEffort, reasoning.isReasoningStrict, resolveReasoningTransportFromMetadata(caps, p.protocol)];
     const imageProtocol = protocol?.imageProtocol ?? caps.capabilities?.discovered?.imageProtocol ??
         (p.protocol === "gemini" ? "gemini" : "openai");
     const binding =
@@ -58,7 +71,7 @@ export function configurationId(
               : purpose === "tools"
                 ? m.supportsTools
                 : purpose === "nativeWebSearch"
-                  ? protocol?.nativeWebSearch
+                  ? webMode
                   : purpose === "imageGeneration" || purpose === "imageEditing"
                     ? [imageProtocol, protocol?.[purpose] ?? caps.capabilities?.discovered?.[purpose] ?? false]
                     : purpose === "reasoning"
@@ -71,7 +84,7 @@ export function configurationId(
                             m.supportsVision,
                             m.supportsTools,
                             reasoningBinding,
-                            protocol?.nativeWebSearch?.mode ?? "disabled",
+                            webMode,
                             imageProtocol,
                             protocol?.imageGeneration ?? caps.capabilities?.discovered?.imageGeneration ?? false,
                             protocol?.imageEditing ?? caps.capabilities?.discovered?.imageEditing ?? false,

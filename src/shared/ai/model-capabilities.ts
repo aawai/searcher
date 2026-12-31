@@ -1,3 +1,4 @@
+import type { ProviderProtocol } from "./provider-protocol.ts";
 import type { ModelFields } from "./provider-preview.ts";
 import type { CatalogPrice } from "./pricing.ts";
 /**
@@ -72,6 +73,8 @@ export function isValidNativeWebSearchMode(
 
 export type ReasoningTransport =
     | { type: "openai_reasoning_effort" }
+    | { type: "anthropic_thinking" }
+    | { type: "gemini_thinking" }
     | { type: "boolean"; parameter: string }
     | {
           type: "custom";
@@ -79,6 +82,21 @@ export type ReasoningTransport =
           valueMap: Partial<Record<ReasoningEffort, string | number | boolean>>;
       }
     | { type: "unsupported" };
+
+export function defaultReasoningTransportForProtocol(
+    protocol: ProviderProtocol,
+): ReasoningTransport {
+    switch (protocol) {
+        case "openai-compatible":
+            return { type: "openai_reasoning_effort" };
+        case "anthropic":
+            return { type: "anthropic_thinking" };
+        case "gemini":
+            return { type: "gemini_thinking" };
+        case "ollama":
+            return { type: "unsupported" };
+    }
+}
 
 const capacityKeys = ["contextWindow", "context_length", "maxInputTokens", "contextLength"] as const;
 type CapacityFields = Partial<Record<(typeof capacityKeys)[number], number>>;
@@ -171,7 +189,7 @@ export function isValidReasoningEffort(val: unknown): val is ReasoningEffort {
     );
 }
 
-const O_SERIES_PATTERN = /^o[13](?:-(?:mini|preview))?(?:[-_.][a-z0-9]+)*$/i;
+const O_SERIES_PATTERN = /^o[13](?:-(?:mini|pro|preview))?(?:-\d{4}-\d{2}-\d{2})?$/i;
 
 const O_SERIES_PRESET: {
     status: ReasoningCapabilityStatus;
@@ -254,6 +272,12 @@ export function validateReasoningTransport(
     if (raw.type === "openai_reasoning_effort") {
         return { type: "openai_reasoning_effort" };
     }
+    if (raw.type === "anthropic_thinking") {
+        return { type: "anthropic_thinking" };
+    }
+    if (raw.type === "gemini_thinking") {
+        return { type: "gemini_thinking" };
+    }
     if (raw.type === "boolean" && typeof raw.parameter === "string") {
         return { type: "boolean", parameter: raw.parameter };
     }
@@ -304,7 +328,7 @@ export function validateModelMetadata(raw: unknown): ModelMetadata {
     }
     if (typeof raw.alias === "string") result.alias = raw.alias;
     if (typeof raw.originalName === "string") result.originalName = raw.originalName;
-    if (raw.deprecated === true) result.deprecated = true;
+    if (typeof raw.deprecated === "boolean") result.deprecated = raw.deprecated;
     if (isRecord(raw.catalogPrice)) result.catalogPrice = raw.catalogPrice as unknown as CatalogPrice;
     const withdrawn = raw.withdrawn;
     if (isRecord(withdrawn) && typeof withdrawn.enabled === "boolean" &&
@@ -602,8 +626,10 @@ export function resolveEffectiveCapability(
     }
 
     // 3. Searcher built-in model preset
-    if (metadata.fields) return { status: "unknown", levels: [], source: "unknown" };
-    const preset = BUILTIN_MODEL_PRESETS[modelId.toLowerCase()];
+    const key = modelId.toLowerCase();
+    const preset = Object.hasOwn(BUILTIN_MODEL_PRESETS, key)
+        ? BUILTIN_MODEL_PRESETS[key]
+        : undefined;
     if (preset) {
         return {
             status: preset.status,
@@ -695,6 +721,7 @@ export function applyManualOverride(
     if (override === null) {
         if (metadata.capabilities.overrides) {
             delete metadata.capabilities.overrides.reasoning;
+            delete metadata.capabilities.overrides.transport;
             if (Object.keys(metadata.capabilities.overrides).length === 0) {
                 delete metadata.capabilities.overrides;
             }
@@ -755,6 +782,20 @@ export function getTransportSupportedLevels(
             transportSupported = standard;
             break;
         }
+        case "anthropic_thinking":
+        case "gemini_thinking": {
+            transportSupported = [
+                "none",
+                "auto",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+            ];
+            break;
+        }
         case "boolean": {
             // Boolean transports map "none" -> false, and explicit intensities -> true.
             // "auto" has no boolean semantics and is strictly excluded.
@@ -796,19 +837,26 @@ export function getTransportSupportedLevels(
  */
 export function resolveReasoningTransport(
     metadataJson?: string | null,
+    protocol: ProviderProtocol = "openai-compatible",
 ): ReasoningTransport {
-    const metadata = parseModelMetadata(metadataJson);
+    return resolveReasoningTransportFromMetadata(parseModelMetadata(metadataJson), protocol);
+}
+
+export function resolveReasoningTransportFromMetadata(
+    metadata: ModelMetadata,
+    protocol: ProviderProtocol = "openai-compatible",
+): ReasoningTransport {
     const rawTransport =
         metadata.capabilities?.overrides?.transport ??
         metadata.capabilities?.discovered?.transport ??
         metadata.capabilities?.transport ??
         metadata.reasoningTransport ??
         metadata.transport;
-    return (
-        validateReasoningTransport(rawTransport) ?? {
-            type: "openai_reasoning_effort",
-        }
-    );
+    const transport = validateReasoningTransport(rawTransport);
+    if (transport?.type === "unsupported") return transport;
+    // Built-in mappings follow the current protocol, including after a provider edit.
+    if (protocol === "openai-compatible" && (transport?.type === "custom" || transport?.type === "boolean")) return transport;
+    return defaultReasoningTransportForProtocol(protocol);
 }
 
 /**

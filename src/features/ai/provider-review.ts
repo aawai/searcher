@@ -1,4 +1,4 @@
-import type { ManualPrice } from "@shared/ai/pricing.ts";
+import type { ModelPrice } from "@shared/ai/pricing.ts";
 import type { PurposeDefaults } from "@shared/ai/capability.ts";
 import type { ApplyProviderPreview, PreviewModel } from "@shared/ai/provider-preview.ts";
 import type { ModelRow, ProviderRow } from "./capability-policy.ts";
@@ -7,7 +7,8 @@ import { planModel, reviewModel, withdrawModel } from "./provider-model-plan.ts"
 import { AiServiceError } from "./errors.ts";
 
 export function compareCatalog(provider: ProviderRow, rows: ModelRow[], defaults: PurposeDefaults,
-    catalog: ProviderCatalog, now: number, rates: Map<string, ManualPrice>) {
+    catalog: ProviderCatalog, now: number, rates: Map<string, ModelPrice>) {
+
     const { baseUrl, protocol } = provider;
     const known = new Map(rows.map(row => [row.modelId, row]));
     const results: PreviewModel[] = [];

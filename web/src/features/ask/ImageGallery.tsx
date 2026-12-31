@@ -8,6 +8,13 @@ import type { AiSpace } from "@shared/ai/spaces.ts";
 import { api, json } from "../../lib/api.ts";
 import { Button } from "../../components/ui/button.tsx";
 import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "../../components/ui/select.tsx";
+import {
     AlertDialog,
     AlertDialogContent,
     AlertDialogTitle,
@@ -285,6 +292,7 @@ export function ImageGallery({
     pick?: (item: GalleryItem) => void;
 }) {
     const [spaces, setSpaces] = useState<AiSpace[]>([]);
+    const [spaceFilter, setSpaceFilter] = useState("");
     const [query, setQuery] = useState("");
     const [cursor, setCursor] = useState("");
     const [loadingMore, setLoadingMore] = useState(false);
@@ -395,17 +403,32 @@ export function ImageGallery({
                     <input name="conversation" maxLength={200} />
                 </label>
                 {!!spaces.length && (
-                    <label>
-                        空间
-                        <select name="spaceId">
-                            <option value="">全部空间</option>
-                            {spaces.map((s) => (
-                                <option key={s.id} value={s.id}>
-                                    {s.name}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
+                    <div className="flex flex-col gap-1">
+                        <span className="text-sm font-medium">空间</span>
+                        <input type="hidden" name="spaceId" value={spaceFilter} />
+                        <Select
+                            items={[
+                                { value: "__all__", label: "全部空间" },
+                                ...spaces.map((s) => ({ value: s.id, label: s.name })),
+                            ]}
+                            value={spaceFilter || "__all__"}
+                            onValueChange={(value) =>
+                                setSpaceFilter(value === "__all__" ? "" : (value ?? ""))
+                            }
+                        >
+                            <SelectTrigger aria-label="空间">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="__all__">全部空间</SelectItem>
+                                {spaces.map((s) => (
+                                    <SelectItem key={s.id} value={s.id}>
+                                        {s.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
                 )}
                 <Button type="submit">筛选</Button>
             </form>

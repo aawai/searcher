@@ -1,6 +1,5 @@
-import { priceSummary } from "@shared/ai/pricing.ts";
 import { useAiAccess } from "./ai-access.tsx";
-import { useEffect, useEffectEvent, useState } from "react";
+import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
     AiConversationDto,
     AiMessageDto,
@@ -49,6 +48,8 @@ import { ContextSummary, type SummaryInput } from "./ContextSummary.tsx";
 import "./context-inspector.css";
 
 interface Props {
+    hideTrigger?: boolean;
+    fallbackFocus?: RefObject<HTMLElement | null>;
     conversation: AiConversationDto | null;
     messages: AiMessageDto[];
     request: ChatStreamRequest;
@@ -62,6 +63,7 @@ interface Props {
 }
 export function ContextInspector(props: Props) {
     const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
     const { context } = props.request;
     const count =
         (context?.references?.length ?? 0) +
@@ -70,19 +72,31 @@ export function ContextInspector(props: Props) {
         Number(!!context?.background?.trim());
     return (
         <>
-            <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-ask-action="context"
-                aria-haspopup="dialog"
-                aria-expanded={open}
-                onClick={() => setOpen(true)}
-            >
-                本次使用 · {count}
-            </Button>
-            <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent scrollable className="ask-context-dialog">
+            {!props.hideTrigger && (
+                <Button
+                    ref={trigger}
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-ask-action="context"
+                    aria-haspopup="dialog"
+                    aria-expanded={open}
+                    onClick={() => setOpen(true)}
+                >
+                    本次使用 · {count}
+                </Button>
+            )}
+            <Dialog open={open} onOpenChange={(next) => {
+                setOpen(next);
+                if (!next && props.hideTrigger) {
+                    queueMicrotask(() => props.fallbackFocus?.current?.focus({ preventScroll: true }));
+                }
+            }}>
+                <DialogContent
+                    scrollable
+                    className="ask-context-dialog"
+                    finalFocus={props.hideTrigger ? false : trigger}
+                >
                     <DialogHeader>
                         <div className="ask-context-row">
                             <DialogTitle>本次使用</DialogTitle>
@@ -351,7 +365,7 @@ function Inspector({
                 />
                 {context.reading === "analyze" && (
                     <small>
-                        分批核对可能产生多次付费调用，发送前请检查预估次数。
+                        分批核对将分段读取所选资料并汇总回答。
                     </small>
                 )}
                 <div className="ask-context-row">
@@ -673,16 +687,11 @@ function Inspector({
                 )}
                 {!result && <small role="status">正在核对范围与容量…</small>}
                 {preview && !stale && (
-                    <>
-                        <small className="[overflow-wrap:anywhere]">
-                            {preview.price || priceSummary(null)}
-                        </small>
-                        <ContextManifest
-                            context={preview}
-                            onOpenDocument={onOpenDocument}
-                            onOpenMessage={onOpenMessage}
-                        />
-                    </>
+                    <ContextManifest
+                        context={preview}
+                        onOpenDocument={onOpenDocument}
+                        onOpenMessage={onOpenMessage}
+                    />
                 )}
             </div>
             <details>

@@ -10,7 +10,6 @@
     color: var(--muted);
     container-type: inline-size;
 }
-.ask-composer-rail,
 .ask-session-navigation,
 .ask-scope-status {
     display: flex;
@@ -30,12 +29,6 @@
     & > [data-slot="button"]:is(:hover, :focus-visible, [aria-pressed="true"]) {
         color: var(--foreground);
     }
-}
-.ask-recipient {
-    margin-inline-start: auto;
-    max-inline-size: 100%;
-    padding-inline: var(--space-1);
-    text-align: end;
 }
 .ask-scope-status {
     padding: var(--space-1) var(--space-2);
@@ -104,25 +97,8 @@
 .ask-user-actions {
     flex-wrap: wrap;
 }
-@container (max-width: 32rem) {
-    .ask-composer-rail {
-        column-gap: 0;
-        & > [data-slot="button"] {
-            padding-inline: var(--space-1);
-        }
-    }
-    .ask-recipient {
-        flex-basis: 100%;
-        margin: 0;
-        text-align: start;
-    }
-}
 @media (pointer: coarse) {
     /* Keep adjacent 44px hit areas separate even with narrow fallback glyphs. */
-    .ask-composer-rail > .button {
-        min-inline-size: var(--row-min-height);
-        margin-inline: var(--space-half);
-    }
     :is(.ask-assistant-actions, .ask-user-actions)
         > [data-slot="button"].ask-action-icon-btn {
         margin-inline: var(--space-1-5);
@@ -130,7 +106,6 @@
             inset-inline: calc((100% - var(--touch-hit-size)) / 2);
         }
     }
-    .ask-composer-rail > .button,
     .ask-session-navigation > [data-slot="button"] {
         min-height: var(--row-min-height);
     }

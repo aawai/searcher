@@ -19,6 +19,13 @@ import {
     DialogTitle,
     DialogClose,
 } from "../../components/ui/dialog.tsx";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "../../components/ui/select.tsx";
 import { api, ApiError, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import { ImageDetail, ImageGallery } from "./ImageGallery.tsx";
@@ -41,9 +48,24 @@ interface StudioProps {
     onOpen: (conversationId: string, messageId: string) => void;
     initialPrompt?: string;
     autoOpen?: boolean;
+    triggers?: "inline" | "none";
 }
 type Part = ImageResultPart | ImageProposalPart;
+function targetLabel(target: ImageTarget) {
+    const owner = target.scope === "system" ? "共享" : "个人";
+    return `${owner} · ${target.providerName} · ${target.modelId}（${target.origin}）`;
+}
+
 const selectPart = "searcher:image-part";
+const openStudioEvent = "searcher:image-studio-open";
+export function openImageStudio(
+    mode: "compose" | "gallery",
+    options?: { edit?: boolean; prompt?: string },
+) {
+    window.dispatchEvent(
+        new CustomEvent(openStudioEvent, { detail: { mode, ...options } }),
+    );
+}
 function show(part: Part) {
     window.dispatchEvent(new CustomEvent(selectPart, { detail: part }));
 }
@@ -159,33 +181,60 @@ export function ImageStudio(props: StudioProps) {
                 setMode("compose");
             }
         }
+        function handleOpen(e: Event) {
+            const detail = (
+                e as CustomEvent<{
+                    mode: "compose" | "gallery";
+                    edit?: boolean;
+                    prompt?: string;
+                }>
+            ).detail;
+            if (detail.mode === "gallery") {
+                setMode("gallery");
+            } else if (canSend) {
+                setDraft({
+                    edit: detail.edit ?? false,
+                    prompt: detail.prompt ?? props.initialPrompt ?? "",
+                    count: 1,
+                });
+                setMode("compose");
+            }
+        }
         window.addEventListener(selectPart, handle);
-        return () => window.removeEventListener(selectPart, handle);
-    }, [canSend]);
+        window.addEventListener(openStudioEvent, handleOpen);
+        return () => {
+            window.removeEventListener(selectPart, handle);
+            window.removeEventListener(openStudioEvent, handleOpen);
+        };
+    }, [canSend, props.initialPrompt]);
     return (
         <>
-            {canSend && (
-                <Button
-                    variant={props.entry ? "default" : "ghost"}
-                    data-ask-action="image-create"
-                    onClick={() =>
-                        actions.compose({
-                            edit: props.entry === "edit",
-                            prompt: props.initialPrompt ?? "",
-                            count: 1,
-                        })
-                    }
-                >
-                    {props.entry === "edit" ? "编辑图片" : "生成图片"}
-                </Button>
+            {props.triggers !== "none" && (
+                <>
+                    {canSend && (
+                        <Button
+                            variant={props.entry ? "default" : "ghost"}
+                            data-ask-action="image-create"
+                            onClick={() =>
+                                actions.compose({
+                                    edit: props.entry === "edit",
+                                    prompt: props.initialPrompt ?? "",
+                                    count: 1,
+                                })
+                            }
+                        >
+                            {props.entry === "edit" ? "编辑图片" : "生成图片"}
+                        </Button>
+                    )}
+                    <Button
+                        variant="ghost"
+                        data-ask-action="image-gallery"
+                        onClick={() => setMode("gallery")}
+                    >
+                        图库
+                    </Button>
+                </>
             )}
-            <Button
-                variant="ghost"
-                data-ask-action="image-gallery"
-                onClick={() => setMode("gallery")}
-            >
-                图库
-            </Button>
             <Dialog
                 open={!!mode}
                 onOpenChange={(open) => {
@@ -370,7 +419,7 @@ function ImageForm({
     const target = targets?.find(
         (t) =>
             t.edit === editing && (model ? t.modelPk === model : t.preferred),
-    );
+    ) ?? (!model ? targets?.find((t) => t.edit === editing) : undefined);
     const blockedSource =
         editing && source?.startsWith("source:") && !canUseSources;
     const submissionSignal = useAiSubmission(canSend && !blockedSource);
@@ -531,37 +580,48 @@ function ImageForm({
                                 </label>
                             </div>
                             {canUseSources && !!sources.length && (
-                                <label>
-                                    空间参考图
-                                    <select
-                                        value={
-                                            source?.startsWith("source:")
-                                                ? source
-                                                : ""
-                                        }
-                                        onChange={(e) => {
-                                            setFile(undefined);
-                                            setSource(e.target.value || null);
-                                        }}
-                                    >
-                                        <option value="">请选择参考图</option>
-                                        {sources.map((item) => (
-                                            <option
-                                                key={item.sourceId}
-                                                value={[
+                                <div className="flex flex-col gap-1">
+                                    <span className="text-sm font-medium">空间参考图</span>
+                                    <Select
+                                        items={[
+                                            { value: "__none__", label: "请选择参考图" },
+                                            ...sources.map((item) => ({
+                                                value: [
                                                     "source",
                                                     item.spaceId,
                                                     item.sourceId,
                                                     item.versionId,
                                                     item.revision,
-                                                ].join(":")}
-                                            >
-                                                {item.title} · 第 {item.version}{" "}
-                                                版
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
+                                                ].join(":"),
+                                                label: `${item.title} · 第 ${item.version} 版`,
+                                            })),
+                                        ]}
+                                        value={source?.startsWith("source:") ? source : "__none__"}
+                                        onValueChange={(value) => {
+                                            setFile(undefined);
+                                            setSource(value && value !== "__none__" ? value : null);
+                                        }}
+                                    >
+                                        <SelectTrigger aria-label="空间参考图"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">请选择参考图</SelectItem>
+                                            {sources.map((item) => {
+                                                const value = [
+                                                    "source",
+                                                    item.spaceId,
+                                                    item.sourceId,
+                                                    item.versionId,
+                                                    item.revision,
+                                                ].join(":");
+                                                return (
+                                                    <SelectItem key={item.sourceId} value={value}>
+                                                        {`${item.title} · 第 ${item.version} 版`}
+                                                    </SelectItem>
+                                                );
+                                            })}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
                             )}
                             {!!references.length && (
                                 <details>
@@ -628,69 +688,71 @@ function ImageForm({
                         </p>
                     ) : targets ? (
                         <div className="image-studio-fields">
-                            <label>
-                                服务商与模型
-                                <select
+                            <div className="flex flex-col gap-1">
+                                <span className="text-sm font-medium">模型</span>
+                                <Select
+                                    items={targets.map((t) => ({
+                                        value: t.modelPk,
+                                        label: targetLabel(t),
+                                    }))}
                                     value={target?.modelPk ?? ""}
-                                    onChange={(e) => setModel(e.target.value)}
+                                    onValueChange={(value) => { if (value) setModel(value); }}
                                 >
-                                    <option value="" disabled>
-                                        请选择模型
-                                    </option>
-                                    {targets.map((t) => (
-                                        <option
-                                            value={t.modelPk}
-                                            key={t.modelPk}
-                                        >
-                                            {t.providerName} · {t.modelId}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-                            {target && (
-                                <label>
-                                    尺寸或比例
-                                    <select
-                                        value={actualSize}
-                                        onChange={(e) =>
-                                            setSize(e.target.value)
-                                        }
-                                    >
-                                        {target.sizes.map((s) => (
-                                            <option key={s}>{s}</option>
+                                    <SelectTrigger data-ask-field="image-model" aria-label="服务商与模型"><SelectValue placeholder="请选择模型" /></SelectTrigger>
+                                    <SelectContent>
+                                        {targets.map((t) => (
+                                            <SelectItem value={t.modelPk} key={t.modelPk}>
+                                                {targetLabel(t)}
+                                            </SelectItem>
                                         ))}
-                                    </select>
-                                </label>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            {target && (
+                                <div className="flex flex-col gap-1">
+                                    <span className="text-sm font-medium">尺寸比例</span>
+                                    <Select
+                                        items={target.sizes.map((s) => ({ value: s, label: s }))}
+                                        value={actualSize}
+                                        onValueChange={(value) => { if (value) setSize(value); }}
+                                    >
+                                        <SelectTrigger aria-label="尺寸或比例"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            {target.sizes.map((s) => (
+                                                <SelectItem key={s} value={s}>{s}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
                             )}
-                            <label>
-                                张数
-                                <select
-                                    value={count}
-                                    onChange={(e) =>
-                                        setCount(Number(e.target.value))
-                                    }
+                            <div className="flex flex-col gap-1">
+                                <span className="text-sm font-medium">张数</span>
+                                <Select
+                                    items={[1, 2, 3, 4].map((n) => ({ value: String(n), label: `${n} 张` }))}
+                                    value={String(count)}
+                                    onValueChange={(value) => { if (value) setCount(Number(value)); }}
                                 >
-                                    {[1, 2, 3, 4].map((n) => (
-                                        <option key={n}>{n}</option>
-                                    ))}
-                                </select>
-                            </label>
+                                    <SelectTrigger aria-label="张数"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        {[1, 2, 3, 4].map((n) => (
+                                            <SelectItem key={n} value={String(n)}>{`${n} 张`}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
                         </div>
                     ) : (
                         !error && <p>读取模型中…</p>
                     )}
                     {target && (
-                        <p>
-                            将向 {target.origin} 发送描述、参数
-                            {editing ? "和所选原图" : ""}
-                            ，不发送对话历史。最多调用 {count}{" "}
-                            次。
+                        <p className="text-xs text-[var(--muted)]">
+                            目标：{targetLabel(target)}
+                            {editing ? "（发送描述与所选原图）" : "（仅发送图片描述）"}
                         </p>
                     )}
                     <Button
                         variant="default"
                         data-ask-action="image-submit"
-                        data-agent-confirm="发送已选内容并可能产生费用"
                         onClick={submit}
                         disabled={
                             blockedSource ||
@@ -704,7 +766,7 @@ function ImageForm({
                             (!!file && editing && file.size > 8 * 1024 * 1024)
                         }
                     >
-                        确认{editing ? "编辑" : "生成"} {count} 张
+                        {editing ? "编辑" : "生成"} {count} 张
                     </Button>
                     {editing && file && file.size > 8 * 1024 * 1024 && (
                         <p role="alert">图片不能超过 8 MB</p>

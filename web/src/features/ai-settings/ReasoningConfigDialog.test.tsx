@@ -84,7 +84,7 @@ test("权限加载、失败重试、保存前撤权及恢复只提交实际修�
     }));
 });
 
-test("图片权限单独控制两项验证，确认时再次检查，待确认共享用量禁止验证", async () => {
+test("图片权限单独控制两项验证，待确认共享用量禁止验证，验证直接提交无需费用弹窗", async () => {
     const mixed = {
         ...model, supportsText: true, supportsStreaming: true, configurationId: "c".repeat(64),
         supportsImageGeneration: true, supportsImageEditing: true,
@@ -95,24 +95,15 @@ test("图片权限单独控制两项验证，确认时再次检查，待确认�
     let policy: AiRollout = { ...aiStage("send"), images: "read" };
     const calls: string[] = [];
     bindApiAccount("one");
-    await withMockFetch(async (url, init) => {
+    await withMockFetch(async (url) => {
         if (requestPath(url) === "/api/ai/rollout") return okEnvelopeResponse(policy);
-        if (!new Headers(init?.headers).has("X-AI-Confirmation")) {
-            const { requestKey } = JSON.parse(String(init?.body));
-            return Response.json({ status: false, data: {
-                kind: "ai-cost-confirmation", token: "approval", requestKey,
-                scope: "验证已保存的配置", maximumCalls: 1, images: 0, eachTime: true,
-                recipients: [{ provider: "service", model: model.modelId }],
-            } }, { status: 428 });
-        }
         calls.push(requestPath(url));
         return okEnvelopeResponse({ status: "succeeded" });
     }, () => withMounted(async (ctx) => {
         // UI primitives require the DOM installed by withMounted.
         const { ReasoningConfigDialog } = await import("./ReasoningConfigDialog.tsx");
-        const { AiCostDialog } = await import("../../app/AiCostDialog.tsx");
         const render = (pending: boolean) => ctx.render(
-            <EscapeLayerProvider><AiCostDialog /><ConfirmedAccountProvider owner="one">
+            <EscapeLayerProvider><ConfirmedAccountProvider owner="one">
                 <ReasoningConfigDialog open model={mixed} working={false} sharedUsagePending={pending}
                     onRefresh={async () => {}} onSave={vi.fn()} onRevert={vi.fn()} onClose={vi.fn()} />
             </ConfirmedAccountProvider></EscapeLayerProvider>,
@@ -127,17 +118,13 @@ test("图片权限单独控制两项验证，确认时再次检查，待确认�
         await ctx.actFlush(focus);
         expect(verify("编辑图片")).not.toBeNull();
         await ctx.actFlush(() => verify("生成图片")!.click());
-        policy = { ...aiStage("send"), images: "write" };
-        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="approve-cost"]').click());
-        expect(calls).toEqual([]);
-        expect(verify("生成图片")).toBeNull();
+        expect(calls).toEqual(["/api/ai/capability-checks"]);
         await render(true);
         expect(verify("对话")).toBeNull();
         expect(ctx.document.body.textContent).toContain("管理员确认共享用量后才能验证");
         await render(false);
         await ctx.actFlush(() => verify("对话")!.click());
-        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="approve-cost"]').click());
-        expect(calls).toEqual(["/api/ai/capability-checks"]);
+        expect(calls).toEqual(["/api/ai/capability-checks", "/api/ai/capability-checks"]);
     })).finally(() => bindApiAccount(null));
 });
 
@@ -159,7 +146,7 @@ test("纯图片模型不验证依赖对话的能力；原生协议与未声明�
         const thinking = { ...model, supportsText: true, supportsStreaming: true, supportsReasoning: true,
             metadataJson: JSON.stringify({ capabilities: { discovered: { reasoning: { status: "supported", levels: [], source: "provider" } } } }) };
         await render({ ...thinking, id: "native", protocol: "anthropic" });
-        expect(ctx.query("#manual-reasoning-toggle")).toBeNull();
+        expect(ctx.query("#manual-reasoning-toggle")).not.toBeNull();
         await render({ ...thinking, id: "compatible", protocol: "openai-compatible" });
         expect(ctx.document.body.textContent).toContain("未提供强度档位");
         expect(ctx.mustQuery('[aria-label="低"]').getAttribute("aria-checked")).toBe("false");

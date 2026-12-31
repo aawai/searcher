@@ -265,7 +265,11 @@ export async function* streamOpenAIResponses(
         }
         if (!resp.ok) {
             const rawErr = await resp.text().catch(() => "");
-            const sanitized = redactSensitiveData(rawErr, apiKey).slice(0, 200);
+            const sanitizedFull = redactSensitiveData(rawErr, apiKey);
+            const sanitized = sanitizedFull.slice(0, 200);
+            const upstreamError = (resp.status === 400 || resp.status === 422) && sanitizedFull
+                ? sanitizedFull.slice(0, 512)
+                : undefined;
             const hint =
                 resp.status === 401 || resp.status === 403
                     ? "请检查服务商的认证配置"
@@ -279,6 +283,7 @@ export async function* streamOpenAIResponses(
             yield {
                 type: "error",
                 httpStatus: resp.status,
+                ...(upstreamError ? { upstreamError } : {}),
                 error: `原生联网请求失败（HTTP ${resp.status}），${hint}${
                     sanitized ? `（${sanitized}）` : ""
                 }`,

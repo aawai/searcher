@@ -51,7 +51,6 @@ function chatDisclosure(plan: PreparedChat) {
         scope: scopes.join("、"),
         spaceId: plan.spaceId,
         estimatedInput: manifest.estimatedTokens,
-        eachTime: plan.crossProvider || plan.evidence.batches.length > 0 || search.channel === "external",
     };
 }
 
@@ -168,7 +167,7 @@ export class ChatTaskExecutor implements TaskExecutor {
             budget: {
                 maxCalls: plan.evidence.batches.length
                     ? plan.preview.expectedCalls
-                    : 12,
+                    : 30,
                 maxImages: 0,
             },
         };
@@ -417,7 +416,6 @@ export class ChatTaskExecutor implements TaskExecutor {
                 kind: "chat",
                 requestKey: request.requestKey ?? crypto.randomUUID(),
                 payload: request,
-                confirmUnknownCost: request.confirmUnknownCost,
             },
             (id) => {
                 attached = true;

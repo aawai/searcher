@@ -8,6 +8,7 @@ import {
 import { withMounted, type MountedDomContext } from "../../testing/react.ts";
 import { setInputValue } from "./test-helpers.ts";
 import type { AiChange } from "@shared/ai/spaces.ts";
+import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { subscribeAiEvents } from "./useAiEvents.ts";
 
 async function click(ctx: MountedDomContext, selector: string) {
@@ -405,10 +406,12 @@ test("空间刷新失败暂停导入，重试恢复草稿，确认移除后清�
             historySearch: false, toolPreference: "ask" as const, conversationCount: 0, memoryCount: 0, sourceCount: 0,
         };
         const render = (status: "ready" | "loading" | "failed" | "removed") => ctx.render(
-            <SpaceHome spaceId="s" state={{
-                userId: "u", spaces: status === "ready" ? [space] : [], epoch: 1,
-                loading: status === "loading", error: status === "failed" ? "失败" : undefined, refresh: vi.fn(),
-            }} onOpenConversation={vi.fn()} onNewConversation={vi.fn()} onClose={vi.fn()} />,
+            <EscapeLayerProvider>
+                <SpaceHome spaceId="s" state={{
+                    userId: "u", spaces: status === "ready" ? [space] : [], epoch: 1,
+                    loading: status === "loading", error: status === "failed" ? "失败" : undefined, refresh: vi.fn(),
+                }} onOpenConversation={vi.fn()} onNewConversation={vi.fn()} onClose={vi.fn()} />
+            </EscapeLayerProvider>,
         );
         await render("ready");
         const details = ctx.mustQuery('[data-ask-action="space-sources"]').closest("details")!;
@@ -417,11 +420,21 @@ test("空间刷新失败暂停导入，重试恢复草稿，确认移除后清�
             details.dispatchEvent(new Event("toggle"));
         });
         await click(ctx, '[data-ask-action="add-source"]');
-        const mode = ctx.mustQuery<HTMLSelectElement>('[data-ask-field="source-kind"]');
-        const select = (value: string) => ctx.actFlush(() => {
-            mode.value = value;
-            mode.dispatchEvent(new Event("change", { bubbles: true }));
-        });
+        const labels = { document: "文档与文件夹", text: "粘贴文字" } as const;
+        const select = async (value: keyof typeof labels) => {
+            await ctx.actFlush(async () => {
+                ctx.mustQuery<HTMLButtonElement>('[data-ask-field="source-kind"]').click();
+                await flushMicrotasks(6);
+            });
+            const option = Array.from(
+                ctx.document.querySelectorAll<HTMLElement>('[role="option"]'),
+            ).find((el) => el.textContent?.includes(labels[value]));
+            expect(option).toBeTruthy();
+            await ctx.actFlush(async () => {
+                option!.click();
+                await flushMicrotasks(6);
+            });
+        };
         await select("document");
         await ctx.actFlush(() => details.querySelector<HTMLElement>('[role="checkbox"]')!.click());
         await select("text");
